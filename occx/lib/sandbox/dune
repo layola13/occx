@@ -42,7 +42,8 @@
   codex_windows_acl_desktop_helper_execution
   codex_windows_setup_provisioning_execution
   codex_windows_runner_firewall_execution
-  codex_live_platform_executable_semantics)
+  codex_live_platform_executable_semantics
+  codex_launch_profile_proxy_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

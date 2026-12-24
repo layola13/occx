@@ -3783,6 +3783,320 @@ let () =
             = "firewall rule configured name=block protocol=256 \
                RemoteAddresses=* RemotePorts=* \
                LocalUserAuthorizedList=D:(A;;CC;;;S-1)"));
+  (* --- completeness deepening round 2: launch/profile/proxy --- *)
+  check "round2 deepened registry unique, proxy subset disjoint round1"
+    (let module S = Codex_launch_profile_proxy_semantics in
+     let st = Codex_live_platform_plan.empty_state in
+     let plans =
+       List.concat
+         [ Codex_proxy_http_socks_execution.all_plans st;
+           Codex_proxy_mitm_jwt_execution.all_plans st;
+           Codex_proxy_upstream_dns_execution.all_plans st ]
+     in
+     let keys =
+       List.map
+         (fun p ->
+           ( p.Codex_live_platform_plan.plan_upstream,
+             p.Codex_live_platform_plan.plan_fn ))
+         plans
+     in
+     (not S.platform_verified)
+     && S.deepened_count = 81
+     && List.length (List.sort_uniq compare S.deepened) = 81
+     && List.length S.network_proxy_deepened = 28
+     && List.for_all (fun e -> List.mem e keys) S.network_proxy_deepened
+     && List.for_all
+          (fun e ->
+            not (List.mem e Codex_live_platform_executable_semantics.deepened))
+          S.network_proxy_deepened);
+  check "round2 profile template order + protected subpaths"
+    (let module S = Codex_launch_profile_proxy_semantics in
+     let module L = Codex_sandbox_launch in
+     let module I = Codex_sandbox_integrity in
+     let policy =
+       S.workspace_write_template ~writable_roots:[ "/w" ]
+         ~exclude_tmpdir_env_var:false ~exclude_slash_tmp:false
+     in
+     let shapes =
+       List.map
+         (fun e -> (e.S.entry_path, e.S.entry_access, S.skips_missing_path e))
+         policy.S.policy_entries
+     in
+     shapes
+     = [ (L.Fs_special L.Root, I.Read, false);
+         (L.Fs_special (L.Project_roots None), I.Write, false);
+         (L.Fs_special L.Slash_tmp, I.Write, false);
+         (L.Fs_special L.Tmpdir, I.Write, false);
+         (L.Fs_path "/w", I.Write, false);
+         (L.Fs_special (L.Project_roots (Some ".git")), I.Read, true);
+         (L.Fs_special (L.Project_roots (Some ".agents")), I.Read, true);
+         (L.Fs_special (L.Project_roots (Some ".codex")), I.Read, true);
+         (L.Fs_special (L.Project_roots (Some ".aws")), I.Read, true) ]
+     && S.is_protected_metadata_name ".aws"
+     && not (S.is_protected_metadata_name ".ssh"));
+  check "round2 profile materialize + additional roots + legacy intent"
+    (let module S = Codex_launch_profile_proxy_semantics in
+     let module L = Codex_sandbox_launch in
+     let module I = Codex_sandbox_integrity in
+     let policy =
+       S.restricted
+         [ S.profile_entry_new (L.Fs_special L.Root) I.Read;
+           S.profile_entry_new (L.Fs_special (L.Project_roots None)) I.Write;
+           S.skip_missing_path
+             (L.Fs_special (L.Project_roots (Some ".git"))) I.Read;
+           S.profile_entry_new (L.Fs_glob "codex-project-roots://**/*.env")
+             I.Deny ]
+     in
+     let materialized =
+       S.materialize_project_roots_with_workspace_roots policy [ "/a"; "/b" ]
+     in
+     List.length materialized.S.policy_entries = 7
+     && S.has_workspace_root_rules policy.S.policy_entries
+     && S.project_roots_glob_pattern "x" = "codex-project-roots://x"
+     && S.has_legacy_write_intent ~on_unix:true policy "/a"
+     && (let home_deny =
+           S.restricted
+             [ S.profile_entry_new
+                 (L.Fs_special (L.Project_roots (Some "~/private"))) I.Deny ]
+         in
+         S.materialize_project_roots_with_workspace_roots home_deny [ "/a" ]
+         = S.restricted [])
+     && (let grown =
+           S.with_additional_readable_roots
+             (S.restricted
+                [ S.profile_entry_new (L.Fs_path "/a") I.Read ])
+             "/a" [ "/a/x"; "/b"; "/b" ]
+         in
+         List.length grown.S.policy_entries = 2)
+     && S.get_unreadable_globs_with_cwd policy "/a"
+        = [ "/a/codex-project-roots://**/*.env" ]);
+  check "round2 profile preserve deny + convention gates + equivalence"
+    (let module S = Codex_launch_profile_proxy_semantics in
+     let module L = Codex_sandbox_launch in
+     let module I = Codex_sandbox_integrity in
+     let existing =
+       { (S.restricted
+            [ S.profile_entry_new (L.Fs_path "/secret") I.Deny ])
+         with S.policy_glob_scan_max_depth = Some 3 }
+     in
+     let preserved =
+       S.preserve_deny_read_restrictions_from S.unrestricted_policy existing
+     in
+     preserved.S.policy_kind = L.Restricted
+     && preserved.S.policy_glob_scan_max_depth = Some 3
+     && S.has_denied_read_restrictions_for_convention
+          (S.restricted
+             [ S.profile_entry_new (L.Fs_special L.Slash_tmp) I.Deny ])
+          (Some L.Windows)
+        = false
+     && S.has_full_disk_write_access_for_convention
+          (S.restricted
+             [ S.profile_entry_new (L.Fs_special L.Root) I.Write ])
+          None
+        = false
+     && S.is_semantically_equivalent_to
+          ~signature:(fun _ ->
+            Ok
+              (S.semantic_signature_of ~readable:[ "/b"; "/a" ]
+                 ~writable:[] ~unreadable:[]))
+          preserved preserved);
+  check "round2 launch wrapped capture replay spawn direct"
+    (let module S = Codex_launch_profile_proxy_semantics in
+     let module M = Codex_sandbox_manager in
+     match
+       S.wrapped_native [ "helper"; "/bin/sh"; "-c"; "echo hi" ] ~cwd:"/w"
+         ~env:[ ("A", "1") ] ~arg0:(Some "sh")
+     with
+     | Error _ -> false
+     | Ok w ->
+         S.wrapped_backend w = M.None_type
+         && S.shell_script_index ~cwd_abs_ok:(fun _ -> true) w
+              [ "/bin/sh"; "-c"; "echo hi" ]
+            = Some 3
+         && S.shell_script_index ~cwd_abs_ok:(fun _ -> false) w
+              [ "/bin/sh"; "-c"; "echo hi" ]
+            = None
+         && (match
+               S.shell_snapshot_capture_command
+                 ~cwd_abs_ok:(fun _ -> true) ~on_unix:true w
+                 [ "/bin/sh"; "-c"; "echo hi" ] "capture"
+             with
+             | Some c ->
+                 c.S.prepared_args = [ "/bin/sh"; "-c"; "capture" ]
+                 && c.S.prepared_env = [ ("A", "1") ]
+                 && c.S.prepared_arg0 = Some "sh"
+             | None -> false)
+         && S.shell_snapshot_replay_mut ~cwd_abs_ok:(fun _ -> true) w
+              [ "/bin/sh"; "-c"; "echo hi" ]
+            = Some ("-c", "echo hi", [ ("A", "1") ])
+         && (match
+               S.wrapped_spawn ~cwd_abs_ok:(fun _ -> false) ~on_windows:false w
+                 { S.spawn_tty = false;
+                   spawn_stdin_open = true;
+                   spawn_inherited_fds = [ 9 ] }
+             with
+             | Error "invalid process cwd" -> true
+             | _ -> false)
+         && S.wrapped_native [] ~cwd:"/w" ~env:[] ~arg0:None
+            = Error
+                { S.io_kind = "InvalidInput";
+                  io_message = "argv must not be empty" });
+  check "round2 launch resolve pipeline order + helper cache"
+    (let module S = Codex_launch_profile_proxy_semantics in
+     let module L = Codex_sandbox_launch in
+     let module P = Codex_permission_profile in
+     let module M = Codex_sandbox_manager in
+     let profile = P.workspace_write in
+     let bind entries = Ok (None, entries) in
+     let to_abs p = Ok p in
+     (match
+        S.prepared_launch_resolve ~selection:S.Selection_platform
+          ~on_linux:true ~on_macos:false ~on_windows:false
+          ~operation:S.Operation_command ~workspace_roots:(Some [ "/w" ])
+          ~policy_cwd:"/w" ~to_abs_path:to_abs ~bind_linux:bind
+          ~normalize_aliases:(fun p -> Ok p)
+          ~runtime_readable_paths:[ "/opt/tool" ] profile
+      with
+      | Ok prepared ->
+          prepared.S.prepared_trace
+          = [ "expand"; "bind_linux_policy_environment" ]
+          && prepared.S.prepared_workspace_roots = [ "/w" ]
+      | Error _ -> false)
+     && (match
+           S.prepared_launch_resolve
+             ~selection:(S.Selection_explicit M.Macos_seatbelt)
+             ~on_linux:true ~on_macos:true ~on_windows:false
+             ~operation:S.Operation_command ~workspace_roots:None
+             ~policy_cwd:"/w" ~to_abs_path:to_abs ~bind_linux:bind
+             ~normalize_aliases:(fun p -> Ok p)
+             ~runtime_readable_paths:[ "/x" ] profile
+         with
+         | Error e ->
+             e.S.io_message
+             = "runtime read access requires explicit workspace roots"
+         | Ok _ -> false)
+     && (let cache = S.helper_policy_cache_new () in
+         let key =
+           { S.key_source = S.read_only_policy (); key_roots = [ "/w" ] }
+         in
+         let calls = ref 0 in
+         let expand k =
+           incr calls;
+           Ok k.S.key_source
+         in
+         S.helper_policy_cache_try_get_or_insert
+           ~encoded_path:(fun p -> p) cache key expand
+         |> Result.is_ok
+         && S.helper_policy_cache_try_get_or_insert
+              ~encoded_path:(fun p -> p) cache key expand
+            |> Result.is_ok
+         && !calls = 1
+         && S.helper_policy_cache_capacity = 64)
+     && (let policy =
+           S.restricted
+             [ S.profile_entry_new (L.Fs_glob "~/private/*.env")
+                 Codex_sandbox_integrity.Deny;
+               S.profile_entry_new (L.Fs_glob "hidden/*.env")
+                 Codex_sandbox_integrity.Deny;
+               S.profile_entry_new (L.Fs_glob "D:/absolute/*.env")
+                 Codex_sandbox_integrity.Deny ]
+         in
+         match
+           S.bind_windows_cwd_relative_deny_read_globs
+             ~policy_cwd:"C:/policy/checkout" policy
+         with
+         | Ok bound ->
+             List.map (fun e -> e.S.entry_path) bound.S.policy_entries
+             = [ L.Fs_glob "~/private/*.env";
+                 L.Fs_glob "C:\\policy\\checkout\\hidden\\*.env";
+                 L.Fs_glob "D:/absolute/*.env" ]
+         | Error _ -> false));
+  check "round2 network-proxy jwt config readiness inspect"
+    (let module S = Codex_launch_profile_proxy_semantics in
+     (match S.jwt_from_token ~token:"abc" ~expires_at:10 ~generation:1 with
+      | Some jwt ->
+          jwt.S.jwt_bearer = "Bearer abc" && jwt.S.jwt_bearer_sensitive
+      | None -> false)
+     && S.jwt_from_token ~token:"a\r\nb" ~expires_at:10 ~generation:1 = None
+     && S.jwt_visit_map [ ("b", "1"); ("a", "2") ]
+        = Ok [ ("a", "2"); ("b", "1") ]
+     && S.jwt_visit_map [ ("a", "1"); ("a", "2") ]
+        = Error "invalid or duplicate JWT claim key"
+     && S.proxy_parse_config ~strict:false
+          ~from_slice:(fun _ -> Ok "cfg")
+          ~from_slice_strict:(fun _ -> Error "strict")
+          ~policy_socket:(Some "relative")
+          ~allowlist_expansion_enabled:(Some true)
+          ~dangerously_allow_all_unix_sockets:None ~allow_unix_sockets:[]
+          "bytes"
+        = Error "--policy-socket requires an absolute path"
+     && (match
+           S.proxy_stage_readiness ~local_runtime:(Some ()) ~path:"/run/ready"
+             ~socks_enabled:false ~http_addr:"127.0.0.1:1"
+             ~socks_addr:"127.0.0.1:2"
+         with
+         | Ok ("/run", json, _) ->
+             json = "{\"http_addr\":\"127.0.0.1:1\",\"socks_addr\":null}"
+         | _ -> false)
+     && (let state = S.mitm_inspect_body ~max_body_bytes:3 in
+         let state, _ = S.inspect_poll_next state (`Chunk "abcd") in
+         snd (S.inspect_poll_next state `End) = `Log (4, true)));
+  check "round2 network-proxy certs remote dns upstream attribution"
+    (let module S = Codex_launch_profile_proxy_semantics in
+     let result =
+       S.load_platform_native_certs_unix
+         ~load_from_paths:(fun file dir ->
+           { S.certs =
+               (match (file, dir) with
+                | Some _, None -> [ "b"; "a" ]
+                | None, Some "/etc/ssl/certs" -> [ "a"; "c" ]
+                | _ -> []);
+             cert_errors = [] })
+         ~exists:(fun p ->
+           p = "/etc/ssl/certs/ca-certificates.crt" || p = "/etc/ssl/certs")
+     in
+     result.S.certs = [ "a"; "b"; "c" ]
+     && S.windows_usable_for_rustls (`Oids [ "1.3.6.1.5.5.7.3.1" ])
+     && (let id, cache =
+           S.remote_broker_if_enabled ~credential_broker:true
+             ~environment_id:(Some "e") ~conversation_id:None
+             ~config_key:"k" []
+         in
+         id = Some 1
+         && fst
+              (S.remote_broker_if_enabled ~credential_broker:true
+                 ~environment_id:(Some "e") ~conversation_id:None
+                 ~config_key:"k" cache)
+            = Some 1
+         && fst
+              (S.remote_broker_if_enabled ~credential_broker:false
+                 ~environment_id:None ~conversation_id:None ~config_key:"k"
+                 cache)
+            = None)
+     && S.system_dns_ipv4_lookup [ `V6 "x"; `V4 "127.0.0.1" ]
+        = [ "127.0.0.1" ]
+     && S.system_dns_lookup_name_windows "host.." = "host."
+     && (let config =
+           S.upstream_from_env
+             ~env:[ ("https_proxy", "http://p:1"); ("ALL_PROXY", "socks://a") ]
+             ~proxy_private_ips_via_upstream:false ~tool_call_id:None
+         in
+         S.upstream_proxy_for_protocol config ~is_secure:true
+         = Some "http://p:1"
+         && S.upstream_proxy_for_protocol config ~is_secure:false
+            = Some "socks://a")
+     && S.socks5_extensions_mut_source S.Socks_mitm = "own"
+     && S.revoke_credential_files ~execution_scope_token:None
+          ~revoke:(fun t -> t)
+        = []
+     && (match
+           S.restricting_sids_for_tcp_connection ~local_is_v4:false
+             ~peer_is_v4:true
+             ~owning_process_id:(fun () -> Ok 1)
+             ~restricting_sids_for_process:(fun _ -> Ok [])
+         with
+         | Error e -> e.S.io_kind = "Unsupported"
+         | Ok _ -> false));
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

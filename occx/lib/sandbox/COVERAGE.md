@@ -4132,3 +4132,76 @@ subset of the 245 plans.  Build: dune build -j2
 (separate workspace build dir; /tmp tmpfs full)
 codex_sandbox.cma + selftest exe green; selftest 263
 checks, all pass (255 + 8 new).
+
+## Completeness deepening round 2: launch/profile/network-proxy (2026-12-24)
+
+Shallow surface deepened semantic 1:1 against upstream
+52baeae in codex_launch_profile_proxy_semantics.ml (1,996
+lines, semantic name, <= 2,000): 81 bodies registered in
+[deepened] (launch 16 + profile 37 + network-proxy 28),
+machine-checked unique in selftest; the 28 network-proxy
+entries are a subset of the 75 registered plans and disjoint
+from round 1's 24, leaving 23 plan-only bodies, all live
+listener/TLS/stream-poll execution (http_proxy run/service/
+connect/plain/mitm/forward/unix 9, mitm poll_next +
+tls_acceptor_data_for_host, socks5 run/service/handle/
+connect/inspect_udp/proxy/poll_* 12).
+- launch (sandboxing/src/launch.rs): full WrappedSandbox-
+  Command surface (native defaults + empty-argv InvalidInput,
+  backend, shell_script_index with cwd absolutize gate,
+  capture command env_clear/arg0/fds, replay_mut flag/script/
+  env, spawn cwd-before-program error order + windows
+  session request + fd merge, into_command/direct with
+  RestrictedToken-only refusal), HelperPolicyKey eq
+  (encoded_path spelling) + hash field sequence + LRU cache
+  capacity 64 promote/evict/error-no-insert,
+  PreparedLaunchPolicy::resolve whole pipeline in upstream
+  order (selection-gated Linux bind, roots-None refusal +
+  managed-restricted-only bind, native_path field wording +
+  validation order, helper cache expand, bind freeze before
+  minimal/runtime grants, non-Linux alias normalization,
+  Windows deny-glob binding, helper network forced
+  restricted vs enforcement/network preservation),
+  bind_windows_cwd_relative_deny_read_globs (tilde patterns
+  stay home-relative, oracle test shapes),
+  normalize_helper_policy_root_aliases,
+  normalize_top_level_alias.
+- profile (protocol/src/permissions.rs): missing_path_
+  behavior carried (skip_missing_path/skips/remove),
+  workspace_write_template upstream entry order with
+  protected .git/.agents/.codex/.aws project-root subpaths
+  (earlier projection ordered tmpdir/slash_tmp last and
+  omitted them), workspace_write/with_workspace_write_cwd
+  protected-subpath defaults (gitdir pointer first,
+  protect-missing .codex only for cwd), grants_root_write,
+  has_workspace_root_rules, convention-gated denied/full-
+  disk predicates, preserve_deny_read_restrictions_from,
+  resolve/can_read/can_write local path (deepest + most-
+  restrictive + deny-glob override), materialize project
+  roots (home-relative deny clears grants, unresolvable
+  non-write denies root, write drops, scoped-path escape
+  rejection), with_additional readable/writable roots,
+  readable/configured/unreadable roots + unreadable globs +
+  expanded deny globs, legacy full-disk/write-intent/
+  configured-writable, semantic signature equivalence.
+- network-proxy: JWT from_token (HeaderValue validity +
+  sensitive) + resolve_generation loop + visit_map,
+  parse_config strict/policy-socket gate order, readiness
+  staging status/parent/order, MITM inspect stream
+  saturating accounting + log-once, native certs Linux
+  platform tables + extend/dedupe/load order (macOS/Windows
+  arms as decision tables), remote broker_if_enabled cache
+  + with_audit_metadata, SOCKS extensions_mut dispatch,
+  execution-scope revoke, system DNS family filter/TXT
+  Unsupported/Windows lookup name, upstream from_env +
+  protocol selection + serve_with_jwt routing + connector
+  steps, Windows TCP attribution IPv4 gate + error
+  sequencing.
+Host effects enter as injected inputs at the upstream call
+boundary; live listener/TLS, Win32, macOS trust-settings and
+spawn execution remain platform/live effects, NOT claimed
+verified on this Linux host (platform_verified=false).
+Build: dune build -j2 (separate workspace build dir,
+TMPDIR redirected; /tmp tmpfs full) selftest exe green;
+selftest 271 checks, all pass (263 + 8 new).  No commit/
+push (integrator).
