@@ -3196,6 +3196,24 @@ let () =
     (Codex_protocol
      .Codex_rollout_session_metadata_image_surface_semantics.check_count
      = 29);
+  List.iter
+    (fun (name, ok) ->
+      check ("rollout thread listing surface: " ^ name) ok)
+    Codex_protocol
+    .Codex_rollout_thread_listing_surface_semantics.checks;
+  check "rollout thread listing surface pin count"
+    (Codex_protocol
+     .Codex_rollout_thread_listing_surface_semantics.check_count
+     = 26);
+  List.iter
+    (fun (name, ok) ->
+      check ("rollout search lock reference surface: " ^ name) ok)
+    Codex_protocol
+    .Codex_rollout_search_lock_reference_surface_semantics.checks;
+  check "rollout search lock reference surface pin count"
+    (Codex_protocol
+     .Codex_rollout_search_lock_reference_surface_semantics.check_count
+     = 18);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

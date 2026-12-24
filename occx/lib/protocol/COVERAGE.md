@@ -6242,3 +6242,85 @@ surface); nothing reused.
 
 Remaining shallow pins: 381 (rollout 138, state 243,
 app-server-protocol 0).
+
+## Round 19 (2026-12-25): rollout listing / search / writer lock / reference index
+
+44 shallow pins converted to executable semantic 1:1 pins
+(selfcheck 1282 -> 1328 checks, all passing, built and run
+with TMPDIR=~/workspace/.tmp-cache, dune -j 2), completing
+rollout/src/tests.rs (26), search_tests.rs (7),
+writer_lock_tests.rs (3) and rollout_reference_index_tests.rs
+(8):
+
+- `codex_rollout_thread_listing.ml` (574 lines, production):
+  get_threads[_in_root] nested-layout bodies (created
+  visitor reverse-chronological walk with anchor/scan-cap
+  early stop, updated/recency collect-then-sort by mtime),
+  read_thread_item_from_rollout, read_head_for_summary over
+  a path (base_instructions defaults null, harness metadata
+  omitted), find_thread_path_by_id_str[_in_subdir] DB-first
+  flow with read-repair (stale/mismatched DB paths fall back
+  without stealing the row, missing row rebuilt, unverified
+  existing path is last resort, custom filename accepted),
+  find_rollout_path_by_rollout_id[_excluding],
+  find_rollout_paths_by_rollout_ids, prefetch_sibling_
+  rollout_paths (first match wins for duplicate IDs).
+- `codex_rollout_search.ml` (615 lines, production):
+  RolloutSnippetMatcher (lazy compile-once pair of
+  case-insensitive literal patterns, open-before-compile
+  error priority, decoded-text snippets with 48/96-char
+  context), compressed scan (broken archives swallowed,
+  oversized query yields empty), ripgrep streaming
+  (NUL records, candidates reported before exit, bounded
+  progress queue drops instead of stalling, cancellation
+  kills and reaps, exit-1 discards partial paths) with
+  plain-scan fallback when ripgrep is missing, and the
+  compressed rescan that finds archives published while
+  ripgrep ran.
+- `codex_rollout_writer_lock.ml` (326 lines, production):
+  WriterLockCoordinator/Guard (first-acquisition stale
+  sweep under exclusive coordination, WouldBlock competing
+  owner, shared-coordination overlap, guard release leaves
+  the file when coordination is busy, publication probe
+  skips live writers and holds coordination, bounded wait
+  TimedOut wording verbatim).
+- `codex_rollout_reference_index.ml` (216 lines,
+  production): scan/scan_unarchived/filtered scans
+  (active duplicate wins without double counting,
+  compressed siblings hidden by plain files, filename
+  nomination vs metadata ownership, self history_base not
+  a reference).
+- Pins: `codex_rollout_thread_listing_surface_semantics.ml`
+  (952 lines, 26) and
+  `codex_rollout_search_lock_reference_surface_semantics.ml`
+  (652 lines, 18). Modelled deltas: async is its synchronous
+  body (streaming interleavings observed through the
+  progress observer; cancellation is a polled flag),
+  flock is an in-process registry plus lockf, guard drop
+  is explicit release, the 30s coordination wait is
+  exercised at a shortened bound, generated UUIDs are
+  fixed from_u128 values.
+
+Production deviations found by the pins and fixed in the
+production bodies (not the pins):
+
+- codex_protocol_types: task_complete with a known struct
+  codex_error_info variant but malformed payload
+  (active_turn_not_steerable with unknown turn_kind) is a
+  hard decode error; unknown future tags still decode to
+  Other so terminal records stay readable.
+- codex_rollout_thread_list: head-summary decode accepts
+  the numeric inner event tag 20 as user_message (and the
+  escaped outer tag), scanning past the head limit.
+- codex_rollout_filesystem: compress_rollout_file no
+  longer reports "rollout changed during compression"
+  when only ctime moved (own read under relatime/overlay
+  metacopy); len/mtime/perm changes still abort. This
+  was a pre-existing intermittent selfcheck failure.
+
+ococ overlap registered only (ococ has no codex rollout
+listing/search/writer-lock/reference-index surface);
+nothing reused.
+
+Remaining shallow pins: 337 (rollout 94, state 243,
+app-server-protocol 0).

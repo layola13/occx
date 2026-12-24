@@ -432,6 +432,23 @@ let compress_rollout_file path =
     | None -> Error ("rollout not found: " ^ plain)
     | Some before -> (
         let original = read_file_bytes plain in
+        (* Our own read can bump ctime alone (relatime atime
+           update / overlay metacopy); that is not a writer
+           changing the rollout. Re-baseline on a ctime-only
+           delta, keep detecting len/mtime/perm changes. *)
+        let before = ref before in
+        let unchanged () =
+          if same_rollout_file_state plain !before then true
+          else
+          match rollout_file_state plain with
+          | Some after
+            when after.rfs_len = !before.rfs_len
+                 && after.rfs_mtime = !before.rfs_mtime
+                 && after.rfs_perm = !before.rfs_perm ->
+              before := after;
+              true
+          | _ -> false
+        in
         match zstd_compress original with
         | Error e -> Error e
         | Ok comp -> (
@@ -440,7 +457,7 @@ let compress_rollout_file path =
             | Ok roundtrip when roundtrip <> original ->
                 Error "zstd verify failed: decoded bytes differ from rollout"
             | Ok _ ->
-                if not (same_rollout_file_state plain before) then
+                if not (unchanged ()) then
                   Error "rollout changed during compression"
                 else begin
                   let dir = Filename.dirname dest in
@@ -462,7 +479,7 @@ let compress_rollout_file path =
                       | Error e -> Error e
                       | Ok `Already_exists -> Ok dest
                       | Ok `Published ->
-                          if not (same_rollout_file_state plain before) then begin
+                          if not (unchanged ()) then begin
                             (try Sys.remove dest with _ -> ());
                             Error "rollout changed during compression"
                           end

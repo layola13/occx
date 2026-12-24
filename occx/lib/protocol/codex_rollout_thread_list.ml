@@ -556,9 +556,22 @@ let source_is_non_root_agent source =
 let source_is_guardian_review source =
   Db.is_guardian_review_source (J.to_string source)
 
+(* Persisted events may carry a numeric inner tag; 20 is
+   user_message (list.rs head-summary decode). *)
+let event_type_name event =
+  match J.opt_string event "type" with
+  | Some _ as name -> name
+  | None -> (
+      match J.find "type" event with
+      | Some value -> (
+          match J.as_int64 value with
+          | Some 20L -> Some "user_message"
+          | _ -> None)
+      | None -> None)
+
 (* event_msg_preview *)
 let event_msg_preview event =
-  match J.opt_string event "type" with
+  match event_type_name event with
   | Some "user_message" -> Db.user_message_preview event
   | Some "item_completed" -> (
       let item =
@@ -751,7 +764,7 @@ let read_head_summary lines filters =
                         | None -> ()
                         | Some preview ->
                             let is_user_message =
-                              match J.opt_string event "type" with
+                              match event_type_name event with
                               | Some "user_message" -> true
                               | Some "item_completed" ->
                                   let item =

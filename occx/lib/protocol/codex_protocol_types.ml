@@ -4287,6 +4287,24 @@ let event_msg_of_json j =
                 | _ -> None);
            })
   | Some ("task_complete" | "turn_complete") ->
+      (* Terminal records stay readable with unknown future
+         codex_error_info tags (serde other -> Other), but a
+         known struct variant with a malformed payload is a
+         hard decode error, not a silent None. *)
+      let error_info_check =
+        match J.find "error" j with
+        | Some (J.Object _ as e) -> (
+            match J.find "codex_error_info" e with
+            | None | Some J.Null -> Ok ()
+            | Some info -> (
+                match P.codex_error_info_of_json info with
+                | Ok _ -> Ok ()
+                | Error msg -> Error msg))
+        | _ -> Ok ()
+      in
+      (match error_info_check with
+       | Error msg -> Error msg
+       | Ok () ->
       Ok
         (Turn_complete_event
            {
@@ -4302,7 +4320,7 @@ let event_msg_of_json j =
              completed_at = J.opt_int64 j "completed_at";
              duration_ms = J.opt_int64 j "duration_ms";
              time_to_first_token_ms = J.opt_int64 j "time_to_first_token_ms";
-           })
+           }))
   | Some "token_count" ->
       Ok
         (Token_count_event
