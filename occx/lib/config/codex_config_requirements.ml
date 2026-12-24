@@ -2792,13 +2792,13 @@ let parse_config_server_table table =
   in
   let* base_url =
     match T.get "base_url" table with
-    | Some (T.String s) -> Ok s
+    | Some (T.String s) -> Ok (Some s)
     | Some v ->
         Error
           (Printf.sprintf
              "invalid type: %s, expected a string for key `base_url`"
              (T.type_name v))
-    | None -> Error "missing field `base_url`"
+    | None -> Ok None
   in
   let* oauth =
     match T.get "oauth" table with
@@ -2810,6 +2810,11 @@ let parse_config_server_table table =
         Error
           (Printf.sprintf "invalid type: %s, expected %s" (T.type_name v)
              config_server_oauth_expecting)
+  in
+  let* base_url =
+    match base_url with
+    | Some s -> Ok s
+    | None -> Error "missing field `base_url`"
   in
   let server = { base_url; oauth } in
   let* _normalized = validated_configured_base_url server in
@@ -3393,23 +3398,33 @@ let validate_remote_sandbox_config value =
       List.fold_left
         (fun acc item ->
           let* () = acc in
-          match get "hostname_patterns" item with
-          | Some (T.String _) ->
-              err "invalid type: string, expected a sequence for \
-                   `hostname_patterns`"
-          | Some patterns -> (
-              match string_list_of_value patterns with
-              | None ->
-                  err "invalid type for `hostname_patterns`, expected a list"
-              | Some _ -> (
-                  match get "allowed_sandbox_modes" item with
-                  | Some modes ->
-                      validate_enum_list "allowed_sandbox_modes" sandbox_modes
-                        modes
-                  | None ->
-                      err "missing field `allowed_sandbox_modes` in \
-                           remote_sandbox_config"))
-          | None -> err "missing field `hostname_patterns` in remote_sandbox_config")
+          let* () =
+            match get "hostname_patterns" item with
+            | None -> Ok ()
+            | Some (T.String _) ->
+                err "invalid type: string, expected a sequence for \
+                     `hostname_patterns`"
+            | Some patterns -> (
+                match string_list_of_value patterns with
+                | None ->
+                    err
+                      "invalid type for `hostname_patterns`, expected a \
+                       list"
+                | Some _ -> Ok ())
+          in
+          let* () =
+            match get "allowed_sandbox_modes" item with
+            | None -> Ok ()
+            | Some modes ->
+                validate_enum_list "allowed_sandbox_modes" sandbox_modes
+                  modes
+          in
+          if get "hostname_patterns" item = None then
+            err "missing field `hostname_patterns` in remote_sandbox_config"
+          else if get "allowed_sandbox_modes" item = None then
+            err "missing field `allowed_sandbox_modes` in \
+                 remote_sandbox_config"
+          else Ok ())
         (Ok ()) items
   | _ -> err "invalid type for `remote_sandbox_config`, expected a list"
 
@@ -3737,7 +3752,7 @@ let validate_apps value =
                   (match (get "format" source, get "type" source) with
                   | Some (T.String "detailed_message_search_v1"), Some (T.String _) ->
                       Ok ()
-                  | Some (T.String format), Some (T.String _) ->
+                  | Some (T.String format), _ when format <> "detailed_message_search_v1" ->
                       err
                         "unknown variant `%s` for `analytics_result_source.format`, expected `detailed_message_search_v1`"
                         format
@@ -3841,12 +3856,10 @@ let validate_otel_exporter context = function
       let* () = require_table (context ^ "." ^ kind) body in
       let* () =
         match get "endpoint" body with
-        | Some (T.String _) -> Ok ()
+        | None | Some (T.String _) -> Ok ()
         | Some _ ->
             err "invalid type for `%s.%s.endpoint`, expected a string"
               context kind
-        | None ->
-            err "missing field `endpoint` in `%s.%s`" context kind
       in
       let* () =
         match get "headers" body with
@@ -3872,19 +3885,33 @@ let validate_otel_exporter context = function
           | Some v ->
               validate_enum_field (context ^ ".otlp-http.protocol")
                 [ "binary"; "json" ] v
-          | None -> err "missing field `protocol` in `%s.otlp-http`" context
+          | None -> Ok ()
         else Ok ()
       in
-      (match get "tls" body with
-      | None -> Ok ()
-      | Some tls ->
-          let* () = require_table (context ^ "." ^ kind ^ ".tls") tls in
-          List.fold_left
-            (fun acc key ->
-              let* () = acc in
-              validate_string_field (context ^ "." ^ kind ^ ".tls") tls key)
-            (Ok ())
-            [ "ca-certificate"; "client-certificate"; "client-private-key" ])
+      let* () =
+        match get "tls" body with
+        | None -> Ok ()
+        | Some tls ->
+            let* () =
+              require_table (context ^ "." ^ kind ^ ".tls") tls
+            in
+            List.fold_left
+              (fun acc key ->
+                let* () = acc in
+                validate_string_field (context ^ "." ^ kind ^ ".tls") tls
+                  key)
+              (Ok ())
+              [
+                "ca-certificate";
+                "client-certificate";
+                "client-private-key";
+              ]
+      in
+      if get "endpoint" body = None then
+        err "missing field `endpoint` in `%s.%s`" context kind
+      else if kind = "otlp-http" && get "protocol" body = None then
+        err "missing field `protocol` in `%s.otlp-http`" context
+      else Ok ()
   | T.Table [ (kind, _) ] ->
       unknown_variant context
         "`none`, `gateway`, `statsig`, `otlp-http` or `otlp-grpc`"
@@ -4046,11 +4073,11 @@ let validate_gateway_requirements value =
   in
   let* base_url =
     match get "base_url" value with
-    | Some (T.String s) -> Ok s
+    | Some (T.String s) -> Ok (Some s)
     | Some v ->
         err "invalid type: %s, expected a string for key `base_url`"
           (T.type_name v)
-    | None -> err "missing field `base_url` in gateway"
+    | None -> Ok None
   in
   let* () = validate_string_field "gateway" value "name" in
   let* () = validate_bool_field "gateway" value "requires_openai_auth" in
@@ -4064,6 +4091,11 @@ let validate_gateway_requirements value =
         | Error message -> err "gateway.auth: %s" message)
     | Some v ->
         err "invalid type: %s, expected struct GatewayAuth" (T.type_name v)
+  in
+  let* base_url =
+    match base_url with
+    | Some s -> Ok s
+    | None -> err "missing field `base_url` in gateway"
   in
   let rename message =
     let needle = "config_server" in
@@ -4105,6 +4137,18 @@ let validate_gateway_requirements value =
    Handler variants
    are the serde-tagged HookHandlerConfig (command / mcp_tool /
    prompt / agent) with their typed optional fields. *)
+(* Round 26: serde derive reports present-field errors during the
+   map and missing-required only at end of map, in declaration
+   order.  Validators below check present fields first, then call
+   this for the required tail. *)
+let validate_missing_fields context value keys =
+  fold_ok
+    (fun key ->
+      if get key value = None then
+        err "missing field `%s` in %s" key context
+      else Ok ())
+    keys
+
 let validate_hook_handler context handler =
   let* () = require_table context handler in
   let opt_string key = validate_string_field context handler key in
@@ -4124,13 +4168,7 @@ let validate_hook_handler context handler =
   in
   match get "type" handler with
   | Some (T.String "command") ->
-      let* () =
-        match get "command" handler with
-        | Some (T.String _) -> Ok ()
-        | Some _ ->
-            err "invalid type for `%s.command`, expected a string" context
-        | None -> err "missing field `command` in %s" context
-      in
+      let* () = opt_string "command" in
       let* () =
         if
           get "commandWindows" handler <> None
@@ -4141,24 +4179,18 @@ let validate_hook_handler context handler =
       let* () = opt_string "commandWindows" in
       let* () = opt_string "command_windows" in
       let* () = opt_bool "async" in
-      common ()
+      let* () = common () in
+      validate_missing_fields context handler [ "command" ]
   | Some (T.String "mcp_tool") ->
-      let* () =
-        fold_ok
-          (fun key ->
-            match get key handler with
-            | Some (T.String _) -> Ok ()
-            | Some _ ->
-                err "invalid type for `%s.%s`, expected a string" context key
-            | None -> err "missing field `%s` in %s" key context)
-          [ "server"; "tool" ]
-      in
+      let* () = opt_string "server" in
+      let* () = opt_string "tool" in
       let* () =
         match get "input" handler with
         | None -> Ok ()
         | Some input -> require_table (context ^ ".input") input
       in
-      common ()
+      let* () = common () in
+      validate_missing_fields context handler [ "server"; "tool" ]
   | Some (T.String ("prompt" | "agent")) -> Ok ()
   | Some v ->
       unknown_variant (context ^ ".type")
@@ -4255,19 +4287,17 @@ let validate_mcp_server_requirement context value =
             validate_unknown_fields ~context:mcontext
               [ "executable"; "args" ] matcher
           in
+          let* () = validate_string_field mcontext matcher "executable" in
           let* () =
-            match get "executable" matcher with
-            | Some (T.String _) -> Ok ()
+            match get "args" matcher with
+            | Some (T.Array items) ->
+                fold_ok (validate_mcp_value_matcher (mcontext ^ ".args"))
+                  items
             | Some _ ->
-                err "invalid type for `%s.executable`, expected a string"
-                  mcontext
-            | None -> err "missing field `executable` in %s" mcontext
+                err "invalid type for `%s.args`, expected a list" mcontext
+            | None -> Ok ()
           in
-          (match get "args" matcher with
-          | Some (T.Array items) ->
-              fold_ok (validate_mcp_value_matcher (mcontext ^ ".args")) items
-          | Some _ -> err "invalid type for `%s.args`, expected a list" mcontext
-          | None -> err "missing field `args` in %s" mcontext)
+          validate_missing_fields mcontext matcher [ "executable"; "args" ]
       | _, Some (T.Table _ as matcher) ->
           validate_mcp_value_matcher (context ^ ".identity.url") matcher
       | _ ->
@@ -4423,34 +4453,30 @@ let validate_network_requirements ~context value =
         (fun injection ->
           let icontext = context ^ ".header_injections" in
           let* () = require_table icontext injection in
-          let* () =
-            match get "host" injection with
-            | Some (T.String _) -> Ok ()
-            | Some _ ->
-                err "invalid type for `%s.host`, expected a string" icontext
-            | None -> err "missing field `host` in %s" icontext
-          in
+          let* () = validate_string_field icontext injection "host" in
           let* () =
             fold_ok
               (fun key ->
-                match get key injection with
-                | None -> err "missing field `%s` in %s" key icontext
-                | Some _ -> validate_string_list_field icontext injection key)
+                validate_string_list_field icontext injection key)
               [ "methods"; "path_prefixes" ]
           in
-          match get "headers" injection with
-          | None -> err "missing field `headers` in %s" icontext
-          | Some headers ->
-              let hcontext = icontext ^ ".headers" in
-              let* () = require_table hcontext headers in
-              fold_ok
-                (fun (name, v) ->
-                  match v with
-                  | T.String _ -> Ok ()
-                  | _ ->
-                      err "invalid type for `%s.%s`, expected a string"
-                        hcontext name)
-                (entries_of headers))
+          let* () =
+            match get "headers" injection with
+            | None -> Ok ()
+            | Some headers ->
+                let hcontext = icontext ^ ".headers" in
+                let* () = require_table hcontext headers in
+                fold_ok
+                  (fun (name, v) ->
+                    match v with
+                    | T.String _ -> Ok ()
+                    | _ ->
+                        err "invalid type for `%s.%s`, expected a string"
+                          hcontext name)
+                  (entries_of headers)
+          in
+          validate_missing_fields icontext injection
+            [ "host"; "methods"; "path_prefixes"; "headers" ])
         injections
   | Some _ ->
       err "invalid type for `%s.header_injections`, expected a list" context
@@ -4476,11 +4502,6 @@ let validate_required_string context value key =
   | Some (T.String _) -> Ok ()
   | Some _ -> err "invalid type for `%s.%s`, expected a string" context key
   | None -> err "missing field `%s` in %s" key context
-
-let validate_required_string_list context value key =
-  match get key value with
-  | None -> err "missing field `%s` in %s" key context
-  | Some _ -> validate_string_list_field context value key
 
 let validate_opt_u16 context value key =
   match get key value with
@@ -4526,9 +4547,12 @@ let validate_credential_permissions context value =
             validate_unknown_fields ~context:rcontext
               [ "path"; "extract"; "url_prefixes" ] rule
           in
-          let* () = validate_required_string rcontext rule "path" in
+          let* () = validate_string_field rcontext rule "path" in
           let* () = validate_string_field rcontext rule "extract" in
-          validate_required_string_list rcontext rule "url_prefixes")
+          let* () =
+            validate_string_list_field rcontext rule "url_prefixes"
+          in
+          validate_missing_fields rcontext rule [ "path"; "url_prefixes" ])
         rules
   | Some _ -> err "invalid type for `%s.files`, expected a list" context
 
@@ -4560,11 +4584,6 @@ let validate_secret_source context value =
         "invalid type for `%s`, expected a table with exactly one of `env_var`, `file`"
         context
 
-let validate_required_secret_source context value key =
-  match get key value with
-  | None -> err "missing field `%s` in %s" key context
-  | Some source -> validate_secret_source (context ^ "." ^ key) source
-
 (* AwsSigV4Config (network-proxy): deny_unknown, required
    placeholder/region/service strings and secret sources,
    optional session_token source, port u16 and max_body_bytes
@@ -4587,12 +4606,15 @@ let validate_aws_sigv4 context value =
   in
   let* () =
     fold_ok
-      (fun key -> validate_required_string context value key)
+      (fun key -> validate_string_field context value key)
       [ "placeholder_access_key_id"; "region"; "service" ]
   in
   let* () =
     fold_ok
-      (fun key -> validate_required_secret_source context value key)
+      (fun key ->
+        match get key value with
+        | None -> Ok ()
+        | Some source -> validate_secret_source (context ^ "." ^ key) source)
       [ "access_key_id"; "secret_access_key" ]
   in
   let* () =
@@ -4602,7 +4624,15 @@ let validate_aws_sigv4 context value =
         validate_secret_source (context ^ ".session_token") source
   in
   let* () = validate_opt_u16 context value "port" in
-  validate_opt_nonnegative_int context value "max_body_bytes"
+  let* () = validate_opt_nonnegative_int context value "max_body_bytes" in
+  validate_missing_fields context value
+    [
+      "placeholder_access_key_id";
+      "region";
+      "service";
+      "access_key_id";
+      "secret_access_key";
+    ]
 
 (* BodySecretSubstitutionConfig + BodySecretReplacement
    (network-proxy): deny_unknown, required replacements list of
@@ -4617,7 +4647,7 @@ let validate_body_secret_substitution context value =
   in
   let* () =
     match get "replacements" value with
-    | None -> err "missing field `replacements` in %s" context
+    | None -> Ok ()
     | Some (T.Array replacements) ->
         fold_ok
           (fun replacement ->
@@ -4629,15 +4659,23 @@ let validate_body_secret_substitution context value =
                 replacement
             in
             let* () =
-              validate_required_string rcontext replacement "placeholder"
+              validate_string_field rcontext replacement "placeholder"
             in
-            validate_required_secret_source rcontext replacement "secret")
+            let* () =
+              match get "secret" replacement with
+              | None -> Ok ()
+              | Some source ->
+                  validate_secret_source (rcontext ^ ".secret") source
+            in
+            validate_missing_fields rcontext replacement
+              [ "placeholder"; "secret" ])
           replacements
     | Some _ ->
         err "invalid type for `%s.replacements`, expected a list" context
   in
   let* () = validate_opt_u16 context value "port" in
-  validate_opt_nonnegative_int context value "max_body_bytes"
+  let* () = validate_opt_nonnegative_int context value "max_body_bytes" in
+  validate_missing_fields context value [ "replacements" ]
 
 (* NetworkMitmToml custom Deserialize (permissions_toml.rs):
    unchecked shape first (version u8, hooks require
@@ -4705,30 +4743,34 @@ let validate_mitm context value =
               | Some _ ->
                   err "invalid type for `%s.ports`, expected a list" context
             in
-            let* () = validate_required_string context hook "host" in
+            let* () = validate_string_field context hook "host" in
             let* () =
               fold_ok
-                (fun key -> validate_required_string_list context hook key)
+                (fun key -> validate_string_list_field context hook key)
                 [ "methods"; "path_prefixes"; "action" ]
             in
-            fold_ok
-              (fun key ->
-                match get key hook with
-                | None -> Ok ()
-                | Some table ->
-                    let mcontext = context ^ "." ^ key in
-                    let* () = require_table mcontext table in
-                    fold_ok
-                      (fun (entry, values) ->
-                        match string_list_of_value values with
-                        | Some _ -> Ok ()
-                        | None ->
-                            err
-                              "invalid type for `%s.%s`, expected a list \
-                               of strings"
-                              mcontext entry)
-                      (entries_of table))
-              [ "query"; "headers" ])
+            let* () =
+              fold_ok
+                (fun key ->
+                  match get key hook with
+                  | None -> Ok ()
+                  | Some table ->
+                      let mcontext = context ^ "." ^ key in
+                      let* () = require_table mcontext table in
+                      fold_ok
+                        (fun (entry, values) ->
+                          match string_list_of_value values with
+                          | Some _ -> Ok ()
+                          | None ->
+                              err
+                                "invalid type for `%s.%s`, expected a \
+                                 list of strings"
+                                mcontext entry)
+                        (entries_of table))
+                [ "query"; "headers" ]
+            in
+            validate_missing_fields context hook
+              [ "host"; "methods"; "path_prefixes"; "action" ])
           (entries_of hooks)
   in
   let* () =
@@ -5060,15 +5102,11 @@ let validate_permissions_toml value =
    args default, timeout_ms NonZeroU64 with default. *)
 let validate_command_config context value =
   let* () = require_table context value in
-  let* () =
-    match get "command" value with
-    | Some (T.String _) -> Ok ()
-    | Some _ ->
-        err "invalid type for `%s.command`, expected a string" context
-    | None -> err "missing field `command`"
-  in
+  let* () = validate_string_field context value "command" in
   let* () = validate_string_list_field context value "args" in
-  validate_opt_nonzero_int context value "timeout_ms"
+  let* () = validate_opt_nonzero_int context value "timeout_ms" in
+  if get "command" value = None then err "missing field `command`"
+  else Ok ()
 
 (* GatewayOAuthConfig is untagged + deny_unknown: exactly one of
    OAuth settings (authorization_url/token_url/client_id required)
@@ -5143,7 +5181,7 @@ let validate_gateway_oauth context value =
       in
       let* () =
         fold_ok
-          (fun key -> validate_required_string context value key)
+          (fun key -> validate_string_field context value key)
           [ "authorization_url"; "token_url"; "client_id" ]
       in
       let* () =
@@ -5161,7 +5199,9 @@ let validate_gateway_oauth context value =
               [ "keyring"; "file" ] v
       in
       let* () = validate_gateway_delivery context value "delivery" in
-      validate_openai_delivery context value
+      let* () = validate_openai_delivery context value in
+      validate_missing_fields context value
+        [ "authorization_url"; "token_url"; "client_id" ]
 
 (* ModelProviderInfo full typing.  Per-layer fragments are exempt
    (model_providers is removed before per-layer validation, as
@@ -5221,19 +5261,15 @@ let validate_model_provider context value =
     | Some auth ->
         let acontext = context ^ ".auth" in
         let* () = require_table acontext auth in
-        let* () =
-          match get "command" auth with
-          | Some (T.String _) -> Ok ()
-          | Some _ ->
-              err "invalid type for `%s.command`, expected a string" acontext
-          | None -> err "missing field `command`"
-        in
+        let* () = validate_string_field acontext auth "command" in
         let* () = validate_string_list_field acontext auth "args" in
         let* () = validate_opt_nonzero_int acontext auth "timeout_ms" in
         let* () =
           validate_opt_nonnegative_int acontext auth "refresh_interval_ms"
         in
-        validate_string_field acontext auth "cwd"
+        let* () = validate_string_field acontext auth "cwd" in
+        if get "command" auth = None then err "missing field `command`"
+        else Ok ()
   in
   let* () =
     match get "aws" value with
@@ -5357,29 +5393,7 @@ let validate_requirements_toml raw =
                             require_table
                               "allowed_approval_policies.granular" config
                           in
-                          List.fold_left
-                            (fun acc field ->
-                              let* () = acc in
-                              let required =
-                                List.mem field
-                                  [
-                                    "sandbox_approval";
-                                    "rules";
-                                    "mcp_elicitations";
-                                  ]
-                              in
-                              match get field config with
-                              | Some (T.Boolean _) -> Ok ()
-                              | None when not required -> Ok ()
-                              | None ->
-                                  err
-                                    "missing field `%s` in granular approval config"
-                                    field
-                              | Some _ ->
-                                  err
-                                    "invalid type for `granular.%s`, expected a boolean"
-                                    field)
-                            (Ok ())
+                          let fields =
                             [
                               "sandbox_approval";
                               "rules";
@@ -5387,6 +5401,31 @@ let validate_requirements_toml raw =
                               "request_permissions";
                               "mcp_elicitations";
                             ]
+                          in
+                          let* () =
+                            List.fold_left
+                              (fun acc field ->
+                                let* () = acc in
+                                match get field config with
+                                | None | Some (T.Boolean _) -> Ok ()
+                                | Some _ ->
+                                    err
+                                      "invalid type for `granular.%s`, \
+                                       expected a boolean"
+                                      field)
+                              (Ok ()) fields
+                          in
+                          List.fold_left
+                            (fun acc field ->
+                              let* () = acc in
+                              if get field config = None then
+                                err
+                                  "missing field `%s` in granular approval \
+                                   config"
+                                  field
+                              else Ok ())
+                            (Ok ())
+                            [ "sandbox_approval"; "rules"; "mcp_elicitations" ]
                       | T.Table [ (other, _) ] ->
                           unknown_variant "allowed_approval_policies"
                             "one of `untrusted`, `on-failure`, \

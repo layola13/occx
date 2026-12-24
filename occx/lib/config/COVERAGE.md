@@ -6651,3 +6651,76 @@ valid/decode_ok boolean helpers remain where the exact value is
 already pinned by sibling assertions; async transport / OAuth
 session manager / production-loader timing stay with their
 owning tracks.
+
+## Completeness deepening round 26 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); no new check
+names, remaining unregistered 0, blocked 0.  No new file.
+
+Cluster: serde present-field error precedence over
+missing-required (cfg-290's rule, remaining arms).  67 exact pins
+deepened inside existing checks (33 config.toml decode pins in
+the pass16 check, 34 requirements typed-validator pins in the
+managed-permission-profiles check).
+
+Production fixes from the deepened pins:
+- config.toml decode: granular approval reported missing
+  sandbox_approval/rules/mcp_elicitations before ill-typed
+  present fields; present fields now decode in document order
+  first (unknown keys still ignored).  Provider auth,
+  credential_export/auth_refresh and gateway_oauth likewise
+  reported missing command / authorization_url / token_url /
+  client_id before ill-typed args/timeout/cwd/scopes/
+  redirect_port; present fields now error first, missing is
+  reported in declaration order.
+- McpServerEnvVar is untagged + deny_unknown_fields upstream:
+  {source} without name, non-string name/source, unknown keys
+  and non-string scalars were accepted or reported as missing
+  field `name`; all now fail as data-did-not-match-any-variant
+  of untagged enum McpServerEnvVar.
+- ThreadStoreToml (internally tagged): in_memory without id
+  loaded, and a non-string id was unchecked; both now error at
+  the parent path.  local / in_memory extra keys stay ignored,
+  unknown type keeps the variant list.
+- Hook handlers (config.toml): missing command/server/tool was
+  reported before ill-typed timeout/onFailure/input and before
+  the commandWindows duplicate; present-field and duplicate
+  errors now win, with command_windows canonicalized as a serde
+  alias so duplicate-vs-type order follows document order.
+- Flatten-buffered required tables (mitm hooks/actions,
+  credential files, injected headers) and FRequiredTable
+  reported missing-required before present-field errors, unlike
+  their non-flat arms; both now check present fields first.
+- Requirements typed validator: otel exporter, gateway,
+  config_server, hook handlers, mcp command matcher, network
+  header_injections, credential files, aws_sigv4 /
+  body_secret_substitution / replacements, mitm hooks, provider
+  auth, credential-export command configs, gateway_oauth,
+  granular approval policies and remote_sandbox_config all
+  reported missing-required before ill-typed present fields;
+  present fields now error first and missing fields report in
+  declaration order.  App tool analytics_result_source now
+  reports an unknown format variant before the missing
+  format/type tail.
+
+ococ overlap registration (registration only, no linking):
+serde missing-field precedence / untagged env-var shape /
+thread-store id have no verified ococ counterpart beyond
+topic-only overlaps registered in earlier rounds; no reuse was
+available this round.
+
+Verification this round: parse-checked only
+(ocamlc -stop-after parsing on the four touched files); dune
+not run per round instructions, coordinator to run the suite.
+Remaining: 0 unregistered, 0 blocked.  Long tail, honestly:
+requirements validators still check present fields in hardcoded
+field order rather than document order (only missing-required
+moved to the end); internally-tagged missing-tag / unknown-tag
+still win over buffered content errors, as upstream;
+Windows-convention deny_read resolution stays with the
+supplied-facts modules; HOME="" is treated as no home;
+valid/decode_ok boolean helpers remain where the exact value is
+already pinned by sibling assertions; async transport / OAuth
+session manager / production-loader timing stay with their
+owning tracks.

@@ -3982,7 +3982,193 @@ code_mode = { enabled = true }
      && err "[otel.exporter.otlp-http.headers]\nx = 5\n"
         = Some
             ( [ "otel"; "exporter"; "headers"; "x" ],
-              "invalid type: integer `5`, expected a string" ));
+              "invalid type: integer `5`, expected a string" )
+     (* round 26: present-field errors beat missing-required in
+        the remaining decode arms (granular, env_vars untagged
+        shape, provider auth/credential-export/gateway_oauth,
+        thread store id, hook handlers, flatten-buffered mitm /
+        credential required tables) *)
+     && List.for_all
+          (fun (src, expected) -> err src = expected)
+          [
+            ( "[approval_policy.granular]\nrules = \"x\"\n",
+              Some
+                ( [ "approval_policy"; "rules" ],
+                  "invalid type: string \"x\", expected a boolean" ) );
+            ( "[approval_policy.granular]\nsandbox_approval = true\n\
+               skill_approval = \"x\"\n",
+              Some
+                ( [ "approval_policy"; "skill_approval" ],
+                  "invalid type: string \"x\", expected a boolean" ) );
+            ( "[approval_policy.granular]\nsandbox_approval = true\n\
+               rules = true\nrequest_permissions = 1\n",
+              Some
+                ( [ "approval_policy"; "request_permissions" ],
+                  "invalid type: integer `1`, expected a boolean" ) );
+            ( "[approval_policy.granular]\nbogus = 1\n",
+              Some ([ "approval_policy" ], "missing field `sandbox_approval`")
+            );
+            ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+               env_vars = [{source = \"local\"}]\n",
+              Some
+                ( [ "mcp_servers"; "x"; "env_vars" ],
+                  "data did not match any variant of untagged enum \
+                   McpServerEnvVar" ) );
+            ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+               env_vars = [{name = 1}]\n",
+              Some
+                ( [ "mcp_servers"; "x"; "env_vars" ],
+                  "data did not match any variant of untagged enum \
+                   McpServerEnvVar" ) );
+            ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+               env_vars = [{name = \"A\", bogus = 1}]\n",
+              Some
+                ( [ "mcp_servers"; "x"; "env_vars" ],
+                  "data did not match any variant of untagged enum \
+                   McpServerEnvVar" ) );
+            ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+               env_vars = [{name = \"A\", source = 1}]\n",
+              Some
+                ( [ "mcp_servers"; "x"; "env_vars" ],
+                  "data did not match any variant of untagged enum \
+                   McpServerEnvVar" ) );
+            ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nenv_vars = [1]\n",
+              Some
+                ( [ "mcp_servers"; "x"; "env_vars" ],
+                  "data did not match any variant of untagged enum \
+                   McpServerEnvVar" ) );
+            ( "[model_providers.p.auth]\nargs = \"x\"\n",
+              Some
+                ( [ "model_providers"; "p"; "auth"; "args" ],
+                  "invalid type: string \"x\", expected a sequence" ) );
+            ( "[model_providers.p.auth]\ntimeout_ms = 0\n",
+              Some
+                ( [ "model_providers"; "p"; "auth"; "timeout_ms" ],
+                  "invalid value: integer `0`, expected a nonzero u64" ) );
+            ( "[model_providers.p.auth]\ncwd = 1\n",
+              Some
+                ( [ "model_providers"; "p"; "auth"; "cwd" ],
+                  "invalid type: integer `1`, expected path string" ) );
+            ( "[model_providers.p.aws.credential_export]\nargs = [1]\n",
+              Some
+                ( [
+                    "model_providers";
+                    "p";
+                    "aws";
+                    "credential_export";
+                    "args";
+                  ],
+                  "invalid type: integer `1`, expected a string" ) );
+            ( "[model_providers.p.aws.auth_refresh]\ntimeout_ms = -1\n",
+              Some
+                ( [
+                    "model_providers";
+                    "p";
+                    "aws";
+                    "auth_refresh";
+                    "timeout_ms";
+                  ],
+                  "invalid value: integer `-1`, expected a nonzero u64" )
+            );
+            ( "[model_providers.p.gateway_oauth]\nscopes = \"x\"\n",
+              Some
+                ( [ "model_providers"; "p"; "gateway_oauth"; "scopes" ],
+                  "invalid type: string \"x\", expected a sequence" ) );
+            ( "[model_providers.p.gateway_oauth]\n\
+               authorization_url = \"https://a\"\nredirect_port = 70000\n",
+              Some
+                ( [
+                    "model_providers";
+                    "p";
+                    "gateway_oauth";
+                    "redirect_port";
+                  ],
+                  "invalid value: integer `70000`, expected u16" ) );
+            ( "[model_providers.p.gateway_oauth]\n\
+               authorization_url = \"https://a\"\n\
+               token_url = \"https://t\"\ndevice_authorization_url = 1\n",
+              Some
+                ( [
+                    "model_providers";
+                    "p";
+                    "gateway_oauth";
+                    "device_authorization_url";
+                  ],
+                  "invalid type: integer `1`, expected a string" ) );
+            ( "[experimental_thread_store]\ntype = \"in_memory\"\n",
+              Some ([ "experimental_thread_store" ], "missing field `id`") );
+            ( "[experimental_thread_store]\ntype = \"in_memory\"\nid = 1\n",
+              Some
+                ( [ "experimental_thread_store" ],
+                  "invalid type: integer `1`, expected a string" ) );
+            ( "[experimental_thread_store]\ntype = \"local\"\nbogus = 1\n",
+              None );
+            ( "[experimental_thread_store]\ntype = \"in_memory\"\n\
+               id = \"x\"\nbogus = 1\n",
+              None );
+            ( "[experimental_thread_store]\ntype = \"bogus\"\n",
+              Some
+                ( [ "experimental_thread_store"; "type" ],
+                  "unknown variant `bogus`, expected `local` or \
+                   `in_memory`" ) );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = \"command\"\n\
+               timeout = -1\n",
+              Some
+                ( [ "hooks" ],
+                  "invalid value: integer `-1`, expected u64" ) );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = \"command\"\n\
+               onFailure = \"bogus\"\n",
+              Some
+                ( [ "hooks" ],
+                  "unknown variant `bogus`, expected `continue` or \
+                   `block`" ) );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = \"mcp_tool\"\n\
+               tool = \"t\"\ninput = 1\n",
+              Some
+                ([ "hooks" ], "invalid type: integer `1`, expected a map")
+            );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = \"mcp_tool\"\n\
+               server = \"s\"\ntimeout = \"x\"\n",
+              Some
+                ( [ "hooks" ],
+                  "invalid type: string \"x\", expected u64" ) );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = \"command\"\n\
+               command = \"c\"\ncommandWindows = 1\n\
+               command_windows = \"x\"\n",
+              Some
+                ( [ "hooks" ],
+                  "invalid type: integer `1`, expected a string" ) );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = \"command\"\n\
+               command = \"c\"\ncommand_windows = \"x\"\n\
+               commandWindows = 1\n",
+              Some ([ "hooks" ], "duplicate field `commandWindows`") );
+            ( "[permissions.build.credentials]\n\
+               files = [{extract = 7}]\n",
+              Some
+                ( [ "permissions" ],
+                  "invalid type: integer `7`, expected a string" ) );
+            ( "[permissions.build.network.mitm.hooks.h]\n\
+               methods = \"GET\"\npath_prefixes = [\"/\"]\n\
+               action = [\"a\"]\n",
+              Some
+                ( [ "permissions" ],
+                  "invalid type: string \"GET\", expected a sequence" )
+            );
+            ( "[permissions.build.network.mitm.actions.a.\
+               body_secret_substitution]\nport = 70000\n",
+              Some
+                ( [ "permissions" ],
+                  "invalid value: integer `70000`, expected u16" ) );
+            ( "[permissions.build.network.mitm.actions.a.aws_sigv4]\n\
+               placeholder_access_key_id = \"M\"\nport = -1\n",
+              Some
+                ( [ "permissions" ],
+                  "invalid value: integer `-1`, expected u16" ) );
+            ( "[[skills.config]]\npath = 1\n",
+              Some
+                ( [ "skills"; "config"; "path" ],
+                  "invalid type: integer `1`, expected path string" ) );
+          ]);
 
   (* pass 17 scan, new coverage (51-case bootstrap decode sweep,
      oracle-probed): approval variant list carries the on-failure

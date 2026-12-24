@@ -619,6 +619,156 @@ let () =
              future_constraint = true\n";
             "[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nschemes = ['https']\nports = [443]\nmethods = ['PUT']\npath_prefixes = ['/']\naction = ['sign', 'body']\n[permissions.build.network.mitm.actions.sign.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\nsession_token = {env_var = 'TOK'}\nport = 443\nmax_body_bytes = 1024\n[permissions.build.network.mitm.actions.body.body_secret_substitution]\nport = 443\nmax_body_bytes = 1024\nreplacements = [{placeholder = 'codex-secret-0123456789abcdef', secret = {env_var = 'S'}}]\n";
             "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a']\n[permissions.build.network.mitm.actions.a]\nstrip_request_headers = ['x-a']\n";
+          ]
+     (* round 26: present-field errors beat missing-required in
+        the typed validator (otel exporter, gateway/config_server,
+        hooks, mcp command matcher, header injections, credential
+        files, mitm payloads/hooks, provider auth/credential
+        export/gateway_oauth, granular, remote sandbox, app tool
+        result source) *)
+     && List.for_all
+          (fun (src, expected) -> invalid_exact src expected)
+          [
+            ( "[otel.exporter.otlp-http]\nprotocol = 'xml'\n",
+              "unknown variant `xml` for \
+               `otel.exporter.otlp-http.protocol`, expected `binary`, \
+               `json`" );
+            ( "[otel.exporter.otlp-http]\nprotocol = 'binary'\n\
+               headers = {auth = 1}\n",
+              "invalid type for \
+               `otel.exporter.otlp-http.headers.auth`, expected a string"
+            );
+            ( "[otel.exporter.otlp-http]\nendpoint = 'https://x'\n\
+               tls = {ca-certificate = 1}\n",
+              "invalid type for \
+               `otel.exporter.otlp-http.tls.ca-certificate`, expected a \
+               string" );
+            ( "[otel.exporter.otlp-http]\n",
+              "missing field `endpoint` in `otel.exporter.otlp-http`" );
+            ( "[gateway]\nname = 1\n",
+              "invalid type for `gateway.name`, expected a string" );
+            ( "[gateway]\nrequires_openai_auth = 'yes'\n",
+              "invalid type for `gateway.requires_openai_auth`, expected \
+               a boolean" );
+            ( "[gateway]\nauth = 1\n",
+              "invalid type: integer, expected struct GatewayAuth" );
+            ( "[config_server]\noauth = 1\n",
+              "invalid type: integer, expected OAuth settings with both \
+               authorization_url and token_url (and client_id), or \
+               neither endpoint for discovery" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+               timeout = -1\n",
+              "invalid type for `hooks.PreToolUse.hooks.timeout`, \
+               expected a nonnegative integer" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'mcp_tool'\n\
+               tool = 't'\ninput = 1\n",
+              "invalid type for `hooks.PreToolUse.hooks.input`, expected \
+               a table" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'mcp_tool'\n\
+               server = 's'\nonFailure = 'bogus'\n",
+              "unknown variant `bogus` for \
+               `hooks.PreToolUse.hooks.onFailure`, expected one of \
+               `continue`, `block`" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+               commandWindows = 'a'\ncommand_windows = 'b'\n",
+              "duplicate field `commandWindows` in \
+               hooks.PreToolUse.hooks" );
+            ( "[mcp_servers.docs.identity.command]\n\
+               args = [{match = 'exact'}]\n",
+              "missing field `value` in \
+               mcp_servers.docs.identity.command.args (exact matcher)" );
+            ( "[mcp_servers.docs.identity.command]\nexecutable = 1\n",
+              "invalid type for \
+               `mcp_servers.docs.identity.command.executable`, expected \
+               a string" );
+            ( "[network_proxy]\nheader_injections = \
+               [{methods = 'GET', path_prefixes = [], headers = {}}]\n",
+              "invalid type for `network_proxy.header_injections.methods`, \
+               expected a list of strings" );
+            ( "[network_proxy]\nheader_injections = \
+               [{host = 'a.test', path_prefixes = [], \
+               headers = {x = 1}}]\n",
+              "invalid type for \
+               `network_proxy.header_injections.headers.x`, expected a \
+               string" );
+            ( "[network_proxy]\nheader_injections = [{host = 1, \
+               methods = [], path_prefixes = []}]\n",
+              "invalid type for `network_proxy.header_injections.host`, \
+               expected a string" );
+            ( "[network_proxy]\nheader_injections = [{}]\n",
+              "missing field `host` in network_proxy.header_injections" );
+            ( "[permissions.credentials]\nfiles = [{extract = 1}]\n",
+              "invalid type for `permissions.credentials.files.extract`, \
+               expected a string" );
+            ( "[permissions.credentials]\nfiles = [{path = 1}]\n",
+              "invalid type for `permissions.credentials.files.path`, \
+               expected a string" );
+            ( "[permissions.build.network.mitm]\nversion = 2\n\
+               [permissions.build.network.mitm.actions.a.aws_sigv4]\n\
+               placeholder_access_key_id = 'M'\nport = 70000\n",
+              "invalid value: integer `70000`, expected u16 for \
+               `permissions.build.network.mitm.actions.a.aws_sigv4.port`"
+            );
+            ( "[permissions.build.network.mitm]\nversion = 2\n\
+               [permissions.build.network.mitm.actions.a.\
+               body_secret_substitution]\nmax_body_bytes = -1\n",
+              "invalid type for \
+               `permissions.build.network.mitm.actions.a.\
+               body_secret_substitution.max_body_bytes`, expected a \
+               nonnegative integer" );
+            ( "[permissions.build.network.mitm]\nversion = 2\n\
+               [permissions.build.network.mitm.actions.a.\
+               body_secret_substitution]\n\
+               replacements = [{secret = {env_var = 7}}]\n",
+              "invalid type for \
+               `permissions.build.network.mitm.actions.a.\
+               body_secret_substitution.replacements.secret.env_var`, \
+               expected a string" );
+            ( "[permissions.build.network.mitm.hooks.h]\n\
+               methods = ['GET']\npath_prefixes = ['/']\n\
+               action = ['a']\nquery = {q = 'x'}\n",
+              "invalid type for \
+               `permissions.build.network.mitm.hooks.h.query.q`, \
+               expected a list of strings" );
+            ( "[model_providers.p.auth]\nargs = 'x'\n",
+              "invalid type for `model_providers.p.auth.args`, expected a \
+               list of strings" );
+            ( "[model_providers.p.aws.credential_export]\n\
+               timeout_ms = 0\n",
+              "invalid type for \
+               `model_providers.p.aws.credential_export.timeout_ms`, \
+               expected a nonzero integer" );
+            ( "[model_providers.p.gateway_oauth]\nredirect_port = 70000\n",
+              "invalid value: integer `70000`, expected u16 for \
+               `model_providers.p.gateway_oauth.redirect_port`" );
+            ( "[model_providers.p.gateway_oauth]\n\
+               authorization_url = 'https://a'\n\
+               token_url = 'https://t'\nscopes = 'x'\n",
+              "invalid type for `model_providers.p.gateway_oauth.scopes`, \
+               expected a list of strings" );
+            ( "allowed_approval_policies = [{granular = \
+               {rules = true, skill_approval = 'x'}}]\n",
+              "invalid type for `granular.skill_approval`, expected a \
+               boolean" );
+            ( "allowed_approval_policies = [{granular = \
+               {sandbox_approval = true, rules = true, \
+               request_permissions = 1}}]\n",
+              "invalid type for `granular.request_permissions`, expected \
+               a boolean" );
+            ( "remote_sandbox_config = [{allowed_sandbox_modes = \
+               ['bogus']}]\n",
+              "unknown variant `bogus` for `allowed_sandbox_modes`" );
+            ( "remote_sandbox_config = [{hostname_patterns = 'x'}]\n",
+              "invalid type: string, expected a sequence for \
+               `hostname_patterns`" );
+            ( "remote_sandbox_config = [{}]\n",
+              "missing field `hostname_patterns` in \
+               remote_sandbox_config" );
+            ( "[apps.a.tools.t.analytics_result_source]\n\
+               format = 'bogus'\n",
+              "unknown variant `bogus` for \
+               `analytics_result_source.format`, expected \
+               `detailed_message_search_v1`" );
           ]);
   check "deserialize_allow_appshots"
     (get [ "allow_appshots" ] "allow_appshots = true\n"

@@ -707,6 +707,30 @@ let decode_approval_value path value =
               skill_approval/request_permissions default false.
               Field type errors report approval_policy.<field> -- the
               externally-tagged variant key is not a path segment. *)
+           (* serde derive: present fields decode in document
+              order, missing-required is reported only at end of
+              map (round 26) *)
+           let present_check =
+             List.fold_left
+               (fun acc (k, v) ->
+                 let* () = acc in
+                 if
+                   List.mem k
+                     [
+                       "sandbox_approval";
+                       "rules";
+                       "skill_approval";
+                       "request_permissions";
+                       "mcp_elicitations";
+                     ]
+                 then
+                   match v with
+                   | T.Boolean _ -> Ok ()
+                   | _ -> invalid_type (path @ [ k ]) v "a boolean"
+                 else Ok ())
+               (Ok ()) g
+           in
+           let* () = present_check in
            let get_bool k default =
              match List.assoc_opt k g with
              | Some (T.Boolean b) -> Ok b
@@ -798,10 +822,26 @@ let decode_mcp_server name raw =
               | [] -> Ok (List.rev acc)
               | T.String s :: rest -> go (s :: acc) rest
               | T.Table e :: rest -> (
-                  match List.assoc_opt "name" e with
-                  | Some (T.String s) -> go (s :: acc) rest
-                  | _ -> err (path @ [ "env_vars" ]) "missing field `name`")
-              | v :: _ -> invalid_type (path @ [ "env_vars" ]) v "a string"
+                  (* McpServerEnvVar is untagged + deny_unknown:
+                     {name, source?} strings only, anything else
+                     matches no variant (round 26) *)
+                  match
+                    ( List.assoc_opt "name" e,
+                      List.assoc_opt "source" e,
+                      List.for_all
+                        (fun (k, _) -> k = "name" || k = "source")
+                        e )
+                  with
+                  | Some (T.String s), (None | Some (T.String _)), true ->
+                      go (s :: acc) rest
+                  | _ ->
+                      err (path @ [ "env_vars" ])
+                        "data did not match any variant of untagged \
+                         enum McpServerEnvVar")
+              | _ :: _ ->
+                  err (path @ [ "env_vars" ])
+                    "data did not match any variant of untagged enum \
+                     McpServerEnvVar"
             in
             go [] xs
         | Some v -> invalid_type (path @ [ "env_vars" ]) v "a sequence"
@@ -1198,38 +1238,34 @@ let decode_model_provider id raw =
       let* _ = opt_bool_at path raw "supports_websockets" in
       let* _ = opt_bool_at path raw "supports_standalone_web_search" in
       let credential_export_at cpath cfg =
-        (* CredentialExportConfig: command required *)
-        match T.get "command" cfg with
-        | None -> err cpath "missing field `command`"
-        | Some _ ->
-            let* _ = opt_string_at cpath cfg "command" in
-            let* _ = opt_string_list_at cpath cfg "args" in
-            (match T.get "timeout_ms" cfg with
-             | None -> Ok ()
-             | Some (T.Integer i) ->
-                 if i <= 0L then
-                   err (cpath @ [ "timeout_ms" ])
-                     (Printf.sprintf
-                        "invalid value: integer `%Ld`, expected a \
-                         nonzero u64"
-                        i)
-                 else Ok ()
-             | Some v ->
-                 invalid_type (cpath @ [ "timeout_ms" ]) v
-                   "a nonzero u64")
+        (* CredentialExportConfig: command required; present-field
+           errors beat missing-required (round 26) *)
+        let* _ = opt_string_at cpath cfg "command" in
+        let* _ = opt_string_list_at cpath cfg "args" in
+        let* () =
+          match T.get "timeout_ms" cfg with
+          | None -> Ok ()
+          | Some (T.Integer i) ->
+              if i <= 0L then
+                err (cpath @ [ "timeout_ms" ])
+                  (Printf.sprintf
+                     "invalid value: integer `%Ld`, expected a \
+                      nonzero u64"
+                     i)
+              else Ok ()
+          | Some v ->
+              invalid_type (cpath @ [ "timeout_ms" ]) v "a nonzero u64"
+        in
+        if T.get "command" cfg = None then
+          err cpath "missing field `command`"
+        else Ok ()
       in
       let* () =
         match T.get "auth" raw with
         | None -> Ok ()
         | Some (T.Table _ as auth) ->
             let apath = path @ [ "auth" ] in
-            let* () =
-              match T.get "command" auth with
-              | None -> err apath "missing field `command`"
-              | Some _ ->
-                  let* _ = opt_string_at apath auth "command" in
-                  Ok ()
-            in
+            let* _ = opt_string_at apath auth "command" in
             let* _ = opt_string_list_at apath auth "args" in
             let* () =
               match T.get "timeout_ms" auth with
@@ -1250,10 +1286,15 @@ let decode_model_provider id raw =
               opt_int_at ~expected:"u64" apath auth
                 "refresh_interval_ms"
             in
-            (match T.get "cwd" auth with
-             | None -> Ok ()
-             | Some (T.String _) -> Ok ()
-             | Some v -> invalid_type (apath @ [ "cwd" ]) v "path string")
+            let* () =
+              match T.get "cwd" auth with
+              | None -> Ok ()
+              | Some (T.String _) -> Ok ()
+              | Some v -> invalid_type (apath @ [ "cwd" ]) v "path string"
+            in
+            if T.get "command" auth = None then
+              err apath "missing field `command`"
+            else Ok ()
         | Some v ->
             invalid_type (path @ [ "auth" ]) v
               "struct ModelProviderAuthInfo"
@@ -1299,7 +1340,7 @@ let decode_model_provider id raw =
                   invalid_type (gpath @ [ "credential_export" ]) v
                     "struct CredentialExportConfig"
               | None -> Ok ()
-            else
+            else begin
               let fields =
                 [
                   "authorization_url";
@@ -1326,23 +1367,24 @@ let decode_model_provider id raw =
                               (List.map (Printf.sprintf "`%s`") fields)))
               in
               let* () = unknown entries in
-              let required key =
-                match T.get key gw with
-                | None -> err gpath (Printf.sprintf "missing field `%s`" key)
-                | Some _ ->
-                    let* _ = opt_string_at gpath gw key in
-                    Ok ()
-              in
-              let* () = required "authorization_url" in
-              let* () = required "token_url" in
-              let* () = required "client_id" in
+              let* _ = opt_string_at gpath gw "authorization_url" in
+              let* _ = opt_string_at gpath gw "token_url" in
+              let* _ = opt_string_at gpath gw "client_id" in
               let* _ = opt_string_at gpath gw "device_authorization_url" in
               let* _ = opt_string_at gpath gw "resource" in
               let* _ = opt_string_list_at gpath gw "scopes" in
               let* _ =
                 opt_int_at ~expected:"u16" gpath gw "redirect_port"
               in
-              Ok ()
+              match
+                List.find_opt
+                  (fun key -> T.get key gw = None)
+                  [ "authorization_url"; "token_url"; "client_id" ]
+              with
+              | Some key ->
+                  err gpath (Printf.sprintf "missing field `%s`" key)
+              | None -> Ok ()
+            end
         | Some v ->
             invalid_type (path @ [ "gateway_oauth" ]) v
               "enum GatewayOAuthConfig"
@@ -2286,6 +2328,7 @@ let serde_field_aliases =
       "ignore_large_untracked_files" );
     ( "large_untracked_dir_warning_threshold",
       "ignore_large_untracked_dirs" );
+    ("command_windows", "commandWindows");
   ]
 
 let canonical_field_name fields key =
@@ -2424,10 +2467,13 @@ let rec check_value path check value =
   | FTable (_name, fields), T.Table entries ->
       check_table_fields path fields entries
   | FTable (name, _), v -> invalid_type path v ("struct " ^ name)
-  | FRequiredTable (_name, required, fields), T.Table entries ->
-      if not (List.mem_assoc required entries) then
-        err path (Printf.sprintf "missing field `%s`" required)
-      else check_table_fields path fields entries
+  | FRequiredTable (_name, required, fields), T.Table entries -> (
+      match check_table_fields path fields entries with
+      | Error _ as e -> e
+      | Ok () ->
+          if not (List.mem_assoc required entries) then
+            err path (Printf.sprintf "missing field `%s`" required)
+          else Ok ())
   | FRequiredTable (name, _, _), v ->
       invalid_type path v ("struct " ^ name)
   | FMapOf (name, fields), T.Table entries ->
@@ -2585,8 +2631,17 @@ let rec check_value path check value =
         "data did not match any variant of untagged enum \
          MicrophoneChannels"
   | FThreadStore, T.Table entries -> (
+      (* internally tagged ThreadStoreToml: Local {} ignores extra
+         keys, InMemory { id: String } requires id; content errors
+         report the parent path (round 26) *)
       match List.assoc_opt "type" entries with
       | None -> err path "missing field `type`"
+      | Some (T.String "local") -> Ok ()
+      | Some (T.String "in_memory") -> (
+          match List.assoc_opt "id" entries with
+          | Some (T.String _) -> Ok ()
+          | Some v -> invalid_type path v "a string"
+          | None -> err path "missing field `id`")
       | Some v ->
           check_value (path @ [ "type" ])
             (FEnum [ "local"; "in_memory" ]) v)
@@ -2900,19 +2955,22 @@ and check_value_flat path check value =
           | T.Table inner -> check_table_fields_flat path fields inner
           | _ -> invalid_type path v "a map")
   | FArrayTableReq (_name, required, fields), T.Array xs ->
+      (* present-field errors beat missing-required, as in the
+         non-flat arms (round 26) *)
       let rec go = function
         | [] -> Ok ()
         | T.Table entries :: rest -> (
-            match
-              List.find_opt
-                (fun r -> not (List.mem_assoc r entries))
-                required
-            with
-            | Some r -> err path (Printf.sprintf "missing field `%s`" r)
-            | None -> (
-                match check_table_fields_flat path fields entries with
-                | Ok () -> go rest
-                | Error _ as e -> e))
+            match check_table_fields_flat path fields entries with
+            | Error _ as e -> e
+            | Ok () -> (
+                match
+                  List.find_opt
+                    (fun r -> not (List.mem_assoc r entries))
+                    required
+                with
+                | Some r ->
+                    err path (Printf.sprintf "missing field `%s`" r)
+                | None -> go rest))
         | v :: _ -> invalid_type path v "a map"
       in
       go xs
@@ -2920,22 +2978,31 @@ and check_value_flat path check value =
       check_map_values path entries (fun _k v ->
           check_value path (FEnum variants) v)
   | FTableReq (_name, required, fields), T.Table entries -> (
-      match
-        List.find_opt (fun r -> not (List.mem_assoc r entries)) required
-      with
-      | Some r -> err path (Printf.sprintf "missing field `%s`" r)
-      | None -> check_table_fields_flat path fields entries)
+      match check_table_fields_flat path fields entries with
+      | Error _ as e -> e
+      | Ok () -> (
+          match
+            List.find_opt
+              (fun r -> not (List.mem_assoc r entries))
+              required
+          with
+          | Some r -> err path (Printf.sprintf "missing field `%s`" r)
+          | None -> Ok ()))
   | FMapOfReq (_name, required, fields), T.Table entries ->
       check_map_values path entries (fun _k v ->
           match v with
           | T.Table inner -> (
-              match
-                List.find_opt
-                  (fun r -> not (List.mem_assoc r inner))
-                  required
-              with
-              | Some r -> err path (Printf.sprintf "missing field `%s`" r)
-              | None -> check_table_fields_flat path fields inner)
+              match check_table_fields_flat path fields inner with
+              | Error _ as e -> e
+              | Ok () -> (
+                  match
+                    List.find_opt
+                      (fun r -> not (List.mem_assoc r inner))
+                      required
+                  with
+                  | Some r ->
+                      err path (Printf.sprintf "missing field `%s`" r)
+                  | None -> Ok ()))
           | _ -> invalid_type path v "a map")
   | _ -> check_value path check value
 
@@ -2976,23 +3043,23 @@ and check_hook_handler path entries =
         | "prompt" | "agent" -> ([], [])
         | _ -> ([], [])
       in
-      if
-        kind = "command"
-        && List.mem_assoc "commandWindows" entries
-        && List.mem_assoc "command_windows" entries
-      then err path "duplicate field `commandWindows`"
-      else if not (List.mem kind [ "command"; "mcp_tool"; "prompt"; "agent" ])
+      if not (List.mem kind [ "command"; "mcp_tool"; "prompt"; "agent" ])
       then
         unknown_variant path kind
           [ "command"; "mcp_tool"; "prompt"; "agent" ]
       else
-        match
-          List.find_opt
-            (fun r -> not (List.mem_assoc r entries))
-            required
-        with
-        | Some r -> err path (Printf.sprintf "missing field `%s`" r)
-        | None -> check_table_fields_flat path fields entries)
+        (* present-field (and duplicate-alias) errors beat
+           missing-required (round 26) *)
+        match check_table_fields_flat path fields entries with
+        | Error _ as e -> e
+        | Ok () -> (
+            match
+              List.find_opt
+                (fun r -> not (List.mem_assoc r entries))
+                required
+            with
+            | Some r -> err path (Printf.sprintf "missing field `%s`" r)
+            | None -> Ok ()))
   | Some v -> invalid_type path v "a string"
 
 and check_hook_event_groups path value =
