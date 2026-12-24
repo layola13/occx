@@ -400,6 +400,181 @@ let originator_of_session session =
   | Some parsed -> Some parsed.P.client_info.P.name
   | None -> None
 
+(* ---------- thread/start inner gates (fix round 7) ----------
+   thread_start_task loads config in a background task and any
+   failure is reported as the request error (526); implicit
+   project trust persists [projects."<git-root>"] trust_level
+   to config.toml when the five upstream conditions hold (527;
+   disableImplicitProjectTrust is source-new, oracle alpha.9
+   ignores the field and still trusts -- CONTRACT section 7
+   drift, source behavior copied). *)
+let read_text_opt path =
+  try
+    let ic = open_in_bin path in
+    let text = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    Some text
+  with Sys_error _ | End_of_file -> None
+
+let config_toml_text session =
+  Option.value
+    (read_text_opt
+       (Filename.concat session.config.codex_home "config.toml"))
+    ~default:""
+
+let git_root_of cwd =
+  let rec go dir =
+    if Sys.file_exists (Filename.concat dir ".git") then Some dir
+    else
+      let parent = Filename.dirname dir in
+      if parent = dir then None else go parent
+  in
+  go cwd
+
+let toml_section_trust_set text root =
+  let header = Printf.sprintf "[projects.%S]" root in
+  let lines = String.split_on_char '\n' text in
+  let rec go in_section = function
+    | [] -> false
+    | line :: rest ->
+        let trimmed = String.trim line in
+        if trimmed = header then go true rest
+        else if in_section && String.length trimmed > 0 && trimmed.[0] = '['
+        then false
+        else if
+          in_section
+          && String.length trimmed >= 11
+          && String.sub trimmed 0 11 = "trust_level"
+        then true
+        else go in_section rest
+  in
+  go false lines
+
+let configured_provider_ids text =
+  let prefix = "[model_providers." in
+  String.split_on_char '\n' text
+  |> List.filter_map (fun line ->
+         let trimmed = String.trim line in
+         if
+           String.length trimmed > String.length prefix
+           && String.sub trimmed 0 (String.length prefix) = prefix
+           && trimmed.[String.length trimmed - 1] = ']'
+         then
+           let name =
+             String.sub trimmed (String.length prefix)
+               (String.length trimmed - String.length prefix - 1)
+           in
+           let name = String.trim name in
+           let name =
+             if
+               String.length name >= 2
+               && name.[0] = '"'
+               && name.[String.length name - 1] = '"'
+             then String.sub name 1 (String.length name - 2)
+             else name
+           in
+           (* sub-tables [model_providers.x.auth] belong to x *)
+           Some
+             (match String.index_opt name '.' with
+             | Some i -> String.sub name 0 i
+             | None -> name)
+         else None)
+
+let builtin_provider_ids =
+  [
+    "openai";
+    "amazon-bedrock";
+    "amazon-bedrock-runtime";
+    "gcp";
+    "ollama";
+    "lmstudio";
+  ]
+
+let provider_known session provider =
+  List.mem provider builtin_provider_ids
+  || List.mem provider
+       (configured_provider_ids (config_toml_text session))
+
+let serde_type_name = function
+  | J.Number text ->
+      if String.contains text '.' || String.contains text 'e'
+         || String.contains text 'E'
+      then Printf.sprintf "floating point `%s`" text
+      else Printf.sprintf "integer `%s`" text
+  | J.Bool b -> Printf.sprintf "boolean `%b`" b
+  | J.String s -> Printf.sprintf "string %S" s
+  | J.Array _ -> "sequence"
+  | J.Object _ -> "map"
+  | J.Null -> "unit"
+
+(* config override typed validation for the scalar keys the
+   config loader deserializes first (config.toml schema);
+   wording is the toml/serde error the oracle surfaces *)
+let config_override_error raw =
+  match J.find "config" raw with
+  | Some (J.Object fields) ->
+      let string_keys =
+        [
+          "model";
+          "model_provider";
+          "approval_policy";
+          "approvals_reviewer";
+          "sandbox_mode";
+          "personality";
+          "service_tier";
+          "model_reasoning_effort";
+          "model_reasoning_summary";
+          "model_verbosity";
+          "web_search";
+          "chatgpt_base_url";
+          "openai_base_url";
+          "oss_provider";
+          "profile";
+          "cli_auth_credentials_store";
+          "mcp_oauth_credentials_store";
+          "forced_login_method";
+          "forced_chatgpt_workspace_id";
+          "history_persistence";
+          "file_opener";
+          "tui_notification_method";
+          "tui_notification_condition";
+        ]
+      in
+      let bool_keys =
+        [
+          "hide_agent_reasoning";
+          "show_raw_agent_reasoning";
+          "disable_paste_burst";
+          "check_for_update_on_startup";
+          "allow_login_shell";
+          "project_doc_fallback_filenames";
+        ]
+      in
+      List.find_map
+        (fun (key, value) ->
+          if List.mem key string_keys then
+            match value with
+            | J.String _ | J.Null -> None
+            | other ->
+                Some
+                  (Printf.sprintf
+                     "failed to load configuration: invalid type: \
+                      %s, expected a string\nin `%s`\n"
+                     (serde_type_name other) key)
+          else if List.mem key bool_keys && key <> "project_doc_fallback_filenames"
+          then
+            match value with
+            | J.Bool _ | J.Null -> None
+            | other ->
+                Some
+                  (Printf.sprintf
+                     "failed to load configuration: invalid type: \
+                      %s, expected a boolean\nin `%s`\n"
+                     (serde_type_name other) key)
+          else None)
+        fields
+  | _ -> None
+
 let handle_thread_start session id params =
   let p = P.thread_start_params_of_json params in
   let raw = match params with Some json -> json | None -> J.Object [] in
@@ -414,7 +589,133 @@ let handle_thread_start session id params =
       respond_error id
         (R.invalid_request "`permissions` cannot be combined with `sandbox`");
     ]
+  else if
+    match J.string_field "projectId" raw with
+    | Some "" -> true
+    | _ -> false
+  then
+    [ respond_error id (R.invalid_request "projectId must not be empty") ]
+  else if
+    match J.string_field "projectId" raw with
+    | Some project_id ->
+        not (Hashtbl.mem session.store.Store.projects project_id)
+    | None -> false
+  then
+    [
+      respond_error id
+        (R.invalid_request
+           (Printf.sprintf "project not found: %s"
+              (Option.value (J.string_field "projectId" raw)
+                 ~default:"")));
+    ]
+  else if config_override_error raw <> None then
+    [
+      respond_error id
+        (R.invalid_request
+           (Option.value (config_override_error raw) ~default:""));
+    ]
+  else if
+    match
+      match p.P.model_provider with
+      | Some _ as provider -> provider
+      | None -> (
+          match J.find "config" raw with
+          | Some config -> J.string_field "model_provider" config
+          | None -> None)
+    with
+    | Some provider -> not (provider_known session provider)
+    | None -> false
+  then
+    let provider =
+      match p.P.model_provider with
+      | Some provider -> provider
+      | None -> (
+          match J.find "config" raw with
+          | Some config ->
+              Option.value
+                (J.string_field "model_provider" config)
+                ~default:""
+          | None -> "")
+    in
+    [
+      respond_error id
+        (R.invalid_request
+           (Printf.sprintf
+              "failed to load configuration: Model provider `%s` \
+               not found"
+              provider));
+    ]
+  else if
+    (* implicit trust gate: explicit cwd, no explicit isolated
+       instructions, project (git root) without a trust_level,
+       permissions that can write the cwd (workspace-write /
+       danger-full-access / external); read-only never trusts *)
+    let cwd = p.P.cwd in
+    let isolated =
+      J.bool_field "isolatedDynamicTools" raw = Some true
+      && J.string_field "baseInstructions" raw <> None
+      && J.string_field "developerInstructions" raw <> None
+    in
+    let sandbox_mode =
+      match J.string_field "sandbox" raw with
+      | Some mode -> mode
+      | None -> (
+          match session.config.sandbox_policy with
+          | J.Object fields -> (
+              match List.assoc_opt "type" fields with
+              | Some (J.String "workspaceWrite") -> "workspace-write"
+              | Some (J.String "dangerFullAccess") ->
+                  "danger-full-access"
+              | Some (J.String "readOnly") -> "read-only"
+              | _ -> "workspace-write")
+          | _ -> "workspace-write")
+    in
+    (match cwd with
+    | Some cwd when not isolated && sandbox_mode <> "read-only" -> (
+        match git_root_of cwd with
+        | Some root ->
+            not
+              (toml_section_trust_set (config_toml_text session) root)
+        | None -> false)
+    | _ -> false)
+    && J.bool_field "disableImplicitProjectTrust" raw = Some true
+  then
+    [
+      respond_error id
+        (R.invalid_request
+           "thread start would implicitly trust the project");
+    ]
   else
+    let () =
+      (* persist implicit trust (set_project_trust_level):
+         append the projects table for the git root; failure
+         continues with in-memory trust upstream, so ignore *)
+      match p.P.cwd with
+      | Some cwd
+        when J.bool_field "disableImplicitProjectTrust" raw <> Some true
+             && J.string_field "sandbox" raw <> Some "read-only" -> (
+          match git_root_of cwd with
+          | Some root
+            when not
+                   (toml_section_trust_set
+                      (config_toml_text session) root) -> (
+              try
+                let path =
+                  Filename.concat session.config.codex_home
+                    "config.toml"
+                in
+                let oc =
+                  open_out_gen
+                    [ Open_append; Open_creat; Open_binary ]
+                    0o644 path
+                in
+                Printf.fprintf oc
+                  "\n[projects.%S]\ntrust_level = \"trusted\"\n" root;
+                close_out oc
+              with Sys_error _ -> ())
+          | _ -> ())
+      | _ -> ()
+    in
     let approval_policy =
       match J.find "approvalPolicy" raw with
       | Some (J.String _ as policy) -> policy
@@ -449,6 +750,10 @@ let handle_thread_start session id params =
     thread.Store.rollout_path <-
       Store.rollout_path_for ~codex_home:session.config.codex_home
         thread;
+    thread.Store.isolated <-
+      J.bool_field "isolatedDynamicTools" raw = Some true
+      && J.string_field "baseInstructions" raw <> None
+      && J.string_field "developerInstructions" raw <> None;
     let result =
       J.Object
         ([ ("thread", thread_json session thread) ]
@@ -593,7 +898,47 @@ let handle_thread_resume session id params =
                   thread.Store.rollout_path <-
                     Store.rollout_path_for
                       ~codex_home:session.config.codex_home thread;
-                  Ok (thread, false))
+                  (* preview from the first user ResponseItem
+                     (preview_from_rollout_items); history resume
+                     materializes the fresh rollout *)
+                  thread.Store.preview <-
+                    (match
+                       List.find_map
+                         (fun item ->
+                           if
+                             J.string_field "type" item
+                             = Some "message"
+                             && J.string_field "role" item
+                                = Some "user"
+                           then
+                             match J.find "content" item with
+                             | Some (J.Array parts) ->
+                                 List.find_map
+                                   (fun part ->
+                                     match
+                                       J.string_field "text" part
+                                     with
+                                     | Some _ as text -> text
+                                     | None ->
+                                         J.string_field "input_text"
+                                           part)
+                                   parts
+                             | _ -> None
+                           else None)
+                         items
+                     with
+                    | Some text -> text
+                    | None -> "");
+                  ignore
+                    (Store.persist_thread
+                       ~codex_home:session.config.codex_home
+                       ~cli_version:session.config.cli_version
+                       ~originator:
+                         (Option.value
+                            (originator_of_session session)
+                            ~default:"codex_cli_rs")
+                       thread);
+                  Ok (thread, false, true))
         | Some J.Null | None -> (
             match existing with
             | Some thread when thread.Store.loaded ->
@@ -601,12 +946,27 @@ let handle_thread_resume session id params =
                   Error (no_rollout thread.Store.id)
                 else if thread.Store.archived then
                   Error (archived_message thread.Store.id)
+                else if
+                  (* a running thread that never materialized
+                     (no turn/goal/name yet) has no rollout to
+                     resume from (resume_running_thread probe) *)
+                  match thread.Store.rollout_path with
+                  | Some path -> not (Sys.file_exists path)
+                  | None ->
+                      Store.find_rollout_path
+                        ~codex_home:session.config.codex_home
+                        thread.Store.id
+                      = None
+                then Error (no_rollout thread.Store.id)
+                else if thread.Store.isolated then
+                  Error "cannot resume an explicitly isolated thread"
                 else (
                   match requested_path with
                   | None ->
                       Ok
                         ( thread,
-                          thread.Store.history_mode = "paginated" )
+                          thread.Store.history_mode = "paginated",
+                          false )
                   | Some requested -> (
                       let active_path =
                         match thread.Store.rollout_path with
@@ -629,7 +989,8 @@ let handle_thread_resume session id params =
                       | _ ->
                           Ok
                             ( thread,
-                              thread.Store.history_mode = "paginated" )))
+                              thread.Store.history_mode = "paginated",
+                              false )))
             | _ -> (
                 let path =
                   match requested_path with
@@ -670,7 +1031,7 @@ let handle_thread_resume session id params =
                                   (archived_message thread.Store.id)
                               else if thread.Store.ephemeral then
                                 Error (no_rollout thread.Store.id)
-                              else Ok (thread, true)
+                              else Ok (thread, true, false)
                         else if thread.Store.archived then
                           Error (archived_message thread.Store.id)
                         else if thread.Store.ephemeral then
@@ -678,7 +1039,8 @@ let handle_thread_resume session id params =
                         else
                           Ok
                             ( thread,
-                              thread.Store.history_mode = "paginated" ))))
+                              thread.Store.history_mode = "paginated",
+                              false ))))
         | Some _ ->
             Error
               "Invalid request: invalid type: expected a sequence \
@@ -687,7 +1049,7 @@ let handle_thread_resume session id params =
       match candidate with
       | Error message ->
           [ respond_error id (R.invalid_request message) ]
-      | Ok (thread, paginated_resume) ->
+      | Ok (thread, paginated_resume, history_instantiated) ->
           (* overrides restore only on a fresh load; resuming a
              running thread keeps its live snapshot
              (thread_resume_running isolated) *)
@@ -796,6 +1158,18 @@ let handle_thread_resume session id params =
                   ("itemsRevision", J.Null);
                 ])
           in
+          (* history-instantiated resume announces idle status
+             before the response and emits no goal snapshot *)
+          (if history_instantiated || not was_loaded then
+             server_notification session "thread/status/changed"
+               (J.Object
+                  [
+                    ("threadId", J.String thread.Store.id);
+                    ( "status",
+                      J.Object [ ("type", J.String "idle") ] );
+                  ])
+           else [])
+          @
           (* paginated full-history hydration deprecation notice
              precedes the response (thread_resume) *)
           (if include_turns && paginated_resume
@@ -833,19 +1207,21 @@ let handle_thread_resume session id params =
                         ])
                | _ -> []
              else [])
-          @ (match thread.Store.goal with
-            | Some goal ->
-                server_notification session "thread/goal/updated"
+          @ (if history_instantiated then []
+             else
+               match thread.Store.goal with
+               | Some goal ->
+                   server_notification session "thread/goal/updated"
                   (J.Object
                      [
                        ("threadId", J.String thread.Store.id);
                        ("turnId", J.Null);
                        ("goal", Store.goal_json thread.Store.id goal);
                      ])
-            | None ->
-                server_notification session "thread/goal/cleared"
-                  (J.Object
-                     [ ("threadId", J.String thread.Store.id) ])))
+               | None ->
+                   server_notification session "thread/goal/cleared"
+                     (J.Object
+                        [ ("threadId", J.String thread.Store.id) ])))
 
 (* Item lifecycle notifications (v2/item.rs
    ItemStarted/CompletedNotification { item, threadId, turnId,

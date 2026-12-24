@@ -96,6 +96,23 @@ let string_schema = J.Object [ ("type", J.String "string") ]
 
 let custom_definition name : J.t option =
   match name with
+  | "RequestId" ->
+      (* rpc.rs untagged String|Integer(i64): schemars anyOf,
+         not the descriptor-table oneOf of named arms *)
+      Some
+        (J.Object
+           [
+             ( "anyOf",
+               J.Array
+                 [
+                   J.Object [ ("type", J.String "string") ];
+                   J.Object
+                     [
+                       ("format", J.String "int64");
+                       ("type", J.String "integer");
+                     ];
+                 ] );
+           ])
   | "AbsolutePathBuf" ->
       Some
         (J.Object

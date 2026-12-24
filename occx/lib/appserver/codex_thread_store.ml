@@ -116,6 +116,9 @@ type thread = {
      history (fork rollout is session_meta + settings only,
      ordinals continuing from the source) *)
   mutable inherited_turns : int;
+  (* SessionIsolation::Explicit (isolatedDynamicTools with
+     explicit instructions): running resume is rejected *)
+  mutable isolated : bool;
 }
 
 type section = { section_id : string; mutable section_name : string }
@@ -364,6 +367,7 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       tokens_used = 0;
       last_token_usage = None;
       inherited_turns = 0;
+      isolated = false;
     }
 
 let find store id = Hashtbl.find_opt store.threads id
@@ -1367,6 +1371,7 @@ let thread_of_rollout_lines lines : (thread, string) result =
               tokens_used = 0;
       last_token_usage = None;
               inherited_turns = 0;
+              isolated = false;
             }
           in
           let current = ref None in
@@ -1428,6 +1433,55 @@ let thread_of_rollout_lines lines : (thread, string) result =
                   | None -> ())
               | _ -> ())
             lines;
+          (* preview_from_rollout_items: first user message
+             text, else goal objective (goal preview) *)
+          thread.preview <-
+            (match
+               List.find_map
+                 (fun line ->
+                   match line.tag with
+                   | "response_item" -> (
+                       let payload = line.payload in
+                       if
+                         J.string_field "type" payload
+                         = Some "message"
+                         && J.string_field "role" payload
+                            = Some "user"
+                       then
+                         match J.find "content" payload with
+                         | Some (J.Array parts) ->
+                             List.find_map
+                               (fun part ->
+                                 J.string_field "text" part)
+                               parts
+                         | _ -> None
+                       else if
+                         J.string_field "type" payload
+                         = Some "userMessage"
+                       then
+                         match J.find "content" payload with
+                         | Some (J.Array parts) ->
+                             List.find_map
+                               (fun part ->
+                                 J.string_field "text" part)
+                               parts
+                         | _ -> None
+                       else None)
+                   | "event_msg" -> (
+                       match J.string_field "type" line.payload with
+                       | Some "user_message" ->
+                           J.string_field "message" line.payload
+                       | Some "thread_goal_updated" -> (
+                           match J.find "goal" line.payload with
+                           | Some goal ->
+                               J.string_field "objective" goal
+                           | None -> None)
+                       | _ -> None)
+                   | _ -> None)
+                 lines
+             with
+            | Some text -> text
+            | None -> thread.preview);
           thread.persisted_turns <- List.length thread.turns;
           thread.next_rollout_ordinal <-
             List.fold_left
@@ -1467,6 +1521,25 @@ let find_rollout_path ~codex_home thread_id =
 
 (* session_index.jsonl: append-only {id, thread_name, updated_at}
    entries; lookup is latest-wins (session_index.rs). *)
+(* thread_goal_updated event_msg line (protocol.rs EventMsg):
+   goal objective survives cold resume as preview *)
+let append_goal_rollout thread goal =
+  match thread.rollout_path with
+  | Some path when not thread.ephemeral ->
+      let ordinal = thread.next_rollout_ordinal in
+      append_rollout_line path
+        (rollout_line_json
+           ~timestamp:(rfc3339_of_epoch (now_seconds ()))
+           ~ordinal ~tag:"event_msg"
+           (J.Object
+              [
+                ("type", J.String "thread_goal_updated");
+                ("thread_id", J.String thread.id);
+                ("goal", goal_json thread.id goal);
+              ]));
+      thread.next_rollout_ordinal <- ordinal + 1
+  | _ -> ()
+
 let append_thread_name ~codex_home ~thread_id ~thread_name =
   run_sqlite_projection
     (Filename.concat codex_home "state_5.sqlite")

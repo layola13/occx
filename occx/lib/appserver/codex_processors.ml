@@ -1567,6 +1567,15 @@ let dispatch ctx id wire raw_params =
           if name = "" then invalid id "thread name must not be empty"
           else begin
             thread.Store.name <- Some name;
+            (* naming materializes the rollout (session_meta),
+               so a later resume finds it *)
+            ignore
+              (Store.persist_thread ~codex_home:ctx.codex_home
+                 ~cli_version:ctx.cli_version
+                 ~originator:
+                   (Option.value ctx.originator
+                      ~default:"codex_cli_rs")
+                 thread);
             Store.append_thread_name ~codex_home:ctx.codex_home
               ~thread_id:thread.Store.id ~thread_name:name;
             empty id
@@ -1594,6 +1603,18 @@ let dispatch ctx id wire raw_params =
             }
           in
           thread.Store.goal <- Some goal;
+          (* goal update sets preview without overriding an
+             existing preview (thread_metadata_sync) and
+             materializes the rollout *)
+          if thread.Store.preview = "" then
+            thread.Store.preview <- goal.objective;
+          ignore
+            (Store.persist_thread ~codex_home:ctx.codex_home
+               ~cli_version:ctx.cli_version
+               ~originator:
+                 (Option.value ctx.originator ~default:"codex_cli_rs")
+               thread);
+          Store.append_goal_rollout thread goal;
           ok id
             (J.Object [ ("goal", Store.goal_json thread.Store.id goal) ])
           @ ctx.notify "thread/goal/updated"

@@ -102,10 +102,6 @@ let table : (string * string) list =
     ("AppsReadParams.thread_id", "Optional loaded thread id used to evaluate effective app configuration.");
     ("AppsReadResponse", "EXPERIMENTAL - app/read response.");
     ("AskForApproval", "Determines the conditions under which the user is consulted to approve\nrunning the command proposed by Codex.");
-    ("AskForApproval::Granular", "Fine-grained controls for individual approval flows.\n\nWhen a field is `true`, commands in that category are allowed. When it\nis `false`, those requests are automatically rejected instead of shown\nto the user.");
-    ("AskForApproval::Never", "Never ask the user to approve commands. Failures are immediately returned\nto the model, and never escalated to the user for approval.");
-    ("AskForApproval::OnRequest", "The model decides when to ask the user for approval.");
-    ("AskForApproval::UnlessTrusted", "Internal policy for projects marked untrusted. Commands require\napproval unless an explicit exec policy rule allows them.");
     ("AssistantTextStreamParser", "Parses assistant text streaming markup in one pass:\n- strips `<oai-mem-citation>` tags and extracts citation payloads\n- in plan mode, also strips `<proposed_plan>` blocks and emits plan segments");
     ("AsyncClassifierMode", "Legacy classifier modes retained for configuration and model-catalog compatibility.");
     ("AsyncCompactionMessages", "Literal developer messages around the items appended since the summary's snapshot.\nBoth must be nonblank and at most 512 UTF-8 bytes each to take effect.");

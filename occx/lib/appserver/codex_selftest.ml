@@ -572,6 +572,13 @@ let () =
       (result_of "round6 stale thread/start" session6
          {|{"id":615,"method":"thread/start","params":{"cwd":"/tmp"}}|})
   in
+  (* materialize before stale-path resume: unmaterialized
+     running resume is no-rollout first (oracle probe) *)
+  ignore
+    (feed session6
+       (Printf.sprintf
+          {|{"id":6155,"method":"thread/goal/set","params":{"threadId":"%s","objective":"stale","status":"paused"}}|}
+          stale_thread));
   check "resume running stale path wording"
     (contains_text
        (Printf.sprintf
@@ -1284,6 +1291,128 @@ for line in sys.stdin:
          .update_interval_minutes
          > 0
      | Error _ -> false);
+
+
+  (* differential fix round 7: thread/start inner gates,
+     implicit trust, resume materialization, history preview,
+     goal preview, schema AskForApproval/RequestId *)
+  let session7 = S.create_session test_config in
+  ignore
+    (feed session7
+       {|{"id":700,"method":"initialize","params":{"clientInfo":{"name":"selftest","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session7 {|{"method":"initialized"}|});
+  let contains7 needle lines =
+    List.exists
+      (fun line ->
+        let rec go i =
+          i + String.length needle <= String.length line
+          && (String.sub line i (String.length needle) = needle
+             || go (i + 1))
+        in
+        go 0)
+      lines
+  in
+  check "thread start unknown provider wording"
+    (contains7
+       "failed to load configuration: Model provider `nope-xyz` not found"
+       (feed session7
+          {|{"id":701,"method":"thread/start","params":{"modelProvider":"nope-xyz"}}|}));
+  check "thread start config type wording"
+    (contains7 "invalid type: integer `123`, expected a string"
+       (feed session7
+          {|{"id":702,"method":"thread/start","params":{"config":{"model":123}}}|}));
+  check "thread start empty project wording"
+    (contains7 "projectId must not be empty"
+       (feed session7
+          {|{"id":703,"method":"thread/start","params":{"projectId":""}}|}));
+  check "thread start bogus project wording"
+    (contains7 "project not found: bogus-xyz"
+       (feed session7
+          {|{"id":704,"method":"thread/start","params":{"projectId":"bogus-xyz"}}|}));
+  let git_dir = Filename.concat test_home "gitproj" in
+  (try Unix.mkdir git_dir 0o755 with Unix.Unix_error _ -> ());
+  (try Unix.mkdir (Filename.concat git_dir ".git") 0o755
+   with Unix.Unix_error _ -> ());
+  check "thread start disable implicit trust wording"
+    (contains7 "thread start would implicitly trust the project"
+       (feed session7
+          (Printf.sprintf
+             {|{"id":705,"method":"thread/start","params":{"cwd":%S,"disableImplicitProjectTrust":true}}|}
+             git_dir)));
+  let start_lines =
+    feed session7
+      (Printf.sprintf
+         {|{"id":706,"method":"thread/start","params":{"cwd":%S}}|}
+         git_dir)
+  in
+  check "thread start implicit trust persists"
+    (contains7 "\"result\"" start_lines
+    && text_contains "trust_level = \"trusted\""
+         (read_text (Filename.concat test_home "config.toml")));
+  let thread7_id =
+    match start_lines with
+    | first :: _ -> (
+        match J.parse first with
+        | Ok json -> (
+            match J.find "result" json with
+            | Some result -> (
+                match J.find "thread" result with
+                | Some thread ->
+                    Option.value (J.string_field "id" thread)
+                      ~default:""
+                | None -> "")
+            | None -> "")
+        | Error _ -> "")
+    | [] -> ""
+  in
+  check "resume unmaterialized running no rollout"
+    (contains7 "no rollout found for thread id"
+       (feed session7
+          (Printf.sprintf
+             {|{"id":707,"method":"thread/resume","params":{"threadId":%S,"excludeTurns":true}}|}
+             thread7_id)));
+  ignore
+    (feed session7
+       (Printf.sprintf
+          {|{"id":708,"method":"thread/goal/set","params":{"threadId":%S,"objective":"goal preview objective","status":"paused"}}|}
+          thread7_id));
+  check "resume after goal materializes"
+    (contains7 "\"result\""
+       (feed session7
+          (Printf.sprintf
+             {|{"id":709,"method":"thread/resume","params":{"threadId":%S,"excludeTurns":true}}|}
+             thread7_id)));
+  check "goal objective sets preview"
+    (contains7 "\"preview\":\"goal preview objective\""
+       (feed session7
+          (Printf.sprintf
+             {|{"id":710,"method":"thread/read","params":{"threadId":%S}}|}
+             thread7_id)));
+  let history_lines =
+    feed session7
+      {|{"id":711,"method":"thread/resume","params":{"threadId":"00000000-0000-7000-8000-000000000001","history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hist hello"}]}]}}|}
+  in
+  check "history resume preview and status"
+    (contains7 "\"preview\":\"hist hello\"" history_lines
+    && contains7 "thread/status/changed" history_lines);
+  check "schema AskForApproval granular snake fields"
+    (let text =
+       read_text
+         (Filename.concat schema_dir "v2/ThreadStartResponse.json")
+     in
+     text_contains "\"mcp_elicitations\"" text
+     && text_contains "\"GranularAskForApproval\"" text
+     && not (text_contains "\"mcp-elicitations\"" text));
+  check "schema RequestId anyOf"
+    (let text =
+       read_text (Filename.concat schema_dir "ClientRequest.json")
+     in
+     text_contains "\"RequestId\"" text
+     && not (text_contains "\"title\": \"String\"" text));
+  check "schema UserInput text_elements"
+    (text_contains "\"text_elements\""
+       (read_text
+          (Filename.concat schema_dir "v2/TurnStartParams.json")));
 
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

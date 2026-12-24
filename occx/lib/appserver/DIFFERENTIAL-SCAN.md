@@ -11,11 +11,11 @@ Head 34a5b8f7; scan total 2,758; this line 577 entries (COVERAGE.md registry 1-5
 
 ## Counts
 
-- 一致 422
-- 真不同 37
-- 版本漂移 10
+- 一致 432
+- 真不同 31
+- 版本漂移 11
 - blocked-live 149
-- total 618
+- total 623
 
 Fix round 1 (see COVERAGE.md "Differential fix round 1"):
 entries 5, 10, 13, 47, 455, 456, 564 flipped 真不同 -> 一致
@@ -145,6 +145,36 @@ window vs occx 1 + 3; 539/554 core/root supply).  Daemon
 residuals/root dispatch unchanged this round (32/416/417/
 420/421/424-427/432/437/439/598).  Selftest 130 checks,
 0 failures.  Blocked-live unchanged at 149.
+
+Fix round 7 / pass 8 (see COVERAGE.md "Differential fix round
+7"): live JSON-RPC probes (fresh homes, mock Responses SSE,
+experimentalApi) for thread/start inner gates, implicit trust
+in a git workdir, fork goal inherit defer/plain, resume
+running/unmaterialized/history/paginated, cold resume after
+process restart, isolated resume, stale path.  Flips 真不同
+-> 一致: 526 (start background-task errors as request errors:
+unknown provider / config type / projectId wording byte-equal),
+527 (implicit trust persists [projects."<git-root>"]
+trust_level; disableImplicitProjectTrust is source-new, oracle
+alpha.9 ignores it -- drift entry 622), 537/549 (history resume
+preview/status/materialize/resume-again match; read-preview
+residual is new entry 621), 540 (paginated deprecation per
+request matches oracle), 545 (unmaterialized running resume
+no-rollout matches; explicitly-isolated rejection is source
+behavior, oracle accepts -- drift 622), 554 (defer inherits
+goal, plain fork does not, notification order matches).
+Schema: AskForApproval granular snake fields + variant-doc
+removal, RequestId anyOf, UserInput text_elements,
+execpolicy/network amendment snake, ResourceContent mimeType,
+double-option collapse, FunctionCallOutputBody rename;
+oracle-identical JSON 225 -> 228/318 (diff 90 -> 87), TS
+805 files / 156 identical unchanged; schema entries
+36/37/319/321/329/593 stay 真不同.  Daemon arms re-probed:
+version/stop/restart match, bootstrap/update/enable/disable
+still fall through to connect error (598 root dispatch;
+driver supply verified against oracle update-unsupported /
+enable-disable settings shapes).  New entries 619-623.
+Selftest 143 checks, 0 failures.  Blocked-live unchanged 149.
 
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
@@ -763,8 +793,8 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 523 | suite v2 determination | state-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 524 | thread start gate order | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 525 | thread start reviewer roots | state-compare | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 | pass6验收
-| 526 | thread start task plan | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
-| 527 | thread start implicit trust | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 526 | thread start task plan | notification-order | 一致 | E1-pass8 start provider/config/project errors byte-equal | pass8验收 |
+| 527 | thread start implicit trust | state-compare | 一致 | E1-pass8 trust persist git-root; disable field drift 622 | pass8验收 |
 | 528 | thread start warnings diff | notification-order | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 529 | thread start dynamic count | state-compare | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 530 | thread start history default | state-compare | 一致 | E1-live探针+E2源码 |
@@ -774,24 +804,24 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 534 | thread resume outer order | state-compare | 一致 | E2源码纯逻辑对照 |
 | 535 | thread resume permit retry | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 536 | thread resume daemon recovery | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
-| 537 | thread resume history source | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 537 | thread resume history source | state-compare | 一致 | E1-pass8 history preview/status/materialize; read preview 621 | pass8验收 |
 | 538 | thread resume shared recheck | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 539 | thread resume goal drain | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
-| 540 | thread resume deprecation once | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 540 | thread resume deprecation once | notification-order | 一致 | E1-pass8 deprecation per resume/fork matches oracle | pass8验收 |
 | 541 | thread resume multi-agent child | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 542 | thread resume root restore | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 543 | thread resume override restore | state-compare | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 | pass6验收
 | 544 | thread resume running history | jsonrpc-bytes | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
-| 545 | thread resume running isolated | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 545 | thread resume running isolated | jsonrpc-bytes | 一致 | E1-pass8 unmaterialized no-rollout; isolated rejection source, drift 622 | pass8验收 |
 | 546 | thread resume running stale path | jsonrpc-bytes | 一致 | E1-selftest stale path wording+E2源码 | pass7验收 |
 | 547 | thread resume mismatch shutdown | state-compare | 一致 | E2源码纯逻辑对照 |
 | 548 | thread resume mismatch warn | state-compare | 一致 | E2源码纯逻辑对照 |
-| 549 | thread resume attach history | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 549 | thread resume attach history | state-compare | 一致 | E1-pass8 history persist + resume again matches | pass8验收 |
 | 550 | thread fork gate order | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 551 | thread fork prediction inherit | jsonrpc-bytes | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 | pass6验收
 | 552 | thread fork prepared paginated | jsonrpc-bytes | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 553 | thread fork settings restore | state-compare | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
-| 554 | thread fork goal inherit | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 554 | thread fork goal inherit | state-compare | 一致 | E1-pass8 defer inherit/plain none, notif order matches | pass8验收 |
 | 555 | thread fork error mapping | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 556 | thread fork response sequence | notification-order | 一致 | E1-live探针+E2源码 |
 | 557 | thread list gate order | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
@@ -856,3 +886,8 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 616 | turn arms accepted stored unloaded thread | jsonrpc-bytes | 一致 | E1-pass7 turn/start archived/unarchived -32600 thread not found与oracle一致,steer/interrupt selftest |
 | 617 | resume ignored ephemeral archived history path precedence | jsonrpc-bytes | 一致 | E1-pass7 ephemeral no rollout与oracle一致,archived/history/path selftest |
 | 618 | paginated resume deprecation keyed on thread object | notification-order | 一致 | E2-stored source paginated+includeTurns, history resume不发notice |
+| 619 | resume unmaterialized running no rollout | jsonrpc-bytes | 一致 | E1-pass8 start/resume no-rollout, goal/name materialize, stale path after materialize |
+| 620 | goal objective preview cold restore status | jsonrpc-bytes | 一致 | E1-pass8 goal preview, cold resume preview+status/changed, history preview |
+| 621 | history resume read preview divergence | jsonrpc-bytes | 真不同 | E1-pass8 resume preview hist hello both, thread/read preview oracle '' vs occx hist hello |
+| 622 | disableImplicitProjectTrust isolated resume oracle drift | jsonrpc-bytes | 版本漂移 | E1-oracle alpha.9 ignores disable field + accepts isolated resume; source rejects both |
+| 623 | schema granular RequestId UserInput double-option wires | file-compare | 一致 | E1-identical JSON 225->228/318, diff 90->87, TS 156/748 unchanged |

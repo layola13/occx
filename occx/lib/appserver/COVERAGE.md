@@ -3326,3 +3326,108 @@ wire semantics):
 - Rollout core lines ownership (turn_context/world_state/
   response_item/token_usage_record inventory) for 40/595,
   incl. revert rollout truncation + cursor ordinals.
+
+## Differential fix round 7 (T8) / pass 8 acceptance
+
+- Thread/start inner gates (526/527): background-task config
+  failures now surface as request errors with oracle wording:
+  unknown modelProvider (built-ins openai/amazon-bedrock/
+  amazon-bedrock-runtime/gcp/ollama/lmstudio + config.toml
+  [model_providers.*]) "failed to load configuration: Model
+  provider `X` not found", typed config overrides (string/bool
+  scalar keys) toml/serde wording, projectId empty/bogus
+  against the in-memory project store.  Implicit project
+  trust: explicit cwd inside a git worktree, no isolated
+  explicit instructions, sandbox not read-only, no existing
+  trust_level -> append `[projects."<git-root>"]\ntrust_level
+  = "trusted"` to CODEX_HOME/config.toml (oracle byte shape);
+  disableImplicitProjectTrust rejects per source (field is
+  source-new: oracle alpha.9 schema lacks it and still trusts;
+  drift entry 622).  config/read projects projection of the
+  persisted table remains a residual (oracle shows it, occx
+  null) folded into 527 follow-up.
+- Resume/fork/goal inner bodies (537/540/545/549/554, new
+  619-621): running thread that never materialized (no
+  turn/goal/name) resumes as -32600 "no rollout found for
+  thread id" incl. stale/own path; goal/set and name/set
+  materialize the rollout (session_meta) so later resume and
+  stale-path wording match oracle order.  Explicitly isolated
+  running thread rejects per source (oracle accepts: drift
+  622).  History resume sets preview from first user
+  ResponseItem, persists rollout, emits thread/status/changed
+  idle before response, no goal snapshot; thread/read preview
+  then diverges (oracle '', occx history preview; entry 621
+  真不同).  Cold resume (process restart) restores preview
+  from rollout (user message, else thread_goal_updated
+  objective; goal/set appends that event_msg line) and emits
+  status/changed before response.  Goal objective sets
+  preview without overriding.  Fork goal: defer inherits,
+  plain does not, deprecation/goal-updated order matches.
+  Paginated deprecation notice per resume/fork request
+  matches oracle.  Remaining inner residuals: permit/shared
+  recheck + daemon recovery concurrency (535/536/538), goal
+  drain/continuation core (539), multi-agent child parent
+  load (541), workspace-root restore retarget wording (542),
+  archive subtree child construction (45/569), bespoke abort
+  (80), rollout core lines (40/595).
+- Schema (623): AskForApproval granular fields snake_case
+  (table extraction had kebab) and core-enum variant docs
+  removed from v2 shared enum (unit arms group again);
+  RequestId custom anyOf string|int64 takes precedence over
+  descriptor table in schema_for_name + definitions visit;
+  UserInput text_elements; execpolicy_amendment /
+  network_policy_amendment snake; ResourceContent mimeType;
+  double-option collapse (type [string,null], no anyOf nest);
+  FunctionCallOutputPayload refs renamed FunctionCallOutputBody
+  (schemars(with)) with alias definition lookup.
+  Oracle-identical JSON 225 -> 228/318, differing common
+  90 -> 87, oracle-only 3 naming drift, occx-only 18 mostly
+  source-new; TS 805 vs oracle 748, identical 156 unchanged.
+  Schema entries 36/37/319/321/329/593 stay 真不同 (bundle
+  definition-set + TS namespace/closure residuals, largely
+  source-new fields/descriptions).
+- Daemon: CLI re-probe vs oracle -- version/stop/restart
+  byte-match (modulo PATH-alias warning, cli/root), bootstrap/
+  update/enable-remote-control/disable-remote-control still
+  fall through bin dispatch to the connect error (598).
+  Driver supply verified: update unsupported JSON and
+  enable/disable settings.json shapes match oracle output.
+  Install/update loop + bootstrap branches (32/416/417/420/
+  421/424-427/432/437/439) unchanged, root dispatch pending.
+- Selftest: 130 -> 143 checks, 0 failures (start gates, trust
+  persist/disable, unmaterialized resume, goal preview,
+  history preview/status, schema granular/RequestId/
+  text_elements; stale-path check now materializes first per
+  oracle order).  Isolated build dir ~/.cache/occx-build-t8r7
+  with TMPDIR under ~/.cache (tmpfs /tmp filled once);
+  appserver selftest builds, main binary build currently
+  blocked by another track's tui partial-match warning-as-
+  error (not appserver; root/other-track supply).
+- Verdicts: 一致 422 -> 432, 真不同 37 -> 31 (flips 526/527/
+  537/540/545/549/554; new 619/620/623 fixed, 621 new true,
+  622 drift), 版本漂移 10 -> 11, blocked-live 149, total
+  618 -> 623.  Remaining true clusters: schema bundle/TS
+  (36/37/319/321/329/593), daemon install/update/bootstrap/
+  root dispatch (32/416/417/420/421/424-427/432/437/439/598),
+  thread resume concurrency/goal-drain/multi-agent/root-
+  restore (535/536/538/539/541/542), archive subtree (45/569),
+  bespoke abort (80), rollout core lines (40/595), history
+  read preview (621).  ococ overlap register-only; no
+  replacement performed this round.
+
+### Root-supply pending flips (coordinator, round 7 update)
+
+- Bin dispatch daemon bootstrap/update/enable-remote-control/
+  disable-remote-control to lifecycle driver run_command /
+  run_command_with_features (598; driver arms verified vs
+  oracle shapes this round).
+- Bin dispatch daemon pid-update-loop worker + update-from-cli
+  replace flow (32).
+- Main binary build unblock: tui partial-match warning-as-
+  error in another track's file prevents linking main.exe;
+  appserver selftest builds and passes.
+- CLI feature overrides into daemon start/restart; resolved
+  config into appserver entry; sqrequest companion beside
+  binary; managed requirements for daemon update policy;
+  core goal continuation runtime (539); rollout core lines
+  ownership (40/595).  (Carried from round 6, unchanged.)

@@ -165,6 +165,9 @@ let responses_by_name : (string, Responses_table.type_def) Hashtbl.t =
       let name = Responses_table.def_name def in
       if not (Hashtbl.mem table name) then Hashtbl.add table name def)
     Codex_appserver_schema_closure_types.type_defs;
+  (match Hashtbl.find_opt table "FunctionCallOutputPayload" with
+  | Some def -> Hashtbl.replace table "FunctionCallOutputBody" def
+  | None -> ());
   table
 
 let params_by_name : (string, Params_table.type_def) Hashtbl.t =
@@ -204,6 +207,7 @@ let rec schema_of_responses_ty (ty : Responses_table.ty) : J.t =
           ("type", J.String "object");
         ]
   | T_number -> J.Object [ ("type", J.String "number") ]
+  | T_option (T_option inner) -> schema_of_responses_ty (T_option inner)
   | T_option inner -> (
       match schema_of_responses_ty inner with
       | J.Bool true -> J.Bool true
@@ -272,7 +276,12 @@ let rec schema_of_responses_ty (ty : Responses_table.ty) : J.t =
       J.Object
         [
           ( "$ref",
-            J.String ("#/definitions/" ^ bare_name key) );
+            J.String
+              ("#/definitions/"
+              ^
+              if bare_name key = "FunctionCallOutputPayload" then
+                "FunctionCallOutputBody"
+              else bare_name key) );
         ]
   | T_app (key, _) ->
       J.Object
@@ -298,6 +307,7 @@ let rec schema_of_params_ty (ty : Params_table.ty) : J.t =
           ("type", J.String "object");
         ]
   | T_number -> J.Object [ ("type", J.String "number") ]
+  | T_option (T_option inner) -> schema_of_params_ty (T_option inner)
   | T_option inner -> (
       match schema_of_params_ty inner with
       | J.Bool true -> J.Bool true
@@ -1931,7 +1941,10 @@ and annotate_variant_list base variants =
 
 let schema_for_name name =
   let base =
-    match Hashtbl.find_opt responses_by_name name with
+    match Annotations.custom_definition name with
+    | Some _ as custom -> custom
+    | None -> (
+        match Hashtbl.find_opt responses_by_name name with
     | Some def -> Some (schema_of_responses_def def)
     | None -> (
         match Hashtbl.find_opt params_by_name name with
@@ -1942,7 +1955,7 @@ let schema_for_name name =
             | None -> (
                 match Hashtbl.find_opt surface_by_name name with
                 | Some entry -> Some (schema_of_surface_entry entry)
-                | None -> None)))
+                | None -> None))))
   in
   match base with
   | None -> None
@@ -1956,25 +1969,25 @@ let schema_for_name name =
             then begin
               Hashtbl.add seen ref_name ();
               let def_schema =
-                match Hashtbl.find_opt responses_by_name ref_name with
-                | Some def -> Some (schema_of_responses_def def)
+                match Annotations.custom_definition ref_name with
+                | Some _ as custom -> custom
                 | None -> (
-                    match Hashtbl.find_opt params_by_name ref_name with
-                    | Some def -> Some (schema_of_params_def def)
+                    match Hashtbl.find_opt responses_by_name ref_name with
+                    | Some def -> Some (schema_of_responses_def def)
                     | None -> (
                         match
-                          Hashtbl.find_opt notification_by_name
-                            ref_name
+                          Hashtbl.find_opt params_by_name ref_name
                         with
-                        | Some fields ->
-                            Some
-                              (schema_of_notification ref_name
-                                 fields)
+                        | Some def -> Some (schema_of_params_def def)
                         | None -> (
                             match
-                              Annotations.custom_definition ref_name
+                              Hashtbl.find_opt notification_by_name
+                                ref_name
                             with
-                            | Some _ as custom -> custom
+                            | Some fields ->
+                                Some
+                                  (schema_of_notification ref_name
+                                     fields)
                             | None -> (
                                 match
                                   Hashtbl.find_opt surface_by_name
