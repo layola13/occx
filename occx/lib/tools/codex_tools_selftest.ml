@@ -13018,6 +13018,103 @@ let () =
           (fun (s : Test16_elicit.scenario) -> s.is_test)
           Test16_elicit.all_scenarios)
 
+(* ---- round 17 test-layer semantics (final) ---- *)
+module Test17_oauth_login =
+  Codex_tools.Codex_rmcp_oauth_login_test_semantics
+module Test17_oauth_store =
+  Codex_tools.Codex_rmcp_oauth_store_test_semantics
+module Test17_transport =
+  Codex_tools.Codex_rmcp_transport_test_semantics
+module Test17_streamable =
+  Codex_tools.Codex_rmcp_streamable_integration_test_semantics
+module Test17_discovery =
+  Codex_tools.Codex_rmcp_discovery_integration_test_semantics
+module Test17_plan =
+  Codex_tools.Codex_core_tools_plan_registry_test_semantics
+module Test17_runtime =
+  Codex_tools.Codex_core_tools_runtime_test_semantics
+module Test17_handler =
+  Codex_tools.Codex_core_tools_handler_test_semantics
+module Test17_multi =
+  Codex_tools.Codex_core_tools_multi_agent_test_semantics
+
+let () =
+  check "test17 bodied occurrences total 1278"
+    (Test17_oauth_login.bodied_occurrences + Test17_oauth_store.bodied_occurrences + Test17_transport.bodied_occurrences + Test17_streamable.bodied_occurrences + Test17_discovery.bodied_occurrences + Test17_plan.bodied_occurrences + Test17_runtime.bodied_occurrences + Test17_handler.bodied_occurrences + Test17_multi.bodied_occurrences
+     = 1278
+     && List.length Test17_oauth_login.all_scenarios = 130
+     && List.length Test17_oauth_store.all_scenarios = 123
+     && List.length Test17_transport.all_scenarios = 169
+     && List.length Test17_streamable.all_scenarios = 154
+     && List.length Test17_discovery.all_scenarios = 108
+     && List.length Test17_plan.all_scenarios = 209
+     && List.length Test17_runtime.all_scenarios = 161
+     && List.length Test17_handler.all_scenarios = 128
+     && List.length Test17_multi.all_scenarios = 96);
+  check "test17 assertion steps total 4689"
+    (Test17_oauth_login.total_steps + Test17_oauth_store.total_steps + Test17_transport.total_steps + Test17_streamable.total_steps + Test17_discovery.total_steps + Test17_plan.total_steps + Test17_runtime.total_steps + Test17_handler.total_steps + Test17_multi.total_steps
+     = 4689);
+  check "test17 store-lock scenario verbatim"
+    (let s =
+       Test17_oauth_store
+       .RmcpClientSrcOauthTestsStoreLockTests
+       .file_credentials_keep_repeated_local_prefixes_isolated
+         ()
+     in
+     s.is_test && (not s.is_async) && (not s.should_panic)
+     && s.steps
+        = [ ( Test17_oauth_store.Assert_eq,
+              "load_oauth_tokens_from_file(&second_name, &first.url)?, None" );
+            ( Test17_oauth_store.Assert_eq,
+              "load_oauth_tokens_from_file(&expected.server_name, &expected.url)?, Some(expected)" ) ]
+     && Test17_oauth_store.run ~check:(fun _ _ -> true) s
+     && Test17_oauth_store.count_kind
+          Test17_oauth_store.Assert_eq s
+        = 2);
+  check "test17 every scenario named with source"
+    (List.for_all
+          (fun (s : Test17_oauth_login.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test17_oauth_login.all_scenarios
+     && List.for_all
+          (fun (s : Test17_oauth_store.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test17_oauth_store.all_scenarios
+     && List.for_all
+          (fun (s : Test17_transport.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test17_transport.all_scenarios
+     && List.for_all
+          (fun (s : Test17_streamable.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test17_streamable.all_scenarios
+     && List.for_all
+          (fun (s : Test17_discovery.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test17_discovery.all_scenarios
+     && List.for_all
+          (fun (s : Test17_plan.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test17_plan.all_scenarios
+     && List.for_all
+          (fun (s : Test17_runtime.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test17_runtime.all_scenarios
+     && List.for_all
+          (fun (s : Test17_handler.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test17_handler.all_scenarios
+     && List.for_all
+          (fun (s : Test17_multi.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test17_multi.all_scenarios
+     && List.exists
+          (fun (s : Test17_discovery.scenario) -> s.is_async)
+          Test17_discovery.all_scenarios
+     && List.exists
+          (fun (s : Test17_multi.scenario) -> s.is_test)
+          Test17_multi.all_scenarios)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

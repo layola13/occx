@@ -204,7 +204,16 @@
   codex_code_mode_runtime_test_semantics
   codex_mcp_connection_manager_test_semantics
   codex_mcp_catalog_plugin_test_semantics
-  codex_mcp_elicitation_runtime_test_semantics)
+  codex_mcp_elicitation_runtime_test_semantics
+  codex_rmcp_oauth_login_test_semantics
+  codex_rmcp_oauth_store_test_semantics
+  codex_rmcp_transport_test_semantics
+  codex_rmcp_streamable_integration_test_semantics
+  codex_rmcp_discovery_integration_test_semantics
+  codex_core_tools_plan_registry_test_semantics
+  codex_core_tools_runtime_test_semantics
+  codex_core_tools_handler_test_semantics
+  codex_core_tools_multi_agent_test_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

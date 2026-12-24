@@ -259,3 +259,18 @@ Absent after: 1,255 by ledger (rmcp-client 664,
 core/tools 591); codex-mcp recount 0.  ococ
 overlap registered only, no replacement.
 Selftest 1,482/1,482 (+4).
+
+Deepening round 17 (2026-12-25): test layer closed.
+Masked fn census over the last two crates finds
+1,278 absent occurrences vs the round-16 ledger's
+1,255 (rmcp-client 684 vs 664, core/tools 594 vs
+591; 23-occurrence denominator difference
+registered, not absorbed); round 17 bodies all
+1,278 as assertion-semantics scenarios in nine
+modules, 4,689 ordered steps with upstream argument
+text verbatim (988 tests, 290 helpers, 690 async,
+no should_panic).  Absent after: 0 -- rmcp-client
+recount 0 of 856 test-context fns, core/tools 0 of
+686; test layer complete across the 18 owning
+crates.  ococ overlap registered only, no
+replacement.  Selftest 1,486/1,486 (+4).

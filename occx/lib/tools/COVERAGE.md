@@ -1,5 +1,61 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 17 (2026-12-25, tools
+line): test layer closed.  Independent masked fn
+census (registry/selftest/named-surface text
+excluded, string/comment-masked) over the last two
+crates finds 1,278 absent occurrences vs the
+round-16 ledger's 1,255 (rmcp-client 684 vs 664,
+core/tools 594 vs 591; the 23-occurrence denominator
+difference is registered, not absorbed).  This round
+bodies all 1,278, semantic 1:1 as assertion-semantics
+scenarios (each upstream test/helper fn a real
+binding returning source, test/async/should_panic
+flags, subject calls in first-use order capped at
+20, and ordered assertion steps --
+assert/assert_eq/assert_ne/assert_matches/
+assert_snapshot/panic/expect plus assert_* helper
+calls as Assert steps and unreachable!/todo! as
+Panic steps -- with upstream argument text verbatim,
+whitespace outside string literals collapsed; host
+effects via run's check callback; 988 tests, 290
+helpers, 690 async, no should_panic in these crates;
+the two upstream `new` helpers bind as `new_`, an
+OCaml keyword, with a class probe keeping the
+keyword surface real):
+- codex_rmcp_oauth_login_test_semantics.ml (1,283):
+  rmcp-client oauth login/EMA/enterprise 130,
+  523 steps.
+- codex_rmcp_oauth_store_test_semantics.ml (1,084):
+  oauth credential store/persistor/lock 123,
+  373 steps.
+- codex_rmcp_transport_test_semantics.ml (1,520):
+  transport/http/stdio/user-verification 169,
+  538 steps.
+- codex_rmcp_streamable_integration_test_semantics.ml
+  (1,251): streamable/stdio integration + test-server
+  bins 154, 254 steps.
+- codex_rmcp_discovery_integration_test_semantics.ml
+  (1,082): MCP 2026 discovery/MRTR integration 108,
+  460 steps.
+- codex_core_tools_plan_registry_test_semantics.ml
+  (1,949): core/tools spec-plan/registry/router/
+  approval/sandboxing 209, 795 steps.
+- codex_core_tools_runtime_test_semantics.ml
+  (1,567): runtime/context/executed-calls/code-mode
+  161, 656 steps.
+- codex_core_tools_handler_test_semantics.ml
+  (1,191): handlers 128, 430 steps.
+- codex_core_tools_multi_agent_test_semantics.ml
+  (1,191): multi-agent handlers 96, 660 steps.
+Total 1,278 occurrences, 4,689 assertion steps.
+Recount after this round: rmcp-client 0 (856
+test-context fns), core/tools 0 (686); test-layer
+absent fn remaining 0 across all 18 owning crates.
+ococ overlap: ococ has no test-scenario surface;
+registered only, no replacement.  Selftest +4 checks
+(1,486/1,486).
+
 Completeness deepening round 16 (2026-12-25, tools
 line): test layer continued.  Independent masked fn
 census (registry/selftest/named-surface text
