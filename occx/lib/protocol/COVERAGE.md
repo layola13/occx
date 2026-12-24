@@ -7123,3 +7123,166 @@ module, 197 absent variant names (upper bound, mostly
 prefixed/wire-string bodied), per-struct field-type tables,
 per-type derive sets, and cfg-arm body differences
 (77 platform cfgs).
+
+## Round 29 — private fn layer (2026-12-25)
+
+Census layer: private fn bodies, the first next layer
+registered in round 28.  Method: upstream codex 52baeae,
+owned crates protocol / history / rollout / state /
+app-server-protocol / prompts + utils/absolute-path,
+utils/string, utils/output-truncation, utils/json-equality,
+utils/path-uri, utils/model-facing-id, utils/redacted-string.
+Non-test .rs only (not tests/, *_tests.rs, tests.rs;
+#[cfg(test)] modules stripped lexically).  A private fn is a
+fn declaration with no pub visibility: free fns, inherent
+methods, trait-impl methods (no pub in Rust), fn-local impl
+methods, and macOS extern "C" declarations.
+
+Totals: 1,390 private fns (504 free / indent 0, 864 at impl
+indent 4, 16 at indent 8, 6 at indent 12); 1,587 pub fns,
+absent 0.  Absent at round start (de4f3ea3, exact name
+nowhere as an identifier in occx/lib/protocol): 275
+occurrences, 228 unique names — protocol 65, history 15,
+rollout 68, state 58, app-server-protocol 44, prompts 9,
+utils 16 (absolute-path 3, string 1, output-truncation 1,
+json-equality 2, path-uri 5, model-facing-id 2,
+redacted-string 2).  By kind: 138 free, 62 inherent methods,
+62 trait methods, 2 fn-local (CompressionStats
+scanned_file/measured_file), 11 macOS acl externs.  Absent
+is an upper bound: most bodies already existed under prefixed
+names or as wire strings.
+
+Every absent occurrence now has an exact-name home (owner
+submodules where a name repeats, e.g. from_str / deref /
+as_ref / partial_cmp / make_vars / schema_id / record_*):
+
+- `codex_private_fn_protocol_history_surface.ml` (1,337
+  lines, 26 pins, 80 occurrences): AgentPath / ProfileV2Name
+  FromStr+Deref, validate_absolute_path /
+  validate_relative_reference, string_enum_schema_with_description,
+  provider-auth cwd defaults, CollaborationMode settings_ref,
+  UnexpectedResponseError display_body, decode_bytes +
+  is_windows_1252_punct, deserialize_mcp_tool_input
+  (TOML-representable), receiver_agent_identity,
+  FileSystemPermissions::from_paths,
+  ManagedFileSystemPermissions::from_sandbox_policy,
+  materialize_project_roots_with, passthrough _mut,
+  num-format formatter constructors, ReasoningEffort FromStr,
+  optional model selector / RFC3339 deserializers,
+  default_true / is_true, CatalogModel Deref/DerefMut,
+  permission-profile intersection (bind_slash_tmp,
+  is_metadata_name, normalize_policy, slash_tmp_root),
+  writable/unreadable roots + resolve_file_system_path +
+  local policy context, FromStr homes for the protocol enums,
+  format_location, shell-environment make_vars cfg arms,
+  is_referenceable, executed-tool-calls metadata bounding,
+  local-alias matcher with_path; history envelope
+  Deref/DerefMut, schema_id pair, session_cwd_from_items,
+  envelope_ordinal, fits_record_budget, retained-context
+  bounding + record_order, RolloutEventVisitor/Map seeds.
+- `codex_private_fn_rollout_surface.ml` (1,308 lines, 16
+  pins, 68): compression stats/job drain/is_cold (7d)/
+  same_file_state/saturating_i64, image mark_slots +
+  replace_in_user_event, directory/flat traversal arms,
+  list_files scan + cancellation, persistence metrics
+  (add_to_totals / finish_turn / response_item_type /
+  record_item_bytes / enabled_metrics), recorder writer task
+  + state machine (add_items / write_pending_with_recovery /
+  enter_recovery_mode / ensure_writer_open / write_session_meta
+  / rollout_writer loop), thread listing + search-term filter,
+  rg path bytes cfg arms, rollout_contains + conversation
+  text extraction + char boundaries, cancellable reader,
+  session-index reverse scan, state-db init roots/lease arms,
+  seven macOS ACL externs (off-macOS None/-1).
+- `codex_private_fn_state_surface.ml` (1,002 lines, 12 pins,
+  58): extract apply_session_meta_from_item / apply_turn_context
+  / apply_response_item, LogDbLayer on_new_span / on_record /
+  on_event, SpanFieldVisitor + MessageVisitor record_* (first
+  thread_id / message wins), format_fields / append_fields /
+  format_feedback_log_body, current_process_log_uuid,
+  run_inserter batch/flush, copy_buffered (1 MiB), pool close,
+  history recovery lock (5s/25ms) + open-under-lock,
+  open_pool_inner ordering, thread_goal_from_row,
+  prune_by_age_and_size, memories stage1/phase2/enqueue SQL
+  arms + datetime_from_epoch_seconds, project_from_row_in_tx /
+  replace_roots / push_project_order, outcome_after_error
+  (SQLITE_BUSY/LOCKED/INTERRUPT), corruption source + backup
+  paths, attachment_from_row, renumber_section_positions,
+  spawn-edge list/insert arms, four private ACL externs.
+- `codex_private_fn_app_prompts_utils_surface.ml` (1,079
+  lines, 12 pins, 69): export filtering over real directories
+  (filter_experimental_ts / filter_request_ts / type-field
+  filters / definition filters / remove_generated_type_files /
+  json+ts recursive walks / read_json_value / ScanState
+  in_ignored_syntax / Depth is_top_level / non-v2 ref collect /
+  v1 variant stripping / ensure_dir / index generation),
+  schema-fixture collector arms, thread-history ItemTimes /
+  from_pending_turn / accumulator push arms / PendingTurn
+  with_status/with_started_at, non_empty_category,
+  ConfigLayerSource partial_cmp by precedence,
+  serialize_file_data, default_hook_source,
+  dynamic_tool_error_success_schema, MCP elicitation integer
+  schema coercion, deserialize_patch_name, other-error-info
+  serde pair, string-enum schema; prompts content_kind /
+  type_markers for guardian policy+classifier, multi-agent
+  role, permissions + render_review_prompt; utils
+  is_windows_drive_absolute_path, AbsolutePathBuf AsRef/Deref,
+  parse_markdown_hash_location_point, truncate_output_iter,
+  json-equality take_key/take_value cursor,
+  render_opaque_fallback / is_windows_separator /
+  incompatible_convention / PathUri FromStr /
+  validate_common_known_uri, ModelEnvironmentId FromStr /
+  decimal_width, RedactedString Deref/DerefMut.
+- `codex_private_fn_census.ml` (416 lines, 3 pins): per-crate
+  census table, layer totals, 275-entry absent registry with
+  crate/file/indent/name/home module.
+
+Modelled deltas (documented per file): async bodies as
+synchronous bodies, &mut returns as refs/records, Deref/AsRef
+as identity projections, JoinSet/mpsc as lists, SQL through
+plan-executor callbacks, macOS ACL externs as off-macOS
+None/-1, export tree bodies applied to real directories.
+
+Production deviation found and fixed in
+`codex_state_log_reclamation_runtime.ml` (sink_should_write,
+upstream state/src/log_db.rs on_event): (1) bare sqlx /
+sqlx_core / sqlx_sqlite targets were retained — upstream drops
+by first target segment, bare included; (2) every codex_otel*
+target was dropped by a prefix arm upstream does not have
+(only codex_otel.log_only / trace_safe are off, via the
+default filter table); (3) the h2 ping-pong guard matched any
+h2 target at WARN only — upstream is exact target
+h2::proto::ping_pong at any level.  Pins added for bare sqlx,
+ERROR ping-pong, retained codex_otel.other INFO, dropped
+tokio::task TRACE.  Second deviation, found by the new
+AgentPath pins: round 28's validate_agent_name in
+`codex_private_decl_protocol_history_surface.ml` lacked the
+charset arm — upstream rejects anything outside
+[a-z0-9_] with "agent_name must use only lowercase letters,
+digits, and underscores"; uppercase names were accepted.
+Fixed in place.
+
+ococ overlap registered only; nothing reused.
+
+Remaining: absent private-fn surface 0 (275/275 homed);
+absent pub-name 0; shallow pins 0; absent private decl 0.
+Next layers not yet censused: 197 absent variant names
+(upper bound, mostly prefixed/wire-string bodied),
+per-struct field-type tables, per-type derive sets, and
+cfg-arm body differences (77 platform cfgs).  Private use
+imports (3,079 private of 3,712 uses) and the field-name
+layer were sized this round but not taken: imports are
+mostly dependency-registry noise, and the rough field census
+(245 absent occurrences / 193 unique) still contains
+fn-parameter and derive-path false positives.
+
+Selftest round 29: `TMPDIR=~/workspace/.tmp-cache dune build
+-j2 occx/lib/protocol/codex_protocol_selfcheck.exe` clean;
+full protocol selfcheck run (not a subset): 1,846 ok, 0 FAIL,
+"all self-checks passed".  First full run had 6 FAIL, all in
+the new pins (2 pin errors: SandboxPolicy tag spelling,
+char_start_before nth semantics; 2 missing-dir pins polluted
+by a /nonexistent-xyz directory earlier pins create; 1 pin
+using a non-experimental type name; 1 real deviation, the
+validate_agent_name charset arm above) — fixed and rerun
+green in full.

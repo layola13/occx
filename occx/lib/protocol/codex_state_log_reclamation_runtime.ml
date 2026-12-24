@@ -618,9 +618,12 @@ let level_rank = function
 let sink_should_write level target message =
   let rank = level_rank level in
   ignore rank;
+  (* on_event guard: first target segment in SQLX_LOG_TARGETS,
+     bare "sqlx" included (round 29) *)
   if
-    Sqlite.starts_with "sqlx::" target
-    || Sqlite.starts_with "sqlx_core::" target
+    target = "sqlx" || Sqlite.starts_with "sqlx::" target
+    || target = "sqlx_core" || Sqlite.starts_with "sqlx_core::" target
+    || target = "sqlx_sqlite"
     || Sqlite.starts_with "sqlx_sqlite::" target
   then false
   else if
@@ -628,17 +631,19 @@ let sink_should_write level target message =
      || target = "runtime" || Sqlite.starts_with "runtime::" target)
     && level = "TRACE"
   then false
-  else if target = "log" then false
+  (* on_event exact-target guard; the default filter table in
+     Db.log_db_should_write carries the OFF prefixes, and only
+     codex_otel.log_only / .trace_safe are OFF there (round 29:
+     a codex_otel prefix arm dropped every codex_otel target) *)
   else if
-    Sqlite.starts_with "opentelemetry-otlp" target
-    || Sqlite.starts_with "opentelemetry-http" target
-    || Sqlite.starts_with "codex_otel" target
+    target = "log" || target = "opentelemetry-otlp"
+    || target = "opentelemetry-http"
   then false
   else if
     target = "opentelemetry_sdk" && (level = "TRACE" || level = "DEBUG")
   then false
   else if
-    (target = "h2" || Sqlite.starts_with "h2::" target) && level = "WARN"
+    target = "h2::proto::ping_pong"
     && Sqlite.starts_with "recv PING ack that we never sent: " message
   then false
   else Db.log_db_should_write ~target ~level

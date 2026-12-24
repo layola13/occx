@@ -193,7 +193,12 @@
   codex_private_decl_protocol_history_surface
   codex_private_decl_rollout_state_surface
   codex_private_decl_app_prompts_utils_surface
-  codex_private_variant_derive_cfg_census))
+  codex_private_variant_derive_cfg_census
+  codex_private_fn_protocol_history_surface
+  codex_private_fn_rollout_surface
+  codex_private_fn_state_surface
+  codex_private_fn_app_prompts_utils_surface
+  codex_private_fn_census))
 
 (executable
  (name codex_protocol_selfcheck)

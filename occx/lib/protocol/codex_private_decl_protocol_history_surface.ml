@@ -42,6 +42,17 @@ let validate_agent_name name =
     Error (Printf.sprintf "agent_name `%s` is reserved" name)
   else if String.contains name '/' then
     Error "agent_name must not contain `/`"
+  else if
+    not
+      (String.for_all
+         (fun ch ->
+           (ch >= 'a' && ch <= 'z')
+           || (ch >= '0' && ch <= '9')
+           || ch = '_')
+         name)
+  then
+    Error
+      "agent_name must use only lowercase letters, digits, and underscores"
   else Ok ()
 
 (* ---- codex_error_info.rs: CodexErrorInfoWire ----
