@@ -1,5 +1,109 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 12 / pass 13 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 309 / 版本漂移 12 /
+真不同 41 / blocked-live 36 / total 398.  Flips
+真不同 -> 一致: 3 (10 shell snapshot capture+replay,
+32 plugin bundle pack/unpack+manifest, 245 effect
+wiring plugin headers).  No new entries.  Selftest
+1067 -> 1097/1097 (build --build-dir in home; /tmp
+tmpfs full from parallel tracks; proxy env must be
+cleared or round-11 proxy checks fail on the VM
+no_proxy bypass; watch_missing inotify check flaky
+under parallel load, green on rerun).  Root bin
+build rechecked after assembly change.  No
+commit/push/relay.  Evidence: upstream source
+52baeae + tar crate 0.4.44 header/builder docs
+(HeaderMode::Complete default, new_gnu magic) +
+live local effects (real bash/zsh login capture and
+replay, python tarfile interop both directions).
+Oracle live surfaces remain unreachable from the
+CLI; source+effect-verified, not live-probed.
+
+Fixed: (10) new codex_shell_snapshot_effect.ml:
+capture_snapshot without credential broker (login
+-lc derive_exec_args, stdin /dev/null, cwd, full env
+minus CODEX_TOOL_CALL_ID + non-inheritable, 10s
+timeout with group kill, upstream timeout/execute/
+exit/invalid-capture wordings incl. ShellType Debug
+vs name() split), parse via transcribed body
+(parse_shell None: zsh tied arrays degrade to
+UnparsedArray, tree-sitter cluster), render_script
+allowed keys via populate_env policy, write under
+<codex_home>/shell_snapshots with parent creation,
+replay with exec-server restore flags (bash -pc +
+set +o privileged, zsh -fc + setopt RCS, sh -c) and
+protected restore failure.  Selftest: bashrc
+export+alias+function captured, replayed in a shell
+whose HOME has no rc (env+fn restored), zshrc marker,
+powershell + timeout wordings.  (32/245) new
+codex_plugin_bundle_effect.ml: pack (preconditions
+incl. agent manifest schema+name validity, sorted
+tree walk, GNU headers Complete metadata with full
+st_mode, dir slash, longname past 100 bytes, two
+zero blocks, gzip default, size cap), unpack
+(ustar/GNU/pax reader, checked path + size cap +
+link/other-type rejections from decision body, mode
+preserved), npm package (fresh extracted create_dir
+never reuse/follow, 250MiB cap, package root).
+Selftest ports upstream portable/invalid/npm tests
+plus deep 40-segment longname tree, exec mode,
+hand-built symlink rejection, python tarfile pax
+read + occx-pack read-back.  Registered residuals:
+longname header mode/uid/gid, SizeLimitedBuffer
+failing-write byte count (flate2 chunking), gzip
+bytes = miniz cluster unchanged.
+
+Supply (held 真不同, root-owned): new
+codex_host_supply.ml -- resolve_sqlite_home
+(configured > CODEX_SQLITE_HOME trimmed/resolved
+against cwd > codex_home), with_goal_host /
+with_goal_host_of_config (391 now one call),
+mcp_call_meta_of_session + with_mcp_call_meta
+(callId, x-codex-turn-metadata with service_tier
+insert/remove + product_sku removal, threadId/
+sessionId/windowId/itemId overwrites; 394),
+function_call_output_json +
+dispatch_function_call_output (388/15).  Assembly
+gained pending_item_id + dispatch_*_with_item_id so
+the Responses item id reaches mcp_call_meta without
+changing the model_call record root literals build.
+Residuals: codex-apps _codex_apps + confirmation
+policies + node-repl product_sku exception need
+server name/approval metadata the host callback
+does not carry.
+
+Held: root wiring rechecked (lib/codex_tools_
+runtime.ml still dispatch_model_call text,
+request_user_input_enabled=interactive, no goal/
+meta/multi-agent supply; supply constructors above
+are the root's one-call wiring).  Byte-precision
+residuals unchanged: miniz (34/98/248/385),
+tree-sitter (12/97/246/373/375/377/378), unicode
+379 (GCB/WB/SB/scx U16 deltas; local UCD is 15.1,
+no vendored 16.0 auxiliary files), image/V8/
+starlark/guardian/exec-server/EMA clusters as
+round 11.  Remaining main clusters (真不同 41):
+root wiring, tree-sitter, miniz, effect clusters.
+
+Root supply list (one call each now):
+Supply.dispatch_function_call_output for 388/15;
+Supply.with_mcp_call_meta + item id for 394;
+Supply.with_goal_host_of_config for 391;
+multi_agent_host + feature/depth gate; web_search
+config; request_user_input exec gate (390: root
+sets enabled=interactive, assembly default is
+Plan-mode registry); CLI subcommands/guardian/
+code-mode/exec-server wiring; snapshot capture/
+replay + plugin pack/unpack effects callable from
+tools partition; OAuth/EMA effect execution.
+
+ococ overlap candidates: host supply (none in
+ococ), snapshot spawn shape copy-style from git
+effect, tar codec (ococ has none) -- registered,
+not replaced.
+
 ## Fix round 11 / pass 12 (2026-12-24, T5 tools partition only)
 
 Counts after this round: 一致 306 / 版本漂移 12 /
@@ -1311,7 +1415,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 7 | file-search name-bonus ranking | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 8 | file-watcher routing + fallback watches | 一致 | backend event coalescing is OS-dependent | pass11: inotify backend in codex_file_watcher_effect.ml; routing/coalescing/throttle/debounce via transcribed body; selftest change+missing-created events |
 | 9 | fuzzy-match subsequence score | 一致 | fold tables partial (Latin/Greek/Cyrillic) | pass9: fold_char lowercase Unicode 17 delta (Garay/Tje vectors); Rust 1.99.1 Unicode version unverified, U17 working assumption recorded in delta header, flip
-| 10 | shell snapshot capture + replay | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 10 | shell snapshot capture + replay | 一致 | - | pass13: live capture effect (login -lc, env scrub, 10s timeout wordings, parse+render+write) + replay (-pc/-fc restore) verified bash+zsh in selftest; zsh tied-array CST still tree-sitter cluster, credential broker owner-held |
 | 11 | shell literal extraction | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 12 | tree-sitter bash CST + queries | 真不同 | grammar table data not vendored; node-types unverified | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 13 | tree-sitter powershell CST + scanner order | blocked-live | external-scanner token order unverified | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
@@ -1333,7 +1437,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 29 | websocket frame codec + close codes | 一致 | none-known | pass10: tungstenite Error/Capacity/Protocol/Url/Tls/SubProtocol Display added, wordings verified vs oracle strings (git 4fffad3 fork variants); close-code table pass8 |
 | 30 | spawn env/PATH/wait-status | 一致 | none-known | pass4: exec handler wired; signal 128+sig, PATH resolution, spawn-failure pipe selftest (round1) + probe exit codes match oracle |
 | 31 | image resize/encode/sanitizer | 真不同 | codec byte-identity unverified | source+binary: known deviation "codec byte-identity unverified"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 32 | plugin bundle pack/unpack + manifest | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 32 | plugin bundle pack/unpack + manifest | 一致 | - | pass13: live pack/unpack/npm effect over decision bodies; upstream portable-manifest + invalid-manifest + npm no-reuse tests ported, python tarfile interop both directions, longname deep tree, mode preserved, link/size-cap rejections; gzip bytes stay miniz cluster |
 | 33 | tar/gzip codec + signature verify | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 34 | deflate encoder vs miniz level 6 | 真不同 | byte-identity | pass5: lazy tokenizer literal-drop bug fixed, gzip round-trips + python gzip.decompress ok; bytes still differ from miniz level6 (54 vs 43 on probe) |
 | 35 | inflate/gzip decode | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
@@ -1546,7 +1650,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 242 | effect wiring v8 isolate | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 243 | effect wiring noise tunnel | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 244 | effect wiring starlark execpolicy | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 245 | effect wiring plugin headers children | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 245 | effect wiring plugin headers children | 一致 | - | pass13: GNU header writer (Complete metadata, longname) + ustar/GNU/pax reader executed in plugin bundle effect; longname header mode/uid/gid + size-limit chunk count registered residual |
 | 246 | tree sitter table extraction | 真不同 | table-missing | source+binary: known deviation "table-missing"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 247 | legacy fields regeneration | 一致 | oracle-skew | byte-verify: regen 295=295 missing/extra/drift empty (2026-12-23 run) |
 | 248 | miniz byte identity differential | 真不同 | byte-identity | pass5: see 34/98 |
@@ -1689,13 +1793,13 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 385 | miniz deflate byte identity | 真不同 | byte-identity | pass5: see 34/98 |
 | 386 | legacy fields regeneration diff | 一致 | none-known | byte-verify: regen 295=295 missing/extra/drift empty (2026-12-23 run) |
 | 387 | owning crate census recount | 一致 | none-known | source recount vs COVERAGE census (14 crate rows); pins verified in Cargo.lock |
-| 388 | MCP result content-items conversion | 真不同 | root-not-consuming | pass5: Registry.tool_output.content_items + dispatch_model_call_output_json implemented, oracle shape probed (structured=string, items=array w/ wall-time header, denied=array); root must consume output_json |
+| 388 | MCP result content-items conversion | 真不同 | root-not-consuming | pass13: content_items + dispatch_function_call_output supply (function_call_output item in one call); root must consume it instead of dispatch text |
 | 389 | multi_agent_v1 + web_search exposure | 一致 | none-known | pass5: assembly registers multi_agent_v1 namespace + hosted web_search last (Cached external_web_access=false byte-shape vs oracle zero-config); root supplies real multi_agent_host + web_search config (see header) |
 | 390 | request_user_input root gate in exec | 真不同 | root-owned | pass4: assembly registers message_user/request_user_input with oracle unavailable-in-Default wording, root sets enabled=interactive so exec hides it (unsupported call) |
-| 391 | goals root thread/store + sqlite persistence | 真不同 | root-owned | pass4: goals tools registered (goals namespace per source; oracle plain = drift), in-memory store; root must pass goal_thread_id+store, sqlite state DB not wired |
+| 391 | goals root thread/store + sqlite persistence | 真不同 | root-owned | pass13: sqlite store live (round 11) + host supply constructors (with_goal_host_of_config: configured > CODEX_SQLITE_HOME env > codex_home); root must call it with thread id + codex_home |
 | 392 | HTTP standalone GET stream notifications | 一致 | none-known | pass5: GET stream held open on reader thread, SSE notification/request dispatch + reply POST; mock HTTP selftest notification received; chunked split-prefix boundary 397 |
 | 393 | https MCP TLS transport | 一致 | host-injection | pass11: openssl s_client TLS transport, strict verify, custom CA policy/wordings; selftest TLS mock MCP |
-| 394 | MCP _meta progressToken/call metadata | 真不同 | root-call-meta | pass5: progressToken=id-1 injected stdio+HTTP post-initialize, _meta first field, call-meta merge order + host.mcp_call_meta callback; root supplies callId/turn-metadata/thread/session/window/item |
+| 394 | MCP _meta progressToken/call metadata | 真不同 | root-call-meta | pass13: progressToken + mcp_call_meta_of_session supply (callId/turn-metadata tier+sku rules/thread/session/window/item order) + dispatch item-id threading; root supplies session ids + turn metadata; codex-apps/confirmation-policy meta residual (needs server+approval metadata) |
 | 395 | MCP structuredContent number literal preservation | 一致 | none-known | pass6: structuredContent literal harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 396 | regex-lite error Display parity | 一致 | none-known | pass10: regex-lite 0.1.8 hir/parse.rs transcribed -- bare static ERR_* messages, ASCII perl/boundary/fold, no \p/set-ops/nested classes, u flag no-op, U/R allowed; 36 selftest vectors |
 | 397 | HTTP GET stream chunked split-prefix boundary | 一致 | none-known | pass6: http chunk boundary harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |

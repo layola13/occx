@@ -132,7 +132,10 @@
   codex_git_remotes_effect
   codex_git_baseline_effect
   codex_goals_sqlite_effect
-  codex_tool_registry_assembly)
+  codex_shell_snapshot_effect
+  codex_plugin_bundle_effect
+  codex_tool_registry_assembly
+  codex_host_supply)
  (libraries unix threads)
  (foreign_stubs
   (language c)

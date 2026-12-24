@@ -6326,6 +6326,391 @@ let () =
      && contains fetched "thread-assembly");
   assembly.close ()
 
+
+(* ---- fix round 12: host supply ---- *)
+let () =
+  let module Supply = Codex_tools.Codex_host_supply in
+  let module Assembly = Codex_tools.Codex_tool_registry_assembly in
+  Unix.putenv "CODEX_SQLITE_HOME" "  rel/sqlite  ";
+  check_eq "sqlite home env trimmed+resolved" "/work/rel/sqlite"
+    (Supply.resolve_sqlite_home ~cwd:"/work" ~codex_home:"/home/c"
+       ~configured:None);
+  check_eq "sqlite home configured wins" "/cfg"
+    (Supply.resolve_sqlite_home ~cwd:"/work" ~codex_home:"/home/c"
+       ~configured:(Some "/cfg"));
+  Unix.putenv "CODEX_SQLITE_HOME" "   ";
+  check_eq "sqlite home blank env falls to codex home" "/home/c"
+    (Supply.resolve_sqlite_home ~cwd:"/work" ~codex_home:"/home/c"
+       ~configured:None);
+  Unix.putenv "CODEX_SQLITE_HOME" "";
+  let meta =
+    Supply.mcp_call_meta_of_session ~thread_id:"thread-live"
+      ~session_id:"session-live" ~window_id:(Some "thread-live:2")
+      ~turn_metadata:
+        (Some
+           (Json.Object
+              [ ("service_tier", Json.String "stale");
+                ("product_sku", Json.String "sku");
+                ("turn_id", Json.String "t1") ]))
+      ~service_tier:(Some "priority") ~call_id:"call-1"
+      ~item_id:"fc-live"
+  in
+  check_eq "mcp meta shape+order"
+    "{\"callId\":\"call-1\",\"x-codex-turn-metadata\":{\"service_tier\":\"priority\",\"turn_id\":\"t1\"},\"threadId\":\"thread-live\",\"sessionId\":\"session-live\",\"windowId\":\"thread-live:2\",\"itemId\":\"fc-live\"}"
+    (match meta with Some json -> Json.to_string json | None -> "");
+  let meta_no_tier =
+    Supply.mcp_call_meta_of_session ~thread_id:"th" ~session_id:"se"
+      ~window_id:None
+      ~turn_metadata:
+        (Some (Json.Object [ ("service_tier", Json.String "x") ]))
+      ~service_tier:None ~call_id:"c" ~item_id:""
+  in
+  check_eq "mcp meta tier removed, no window/item"
+    "{\"callId\":\"c\",\"x-codex-turn-metadata\":{},\"threadId\":\"th\",\"sessionId\":\"se\"}"
+    (match meta_no_tier with
+     | Some json -> Json.to_string json
+     | None -> "");
+  check_eq "function_call_output shape"
+    "{\"type\":\"function_call_output\",\"call_id\":\"c1\",\"output\":\"hi\"}"
+    (Json.to_string
+       (Supply.function_call_output_json ~call_id:"c1"
+          (Json.String "hi")));
+  (* item id reaches mcp_call_meta only for that dispatch *)
+  let seen = ref [] in
+  let home = temp_dir "occx-supply12" in
+  let host =
+    { (Assembly.default_host ~cwd:home) with
+      mcp_call_meta =
+        (fun ~call_id ~item_id ->
+          seen := (call_id, item_id) :: !seen;
+          None) }
+  in
+  let host =
+    Supply.with_goal_host host ~thread_id:"thread-supply"
+      ~sqlite_home:(Some home)
+  in
+  check "goal host supply fields"
+    (host.goal_thread_id = "thread-supply"
+    && host.goal_sqlite_home = Some home);
+  let assembly = Assembly.build host in
+  let call : Assembly.model_call =
+    { call_id = "call-9"; namespace = Some "goals"; name = "get_goal";
+      arguments = "{}"; custom_input = None }
+  in
+  let output =
+    Supply.dispatch_function_call_output assembly ~item_id:"fc-9" call
+  in
+  check "dispatch output is function_call_output"
+    (contains (Json.to_string output) "\"call_id\":\"call-9\"");
+  ignore (Assembly.dispatch_model_call assembly call);
+  check "item id threaded then restored"
+    (!seen = [ ("call-9", ""); ("call-9", "fc-9") ]);
+  assembly.close ()
+
+(* ---- fix round 12: shell snapshot effect ---- *)
+let () =
+  let module Snap = Codex_tools.Codex_shell_snapshot_effect in
+  let module Spawn_env = Codex_tools.Codex_shell_spawn_environment in
+  let home = temp_dir "occx-snap12" in
+  let bashrc = Filename.concat home ".bashrc" in
+  write_text bashrc
+    "export OCCX_SNAP_MARKER=from-bashrc\nalias occx_snap_alias='echo aliased'\noccx_snap_fn() { echo fn-body; }\n";
+  let shell : Snap.shell =
+    { shell_type = Spawn_env.Shell_bash; shell_path = "/bin/bash" }
+  in
+  (match
+     Snap.capture_snapshot shell ~cwd:home
+       ~env_overrides:[ ("HOME", home) ] ~policy:Snap.default_policy
+   with
+   | Error message -> check ("bash snapshot capture: " ^ message) false
+   | Ok rendered ->
+       check "bash snapshot has marker export"
+         (contains rendered "OCCX_SNAP_MARKER");
+       check "bash snapshot has function"
+         (contains rendered "occx_snap_fn");
+       let path =
+         Snap.snapshot_path ~codex_home:home ~file_name:"bash.sh"
+       in
+       (match Snap.write_snapshot ~output_path:path rendered with
+        | Error message -> check ("snapshot write: " ^ message) false
+        | Ok () ->
+            check "snapshot file written" (Sys.file_exists path);
+            (match
+               Snap.replay shell ~cwd:home
+                 ~env_overrides:[ ("HOME", "/nonexistent-home") ]
+                 ~snapshot_path:path
+                 ~script:
+                   "printf '%s|%s\\n' \"$OCCX_SNAP_MARKER\" \"$(occx_snap_fn)\""
+             with
+             | Error message ->
+                 check ("bash snapshot replay: " ^ message) false
+             | Ok output ->
+                 check_eq "bash snapshot replay restores env+fn"
+                   "from-bashrc|fn-body\n" output.stdout)));
+  (* zsh capture + replay *)
+  let zshrc = Filename.concat home ".zshrc" in
+  write_text zshrc "export OCCX_ZSH_MARKER=from-zshrc\n";
+  let zshell : Snap.shell =
+    { shell_type = Spawn_env.Shell_zsh; shell_path = "/usr/bin/zsh" }
+  in
+  (match
+     Snap.capture_snapshot zshell ~cwd:home
+       ~env_overrides:[ ("HOME", home); ("ZDOTDIR", home) ]
+       ~policy:Snap.default_policy
+   with
+   | Error message -> check ("zsh snapshot capture: " ^ message) false
+   | Ok rendered ->
+       check "zsh snapshot has marker export"
+         (contains rendered "OCCX_ZSH_MARKER"));
+  (* powershell wording *)
+  (match
+     Snap.capture_snapshot
+       { shell_type = Spawn_env.Shell_powershell;
+         shell_path = "pwsh" }
+       ~cwd:home ~env_overrides:[] ~policy:Snap.default_policy
+   with
+   | Error message ->
+       check_eq "snapshot powershell wording"
+         "Shell snapshot not supported yet for PowerShell" message
+   | Ok _ -> check "snapshot powershell wording" false);
+  (* timeout wording via a sleep script through run_argv *)
+  (match
+     Snap.run_argv_with_timeout shell ~cwd:home ~env_overrides:[]
+       ~timeout_secs:1 [ "/bin/bash"; "-c"; "sleep 5" ]
+   with
+   | Error message ->
+       check_eq "snapshot timeout wording"
+         "Snapshot command timed out for bash" message
+   | Ok _ -> check "snapshot timeout wording" false)
+
+(* ---- fix round 12: plugin bundle effect ---- *)
+let () =
+  let module Plugin = Codex_tools.Codex_plugin_bundle_effect in
+  let module Bundle = Codex_tools.Codex_plugin_bundle in
+  let source = temp_dir "occx-plugin12" in
+  write_text
+    (Filename.concat source "plugin.json")
+    "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"name\":\"portable\"}";
+  let deep =
+    List.fold_left Filename.concat source
+      ("skills" :: List.init 40 (fun _ -> "segment"))
+  in
+  let rec mkdir_p path =
+    if not (Sys.file_exists path) then begin
+      mkdir_p (Filename.dirname path);
+      Unix.mkdir path 0o755
+    end
+  in
+  mkdir_p deep;
+  write_text (Filename.concat deep "SKILL.md") "# Demo\n";
+  let script = Filename.concat source "run.sh" in
+  write_text script "#!/bin/sh\necho hi\n";
+  Unix.chmod script 0o755;
+  (match
+     Plugin.pack_plugin_bundle_tar_gz ~plugin_path:source
+       ~max_bytes:(1024 * 1024)
+   with
+   | Error error ->
+       check
+         ("plugin pack: " ^ Bundle.pack_error_to_string error)
+         false
+   | Ok archive ->
+       check "plugin archive gzip magic"
+         (String.length archive > 2
+         && archive.[0] = '\x1f' && archive.[1] = '\x8b');
+       let destination = temp_dir "occx-plugin12-out" in
+       (match
+          Plugin.unpack_plugin_bundle_tar_gz ~bytes:archive
+            ~destination ~max_total_bytes:1048576L
+        with
+        | Error error ->
+            check
+              ("plugin unpack: "
+              ^ Bundle.unpack_error_to_string error)
+              false
+        | Ok () ->
+            check "plugin unpack manifest"
+              (Sys.file_exists
+                 (Filename.concat destination "plugin.json"));
+            check "plugin unpack deep skill (longname)"
+              (Sys.file_exists (Filename.concat
+                                  (List.fold_left Filename.concat
+                                     destination
+                                     ("skills"
+                                      :: List.init 40
+                                           (fun _ -> "segment")))
+                                  "SKILL.md"));
+            let mode =
+              (Unix.stat (Filename.concat destination "run.sh"))
+                .Unix.st_perm
+            in
+            check "plugin unpack preserves exec mode" (mode = 0o755));
+       (* extracted size cap *)
+       (match
+          Plugin.unpack_plugin_bundle_tar_gz ~bytes:archive
+            ~destination:(temp_dir "occx-plugin12-cap")
+            ~max_total_bytes:4L
+        with
+        | Error (Bundle.Unpack_extracted_too_large _) ->
+            check "plugin unpack size cap" true
+        | _ -> check "plugin unpack size cap" false));
+  (* invalid portable manifest rejected before packing *)
+  let bad = temp_dir "occx-plugin12-bad" in
+  write_text
+    (Filename.concat bad "plugin.json")
+    "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"name\":\"UPPER\"}";
+  (match
+     Plugin.pack_plugin_bundle_tar_gz ~plugin_path:bad
+       ~max_bytes:(1024 * 1024)
+   with
+   | Error (Bundle.Pack_invalid_plugin_path _) ->
+       check "plugin invalid manifest rejected" true
+   | _ -> check "plugin invalid manifest rejected" false);
+  (* pack size cap *)
+  (match
+     Plugin.pack_plugin_bundle_tar_gz ~plugin_path:source ~max_bytes:16
+   with
+   | Error (Bundle.Pack_archive_too_large { max_bytes = 16; _ }) ->
+       check "plugin pack size cap" true
+   | _ -> check "plugin pack size cap" false);
+  (* npm extraction: fresh dir, package root, no reuse *)
+  let npm_source = temp_dir "occx-npm12" in
+  mkdir_p (Filename.concat npm_source "package");
+  write_text
+    (Filename.concat npm_source "package/package.json") "{}";
+  mkdir_p (Filename.concat npm_source ".codex-plugin");
+  write_text
+    (Filename.concat npm_source ".codex-plugin/plugin.json")
+    "{\"name\":\"npm-plugin\"}";
+  (match
+     Plugin.pack_plugin_bundle_tar_gz ~plugin_path:npm_source
+       ~max_bytes:(1024 * 1024)
+   with
+   | Error error ->
+       check ("npm pack: " ^ Bundle.pack_error_to_string error) false
+   | Ok archive -> (
+       let staging = temp_dir "occx-npm12-stage" in
+       (match Plugin.unpack_npm_plugin_package ~bytes:archive ~staging with
+        | Ok root ->
+            check "npm unpack package root"
+              (Sys.file_exists (Filename.concat root "package.json"))
+        | Error message -> check ("npm unpack: " ^ message) false);
+       (match Plugin.unpack_npm_plugin_package ~bytes:archive ~staging with
+        | Error message ->
+            check "npm unpack never reuses extracted"
+              (contains message
+                 "failed to create npm extraction directory")
+        | Ok _ -> check "npm unpack never reuses extracted" false)));
+  (* link entry rejected: hand-built tar with a symlink *)
+  let link_tar =
+    let header = Bytes.make 512 '\000' in
+    Bytes.blit_string "evil" 0 header 0 4;
+    Bytes.blit_string "0000777\000" 0 header 100 8;
+    Bytes.blit_string "0000000\000" 0 header 108 8;
+    Bytes.blit_string "0000000\000" 0 header 116 8;
+    Bytes.blit_string "00000000000\000" 0 header 124 12;
+    Bytes.blit_string "00000000000\000" 0 header 136 12;
+    Bytes.set header 156 '2';
+    Bytes.blit_string "/etc/passwd" 0 header 157 11;
+    Bytes.blit_string "ustar " 0 header 257 6;
+    Bytes.blit_string " \000" 0 header 263 2;
+    let module Archive = Codex_tools.Codex_archive_manifest_body in
+    let checksum = Archive.tar_checksum (Bytes.to_string header) in
+    Bytes.blit_string (Archive.tar_format_checksum checksum) 0 header
+      148 8;
+    Bytes.to_string header ^ String.make 1024 '\000'
+  in
+  let link_archive =
+    Codex_tools.Codex_deflate_miniz_body.gzip_encode_default link_tar
+  in
+  (match
+     Plugin.unpack_plugin_bundle_tar_gz ~bytes:link_archive
+       ~destination:(temp_dir "occx-plugin12-link")
+       ~max_total_bytes:1048576L
+   with
+   | Error (Bundle.Unpack_invalid_bundle message) ->
+       check_eq "plugin unpack link rejected"
+         "plugin bundle tar entry `evil` is a link" message
+   | _ -> check "plugin unpack link rejected" false)
+
+
+(* tar interop vs python tarfile (independent reader/writer) *)
+let () =
+  let module Plugin = Codex_tools.Codex_plugin_bundle_effect in
+  let dir = temp_dir "occx-tar-interop12" in
+  let run_python script =
+    let script_path = Filename.concat dir "interop.py" in
+    write_text script_path script;
+    Sys.command ("python3 " ^ Filename.quote script_path)
+  in
+  (* python writes a pax-format tar.gz; occx unpacks it *)
+  let py_archive = Filename.concat dir "py.tar.gz" in
+  let rc =
+    run_python
+      (Printf.sprintf
+         "import tarfile, io\n\
+          buf = io.BytesIO()\n\
+          with tarfile.open(fileobj=buf, mode='w:gz', format=tarfile.PAX_FORMAT) as tar:\n\
+          \    info = tarfile.TarInfo('package/hello.txt')\n\
+          \    data = b'hello from python\\n'\n\
+          \    info.size = len(data)\n\
+          \    info.mode = 0o640\n\
+          \    tar.addfile(info, io.BytesIO(data))\n\
+          open(%S, 'wb').write(buf.getvalue())\n"
+         py_archive)
+  in
+  check "python tarfile write" (rc = 0);
+  let read_all path =
+    let channel = open_in_bin path in
+    let contents = really_input_string channel (in_channel_length channel) in
+    close_in channel;
+    contents
+  in
+  (match
+     Plugin.unpack_plugin_bundle_tar_gz ~bytes:(read_all py_archive)
+       ~destination:(Filename.concat dir "out")
+       ~max_total_bytes:1048576L
+   with
+   | Ok () ->
+       check_eq "occx unpacks python pax tar" "hello from python\n"
+         (read_all (Filename.concat dir "out/package/hello.txt"))
+   | Error error ->
+       check
+         ("occx unpacks python pax tar: "
+         ^ Codex_tools.Codex_plugin_bundle.unpack_error_to_string
+             error)
+         false);
+  (* occx packs; python tarfile lists + reads it *)
+  let source = Filename.concat dir "src" in
+  Unix.mkdir source 0o755;
+  Unix.mkdir (Filename.concat source ".codex-plugin") 0o755;
+  write_text
+    (Filename.concat source ".codex-plugin/plugin.json")
+    "{\"name\":\"interop\"}";
+  write_text (Filename.concat source "data.txt") "occx-data";
+  (match
+     Plugin.pack_plugin_bundle_tar_gz ~plugin_path:source
+       ~max_bytes:(1024 * 1024)
+   with
+   | Error _ -> check "occx pack for python read" false
+   | Ok archive ->
+       let occx_archive = Filename.concat dir "occx.tar.gz" in
+       write_text occx_archive archive;
+       let listing = Filename.concat dir "listing.txt" in
+       let rc =
+         run_python
+           (Printf.sprintf
+              "import tarfile\n\
+               with tarfile.open(%S, 'r:gz') as tar:\n\
+               \    names = tar.getnames()\n\
+               \    data = tar.extractfile('data.txt').read().decode()\n\
+               open(%S, 'w').write(','.join(names) + '|' + data)\n"
+              occx_archive listing)
+       in
+       check "python tarfile reads occx pack" (rc = 0);
+       check "python sees occx entries+data"
+         (contains (read_all listing) "data.txt|occx-data"))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

@@ -835,6 +835,11 @@ type assembly = {
   startup_errors : (string * string) list;
   hosted_specs : Spec.tool_spec list;
   current_mcp_meta : Json.t option ref;
+  (* function-call item id for the in-flight dispatch
+     (ToolCallOrigin.item_id upstream); set through
+     dispatch_model_call_with_item_id so the model_call
+     record shape root literals construct stays stable *)
+  pending_item_id : string ref;
   mcp_call_meta : call_id:string -> item_id:string -> Json.t option;
   close : unit -> unit;
 }
@@ -1357,6 +1362,7 @@ let build host =
        | Some spec -> [ spec ]
        | None -> []);
     current_mcp_meta;
+    pending_item_id = ref "";
     mcp_call_meta = host.mcp_call_meta;
     close =
       (fun () ->
@@ -1556,11 +1562,8 @@ let payload_for_call registry tool_name call =
 
 let dispatch_model_call_result assembly call =
   assembly.current_mcp_meta :=
-    (* item_id left empty: root maps call_id to the
-       function-call item id inside mcp_call_meta (adding
-       a model_call field would break root record
-       literals outside this partition). *)
-    assembly.mcp_call_meta ~call_id:call.call_id ~item_id:"";
+    assembly.mcp_call_meta ~call_id:call.call_id
+      ~item_id:!(assembly.pending_item_id);
   match
     resolve_tool_name assembly.registry ~namespace:call.namespace
       ~name:call.name
@@ -1613,3 +1616,29 @@ let dispatch_model_call_output_json assembly call =
       | Some items -> Json.Array items
       | None -> Json.String output.Registry.text)
   | Error message -> Json.String message
+
+(* Dispatch with the originating function-call item id
+   (ToolCallOrigin upstream): the item id reaches
+   mcp_call_meta for this call only and is restored
+   afterwards, including on exception.  Root supplies
+   the Responses item id here; the plain dispatch entry
+   points above keep item_id empty. *)
+let with_item_id assembly item_id run =
+  let previous = !(assembly.pending_item_id) in
+  assembly.pending_item_id := item_id;
+  Fun.protect
+    ~finally:(fun () -> assembly.pending_item_id := previous)
+    run
+
+let dispatch_model_call_with_item_id assembly ~item_id call =
+  with_item_id assembly item_id (fun () ->
+      dispatch_model_call assembly call)
+
+let dispatch_model_call_output_json_with_item_id assembly ~item_id
+    call =
+  with_item_id assembly item_id (fun () ->
+      dispatch_model_call_output_json assembly call)
+
+let dispatch_model_call_result_with_item_id assembly ~item_id call =
+  with_item_id assembly item_id (fun () ->
+      dispatch_model_call_result assembly call)
