@@ -5668,3 +5668,94 @@ claims from Codex_auth, success-url composition / error page
 Codex_provider_root_tls_semantics, authorization URL pair
 order from Codex_provider_login_root_supply_semantics;
 nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 21: OTel export/metrics/provider execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries (241
+unique paths; the one brace-expansion entry resolves to the
+4 models-manager files, all present upstream), 0 missing;
+every provider .ml is in the dune module list.  Semantic
+deepening: two new modules (semantic names, each <=2000
+lines: codex_provider_otel_export_execution_semantics 1,304,
+codex_provider_otel_metrics_provider_execution_semantics
+1,988) transcribe the executing layer rounds 3/10/12 left as
+decision plans over supplied state — config.rs exporter
+resolution (Statsig JSON endpoint + key header, debug-build
+off arm), validate_span/resource_attributes, resource
+attribute merge with identity reservation, targets filters;
+otlp.rs build_header_map (invalid dropped, case-insensitive
+replace), build_grpc_tls_config (host extraction, mTLS pair
+gate), build_http_client(_inner) runtime-flavor dispatch
+over real CA/identity files, build_async_http_client ladder
+(helper+auth rejection, credential no-redirect),
+configure_http_exporter transport/account-binding selection,
+resolve_otlp_timeout env ladder (signal > generic > 10s,
+negative/unparsable fall through); headers_helper.rs +
+http-headers-helper本体 (real child process in its own
+cwd, stdin/stderr null, 10s timeout, 64KiB cap, exit-status
+wording, wire-order JSON parse with duplicate/invalid
+name/value rejection, managed absolute-executable arm,
+refresh worker whose failures replace the cache with
+warn-once, headers() first-result wait, shutdown);
+network_policy.rs PolicyExporter permit gate, GatewayAuth
+send ladder (exact endpoint + credential-header gate before
+token lookup, SDK header strip to content-type/encoding,
+401 refresh-exactly-rejected once), RuntimeHttpClient
+send_bytes (helper extend/replace, error_for_status,
+redirect rejection, Statsig TLS warning once); exporter
+transport本体 (logs/traces/metrics batch encode through
+Codex_otlp_wire_codec + Codex_analytics_events_traces,
+binary/JSON protocol content types, HTTP POST retry ladder
+429/502/503/504 with Retry-After override and timeout-capped
+budget, partial-success decode, gRPC framing + service
+paths over an injectable channel, in-memory exporter);
+metrics/client.rs本体 (validation order and error wording,
+counter/gauge/histogram/observable admission, default-tag
+merge, Statsig disabled-metric exact list, analytics-consent
+gate on the built-in exporter only, ms/s duration boundaries
+incl. turn-critical-path extension, delta/cumulative/
+low-memory temporality with the Statsig-stays-Delta rule,
+v2 exponential-histogram twin naming + recording, periodic
+reader thread with empty-interval skip, runtime manual
+snapshot, timer, force-flush then always-shutdown,
+Statsig zstd-compression env gate, OS resource attributes);
+provider.rs + provider/exporters.rs本体 (All/HttpTraces/
+HttpMetrics/SdkDefault scopes with unsupported-signal and
+gRPC-for-HTTP rejections, validation before global
+mutation, headers-helper per-signal apply flags, resource
+attributes with logs-only host.name, span-attributes
+processor, batch span/log processors at SDK defaults
+2048/5s/512/30s with drop counter and in-flight-aware
+force_flush, global tracer install/noop on disable,
+shutdown-once tracer->metrics->logger->helper order,
+detached shutdown worker with ready handshake and timeout
+budget wording, try_new_for_process buffered-disable,
+BlockingHttpService traces/metrics).  65 registry entries.
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r21
+(provider selftest target) passes; codex_provider_selftest
+597 ok lines, all self-checks passed (2 new: Statsig
+resolve debug/release, header-map drop/replace, timeout
+ladder, gRPC TLS host/mTLS, parse_headers duplicate/invalid
+ladder, gateway 401 refresh with header strip + endpoint
+gate, HTTP retry 503+Retry-After to acceptance; and metrics
+record/consent/disabled/validation, snapshot names, v2 twin
+export, flush/shutdown, real shell headers-helper refresh +
+invalid-config wording, disabled-provider noop global,
+restricted-scope rejection, blocking traces provider span
+export + shutdown-once order).  Remaining shallow surface:
+0 registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; HTTP sends ride the registered sqrequest seam
+with the send function injectable where upstream injects
+the HttpClient, gRPC rides the framing over an injectable
+channel send, PEM parsing and native-root registration are
+the TLS wiring layer's, and the v2 exponential histogram
+carries scale-0 buckets (max_size/max_scale view constants
+registered).  Overlap registered only: payload codec from
+Codex_otlp_wire_codec, protobuf record types from
+Codex_analytics_events_traces, Statsig header pair from
+Codex_analytics_statsig_otel, transport seam from
+Codex_transport; nothing replaced.  ococ overlap unchanged.

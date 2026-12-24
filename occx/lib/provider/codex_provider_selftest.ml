@@ -10300,6 +10300,327 @@ let () =
          | _ -> false)
      && disconnect);
 
+  (* --- round 21: OTel export/metrics/provider execution本体 --- *)
+  check "provider round21 otlp config headers gateway retry execution"
+    (let module E = P.Codex_provider_otel_export_execution_semantics in
+     let module T = P.Codex_transport in
+     let resolved_debug =
+       E.resolve_exporter ~debug_assertions:true E.Exporter_statsig
+       = E.Exporter_none
+     in
+     let resolved_release =
+       match E.resolve_exporter ~debug_assertions:false E.Exporter_statsig with
+       | E.Exporter_otlp_http { endpoint; protocol; headers; _ } ->
+           endpoint = E.statsig_otlp_http_endpoint && protocol = E.Json
+           && List.exists (fun (k, _) -> k = "statsig-api-key") headers
+       | _ -> false
+     in
+     let header_map =
+       E.build_header_map
+         [ ("X-Test", "1"); ("bad name", "x"); ("x-test", "2"); ("X-Bad", "a\nb") ]
+     in
+     let timeout_ladder =
+       E.resolve_otlp_timeout_with
+         (function
+           | "OTEL_EXPORTER_OTLP_LOGS_TIMEOUT" -> Some "-5"
+           | "OTEL_EXPORTER_OTLP_TIMEOUT" -> Some "2500"
+           | _ -> None)
+         E.otel_exporter_otlp_logs_timeout
+       = 2.5
+       && E.resolve_otlp_timeout_with (fun _ -> None)
+            E.otel_exporter_otlp_traces_timeout
+          = 10.0
+     in
+     let grpc_tls =
+       (match
+          E.build_grpc_tls_config ~endpoint:"https://collector.test:4317"
+            ~tls:E.default_tls_config
+        with
+        | Ok config -> config.E.domain_name = "collector.test" && config.assume_http2
+        | Error _ -> false)
+       && (match
+             E.build_grpc_tls_config ~endpoint:"https://collector.test"
+               ~tls:{ E.default_tls_config with client_certificate = Some "/tmp/c.pem" }
+           with
+           | Error error ->
+               error.E.message
+               = "client_certificate and client_private_key must both be provided for mTLS"
+           | Ok _ -> false)
+     in
+     let parse_ladder =
+       (match E.parse_headers "{\"X-A\":\"1\",\"x-a\":\"2\"}" with
+        | Error message -> message = "headers helper returned duplicate header names"
+        | Ok _ -> false)
+       && (match E.parse_headers "{\"X-A\":1}" with
+           | Error message ->
+               message = "headers helper must output a JSON object of strings"
+           | Ok _ -> false)
+       && (match E.parse_headers " {\"X-A\":\"1\"} " with
+           | Ok headers -> E.header_map_get headers "x-a" = Some "1"
+           | Error _ -> false)
+     in
+     let tokens = ref [] in
+     let auth : E.gateway_auth =
+       {
+         endpoint = "https://collector.test/v1/traces";
+         delivery_header_name = "x-gateway-auth";
+         access_token =
+           (fun rejected ->
+             tokens := rejected :: !tokens;
+             Ok (match rejected with None -> "token-1" | Some _ -> "token-2"));
+       }
+     in
+     let sent = ref [] in
+     let gateway =
+       E.gateway_auth_send auth
+         ~send:(fun req ->
+           sent := req :: !sent;
+           if List.length !sent = 1 then
+             Ok { T.status = 401; headers = []; body = "" }
+           else Ok { T.status = 200; headers = []; body = "ok" })
+         ~timeout:10.0
+         {
+           T.meth = "POST";
+           url = "https://collector.test/v1/traces";
+           headers =
+             [ ("content-type", "application/json"); ("x-sdk-secret", "drop") ];
+           body = Some "{}";
+         }
+     in
+     let gateway_headers_ok =
+       match !sent with
+       | second :: _ ->
+           E.header_map_get second.T.headers "x-gateway-auth" = Some "token-2"
+           && E.header_map_get second.T.headers "x-sdk-secret" = None
+           && E.header_map_get second.T.headers "content-type"
+              = Some "application/json"
+       | [] -> false
+     in
+     let gateway_gate =
+       E.gateway_auth_send auth
+         ~send:(fun _ -> Ok { T.status = 200; headers = []; body = "" })
+         ~timeout:10.0
+         { T.meth = "POST"; url = "https://evil.test/v1/traces"; headers = []; body = None }
+       = Error "unexpected gateway OTLP destination or credentials"
+     in
+     let attempts = ref 0 in
+     let sleeps = ref [] in
+     let resource =
+       { E.service_name = "svc"; attributes = []; dropped_attributes_count = 0 }
+     in
+     let batch =
+       E.encode_logs_batch ~resource ~scope_name:"codex" ~scope_version:"" []
+     in
+     let retry =
+       E.export_http_batch
+         ~sleep:(fun delay -> sleeps := delay :: !sleeps)
+         ~now:(fun () -> 100.0)
+         ~send:(fun _ ->
+           incr attempts;
+           if !attempts = 1 then
+             Ok { T.status = 503; headers = [ ("retry-after", "3") ]; body = "" }
+           else Ok { T.status = 200; headers = []; body = "" })
+         ~endpoint:"https://collector.test/v1/logs" ~headers:[]
+         ~protocol:E.Json ~timeout:10.0 batch
+     in
+     resolved_debug && resolved_release
+     && E.header_map_get header_map "x-test" = Some "2"
+     && List.length header_map = 1 && timeout_ladder && grpc_tls
+     && parse_ladder
+     && (match gateway with Ok resp -> resp.T.body = "ok" | Error _ -> false)
+     && gateway_headers_ok && gateway_gate && !tokens = [ Some "token-1"; None ]
+     && retry = Ok E.Export_accepted && !attempts = 2 && !sleeps = [ 3.0 ]);
+  check "provider round21 metrics provider headers-helper execution"
+    (let module E = P.Codex_provider_otel_export_execution_semantics in
+     let module M =
+       P.Codex_provider_otel_metrics_provider_execution_semantics
+     in
+     let module T = P.Codex_transport in
+     let config =
+       {
+         (M.metrics_config_otlp ~environment:"test" ~service_name:"svc"
+            ~service_version:"0.0.0" E.Exporter_none) with
+         exporter = None;
+         runtime_reader = true;
+         statsig_settings = Some { E.environment = "test" };
+       }
+     in
+     let client =
+       match M.metrics_client_new ~scope_all:true config with
+       | Ok client -> client
+       | Error error -> failwith (M.metrics_error_to_string error)
+     in
+     let recorded =
+       M.metrics_counter client ~name:"codex.turns" ~inc:3L ~tags:[]
+       = Ok ()
+       && M.metrics_counter client ~name:"codex.api_request" ~inc:5L ~tags:[]
+          = Ok ()
+       && M.metrics_counter_with_analytics_consent client ~name:"codex.turns"
+            ~inc:100L ~tags:[] ~analytics_enabled:false
+          = Ok ()
+       && M.metrics_record_duration client ~name:"codex.turn.duration_ms"
+            ~duration_ms:42.0 ~tags:[]
+          = Ok ()
+       && M.metrics_gauge client ~name:"codex.queue" ~value:7L ~tags:[]
+          = Ok ()
+       && (match
+             M.metrics_counter client ~name:"bad name" ~inc:1L ~tags:[]
+           with
+           | Error (M.Invalid_metric_name _) -> true
+           | _ -> false)
+       && (match M.metrics_counter client ~name:"codex.turns" ~inc:(-1L) ~tags:[] with
+           | Error (M.Negative_counter_increment _) -> true
+           | _ -> false)
+     in
+     let snapshot_names =
+       match M.metrics_snapshot client with
+       | Ok collected ->
+           List.map (fun metric -> metric.M.instrument.M.name) collected
+       | Error _ -> []
+     in
+     let flushed = M.metrics_force_flush client = Ok () in
+     let exported_names =
+       match client.M.exporter with
+       | Some exporter ->
+           List.concat_map
+             (fun batch ->
+               List.filter_map
+                 (fun item -> J.get_string "name" item)
+                 batch.E.json_items)
+             exporter.E.exported_batches
+       | None -> []
+     in
+     let shutdown = M.metrics_shutdown client = Ok () in
+     (* headers helper: real shell command, then failure replaces cache *)
+     let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-r21-" ^ string_of_int (Unix.getpid ()))
+     in
+     (try Unix.mkdir home 0o755 with _ -> ());
+     let helper_config : E.otel_headers_helper_config =
+       {
+         command = "printf '%s' '{\"X-Helper\":\"yes\"}'";
+         codex_home = home;
+         managed = false;
+         refresh_interval = 60.0;
+         apply_to_logs = true;
+         apply_to_traces = true;
+         apply_to_metrics = true;
+       }
+     in
+     let helper_ok =
+       match E.headers_helper_start helper_config with
+       | Error _ -> false
+       | Ok helper ->
+           let first =
+             match E.headers_helper_headers helper with
+             | Ok headers -> E.header_map_get headers "x-helper" = Some "yes"
+             | Error _ -> false
+           in
+           E.headers_helper_shutdown helper;
+           first
+     in
+     let helper_invalid =
+       match
+         E.headers_helper_start { helper_config with command = "  " }
+       with
+       | Error error ->
+           error.E.message
+           = "OTel headers helper requires a command and a positive refresh interval"
+       | Ok _ -> false
+     in
+     (* provider: disabled installs noop global; restricted scope rejects *)
+     let settings : E.otel_settings =
+       {
+         headers_helper = None;
+         environment = "test";
+         service_name = "svc";
+         service_version = "0.0.0";
+         exporter = E.Exporter_none;
+         trace_exporter = E.Exporter_none;
+         metrics_exporter = E.Exporter_none;
+         runtime_metrics = false;
+         span_attributes = [];
+         resource_attributes = [];
+         tracestate = [];
+         debug_assertions = false;
+         network_policy_managed = false;
+       }
+     in
+     let disabled =
+       M.otel_provider_try_new settings = Ok None
+       && not (M.global_tracer_recording ())
+     in
+     let restricted =
+       match
+         M.otel_provider_try_new_http_traces
+           { settings with metrics_exporter = E.Exporter_statsig }
+       with
+       | Error message ->
+           message = "configured exporter is not supported by this provider"
+       | Ok _ -> false
+     in
+     let sent = ref [] in
+     let provider =
+       match
+         M.blocking_http_service_traces
+           ~send:(fun req ->
+             sent := req :: !sent;
+             Ok { T.status = 200; headers = []; body = "" })
+           { M.environment = "test"; name = "svc"; version = "0.0.0" }
+           "http://127.0.0.1:4318/v1/traces"
+       with
+       | Ok provider -> Some provider
+       | Error _ -> None
+     in
+     let traced =
+       match provider with
+       | None -> false
+       | Some provider -> (
+           match provider.M.tracer_provider with
+           | None -> false
+           | Some tracer ->
+               let span : P.Codex_analytics_events_traces.span =
+                 {
+                   trace_id = String.make 16 '\x01';
+                   span_id = String.make 8 '\x02';
+                   trace_state = "";
+                   parent_span_id = "";
+                   name = "turn";
+                   kind = 1;
+                   start_time_unix_nano = 1L;
+                   end_time_unix_nano = 2L;
+                   attributes = [];
+                   dropped_attributes_count = 0;
+                   events = [];
+                   dropped_events_count = 0;
+                   links = [];
+                   dropped_links_count = 0;
+                   status = None;
+                   flags = 0;
+                 }
+               in
+               ignore (M.tracer_start_span tracer span);
+               (match tracer.M.span_processor with
+                | Some processor ->
+                    ignore (M.batch_processor_force_flush processor)
+                | None -> ());
+               let exported = List.length !sent = 1 in
+               M.otel_provider_shutdown provider;
+               M.otel_provider_shutdown provider;
+               exported
+               && !(provider.M.shutdown_order) = [ "tracer" ]
+               && not (M.global_tracer_recording ()))
+     in
+     M.registry_count = 65 && recorded
+     && List.mem "codex.turns" snapshot_names
+     && not (List.mem "codex.api_request" snapshot_names)
+     && List.mem "codex.turn.v2.duration_ms" exported_names
+     && flushed && shutdown && helper_ok && helper_invalid && disabled
+     && restricted && traced
+     && M.v2_histogram_name "codex.tool.call.duration_ms"
+        = "codex.tool.call.v2.duration_ms");
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
