@@ -409,6 +409,119 @@ let navigate_down history send =
 
 let lowercase = Codec.ascii_lowercase
 
+(* char::to_lowercase for the ranges history search
+   observes: ASCII, Latin-1, Greek (Sigma -> sigma,
+   final sigma unchanged), Cyrillic, Kelvin/Angstrom,
+   and the U+0130 expansion to i + combining dot. *)
+let lowercase_cp cp =
+  if cp >= 0x41 && cp <= 0x5A then [ cp + 32 ]
+  else if cp = 0x130 then [ 0x69; 0x307 ]
+  else if cp >= 0xC0 && cp <= 0xDE && cp <> 0xD7 then [ cp + 32 ]
+  else if cp >= 0x391 && cp <= 0x3AB && cp <> 0x3A2 then
+    [ cp + 32 ]
+  else if cp >= 0x410 && cp <= 0x42F then [ cp + 32 ]
+  else if cp = 0x212A then [ 0x6B ]
+  else if cp = 0x212B then [ 0xE5 ]
+  else [ cp ]
+
+(* history_search.rs case_insensitive_match_ranges:
+   fold text and query per grapheme (prefix_len splits
+   grapheme segmentation so the shell prompt cannot
+   share a grapheme with the textarea), find
+   non-overlapping folded matches, map each back to
+   the original grapheme byte range, dedup adjacent
+   equal ranges.  Empty query matches nothing. *)
+let case_insensitive_match_ranges text query prefix_len =
+  if query = "" then []
+  else begin
+    let encode cps =
+      let buf = Buffer.create 16 in
+      List.iter (Codex_fuzzy_match.encode_cp buf) cps;
+      Buffer.contents buf
+    in
+    let query_lower =
+      encode
+        (List.concat_map lowercase_cp
+           (Codex_fuzzy_match.codepoints query))
+    in
+    if query_lower = "" then []
+    else begin
+      let prefix_len =
+        max 0 (min prefix_len (String.length text))
+      in
+      let graphemes =
+        let before =
+          Codex_buffer_grapheme_diff.graphemes
+            (String.sub text 0 prefix_len)
+        in
+        let after =
+          Codex_buffer_grapheme_diff.graphemes
+            (String.sub text prefix_len
+               (String.length text - prefix_len))
+        in
+        before @ after
+      in
+      let folded = Buffer.create (String.length text) in
+      let spans = ref [] in
+      let orig = ref 0 in
+      List.iter
+        (fun grapheme ->
+          let orig_start = !orig in
+          orig := orig_start + String.length grapheme;
+          List.iter
+            (fun cp ->
+              List.iter
+                (fun lower ->
+                  let folded_start = Buffer.length folded in
+                  Codex_fuzzy_match.encode_cp folded lower;
+                  spans :=
+                    ( (folded_start, Buffer.length folded),
+                      (orig_start, !orig) )
+                    :: !spans)
+                (lowercase_cp cp))
+            (Codex_fuzzy_match.codepoints grapheme))
+        graphemes;
+      let folded = Buffer.contents folded in
+      let spans = Array.of_list (List.rev !spans) in
+      let qlen = String.length query_lower in
+      let find_from from =
+        let rec go i =
+          if i + qlen > String.length folded then None
+          else if String.sub folded i qlen = query_lower then
+            Some i
+          else go (i + 1)
+        in
+        go from
+      in
+      let ranges = ref [] in
+      let search_from = ref 0 in
+      let start_span = ref 0 in
+      let end_span = ref 0 in
+      let continue = ref true in
+      while !continue && !search_from <= String.length folded do
+        match find_from !search_from with
+        | None -> continue := false
+        | Some folded_start ->
+            let folded_end = folded_start + qlen in
+            while snd (fst spans.(!start_span)) <= folded_start do
+              incr start_span
+            done;
+            while snd (fst spans.(!end_span)) < folded_end do
+              incr end_span
+            done;
+            let range =
+              ( fst (snd spans.(!start_span)),
+                snd (snd spans.(!end_span)) )
+            in
+            (match !ranges with
+             | last :: _ when last = range -> ()
+             | _ -> ranges := range :: !ranges);
+            search_from := folded_end
+      done;
+      List.rev !ranges
+    end
+  end
+
 let history_search_state_new query =
   { query; query_lower = lowercase query; selected_offset = None;
     unique_matches = []; selected_match_index = None; seen_texts = [];

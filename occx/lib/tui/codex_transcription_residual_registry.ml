@@ -672,21 +672,51 @@
    codex_composer_skill_plugin_mention_checks,
    codex_composer_at_token_paste_submit_checks.
    Residual is 4,244.
+   Body round twenty-nine (completeness deepening round
+   twenty-eight, 2026-12-25): 350 more registered
+   declarations moved to semantic 1:1 bodies -- the
+   bottom_pane action_required..chat_composer tail
+   (259: chat_composer.rs declarations 151-237 plus
+   agents_navigation/blockquote_paste/completion_target/
+   edit_history/embedded_input/footer_state/history_
+   search/history_search_paste/image_completion/
+   mentions_layout/mouse/paste/popup_state/reconnect/
+   skill_completion subtests) plus onboarding_keymap
+   declarations 1-91 (clipboard_copy/clipboard_paste/
+   config_panel/keymap conflict-consent-global_find-
+   navigation-select_transcript-unicode-voice and
+   keymap_setup capture helpers; fn 348, struct 1,
+   const 1), transcribed as ordered setup/act/check/
+   snapshot scenarios plus executable pins; registry
+   entries removed, residual 4,244 -> 3,894, still
+   entirely inline-test declarations.  Production gap
+   fixed: case_insensitive_match_ranges added to
+   codex_composer_history_recall (grapheme-bounded
+   case-insensitive history-search highlight ranges,
+   U+0130 expansion, prefix_len grapheme split).
+   Modules codex_composer_queue_slash_completion_checks,
+   codex_composer_paste_image_external_edit_checks,
+   codex_composer_agents_blockquote_edit_checks,
+   codex_composer_edit_history_search_checks,
+   codex_composer_history_mouse_reconnect_checks,
+   codex_clipboard_copy_paste_config_checks,
+   codex_keymap_conflict_unicode_voice_checks.
+   Residual is 3,894.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 9406
-let declarations_registered_residual = 4244
+let declarations_body_implemented_after_registry = 9756
+let declarations_registered_residual = 3894
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (9406 implemented):
-   fn 4082, const 69, struct 24, enum 24, mod 33, type 4,
+(* Residual by kind after body rounds (9756 implemented):
+   fn 3734, const 68, struct 23, enum 24, mod 33, type 4,
    static 8, trait 0. *)
 let residual_kinds =
-  [ ("fn", 4082); ("const", 69); ("struct", 24);
+  [ ("fn", 3734); ("const", 68); ("struct", 23);
     ("enum", 24); ("mod", 33); ("type", 4);
     ("static", 8); ("trait", 0) ]
 
@@ -695,7 +725,7 @@ let residual_modules =
     ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 402);
     ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 0);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 0);
-    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 259);
+    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 0);
     ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 0);
     ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 0);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 0);
@@ -708,7 +738,7 @@ let residual_modules =
     ("codex_transcription_residual_transcript_history", 233);
     ("codex_transcription_residual_analytics_status", 314);
     ("codex_transcription_residual_terminal_render", 0);
-    ("codex_transcription_residual_onboarding_keymap", 161);
+    ("codex_transcription_residual_onboarding_keymap", 70);
     ("codex_transcription_residual_streaming_markdown", 265);
     ("codex_transcription_residual_session_backend", 271) ]
 

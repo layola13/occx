@@ -6039,3 +6039,66 @@ const 69, struct 24, enum 24, mod 33, type 4, static 8, trait
 only (mini/tui_input/tui_dialog/tui_notty shapes named in
 module headers); no replacement.  Only occx/lib/tui/ files
 changed; not pushed.
+
+### Body-implementation round twenty-nine (tui line, 2026-12-25)
+
+Completeness deepening round twenty-eight: 350 more registered
+declarations moved to semantic 1:1 bodies -- the bottom_pane
+action_required..chat_composer tail (259) plus onboarding_keymap
+declarations 1-91, transcribed as ordered
+setup/act/check/snapshot step scenarios over the
+already-transcribed bodies (inputs, keys, widths, snapshot
+names and asserted text/styles follow upstream), plus
+executable semantic pins for the pure-logic assertions (slash
+queueing/parsing, large-paste placeholder numbering and CRLF
+normalization, blockquote paste continuation, dollar-query
+shell/skill classification, history-search match ranges, paste
+classification gates, OSC 52 sequence construction, consent
+ASCII guard); registry entries removed, residual 4,244 -> 3,894
+of 25,710 (12,060 name-present before + 9,756 body + 3,894
+residual), still entirely inline-test declarations.  New
+modules (semantic names, each <= 2000 lines, 7,298 lines
+total):
+
+- codex_composer_queue_slash_completion_checks
+  (chat_composer.rs declarations 1-45; 45).
+- codex_composer_paste_image_external_edit_checks
+  (chat_composer.rs declarations 46-87; 42).
+- codex_composer_agents_blockquote_edit_checks
+  (agents_navigation 12, blockquote_paste 7,
+  completion_target 13, edit_history declarations 1-21; 53).
+- codex_composer_edit_history_search_checks (edit_history
+  declarations 22-47, embedded_input 4, footer_state 3,
+  history_search 20; 53).
+- codex_composer_history_mouse_reconnect_checks
+  (history_search_paste 8, image_completion 2,
+  mentions_layout 6, mouse 7, paste 12, popup_state 3,
+  reconnect 22, skill_completion 6; 66).
+- codex_clipboard_copy_paste_config_checks (clipboard_copy
+  routing 12, worker_test_support 3 incl. struct
+  MemoryClipboard, worker 12, wsl 2; clipboard_paste macos 2,
+  text 2, windows 1, wsl_image 2; config_panel 17 incl. const
+  STATUS; 53 declarations, 51 scenarios + struct + const).
+- codex_keymap_conflict_unicode_voice_checks (keymap conflict
+  10, consent 2, global_find 2, navigation 1,
+  select_transcript 4, unicode 8, voice 8; keymap_setup
+  capture helpers 3; 38).
+
+The action_required..chat_composer residual registry module
+is emptied (0 entries); the onboarding_keymap registry keeps
+its tail (70 entries).  Production gap fixed:
+case_insensitive_match_ranges added to
+codex_composer_history_recall (history_search.rs highlight
+ranges: grapheme-bounded case-insensitive folding with
+U+0130 expansion, prefix_len grapheme split so the shell
+prompt cannot share a grapheme with the textarea,
+non-overlapping matches mapped back to original byte ranges,
+adjacent duplicates deduped, empty query matches nothing).
+Host effects are explicit ordered steps; guard order,
+wording, constants and asserted outcomes follow upstream.
+selftest +7 body checks (482 total).  Remaining residual by
+kind: fn 3,734, const 68, struct 23, enum 24, mod 33, type 4,
+static 8, trait 0 -- all inline-test declarations.  ococ
+overlap registered only (mini/tui_input/tui_dialog/tui_notty
+shapes named in module headers); no replacement.  Only
+occx/lib/tui/ files changed; not committed, not pushed.

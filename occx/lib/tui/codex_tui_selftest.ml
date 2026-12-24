@@ -4226,6 +4226,27 @@ let () =
   check "body composer at token paste submit checks"
     (let module M = Codex_composer_at_token_paste_submit_checks in
      List.length M.all_scenarios = 50 && M.composer_at_token_pin && M.large_mixed_payload_const <> "");
+  check "body composer queue slash completion checks"
+    (let module M = Codex_composer_queue_slash_completion_checks in
+     List.length M.all_scenarios = 45 && M.composer_queue_slash_pin);
+  check "body composer paste image external edit checks"
+    (let module M = Codex_composer_paste_image_external_edit_checks in
+     List.length M.all_scenarios = 42 && M.composer_paste_image_pin);
+  check "body composer agents blockquote edit checks"
+    (let module M = Codex_composer_agents_blockquote_edit_checks in
+     List.length M.all_scenarios = 53 && M.composer_agents_blockquote_pin);
+  check "body composer edit history search checks"
+    (let module M = Codex_composer_edit_history_search_checks in
+     List.length M.all_scenarios = 53 && M.composer_edit_history_search_pin);
+  check "body composer history mouse reconnect checks"
+    (let module M = Codex_composer_history_mouse_reconnect_checks in
+     List.length M.all_scenarios = 66 && M.composer_history_reconnect_pin);
+  check "body clipboard copy paste config checks"
+    (let module M = Codex_clipboard_copy_paste_config_checks in
+     List.length M.all_scenarios = 51 && M.clipboard_config_pin && M.memoryClipboard_decl <> "" && M.status_const <> "");
+  check "body keymap conflict unicode voice checks"
+    (let module M = Codex_keymap_conflict_unicode_voice_checks in
+     List.length M.all_scenarios = 38 && M.keymap_conflict_voice_pin);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
