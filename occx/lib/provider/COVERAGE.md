@@ -7140,3 +7140,77 @@ shaping from Codex_agent_identity, record/bootstrap/auth
 shapes and the command runner from Codex_auth_modes, token
 shapes from Codex_auth; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 39: api bridge/common + files/media execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_api_bridge_common_execution_semantics 1,420,
+codex_provider_api_files_media_execution_semantics 1,561)
+transcribe the executing layer earlier rounds left as shaping
+helpers over supplied state — api_bridge.rs whole (retry-after
+matrix, details arms with ModelNotFound subreason/CyberPolicy
+context/Misalignment details, TransportError::Http ladder,
+503 capacity with raw slow_down message, 400/403 misalignment,
+bio/invalid-prompt fallbacks, 429 usage/spend/quota with strict
+UsageLimitMetadata falling through to RetryLimit, 403 workspace/
+strong-session/access-program/request-authorization arms,
+x-error-json STANDARD base64, Cloudflare message, non-HTTP
+transport arms), common.rs whole (with_tool_results raw splice
+15MiB budget/per-result skip, AccessPrograms, MemorySummarize
+strict alias serde, ReasoningRemovalReason, ResponseEvent,
+SafetyBuffering strict, Reasoning custom-effort u64 serialize,
+TextControls, ResponsesApiTools, ResponsesApiRequest and
+ResponseCreateWsRequest field order/skip, client-metadata trace
+overwrite, create_text_param, ResponseInterrupt/Stream poll),
+provider.rs azure markers, requests/headers.rs validation,
+responses_headers.rs hint/json-to-http, engine_timing.rs
+tracker/parse arms, guardian parse, safety treatment; files.rs
+whole over injected host (size gate, hosted/thread create
+shaping, strict Create/Download serde, blob retry ladder one
+deadline/reopen/diagnostics/backoff-vs-server-delay/recovered
+event, finalize poll + pdf_c2pa echo, authorized_request,
+blob_retry_after strict u64/RFC2822, error Display), search.rs
+whole (resource action, request/input untagged, commands and
+every operation strict serde, settings/filters/callers,
+ExternalWebAccess incl. indexed, response strict), images.rs
+whole (generation/edit flattened gif serialize, strict
+response/data, metadata byte/depth independence).  56+54
+registry entries.  Production deviations fixed:
+codex_api_error x-error-json now STANDARD canonical base64
+(was base64url), slow_down message raw (was trim-filtered),
+bridge message blank filters Unicode trim, UsageLimitMetadata
+strict with RetryLimit fallthrough and u64/u16 window,
+authorization-error empty preserved, CyberPolicy context /
+Misalignment details / ModelNotFound subreason carried through
+the bridge; codex_api_endpoints gains Indexed web access,
+guardian_assessment response/item/requires_review shape +
+parse, strict image response (bad item fails whole, typed
+background, image_metadata byte/depth) and HeaderName/
+HeaderValue validation with insert-replace session/realtime
+headers; codex_files_upload gains Auth error arm, strict
+Create/Download decode, strict blob_retry_after (no trim,
+u64, RFC2822), upload_headers replace semantics and azure
+diagnostic empty/non-ASCII rules.  DEMO web_search CLI
+coverage wiring and sandbox/approval bridge untouched.
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider39 dune
+build -j 2 --build-dir ~/workspace/.tmp-cache/build-provider-r39
+(provider selftest target) passes; codex_provider_selftest
+649 ok lines, all self-checks passed (2 new: bridge slow_down
+raw/strict usage fallthrough/x-error STANDARD/azure markers +
+tool-results splice + custom effort/memory alias/model hint/
+safety treatment; files strict create/download/retry-after
+RFC2822/indexed/image strict + search action/settings/commands
++ blob 503-retry-recovered upload).  Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; HTTP/clock/uuid/open are host callbacks with
+the same ordering.  Overlap registered only: bridge ladder
+from Codex_api_error, header/image/search shapes from
+Codex_api_endpoints, upload flow from Codex_files_upload,
+guardian parse from Codex_sse; nothing replaced.  ococ
+overlap unchanged.

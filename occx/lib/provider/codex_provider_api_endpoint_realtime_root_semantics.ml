@@ -928,14 +928,14 @@ let api_error_t_json error = let open Codex_api_error in match error with
       variant_with "InvalidAudioInput" [ ("message", J.str message); ( "kind", J.str (match kind with
               | Recording -> "recording" | Recording_too_long -> "recording_too_long"
               | Combined_too_large -> "combined_too_large" | Unknown_size_limit -> "unknown_size_limit") ) ]
-  | Model_not_found { message; status } -> variant_with "ModelNotFound" [ ("message", J.str message); ( "status",
+  | Model_not_found { message; status; _ } -> variant_with "ModelNotFound" [ ("message", J.str message); ( "status",
             match status with Some s -> J.int s | None -> J.Null ) ]
   | Invalid_prompt { message } -> api_error_json "InvalidPrompt" message | Inference_hook_denied { message } ->
       api_error_json "InferenceHookDenied" message | Content_policy_violation { message; status } ->
       variant_with "ContentPolicyViolation" [ ("message", J.str message); ( "status",
             match status with Some s -> J.int s | None -> J.Null ) ]
-  | Cyber_policy { message } -> api_error_json "CyberPolicy" message
-  | Bio_policy { message } -> api_error_json "BioPolicy" message | Misalignment_policy_violation { message } ->
+  | Cyber_policy { message; _ } -> api_error_json "CyberPolicy" message
+  | Bio_policy { message } -> api_error_json "BioPolicy" message | Misalignment_policy_violation { message; _ } ->
       api_error_json "MisalignmentPolicyViolation" message | Flex_unavailable -> variant "FlexUnavailable"
   | Policy_capacity_unavailable _ -> variant "PolicyCapacityUnavailable"
   | Server_overloaded _ -> variant "ServerOverloaded"

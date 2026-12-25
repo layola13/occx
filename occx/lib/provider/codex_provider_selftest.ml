@@ -3159,7 +3159,7 @@ let () =
      && parse (failed "context_length_exceeded" "too long\\nmore")
         = [ Error P.Codex_api_error.Context_window_exceeded ]
      && (match parse (failed "cyber_policy" "") with
-         | [ Error (P.Codex_api_error.Cyber_policy { message }) ] -> message <> ""
+         | [ Error (P.Codex_api_error.Cyber_policy { message; _ }) ] -> message <> ""
          | _ -> false)
      && (match parse {|{"type":"response.failed","response":{}}|} with
          | [ Error _ ] -> true
@@ -16297,6 +16297,223 @@ let () =
           = Ok None
      in
      owner_ok && bearer_ok && grant_ok);
+
+
+  check "r39 api bridge common execution"
+    (let module X = P.Codex_provider_api_bridge_common_execution_semantics in
+     let module E = P.Codex_api_error in
+     let bridge_ok =
+       (* slow_down keeps the raw whitespace message *)
+       (match
+          E.map_transport_http ~status:503 ~headers:[]
+            ~body:
+              "{\"error\":{\"code\":\"slow_down\",\"message\":\"  \"}}"
+            ()
+        with
+       | E.Err_rate_limit_exceeded "  ", None -> true
+       | _ -> false)
+       (* strict UsageLimitMetadata: non-string plan falls
+          through to RetryLimit *)
+       && (match
+             E.map_transport_http ~status:429 ~headers:[]
+               ~body:
+                 "{\"error\":{\"type\":\"usage_limit_reached\",\"plan_type\":7}}"
+               ()
+           with
+          | E.Err_retry_limit { status = 429; _ }, None -> true
+          | _ -> false)
+       && (match
+             E.map_transport_http ~status:429 ~headers:[]
+               ~body:
+                 "{\"error\":{\"type\":\"usage_limit_reached\",\"plan_type\":\"plus\",\"resets_at\":1700000000,\"limit_window_minutes\":300}}"
+               ()
+           with
+          | E.Err_usage_limit_reached { plan_type = Some "plus"; _ }, None ->
+              true
+          | _ -> false)
+       (* x-error-json is STANDARD base64, url-safe rejected *)
+       && E.extract_x_error_json_code
+            [ ("x-error-json", "eyJlcnJvciI6eyJjb2RlIjoieCJ9fQ==") ]
+          = Some "x"
+       && E.extract_x_error_json_code
+            [ ("x-error-json", "eyJlcnJvciI6eyJjb2RlIjoieCJ9fQ") ]
+          = None
+       && X.is_azure_responses_provider "Azure" None
+       && X.is_azure_responses_provider "test"
+            (Some "https://foo.openai.azure.com/openai")
+       && not
+            (X.is_azure_responses_provider "test"
+               (Some "https://myproxy.azurewebsites.net/openai"))
+     in
+     let splice_ok =
+       let json =
+         "{\"model\":\"m\",\"input\":[{\"type\":\"message\",\"internal_chat_message_metadata_passthrough\":{\"executed_tool_calls\":[{\"name\":\"t\",\"arguments\":{}}]}}]}"
+       in
+       let body : X.tool_result_body =
+         {
+           compact_bytes = 2;
+           as_json = "{}";
+           nested_call_id_json = Some "\"c1\"";
+         }
+       in
+       match X.with_tool_results json [ (0, 0, body) ] with
+       | Some out ->
+           P.Codex_encoding_utilities.contains_substring out
+             "\"tool_result\":{},\"tool_result_call_id\":\"c1\"}"
+       | None -> false
+     in
+     let common_ok =
+       X.reasoning_effort_to_json (X.Effort_custom "42")
+       = P.Codex_json.int64 42L
+       && X.reasoning_effort_to_json (X.Effort_custom "4x")
+          = P.Codex_json.str "4x"
+       && (match
+             X.memory_summarize_output_of_json
+               (P.Codex_json.Obj
+                  [
+                    ("raw_memory", P.Codex_json.Str "r");
+                    ("memory_summary", P.Codex_json.Str "s");
+                  ])
+           with
+          | Ok out -> out.output_raw_memory = "r"
+          | Error () -> false)
+       && X.model_refresh_hint
+            [ ("x-model-etag", "a"); ("x-models-etag", "b") ]
+          = Some (X.Models_etag "b")
+       && X.treatment_from_headers
+            [ ("x-codex-safety-buffering-enabled", "false");
+              ("x-codex-safety-buffering-faster-model", "fast") ]
+          = Some { X.treatment_faster_model = Some "fast" }
+     in
+     bridge_ok && splice_ok && common_ok && X.registry_count = 56);
+
+  check "r39 api files media execution"
+    (let module Y = P.Codex_provider_api_files_media_execution_semantics in
+     let module F = P.Codex_files_upload in
+     let module AE = P.Codex_api_endpoints in
+     let strict_ok =
+       (match
+          F.create_file_response_of_json
+            (P.Codex_json.Obj
+               [
+                 ("file_id", P.Codex_json.Str "f");
+                 ("upload_url", P.Codex_json.Str "https://h/u");
+                 ("upload_headers", P.Codex_json.Obj [ ("x", P.Codex_json.int 1) ]);
+               ])
+        with
+       | Error () -> true
+       | Ok _ -> false)
+       && (match
+             F.download_link_response_of_json
+               (P.Codex_json.Obj
+                  [
+                    ("status", P.Codex_json.Str "success");
+                    ("file_size_bytes", P.Codex_json.Num "-1");
+                  ])
+           with
+          | Error () -> true
+          | Ok _ -> false)
+       && F.blob_retry_after_ms_at ~now_epoch_ms:0L
+            [ ("x-ms-retry-after-ms", " 250") ]
+          = None
+       && F.blob_retry_after_ms_at ~now_epoch_ms:0L
+            [ ("retry-after", "Wed, 21 Oct 2015 07:28:00 GMT") ]
+          = Some 1445412480000L
+       && AE.external_web_access_mode_to_string AE.Indexed = "indexed"
+       && (match
+             AE.image_response_of_json
+               (P.Codex_json.Obj
+                  [
+                    ("created", P.Codex_json.int64 1L);
+                    ( "data",
+                      P.Codex_json.Arr
+                        [ P.Codex_json.Obj [ ("generation_id", P.Codex_json.Str "g") ] ] );
+                  ])
+           with
+          | Error _ -> true
+          | Ok _ -> false)
+     in
+     let search_ok =
+       Y.search_mcp_resource_action
+         "/connector_openai_search_service/target/open/"
+       = Some "open"
+       && Y.search_mcp_resource_action
+            "connector_openai_search_service//open"
+          = None
+       && (match
+             Y.search_settings_of_json
+               (P.Codex_json.Obj
+                  [ ("external_web_access", P.Codex_json.Str "indexed") ])
+           with
+          | Ok settings ->
+              settings.external_web_access
+              = Some (Y.Access_mode Y.Access_indexed)
+          | Error () -> false)
+       && (match
+             Y.search_commands_of_json
+               (P.Codex_json.Obj
+                  [
+                    ( "sports",
+                      P.Codex_json.Arr
+                        [
+                          P.Codex_json.Obj
+                            [
+                              ("fn", P.Codex_json.Str "schedule");
+                              ("league", P.Codex_json.Str "nba");
+                            ];
+                        ] );
+                  ])
+           with
+          | Ok commands -> commands.sports_ops <> None
+          | Error () -> false)
+     in
+     let upload_ok =
+       let clock = ref 1000.0 in
+       let attempts = ref 0 in
+       let events = ref [] in
+       let host : Y.upload_host =
+         {
+           send_authorized =
+             (fun ~meth:_ ~url ~body:_ ->
+               if
+                 P.Codex_encoding_utilities.contains_substring url "/uploaded"
+               then
+                 Ok
+                   ( 200,
+                     [],
+                     "{\"status\":\"success\",\"download_url\":\"https://h/d\",\"file_name\":\"a.txt\",\"mime_type\":\"text/plain\",\"file_size_bytes\":5}" )
+               else
+                 Ok
+                   ( 200,
+                     [],
+                     "{\"file_id\":\"file_1\",\"upload_url\":\"https://blob.example/u?sig=x\"}" ));
+           put_blob =
+             (fun ~url:_ ~headers:_ ~contents:_ ~timeout_seconds:_ ->
+               incr attempts;
+               if !attempts = 1 then
+                 Y.Blob_status
+                   { status = 503; headers = [ ("x-ms-request-id", "az") ] }
+               else Y.Blob_success { status = 201 });
+           open_contents = (fun () -> Ok "hello");
+           now_seconds = (fun () -> !clock);
+           sleep_seconds = (fun d -> clock := !clock +. d);
+           new_uuid = (fun () -> "00000000-0000-4000-8000-000000000001");
+           record_event = (fun e -> events := e :: !events);
+         }
+       in
+       match
+         Y.upload_openai_file host ~base_url:"https://api.example/backend-api/"
+           ~file_name:"a.txt" ~file_size_bytes:5L ~hosted_upload:None
+       with
+       | Ok uploaded ->
+           uploaded.uri = "sediment://file_1" && !attempts = 2
+           && List.exists
+                (fun (e : Y.upload_event) ->
+                  e.event_name = "codex.openai_file_blob_upload_recovered")
+                !events
+       | Error _ -> false
+     in
+     strict_ok && search_ok && upload_ok && Y.registry_count = 54);
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

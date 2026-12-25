@@ -7,6 +7,37 @@
 module J = Codex_json
 module U = Codex_encoding_utilities
 
+(* Rust str::trim: Unicode Pattern_White_Space (round 39;
+   the bridge message filters are .trim() upstream). *)
+let unicode_trim s =
+  let is_ws cp =
+    List.mem cp
+      [
+        0x09; 0x0a; 0x0b; 0x0c; 0x0d; 0x20; 0x85; 0xa0; 0x1680; 0x2000;
+        0x2001; 0x2002; 0x2003; 0x2004; 0x2005; 0x2006; 0x2007; 0x2008;
+        0x2009; 0x200a; 0x2028; 0x2029; 0x202f; 0x205f; 0x3000;
+      ]
+  in
+  let n = String.length s in
+  let rec first i =
+    if i >= n then n
+    else
+      let cp, len = U.utf8_decode_at s i in
+      match cp with Some cp when is_ws cp -> first (i + len) | _ -> i
+  in
+  let start = first 0 in
+  let rec last i acc =
+    if i >= n then acc
+    else
+      let cp, len = U.utf8_decode_at s i in
+      match cp with
+      | Some cp when is_ws cp -> last (i + len) acc
+      | _ -> last (i + len) (i + len)
+  in
+  let stop = last start start in
+  if stop <= start then "" else String.sub s start (stop - start)
+
+
 type spend_limit_scope = Api_key_scope | Project_scope | Organization_scope
 
 type audio_input_error_kind =
@@ -43,6 +74,38 @@ type provider_rejection =
   | Rejection_http of unexpected_response
   | Rejection_stream of string
 
+type subreason =
+  | Unsupported_value
+  | Route_rate_limit_exceeded
+  | Request_authorization_denied
+  | Model_not_in_accessible_catalog
+
+(* CyberPolicyContext (protocol/src/error.rs): fallback and
+   token_usage ride as JSON at this boundary. *)
+type cyber_policy_context = {
+  fallback : J.t option;
+  response_id : string option;
+  resolved_program : string option;
+  token_usage : J.t option;
+}
+
+let empty_cyber_policy_context =
+  {
+    fallback = None;
+    response_id = None;
+    resolved_program = None;
+    token_usage = None;
+  }
+
+(* MisalignmentErrorDetails (protocol/src/protocol.rs); steer
+   carries its required message. *)
+type misalignment_details = {
+  error_type : string option;
+  detailed_explanation : string option;
+  steer_message : string option;
+  review_target : string option;
+}
+
 type codex_err =
   | Err_context_window_exceeded
   | Err_spend_limit_exceeded of spend_limit_scope
@@ -71,16 +134,23 @@ type codex_err =
       message : string;
       kind : audio_input_error_kind;
     }
-  | Err_model_not_found of { message : string; status : int option }
+  | Err_model_not_found of {
+      message : string;
+      status : int option;
+      subreason : subreason option;
+    }
   | Err_invalid_prompt of string
   | Err_inference_hook_denied of string
   | Err_content_policy_violation of {
       message : string;
       status : int option;
     }
-  | Err_cyber_policy of string
+  | Err_cyber_policy of { message : string; context : cyber_policy_context }
   | Err_bio_policy of string
-  | Err_misalignment_policy_violation of string
+  | Err_misalignment_policy_violation of {
+      message : string;
+      misalignment : misalignment_details option;
+    }
   | Err_internal_server_error
   | Err_usage_limit_reached of {
       plan_type : string option;
@@ -319,9 +389,9 @@ let codex_err_to_string = function
   | Err_invalid_prompt message -> message
   | Err_inference_hook_denied message -> message
   | Err_content_policy_violation { message; _ } -> message
-  | Err_cyber_policy message -> message
+  | Err_cyber_policy { message; _ } -> message
   | Err_bio_policy message -> message
-  | Err_misalignment_policy_violation message -> message
+  | Err_misalignment_policy_violation { message; _ } -> message
   | Err_internal_server_error ->
       "We\u{2019}re currently experiencing high demand, which may cause temporary errors."
   | Err_usage_limit_reached
@@ -443,13 +513,20 @@ type t =
   | Access_program_not_enabled of { message : string }
   | Strong_session_required of { message : string }
   | Invalid_audio_input of { message : string; kind : audio_input_error_kind }
-  | Model_not_found of { message : string; status : int option }
+  | Model_not_found of {
+      message : string;
+      status : int option;
+      subreason : subreason option;
+    }
   | Invalid_prompt of { message : string }
   | Inference_hook_denied of { message : string }
   | Content_policy_violation of { message : string; status : int option }
-  | Cyber_policy of { message : string }
+  | Cyber_policy of { message : string; context : cyber_policy_context }
   | Bio_policy of { message : string }
-  | Misalignment_policy_violation of { message : string }
+  | Misalignment_policy_violation of {
+      message : string;
+      misalignment : misalignment_details option;
+    }
   | Flex_unavailable
   | Policy_capacity_unavailable of { retry_after_seconds : float option }
   | Server_overloaded of { retry_after_seconds : float option }
@@ -490,9 +567,9 @@ let to_string = function
   | Invalid_prompt { message } -> "invalid prompt: " ^ message
   | Inference_hook_denied { message } -> message
   | Content_policy_violation { message; _ } -> message
-  | Cyber_policy { message } -> "cyber policy: " ^ message
+  | Cyber_policy { message; _ } -> "cyber policy: " ^ message
   | Bio_policy { message } -> "bio policy: " ^ message
-  | Misalignment_policy_violation { message } ->
+  | Misalignment_policy_violation { message; _ } ->
       "misalignment policy violation: " ^ message
   | Flex_unavailable -> "Flex capacity unavailable."
   | Policy_capacity_unavailable _ -> "policy-restricted capacity unavailable"
@@ -579,6 +656,56 @@ let audio_input_error_kind code message =
 
 (* parse_terminal_provider_error (error.rs). [status] is None for
    stream events, Some for HTTP errors. *)
+(* MisalignmentErrorDetails strict serde: Option<String> fields,
+   steer Option<{message: String}>, duplicate known fields fail,
+   unknown fields ignored; any failure is None (from_value.ok). *)
+let misalignment_details_of_json = function
+  | J.Obj fields ->
+      let known =
+        [ "error_type"; "detailed_explanation"; "steer"; "review_target" ]
+      in
+      let dup =
+        List.exists
+          (fun k ->
+            List.length (List.filter (fun (n, _) -> n = k) fields) > 1)
+          known
+      in
+      let opt_string name =
+        match List.assoc_opt name fields with
+        | None | Some J.Null -> Ok None
+        | Some (J.Str v) -> Ok (Some v)
+        | Some _ -> Error ()
+      in
+      let steer =
+        match List.assoc_opt "steer" fields with
+        | None | Some J.Null -> Ok None
+        | Some (J.Obj steer_fields) -> (
+            if
+              List.length
+                (List.filter (fun (n, _) -> n = "message") steer_fields)
+              <> 1
+            then Error ()
+            else
+              match List.assoc_opt "message" steer_fields with
+              | Some (J.Str v) -> Ok (Some v)
+              | _ -> Error ())
+        | Some _ -> Error ()
+      in
+      if dup then None
+      else
+        (match
+           ( opt_string "error_type",
+             opt_string "detailed_explanation",
+             steer,
+             opt_string "review_target" )
+         with
+        | Ok error_type, Ok detailed_explanation, Ok steer_message,
+          Ok review_target ->
+            Some
+              { error_type; detailed_explanation; steer_message; review_target }
+        | _ -> None)
+  | _ -> None
+
 let parse_terminal_provider_error error status =
   match error with
   | None -> None
@@ -588,7 +715,7 @@ let parse_terminal_provider_error error status =
       | Some code ->
           let message =
             match J.get_string "message" error with
-            | Some m when U.trim m <> "" -> Some m
+            | Some m when unicode_trim m <> "" -> Some m
             | _ -> None
           in
           let msg_or default = Option.value message ~default in
@@ -612,6 +739,9 @@ let parse_terminal_provider_error error status =
                        msg_or
                          "This request was blocked due to a misalignment \
                           policy violation.";
+                     misalignment =
+                       Option.bind (J.get "misalignment" error)
+                         misalignment_details_of_json;
                    })
           | "api_key_spend_limit_exceeded", (None | Some 429) ->
               Some (Spend_limit_exceeded Api_key_scope)
@@ -655,6 +785,7 @@ let parse_terminal_provider_error error status =
                        msg_or
                          "This request has been flagged for possible \
                           cybersecurity risk.";
+                     context = empty_cyber_policy_context;
                    })
           | "bio_policy", None ->
               Some
@@ -691,7 +822,8 @@ let parse_terminal_provider_error error status =
           | "flex_unavailable", (None | Some 429) -> Some Flex_unavailable
           | "model_not_found", (None | Some (400 | 403 | 404)) ->
               Some
-                (Model_not_found { message = msg_or code; status })
+                (Model_not_found
+                   { message = msg_or code; status; subreason = None })
           | _ -> None)
 
 (* try_parse_retry_delay (responses_error.rs): regex
@@ -926,12 +1058,6 @@ let parse_failed_response response =
    preserved across the mapping for Retryable/RateLimitExceeded/
    ServerOverloaded/PolicyCapacityUnavailable and HTTP
    transport errors, without making hard failures retryable. *)
-type subreason =
-  | Unsupported_value
-  | Route_rate_limit_exceeded
-  | Request_authorization_denied
-  | Model_not_in_accessible_catalog
-
 let cloudflare_blocked_message =
   "Access blocked by Cloudflare. This usually happens when connecting \
    from a restricted region"
@@ -982,16 +1108,17 @@ let map_api_error_details = function
       Err_strong_session_required (Rejection_stream message)
   | Invalid_audio_input { message; kind } ->
       Err_invalid_audio_input { message; kind }
-  | Model_not_found { message; status } ->
-      Err_model_not_found { message; status }
+  | Model_not_found { message; status; subreason } ->
+      Err_model_not_found { message; status; subreason }
   | Invalid_prompt { message } -> Err_invalid_prompt message
   | Inference_hook_denied { message } -> Err_inference_hook_denied message
   | Content_policy_violation { message; status } ->
       Err_content_policy_violation { message; status }
-  | Cyber_policy { message } -> Err_cyber_policy message
+  | Cyber_policy { message; context } ->
+      Err_cyber_policy { message; context }
   | Bio_policy { message } -> Err_bio_policy message
-  | Misalignment_policy_violation { message } ->
-      Err_misalignment_policy_violation message
+  | Misalignment_policy_violation { message; misalignment } ->
+      Err_misalignment_policy_violation { message; misalignment }
   | Rate_limit msg -> Err_stream msg
   | Transport msg -> Err_stream msg
   | Refresh_token_failed msg -> Err_refresh_token_failed msg
@@ -1007,6 +1134,113 @@ let map_api_error err = (map_api_error_details err, retry_after_of err)
    the 403 workspace/strong-session/access-program/
    request-authorization special cases. [headers] are the
    response headers (request-id/cf-ray/x-error-json lookups). *)
+
+(* base64 general_purpose::STANDARD: canonical padding, no
+   whitespace, no url-safe alphabet, zero trailing bits. *)
+let b64_standard_decode_strict s =
+  let n = String.length s in
+  let value c =
+    match c with
+    | 'A' .. 'Z' -> Char.code c - Char.code 'A'
+    | 'a' .. 'z' -> Char.code c - Char.code 'a' + 26
+    | '0' .. '9' -> Char.code c - Char.code '0' + 52
+    | '+' -> 62
+    | '/' -> 63
+    | _ -> -1
+  in
+  if n = 0 then Ok ""
+  else if n mod 4 <> 0 then Error "invalid base64 length"
+  else
+    let pad = if s.[n - 1] = '=' then if s.[n - 2] = '=' then 2 else 1 else 0 in
+    let rec check i = i >= n - pad || (value s.[i] >= 0 && check (i + 1)) in
+    let trailing_ok =
+      if pad = 1 then value s.[n - 2] land 3 = 0
+      else if pad = 2 then value s.[n - 3] land 15 = 0
+      else true
+    in
+    if not (check 0 && trailing_ok) then Error "invalid base64"
+    else
+      let buf = Buffer.create (n / 4 * 3) in
+      let rec quad i =
+        if i < n then begin
+          let v j = if j >= n - pad then 0 else value s.[j] in
+          let bits =
+            (v i lsl 18) lor (v (i + 1) lsl 12) lor (v (i + 2) lsl 6)
+            lor v (i + 3)
+          in
+          Buffer.add_char buf (Char.chr ((bits lsr 16) land 0xff));
+          if i + 2 < n - pad then
+            Buffer.add_char buf (Char.chr ((bits lsr 8) land 0xff));
+          if i + 3 < n - pad then
+            Buffer.add_char buf (Char.chr (bits land 0xff));
+          quad (i + 4)
+        end
+      in
+      quad 0;
+      Ok (Buffer.contents buf)
+
+(* UsageLimitMetadata strict serde (api_bridge.rs): plan_type
+   Option<PlanType> (untagged Known/Unknown(String): any string,
+   non-string fails), resets_at Option<i64>, limit_window_minutes
+   Option<Value>; duplicate known fields fail.  A failed decode
+   falls through to the RetryLimit arm upstream. *)
+type usage_limit_metadata = {
+  usage_plan_type : string option;
+  usage_resets_at : int64 option;
+  usage_limit_window_minutes : int option;
+}
+
+let usage_limit_metadata_of_json = function
+  | J.Obj fields ->
+      let known = [ "plan_type"; "resets_at"; "limit_window_minutes" ] in
+      let dup =
+        List.exists
+          (fun k ->
+            List.length (List.filter (fun (n, _) -> n = k) fields) > 1)
+          known
+      in
+      let plan =
+        match List.assoc_opt "plan_type" fields with
+        | None | Some J.Null -> Ok None
+        | Some (J.Str v) -> Ok (Some v)
+        | Some _ -> Error ()
+      in
+      let resets =
+        match List.assoc_opt "resets_at" fields with
+        | None | Some J.Null -> Ok None
+        | Some (J.Num n) -> (
+            match Int64.of_string_opt n with
+            | Some v ->
+                (* DateTime::<Utc>::from_timestamp range. *)
+                if v >= -8334601228800L && v <= 8210266876799L then
+                  Ok (Some v)
+                else Ok None
+            | None -> Error ())
+        | Some _ -> Error ()
+      in
+      let window =
+        match List.assoc_opt "limit_window_minutes" fields with
+        | None | Some J.Null -> None
+        | Some (J.Num n) -> (
+            (* Value::as_u64 then u16::try_from. *)
+            match Int64.of_string_opt n with
+            | Some m when m >= 0L && m <= 65535L -> Some (Int64.to_int m)
+            | _ -> None)
+        | Some _ -> None
+      in
+      if dup then None
+      else
+        (match (plan, resets) with
+        | Ok usage_plan_type, Ok usage_resets_at ->
+            Some
+              {
+                usage_plan_type;
+                usage_resets_at;
+                usage_limit_window_minutes = window;
+              }
+        | _ -> None)
+  | _ -> None
+
 let extract_x_error_json_code headers =
   let encoded =
     List.find_map
@@ -1017,7 +1251,7 @@ let extract_x_error_json_code headers =
   match encoded with
   | None -> None
   | Some encoded -> (
-      match U.base64url_decode encoded with
+      match b64_standard_decode_strict encoded with
       | Error _ -> None
       | Ok decoded -> (
           match J.of_string decoded with
@@ -1029,6 +1263,12 @@ let header_value headers name =
   List.find_map
     (fun (k, v) ->
       if String.lowercase_ascii k = name && v <> "" then Some v else None)
+    headers
+
+(* CodexHeaderMap::text: first value, empty preserved. *)
+let header_text headers name =
+  List.find_map
+    (fun (k, v) -> if String.lowercase_ascii k = name then Some v else None)
     headers
 
 (* CodexHeaderMap::preferred_request_id order, empty = absent. *)
@@ -1067,8 +1307,11 @@ let rec map_transport_http ?url ~status ~headers ~body () =
             (Err_policy_capacity_unavailable, None)
         | Some "server_is_overloaded" -> (Err_server_overloaded, None)
         | Some "slow_down" ->
+            (* unwrap_or_default: no trim filter on this arm. *)
             ( Err_rate_limit_exceeded
-                (Option.value error_message ~default:""),
+                (Option.value
+                   (Option.bind provider_error (J.get_string "message"))
+                   ~default:""),
               None )
         | _ ->
             map_transport_http_fallback ?url ~status ~headers ~body
@@ -1084,10 +1327,17 @@ and map_transport_http_fallback ?url ~status ~headers ~body ~parsed_body
     && error_code = Some "misalignment_policy_violation"
   then
     ( Err_misalignment_policy_violation
-        (Option.value error_message
-           ~default:
-             "This request was blocked due to a misalignment policy \
-              violation."),
+        {
+          message =
+            Option.value error_message
+              ~default:
+                "This request was blocked due to a misalignment policy \
+                 violation.";
+          misalignment =
+            Option.bind provider_error (fun e ->
+                Option.bind (J.get "misalignment" e)
+                  misalignment_details_of_json);
+        },
       None )
   else if status = 400 then
     match error_code with
@@ -1161,21 +1411,34 @@ and map_transport_http_fallback ?url ~status ~headers ~body ~parsed_body
             },
           None )
       else
-        let usage = Option.value provider_error ~default:J.null in
-        ( Err_usage_limit_reached
-            {
-              plan_type = J.get_string "plan_type" usage;
-              resets_at = J.get_int64 "resets_at" usage;
-              limit_window_minutes =
-                (match J.get_int "limit_window_minutes" usage with
-                 | Some m when m >= 0 && m <= 65535 -> Some m
-                 | _ -> None);
-              limit_name =
-                Option.bind rate_limits (fun s -> s.Codex_retry.limit_name);
-              promo_message = Codex_retry.parse_promo_message headers;
-              rate_limit_reached_type;
-            },
-          None )
+        (match Option.bind provider_error usage_limit_metadata_of_json with
+        | Some usage ->
+            ( Err_usage_limit_reached
+                {
+                  plan_type = usage.usage_plan_type;
+                  resets_at = usage.usage_resets_at;
+                  limit_window_minutes = usage.usage_limit_window_minutes;
+                  limit_name =
+                    Option.bind rate_limits (fun s ->
+                        s.Codex_retry.limit_name);
+                  promo_message = Codex_retry.parse_promo_message headers;
+                  rate_limit_reached_type;
+                },
+              None )
+        | None ->
+            (* UsageLimitMetadata::deserialize failed: upstream
+               falls through to the RetryLimit arm below. *)
+            let subreason =
+              if error_code = Some "route_rate_limit_exceeded" then
+                Some Route_rate_limit_exceeded
+              else None
+            in
+            let request_id =
+              match preferred_request_id headers with
+              | Some _ as id -> id
+              | None -> header_value headers "cf-ray"
+            in
+            (Err_retry_limit { status; request_id }, subreason))
     else if error_type = Some "usage_not_included" then
       (Err_usage_not_included, None)
     else if
@@ -1222,7 +1485,7 @@ and map_transport_http_fallback ?url ~status ~headers ~body ~parsed_body
         ?cf_ray:(header_value headers "cf-ray")
         ?request_id:(preferred_request_id headers)
         ?identity_authorization_error:
-          (header_value headers "x-openai-authorization-error")
+          (header_text headers "x-openai-authorization-error")
         ?identity_error_code ()
     in
     match (status, code) with

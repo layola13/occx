@@ -25,28 +25,79 @@ let ws_request_header_tracestate_client_metadata_key =
 
 let x_codex_turn_metadata_header = "x-codex-turn-metadata"
 
+(* http crate HeaderName token / HeaderValue validity;
+   insert_header drops invalid name/value pairs silently and
+   insert replaces any existing value for the name. *)
+let header_name_valid name =
+  name <> ""
+  && String.for_all
+       (fun c ->
+         (c >= 'a' && c <= 'z')
+         || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9')
+         || String.contains "!#$%&'*+-.^_`|~" c)
+       name
+
+let header_value_valid value =
+  String.for_all
+    (fun c ->
+      let code = Char.code c in
+      code = 9 || (code >= 32 && code <= 126) || code >= 128)
+    value
+
+let insert_header headers name value =
+  if header_name_valid name && header_value_valid value then
+    let lower = String.lowercase_ascii name in
+    List.filter (fun (k, _) -> String.lowercase_ascii k <> lower) headers
+    @ [ (name, value) ]
+  else headers
+
 let build_session_headers ~session_id ~thread_id =
   let headers = [] in
   let headers =
     match session_id with
-    | Some id -> ("session-id", id) :: headers
+    | Some id -> insert_header headers "session-id" id
     | None -> headers
   in
-  let headers =
-    match thread_id with
-    | Some id -> ("thread-id", id) :: headers
-    | None -> headers
-  in
-  List.rev headers
+  match thread_id with
+  | Some id -> insert_header headers "thread-id" id
+  | None -> headers
 
+(* build_realtime_thread_headers: only a thread_source of at
+   most 256 bytes rides, as ascii JSON {thread_source}; a
+   caller-supplied turn_metadata value is the already-shaped
+   header value (validated like HeaderValue::from_str). *)
 let build_realtime_thread_headers ~session_id ~thread_id ~turn_metadata =
   let headers =
     build_session_headers ~session_id:(Some session_id)
       ~thread_id:(Some thread_id)
   in
   match turn_metadata with
-  | Some value -> headers @ [ (x_codex_turn_metadata_header, value) ]
+  | Some value -> insert_header headers x_codex_turn_metadata_header value
   | None -> headers
+
+let build_realtime_thread_headers_with_source ~session_id ~thread_id
+    ~thread_source =
+  let headers =
+    build_session_headers ~session_id:(Some session_id)
+      ~thread_id:(Some thread_id)
+  in
+  match thread_source with
+  | Some source when String.length source <= 256 ->
+      let metadata =
+        J.to_ascii_string (J.obj [ ("thread_source", J.str source) ])
+      in
+      insert_header headers x_codex_turn_metadata_header metadata
+  | _ -> headers
+
+(* subagent_header: SessionSource::SubAgent arms only. *)
+let subagent_header = function
+  | Some "review" -> Some "review"
+  | Some "compact" -> Some "compact"
+  | Some "memory_consolidation" -> Some "memory_consolidation"
+  | Some "thread_spawn" -> Some "collab_spawn"
+  | Some label -> Some label
+  | None -> None
 
 (* ---------- endpoint/session.rs generic execute ---------- *)
 
@@ -180,37 +231,127 @@ let image_request_to_json (r : image_generation_request) =
 type image_data = {
   b64_json : string;
   generation_id : string option;
+  image_metadata : (string * J.t) list;
 }
 
 type image_response = {
   created : int64;
   data : image_data list;
-  background : string option;
+  background : image_background option;
   size : string option;
 }
 
+(* deserialize_image_metadata: independent of the surrounding
+   image; over 1MiB raw, non-object, or any value deeper than
+   24 (counted from depth 1) collapses to an empty map. *)
+let rec fits_image_metadata_depth value depth =
+  if depth > max_image_metadata_depth then false
+  else
+    match value with
+    | J.Arr items ->
+        List.for_all (fun v -> fits_image_metadata_depth v (depth + 1)) items
+    | J.Obj fields ->
+        List.for_all
+          (fun (_, v) -> fits_image_metadata_depth v (depth + 1))
+          fields
+    | _ -> true
+
+let image_metadata_of_raw raw =
+  if String.length raw > max_image_metadata_bytes then []
+  else
+    match J.of_string raw with
+    | Ok (J.Obj fields)
+      when List.for_all
+             (fun (_, v) -> fits_image_metadata_depth v 1)
+             fields ->
+        fields
+    | _ -> []
+
+let image_metadata_of_json = function
+  | None -> []
+  | Some value -> image_metadata_of_raw (J.to_string value)
+
+(* ImageResponse/ImageData strict serde (round 39): created
+   u64, data Vec<ImageData> with required b64_json String,
+   generation_id Option<String> default, background
+   Option<ImageBackground> default (unknown variant fails),
+   size Option<String> default, duplicate known fields fail;
+   a bad item fails the whole response. *)
 let image_response_of_json j =
-  match (J.get_int64 "created" j, J.get_list "data" j) with
-  | Some created, Some items ->
-      Ok
-        {
-          created;
-          data =
-            List.filter_map
-              (fun item ->
-                match J.get_string "b64_json" item with
-                | Some b64_json ->
-                    Some
-                      {
-                        b64_json;
-                        generation_id = J.get_string "generation_id" item;
-                      }
-                | None -> None)
-              items;
-          background = J.get_string "background" j;
-          size = J.get_string "size" j;
-        }
-  | _ -> Error "image response missing created/data"
+  let fields_of = function J.Obj fields -> Some fields | _ -> None in
+  let dup fields known =
+    List.exists
+      (fun k -> List.length (List.filter (fun (n, _) -> n = k) fields) > 1)
+      known
+  in
+  let opt_string fields name =
+    match List.assoc_opt name fields with
+    | None | Some J.Null -> Ok None
+    | Some (J.Str v) -> Ok (Some v)
+    | Some _ -> Error ()
+  in
+  let data_of items =
+    let rec go acc = function
+      | [] -> Ok (List.rev acc)
+      | item :: rest -> (
+          match fields_of item with
+          | None -> Error ()
+          | Some fields ->
+              if dup fields [ "b64_json"; "generation_id"; "image_metadata" ]
+              then Error ()
+              else
+                (match
+                   ( List.assoc_opt "b64_json" fields,
+                     opt_string fields "generation_id" )
+                 with
+                | Some (J.Str b64_json), Ok generation_id ->
+                    go
+                      ({
+                         b64_json;
+                         generation_id;
+                         image_metadata =
+                           image_metadata_of_json
+                             (List.assoc_opt "image_metadata" fields);
+                       }
+                      :: acc)
+                      rest
+                | _ -> Error ()))
+    in
+    go [] items
+  in
+  match fields_of j with
+  | None -> Error "image response missing created/data"
+  | Some fields -> (
+      if dup fields [ "created"; "data"; "background"; "size" ] then
+        Error "image response missing created/data"
+      else
+        let created =
+          match List.assoc_opt "created" fields with
+          | Some (J.Num n) -> (
+              match Int64.of_string_opt n with
+              | Some v when v >= 0L -> Some v
+              | _ -> None)
+          | _ -> None
+        in
+        let background =
+          match List.assoc_opt "background" fields with
+          | None | Some J.Null -> Ok None
+          | Some (J.Str "transparent") -> Ok (Some Transparent)
+          | Some (J.Str "opaque") -> Ok (Some Opaque)
+          | Some (J.Str "auto") -> Ok (Some Auto_background)
+          | Some _ -> Error ()
+        in
+        match
+          ( created,
+            List.assoc_opt "data" fields,
+            background,
+            opt_string fields "size" )
+        with
+        | Some created, Some (J.Arr items), Ok background, Ok size -> (
+            match data_of items with
+            | Ok data -> Ok { created; data; background; size }
+            | Error () -> Error "image response missing created/data")
+        | _ -> Error "image response missing created/data")
 
 let images_generate session request ~extra_headers =
   match
@@ -263,10 +404,11 @@ let search_context_size_to_string = function
   | Medium_context -> "medium"
   | High_context -> "high"
 
-type external_web_access_mode = Cached | Live
+type external_web_access_mode = Cached | Indexed | Live
 
 let external_web_access_mode_to_string = function
   | Cached -> "cached"
+  | Indexed -> "indexed"
   | Live -> "live"
 
 let search session ~body ~extra_headers =
@@ -369,12 +511,25 @@ let safety_buffering_treatment_from_headers headers =
             x_codex_safety_buffering_faster_model_header;
       }
 
+(* GuardianAssessment (guardian_assessment.rs): response/item
+   binding plus requires_review; parse in Codex_sse. *)
 type guardian_assessment = {
-  risk_level : string option;
-  user_authorization : string option;
-  outcome : string option;
-  rationale : string option;
+  ga_response_id : string;
+  ga_item_id : string;
+  requires_review : bool;
 }
+
+let parse_guardian_assessment ~response_id ~metadata =
+  match (response_id, metadata) with
+  | Some rid, Some md when rid <> "" -> (
+      match J.get "guardian" md with
+      | Some g -> (
+          match (J.get_string "item_id" g, J.get_bool "requires_review" g) with
+          | Some item_id, Some requires_review when item_id <> "" ->
+              Some { ga_response_id = rid; ga_item_id = item_id; requires_review }
+          | _ -> None)
+      | None -> None)
+  | _ -> None
 
 (* ---------- realtime paths (endpoint/realtime_websocket) ---------- *)
 

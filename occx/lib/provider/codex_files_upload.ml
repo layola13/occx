@@ -35,6 +35,7 @@ type uploaded_file = {
 
 type file_error =
   | Read_contents of string
+  | Auth of string
   | File_too_large of { file_name : string; size_bytes : int64; limit_bytes : int64 }
   | Request of { url : string; source : string }
   | Blob_upload_request of {
@@ -57,6 +58,7 @@ type file_error =
   | Upload_failed of { file_id : string; message : string }
 
 let file_error_to_string = function
+  | Auth msg -> msg
   | Read_contents msg ->
       Printf.sprintf "failed to open OpenAI file upload contents: %s" msg
   | File_too_large { file_name; size_bytes; limit_bytes } ->
@@ -101,43 +103,249 @@ let header_get headers name =
     (fun (k, v) -> if String.lowercase_ascii k = lower then Some v else None)
     headers
 
-(* blob_retry_after *)
-let blob_retry_after_ms headers =
-  match header_get headers "x-ms-retry-after-ms" with
-  | Some value -> (
-      match Int64.of_string_opt (String.trim value) with
-      | Some ms -> Some ms
-      | None -> (
-          match header_get headers "retry-after" with
-          | Some value -> (
-              match
-                Codex_retry.parse_retry_after_header
-                  ~now_epoch_ms:(Int64.of_float (Unix.gettimeofday () *. 1000.0))
-                  value
-              with
-              | Some ra ->
-                  Some
-                    (Codex_retry.retry_after_remaining_delay_ms
-                       ~now_epoch_ms:
-                         (Int64.of_float (Unix.gettimeofday () *. 1000.0))
-                       ra)
-              | None -> None)
-          | None -> None))
-  | None -> (
-      match header_get headers "retry-after" with
-      | Some value -> (
+(* Rust u64::from_str: optional leading +, digits only, no
+   whitespace, overflow fails. *)
+let parse_u64_strict value =
+  let digits =
+    if value <> "" && value.[0] = '+' then
+      String.sub value 1 (String.length value - 1)
+    else value
+  in
+  if
+    digits = ""
+    || not (String.for_all (fun c -> c >= '0' && c <= '9') digits)
+  then None
+  else Int64.of_string_opt digits
+
+(* chrono DateTime::parse_from_rfc2822 for the Retry-After
+   date arm: "Wed, 21 Oct 2015 07:28:00 GMT" / +0000 forms. *)
+let parse_rfc2822_epoch_seconds value =
+  let months =
+    [
+      ("Jan", 1); ("Feb", 2); ("Mar", 3); ("Apr", 4); ("May", 5);
+      ("Jun", 6); ("Jul", 7); ("Aug", 8); ("Sep", 9); ("Oct", 10);
+      ("Nov", 11); ("Dec", 12);
+    ]
+  in
+  let days_before_month = [| 0; 31; 59; 90; 120; 151; 181; 212; 243; 273; 304; 334 |] in
+  let is_leap y = y mod 4 = 0 && (y mod 100 <> 0 || y mod 400 = 0) in
+  match String.split_on_char ' ' value with
+  | [ _weekday; day; month; year; time; zone ] -> (
+      match
+        ( int_of_string_opt day,
+          List.assoc_opt month months,
+          int_of_string_opt year,
+          String.split_on_char ':' time )
+      with
+      | Some day, Some month, Some year, [ hh; mm; ss ] -> (
           match
-            Codex_retry.parse_retry_after_header
-              ~now_epoch_ms:(Int64.of_float (Unix.gettimeofday () *. 1000.0))
-              value
+            (int_of_string_opt hh, int_of_string_opt mm, int_of_string_opt ss)
           with
-          | Some ra ->
-              Some
-                (Codex_retry.retry_after_remaining_delay_ms
-                   ~now_epoch_ms:(Int64.of_float (Unix.gettimeofday () *. 1000.0))
-                   ra)
-          | None -> None)
-      | None -> None)
+          | Some hh, Some mm, Some ss
+            when day >= 1 && day <= 31 && hh < 24 && mm < 60 && ss <= 60 ->
+              let offset_seconds =
+                if zone = "GMT" || zone = "UT" || zone = "UTC" || zone = "Z"
+                then Some 0
+                else if
+                  String.length zone = 5
+                  && (zone.[0] = '+' || zone.[0] = '-')
+                then
+                  match
+                    ( int_of_string_opt (String.sub zone 1 2),
+                      int_of_string_opt (String.sub zone 3 2) )
+                  with
+                  | Some zh, Some zm ->
+                      let v = (zh * 3600) + (zm * 60) in
+                      Some (if zone.[0] = '-' then -v else v)
+                  | _ -> None
+                else None
+              in
+              (match offset_seconds with
+              | None -> None
+              | Some offset ->
+                  let years = year - 1970 in
+                  let leap_days =
+                    let rec count y acc =
+                      if y >= year then acc
+                      else count (y + 1) (if is_leap y then acc + 1 else acc)
+                    in
+                    if years >= 0 then count 1970 0
+                    else
+                      let rec count_down y acc =
+                        if y >= 1970 then acc
+                        else
+                          count_down (y + 1)
+                            (if is_leap y then acc - 1 else acc)
+                      in
+                      count_down year 0
+                  in
+                  let days =
+                    (years * 365) + leap_days + days_before_month.(month - 1)
+                    + (if month > 2 && is_leap year then 1 else 0)
+                    + day - 1
+                  in
+                  Some
+                    (Int64.of_int
+                       ((days * 86400) + (hh * 3600) + (mm * 60) + ss
+                      - offset)))
+          | _ -> None)
+      | _ -> None)
+  | _ -> None
+
+(* blob_retry_after: x-ms-retry-after-ms u64 first, then
+   Retry-After u64 seconds, then RFC2822 date (past = zero). *)
+let blob_retry_after_ms_at ~now_epoch_ms headers =
+  let text name =
+    match header_get headers name with
+    | Some v when String.for_all (fun c -> Char.code c < 128) v -> Some v
+    | _ -> None
+  in
+  match Option.bind (text "x-ms-retry-after-ms") parse_u64_strict with
+  | Some ms -> Some ms
+  | None -> (
+      match text "retry-after" with
+      | None -> None
+      | Some value -> (
+          match parse_u64_strict value with
+          | Some seconds -> Some (Int64.mul seconds 1000L)
+          | None ->
+              Option.map
+                (fun epoch_s ->
+                  let delay = Int64.sub (Int64.mul epoch_s 1000L) now_epoch_ms in
+                  if delay < 0L then 0L else delay)
+                (parse_rfc2822_epoch_seconds value)))
+
+let blob_retry_after_ms headers =
+  blob_retry_after_ms_at
+    ~now_epoch_ms:(Int64.of_float (Unix.gettimeofday () *. 1000.0))
+    headers
+
+(* CreateFileResponse / DownloadLinkResponse strict serde
+   (round 39): typed required/Option fields, duplicate known
+   fields fail, upload_headers Option<HashMap<String,String>>
+   (map duplicates keep the last), pdf_c2pa_reservation bool
+   default, file_size_bytes Option<u64> default. *)
+type create_file_response = {
+  create_file_id : string;
+  create_upload_url : string;
+  create_upload_headers : (string * string) list;
+  create_pdf_c2pa_reservation : bool;
+}
+
+type download_link_response = {
+  download_status : string;
+  download_url : string option;
+  download_file_name : string option;
+  download_mime_type : string option;
+  download_error_message : string option;
+  download_file_size_bytes : int64 option;
+}
+
+let strict_fields known = function
+  | J.Obj fields ->
+      if
+        List.exists
+          (fun k ->
+            List.length (List.filter (fun (n, _) -> n = k) fields) > 1)
+          known
+      then None
+      else Some fields
+  | _ -> None
+
+let strict_opt_string fields name =
+  match List.assoc_opt name fields with
+  | None | Some J.Null -> Ok None
+  | Some (J.Str v) -> Ok (Some v)
+  | Some _ -> Error ()
+
+let create_file_response_of_json j =
+  match
+    strict_fields
+      [ "file_id"; "upload_url"; "upload_headers"; "pdf_c2pa_reservation" ]
+      j
+  with
+  | None -> Error ()
+  | Some fields -> (
+      let headers =
+        match List.assoc_opt "upload_headers" fields with
+        | None | Some J.Null -> Ok []
+        | Some (J.Obj entries) ->
+            let rec go acc = function
+              | [] -> Ok (List.rev acc)
+              | (k, J.Str v) :: rest ->
+                  go
+                    ((k, v)
+                    :: List.filter (fun (n, _) -> n <> k) acc)
+                    rest
+              | _ :: _ -> Error ()
+            in
+            go [] entries
+        | Some _ -> Error ()
+      in
+      let pdf =
+        match List.assoc_opt "pdf_c2pa_reservation" fields with
+        | None -> Ok false
+        | Some (J.Bool b) -> Ok b
+        | Some _ -> Error ()
+      in
+      match
+        ( List.assoc_opt "file_id" fields,
+          List.assoc_opt "upload_url" fields,
+          headers,
+          pdf )
+      with
+      | Some (J.Str create_file_id), Some (J.Str create_upload_url),
+        Ok create_upload_headers, Ok create_pdf_c2pa_reservation ->
+          Ok
+            {
+              create_file_id;
+              create_upload_url;
+              create_upload_headers;
+              create_pdf_c2pa_reservation;
+            }
+      | _ -> Error ())
+
+let download_link_response_of_json j =
+  match
+    strict_fields
+      [
+        "status"; "download_url"; "file_name"; "mime_type"; "error_message";
+        "file_size_bytes";
+      ]
+      j
+  with
+  | None -> Error ()
+  | Some fields -> (
+      let size =
+        match List.assoc_opt "file_size_bytes" fields with
+        | None | Some J.Null -> Ok None
+        | Some (J.Num n) -> (
+            match Int64.of_string_opt n with
+            | Some v when v >= 0L -> Ok (Some v)
+            | _ -> Error ())
+        | Some _ -> Error ()
+      in
+      match
+        ( List.assoc_opt "status" fields,
+          strict_opt_string fields "download_url",
+          strict_opt_string fields "file_name",
+          strict_opt_string fields "mime_type",
+          strict_opt_string fields "error_message",
+          size )
+      with
+      | Some (J.Str download_status), Ok download_url, Ok download_file_name,
+        Ok download_mime_type, Ok download_error_message,
+        Ok download_file_size_bytes ->
+          Ok
+            {
+              download_status;
+              download_url;
+              download_file_name;
+              download_mime_type;
+              download_error_message;
+              download_file_size_bytes;
+            }
+      | _ -> Error ())
 
 let upload_host_of_url url =
   match Codex_http_client.parse_url url with
@@ -203,25 +411,16 @@ let upload_openai_file ~send ~auth_headers ~base_url ~file_name ~file_size_bytes
           match J.of_string create_resp.T.body with
           | Error source -> Error (Decode { url = create_url; source })
           | Ok create_j -> (
-              match
-                (J.get_string "file_id" create_j, J.get_string "upload_url" create_j)
-              with
-              | None, _ | _, None ->
-                  Error (Decode { url = create_url; source = "missing file_id/upload_url" })
-              | Some file_id, Some upload_url ->
-                  let upload_headers =
-                    match J.get "upload_headers" create_j with
-                    | Some (J.Obj fields) ->
-                        List.filter_map
-                          (fun (k, v) ->
-                            match v with J.Str s -> Some (k, s) | _ -> None)
-                          fields
-                    | _ -> []
-                  in
-                  let pdf_c2pa =
-                    Option.value (J.get_bool "pdf_c2pa_reservation" create_j)
-                      ~default:false
-                  in
+              match create_file_response_of_json create_j with
+              | Error () ->
+                  Error
+                    (Decode
+                       { url = create_url; source = "missing file_id/upload_url" })
+              | Ok create_payload ->
+                  let file_id = create_payload.create_file_id in
+                  let upload_url = create_payload.create_upload_url in
+                  let upload_headers = create_payload.create_upload_headers in
+                  let pdf_c2pa = create_payload.create_pdf_c2pa_reservation in
                   let upload_host = upload_host_of_url upload_url in
                   let started = Unix.gettimeofday () in
                   let deadline =
@@ -248,10 +447,20 @@ let upload_openai_file ~send ~auth_headers ~base_url ~file_name ~file_size_bytes
                         | Error msg -> Error (Read_contents msg)
                         | Ok contents -> (
                             let headers =
-                              [ ("x-ms-blob-type", "BlockBlob");
-                                ("x-ms-client-request-id", azure_client_request_id);
-                                ("content-length", Int64.to_string file_size_bytes) ]
-                              @ upload_headers
+                              List.fold_left
+                                (fun acc (k, v) ->
+                                  List.filter
+                                    (fun (n, _) ->
+                                      String.lowercase_ascii n
+                                      <> String.lowercase_ascii k)
+                                    acc
+                                  @ [ (k, v) ])
+                                [ ("x-ms-blob-type", "BlockBlob");
+                                  ( "x-ms-client-request-id",
+                                    azure_client_request_id );
+                                  ( "content-length",
+                                    Int64.to_string file_size_bytes ) ]
+                                upload_headers
                             in
                             match
                               send
@@ -285,13 +494,26 @@ let upload_openai_file ~send ~auth_headers ~base_url ~file_name ~file_size_bytes
                               status = resp.T.status;
                               azure_client_request_id;
                               azure_request_id =
-                                Option.value
-                                  (header_get resp.T.headers "x-ms-request-id")
-                                  ~default:"missing";
+                                (match
+                                   header_get resp.T.headers "x-ms-request-id"
+                                 with
+                                | Some v
+                                  when v <> ""
+                                       && String.for_all
+                                            (fun c -> Char.code c < 128)
+                                            v ->
+                                    v
+                                | _ -> "missing");
                               azure_error_code =
-                                Option.value
-                                  (header_get resp.T.headers "x-ms-error-code")
-                                  ~default:"missing";
+                                (match
+                                   header_get resp.T.headers "x-ms-error-code"
+                                 with
+                                | Some v
+                                  when String.for_all
+                                         (fun c -> Char.code c < 128)
+                                         v ->
+                                    v
+                                | _ -> "missing");
                             }
                         in
                         let retryable =
@@ -367,55 +589,68 @@ let upload_openai_file ~send ~auth_headers ~base_url ~file_name ~file_size_bytes
                                    })
                             else
                               match J.of_string resp.T.body with
-                              | Error source ->
-                                  Error (Decode { url = finalize_url; source })
-                              | Ok payload -> (
-                                  match J.get_string "status" payload with
-                                  | Some "success" -> (
-                                      match J.get_string "download_url" payload with
-                                      | None ->
-                                          Error
-                                            (Upload_failed
-                                               {
-                                                 file_id;
-                                                 message = "missing download_url";
-                                               })
-                                      | Some download_url ->
-                                          Ok
-                                            {
-                                              file_id;
-                                              uri = openai_file_uri file_id;
-                                              download_url;
-                                              file_name =
-                                                Option.value
-                                                  (J.get_string "file_name" payload)
-                                                  ~default:file_name;
-                                              file_size_bytes =
-                                                Option.value
-                                                  (J.get_int64 "file_size_bytes" payload)
-                                                  ~default:file_size_bytes;
-                                              mime_type =
-                                                J.get_string "mime_type" payload;
-                                            })
-                                  | Some "retry" ->
-                                      if
-                                        Unix.gettimeofday () -. finalize_started
-                                        >= finalize_timeout_seconds
-                                      then Error (Upload_not_ready file_id)
-                                      else begin
-                                        Unix.sleepf finalize_retry_delay_seconds;
-                                        finalize ()
-                                      end
-                                  | _ ->
-                                      Error
-                                        (Upload_failed
-                                           {
-                                             file_id;
-                                             message =
-                                               Option.value
-                                                 (J.get_string "error_message" payload)
-                                                 ~default:
-                                                   "upload finalization returned an error";
-                                           }))
+                            | Error source ->
+                                Error (Decode { url = finalize_url; source })
+                            | Ok payload -> (
+                                match download_link_response_of_json payload with
+                                | Error () ->
+                                    Error
+                                      (Decode
+                                         {
+                                           url = finalize_url;
+                                           source = "invalid download link response";
+                                         })
+                                | Ok payload -> (
+                                    match payload.download_status with
+                                    | "success" -> (
+                                        match payload.download_url with
+                                        | None ->
+                                            Error
+                                              (Upload_failed
+                                                 {
+                                                   file_id;
+                                                   message = "missing download_url";
+                                                 })
+                                        | Some download_url ->
+                                            Ok
+                                              {
+                                                file_id;
+                                                uri = openai_file_uri file_id;
+                                                download_url;
+                                                file_name =
+                                                  Option.value
+                                                    payload.download_file_name
+                                                    ~default:file_name;
+                                                file_size_bytes =
+                                                  Option.value
+                                                    payload
+                                                      .download_file_size_bytes
+                                                    ~default:file_size_bytes;
+                                                mime_type =
+                                                  payload.download_mime_type;
+                                              })
+                                    | "retry" ->
+                                        if
+                                          Unix.gettimeofday ()
+                                          -. finalize_started
+                                          >= finalize_timeout_seconds
+                                        then Error (Upload_not_ready file_id)
+                                        else begin
+                                          Unix.sleepf
+                                            finalize_retry_delay_seconds;
+                                          finalize ()
+                                        end
+                                    | _ ->
+                                        Error
+                                          (Upload_failed
+                                             {
+                                               file_id;
+                                               message =
+                                                 Option.value
+                                                   payload
+                                                     .download_error_message
+                                                   ~default:
+                                                     "upload finalization returned an error";
+                                             })))
                       in
                       finalize ())
