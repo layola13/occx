@@ -8008,3 +8008,126 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.  Heads,
 forms and counts only, no string key or fixture
 values.
+
+## Completeness deepening round 54: live-test helper-body string-escape surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-53 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block
+and bracket-group surfaces, but no round extracted
+the escape sequences the 141 helper fns themselves
+spell inside their string and byte-string literals --
+the quote and newline escapes that build every
+config.toml fixture line, the hex terminal queries
+and replies the daemon scenario feeds and matches,
+the carriage returns that submit each PTY prompt,
+and the line continuations that fold the long
+format! config templates, each previously counted
+only as part of a literal another round's taxonomy
+named (round 38 counted the string literals outside
+its scalar taxonomy, round 33 the format templates,
+round 53 the bracket groups).  Independently
+re-extracted from upstream 52baeae over all 67
+live-test .rs files (string/comment/raw-string
+aware, nested fn bodies excluded from their parent
+and counted in their own row, closure bodies
+included, attribute spans excluded; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers,
+the row set and order equal the round-20 Helper_fn
+set and the round-53 rows with async agreement):
+324 entries in 24 helpers, the other 117 spelling
+no escape in-body, carried by 113 escape-bearing
+literals (71 plain, 42 byte; 64 literals carry one
+escape, the widest format! config template in
+cloud_config new carries 36).  Async-led: 17 of 55
+async helpers carry 272 entries against 7 of 86 sync
+carrying 52.  Domains integration 284/19, exec
+10/2, doctor 29/2, support 1/1; 39 files define
+helpers, 16 carry entries; max 111 in daemon_startup,
+then worktree_start_and_fork 45 and cloud_config new
+36 -- the three scenario builders hold 192 of the
+324.  Quote_escape 126 in 16, every one in a plain
+literal building quoted config text (format-template
+72, write 26, format-arg-block 18, replace 4),
+Newline_escape 107 in 20 (format-template 67, write
+22, join separator 3), Hex_escape 37 in only 3
+helpers (x1b 32, x14 3, x03 2; byte 25 against plain
+terminal needles 12), Carriage_escape 28 in 3
+(push_back prompt 15, array-tuple input table 5,
+send 3; byte 21 against plain 7), Line_continuation
+22 in 3, every one folding a format! config template
+(template 19, format-arg-block 3), Backslash_escape
+4 in 2 (the two OSC reply terminators, the
+split_once frame needle, the shell-script printf);
+zero census tab/null/unicode/single-quote escapes in
+any helper string literal.  8 distinct subjects,
+quote 126 the mode; 22 distinct details,
+ctx:format-template+placeholder 158 the mode (every
+one of the 26 escape-bearing format templates and
+the sole writeln template carries a placeholder),
+then ctx:write 50, ctx:format-arg-block 26,
+ctx:push_back-tuple+byte 24; byte-literal entries 48
+against plain 276.  Brace depth 0 holds 184, 1 holds
+54, 2 holds 46, 3 holds 16, 4 holds 4, 5 holds 17,
+7 the 3 deepest, none at 6.  Deepened in
+codex_cli_live_test_helper_escape_surface (1,166
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,944 checks incl. 21 new, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli54).  Goldens pin every kind, subject
+and container shape, the exact round-20/round-53
+row-set and order equality and async agreement,
+per-domain splits and depths.
+
+Recheck of rounds 33/38/53 against this extractor
+(registered, earlier rounds not rewritten): the
+2,011 string literals of the 141 bodies (attribute
+spans excluded) reconcile as plain 1,927 (71
+escape-bearing), byte 63 (42 escape-bearing -- two
+thirds of every byte literal a helper spells carries
+an escape), raw 20 and raw-byte 1, the raw forms
+carrying one literal backslash between them (the
+C:\workspace path), never an escape; round 38's
+string census (plain 1,950, byte 63, raw 18 + 1
+raw-byte) reproduces exactly once its two
+classification differences are named -- it counted
+the 21 attribute cfg strings (macos 12, x86_64 6,
+linux 3, round 24's surface, excluded here) and
+filed the 2 hash-less r-string literals as plain
+where this extractor files them raw (1,927 + 21 + 2
+= 1,950; 20 - 2 = 18), its byte 63 and char 6 +
+byte-char 1 reproducing term for term, the 3
+char-literal escapes (two backslash replace
+arguments, one byte-newline) sitting with that char
+census outside this taxonomy; round 33's 70 format
+templates include these 26 escape-bearing ones,
+every one placeholder-carrying as its census said;
+round 53's bracket census (276 entries, 308 opening
+brackets) and brace census (486) reproduce from the
+same masked bodies.  The漏登记 is the escape layer
+itself: 324 sequences no round registered as a
+surface, in particular the 22 line continuations,
+the 37 hex terminal bytes and the 48 byte-literal
+escapes.  No production deviation found this round
+(test-only surface, no production cli code touched).
+Remaining untranscribed cli surface: none known;
+live replay of the 424 stays with the differential
+loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper escape data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Spellings, containers and counts only, no string or
+fixture values.
