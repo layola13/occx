@@ -7895,3 +7895,59 @@ payload is skipped exactly as upstream.  selftest +1
 check (attribute copy mode ui tree surface; 616 checks
 ok).  ococ overlap registered only; no replacement.
 Only occx/lib/tui/ files changed; not pushed.
+
+### Attribute-occurrence round nineteen (tui line, 2026-12-25)
+
+Completeness deepening round fifty-seven.  Final chunk
+embodied: the last 327 test-harness / test-gate
+attribute occurrences in path order after round
+fifty-six's ui_tree_tests.rs:1 #![cfg(test)]
+(ui_tree_tests.rs:14 #[test] .. tests/test_backend.rs:1
+#[path]; test 242, tokio::test 29, cfg 31, path 18,
+ignore 4, allow 2, derive 1) in
+codex_attribute_ui_tree_to_test_backend_surface (558
+lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  The chunk
+exhausts both remaining residual modules
+(table_detect_to_ui_tree_tests 58 -> 0 and
+ui_tree_tests_to_test_backend 269 -> 0, both kept
+empty so the census table keeps its shape), so the
+attribute-occurrence residual clears to zero.
+It pins the 271 harness fn names
+(ui_extensions_reference_matches_renderer ..
+picker_side_worktree_fork_and_cd_run_on_the_production_stack),
+the 19 tokio runtime arguments (all multi_thread with
+two worker threads, the integration-suite runtime; ten
+bare tokio::test), the cfg census (16 cfg(test) of
+which four inner #![cfg(test)], plus unix 11,
+not(unix), the two macos gates and the linux
+job-control gate), the 18 path redirects (the
+unarchive, updates-cache, user-prompt,
+windows-sandbox, workspace-messages, worktree-startup
+and wrapping test modules, the nine focus-palette
+suite modules and the live-palette idle-escape tests,
+ending at the test-backend inner module), the four
+ignore gates (the tmux resize-reflow smoke tests), the
+two inner clippy::expect_used allow lints on the
+integration test binaries and the single derive trait
+list (Clone, Copy, Debug, PartialEq, Eq on the
+statusline-provider Setup enum).  Attribute residual
+327 -> 0 of 11,877 (11,877 embodied).  Census registry
+pins updated (embodied/residual by head, residual
+module counts all zero; the residual test, tokio::test,
+cfg, path, ignore, allow and derive heads are
+exhausted).
+
+Production deviation fixed:
+Codex_update_prompt_surface.parse_version trimmed the
+version string with OCaml String.trim (ASCII
+whitespace only) -- it now follows update_versions.rs
+parse_version, where Rust str::trim (Unicode
+White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides,
+so an NBSP / ideographic-space padded version parses
+and can show the update prompt exactly as upstream.
+selftest +1 check (attribute ui tree test backend
+surface; 617 checks ok).  ococ overlap registered
+only; no replacement.  Only occx/lib/tui/ files
+changed; not pushed.

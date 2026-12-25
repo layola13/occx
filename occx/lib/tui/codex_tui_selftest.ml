@@ -5092,6 +5092,9 @@ let () =
   check "attribute copy mode ui tree surface"
     Codex_attribute_copy_mode_to_ui_tree_surface
     .attribute_copy_mode_ui_tree_pin;
+  check "attribute ui tree test backend surface"
+    Codex_attribute_ui_tree_to_test_backend_surface
+    .attribute_ui_tree_test_backend_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

@@ -18,7 +18,8 @@ let release_notes_url =
 (* update_versions.rs parse_version: trim, split '.',
    first three components must parse as u64. *)
 let parse_version v =
-  match String.split_on_char '.' (String.trim v) with
+  match String.split_on_char '.'
+       (Codex_markdown_table_render.trim_whitespace v) with
   | maj :: min :: pat :: _ -> (
       match
         ( int_of_string_opt maj,
