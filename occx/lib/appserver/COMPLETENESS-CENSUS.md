@@ -932,3 +932,44 @@ feedback is disabled by configuration" before the concurrency
 permit (feedback/save stays allowed).  Live uploads, model
 turns, hooks, SQLite stores, schema generation and cost
 backends stay behind these decisions.
+Deepening round 58 (environment, executor, plugin,
+marketplace; appserver round57 dispatch): executable decision
+core for all 2 blocked environment_add.rs, 1 blocked
+environment_attach.rs, all 5 blocked environment_info.rs, 1
+blocked environment_status.rs, all 4 blocked
+selected_environment.rs, all 3 blocked auto_env.rs, all 3
+blocked executor_mcp.rs, all 5 blocked executor_skills.rs,
+all 5 blocked executor_skills_spawn_tests.rs, all 3 blocked
+residency.rs, 1 blocked marketplace_add.rs, all 4 blocked
+marketplace_remove.rs, all 3 blocked plugin_install.rs, all
+3 blocked plugin_reconcile.rs, all 5 blocked
+plugin_runtime_auth.rs, all 2 blocked plugin_search.rs and
+all 2 blocked recommended_plugins.rs entries in
+`codex_appserver_environment_executor_plugin_semantics.ml`
+(connect timeout and exactly-once lifecycle notifications
+without replay, info probing despite cached metadata with
+x-request-id forwarding and wrapped executor errors, status
+ready/pending/disconnected/unknown without recovery, child
+attach inheritance, selected-environment metadata/instruction
+source/model context/command actions, auto-env delay/helper/
+explicit-config rejection, executor MCP policy discovery and
+capability-downgrade credential boundary, selected plugin
+MCP ownership, executor skill scenarios with reference
+pagination and spawn inheritance across history modes,
+managed residency header override on both transports,
+marketplace add/remove config and snapshot rules, remote
+install cache/cloud/OAuth-proxy/bundled-MCP decisions,
+reconcile capability union/download/hook/failure rules,
+runtime-auth proof shapes, plugin search local ranking/
+stitching cap/api-key scopes, recommended-plugin first-turn
+wait); generic-note modules stay 0, all 300 inventory modules
+stay Partial, census verdicts advance 3,034 consistent / 385
+blocked -> 3,086 consistent / 333 blocked (52 blocked ->
+consistent, 0 real differences).  Production deviations
+fixed: environment/add returned {environmentId} instead of
+the empty EnvironmentAddResponse, environment/info answered
+a fabricated local shell for unknown ids instead of -32600
+"unknown environment id", and environment/status always
+answered ready instead of unknown plus the same wording for
+unconfigured ids.  Live executors, model turns, OAuth, bundle
+downloads and plugin services stay behind these decisions.

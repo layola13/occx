@@ -3872,7 +3872,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 3034 && V.blocked_count = 385
+     (V.consistent_count = 3086 && V.blocked_count = 333
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -27866,6 +27866,370 @@ for line in sys.stdin:
           in
           find 0)
         upload));
+
+
+  (* deepening round 58: environment, executor, plugin and
+     marketplace decision core *)
+  (let module M =
+     Codex_appserver.Codex_appserver_environment_executor_plugin_semantics
+   in
+   check_eq "deepening58 modules transcribed" "17"
+     (string_of_int (List.length M.transcribed_modules));
+   check "environment add timeout lifecycle notifications"
+     (M.environment_add_response_fields = []
+      && M.connect_attempt_closed ~timeout_ms:(Some 1000) ~elapsed_ms:1000
+      && not (M.connect_attempt_closed ~timeout_ms:(Some 1000) ~elapsed_ms:10)
+      && not (M.connect_attempt_closed ~timeout_ms:None ~elapsed_ms:99999)
+      && M.resume_session_id ~attempt:0 ~session_id:"test-session" = None
+      && M.resume_session_id ~attempt:1 ~session_id:"test-session"
+         = Some "test-session"
+      && M.resume_rejection_ends_sequence ~code:(-32000)
+           ~message:"session no longer exists"
+      && M.lifecycle_method M.Connected
+         = "thread/environment/connected"
+      && M.lifecycle_method M.Disconnected
+         = "thread/environment/disconnected"
+      && M.lifecycle_notifications ~selected_thread_ids:[ "t2"; "t1" ]
+           ~environment_id:"remote-a"
+         = [ ("t1", "remote-a"); ("t2", "remote-a") ]
+      && not M.connected_replayed_on_thread_start
+      && M.lifecycle_events_per_thread_per_transition = 1);
+   check "environment info probes cached metadata errors cwd"
+     (M.info_probe_count ~info_calls:2 ~metadata_cached:true = 2
+      && M.handshake_request_id_header None = []
+      && M.handshake_request_id_header (Some "caller-sample-id")
+         = [ ("x-request-id", "caller-sample-id") ]
+      && M.unknown_environment_error "missing"
+         = "unknown environment id `missing`"
+      && M.info_executor_error ~environment_id:"remote-a" ~code:(-32603)
+           ~message:"executor unavailable"
+         = ( -32603,
+             "failed to get info for environment `remote-a`: \
+              exec-server rejected request (-32603): executor \
+              unavailable" )
+      && (M.environment_info ~shell_name:"zsh" ~shell_path:"/bin/zsh"
+            ~cwd:(Some "file:///workspace"))
+           .M.info_cwd
+         = Some "file:///workspace"
+      && (M.environment_info ~shell_name:"zsh" ~shell_path:"/bin/zsh"
+            ~cwd:None)
+           .M.info_cwd
+         = None);
+   check "environment status ready pending disconnected unknown"
+     (M.status_response ~environment_id:"ready" M.Status_ready
+      = ("ready", None)
+      && M.status_response ~environment_id:"pending" M.Status_pending
+         = ("pending", None)
+      && M.status_response ~environment_id:"disconnected"
+           (M.Status_disconnected "boom")
+         = ("disconnected", Some "boom")
+      && M.status_response ~environment_id:"missing" M.Status_unknown
+         = ("unknown", Some "unknown environment id `missing`")
+      && not M.status_triggers_recovery);
+   check "selected environment metadata instructions context actions"
+     (M.thread_start_metadata ~host_cwd:"/home" ~selected_workspace_roots:[ "/w" ]
+      = ("/home", [ "/w" ], None)
+      && M.instruction_source ~environment_cwd:"/w" = "/w/AGENTS.md"
+      && M.agents_instructions_block ~environment_cwd:"/w"
+           ~instructions:"Be nice."
+         = "# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>\nBe \
+            nice.\n</INSTRUCTIONS>"
+      && M.environment_context_tags ~shell:"zsh" ~cwd:"/w"
+         = [ "<shell>zsh</shell>"; "<cwd>/w</cwd>" ]
+      && M.command_action ~shell_name:"zsh" ~shell_path:"/bin/zsh"
+           ~environment_cwd:"/w"
+         = M.Read_action ("cat main.rs", "main.rs", "/w/main.rs")
+      && M.command_action ~shell_name:"cmd" ~shell_path:"cmd.exe"
+           ~environment_cwd:"/w"
+         = M.Unknown_action "cmd.exe /c cat main.rs"
+      && M.command_action_methods = [ "item/started"; "item/completed" ]);
+   check "auto env delay helper explicit config attach inheritance"
+     (M.remote_environment_id = "remote"
+      && M.auto_env_thread_start_elapsed_ok ~requested_ms:1000
+           ~elapsed_ms:1000
+      && not
+           (M.auto_env_thread_start_elapsed_ok ~requested_ms:1000
+              ~elapsed_ms:10)
+      && M.auto_env_helper_error ~environments_supplied:true
+         = Some
+             "send_thread_start_request_with_auto_env requires \
+              params.environments to be omitted"
+      && M.auto_env_helper_error ~environments_supplied:false = None
+      && M.auto_env_explicit_config_error
+           ~environments_toml_path:"/home/environments.toml"
+         = "automatic environment cannot be used when \
+            /home/environments.toml exists"
+      && M.attach_response_fields = []
+      && M.child_environments_after_attach ~initial:"A"
+           ~attached:[ "B"; "C" ]
+         = [ "A"; "B"; "C" ]
+      && M.parent_environments_after_child_attach ~initial:"A" = [ "A" ]
+      && M.environment_marker "B" = "workspace-B");
+   check "managed residency overrides provider headers both transports"
+     (M.residency_header_name = "x-openai-internal-codex-residency"
+      && M.residency_warning ~provider:"custom-openai"
+         = "Ignoring `x-openai-internal-codex-residency` in \
+            `model_providers.custom-openai` because managed \
+            residency is required."
+      && M.effective_residency_header ~managed:(Some "us")
+           ~provider_static:(Some "eu-static")
+           ~provider_env:(Some "eu-environment")
+         = Some "us"
+      && M.residency_applies_to M.Http_transport
+      && M.residency_applies_to M.Websocket_transport);
+   check "executor mcp browser downgrade selected plugin owners"
+     (M.executor_mcp_discovery
+        { M.server_name = "browser"; transport = `Http; policy_listed = true }
+      = `Tools_exposed
+      && M.executor_mcp_discovery
+           { M.server_name = "ignored_stdio"; transport = `Stdio;
+             policy_listed = true }
+         = `Ignored
+      && M.executor_mcp_discovery
+           { M.server_name = "policy_unlisted"; transport = `Http;
+             policy_listed = false }
+         = `Listed_no_tools
+      && not M.bearer_token_resolved_on_host
+      && M.browser_mcp_echo "browser use works"
+         = "ECHOING: browser use works"
+      && M.downgrade_requires_fresh_connection
+      && not M.host_token_reaches_executor
+      && not M.host_token_reaches_model
+      && M.contains_substring M.reconnect_barrier_output
+           "credential-boundary-ready"
+      && List.length M.selected_plugin_server_owners = 6
+      && List.assoc "executor-oauth" M.selected_plugin_server_owners
+         = Some "executor-demo@1"
+      && M.plugin_servers_visible_to_unselected_thread = []
+      && M.oauth_credential_owner ~executor_owned:true = "executor");
+   check "executor skill scenarios listing resource access budget"
+     (M.skill_listed M.Visible_with_budget_warning
+      && M.skill_listed M.Restricted_visible
+      && not (M.skill_listed M.Explicit_only)
+      && not (M.skill_listed M.Restricted_permitted_reference)
+      && M.skill_fragment_has_resource_access M.Explicit_only
+      && not (M.skill_fragment_has_resource_access M.Restricted_visible)
+      && M.skill_reference_size M.Visible_with_budget_warning = 600 * 1024
+      && M.skill_reference_size M.Explicit_only = 40 * 1024
+      && M.executor_skill_shadows_local
+      && M.budget_warning_next_cursor
+      && not M.restricted_visible_next_cursor
+      && not M.denied_skill_listed
+      && M.reference_page_budget_bytes ~tool_output_token_limit:250 = 1200
+      && M.stale_cursor_error
+         = "skills.read cursor is stale; restart from the first page"
+      && not (M.reference_readable ~permitted:false ~grant_active:false)
+      && M.reference_readable ~permitted:false ~grant_active:true
+      && List.length M.skill_invocation_analytics = 2);
+   check "spawned agent inherits executor skill all history modes"
+     (List.for_all
+        (fun fork ->
+          M.spawned_catalog ~disabled:false ~fork
+          = [ "spawn-plugin:deploy" ]
+          && M.spawned_catalog ~disabled:true ~fork = []
+          && M.spawned_read_ok ~disabled:false ~fork
+          && not (M.spawned_read_ok ~disabled:true ~fork))
+        [ M.Fork_none; M.Fork_all ]
+      && M.spawned_plugin_mcp_registered ~disabled:false
+      && not (M.spawned_plugin_mcp_registered ~disabled:true)
+      && M.parent_child_catalogs_equal);
+   check "marketplace add local remove config snapshot project"
+     (M.marketplace_add_local ~manifest_name:"debug"
+        ~canonical_source:"/src/marketplace"
+      = ("debug", "/src/marketplace", false)
+      && M.marketplace_remove_outcome ~user_entry:true ~snapshot:true
+           ~project_entry:false
+         = (true, true)
+      && M.marketplace_remove_outcome ~user_entry:false ~snapshot:true
+           ~project_entry:true
+         = (false, true)
+      && not M.marketplace_remove_touches_project_config
+      && M.marketplace_remove_unknown_error "debug"
+         = (-32600, "marketplace `debug` is not configured or installed"));
+   check "plugin install remote cache oauth proxy bundled mcp"
+     (M.plugin_cache_path ~plugin_name:"linear" ~version:"1.2.3"
+      = "plugins/cache/openai-curated-remote/linear/1.2.3"
+      && M.installed_manifest_version ~bundle_version:"0.0.1"
+           ~release_version:"1.2.3"
+         = "1.2.3"
+      && M.app_manifest_source = "remote"
+      && M.cloud_install_body = "" && M.cloud_install_posts = 1
+      && M.bundle_fetches = 1
+      && M.oauth_redirect_uri ~plugin_callback_port:4321
+         = "http://127.0.0.1:4321/plugin/callback/Jb0pRxZ4-luq"
+      && List.mem "/oauth-resource" M.oauth_discovery_via_proxy
+      && not M.bundled_mcp_config_entry_written
+      && M.bundled_mcp_status ~plugin_name:"sample-plugin"
+           ~marketplace:"debug" ~server:"sample-mcp"
+         = ("sample-mcp", Some "sample-plugin@debug")
+      && M.stdio_oauth_login_error
+         = ( -32600,
+             "OAuth login is only supported for streamable HTTP \
+              servers." ));
+   check "plugin reconcile union downloads hooks failures disabled"
+     (let first =
+        { M.has_mcps = true; has_apps = false; has_hooks = true;
+          has_skills = true }
+      in
+      let second =
+        { M.has_mcps = false; has_apps = true; has_hooks = false;
+          has_skills = false }
+      in
+      M.capabilities_union first second
+      = { M.has_mcps = true; has_apps = true; has_hooks = true;
+          has_skills = true }
+      && M.reconcile_downloads M.First_sync = 1
+      && M.reconcile_downloads M.Version_change = 1
+      && M.reconcile_downloads M.Enablement_toggle = 0
+      && M.reconcile_downloads M.Unchanged = 0
+      && not (M.reconcile_reports_change M.Unchanged)
+      && M.reconcile_reports_change M.Uninstall
+      && M.reconcile_scope_marketplace "WORKSPACE" = "workspace-directory"
+      && M.reconcile_scope_marketplace "GLOBAL" = "openai-curated-remote"
+      && M.reconcile_hook_runs ~scope:"WORKSPACE" ~enabled:true
+           ~capabilities:first
+         = 1
+      && M.reconcile_hook_runs ~scope:"GLOBAL" ~enabled:true
+           ~capabilities:first
+         = 0
+      && M.reconcile_hook_runs ~scope:"WORKSPACE" ~enabled:false
+           ~capabilities:first
+         = 0
+      && M.reconcile_missing_bundle_failures "failed-id"
+         = ([ "failed-id" ], [ "failed-id" ])
+      && not M.reconcile_plugins_disabled_contacts_service);
+   check "plugin runtime auth direct mutation proof shapes"
+     (M.runtime_proof_shape M.Dual_header
+      = ("Bearer", Some "x-openai-agent-assertion")
+      && M.runtime_proof_shape M.Assertion_only = ("AgentAssertion", None)
+      && M.runtime_register_calls = 1
+      && M.runtime_plugin_requests = 2
+      && M.runtime_claim_instance = "runtime-a"
+      && M.direct_mutation_cache_after ~operation:"install" <> None
+      && M.direct_mutation_cache_after ~operation:"uninstall" = None);
+   check "plugin search api key local scopes no remote"
+     (let plugins =
+        [
+          { M.plugin_name = "calendar-built-in"; keywords = [];
+            description = "Built-in calendar"; source = `Curated };
+          { M.plugin_name = "developer-tools"; keywords = [ "api-key" ];
+            description = "Manage credentials"; source = `Personal };
+          { M.plugin_name = "japanese-notes"; keywords = [];
+            description = "Japanese notes"; source = `Personal };
+          { M.plugin_name = "alpha-calendar"; keywords = [];
+            description = "Built-in alpha calendar";
+            source = `Bundled_alpha };
+        ]
+      in
+      M.api_key_search ~scope:M.Scope_global ~term:"calendar" plugins
+      = [ "calendar-built-in"; "alpha-calendar" ]
+      && M.api_key_search ~scope:M.Scope_default ~term:"calendar" plugins
+         = [ "calendar-built-in"; "alpha-calendar" ]
+      && M.api_key_search ~scope:M.Scope_personal ~term:"API key" plugins
+         = [ "developer-tools" ]
+      && M.api_key_search ~scope:M.Scope_personal ~term:"calendar" plugins
+         = []
+      && M.api_key_search ~scope:M.Scope_workspace ~term:"calendar" plugins
+         = []
+      && M.api_key_search ~scope:M.Scope_default ~term:"!!!" plugins = []
+      && M.api_key_remote_requests = 0);
+   check "plugin search stitches local into first remote page capped"
+     (let overflow =
+        List.init 101 (fun index ->
+            {
+              M.plugin_name = Printf.sprintf "integration-%03d" index;
+              keywords = [ "calendar" ];
+              description = "Connect calendar services";
+              source = `Personal;
+            })
+      in
+      let local =
+        [
+          { M.plugin_name = "calendar-notes"; keywords = [];
+            description = "Take notes"; source = `Personal };
+          { M.plugin_name = "integrations"; keywords = [ "calendar" ];
+            description = "Connect services"; source = `Personal };
+          { M.plugin_name = "task-sync"; keywords = [];
+            description = "Sync calendar events"; source = `Personal };
+        ]
+        @ overflow
+        @ [
+            { M.plugin_name = "calendar-priority"; keywords = [];
+              description = "Prioritized calendar"; source = `Personal };
+          ]
+      in
+      let stitched =
+        M.stitch_first_page ~term:"calendar" ~local
+          ~remote_names:[ "calendar"; "connected-calendar" ]
+      in
+      List.length stitched = 102
+      && List.filteri (fun index _ -> index < 5) stitched
+         = [ "calendar"; "calendar-notes"; "calendar-priority";
+             "connected-calendar"; "integrations" ]
+      && List.nth stitched 101 = "integration-096"
+      && not (List.mem "task-sync" stitched)
+      && not M.later_pages_include_local);
+   check "recommended plugins first turn waits block tools"
+     (M.first_turn_waits_for_recommendations M.Tool_suggest
+      && M.first_turn_waits_for_recommendations
+           M.Recommended_plugins_feature
+      && M.recommended_block ~display_name:"GitHub" ~name:"github"
+         = "<recommended_plugins>\nHere is a list of plugins that \
+            are available but not installed.\n\n- GitHub \
+            (github@openai-curated-remote)\n</recommended_plugins>"
+      && M.request_plugin_install_tool M.Tool_suggest
+      && not (M.request_plugin_install_tool M.Recommended_plugins_feature)
+      && not M.list_available_plugins_tool
+      && M.recommendation_scope_query = "GLOBAL");
+   (* production probe: environment/add answers {}, info/status
+      reject/report unknown ids, added ids answer ready *)
+   (let contains needle line =
+      let rec find i =
+        i + String.length needle <= String.length line
+        && (String.sub line i (String.length needle) = needle
+            || find (i + 1))
+      in
+      find 0
+    in
+    let session = S.create_session test_config in
+    ignore
+      (feed session
+         {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest58","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+    ignore (feed session {|{"method":"initialized"}|});
+    let info_missing =
+      feed session
+        {|{"id":2,"method":"environment/info","params":{"environmentId":"missing"}}|}
+    in
+    check "negative probe environment info unknown id rejects"
+      (List.exists
+         (fun line ->
+           contains "-32600" line
+           && contains "unknown environment id `missing`" line)
+         info_missing);
+    let status_missing =
+      feed session
+        {|{"id":3,"method":"environment/status","params":{"environmentId":"missing"}}|}
+    in
+    check "environment status unknown id reports unknown"
+      (List.exists
+         (fun line ->
+           contains {|"status":"unknown"|} line
+           && contains "unknown environment id `missing`" line)
+         status_missing);
+    let added =
+      feed session
+        {|{"id":4,"method":"environment/add","params":{"environmentId":"remote-a","execServerUrl":"ws://127.0.0.1:9","connectTimeoutMs":1000}}|}
+    in
+    check "environment add answers empty response"
+      (List.exists (fun line -> contains {|"result":{}|} line) added);
+    let status_added =
+      feed session
+        {|{"id":5,"method":"environment/status","params":{"environmentId":"remote-a"}}|}
+    in
+    check "environment status added id ready"
+      (List.exists
+         (fun line -> contains {|"status":"ready"|} line)
+         status_added)));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

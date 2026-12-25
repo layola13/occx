@@ -4884,27 +4884,68 @@ let dispatch ctx id wire raw_params =
       empty id
   (* --- environment / diagnostics / misc local --- *)
   | "environment/add" ->
+      (* EnvironmentAddResponse is empty; registration is the
+         effect, the connection attempt runs behind it bounded
+         by connectTimeoutMs (environment deepening). *)
       let env_id =
         Option.value (str_field params "environmentId")
           ~default:(Store.fresh_id ctx.store "environment")
       in
       Hashtbl.replace ctx.environments env_id
         (Option.value (str_field params "cwd") ~default:ctx.cwd);
-      ok id (J.Object [ ("environmentId", J.String env_id) ])
-  | "environment/info" ->
-      ok id
-        (J.Object
-           [
-             ( "shell",
-               J.Object
-                 [
-                   ("name", J.String "bash");
-                   ("path", J.String "/bin/bash");
-                 ] );
-             ("cwd", J.String ctx.cwd);
-           ])
-  | "environment/status" ->
-      ok id (J.Object [ ("status", J.String "ready") ])
+      empty id
+  | "environment/info" -> (
+      (* environment_processor: unknown id rejects invalid_request
+         "unknown environment id `...`"; known ids probe the
+         executor even when metadata is cached. *)
+      match str_field params "environmentId" with
+      | Some env_id
+        when env_id <> "local"
+             && not (Hashtbl.mem ctx.environments env_id) ->
+          invalid id
+            (Printf.sprintf "unknown environment id `%s`" env_id)
+      | requested ->
+          let cwd =
+            match requested with
+            | Some env_id -> (
+                match Hashtbl.find_opt ctx.environments env_id with
+                | Some cwd -> cwd
+                | None -> ctx.cwd)
+            | None -> ctx.cwd
+          in
+          ok id
+            (J.Object
+               [
+                 ( "shell",
+                   J.Object
+                     [
+                       ("name", J.String "bash");
+                       ("path", J.String "/bin/bash");
+                     ] );
+                 ( "cwd",
+                   J.String
+                     (if String.length cwd > 0 && cwd.[0] = '/'
+                      then "file://" ^ cwd
+                      else cwd) );
+               ]))
+  | "environment/status" -> (
+      (* status never errors and never recovers: unknown ids
+         answer {status: unknown, error: "unknown environment
+         id `...`"}, known ids ready with error omitted. *)
+      match str_field params "environmentId" with
+      | Some env_id
+        when env_id <> "local"
+             && not (Hashtbl.mem ctx.environments env_id) ->
+          ok id
+            (J.Object
+               [
+                 ("status", J.String "unknown");
+                 ( "error",
+                   J.String
+                     (Printf.sprintf "unknown environment id `%s`"
+                        env_id) );
+               ])
+      | _ -> ok id (J.Object [ ("status", J.String "ready") ]))
   | "server/diagnostics" ->
       (* ServerDiagnosticsResponse (protocol/v2/diagnostics.rs):
          process id + resident bytes (VmRSS), physical footprint

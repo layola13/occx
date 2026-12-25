@@ -7385,3 +7385,60 @@ one unrelated sigterm check flaked once and passed on rerun);
   (disabled upload, save allowed, default enabled); full
   appserver selftest 1214 checks, 0 failures (dune
   -j 2, TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver56).
+
+## Deepening round 58 (appserver round57 dispatch)
+
+- Decision core transcribed in
+  `codex_appserver_environment_executor_plugin_semantics.ml`:
+  environment add/info/status (connect timeout, exactly-once
+  lifecycle notifications without replay, resume session ids,
+  info probing despite cached metadata with x-request-id
+  forwarding, status table without recovery), attach and
+  selected environment (child inheritance during one tool
+  call, thread/start metadata, instruction source, model
+  context tags, command actions), auto env (fixed delay,
+  helper rejection, explicit environments.toml rejection),
+  residency (managed header override on http/websocket with
+  configWarning), executor MCP (policy discovery, executor-only
+  bearer, capability-downgrade credential boundary, selected
+  plugin ownership), executor skills (scenario listing/
+  resource-access table, reference pagination/stale cursor/
+  permission grant, spawn inheritance across fork history and
+  disabled plugins), marketplace add/remove, plugin install
+  (remote cache/cloud, OAuth through proxy with plugin
+  callback, bundled MCP followup), plugin reconcile
+  (capability union, download/report rules, hook scope,
+  failure lists, disabled-config short circuit), plugin
+  runtime auth (proof shapes, register/request counts),
+  plugin search (token tiers, api-key scopes with zero remote
+  requests, first-page stitching capped at 100 local) and
+  recommended plugins (first-turn wait, block format, tool
+  gating).  Live executors, model turns, OAuth, bundle
+  downloads and plugin services stay behind these decisions.
+  ococ overlap (no app-server environment registry, executor
+  capability roots, plugin marketplace search/reconcile or
+  recommended-plugin surface) registered only.
+- Production deviations fixed: `environment/add` returned
+  `{environmentId}` instead of the empty
+  EnvironmentAddResponse; `environment/info` answered a
+  fabricated local shell for unknown ids instead of -32600
+  "unknown environment id `...`"; `environment/status`
+  always answered ready instead of unknown plus the same
+  wording for unconfigured ids (known ids still ready).
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  3,034 consistent / 385 blocked -> 3,086 consistent / 333
+  blocked (2 environment_add + 1 environment_attach + 5
+  environment_info + 1 environment_status + 4
+  selected_environment + 3 auto_env + 3 executor_mcp + 5
+  executor_skills + 5 executor_skills_spawn + 3 residency + 1
+  marketplace_add + 4 marketplace_remove + 3 plugin_install +
+  3 plugin_reconcile + 5 plugin_runtime_auth + 2 plugin_search
+  + 2 recommended_plugins entries blocked -> consistent, 0
+  real differences).
+- Selftest: 21 new deepening58 checks incl. negative probes
+  (info unknown rejects, status unknown, add empty, added
+  ready); full appserver selftest 1235 checks, 0 failures
+  (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver57).
