@@ -350,10 +350,11 @@ let event_schemas =
          "GuardianReviewEventPayload"
          [ "session_id"; "app_server_client"; "runtime"; "guardian_review" ])
       with flatten_fields = [ "guardian_review" ] };
-    schema "GuardianV2" "codex_guardian_v2_classification"
-      "GuardianV2EventParams"
-      [ "session_id"; "app_server_client"; "runtime"; "thread_source";
-        "subagent_source"; "parent_thread_id"; "guardian_v2" ];
+    { (schema "GuardianV2" "codex_guardian_v2_classification"
+         "GuardianV2EventParams"
+         [ "session_id"; "app_server_client"; "runtime"; "thread_source";
+           "subagent_source"; "parent_thread_id"; "guardian_v2" ])
+      with flatten_fields = [ "guardian_v2" ] };
     schema "AppMentioned" "codex_app_mentioned" "CodexAppMetadata"
       [ "turn_trigger"; "connector_id"; "thread_id"; "turn_id"; "app_name";
         "product_client_id"; "invoke_type"; "model_slug" ];
@@ -378,9 +379,11 @@ let event_schemas =
         "thread_source"; "subagent_source"; "parent_thread_id"; "goal_id";
         "event_kind"; "goal_status"; "has_token_budget";
         "cumulative_tokens_accounted"; "cumulative_time_accounted_seconds" ];
-    schema "ModelFallback" "codex_model_fallback" "ModelFallbackEventParams"
-      [ "schema_version"; "occurred_at_ms"; "session_id"; "app_server_client";
-        "runtime"; "event" ];
+    { (schema "ModelFallback" "codex_model_fallback"
+         "ModelFallbackEventParams"
+         [ "schema_version"; "occurred_at_ms"; "session_id";
+           "app_server_client"; "runtime"; "event" ])
+      with flatten_fields = [ "event" ] };
     schema "ThreadHintStatus" "codex_thread_hint_status"
       "ThreadHintStatusEventParams"
       [ "thread_id"; "session_id"; "app_server_client"; "runtime";
@@ -567,8 +570,9 @@ let model_fallback_outcomes =
   [ "answered"; "cyber_refusal"; "other_refusal"; "access_denied";
     "usage_limit"; "cancelled"; "failed"; "no_answer" ]
 (* TurnCriticalPath flattening (turn_critical_path.rs): Disabled
-   and Incomplete emit status + incomplete_reasons with all
-   duration fields None; Complete fills durations. *)
+   and Incomplete keep every duration field present as null;
+   incomplete_reasons is skipped entirely when empty (Disabled
+   and Complete), present only for Incomplete. *)
 let critical_path_fields =
   [ "critical_path_status"; "critical_path_duration_ms";
     "critical_path_inference_ms"; "critical_path_sampling_ms";

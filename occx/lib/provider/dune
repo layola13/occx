@@ -212,7 +212,9 @@
   codex_provider_model_provider_execution_semantics
   codex_provider_backend_client_execution_semantics
   codex_provider_login_auth_commit_change_execution_semantics
-  codex_provider_websocket_client_auth_keyring_execution_semantics))
+  codex_provider_websocket_client_auth_keyring_execution_semantics
+  codex_provider_connectors_directory_execution_semantics
+  codex_provider_analytics_auxiliary_event_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

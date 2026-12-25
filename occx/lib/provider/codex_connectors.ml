@@ -75,8 +75,14 @@ let app_info_of_json j =
               string_map_of_json;
           distribution_channel =
             get_string_alias [ "distributionChannel"; "distribution_channel" ] j;
-          branding = J.get "branding" j;
-          app_metadata = get_alias [ "appMetadata"; "app_metadata" ] j;
+          branding =
+            (match J.get "branding" j with
+             | Some J.Null | None -> None
+             | some -> some);
+          app_metadata =
+            (match get_alias [ "appMetadata"; "app_metadata" ] j with
+             | Some J.Null | None -> None
+             | some -> some);
           labels = Option.bind (J.get "labels" j) string_map_of_json;
           install_url = get_string_alias [ "installUrl"; "install_url" ] j;
           is_accessible =
@@ -119,15 +125,32 @@ let app_category app =
 
 (* connectors lib.rs slug/install url *)
 let connector_name_slug name =
+  (* Upstream iterates Rust chars: one '-' per Unicode scalar,
+     not per UTF-8 byte.  Invalid bytes count as one char each. *)
   let buf = Buffer.create (String.length name) in
-  String.iter
-    (fun c ->
-      if
-        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-        || (c >= '0' && c <= '9')
-      then Buffer.add_char buf (Char.lowercase_ascii c)
-      else Buffer.add_char buf '-')
-    name;
+  let n = String.length name in
+  let i = ref 0 in
+  while !i < n do
+    let c = name.[!i] in
+    let code = Char.code c in
+    if
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9')
+    then begin
+      Buffer.add_char buf (Char.lowercase_ascii c);
+      incr i
+    end
+    else begin
+      Buffer.add_char buf '-';
+      let width =
+        if code >= 0xF0 && !i + 3 < n then 4
+        else if code >= 0xE0 && !i + 2 < n then 3
+        else if code >= 0xC0 && !i + 1 < n then 2
+        else 1
+      in
+      i := !i + width
+    end
+  done;
   let normalized = U.trim_end_matches '-' (Buffer.contents buf) in
   let normalized =
     let i = ref 0 in
@@ -144,10 +167,14 @@ let connector_install_url ?(getenv = Sys.getenv_opt) name connector_id =
       ~default:"https://chatgpt.com"
   in
   let origin = U.trim_end_matches '/' base in
+  (* Rust trim_end_matches("/backend-api") strips repeatedly. *)
   let origin =
-    if U.ends_with ~suffix:"/backend-api" origin then
-      String.sub origin 0 (String.length origin - 12)
-    else origin
+    let rec strip value =
+      if U.ends_with ~suffix:"/backend-api" value then
+        strip (String.sub value 0 (String.length value - 12))
+      else value
+    in
+    strip origin
   in
   Printf.sprintf "%s/apps/%s/%s" origin (connector_name_slug name) connector_id
 
@@ -325,6 +352,38 @@ let normalize_connector_value = function
 
 let is_hidden_directory_app j = J.get_string "visibility" j = Some "HIDDEN"
 
+(* Field-wise merge of the typed branding/app_metadata structs:
+   an existing non-null field wins, a missing/null one is filled
+   from the incoming app; is_discoverable_app is OR-ed.  Keys are
+   emitted in the camelCase wire spelling. *)
+let merge_json_fields fields ~or_bool existing incoming =
+  let as_obj = function Some (J.Obj _ as j) -> Some j | _ -> None in
+  match (as_obj existing, as_obj incoming) with
+  | None, incoming -> incoming
+  | existing, None -> existing
+  | Some existing, Some incoming ->
+      let pick (camel, snake) =
+        let present j =
+          match J.get camel j with
+          | Some J.Null | None -> (
+              match J.get snake j with
+              | Some J.Null | None -> None
+              | some -> some)
+          | some -> some
+        in
+        if List.mem camel or_bool || List.mem snake or_bool then
+          let truthy = function Some (J.Bool true) -> true | _ -> false in
+          Some
+            ( camel,
+              J.bool (truthy (present existing) || truthy (present incoming))
+            )
+        else
+          match present existing with
+          | Some value -> Some (camel, value)
+          | None -> Option.map (fun value -> (camel, value)) (present incoming)
+      in
+      Some (J.obj (List.filter_map pick fields))
+
 let merge_directory_apps apps =
   (* apps: (id, json) with AppInfo projection merged field-wise *)
   let merged = ref [] in
@@ -365,9 +424,34 @@ let merge_directory_apps apps =
               icon_dark_assets = pick existing.icon_dark_assets app.icon_dark_assets;
               distribution_channel =
                 pick_opt existing.distribution_channel app.distribution_channel;
-              branding = pick_opt existing.branding app.branding;
-              app_metadata = pick_opt existing.app_metadata app.app_metadata;
-              labels = pick existing.labels app.labels;
+              branding =
+                merge_json_fields
+                  [ ("category", "category");
+                    ("developer", "developer");
+                    ("website", "website");
+                    ("privacyPolicy", "privacy_policy");
+                    ("termsOfService", "terms_of_service");
+                    ("isDiscoverableApp", "is_discoverable_app") ]
+                  ~or_bool:[ "isDiscoverableApp"; "is_discoverable_app" ]
+                  existing.branding app.branding;
+              app_metadata =
+                merge_json_fields
+                  [ ("review", "review");
+                    ("categories", "categories");
+                    ("subCategories", "sub_categories");
+                    ("seoDescription", "seo_description");
+                    ("screenshots", "screenshots");
+                    ("developer", "developer");
+                    ("version", "version");
+                    ("versionId", "version_id");
+                    ("versionNotes", "version_notes");
+                    ( "firstPartyRequiresInstall",
+                      "first_party_requires_install" );
+                    ( "showInComposerWhenUnlinked",
+                      "show_in_composer_when_unlinked" ) ]
+                  ~or_bool:[] existing.app_metadata app.app_metadata;
+              (* labels: only None is filled; an empty map stays. *)
+              labels = pick_opt existing.labels app.labels;
             }
           in
           merged :=
@@ -417,18 +501,23 @@ let list_all_connectors_with_options ~cache_key ~is_workspace_account
   with
   | Some connectors -> Ok connectors
   | None -> (
+      (* Upstream starts the workspace request before awaiting
+         the paginated directory (tokio::join); a workspace
+         failure is ignored, a directory failure propagates. *)
+      let workspace_result =
+        if is_workspace_account then
+          Some
+            (fetch_page
+               "/connectors/directory/list_workspace?external_logos=true")
+        else None
+      in
       let directory_result = list_directory_connectors ~fetch_page in
       let apps_result =
-        if is_workspace_account then
-          match directory_result with
-          | Error e -> Error e
-          | Ok apps -> (
-              match
-                fetch_page "/connectors/directory/list_workspace?external_logos=true"
-              with
-              | Ok response -> Ok (apps @ directory_page_apps response)
-              | Error _ -> Ok apps)
-        else directory_result
+        match (directory_result, workspace_result) with
+        | Error e, _ -> Error e
+        | Ok apps, Some (Ok response) ->
+            Ok (apps @ directory_page_apps response)
+        | Ok apps, _ -> Ok apps
       in
       match apps_result with
       | Error e -> Error e
@@ -627,6 +716,11 @@ let metadata_fresh_records scope ids include_tools =
   match List.assoc_opt scope !metadata_cache with
   | None -> []
   | Some records ->
+      let ids =
+        List.fold_right
+          (fun id acc -> if List.mem id acc then acc else id :: acc)
+          ids []
+      in
       List.filter_map
         (fun id ->
           match List.assoc_opt id records with

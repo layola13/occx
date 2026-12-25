@@ -1008,27 +1008,63 @@ let cleaned_category category =
       if category = "" then None else Some category)
 
 let parse_plugin_app_config_value json =
-  match J.get "apps" json with
-  | Some (J.Obj apps) ->
-      let declarations =
-        List.filter_map
-          (fun (name, app) ->
-            match J.get_string "id" app with
-            | None -> None
-            | Some id ->
-                Some
-                  { declaration_name = name;
-                    declaration_connector_id = id;
-                    declaration_category =
-                      cleaned_category (J.get_string "category" app) })
-          apps
+  match json with
+  | J.Obj top -> (
+      let apps_fields =
+        List.filter (fun (name, _) -> name = "apps") top
       in
-      (* serde fails the whole file on a missing id; mirror by
-         rejecting when any entry lacks one. *)
-      if List.length declarations = List.length apps then Ok declarations
-      else Error "missing field `id`"
-  | Some _ -> Error "invalid type: expected a map"
-  | None -> Ok []
+      match apps_fields with
+      | [] -> Ok []
+      | [ (_, J.Obj apps) ] ->
+          (* IndexMap: a duplicate app name keeps its first
+             position and takes the last value; serde rejects
+             duplicate struct fields and non-string category. *)
+          let apps =
+            List.fold_left
+              (fun acc (name, app) ->
+                if List.mem_assoc name acc then
+                  List.map
+                    (fun (n, a) -> if n = name then (n, app) else (n, a))
+                    acc
+                else acc @ [ (name, app) ])
+              [] apps
+          in
+          let declaration_of (name, app) =
+            match app with
+            | J.Obj fields ->
+                let count key =
+                  List.length (List.filter (fun (k, _) -> k = key) fields)
+                in
+                if count "id" > 1 || count "category" > 1 then
+                  Error "duplicate field"
+                else
+                  (match
+                     ( J.get_string "id" app,
+                       match J.get "category" app with
+                       | None | Some J.Null -> Ok None
+                       | Some (J.Str category) -> Ok (Some category)
+                       | Some _ -> Error "invalid type: expected a string" )
+                   with
+                  | Some id, Ok category ->
+                      Ok
+                        { declaration_name = name;
+                          declaration_connector_id = id;
+                          declaration_category = cleaned_category category }
+                  | _, (Error _ as e) -> e
+                  | None, Ok _ -> Error "missing field `id`")
+            | _ -> Error "invalid type: expected struct PluginAppConfig"
+          in
+          List.fold_left
+            (fun acc app ->
+              match (acc, declaration_of app) with
+              | Ok declarations, Ok declaration ->
+                  Ok (declarations @ [ declaration ])
+              | (Error _ as e), _ -> e
+              | Ok _, (Error _ as e) -> e)
+            (Ok []) apps
+      | [ (_, _) ] -> Error "invalid type: expected a map"
+      | _ -> Error "duplicate field `apps`")
+  | _ -> Error "invalid type: expected struct PluginAppFile"
 
 let parse_plugin_app_config contents =
   match J.of_string contents with
@@ -1121,10 +1157,11 @@ let snapshot_plugin_display_names snapshot id =
   Option.value (List.assoc_opt id snapshot.snapshot_plugin_names) ~default:[]
 
 (* merge.rs plugin_connector_to_app_info shape, as consumed by
-   filter.rs: blank app named by id, accessible, install URL. *)
+   filter.rs: blank app named by id, NOT accessible (merge can
+   still upgrade it), install URL. *)
 let plugin_connector_to_app_info connector_id =
   { (C.app_info_blank connector_id) with
-    C.is_accessible = true;
+    C.is_accessible = false;
     install_url =
       Some (C.connector_install_url connector_id connector_id) }
 
@@ -1134,6 +1171,11 @@ let plugin_connector_to_app_info connector_id =
    apps; final sort is name then id (not accessibility). *)
 let filter_tool_suggest_discoverable_connectors ~directory
     accessible_connectors discoverable_ids =
+  let discoverable_ids =
+    List.fold_right
+      (fun id acc -> if List.mem id acc then acc else id :: acc)
+      discoverable_ids []
+  in
   let remaining =
     List.filter
       (fun id ->
@@ -1203,18 +1245,18 @@ let app_info_to_json (app : C.app_info) =
     [ ("id", J.str app.id);
       ("name", J.str app.name);
       ("description", opt_str app.description);
-      ("logo_url", opt_str app.logo_url);
-      ("logo_url_dark", opt_str app.logo_url_dark);
-      ("icon_assets", opt_map app.icon_assets);
-      ("icon_dark_assets", opt_map app.icon_dark_assets);
-      ("distribution_channel", opt_str app.distribution_channel);
+      ("logoUrl", opt_str app.logo_url);
+      ("logoUrlDark", opt_str app.logo_url_dark);
+      ("iconAssets", opt_map app.icon_assets);
+      ("iconDarkAssets", opt_map app.icon_dark_assets);
+      ("distributionChannel", opt_str app.distribution_channel);
       ("branding", Option.value app.branding ~default:J.null);
-      ("app_metadata", Option.value app.app_metadata ~default:J.null);
+      ("appMetadata", Option.value app.app_metadata ~default:J.null);
       ("labels", opt_map app.labels);
-      ("install_url", opt_str app.install_url);
-      ("is_accessible", J.bool app.is_accessible);
-      ("is_enabled", J.bool app.is_enabled);
-      ( "plugin_display_names",
+      ("installUrl", opt_str app.install_url);
+      ("isAccessible", J.bool app.is_accessible);
+      ("isEnabled", J.bool app.is_enabled);
+      ( "pluginDisplayNames",
         J.arr (List.map J.str app.plugin_display_names) ) ]
 
 let load_cached_directory_connectors_from_disk context =
@@ -1244,39 +1286,21 @@ let load_cached_directory_connectors_from_disk context =
             (try Sys.remove path with Sys_error _ -> ());
             Directory_invalid)
           else
-            Directory_hit
-              (match J.get_list "connectors" json with
-               | Some items ->
-                   List.filter_map
-                     (fun item ->
-                       Option.map
-                         (fun id ->
-                           { (C.app_info_blank id) with
-                             C.name =
-                               Option.value (J.get_string "name" item)
-                                 ~default:id;
-                             description = J.get_string "description" item;
-                             logo_url = J.get_string "logo_url" item;
-                             logo_url_dark =
-                               J.get_string "logo_url_dark" item;
-                             distribution_channel =
-                               J.get_string "distribution_channel" item;
-                             install_url = J.get_string "install_url" item;
-                             is_accessible =
-                               Option.value (J.get_bool "is_accessible" item)
-                                 ~default:false;
-                             is_enabled =
-                               Option.value (J.get_bool "is_enabled" item)
-                                 ~default:true;
-                             plugin_display_names =
-                               (match J.get_list "plugin_display_names" item with
-                                | Some names ->
-                                    List.filter_map J.as_string names
-                                | None -> []) })
-                         (J.get_string "id" item))
-                     items
-               | None -> []))
-
+            (* Serde parse failure (missing connectors list, an
+               entry without string id/name) removes the file
+               and reports Invalid, like a schema mismatch. *)
+            (match J.get_list "connectors" json with
+             | Some items ->
+                 let parsed = List.map C.app_info_of_json items in
+                 if List.for_all Option.is_some parsed then
+                   Directory_hit (List.filter_map Fun.id parsed)
+                 else begin
+                   (try Sys.remove path with Sys_error _ -> ());
+                   Directory_invalid
+                 end
+             | None ->
+                 (try Sys.remove path with Sys_error _ -> ());
+                 Directory_invalid))
 let write_cached_directory_connectors_to_disk context connectors =
   let path = directory_cache_path context in
   let parent =

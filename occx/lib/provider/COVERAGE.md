@@ -7695,3 +7695,71 @@ lock/JWT/socket/keyring primitives are host callbacks with
 the same ordering.  Overlap registered only: shaping from
 Codex_auth_modes, Codex_local_providers_websocket and
 Codex_keyring; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 47: connectors directory + analytics auxiliary event execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_connectors_directory_execution_semantics 358,
+codex_provider_analytics_auxiliary_event_execution_semantics
+294) transcribe the executing layer earlier rounds left as
+shaping over supplied state — connectors lib.rs whole (cache
+key/TTL, memory vs unexpired vs disk-seed zero-TTL ladder,
+workspace join start order with workspace-error ignored and
+directory-error propagating, pagination token trim, hidden
+visibility, merge_directory_apps field-wise branding/metadata
+with discoverable OR and empty-labels kept, normalize/slug/
+install-url), accessible.rs, app_info.rs (camelCase wire,
+serde defaults, category ladder, screenshot aliases),
+directory_cache.rs (sha1 path, load verdicts incl. remove on
+parse/schema, silent write failures), filter.rs (accessible
+removal, directory skip, plugin leftovers, name/id sort),
+metadata.rs + metadata_store.rs (scope fields, strict-expiry
+fresh ladder, commit no-downgrade of tool summaries),
+merge.rs, plugin_config.rs (IndexMap duplicate slot, strict
+id/category/duplicate fields), runtime_projection.rs,
+snapshot.rs, catalog_persistence/noop trait defaults;
+guardian_v2.rs whole (untagged kind flatten, kind-selected
+event_type), mcp_runtime_refresh.rs, model_fallback.rs whole
+(mode/phase tag, 13 skip reasons, 8 outcomes, cyber programs,
+requested vs resolved), thread_hint.rs, turn_critical_path.rs
+whole (status/durations ladder, null duration fields, reasons
+skipped when empty, truncation slack 6/1), product_
+attribution.rs whole (4096 register/evict, 16-batch cap,
+thread-id arms), accepted_lines.rs whole (diff counting,
+fingerprint domain, repo remote choice).  60+48 registry
+entries.  Production deviations fixed: connector_name_slug is
+per Unicode scalar (was per UTF-8 byte), connector_install_url
+strips /backend-api repeatedly, merge_directory_apps merges
+branding/app_metadata field-wise (was whole-object pick) and
+keeps empty labels, app_info null branding/metadata decode as
+absent, workspace directory fetch starts before pagination,
+metadata fresh_records dedupes ids; plugin placeholder is
+inaccessible (was accessible), filter dedupes candidate ids,
+plugin config rejects non-object top level / non-string
+category / duplicate fields and applies IndexMap duplicate
+semantics, directory disk cache writes camelCase AppInfo keys
+(was snake_case, upstream-incompatible) and load is strict
+(missing connectors or id/name is Invalid+remove, full field
+restore incl. icons/labels/branding); analytics schemas mark
+guardian_v2/event flatten fields and the critical-path
+reasons-skip rule is corrected.  DEMO web_search CLI coverage
+wiring and sandbox/approval bridge untouched.  Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/prov47 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r47
+(provider selftest target) passes; codex_provider_selftest
+666 ok lines, all self-checks passed (2 new: slug scalar +
+install-url repeated strip + placeholder inaccessible + plugin
+config strict; critical-path reasons absent/null durations +
+hunk header lookalikes).  Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; transport/clock/filesystem primitives are host
+callbacks with the same ordering.  Overlap registered only:
+shaping from Codex_connectors, Codex_connector_runtime,
+Codex_analytics_events_traces and Codex_analytics_statsig_otel;
+nothing replaced.  ococ overlap unchanged.

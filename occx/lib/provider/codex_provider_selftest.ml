@@ -17943,6 +17943,43 @@ let () =
      && X.secret_service_items_verdict 2 = `Ambiguous
      && X.production_agrees () && X.registry_count = 31);
 
+
+  check "r47 connectors directory execution"
+    (let module X =
+       P.Codex_provider_connectors_directory_execution_semantics
+     in
+     let module C = P.Codex_connectors in
+     X.connector_name_slug "A\xc3\xa9 B" = "a--b"
+     && X.connector_install_url
+          ~getenv:(fun _ ->
+            Some "https://x.example/backend-api/backend-api/")
+          "Google Calendar" "cal"
+        = "https://x.example/apps/google-calendar/cal"
+     && not (X.plugin_connector_to_app_info "p").C.is_accessible
+     && (match
+           X.parse_plugin_app_config
+             "{\"apps\":{\"a\":{\"id\":\"1\",\"category\":3}}}"
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && X.production_agrees () && X.registry_count = 60);
+
+  check "r47 analytics auxiliary event execution"
+    (let module X =
+       P.Codex_provider_analytics_auxiliary_event_execution_semantics
+     in
+     let module J = P.Codex_json in
+     J.get "critical_path_incomplete_reasons"
+       (X.critical_path_params_json X.Disabled)
+     = None
+     && J.get "critical_path_duration_ms"
+          (X.critical_path_params_json X.Disabled)
+        = Some J.null
+     && X.accepted_line_counts_from_unified_diff
+          "@@ -1 +1 @@\n--- old\n+++ new\n"
+        = (1, 1)
+     && X.production_agrees () && X.registry_count = 48);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
