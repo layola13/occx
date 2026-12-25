@@ -9160,3 +9160,65 @@ checks stay out (lookup-based decode); TOML serialization of
 None managed dirs (toml crate None handling) stays with the
 write-back surface, encode here is the JSON-value spelling;
 schemars shapes stay with the schema track.
+
+## Completeness deepening round 59 (2026-12-25)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(297 total).  No new file.
+
+Cluster: tui_effects.rs + tui_rendering.rs + tui_mouse_scroll.rs
++ workspace_announcements.rs typed serde surface (previously
+only the lenient decode_tui_effects/decode_tui_rendering
+extractors that silently defaulted ill-typed fields, the bare
+mouse-scroll validator, and announcement validation over
+already-typed records).  Exact pins in three new checks
+(~45 assertion arms: serde(default) all-true defaults and
+partial tables, unknown keys ignored even repeated/ill-typed
+(deny_unknown_fields is schemars-only), document-order first
+error, duplicate known field at second sighting with ill-typed
+first sighting erroring first, struct/boolean Unexpected
+wording, encode all-fields declaration order + round trip,
+derived Debug spellings; mouse-scroll integer widening,
+finite-positive custom wording beating type wording for
+0/-0.0/inf/nan, f64 type wording, schema exclusiveMinimum;
+announcement required/Option fields, missing-field declaration
+order after the map with present ill-typed beating missing,
+duplicate id/title, deserialize_map expecting wording, Vec arm
+always Some with file order, whole-Vec element decode before
+validation, duplicate-id validation wording, derived Debug
+with Option rendering and string escapes).
+
+Production fixes from the deepened pins (all in
+codex_config_tui.ml): decode_tui_effects_toml /
+decode_tui_rendering_toml strict Deserialize, encode and Debug
+for both structs, decode_mouse_scroll_speed_toml plus the
+schema exclusive-minimum pin, and
+decode_workspace_announcement_toml /
+decode_workspace_announcements_toml / debug_workspace_
+announcement had no bodies; all added with upstream semantics.
+The lenient extractors and the requirements validator's own
+pinned wording stay for their existing callers.
+
+ococ overlap registration (registration only, no linking):
+ococ's tui_effects surface carries opencode animation
+semantics and it has no TuiEffects/TuiRendering config,
+mouse-scroll-speed, or workspace-announcement surface.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 297, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: the lenient decode_tui_effects /
+decode_tui_rendering extractors remain for their existing
+callers (strict path is the _toml decode); encode is a T.value
+in declaration order, not toml text rendering; duplicate known
+fields are only reachable programmatically since TOML text
+rejects duplicate keys at parse; WorkspaceAnnouncementToml has
+no Serialize upstream so no encode arm exists; schemars shapes
+stay with the schema track.

@@ -12952,5 +12952,267 @@ all "inv" (fun src -> err src = gateway_err)
                 = Some "C:\\enterprise"
              && Hooks.managed_dir_for_platform ~windows:false m = None
          | Error _ -> false));
+  check "tui effects rendering strict typed exact"
+    (let err = function Error e -> e | Ok _ -> "<ok>" in
+     let tbl entries = T.Table entries in
+     Tui.decode_tui_effects_toml (tbl [])
+     = Ok Tui.default_tui_effects
+     && Tui.decode_tui_rendering_toml (tbl [])
+        = Ok Tui.default_tui_rendering
+     && Tui.decode_tui_effects_toml
+          (parse_exn "title = false\nstarfield = false\n")
+        = Ok
+            {
+              Tui.default_tui_effects with
+              Tui.starfield = false;
+              title = false;
+            }
+     (* unknown keys ignored, even repeated and ill-typed:
+        deny_unknown_fields is schemars-only *)
+     && Tui.decode_tui_effects_toml
+          (tbl
+             [
+               ("mystery", T.Integer 1L);
+               ("mystery", T.String "x");
+               ("shimmer", T.Boolean false);
+             ])
+        = Ok { Tui.default_tui_effects with Tui.shimmer = false }
+     && Tui.decode_tui_rendering_toml
+          (tbl [ ("animations", T.Boolean false); ("math", T.Boolean false) ])
+        = Ok { Tui.default_tui_rendering with Tui.math = false }
+     (* document-order first error; duplicate at second sighting,
+        ill-typed first sighting errors first *)
+     && err
+          (Tui.decode_tui_effects_toml
+             (tbl [ ("welcome", T.Integer 1L); ("effort", T.String "x") ]))
+        = "invalid type: integer `1`, expected a boolean"
+     && err
+          (Tui.decode_tui_effects_toml
+             (tbl [ ("effort", T.String "x"); ("welcome", T.Integer 1L) ]))
+        = "invalid type: string \"x\", expected a boolean"
+     && err
+          (Tui.decode_tui_effects_toml
+             (tbl
+                [ ("progress", T.Boolean true); ("progress", T.Integer 1L) ]))
+        = "duplicate field `progress`"
+     && err
+          (Tui.decode_tui_effects_toml
+             (tbl
+                [ ("progress", T.Integer 1L); ("progress", T.Boolean true) ]))
+        = "invalid type: integer `1`, expected a boolean"
+     && err
+          (Tui.decode_tui_rendering_toml
+             (tbl [ ("tables", T.Array []); ("lists", T.Table []) ]))
+        = "invalid type: sequence, expected a boolean"
+     && err (Tui.decode_tui_rendering_toml (tbl [ ("lists", T.Table []) ]))
+        = "invalid type: map, expected a boolean"
+     && err (Tui.decode_tui_effects_toml (T.String "x"))
+        = "invalid type: string \"x\", expected struct TuiEffects"
+     && err (Tui.decode_tui_rendering_toml (T.Array []))
+        = "invalid type: sequence, expected struct TuiRendering"
+     && err (Tui.decode_tui_effects_toml (T.Boolean true))
+        = "invalid type: boolean `true`, expected struct TuiEffects"
+     (* encode: all fields, declaration order, no skipping;
+        round trip through the strict decode *)
+     && Tui.encode_tui_effects
+          { Tui.default_tui_effects with Tui.welcome = false }
+        = tbl
+            [
+              ("starfield", T.Boolean true);
+              ("shimmer", T.Boolean true);
+              ("welcome", T.Boolean false);
+              ("effort", T.Boolean true);
+              ("progress", T.Boolean true);
+              ("title", T.Boolean true);
+            ]
+     && Tui.encode_tui_rendering
+          {
+            Tui.mermaid = false;
+            math = true;
+            tables = false;
+            lists = true;
+          }
+        = tbl
+            [
+              ("mermaid", T.Boolean false);
+              ("math", T.Boolean true);
+              ("tables", T.Boolean false);
+              ("lists", T.Boolean true);
+            ]
+     && (let effects =
+           {
+             Tui.starfield = false;
+             shimmer = true;
+             welcome = false;
+             effort = true;
+             progress = false;
+             title = true;
+           }
+         in
+         Tui.decode_tui_effects_toml (Tui.encode_tui_effects effects)
+         = Ok effects)
+     && Tui.debug_tui_effects Tui.default_tui_effects
+        = "TuiEffects { starfield: true, shimmer: true, welcome: true, \
+           effort: true, progress: true, title: true }"
+     && Tui.debug_tui_rendering
+          { Tui.default_tui_rendering with Tui.math = false }
+        = "TuiRendering { mermaid: true, math: false, tables: true, \
+           lists: true }");
+  check "mouse scroll speed typed decode exact"
+    (let err = function Error e -> e | Ok _ -> "<ok>" in
+     Tui.decode_mouse_scroll_speed_toml (T.Float 0.5) = Ok (Some 0.5)
+     && Tui.decode_mouse_scroll_speed_toml (T.Integer 2L) = Ok (Some 2.0)
+     && Tui.decode_mouse_scroll_speed_toml (T.Float 5e-324)
+        = Ok (Some 5e-324)
+     && err (Tui.decode_mouse_scroll_speed_toml (T.Integer 0L))
+        = "tui.mouse_scroll_speed must be a finite positive number"
+     && err (Tui.decode_mouse_scroll_speed_toml (T.Integer (-3L)))
+        = "tui.mouse_scroll_speed must be a finite positive number"
+     && err (Tui.decode_mouse_scroll_speed_toml (T.Float (-0.0)))
+        = "tui.mouse_scroll_speed must be a finite positive number"
+     && err (Tui.decode_mouse_scroll_speed_toml (T.Float infinity))
+        = "tui.mouse_scroll_speed must be a finite positive number"
+     && err (Tui.decode_mouse_scroll_speed_toml (T.Float nan))
+        = "tui.mouse_scroll_speed must be a finite positive number"
+     && err (Tui.decode_mouse_scroll_speed_toml (T.String "fast"))
+        = "invalid type: string \"fast\", expected f64"
+     && err (Tui.decode_mouse_scroll_speed_toml (T.Boolean true))
+        = "invalid type: boolean `true`, expected f64"
+     && err (Tui.decode_mouse_scroll_speed_toml (T.Array []))
+        = "invalid type: sequence, expected f64"
+     && Tui.mouse_scroll_speed_schema_exclusive_minimum = Some 0.0);
+  check "workspace announcement typed decode exact"
+    (let err = function Error e -> e | Ok _ -> "<ok>" in
+     let tbl entries = T.Table entries in
+     let full =
+       tbl
+         [
+           ("id", T.String "maintenance");
+           ("message", T.String "Down at noon");
+           ("title", T.String "Heads up");
+           ("button_label", T.String "Details");
+         ]
+     in
+     Tui.decode_workspace_announcement_toml full
+     = Ok
+         {
+           Tui.id = "maintenance";
+           message = "Down at noon";
+           title = Some "Heads up";
+           button_label = Some "Details";
+         }
+     (* Option fields missing are None; unknown keys ignored,
+        even repeated *)
+     && Tui.decode_workspace_announcement_toml
+          (tbl
+             [
+               ("message", T.String "m");
+               ("extra", T.Integer 1L);
+               ("extra", T.Boolean true);
+               ("id", T.String "a");
+             ])
+        = Ok
+            {
+              Tui.id = "a";
+              message = "m";
+              title = None;
+              button_label = None;
+            }
+     (* missing-field in declaration order, after the map: a
+        present ill-typed field beats a missing one *)
+     && err (Tui.decode_workspace_announcement_toml (tbl []))
+        = "missing field `id`"
+     && err
+          (Tui.decode_workspace_announcement_toml
+             (tbl [ ("id", T.String "a") ]))
+        = "missing field `message`"
+     && err
+          (Tui.decode_workspace_announcement_toml
+             (tbl [ ("message", T.String "m") ]))
+        = "missing field `id`"
+     && err
+          (Tui.decode_workspace_announcement_toml
+             (tbl [ ("title", T.Integer 1L) ]))
+        = "invalid type: integer `1`, expected a string"
+     (* document-order first error across required and Option
+        fields; duplicate at second sighting *)
+     && err
+          (Tui.decode_workspace_announcement_toml
+             (tbl [ ("title", T.Integer 1L); ("id", T.Integer 2L) ]))
+        = "invalid type: integer `1`, expected a string"
+     && err
+          (Tui.decode_workspace_announcement_toml
+             (tbl [ ("id", T.Integer 2L); ("title", T.Integer 1L) ]))
+        = "invalid type: integer `2`, expected a string"
+     && err
+          (Tui.decode_workspace_announcement_toml
+             (tbl
+                [
+                  ("id", T.String "a");
+                  ("id", T.Integer 2L);
+                  ("message", T.String "m");
+                ]))
+        = "duplicate field `id`"
+     && err
+          (Tui.decode_workspace_announcement_toml
+             (tbl
+                [
+                  ("title", T.String "t");
+                  ("title", T.String "u");
+                  ("id", T.String "a");
+                  ("message", T.String "m");
+                ]))
+        = "duplicate field `title`"
+     (* deserialize_map expecting wording for non-tables *)
+     && err (Tui.decode_workspace_announcement_toml (T.String "x"))
+        = "invalid type: string \"x\", expected a workspace announcement \
+           table with id and message"
+     && err (Tui.decode_workspace_announcement_toml (T.Array []))
+        = "invalid type: sequence, expected a workspace announcement \
+           table with id and message"
+     (* Vec arm: always Some, file order kept, element decode
+        errors whole-Vec before validation of earlier entries *)
+     && Tui.decode_workspace_announcements_toml (T.Array [])
+        = Ok (Some [])
+     && (match
+           Tui.decode_workspace_announcements_toml
+             (T.Array
+                [
+                  tbl
+                    [ ("id", T.String "z"); ("message", T.String "last") ];
+                  tbl
+                    [ ("id", T.String "a"); ("message", T.String "first") ];
+                ])
+         with
+         | Ok (Some [ first; second ]) ->
+             first.Tui.id = "z" && second.Tui.id = "a"
+         | _ -> false)
+     && err
+          (Tui.decode_workspace_announcements_toml
+             (T.Array
+                [
+                  tbl [ ("id", T.String " "); ("message", T.String "m") ];
+                  tbl [ ("id", T.Integer 2L); ("message", T.String "m") ];
+                ]))
+        = "invalid type: integer `2`, expected a string"
+     && err
+          (Tui.decode_workspace_announcements_toml
+             (T.Array
+                [
+                  tbl [ ("id", T.String "a"); ("message", T.String "m") ];
+                  tbl [ ("id", T.String "a"); ("message", T.String "n") ];
+                ]))
+        = "workspace_announcements[1].id must be nonblank and unique"
+     && err (Tui.decode_workspace_announcements_toml (T.Integer 7L))
+        = "invalid type: integer `7`, expected a sequence"
+     && Tui.debug_workspace_announcement
+          {
+            Tui.id = "a\"b";
+            message = "line\nbreak";
+            title = None;
+            button_label = Some "Go";
+          }
+        = "WorkspaceAnnouncementToml { id: \"a\\\"b\", message: \
+           \"line\\nbreak\", title: None, button_label: Some(\"Go\") }");
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

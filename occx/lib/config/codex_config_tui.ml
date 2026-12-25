@@ -530,4 +530,225 @@ let validate_workspace_announcements announcements =
   in
   go 0 [] announcements
 
+(* ---------- strict typed serde surface (round 59) ----------
+
+   The lenient decode_tui_effects / decode_tui_rendering above
+   stay for their existing callers; the bodies below are the
+   upstream Deserialize / Serialize / derived Debug semantics
+   of tui_effects.rs, tui_rendering.rs, tui_mouse_scroll.rs
+   and workspace_announcements.rs.  Both effect structs carry
+   #[serde(default)] (missing fields take the all-true
+   Default) and only a schemars deny_unknown_fields, so
+   unknown keys -- even repeated ones -- are ignored at
+   decode, known fields decode in document order, a repeated
+   known field is a duplicate-field error at its second
+   sighting, and an ill-typed known field beats a later one.
+   Serialize has no skip attributes: every field is emitted
+   in declaration order. *)
+
+let decode_bool_fields ~struct_name ~fields raw =
+  match raw with
+  | T.Table entries ->
+      let rec go seen acc = function
+        | [] -> Ok (List.rev acc)
+        | (key, value) :: rest ->
+            if not (List.mem key fields) then go seen acc rest
+            else if List.mem key seen then
+              Error (Printf.sprintf "duplicate field `%s`" key)
+            else
+              (match value with
+               | T.Boolean b -> go (key :: seen) ((key, b) :: acc) rest
+               | _ ->
+                   Error
+                     (Printf.sprintf
+                        "invalid type: %s, expected a boolean"
+                        (T.unexpected value)))
+      in
+      go [] [] entries
+  | value ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected struct %s"
+           (T.unexpected value) struct_name)
+
+let bool_field decoded key =
+  Option.value (List.assoc_opt key decoded) ~default:true
+
+let tui_effects_field_names =
+  [ "starfield"; "shimmer"; "welcome"; "effort"; "progress"; "title" ]
+
+let decode_tui_effects_toml raw =
+  match
+    decode_bool_fields ~struct_name:"TuiEffects"
+      ~fields:tui_effects_field_names raw
+  with
+  | Error e -> Error e
+  | Ok decoded ->
+      Ok
+        {
+          starfield = bool_field decoded "starfield";
+          shimmer = bool_field decoded "shimmer";
+          welcome = bool_field decoded "welcome";
+          effort = bool_field decoded "effort";
+          progress = bool_field decoded "progress";
+          title = bool_field decoded "title";
+        }
+
+let encode_tui_effects effects =
+  T.Table
+    [
+      ("starfield", T.Boolean effects.starfield);
+      ("shimmer", T.Boolean effects.shimmer);
+      ("welcome", T.Boolean effects.welcome);
+      ("effort", T.Boolean effects.effort);
+      ("progress", T.Boolean effects.progress);
+      ("title", T.Boolean effects.title);
+    ]
+
+let debug_tui_effects effects =
+  Printf.sprintf
+    "TuiEffects { starfield: %b, shimmer: %b, welcome: %b, effort: %b, \
+     progress: %b, title: %b }"
+    effects.starfield effects.shimmer effects.welcome effects.effort
+    effects.progress effects.title
+
+let tui_rendering_field_names = [ "mermaid"; "math"; "tables"; "lists" ]
+
+let decode_tui_rendering_toml raw =
+  match
+    decode_bool_fields ~struct_name:"TuiRendering"
+      ~fields:tui_rendering_field_names raw
+  with
+  | Error e -> Error e
+  | Ok decoded ->
+      Ok
+        {
+          mermaid = bool_field decoded "mermaid";
+          math = bool_field decoded "math";
+          tables = bool_field decoded "tables";
+          lists = bool_field decoded "lists";
+        }
+
+let encode_tui_rendering rendering =
+  T.Table
+    [
+      ("mermaid", T.Boolean rendering.mermaid);
+      ("math", T.Boolean rendering.math);
+      ("tables", T.Boolean rendering.tables);
+      ("lists", T.Boolean rendering.lists);
+    ]
+
+let debug_tui_rendering rendering =
+  Printf.sprintf
+    "TuiRendering { mermaid: %b, math: %b, tables: %b, lists: %b }"
+    rendering.mermaid rendering.math rendering.tables rendering.lists
+
+(* tui_mouse_scroll::deserialize: Option<f64> first (an integer
+   speed widens to f64, anything else is the plain f64 type
+   error), then the finite-positive custom wording, which
+   therefore beats the type wording for inf/nan.  The schema
+   arm pins exclusiveMinimum 0.0 on the Option<f64> schema. *)
+let mouse_scroll_speed_schema_exclusive_minimum = Some 0.0
+
+let decode_mouse_scroll_speed_toml = function
+  | T.Float speed -> validate_mouse_scroll_speed (Some speed)
+  | T.Integer speed ->
+      validate_mouse_scroll_speed (Some (Int64.to_float speed))
+  | value ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected f64"
+           (T.unexpected value))
+
+(* WorkspaceAnnouncementToml: deserialize_map with the custom
+   expecting wording, so a non-table is that wording rather
+   than "struct WorkspaceAnnouncementToml"; id/message are
+   required Strings, title/button_label are Option<String>
+   (missing is None), unknown keys are ignored (kept visible
+   to serde_ignored upstream), fields decode in document
+   order, a repeated known field is duplicate-field at its
+   second sighting, and missing-field is reported in
+   declaration order only after the whole map decoded, so a
+   present ill-typed field beats a missing one.  The struct
+   derives no Serialize upstream, so there is no encode arm;
+   derived Debug renders the Option fields. *)
+let decode_workspace_announcement_toml raw =
+  match raw with
+  | T.Table entries ->
+      let rec go id message title button_label seen = function
+        | [] ->
+            (match (id, message) with
+             | None, _ -> Error "missing field `id`"
+             | _, None -> Error "missing field `message`"
+             | Some id, Some message ->
+                 Ok { id; message; title; button_label })
+        | (key, value) :: rest ->
+            if
+              not
+                (List.mem key
+                   [ "id"; "message"; "title"; "button_label" ])
+            then go id message title button_label seen rest
+            else if List.mem key seen then
+              Error (Printf.sprintf "duplicate field `%s`" key)
+            else
+              (match value with
+               | T.String text ->
+                   let seen = key :: seen in
+                   (match key with
+                    | "id" ->
+                        go (Some text) message title button_label seen rest
+                    | "message" ->
+                        go id (Some text) title button_label seen rest
+                    | "title" ->
+                        go id message (Some text) button_label seen rest
+                    | _ ->
+                        go id message title (Some text) seen rest)
+               | _ ->
+                   Error
+                     (Printf.sprintf
+                        "invalid type: %s, expected a string"
+                        (T.unexpected value)))
+      in
+      go None None None None [] entries
+  | value ->
+      Error
+        (Printf.sprintf
+           "invalid type: %s, expected a workspace announcement table \
+            with id and message"
+           (T.unexpected value))
+
+(* workspace_announcements::deserialize: the Vec decodes whole
+   (element errors in document order, before any validation),
+   then validate_workspace_announcements runs over it; the
+   result is always Some. *)
+let decode_workspace_announcements_toml raw =
+  match raw with
+  | T.Array elements ->
+      let rec go acc = function
+        | [] ->
+            let announcements = List.rev acc in
+            (match validate_workspace_announcements announcements with
+             | Ok () -> Ok (Some announcements)
+             | Error e -> Error e)
+        | element :: rest ->
+            (match decode_workspace_announcement_toml element with
+             | Ok announcement -> go (announcement :: acc) rest
+             | Error e -> Error e)
+      in
+      go [] elements
+  | value ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected a sequence"
+           (T.unexpected value))
+
+let debug_workspace_announcement announcement =
+  let opt = function
+    | None -> "None"
+    | Some text -> "Some(" ^ T.rust_debug_string text ^ ")"
+  in
+  Printf.sprintf
+    "WorkspaceAnnouncementToml { id: %s, message: %s, title: %s, \
+     button_label: %s }"
+    (T.rust_debug_string announcement.id)
+    (T.rust_debug_string announcement.message)
+    (opt announcement.title) (opt announcement.button_label)
+
 let tui_field_names = Codex_config_upstream_surface_inventory.struct_field_names "Tui"
