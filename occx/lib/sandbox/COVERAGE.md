@@ -8125,3 +8125,72 @@ exe green; selftest 500 checks, all pass (495 + 5 new round-61
 checks), interception probes 175/175 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 62: seccomp/mount-render boundary (2026-12-26)
+
+Census at 82996945 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the seccomp
+mode/rule algebra, the ordered mount renderer, descriptor-mount
+authentication and the exec/inner-exe/bazel satellites under
+upstream names in
+codex_seccomp_mount_render_boundary_semantics.ml (semantic name,
+737 lines): 54 bodies -- seccomp 20 (should-install, mode
+selection, VM-socket fallback, four deny sets, socket/socketpair
+conditions per mode, dangerously-allow-unix condition, NETLINK
+route carve-out, x32 expansion + separate-number aliases, filter
+actions, BPF arch header/condition jumps/errno word, apply
+order, recvfrom and request_key allowances, io_uring denial in
+every mode), mounts 14 (Op::mode, Op::at, --perms octal,
+bind/ro-bind, -fd suffix, verify marker, SharedMemory,
+ro-bind-data variants, simple ops, relative/stdio errors,
+per-render preserved files, --die-with-parent splice,
+insert_mount_verification gates), fd_mount 8 (marker split, i32
+parse, stdio/reuse rejection, take_attachment CLOEXEC,
+absolute gate, fstat-vs-lstat identity, close on success and
+failure), exec_util 4, inner_exe 4, bazel 4.  52
+negative/constraint probes, all pass, each cross-checking
+production where a production body exists, including live
+descriptor authentication; platform_verified = false.  Upstream
+allowances kept exactly, never tightened: recvfrom stays allowed
+in Restricted, request_key/ptrace/process_vm stay allowed in
+VmSocketRestricted, Data/ro-bind-data descriptors are not
+stdio-checked, and a relative marker destination still consumes
+and closes its descriptor before rejection.
+
+Production deviations fixed: (1) verify_fd_mounts compared
+lstat("/proc/self/fd/<fd>") -- the proc symlink itself -- against
+the destination, so every matching mount was rejected; now
+fstat identity (new sandbox_stubs.c caml_codex_fstat_identity)
+against destination lstat, so matching mounts verify, symlink
+destinations and swapped inodes stay refused, descriptor closed
+in all arms.  (2) render_mounts_preserved returned the global
+preserved registry accumulated across renders and omitted fd
+sources; now per-render preserved files including descriptor
+sources, matching mounts.rs preserved_files.  (3) clear_cloexec
+panic, take_attachment and verify io errors lacked the io::Error
+Display "(os error N)" suffix; added.  (4) bazel candidate
+accepted non-UTF-8 relative CARGO_BIN_EXE_bwrap and
+TEST_WORKSPACE values; Path::to_str / into_string rejection now
+mirrored with a strict UTF-8 gate (overlong/surrogate/out-of-
+range rejected).
+
+Negative interception probes expanded 175 to 191 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): python
+chmod/utime against the .agents/.aws carve-outs,
+install/symlink/mkdir/makedirs/dd/cp/tee/sed/rename/hardlink/
+truncate against the carve-outs, creation under /var, read-only
+python append, and unix-socket bind inside .agents, on top of
+the round-49..61 one hundred seventy-five.  All 191 blocked in
+this VM under the labelled proc-omitted variant (nested VM
+refuses the /proc mount); environment-unavailable stays an
+explicit skip, never a pass, and platform_verified stays false.
+ococ overlap registered only: no ococ seccomp, mount-render or
+fd-mount code.  Build: TMPDIR=~/workspace/.tmp-cache/sandbox62
+dune build -j2 --build-dir ~/workspace/.build-sandbox-r62
+selftest exe green; selftest 505 checks, all pass (500 + 5 new
+round-62 checks), interception probes 191/191 blocked.
+Remaining absent-by-name 0, guardian absent-by-name 0, plan-only
+0.  No push (integrator).

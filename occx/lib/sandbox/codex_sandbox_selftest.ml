@@ -16305,7 +16305,7 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
   check "interception probes not platform verified round49"
     (not Codex_sandbox_negative_interception_probes.platform_verified
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
         || suite49.variant
            = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16328,7 +16328,7 @@ let () =
      && not Sc.platform_verified);
   check "sandbox negative interception probes expanded round50"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16377,7 +16377,7 @@ let () =
      && not Pa.platform_verified);
   check "sandbox negative interception probes expanded round52"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16415,7 +16415,7 @@ let () =
         = Some "v");
   check "sandbox negative interception probes expanded round53"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16452,7 +16452,7 @@ let () =
      = (Some [], true, Some [ "/w" ], [ "/dr" ], [ "/dw" ]));
   check "sandbox negative interception probes expanded round54"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16502,7 +16502,7 @@ let () =
              [ [ "git" ] ]));
   check "sandbox negative interception probes expanded round55"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16538,7 +16538,7 @@ let () =
              "https://999.999.999.999"));
   check "sandbox negative interception probes expanded round56"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16588,7 +16588,7 @@ let () =
      = [ "approved"; "approved_for_session"; "abort" ]);
   check "sandbox negative interception probes expanded round57"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16620,7 +16620,7 @@ let () =
         = Ok "10.0.0.1:*");
   check "sandbox negative interception probes expanded round58"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16653,7 +16653,7 @@ let () =
      && Codex_bwrap.current_user_can_modify "/nonexistent-occx-59/bwrap");
   check "sandbox negative interception probes expanded round59"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16684,7 +16684,7 @@ let () =
         = [ "codex-resources/bwrap"; "bwrap" ]);
   check "sandbox negative interception probes expanded round60"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16736,7 +16736,42 @@ let () =
         = Codex_sandbox_integrity.Deny);
   check "sandbox negative interception probes expanded round61"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 175
+     && List.length suite49.probes = 191
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+
+  (* --- round62 seccomp/mount-render boundary --- *)
+  let module Sm = Codex_seccomp_mount_render_boundary_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Sm.probe_passed then
+        Printf.printf "  seccomp-mount-render probe FAILED: %s\n"
+          probe.Sm.probe_name)
+    Sm.negative_probes;
+  check "seccomp mount render boundary negative probes round62"
+    (List.for_all (fun probe -> probe.Sm.probe_passed) Sm.negative_probes
+     && Sm.negative_probes_pass);
+  check "seccomp mount render boundary counts round62"
+    (Sm.deepened_count = 54
+     && List.length Sm.negative_probes = 52
+     && not Sm.platform_verified);
+  check "verify fd mount matching inode round62"
+    (let path = Filename.temp_file "occx-r62-selftest-" ".tmp" in
+     let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
+     let marker = Printf.sprintf "%d:%s" (Obj.magic fd) path in
+     Codex_linux_helper_mounts.verify_fd_mounts [ marker ] = Ok ()
+     && not (Codex_linux_helper_mounts.fd_is_open (Obj.magic fd)));
+  check "render preserved per render round62"
+    (let fd = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
+     match
+       Codex_bwrap.render_mounts_preserved ~fd_binds:true
+         [ Codex_bwrap.at (Codex_bwrap.Read (Codex_bwrap.Fd fd)) "/a" ]
+     with
+     | Ok (_, _, preserved) -> preserved = [ fd ]
+     | Error _ -> false);
+  check "sandbox negative interception probes expanded round62"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     && List.length suite49.probes = 191
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 

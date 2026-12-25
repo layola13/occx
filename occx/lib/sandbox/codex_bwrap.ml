@@ -113,6 +113,16 @@ let preserved_fds : Unix.file_descr list ref = ref []
 let render_mounts_preserved ~fd_binds mounts =
   let args = ref [] in
   let verify = ref [] in
+  (* mounts.rs preserved_files is per-render: descriptor sources
+     and data backing files opened by this call only.  The global
+     registry additionally retains them for [render_mounts]
+     callers, but is never returned (round 62: it previously
+     accumulated across renders and omitted fd sources). *)
+  let preserved = ref [] in
+  let preserve fd =
+    preserved := fd :: !preserved;
+    preserved_fds := fd :: !preserved_fds
+  in
   let push xs = args := !args @ xs in
   let error = ref None in
   List.iter
@@ -134,14 +144,17 @@ let render_mounts_preserved ~fd_binds mounts =
                     let n = Obj.magic fd in
                     if n <= 2 then
                       error := Some "invalid sandbox mount descriptor"
-                    else if fd_binds then
+                    else begin
+                      preserve fd;
+                      if fd_binds then
                       push [ flag ^ "-fd"; string_of_int n ]
                     else begin
-                      verify :=
-                        !verify
-                        @ [ "--verify-fd-mount";
-                            Printf.sprintf "%d:%s" n dest ];
-                      push [ flag; Printf.sprintf "/proc/self/fd/%d" n ]
+                        verify :=
+                          !verify
+                          @ [ "--verify-fd-mount";
+                              Printf.sprintf "%d:%s" n dest ];
+                        push [ flag; Printf.sprintf "/proc/self/fd/%d" n ]
+                      end
                     end)
            | Shared_memory -> push [ "--bind-try"; "/dev/shm" ]
            | Read_only_bytes _ | Data _ | File_mask | Empty_file ->
@@ -156,7 +169,7 @@ let render_mounts_preserved ~fd_binds mounts =
                  | _ ->
                      Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0
                in
-               preserved_fds := fd :: !preserved_fds;
+               preserve fd;
                push [ "--ro-bind-data"; string_of_int (Obj.magic fd) ]
            | Tmpfs _ -> push [ "--tmpfs" ]
            | Dir _ -> push [ "--dir" ]
@@ -172,7 +185,7 @@ let render_mounts_preserved ~fd_binds mounts =
     mounts;
   match !error with
   | Some e -> Error e
-  | None -> Ok (!args, !verify, List.rev !preserved_fds)
+  | None -> Ok (!args, !verify, List.rev !preserved)
 
 let render_mounts ~fd_binds mounts =
   match render_mounts_preserved ~fd_binds mounts with

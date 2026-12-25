@@ -580,6 +580,32 @@ CAMLprim value caml_codex_lstat_identity(value path) {
   CAMLreturn(caml_copy_string(buf));
 }
 
+/* fd_mount.rs: descriptor metadata is fstat (File::metadata), not
+ * lstat of /proc/self/fd/<fd> (that names the proc symlink itself,
+ * whose dev/ino never match the destination). Same reply shape as
+ * caml_codex_lstat_identity. */
+CAMLprim value caml_codex_fstat_identity(value fd) {
+  CAMLparam1(fd);
+  struct stat st;
+  if (fstat(Int_val(fd), &st) != 0) uerror("fstat", Nothing);
+  char kind = '?';
+  if (S_ISREG(st.st_mode)) kind = 'f';
+  else if (S_ISDIR(st.st_mode)) kind = 'd';
+  else if (S_ISLNK(st.st_mode)) kind = 'l';
+  else if (S_ISFIFO(st.st_mode)) kind = 'p';
+  else if (S_ISCHR(st.st_mode)) kind = 'c';
+  else if (S_ISBLK(st.st_mode)) kind = 'b';
+  else if (S_ISSOCK(st.st_mode)) kind = 's';
+  char buf[256];
+  snprintf(buf, sizeof(buf), "%u %u %u %u %c %lld %u %lld %lld %ld %lld",
+           major(st.st_dev), minor(st.st_dev),
+           major(st.st_rdev), minor(st.st_rdev), kind,
+           (long long)st.st_nlink, (unsigned)st.st_mode,
+           (long long)st.st_size, (long long)st.st_ctime,
+           (long)st.st_ctim.tv_nsec, (long long)st.st_ino);
+  CAMLreturn(caml_copy_string(buf));
+}
+
 /* ---- synthetic-mount registry + TUN namespace batch ----
  * Upstream: linux_run_main.rs register_mounts/mount_parent/
  * release_targets/lock_registry (openat O_PATH|O_NOFOLLOW,

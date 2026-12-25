@@ -38,6 +38,7 @@ external disable_process_dumping : unit -> unit
 external open_path_nofollow : string -> int = "caml_codex_open_path_nofollow"
 external statx_mount : string -> string = "caml_codex_statx_mount"
 external lstat_identity : string -> string = "caml_codex_lstat_identity"
+external fstat_identity : int -> string = "caml_codex_fstat_identity"
 
 let fd_cloexec = 1 (* FD_CLOEXEC *)
 let seal_seal = 0x0001
@@ -59,8 +60,8 @@ type identity = {
   ino : int;
 }
 
-let identity_of_path path =
-  match String.split_on_char ' ' (lstat_identity path) with
+let identity_of_reply reply =
+  match String.split_on_char ' ' reply with
   | [ dmaj; dmin; rmaj; rmin; kind; nlink; mode; size; ctime; cnsec; ino ] ->
       { dev_major = int_of_string dmaj;
         dev_minor = int_of_string dmin;
@@ -73,7 +74,15 @@ let identity_of_path path =
         ctime = int_of_string ctime;
         ctime_nsec = int_of_string cnsec;
         ino = int_of_string ino }
-  | _ -> failwith "lstat_identity: malformed stub reply"
+  | _ -> failwith "identity stub: malformed reply"
+
+let identity_of_path path = identity_of_reply (lstat_identity path)
+
+(* fd_mount.rs descriptor_metadata: File::metadata is fstat on the
+   descriptor itself.  lstat("/proc/self/fd/<fd>") names the proc
+   symlink, whose dev/ino never equal the destination's, so every
+   matching mount was rejected before round 62. *)
+let identity_of_fd fd = identity_of_reply (fstat_identity fd)
 
 let identity_device id = Printf.sprintf "%d:%d" id.dev_major id.dev_minor
 let same_identity a b =
@@ -156,6 +165,32 @@ let sha256_bytes_hex_of_hex hex =
   done;
   sha256_hex (Bytes.to_string raw)
 
+(* io::Error Display: "<strerror> (os error <errno>)". *)
+let io_error_display error =
+  let errno =
+    match error with
+    | Unix.EPERM -> 1
+    | Unix.ENOENT -> 2
+    | Unix.EINTR -> 4
+    | Unix.EIO -> 5
+    | Unix.EBADF -> 9
+    | Unix.EAGAIN -> 11
+    | Unix.ENOMEM -> 12
+    | Unix.EACCES -> 13
+    | Unix.EEXIST -> 17
+    | Unix.ENODEV -> 19
+    | Unix.ENOTDIR -> 20
+    | Unix.EISDIR -> 21
+    | Unix.EINVAL -> 22
+    | Unix.ENOSPC -> 28
+    | Unix.EROFS -> 30
+    | Unix.ENAMETOOLONG -> 36
+    | Unix.ELOOP -> 40
+    | _ -> 0
+  in
+  if errno = 0 then Unix.error_message error
+  else Printf.sprintf "%s (os error %d)" (Unix.error_message error) errno
+
 (* ---- exec_util.rs ---- *)
 
 (* argv_to_cstrings panic wording (NUL in an argv entry). *)
@@ -177,8 +212,7 @@ let clear_cloexec fd =
     failwith
       (Printf.sprintf
          "failed to read fd flags for preserved bubblewrap file descriptor %d: %s"
-         fd
-         (Unix.error_message Unix.EBADF));
+         fd (io_error_display Unix.EBADF));
   let cleared = flags land lnot fd_cloexec in
   if cleared <> flags then
     try fcntl_setfd fd cleared
@@ -186,7 +220,7 @@ let clear_cloexec fd =
       failwith
         (Printf.sprintf
            "failed to clear CLOEXEC for preserved bubblewrap file descriptor %d: %s"
-           fd (Unix.error_message e))
+           fd (io_error_display e))
 
 let make_files_inheritable fds = List.iter clear_cloexec fds
 
@@ -197,12 +231,12 @@ let make_files_inheritable fds = List.iter clear_cloexec fds
    across bubblewrap. *)
 let take_attachment descriptor =
   let flags = fcntl_getfd descriptor in
-  if flags < 0 then Error (Unix.error_message Unix.EBADF)
+  if flags < 0 then Error (io_error_display Unix.EBADF)
   else
     try
       fcntl_setfd descriptor (flags lor fd_cloexec);
       Ok descriptor
-    with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+    with Unix.Unix_error (e, _, _) -> Error (io_error_display e)
 
 (* Rust str::parse::<i32> for the descriptor: an optional sign
    then ASCII digits only, range-checked to i32.  OCaml
@@ -271,10 +305,7 @@ let verify_fd_mounts mounts =
                                destination)
                         else
                           try
-                            let descriptor_meta =
-                              identity_of_path
-                                (Printf.sprintf "/proc/self/fd/%d" fd)
-                            in
+                            let descriptor_meta = identity_of_fd fd in
                             let destination_meta =
                               identity_of_path destination
                             in
@@ -286,7 +317,7 @@ let verify_fd_mounts mounts =
                                    destination)
                             else Ok ()
                           with Unix.Unix_error (e, _, _) ->
-                            Error (Unix.error_message e)
+                            Error (io_error_display e)
                       in
                       Unix.close (Obj.magic fd : Unix.file_descr);
                       match result with Error e -> Error e | Ok () -> go rest
@@ -385,10 +416,41 @@ let bazel_runfiles_env_present env =
   env "RUNFILES_DIR" <> None || env "TEST_SRCDIR" <> None
   || env "RUNFILES_MANIFEST_FILE" <> None
 
+(* Rust OsString::into_string / Path::to_str: non-UTF-8 values are
+   rejected, never lossy-decoded. *)
+let is_valid_utf8 text =
+  let len = String.length text in
+  let rec go i =
+    if i >= len then true
+    else
+      let c = Char.code text.[i] in
+      if c < 0x80 then go (i + 1)
+      else
+        let need, min_cp =
+          if c >= 0xc2 && c <= 0xdf then (1, 0x80)
+          else if c >= 0xe0 && c <= 0xef then (2, 0x800)
+          else if c >= 0xf0 && c <= 0xf4 then (3, 0x10000)
+          else (-1, 0)
+        in
+        if need < 0 || i + need >= len then false
+        else
+          let cp = ref (c land (0x7f lsr (need + 1))) in
+          let ok = ref true in
+          for j = 1 to need do
+            let cc = Char.code text.[i + j] in
+            if cc < 0x80 || cc > 0xbf then ok := false
+            else cp := (!cp lsl 6) lor (cc land 0x3f)
+          done;
+          !ok && !cp >= min_cp && !cp <= 0x10ffff
+          && not (!cp >= 0xd800 && !cp <= 0xdfff)
+          && go (i + need + 1)
+  in
+  go 0
+
 let bazel_resolve_runfile logical_path ~cwd env =
   let logical_paths =
     match env "TEST_WORKSPACE" with
-    | Some workspace when workspace <> "" ->
+    | Some workspace when workspace <> "" && is_valid_utf8 workspace ->
         [ logical_path; workspace ^ "/" ^ logical_path ]
     | _ -> [ logical_path ]
   in
@@ -450,7 +512,8 @@ let bazel_bwrap_candidate ~debug_assertions ~bazel_package ~cwd env =
     | None -> None
     | Some raw ->
         if is_absolute raw then Some raw
-        else bazel_resolve_runfile raw ~cwd env
+        else if is_valid_utf8 raw then bazel_resolve_runfile raw ~cwd env
+        else None
 
 (* ---- inner_exe.rs ---- *)
 
