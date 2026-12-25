@@ -17,6 +17,7 @@ module Mcp = Codex_config.Codex_config_mcp
 module Perm = Codex_config.Codex_config_permissions
 module Tui = Codex_config.Codex_config_tui
 module Ext = Codex_config.Codex_config_extensions
+module Bcr = Codex_config.Codex_config_browser_computer_requirements
 module State = Codex_config.Codex_config_layer_stack_state
 module Thread = Codex_config.Codex_config_thread_scoped_config
 module LT = Codex_config.Codex_config_path_and_shell_env
@@ -12191,9 +12192,11 @@ all "inv" (fun src -> err src = gateway_err)
      && err "[default_origin_policy]\naccess='Allow'\n"
           "unknown variant `Allow`, expected `allow` or `deny`"
      && err "[default_origin_policy]\naccess=1\n"
-          "invalid type: unit variant, expected string only"
+          "invalid type: integer `1`, expected enum \
+           AllowDenyRequirementToml"
      && err "[default_origin_policy]\naccess=true\n"
-          "invalid type: unit variant, expected string only"
+          "invalid type: boolean `true`, expected enum \
+           AllowDenyRequirementToml"
      && err "default_origin_policy='x'\n"
           "invalid type: string \"x\", expected struct \
            BrowserUseOriginPolicyConfigToml"
@@ -12315,7 +12318,8 @@ all "inv" (fun src -> err src = gateway_err)
      && err "default_app_access='bogus'\n"
           "unknown variant `bogus`, expected `allow` or `deny`"
      && err "default_app_access=1\n"
-          "invalid type: unit variant, expected string only"
+          "invalid type: integer `1`, expected enum \
+           AllowDenyRequirementToml"
      && err "macos='x'\n"
           "invalid type: string \"x\", expected struct \
            ComputerUseMacosConfigToml"
@@ -13625,6 +13629,514 @@ all "inv" (fun src -> err src = gateway_err)
            Some(ApplicationStorageRequirementsToml { \
            default_project_parent: None, projectless_workspace_root: \
            None }) }");
+
+  check "browser use requirements strict typed exact"
+    (let err = function Error e -> e | Ok _ -> "<ok>" in
+     let tbl entries = T.Table entries in
+     let decode entries = Bcr.decode_browser_use_requirements (tbl entries) in
+     let policy entries =
+       Bcr.decode_browser_origin_policy_requirements (tbl entries)
+     in
+     decode [] = Ok Bcr.default_browser_use_requirements
+     && Bcr.browser_use_requirements_is_empty
+          Bcr.default_browser_use_requirements
+     && decode [ ("allow_webmcp", T.Boolean false) ]
+        = Ok
+            {
+              Bcr.default_browser_use_requirements with
+              allow_webmcp = Some false;
+            }
+     && not
+          (Bcr.browser_use_requirements_is_empty
+             {
+               Bcr.default_browser_use_requirements with
+               allow_webmcp = Some false;
+             })
+     (* unknown keys ignored even repeated / ill-typed, incl.
+        config-only and sibling spellings *)
+     && decode
+          [
+            ("iab", tbl [ ("request_headers", T.Integer 7L) ]);
+            ("iab", T.String "x");
+            ("allow_webmcp", T.Boolean true);
+          ]
+        = Ok
+            {
+              Bcr.default_browser_use_requirements with
+              allow_webmcp = Some true;
+            }
+     && err (decode [ ("allow_webmcp", T.String "true") ])
+        = "invalid type: string \"true\", expected a boolean"
+     && err (decode [ ("allow_webmcp", T.Integer 1L) ])
+        = "invalid type: integer `1`, expected a boolean"
+     && err (decode [ ("allow_webmcp", T.Array []) ])
+        = "invalid type: sequence, expected a boolean"
+     && err
+          (decode
+             [
+               ("allow_webmcp", T.Boolean true);
+               ("allow_webmcp", T.String "x");
+             ])
+        = "duplicate field `allow_webmcp`"
+     (* document-order first error across sub-tables *)
+     && err
+          (decode
+             [
+               ("disable_auto_review", T.String "x");
+               ("allow_webmcp", T.Integer 1L);
+             ])
+        = "invalid type: string \"x\", expected a boolean"
+     && err (Bcr.decode_browser_use_requirements (T.String "x"))
+        = "invalid type: string \"x\", expected struct \
+           BrowserUseRequirementsToml"
+     && err (decode [ ("extension", T.Integer 7L) ])
+        = "invalid type: integer `7`, expected struct \
+           BrowserUseExtensionRequirementsToml"
+     (* origin policy: requirements-only fields, lifetime enum *)
+     && policy
+          [
+            ("access", T.String "allow");
+            ("auto_review", T.String "deny");
+            ("persistent_approval", T.Boolean true);
+            ("access_approval_lifetime", T.String "thread");
+          ]
+        = Ok
+            {
+              Bcr.default_browser_origin_policy_requirements with
+              access = Some Bcr.Allow;
+              auto_review = Some Bcr.Deny;
+              persistent_approval = Some true;
+              access_approval_lifetime = Some Bcr.Thread;
+            }
+     && policy [ ("access_approval_lifetime", T.String "turn") ]
+        = Ok
+            {
+              Bcr.default_browser_origin_policy_requirements with
+              access_approval_lifetime = Some Bcr.Turn;
+            }
+     && err (policy [ ("access_approval_lifetime", T.String "session") ])
+        = "unknown variant `session`, expected `turn` or `thread`"
+     && err (policy [ ("access_approval_lifetime", T.String "Turn") ])
+        = "unknown variant `Turn`, expected `turn` or `thread`"
+     && err (policy [ ("access_approval_lifetime", T.Integer 7L) ])
+        = "invalid type: integer `7`, expected enum \
+           BrowserUseAccessApprovalLifetimeToml"
+     && err (policy [ ("access", T.String "prompt") ])
+        = "unknown variant `prompt`, expected `allow` or `deny`"
+     && err (policy [ ("access", T.Integer 7L) ])
+        = "invalid type: integer `7`, expected enum \
+           AllowDenyRequirementToml"
+     && err (policy [ ("access", T.Boolean true) ])
+        = "invalid type: boolean `true`, expected enum \
+           AllowDenyRequirementToml"
+     && err (policy [ ("persistent_approval", T.String "yes") ])
+        = "invalid type: string \"yes\", expected a boolean"
+     && err
+          (policy
+             [ ("access", T.String "allow"); ("access", T.String "deny") ])
+        = "duplicate field `access`"
+     && err (Bcr.decode_browser_origin_policy_requirements (T.Array []))
+        = "invalid type: sequence, expected struct \
+           BrowserUseOriginPolicyToml"
+     (* origins BTreeMap order, exact-duplicate last wins after
+        decoding every sighting *)
+     && (match
+           decode
+             [
+               ( "origins",
+                 tbl
+                   [
+                     ("https://b.example", tbl []);
+                     ( "https://a.example",
+                       tbl [ ("downloads", T.String "deny") ] );
+                     ( "https://b.example",
+                       tbl [ ("uploads", T.String "allow") ] );
+                   ] );
+             ]
+         with
+         | Ok r -> (
+             match r.Bcr.origins with
+             | Some [ (a, pa); (b, pb) ] ->
+                 a = "https://a.example" && b = "https://b.example"
+                 && pa.Bcr.downloads = Some Bcr.Deny
+                 && pb.Bcr.uploads = Some Bcr.Allow
+             | _ -> false)
+         | Error _ -> false)
+     && err
+          (decode
+             [
+               ( "origins",
+                 tbl
+                   [
+                     ( "https://a.example",
+                       tbl [ ("access", T.Integer 7L) ] );
+                     ("https://a.example", tbl []);
+                   ] );
+             ])
+        = "invalid type: integer `7`, expected enum \
+           AllowDenyRequirementToml"
+     && err (decode [ ("origins", T.String "x") ])
+        = "invalid type: string \"x\", expected a map"
+     (* is_empty: present-but-empty extension / default policy /
+        origins still empty; present empty request_headers and
+        any present scalar are not *)
+     && (match decode [ ("extension", tbl []) ] with
+         | Ok r -> Bcr.browser_use_requirements_is_empty r
+         | Error _ -> false)
+     && (match
+           decode
+             [
+               ("default_origin_policy", tbl []);
+               ("origins", tbl [ ("https://a.example", tbl []) ]);
+             ]
+         with
+         | Ok r -> Bcr.browser_use_requirements_is_empty r
+         | Error _ -> false)
+     && (match
+           decode
+             [
+               ( "origins",
+                 tbl
+                   [
+                     ( "https://a.example",
+                       tbl [ ("persistent_approval", T.Boolean false) ] );
+                   ] );
+             ]
+         with
+         | Ok r -> not (Bcr.browser_use_requirements_is_empty r)
+         | Error _ -> false)
+     (* derived Debug spellings *)
+     && Bcr.debug_browser_use_requirements
+          Bcr.default_browser_use_requirements
+        = "BrowserUseRequirementsToml { extension: None, allow_webmcp: \
+           None, bypass_network_sandbox_policy: None, \
+           allow_history_access: None, disable_auto_review: None, \
+           allow_global_persistent_approval: None, \
+           default_origin_policy: None, origins: None }"
+     && Bcr.debug_browser_origin_policy_requirements
+          {
+            Bcr.default_browser_origin_policy_requirements with
+            access = Some Bcr.Allow;
+            access_approval_lifetime = Some Bcr.Turn;
+          }
+        = "BrowserUseOriginPolicyToml { access: Some(Allow), downloads: \
+           None, uploads: None, full_cdp_access: None, auto_review: \
+           None, persistent_approval: None, access_approval_lifetime: \
+           Some(Turn) }");
+
+  check "browser extension request header strict typed exact"
+    (let err = function Error e -> e | Ok _ -> "<ok>" in
+     let tbl entries = T.Table entries in
+     let header entries = Bcr.decode_request_header (tbl entries) in
+     let ext entries =
+       Bcr.decode_browser_extension_requirements (tbl entries)
+     in
+     header
+       [ ("name", T.String "x-browser-agent"); ("value", T.String "ChatGPT/{{session_id}}") ]
+     = Ok { Bcr.name = "x-browser-agent"; value = "ChatGPT/{{session_id}}" }
+     && ext [ ("request_headers", T.Array []) ]
+        = Ok { Bcr.request_headers = Some [] }
+     && (match
+           Bcr.decode_browser_use_requirements
+             (tbl
+                [
+                  ( "extension",
+                    tbl [ ("request_headers", T.Array []) ] );
+                ])
+         with
+         | Ok r -> not (Bcr.browser_use_requirements_is_empty r)
+         | Error _ -> false)
+     (* list order kept, whole list decoded in order *)
+     && (match
+           ext
+             [
+               ( "request_headers",
+                 T.Array
+                   [
+                     tbl
+                       [ ("name", T.String "b"); ("value", T.String "2") ];
+                     tbl
+                       [ ("name", T.String "a"); ("value", T.String "1") ];
+                   ] );
+             ]
+         with
+         | Ok { Bcr.request_headers = Some [ first; second ] } ->
+             first.Bcr.name = "b" && second.Bcr.name = "a"
+         | _ -> false)
+     (* deny_unknown_fields, document order vs ill-typed fields *)
+     && err
+          (header
+             [
+               ("name", T.String "x-test");
+               ("value", T.String "ok");
+               ("typo", T.Boolean true);
+             ])
+        = "unknown field `typo`, expected `name` or `value`"
+     && err
+          (header [ ("typo", T.Boolean true); ("name", T.Integer 7L) ])
+        = "unknown field `typo`, expected `name` or `value`"
+     && err
+          (header [ ("name", T.Integer 7L); ("typo", T.Boolean true) ])
+        = "invalid type: integer `7`, expected a string"
+     (* missing-field declaration order; present ill-typed and
+        unknown beat missing *)
+     && err (header []) = "missing field `name`"
+     && err (header [ ("name", T.String "x-test") ])
+        = "missing field `value`"
+     && err (header [ ("value", T.String "ok") ]) = "missing field `name`"
+     && err (header [ ("value", T.Integer 1L) ])
+        = "invalid type: integer `1`, expected a string"
+     && err (header [ ("typo", T.Boolean true) ])
+        = "unknown field `typo`, expected `name` or `value`"
+     && err
+          (header
+             [
+               ("name", T.String "a");
+               ("name", T.String "b");
+               ("value", T.String "ok");
+             ])
+        = "duplicate field `name`"
+     && err (Bcr.decode_request_header (T.String "x"))
+        = "invalid type: string \"x\", expected struct RequestHeaderToml"
+     && err (ext [ ("request_headers", T.Boolean true) ])
+        = "invalid type: boolean `true`, expected a sequence"
+     && err (ext [ ("request_headers", T.Array [ T.String "x" ]) ])
+        = "invalid type: string \"x\", expected struct RequestHeaderToml"
+     (* extension table itself ignores unknown keys *)
+     && ext [ ("future", T.Integer 7L); ("future", T.String "x") ]
+        = Ok { Bcr.request_headers = None }
+     && err
+          (ext
+             [
+               ("request_headers", T.Array []);
+               ("request_headers", T.Array []);
+             ])
+        = "duplicate field `request_headers`"
+     (* hand-written redacted Debug, incl. inside the parent *)
+     && Bcr.debug_request_header
+          { Bcr.name = "x-company-token"; value = "private-header-token" }
+        = "RequestHeaderToml { name: \"x-company-token\", value: \
+           \"[REDACTED]\" }"
+     && (let debug =
+           Bcr.debug_browser_use_requirements
+             {
+               Bcr.default_browser_use_requirements with
+               extension =
+                 Some
+                   {
+                     Bcr.request_headers =
+                       Some
+                         [
+                           {
+                             Bcr.name = "x-company-token";
+                             value = "private-header-token";
+                           };
+                         ];
+                   };
+             }
+         in
+         debug
+         = "BrowserUseRequirementsToml { extension: \
+            Some(BrowserUseExtensionRequirementsToml { request_headers: \
+            Some([RequestHeaderToml { name: \"x-company-token\", value: \
+            \"[REDACTED]\" }]) }), allow_webmcp: None, \
+            bypass_network_sandbox_policy: None, allow_history_access: \
+            None, disable_auto_review: None, \
+            allow_global_persistent_approval: None, \
+            default_origin_policy: None, origins: None }"
+         && not
+              (let needle = "private-header-token" in
+               let rec contains i =
+                 i + String.length needle <= String.length debug
+                 && (String.sub debug i (String.length needle) = needle
+                    || contains (i + 1))
+               in
+               contains 0)));
+
+  check "computer use requirements strict typed exact"
+    (let err = function Error e -> e | Ok _ -> "<ok>" in
+     let tbl entries = T.Table entries in
+     let decode entries =
+       Bcr.decode_computer_use_requirements (tbl entries)
+     in
+     let exe entries =
+       Bcr.decode_computer_use_windows_exe_requirement (tbl entries)
+     in
+     decode [] = Ok Bcr.default_computer_use_requirements
+     && Bcr.computer_use_requirements_is_empty
+          Bcr.default_computer_use_requirements
+     && decode
+          [
+            ("allow_locked_computer_use", T.Boolean false);
+            ("default_app_access", T.String "deny");
+          ]
+        = Ok
+            {
+              Bcr.default_computer_use_requirements with
+              allow_locked_computer_use = Some false;
+              default_app_access = Some Bcr.Deny;
+            }
+     && not
+          (Bcr.computer_use_requirements_is_empty
+             {
+               Bcr.default_computer_use_requirements with
+               default_app_access = Some Bcr.Deny;
+             })
+     (* unknown keys ignored even repeated / ill-typed *)
+     && decode [ ("future", T.Integer 7L); ("future", T.String "x") ]
+        = Ok Bcr.default_computer_use_requirements
+     && err (decode [ ("allow_persistent_approval", T.String "yes") ])
+        = "invalid type: string \"yes\", expected a boolean"
+     && err (decode [ ("default_app_access", T.String "prompt") ])
+        = "unknown variant `prompt`, expected `allow` or `deny`"
+     && err (decode [ ("default_app_access", T.Integer 7L) ])
+        = "invalid type: integer `7`, expected enum \
+           AllowDenyRequirementToml"
+     && err
+          (decode
+             [
+               ("default_app_access", T.String "allow");
+               ("default_app_access", T.String "deny");
+             ])
+        = "duplicate field `default_app_access`"
+     && err (Bcr.decode_computer_use_requirements (T.Array []))
+        = "invalid type: sequence, expected struct \
+           ComputerUseRequirementsToml"
+     && err (decode [ ("macos", T.Integer 7L) ])
+        = "invalid type: integer `7`, expected struct \
+           ComputerUseMacosRequirementsToml"
+     && err (decode [ ("windows", T.String "x") ])
+        = "invalid type: string \"x\", expected struct \
+           ComputerUseWindowsRequirementsToml"
+     (* bundle_ids / aumids BTreeMap order, duplicate last wins *)
+     && (match
+           decode
+             [
+               ( "macos",
+                 tbl
+                   [
+                     ( "bundle_ids",
+                       tbl
+                         [
+                           ("com.b", T.String "allow");
+                           ("com.a", T.String "deny");
+                           ("com.b", T.String "deny");
+                         ] );
+                   ] );
+               ( "windows",
+                 tbl
+                   [
+                     ( "aumids",
+                       tbl
+                         [
+                           ("B_app", T.String "allow");
+                           ("A_app", T.String "deny");
+                         ] );
+                   ] );
+             ]
+         with
+         | Ok r -> (
+             match (r.Bcr.macos, r.Bcr.windows) with
+             | Some macos, Some windows ->
+                 macos.Bcr.bundle_ids
+                 = Some [ ("com.a", Bcr.Deny); ("com.b", Bcr.Deny) ]
+                 && windows.Bcr.aumids
+                    = Some [ ("A_app", Bcr.Deny); ("B_app", Bcr.Allow) ]
+             | _ -> false)
+         | Error _ -> false)
+     && err
+          (decode
+             [
+               ( "macos",
+                 tbl [ ("bundle_ids", tbl [ ("com.a", T.Integer 7L) ]) ] );
+             ])
+        = "invalid type: integer `7`, expected enum \
+           AllowDenyRequirementToml"
+     && err (decode [ ("macos", tbl [ ("bundle_ids", T.String "x") ]) ])
+        = "invalid type: string \"x\", expected a map"
+     (* windows exe: required-field order, present errors first *)
+     && exe
+          [
+            ("publisher_name", T.String "Contoso");
+            ("product_name", T.String "App");
+            ("access", T.String "allow");
+          ]
+        = Ok
+            {
+              Bcr.publisher_name = "Contoso";
+              product_name = "App";
+              binary_name = None;
+              exe_access = Bcr.Allow;
+            }
+     && err (exe []) = "missing field `publisher_name`"
+     && err (exe [ ("publisher_name", T.String "Contoso") ])
+        = "missing field `product_name`"
+     && err
+          (exe
+             [
+               ("publisher_name", T.String "Contoso");
+               ("product_name", T.String "App");
+             ])
+        = "missing field `access`"
+     && err (exe [ ("access", T.String "prompt") ])
+        = "unknown variant `prompt`, expected `allow` or `deny`"
+     && err (exe [ ("binary_name", T.Integer 7L) ])
+        = "invalid type: integer `7`, expected a string"
+     && err (Bcr.decode_computer_use_windows_exe_requirement (T.String "x"))
+        = "invalid type: string \"x\", expected struct \
+           ComputerUseWindowsExeRequirementToml"
+     && err (decode [ ("windows", tbl [ ("exes", T.String "x") ]) ])
+        = "invalid type: string \"x\", expected a sequence"
+     (* is_empty: present empty maps / list still empty *)
+     && (match
+           decode
+             [
+               ("macos", tbl [ ("bundle_ids", tbl []) ]);
+               ( "windows",
+                 tbl [ ("aumids", tbl []); ("exes", T.Array []) ] );
+             ]
+         with
+         | Ok r -> Bcr.computer_use_requirements_is_empty r
+         | Error _ -> false)
+     && (match decode [ ("macos", tbl []) ] with
+         | Ok r -> Bcr.computer_use_requirements_is_empty r
+         | Error _ -> false)
+     (* derived Debug spellings *)
+     && Bcr.debug_computer_use_requirements
+          Bcr.default_computer_use_requirements
+        = "ComputerUseRequirementsToml { allow_locked_computer_use: \
+           None, allow_persistent_approval: None, default_app_access: \
+           None, macos: None, windows: None }"
+     && Bcr.debug_computer_use_requirements
+          {
+            Bcr.default_computer_use_requirements with
+            macos =
+              Some { Bcr.bundle_ids = Some [ ("com.a", Bcr.Deny) ] };
+            windows =
+              Some
+                {
+                  Bcr.aumids = None;
+                  exes =
+                    Some
+                      [
+                        {
+                          Bcr.publisher_name = "Contoso";
+                          product_name = "App";
+                          binary_name = Some "app.exe";
+                          exe_access = Bcr.Allow;
+                        };
+                      ];
+                };
+          }
+        = "ComputerUseRequirementsToml { allow_locked_computer_use: \
+           None, allow_persistent_approval: None, default_app_access: \
+           None, macos: Some(ComputerUseMacosRequirementsToml { \
+           bundle_ids: Some({\"com.a\": Deny}) }), windows: \
+           Some(ComputerUseWindowsRequirementsToml { aumids: None, \
+           exes: Some([ComputerUseWindowsExeRequirementToml { \
+           publisher_name: \"Contoso\", product_name: \"App\", \
+           binary_name: Some(\"app.exe\"), access: Allow }]) }) }");
+
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

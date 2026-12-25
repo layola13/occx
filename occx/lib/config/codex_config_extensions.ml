@@ -857,7 +857,7 @@ let bc_allow_deny = function
           Error
             (Printf.sprintf
                "unknown variant `%s`, expected `allow` or `deny`" s))
-  | _ -> Error "invalid type: unit variant, expected string only"
+  | v -> bc_invalid v "enum AllowDenyRequirementToml"
 
 let bc_bool = function
   | T.Boolean b -> Ok b
@@ -898,7 +898,9 @@ let bc_allow_deny_map = function
         | [] -> Ok (List.sort (fun (a, _) (b, _) -> String.compare a b) acc)
         | (key, value) :: rest ->
             let* v = bc_allow_deny value in
-            go ((key, v) :: acc) rest
+            go
+              ((key, v) :: List.filter (fun (k, _) -> k <> key) acc)
+              rest
       in
       go [] entries
   | v -> bc_invalid v "a map"

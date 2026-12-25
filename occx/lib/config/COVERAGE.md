@@ -9295,3 +9295,69 @@ the HashMap as an assoc list (replacement in place, append
 otherwise); duplicate known fields are only reachable
 programmatically since TOML text rejects duplicate keys at
 parse; schemars shapes stay with the schema track.
+
+## Completeness deepening round 61 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(303 total).  One new semantic file
+(codex_config_browser_computer_requirements.ml, ~430 lines).
+
+Cluster: browser_computer_use_requirements.rs typed serde
+surface (previously only field-name lists plus the raw-table
+is_empty approximation; the config.toml variants were typed in
+round 56).  Exact pins in three new checks (~80 assertion arms:
+browser requirements defaults and explicit false, unknown keys
+ignored even repeated/ill-typed incl. sibling iab spellings,
+boolean Unexpected wording, duplicate known field,
+document-order first error across sub-tables, struct wording;
+origin policy requirements-only auto_review/persistent_approval
+and the turn/thread lifetime enum unknown-variant and
+enum-Unexpected wording, AllowDeny unknown-variant and
+enum-Unexpected wording, origins BTreeMap order with
+exact-duplicate last-wins after decoding every sighting,
+is_empty present-but-empty extension/default-policy/origins
+vs present empty request_headers and present false scalars;
+request header deny_unknown_fields document order vs ill-typed
+and missing fields, missing name/value declaration order,
+duplicate name, sequence/struct wording, extension unknown
+keys ignored, list order kept, hand-written redacted Debug
+incl. inside the parent with the secret absent; computer
+requirements scalars, macos/windows struct wording,
+bundle_ids/aumids BTreeMap order with duplicate last-wins,
+windows exe missing publisher/product/access order with
+present-field errors beating missing, is_empty present empty
+maps/list, derived Debug spellings for all structs).
+
+Production fixes from the deepened pins: the requirements
+structs had no typed bodies; decode, is_empty and Debug for
+BrowserUseRequirementsToml / BrowserUseOriginPolicyToml /
+BrowserUseExtensionRequirementsToml / RequestHeaderToml /
+ComputerUseRequirementsToml / macos / windows / exe added in
+the new file with upstream semantics.  bc_allow_deny spelled a
+non-string value with invented wording ("invalid type: unit
+variant, expected string only"); serde expects "enum
+AllowDenyRequirementToml" — fixed, and the three round-56 pins
+asserting the invented wording corrected.  bc_allow_deny_map
+kept exact-duplicate keys; BTreeMap insert is last-wins —
+fixed (also corrects the config variants sharing the arm).
+
+ococ overlap registration (registration only, no linking):
+ococ has no browser/computer-use requirements surface.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 303, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: only AllowDenyRequirementToml derives
+Serialize upstream so no encode arm exists; the raw-table
+is_empty approximation in requirements_typed_surface stays for
+its existing callers; duplicate known fields and duplicate
+map keys are only reachable programmatically since TOML text
+rejects duplicate keys at parse; schemars shapes stay with
+the schema track.
