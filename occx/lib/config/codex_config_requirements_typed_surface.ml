@@ -99,12 +99,33 @@ let value_is_empty key value =
   | "feature_requirements", T.Table entries -> entries = []
   | "windows", T.Table entries -> entries = []
   | "browser_use", T.Table entries ->
+      (* BrowserUseRequirementsToml::is_empty over the decoded
+         struct: unknown fields are ignored at every level
+         (no deny_unknown_fields), so only a present known
+         field counts; an origin policy is empty iff none of
+         its seven known fields is present. *)
+      let policy_is_empty v =
+        List.for_all
+          (fun (k, _) ->
+            not
+              (List.mem k
+                 [
+                   "access";
+                   "downloads";
+                   "uploads";
+                   "full_cdp_access";
+                   "auto_review";
+                   "persistent_approval";
+                   "access_approval_lifetime";
+                 ]))
+          (entries_of v)
+      in
       List.for_all
         (fun (k, v) ->
           match k with
-          | "default_origin_policy" -> entries_of v = []
+          | "default_origin_policy" -> policy_is_empty v
           | "origins" ->
-              List.for_all (fun (_, p) -> entries_of p = []) (entries_of v)
+              List.for_all (fun (_, p) -> policy_is_empty p) (entries_of v)
           | "extension" -> get "request_headers" v = None
           | "allow_webmcp" | "bypass_network_sandbox_policy"
           | "allow_history_access" | "disable_auto_review"
@@ -113,20 +134,33 @@ let value_is_empty key value =
           | _ -> true (* unknown subtables are ignored upstream *))
         entries
   | "computer_use", T.Table entries ->
+      (* ComputerUseRequirementsToml::is_empty: unknown fields
+         ignored at every level; macos/windows count only via
+         a non-empty bundle_ids/aumids map or exes list. *)
       List.for_all
         (fun (k, v) ->
           match k with
-          | "macos" | "windows" ->
-              List.for_all
-                (fun (_, sub) ->
-                  match sub with
-                  | T.Table fields -> fields = []
-                  | T.Array items -> items = []
-                  | _ -> false)
-                (entries_of v)
-          | _ -> false)
+          | "macos" -> (
+              match get "bundle_ids" v with
+              | None -> true
+              | Some ids -> entries_of ids = [])
+          | "windows" ->
+              (match get "aumids" v with
+               | None -> true
+               | Some ids -> entries_of ids = [])
+              &&
+              (match get "exes" v with
+               | None -> true
+               | Some (T.Array items) -> items = []
+               | Some _ -> false)
+          | "allow_locked_computer_use" | "allow_persistent_approval"
+          | "default_app_access" ->
+              false
+          | _ -> true)
         entries
-  | "in_app_browser", T.Table entries -> entries = []
+  | "in_app_browser", T.Table entries ->
+      (* InAppBrowserRequirementsToml: unknown fields ignored *)
+      not (List.mem_assoc "allow_external_browser_settings_import" entries)
   | "marketplaces", T.Table entries ->
       List.for_all
         (fun (k, v) ->

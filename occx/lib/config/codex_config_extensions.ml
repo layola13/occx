@@ -782,6 +782,419 @@ let computer_use_requirements_fields =
     "windows";
   ]
 
+(* Typed BrowserUseConfigToml / ComputerUseConfigToml
+   (browser_use.rs / computer_use.rs, round 56).  Both carry
+   only #[schemars(deny_unknown_fields)]: serde deserialize
+   ignores unknown fields (requirements-only spellings such as
+   allow_webmcp / auto_review included), reports the first
+   present-field error in document order, rejects a duplicated
+   known field, and only then reports a missing required field
+   (the windows exe entry).  Origins / bundle_ids / aumids are
+   BTreeMaps, so decoded entries are key-sorted.  Serialize
+   omits None fields in declaration order (the toml serializer
+   skips None); Debug is the derived spelling. *)
+
+let allow_deny_to_string = function Allow -> "allow" | Deny -> "deny"
+
+let allow_deny_debug = function Allow -> "Allow" | Deny -> "Deny"
+
+type browser_origin_policy_config = {
+  access : allow_deny option;
+  downloads : allow_deny option;
+  uploads : allow_deny option;
+  full_cdp_access : allow_deny option;
+}
+
+let default_browser_origin_policy_config =
+  { access = None; downloads = None; uploads = None; full_cdp_access = None }
+
+type browser_use_config = {
+  allow_history_access : bool option;
+  default_origin_policy : browser_origin_policy_config option;
+  origins : (string * browser_origin_policy_config) list option;
+}
+
+let default_browser_use_config =
+  { allow_history_access = None; default_origin_policy = None; origins = None }
+
+type computer_use_macos_config = {
+  bundle_ids : (string * allow_deny) list option;
+}
+
+type computer_use_windows_exe_config = {
+  publisher_name : string;
+  product_name : string;
+  binary_name : string option;
+  exe_access : allow_deny;
+}
+
+type computer_use_windows_config = {
+  aumids : (string * allow_deny) list option;
+  exes : computer_use_windows_exe_config list option;
+}
+
+type computer_use_config = {
+  default_app_access : allow_deny option;
+  macos : computer_use_macos_config option;
+  windows : computer_use_windows_config option;
+}
+
+let default_computer_use_config =
+  { default_app_access = None; macos = None; windows = None }
+
+let ( let* ) = Result.bind
+
+let bc_invalid value expected =
+  Error
+    (Printf.sprintf "invalid type: %s, expected %s" (T.unexpected value)
+       expected)
+
+let bc_allow_deny = function
+  | T.String s -> (
+      match allow_deny_of_string s with
+      | Some v -> Ok v
+      | None ->
+          Error
+            (Printf.sprintf
+               "unknown variant `%s`, expected `allow` or `deny`" s))
+  | _ -> Error "invalid type: unit variant, expected string only"
+
+let bc_bool = function
+  | T.Boolean b -> Ok b
+  | v -> bc_invalid v "a boolean"
+
+let bc_string = function
+  | T.String s -> Ok s
+  | v -> bc_invalid v "a string"
+
+(* Document-order struct decode: [fields] maps a known field
+   name to its value decoder (returning the updated record);
+   unknown keys are ignored, a repeated known key is the
+   duplicate-field error before its value is decoded. *)
+let bc_struct name fields init = function
+  | T.Table entries ->
+      let rec go seen acc = function
+        | [] -> Ok acc
+        | (key, value) :: rest -> (
+            match List.assoc_opt key fields with
+            | None -> go seen acc rest
+            | Some decode ->
+                if List.mem key seen then
+                  Error (Printf.sprintf "duplicate field `%s`" key)
+                else
+                  let* acc = decode acc value in
+                  go (key :: seen) acc rest)
+      in
+      go [] init entries
+  | v -> bc_invalid v ("struct " ^ name)
+
+let bc_opt decode value =
+  let* v = decode value in
+  Ok (Some v)
+
+let bc_allow_deny_map = function
+  | T.Table entries ->
+      let rec go acc = function
+        | [] -> Ok (List.sort (fun (a, _) (b, _) -> String.compare a b) acc)
+        | (key, value) :: rest ->
+            let* v = bc_allow_deny value in
+            go ((key, v) :: acc) rest
+      in
+      go [] entries
+  | v -> bc_invalid v "a map"
+
+let decode_browser_origin_policy_config value =
+  let field set =
+    fun acc v ->
+      let* decoded = bc_opt bc_allow_deny v in
+      Ok (set acc decoded)
+  in
+  bc_struct "BrowserUseOriginPolicyConfigToml"
+    [
+      ("access", field (fun a v -> { a with access = v }));
+      ("downloads", field (fun a v -> { a with downloads = v }));
+      ("uploads", field (fun a v -> { a with uploads = v }));
+      ("full_cdp_access", field (fun a v -> { a with full_cdp_access = v }));
+    ]
+    default_browser_origin_policy_config value
+
+let decode_browser_use_config value =
+  bc_struct "BrowserUseConfigToml"
+    [
+      ( "allow_history_access",
+        fun acc v ->
+          let* decoded = bc_opt bc_bool v in
+          Ok { acc with allow_history_access = decoded } );
+      ( "default_origin_policy",
+        fun acc v ->
+          let* decoded = bc_opt decode_browser_origin_policy_config v in
+          Ok { acc with default_origin_policy = decoded } );
+      ( "origins",
+        fun acc v ->
+          let* decoded =
+            bc_opt
+              (function
+                | T.Table entries ->
+                    let rec go acc = function
+                      | [] ->
+                          Ok
+                            (List.sort
+                               (fun (a, _) (b, _) -> String.compare a b)
+                               acc)
+                      | (origin, policy) :: rest ->
+                          let* policy =
+                            decode_browser_origin_policy_config policy
+                          in
+                          go ((origin, policy) :: acc) rest
+                    in
+                    go [] entries
+                | v -> bc_invalid v "a map")
+              v
+          in
+          Ok { acc with origins = decoded } );
+    ]
+    default_browser_use_config value
+
+let decode_computer_use_windows_exe_config value =
+  let* publisher_name, product_name, binary_name, exe_access =
+    bc_struct "ComputerUseWindowsExeConfigToml"
+      [
+        ( "publisher_name",
+          fun (_p, q, b, a) v ->
+            let* decoded = bc_opt bc_string v in
+            Ok (decoded, q, b, a) );
+        ( "product_name",
+          fun (p, _q, b, a) v ->
+            let* decoded = bc_opt bc_string v in
+            Ok (p, decoded, b, a) );
+        ( "binary_name",
+          fun (p, q, _b, a) v ->
+            let* decoded = bc_opt bc_string v in
+            Ok (p, q, decoded, a) );
+        ( "access",
+          fun (p, q, b, _a) v ->
+            let* decoded = bc_opt bc_allow_deny v in
+            Ok (p, q, b, decoded) );
+      ]
+      (None, None, None, None) value
+  in
+  match (publisher_name, product_name, exe_access) with
+  | None, _, _ -> Error "missing field `publisher_name`"
+  | _, None, _ -> Error "missing field `product_name`"
+  | _, _, None -> Error "missing field `access`"
+  | Some publisher_name, Some product_name, Some exe_access ->
+      Ok { publisher_name; product_name; binary_name; exe_access }
+
+let decode_computer_use_config value =
+  bc_struct "ComputerUseConfigToml"
+    [
+      ( "default_app_access",
+        fun acc v ->
+          let* decoded = bc_opt bc_allow_deny v in
+          Ok { acc with default_app_access = decoded } );
+      ( "macos",
+        fun acc v ->
+          let* decoded =
+            bc_opt
+              (bc_struct "ComputerUseMacosConfigToml"
+                 [
+                   ( "bundle_ids",
+                     fun _acc v ->
+                       let* decoded = bc_opt bc_allow_deny_map v in
+                       Ok { bundle_ids = decoded } );
+                 ]
+                 { bundle_ids = None })
+              v
+          in
+          Ok { acc with macos = decoded } );
+      ( "windows",
+        fun acc v ->
+          let* decoded =
+            bc_opt
+              (bc_struct "ComputerUseWindowsConfigToml"
+                 [
+                   ( "aumids",
+                     fun acc v ->
+                       let* decoded = bc_opt bc_allow_deny_map v in
+                       Ok { acc with aumids = decoded } );
+                   ( "exes",
+                     fun acc v ->
+                       let* decoded =
+                         bc_opt
+                           (function
+                             | T.Array items ->
+                                 let rec go acc = function
+                                   | [] -> Ok (List.rev acc)
+                                   | item :: rest ->
+                                       let* exe =
+                                         decode_computer_use_windows_exe_config
+                                           item
+                                       in
+                                       go (exe :: acc) rest
+                                 in
+                                 go [] items
+                             | v -> bc_invalid v "a sequence")
+                           v
+                       in
+                       Ok { acc with exes = decoded } );
+                 ]
+                 { aumids = None; exes = None })
+              v
+          in
+          Ok { acc with windows = decoded } );
+    ]
+    default_computer_use_config value
+
+let bc_encode_opt key encode = function
+  | None -> []
+  | Some v -> [ (key, encode v) ]
+
+let browser_origin_policy_config_to_value (p : browser_origin_policy_config) =
+  T.Table
+    (bc_encode_opt "access"
+       (fun v -> T.String (allow_deny_to_string v))
+       p.access
+    @ bc_encode_opt "downloads"
+        (fun v -> T.String (allow_deny_to_string v))
+        p.downloads
+    @ bc_encode_opt "uploads"
+        (fun v -> T.String (allow_deny_to_string v))
+        p.uploads
+    @ bc_encode_opt "full_cdp_access"
+        (fun v -> T.String (allow_deny_to_string v))
+        p.full_cdp_access)
+
+let browser_use_config_to_value (c : browser_use_config) =
+  T.Table
+    (bc_encode_opt "allow_history_access"
+       (fun v -> T.Boolean v)
+       c.allow_history_access
+    @ bc_encode_opt "default_origin_policy"
+        browser_origin_policy_config_to_value c.default_origin_policy
+    @ bc_encode_opt "origins"
+        (fun origins ->
+          T.Table
+            (List.map
+               (fun (origin, policy) ->
+                 (origin, browser_origin_policy_config_to_value policy))
+               origins))
+        c.origins)
+
+let computer_use_config_to_value (c : computer_use_config) =
+  let allow_deny_map entries =
+    T.Table
+      (List.map
+         (fun (k, v) -> (k, T.String (allow_deny_to_string v)))
+         entries)
+  in
+  T.Table
+    (bc_encode_opt "default_app_access"
+       (fun v -> T.String (allow_deny_to_string v))
+       c.default_app_access
+    @ bc_encode_opt "macos"
+        (fun (m : computer_use_macos_config) ->
+          T.Table (bc_encode_opt "bundle_ids" allow_deny_map m.bundle_ids))
+        c.macos
+    @ bc_encode_opt "windows"
+        (fun (w : computer_use_windows_config) ->
+          T.Table
+            (bc_encode_opt "aumids" allow_deny_map w.aumids
+            @ bc_encode_opt "exes"
+                (fun exes ->
+                  T.Array
+                    (List.map
+                       (fun (e : computer_use_windows_exe_config) ->
+                         T.Table
+                           ([
+                              ("publisher_name", T.String e.publisher_name);
+                              ("product_name", T.String e.product_name);
+                            ]
+                           @ bc_encode_opt "binary_name"
+                               (fun v -> T.String v)
+                               e.binary_name
+                           @ [
+                               ( "access",
+                                 T.String (allow_deny_to_string e.exe_access)
+                               );
+                             ]))
+                       exes))
+                w.exes))
+        c.windows)
+
+let bc_debug_opt debug = function
+  | None -> "None"
+  | Some v -> "Some(" ^ debug v ^ ")"
+
+let browser_origin_policy_config_debug (p : browser_origin_policy_config) =
+  Printf.sprintf
+    "BrowserUseOriginPolicyConfigToml { access: %s, downloads: %s, \
+     uploads: %s, full_cdp_access: %s }"
+    (bc_debug_opt allow_deny_debug p.access)
+    (bc_debug_opt allow_deny_debug p.downloads)
+    (bc_debug_opt allow_deny_debug p.uploads)
+    (bc_debug_opt allow_deny_debug p.full_cdp_access)
+
+let browser_use_config_debug (c : browser_use_config) =
+  Printf.sprintf
+    "BrowserUseConfigToml { allow_history_access: %s, \
+     default_origin_policy: %s, origins: %s }"
+    (bc_debug_opt string_of_bool c.allow_history_access)
+    (bc_debug_opt browser_origin_policy_config_debug c.default_origin_policy)
+    (bc_debug_opt
+       (fun origins ->
+         "{"
+         ^ String.concat ", "
+             (List.map
+                (fun (origin, policy) ->
+                  T.rust_debug_string origin ^ ": "
+                  ^ browser_origin_policy_config_debug policy)
+                origins)
+         ^ "}")
+       c.origins)
+
+let computer_use_windows_exe_config_debug
+    (e : computer_use_windows_exe_config) =
+  Printf.sprintf
+    "ComputerUseWindowsExeConfigToml { publisher_name: %s, product_name: \
+     %s, binary_name: %s, access: %s }"
+    (T.rust_debug_string e.publisher_name)
+    (T.rust_debug_string e.product_name)
+    (bc_debug_opt T.rust_debug_string e.binary_name)
+    (allow_deny_debug e.exe_access)
+
+let computer_use_config_debug (c : computer_use_config) =
+  let map_debug entries =
+    "{"
+    ^ String.concat ", "
+        (List.map
+           (fun (k, v) ->
+             T.rust_debug_string k ^ ": " ^ allow_deny_debug v)
+           entries)
+    ^ "}"
+  in
+  Printf.sprintf
+    "ComputerUseConfigToml { default_app_access: %s, macos: %s, windows: \
+     %s }"
+    (bc_debug_opt allow_deny_debug c.default_app_access)
+    (bc_debug_opt
+       (fun (m : computer_use_macos_config) ->
+         Printf.sprintf "ComputerUseMacosConfigToml { bundle_ids: %s }"
+           (bc_debug_opt map_debug m.bundle_ids))
+       c.macos)
+    (bc_debug_opt
+       (fun (w : computer_use_windows_config) ->
+         Printf.sprintf
+           "ComputerUseWindowsConfigToml { aumids: %s, exes: %s }"
+           (bc_debug_opt map_debug w.aumids)
+           (bc_debug_opt
+              (fun exes ->
+                "["
+                ^ String.concat ", "
+                    (List.map computer_use_windows_exe_config_debug exes)
+                ^ "]")
+              w.exes))
+       c.windows)
+
 (* InAppBrowserRequirementsToml: only Some(false) denies import *)
 let external_browser_settings_import_allowed = function
   | Some false -> false

@@ -8970,3 +8970,73 @@ skills validity does not model AbsolutePathBuf base-path
 rejection of relative skill paths; warn! side effects have no
 synchronous counterpart; HashMap set iteration order in From
 is unspecified upstream and kept as document order here.
+
+## Completeness deepening round 56 (2026-12-25)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(288 total).  No new file.
+
+Cluster: browser_use.rs + computer_use.rs typed config
+(previously field lists only, with the config.toml decode
+carried by the generic field-check table).  Exact pins in
+three new checks (~85 assertion arms: both upstream
+round-trip fixtures typed, encode/decode round trip and
+declaration-order encoding with None omitted, derived Debug
+spellings incl. BTreeMap rendering, defaults and empty
+tables, origins/bundle_ids/aumids BTreeMap key order with
+exe list order kept, schemars-only deny_unknown_fields so
+unknown and requirements-only spellings are ignored at
+every level incl. duplicated unknown keys, document-order
+first error, duplicate known field, AllowDeny unknown
+variant vs unit-variant wording, struct/map/sequence
+expected spellings, exe missing-required field order with
+present-field errors beating missing-required; config.toml
+decode agreement for the same arms; requirements is_empty
+unknown-field arms for browser/computer/in-app-browser).
+
+Production fixes from the deepened pins:
+- BrowserUseConfigToml / BrowserUseOriginPolicyConfigToml /
+  ComputerUseConfigToml / macos / windows / exe had no typed
+  bodies in codex_config_extensions.ml (field-name lists
+  only); strict decode, Serialize-shaped encode and derived
+  Debug bodies added with upstream semantics (unknown fields
+  ignored, BTreeMap sorting, duplicate/missing wording).
+- FArrayTableReq spelled a non-array value "a sequence of
+  struct X" and a non-table element "a map"; serde's Vec
+  expects "a sequence" and the element struct expects
+  "struct X" (both the direct and flatten arms).  This also
+  corrects skills.config / tool_suggest / credential-file /
+  mitm replacement+header lists sharing the arm.
+- requirements_toml_is_empty counted unknown fields as
+  content for browser origin policies, computer_use
+  (top level and macos/windows subtables) and in_app_browser;
+  upstream is_empty runs over the decoded structs where
+  unknown fields were ignored, so only present known fields
+  count now.
+
+ococ overlap registration (registration only, no linking):
+ococ has no browser/computer-use config surface (its
+permission ruleset carries opencode semantics, registered
+in earlier rounds).  Nothing verified to reuse.  No reuse
+was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 288, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered,
+0 blocked.
+Long tail, honestly: the typed encode is a T.value in
+declaration order, not toml text rendering (table-header
+placement is the toml serializer's); duplicate known fields
+are only reachable programmatically since TOML text rejects
+duplicate keys at parse; the requirements validator keeps
+its own pinned wording for exes/request_headers entries
+rather than the serde struct wording; Windows WTF-8 OsStr
+Debug (unpaired surrogates) is platform capture; async
+transport / OAuth session manager / production-loader
+timing stay with their owning tracks.

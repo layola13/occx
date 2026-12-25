@@ -12099,5 +12099,315 @@ all "inv" (fun src -> err src = gateway_err)
      && LT.env_pattern_matches
           "\xd1\x81\xd0\xb5\xd0\xba\xd1\x80\xd0\xb5\xd1\x82_*"
           "\xd0\xa1\xd0\x95\xd0\x9a\xd0\xa0\xd0\x95\xd0\xa2_X");
+  check "round56 browser use config exact"
+    (let decode src = Ext.decode_browser_use_config (parse_exn src) in
+     let err src msg = decode src = Error msg in
+     (* upstream round-trip fixture, typed *)
+     (match
+        decode
+          "allow_history_access=true\n[default_origin_policy]\naccess='deny'\ndownloads='allow'\nuploads='deny'\nfull_cdp_access='allow'\n[origins.'https://example.com']\naccess='allow'\ndownloads='deny'\nuploads='allow'\nfull_cdp_access='deny'\n"
+      with
+      | Ok c ->
+          c.Ext.allow_history_access = Some true
+          && c.Ext.default_origin_policy
+             = Some
+                 {
+                   Ext.access = Some Ext.Deny;
+                   downloads = Some Ext.Allow;
+                   uploads = Some Ext.Deny;
+                   full_cdp_access = Some Ext.Allow;
+                 }
+          && c.Ext.origins
+             = Some
+                 [
+                   ( "https://example.com",
+                     {
+                       Ext.access = Some Ext.Allow;
+                       downloads = Some Ext.Deny;
+                       uploads = Some Ext.Allow;
+                       full_cdp_access = Some Ext.Deny;
+                     } );
+                 ]
+          (* encode -> decode round trip, declaration order *)
+          && Ext.decode_browser_use_config
+               (Ext.browser_use_config_to_value c)
+             = Ok c
+          && Ext.browser_use_config_to_value c
+             = parse_exn
+                 "allow_history_access=true\n[default_origin_policy]\naccess='deny'\ndownloads='allow'\nuploads='deny'\nfull_cdp_access='allow'\n[origins.'https://example.com']\naccess='allow'\ndownloads='deny'\nuploads='allow'\nfull_cdp_access='deny'\n"
+          && Ext.browser_use_config_debug c
+             = "BrowserUseConfigToml { allow_history_access: Some(true), \
+                default_origin_policy: \
+                Some(BrowserUseOriginPolicyConfigToml { access: Some(Deny), \
+                downloads: Some(Allow), uploads: Some(Deny), \
+                full_cdp_access: Some(Allow) }), origins: \
+                Some({\"https://example.com\": \
+                BrowserUseOriginPolicyConfigToml { access: Some(Allow), \
+                downloads: Some(Deny), uploads: Some(Allow), \
+                full_cdp_access: Some(Deny) }}) }"
+      | Error _ -> false)
+     (* defaults, empty tables, BTreeMap origin order *)
+     && decode "" = Ok Ext.default_browser_use_config
+     && Ext.browser_use_config_to_value Ext.default_browser_use_config
+        = T.Table []
+     && Ext.browser_use_config_debug Ext.default_browser_use_config
+        = "BrowserUseConfigToml { allow_history_access: None, \
+           default_origin_policy: None, origins: None }"
+     && (match
+           decode
+             "[origins.'https://b.test']\naccess='deny'\n[origins.'https://a.test']\n"
+         with
+         | Ok c ->
+             List.map fst (Option.value c.Ext.origins ~default:[])
+             = [ "https://a.test"; "https://b.test" ]
+         | Error _ -> false)
+     && (match decode "origins={}\ndefault_origin_policy={}\n" with
+         | Ok c ->
+             c.Ext.origins = Some []
+             && c.Ext.default_origin_policy
+                = Some Ext.default_browser_origin_policy_config
+         | Error _ -> false)
+     (* schemars-only deny_unknown_fields: unknown fields ignored,
+        requirements-only spellings included, at every level *)
+     && decode "allow_webmcp=1\nfuture={x=1}\n"
+        = Ok Ext.default_browser_use_config
+     && decode "[default_origin_policy]\nauto_review='allow'\npersistent_approval=true\n"
+        = Ok
+            {
+              Ext.default_browser_use_config with
+              default_origin_policy =
+                Some Ext.default_browser_origin_policy_config;
+            }
+     && Ext.decode_browser_use_config
+          (T.Table [ ("future", T.Integer 1L); ("future", T.Integer 2L) ])
+        = Ok Ext.default_browser_use_config
+     (* exact errors, document order *)
+     && err "allow_history_access='yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     && err "allow_history_access=1\n"
+          "invalid type: integer `1`, expected a boolean"
+     && err "[default_origin_policy]\naccess='bogus'\n"
+          "unknown variant `bogus`, expected `allow` or `deny`"
+     && err "[default_origin_policy]\naccess='Allow'\n"
+          "unknown variant `Allow`, expected `allow` or `deny`"
+     && err "[default_origin_policy]\naccess=1\n"
+          "invalid type: unit variant, expected string only"
+     && err "[default_origin_policy]\naccess=true\n"
+          "invalid type: unit variant, expected string only"
+     && err "default_origin_policy='x'\n"
+          "invalid type: string \"x\", expected struct \
+           BrowserUseOriginPolicyConfigToml"
+     && err "origins='x'\n" "invalid type: string \"x\", expected a map"
+     && err "origins={'https://a.test'='allow'}\n"
+          "invalid type: string \"allow\", expected struct \
+           BrowserUseOriginPolicyConfigToml"
+     && err "origins={'https://a.test'={access='bogus'}}\n"
+          "unknown variant `bogus`, expected `allow` or `deny`"
+     && err "allow_history_access='x'\n[default_origin_policy]\naccess='bogus'\n"
+          "invalid type: string \"x\", expected a boolean"
+     && err "[default_origin_policy]\naccess='bogus'\nallow_history_access='x'\n"
+          "unknown variant `bogus`, expected `allow` or `deny`"
+     && Ext.decode_browser_use_config (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct BrowserUseConfigToml"
+     && Ext.decode_browser_use_config
+          (T.Table
+             [
+               ("allow_history_access", T.Boolean true);
+               ("allow_history_access", T.Boolean false);
+             ])
+        = Error "duplicate field `allow_history_access`"
+     && Ext.decode_browser_origin_policy_config
+          (T.Table [ ("access", T.String "allow"); ("access", T.Integer 1L) ])
+        = Error "duplicate field `access`");
+  check "round56 computer use config exact"
+    (let decode src = Ext.decode_computer_use_config (parse_exn src) in
+     let err src msg = decode src = Error msg in
+     (match
+        decode
+          "default_app_access='deny'\n[macos.bundle_ids]\n'com.apple.Safari'='allow'\n[windows.aumids]\n'Microsoft.Paint_8wekyb3d8bbwe!App'='deny'\n[[windows.exes]]\npublisher_name='CN=Google LLC'\nproduct_name='Google Chrome'\nbinary_name='chrome.exe'\naccess='allow'\n"
+      with
+      | Ok c ->
+          c.Ext.default_app_access = Some Ext.Deny
+          && c.Ext.macos
+             = Some { Ext.bundle_ids = Some [ ("com.apple.Safari", Ext.Allow) ] }
+          && (match c.Ext.windows with
+              | Some w ->
+                  w.Ext.aumids
+                  = Some [ ("Microsoft.Paint_8wekyb3d8bbwe!App", Ext.Deny) ]
+                  && w.Ext.exes
+                     = Some
+                         [
+                           {
+                             Ext.publisher_name = "CN=Google LLC";
+                             product_name = "Google Chrome";
+                             binary_name = Some "chrome.exe";
+                             exe_access = Ext.Allow;
+                           };
+                         ]
+              | None -> false)
+          && Ext.decode_computer_use_config
+               (Ext.computer_use_config_to_value c)
+             = Ok c
+          && Ext.computer_use_config_debug c
+             = "ComputerUseConfigToml { default_app_access: Some(Deny), \
+                macos: Some(ComputerUseMacosConfigToml { bundle_ids: \
+                Some({\"com.apple.Safari\": Allow}) }), windows: \
+                Some(ComputerUseWindowsConfigToml { aumids: \
+                Some({\"Microsoft.Paint_8wekyb3d8bbwe!App\": Deny}), exes: \
+                Some([ComputerUseWindowsExeConfigToml { publisher_name: \
+                \"CN=Google LLC\", product_name: \"Google Chrome\", \
+                binary_name: Some(\"chrome.exe\"), access: Allow }]) }) }"
+      | Error _ -> false)
+     && decode "" = Ok Ext.default_computer_use_config
+     && Ext.computer_use_config_to_value Ext.default_computer_use_config
+        = T.Table []
+     (* BTreeMap order in bundle_ids/aumids, exe order kept *)
+     && (match
+           decode
+             "[macos.bundle_ids]\n'z.app'='allow'\n'a.app'='deny'\n[[windows.exes]]\npublisher_name='p2'\nproduct_name='q2'\naccess='deny'\n[[windows.exes]]\npublisher_name='p1'\nproduct_name='q1'\naccess='allow'\n"
+         with
+         | Ok c ->
+             (match c.Ext.macos with
+              | Some m ->
+                  m.Ext.bundle_ids
+                  = Some [ ("a.app", Ext.Deny); ("z.app", Ext.Allow) ]
+              | None -> false)
+             &&
+             (match c.Ext.windows with
+              | Some w ->
+                  List.map
+                    (fun e -> e.Ext.publisher_name)
+                    (Option.value w.Ext.exes ~default:[])
+                  = [ "p2"; "p1" ]
+              | None -> false)
+         | Error _ -> false)
+     (* unknown fields ignored at every level (schemars only) *)
+     && decode "allow_locked_computer_use=true\nfuture=1\n"
+        = Ok Ext.default_computer_use_config
+     && decode "[macos]\nfuture=1\n[windows]\nfuture=2\n"
+        = Ok
+            {
+              Ext.default_computer_use_config with
+              macos = Some { Ext.bundle_ids = None };
+              windows = Some { Ext.aumids = None; exes = None };
+            }
+     && (match
+           decode
+             "[[windows.exes]]\npublisher_name='p'\nproduct_name='q'\naccess='allow'\nfuture=1\n"
+         with
+         | Ok c -> (
+             match c.Ext.windows with
+             | Some w ->
+                 w.Ext.exes
+                 = Some
+                     [
+                       {
+                         Ext.publisher_name = "p";
+                         product_name = "q";
+                         binary_name = None;
+                         exe_access = Ext.Allow;
+                       };
+                     ]
+             | None -> false)
+         | Error _ -> false)
+     (* exact errors *)
+     && err "default_app_access='bogus'\n"
+          "unknown variant `bogus`, expected `allow` or `deny`"
+     && err "default_app_access=1\n"
+          "invalid type: unit variant, expected string only"
+     && err "macos='x'\n"
+          "invalid type: string \"x\", expected struct \
+           ComputerUseMacosConfigToml"
+     && err "windows=1\n"
+          "invalid type: integer `1`, expected struct \
+           ComputerUseWindowsConfigToml"
+     && err "[macos]\nbundle_ids='x'\n"
+          "invalid type: string \"x\", expected a map"
+     && err "[macos.bundle_ids]\n'a.app'='bogus'\n"
+          "unknown variant `bogus`, expected `allow` or `deny`"
+     && err "[windows]\nexes='x'\n"
+          "invalid type: string \"x\", expected a sequence"
+     && err "[windows]\nexes=['x']\n"
+          "invalid type: string \"x\", expected struct \
+           ComputerUseWindowsExeConfigToml"
+     && err "[[windows.exes]]\nproduct_name='q'\naccess='allow'\n"
+          "missing field `publisher_name`"
+     && err "[[windows.exes]]\npublisher_name='p'\naccess='allow'\n"
+          "missing field `product_name`"
+     && err "[[windows.exes]]\npublisher_name='p'\nproduct_name='q'\n"
+          "missing field `access`"
+     (* present-field error beats missing-required *)
+     && err "[[windows.exes]]\naccess='bogus'\n"
+          "unknown variant `bogus`, expected `allow` or `deny`"
+     && err "[[windows.exes]]\npublisher_name=1\n"
+          "invalid type: integer `1`, expected a string"
+     && err "[[windows.exes]]\npublisher_name='p'\nproduct_name='q'\nbinary_name=1\naccess='allow'\n"
+          "invalid type: integer `1`, expected a string"
+     && Ext.decode_computer_use_config (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             ComputerUseConfigToml"
+     && Ext.decode_computer_use_windows_exe_config
+          (T.Table
+             [
+               ("publisher_name", T.String "p");
+               ("publisher_name", T.String "p2");
+             ])
+        = Error "duplicate field `publisher_name`");
+  check "round56 browser computer config decode and requirements empty exact"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> Error { Ty.path = []; message = e.message }
+     in
+     let err_path src =
+       match decode src with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let ok src = match decode src with Ok _ -> true | Error _ -> false in
+     (* config.toml arms agree with the typed decoders *)
+     ok "[browser_use]\nallow_webmcp=1\nfuture=2\n"
+     && ok "[browser_use.default_origin_policy]\nauto_review='allow'\n"
+     && ok "[computer_use]\nallow_locked_computer_use=true\n"
+     && err_path "[computer_use.windows]\nexes='x'\n"
+        = Some
+            ( [ "computer_use"; "windows"; "exes" ],
+              "invalid type: string \"x\", expected a sequence" )
+     && err_path "[computer_use.windows]\nexes=['x']\n"
+        = Some
+            ( [ "computer_use"; "windows"; "exes" ],
+              "invalid type: string \"x\", expected struct \
+               ComputerUseWindowsExeConfigToml" )
+     && err_path "[skills]\nconfig=['x']\n"
+        = Some
+            ( [ "skills"; "config" ],
+              "invalid type: string \"x\", expected struct SkillConfig" )
+     && err_path "[skills]\nconfig='x'\n"
+        = Some
+            ( [ "skills"; "config" ],
+              "invalid type: string \"x\", expected a sequence" )
+     (* requirements is_empty: unknown fields ignored everywhere *)
+     &&
+     let module Typed = Codex_config.Codex_config_requirements_typed_surface in
+     let empty src = Typed.requirements_toml_is_empty (parse_exn src) in
+     empty "[browser_use.default_origin_policy]\nfuture_key='x'\n"
+     && empty "[browser_use.origins.'https://a.test']\nfuture_key='x'\n"
+     && not (empty "[browser_use.default_origin_policy]\nauto_review='allow'\n")
+     && not
+          (empty
+             "[browser_use.origins.'https://a.test']\npersistent_approval=true\n")
+     && empty "[computer_use]\nfuture_key=1\n"
+     && empty "[computer_use.macos]\nfuture_key=1\n"
+     && empty "[computer_use.windows]\nfuture_key=1\n"
+     && empty "[computer_use.macos.bundle_ids]\n"
+     && not (empty "[computer_use.macos.bundle_ids]\n'a.app'='allow'\n")
+     && empty "[computer_use.windows]\nexes=[]\n"
+     && not (empty "[computer_use]\ndefault_app_access='allow'\n")
+     && empty "[in_app_browser]\nfuture_key=1\n"
+     && not
+          (empty
+             "[in_app_browser]\nallow_external_browser_settings_import=true\n"));
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

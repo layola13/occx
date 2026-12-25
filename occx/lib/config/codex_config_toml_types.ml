@@ -3363,7 +3363,7 @@ let rec check_value path check value =
           | Some r -> err path (Printf.sprintf "missing field `%s`" r)
           | None -> Ok ()))
   | FTableReq (name, _, _), v -> invalid_type path v ("struct " ^ name)
-  | FArrayTableReq (_name, required, fields), T.Array xs ->
+  | FArrayTableReq (name, required, fields), T.Array xs ->
       let rec go = function
         | [] -> Ok ()
         | T.Table entries :: rest -> (
@@ -3378,11 +3378,10 @@ let rec check_value path check value =
                 | Some r ->
                     err path (Printf.sprintf "missing field `%s`" r)
                 | None -> go rest))
-        | v :: _ -> invalid_type path v "a map"
+        | v :: _ -> invalid_type path v ("struct " ^ name)
       in
       go xs
-  | FArrayTableReq (name, _, _), v ->
-      invalid_type path v ("a sequence of struct " ^ name)
+  | FArrayTableReq (_name, _, _), v -> invalid_type path v "a sequence"
   | FMapOfReq (name, required, fields), T.Table entries ->
       check_map_values path entries (fun k v ->
           check_value (path @ [ k ])
@@ -3529,7 +3528,7 @@ and check_value_flat path check value =
           match v with
           | T.Table inner -> check_table_fields_flat path fields inner
           | _ -> invalid_type path v "a map")
-  | FArrayTableReq (_name, required, fields), T.Array xs ->
+  | FArrayTableReq (name, required, fields), T.Array xs ->
       (* present-field errors beat missing-required, as in the
          non-flat arms (round 26) *)
       let rec go = function
@@ -3546,7 +3545,7 @@ and check_value_flat path check value =
                 | Some r ->
                     err path (Printf.sprintf "missing field `%s`" r)
                 | None -> go rest))
-        | v :: _ -> invalid_type path v "a map"
+        | v :: _ -> invalid_type path v ("struct " ^ name)
       in
       go xs
   | FEnumMap variants, T.Table entries ->
