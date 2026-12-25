@@ -472,16 +472,24 @@ let managed_hooks_handler_count events =
       | _ -> acc)
     0 (entries_of events)
 
+(* Round 39: hooks is Box<HookEventsToml> upstream, so the derived
+   Debug renders the HookEventsToml struct, not TOML text.  The raw
+   table was validated before this is reached; an undecodable table
+   falls back to the default (all-empty) events. *)
 let managed_hooks_debug m =
-  let opt = function
-    | Some s -> Printf.sprintf "Some(%s)" (T.rust_debug_string s)
-    | None -> "None"
+  let hooks =
+    match
+      Codex_config_hook_handler_config.decode_events_toml m.hook_events
+    with
+    | Ok events -> events
+    | Error _ -> []
   in
-  Printf.sprintf
-    "ManagedHooksRequirementsToml { managed_dir: %s, \
-     windows_managed_dir: %s, hooks: %s }"
-    (opt m.managed_dir) (opt m.windows_managed_dir)
-    (T.to_string m.hook_events)
+  Codex_config_hook_handler_config.managed_hooks_debug
+    {
+      Codex_config_hook_handler_config.managed_dir = m.managed_dir;
+      windows_managed_dir = m.windows_managed_dir;
+      hooks;
+    }
 
 let managed_hooks_of_raw ~source raw =
   match get "hooks" raw with

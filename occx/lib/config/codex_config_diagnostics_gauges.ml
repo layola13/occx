@@ -585,10 +585,7 @@ let exit_status_success20 = function
    are stored lowercase by HeaderName. *)
 let header_map_debug20 entries =
   let render (name, value) =
-    let value_text =
-      if value.Exec_http.hv_sensitive then "Sensitive"
-      else Printf.sprintf "%S" value.Exec_http.hv_bytes
-    in
+    let value_text = Exec_http.header_value_debug value in
     Printf.sprintf "%s: %s"
       (Codex_toml.rust_debug_string (String.lowercase_ascii name))
       value_text
@@ -598,6 +595,5 @@ let header_map_debug20 entries =
 let precision20_remaining_long_tail =
   [ "sort_unstable equal-name gauge order (stable here)";
     "ExitStatus stopped/raw and Windows Display wording";
-    "HeaderMap Debug exact spacing/quoting vs http crate";
     "HeaderValue::from_str leading/trailing OWS handling \
      (no trim modelled, matching Exec_http body)" ]

@@ -173,6 +173,28 @@ let header_value_to_str v =
     v.hv_bytes;
   if !ok then Some v.hv_bytes else None
 
+(* http crate HeaderValue Debug: sensitive values render as the
+   bare word Sensitive; otherwise the value is double-quoted with
+   only the double quote escaped -- backslash and HTAB stay
+   verbatim, every non-visible-ASCII byte (obs-text included)
+   becomes \xNN with lowercase hex and no zero padding
+   (write!(f, "\\x{:x}", b)). *)
+let header_value_debug v =
+  if v.hv_sensitive then "Sensitive"
+  else
+    let buf = Buffer.create (String.length v.hv_bytes + 2) in
+    Buffer.add_char buf '"';
+    String.iter
+      (fun c ->
+        let code = Char.code c in
+        if c = '"' then Buffer.add_string buf "\\\""
+        else if code = 9 || (code >= 32 && code < 127) then
+          Buffer.add_char buf c
+        else Buffer.add_string buf (Printf.sprintf "\\x%x" code))
+      v.hv_bytes;
+    Buffer.add_char buf '"';
+    Buffer.contents buf
+
 let hm_empty : header_map = []
 
 let hm_append map name value =

@@ -7586,3 +7586,73 @@ grapheme-extend table is Unicode 15.1.0 while the Rust std table
 tracks its toolchain's Unicode version, so codepoints added
 after 15.1 may differ; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 39 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: derived Debug for the hook surface + http-crate
+HeaderValue Debug (round 38's two long-tail items).  39 new
+exact pins in one new check (11 HeaderValue, 1 HeaderMap,
+13 serde_json Value/Map, 2 HookFailurePolicy, 5 handler
+variants, 2 MatcherGroup, 2 HookEventsToml, 3 managed-hooks),
+plus the round-38 managed-hooks pin updated to the struct
+spelling.
+
+Production fixes from the deepened pins:
+- ManagedHooksRequirementsToml Debug rendered the hooks field
+  as TOML text (empty table gave "hooks:  }"); upstream hooks is
+  Box<HookEventsToml> deriving Debug.  New本体化 renderers in
+  codex_config_hook_handler_config: json_value_debug /
+  json_map_debug (serde_json Value/Map/Number derived Debug,
+  ryu spelling for f64 via ryu_format_finite, insertion order --
+  preserve_order is unified on workspace-wide via tui),
+  failure_policy_debug, handler_debug (Command/McpTool struct
+  variants in declaration order, async field name, Prompt/Agent
+  bare), matcher_group_debug, hook_events_debug (all 14 fields
+  in declaration order, snake_case names -- serde renames do not
+  apply to Debug), managed_hooks_debug.  The typed-surface
+  managed_hooks_debug decodes the raw table and delegates;
+  unknown flattened keys stay ignored, as upstream.
+- HeaderValue Debug is the http crate's own quoting, not %S:
+  sensitive renders as the bare word Sensitive, otherwise only
+  the double quote is escaped -- backslash and HTAB stay
+  verbatim, every non-visible-ASCII byte (obs-text included)
+  becomes \xNN with lowercase hex and no zero padding.
+  header_value_debug本体化 in codex_config_http_client_surface;
+  header_map_debug20 uses it.  No production %S remains in
+  config (only two comments naming the old deviation).
+  RequestIdSummary Debug stays rust_debug_string: upstream it
+  is debug_map over &str entries, not HeaderValue.
+
+ococ overlap registration (registration only, no linking):
+no verified ococ counterpart for hook derived Debug or
+http-crate HeaderValue quoting.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir to avoid the shared lock): config_test 253,
+upstream 147 (146 consistent / 1 drift / 0 blocked),
+requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: duplicate keys in a programmatically built
+raw table are not modeled as serde duplicate-field errors; the
+datetime Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; BTreeMap-valued fields
+other than application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; PathBuf Debug for non-UTF8 paths (byte \xNN escapes)
+is not modeled -- the shared spelling assumes valid UTF-8, as
+String fields guarantee; the grapheme-extend table is Unicode
+15.1.0 while the Rust std table tracks its toolchain's Unicode
+version, so codepoints added after 15.1 may differ; serde_json
+Number Debug for exponent-range f64 follows ryu_format_finite
+rather than a fresh crate golden; async transport / OAuth
+session manager / production-loader timing stay with their
+owning tracks.

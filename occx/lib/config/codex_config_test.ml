@@ -7238,8 +7238,7 @@ all "inv" (fun src -> err src = gateway_err)
      && Typed.managed_hooks_debug
           { Typed.managed_dir = Some "/e\xcc\x81"; windows_managed_dir = None;
             hook_events = T.Table [] }
-        = "ManagedHooksRequirementsToml { managed_dir: \
-           Some(\"/e\\u{301}\"), windows_managed_dir: None, hooks:  }"
+        = "ManagedHooksRequirementsToml { managed_dir: Some(\"/e\\u{301}\"), windows_managed_dir: None, hooks: HookEventsToml { pre_model_request: [], post_model_request: [], pre_tool_use: [], permission_request: [], post_tool_use: [], pre_compact: [], post_compact: [], session_start: [], session_end: [], user_prompt_submit: [], subagent_start: [], subagent_stop: [], stop: [], interrupt: [] } }"
      && Typed.request_header_debug
           (T.Table [ ("name", T.String "x-e\xcc\x81"); ("value", T.String "v") ])
         = "RequestHeaderToml { name: \"x-e\\u{301}\", value: \
@@ -7262,6 +7261,125 @@ all "inv" (fun src -> err src = gateway_err)
              = "remote thread config returned invalid auth cwd \
                 \"rel\\u{301}\": path is not absolute"
          | Ok _ -> false));
+
+
+  (* round 39: derived Debug for the hook surface + http-crate
+     HeaderValue Debug (round 38's two long-tail items).  Managed
+     hooks rendered the hooks field as TOML text; upstream it is
+     Box<HookEventsToml> deriving Debug, so the full struct
+     spelling (14 fields, MatcherGroup, handler variants,
+     serde_json Value/Map/Number for mcp_tool input) is now
+    本体化.  HeaderValue quoting is the http crate's own: only
+     the quote is escaped, backslash/tab verbatim, obs-text as
+     unpadded \xNN -- the last production %S is gone.
+     39 exact pins. *)
+  check "round39 hook derived debug and header value debug"
+    (let module Gauges = Codex_config.Codex_config_diagnostics_gauges in
+     let module HttpSurface = Codex_config.Codex_config_http_client_surface in
+     let module Typed =
+       Codex_config.Codex_config_requirements_typed_surface
+     in
+     let handler_of text =
+       match Hooks.decode_handler_toml (parse_exn text) with
+       | Ok h -> h
+       | Error _ -> Hooks.Prompt
+     in
+     let cmd_min_h =
+       handler_of "type = 'command'\ncommand = 'true'\n"
+     in
+     let cmd_full_h =
+       handler_of
+         "type = 'command'\ncommand = 'echo hi'\ncommandWindows = \
+          'echo win'\ntimeout = 5\nasync = true\nstatusMessage = \
+          'working'\nonFailure = 'block'\nincludeWorkspaceRoots = \
+          true\nadditionalContextLimit = 0\n"
+     in
+     let mcp_h =
+       handler_of
+         "type = 'mcp_tool'\nserver = 'srv'\ntool = 'lookup'\n\
+          timeout = 30\nonFailure = 'continue'\n\
+          additionalContextLimit = 10000\n[input]\nq = 'x'\nn = 3\n\
+          f = 1.5\nb = true\na = [1, 'y']\n[input.o]\n"
+     in
+     true
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = "hello"; hv_sensitive = false }
+        = "\"hello\""
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = "hello \"world\""; hv_sensitive = false }
+        = "\"hello \\\"world\\\"\""
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = "a\\b"; hv_sensitive = false }
+        = "\"a\\b\""
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = "a\tb"; hv_sensitive = false }
+        = "\"a	b\""
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = "\xe7\xbf\xbfhello"; hv_sensitive = false }
+        = "\"\\xe7\\xbf\\xbfhello\""
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = "\x80\xff"; hv_sensitive = false }
+        = "\"\\x80\\xff\""
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = "\x7f"; hv_sensitive = false }
+        = "\"\\x7f\""
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = "\x01\x1f"; hv_sensitive = false }
+        = "\"\\x1\\x1f\""
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = "password"; hv_sensitive = true }
+        = "Sensitive"
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = ""; hv_sensitive = false }
+        = "\"\""
+     && HttpSurface.header_value_debug { HttpSurface.hv_bytes = " ~"; hv_sensitive = false }
+        = "\" ~\""
+     && Gauges.header_map_debug20 [ ("X-Test", { HttpSurface.hv_bytes = "a\\b\x80"; hv_sensitive = false }) ]
+        = "{\"x-test\": \"a\\b\\x80\"}"
+     && Hooks.json_value_debug (Hooks.Json_null)
+        = "Null"
+     && Hooks.json_value_debug (Hooks.Json_bool true)
+        = "Bool(true)"
+     && Hooks.json_value_debug (Hooks.Json_bool false)
+        = "Bool(false)"
+     && Hooks.json_value_debug (Hooks.Json_int (-2L))
+        = "Number(-2)"
+     && Hooks.json_value_debug (Hooks.Json_uint (-1L))
+        = "Number(18446744073709551615)"
+     && Hooks.json_value_debug (Hooks.Json_float 1.0)
+        = "Number(1.0)"
+     && Hooks.json_value_debug (Hooks.Json_float 1.5)
+        = "Number(1.5)"
+     && Hooks.json_value_debug (Hooks.Json_float (-0.0))
+        = "Number(-0.0)"
+     && Hooks.json_value_debug (Hooks.Json_string "e\xcc\x81")
+        = "String(\"e\\u{301}\")"
+     && Hooks.json_value_debug (Hooks.Json_array [])
+        = "Array([])"
+     && Hooks.json_value_debug (Hooks.Json_object [])
+        = "Object({})"
+     && Hooks.json_value_debug (Hooks.Json_array [ Hooks.Json_int 1L; Hooks.Json_object [ ("k", Hooks.Json_null) ] ])
+        = "Array([Number(1), Object({\"k\": Null})])"
+     && Hooks.json_map_debug [ ("b", Hooks.Json_int 1L); ("a", Hooks.Json_int 2L) ]
+        = "{\"b\": Number(1), \"a\": Number(2)}"
+     && Hooks.failure_policy_debug Hooks.Continue
+        = "Continue"
+     && Hooks.failure_policy_debug Hooks.Block
+        = "Block"
+     && Hooks.handler_debug cmd_full_h
+        = "Command { command: \"echo hi\", command_windows: Some(\"echo win\"), timeout_sec: Some(5), async: true, status_message: Some(\"working\"), on_failure: Some(Block), include_workspace_roots: true, additional_context_limit: Some(0) }"
+     && Hooks.handler_debug cmd_min_h
+        = "Command { command: \"true\", command_windows: None, timeout_sec: None, async: false, status_message: None, on_failure: None, include_workspace_roots: false, additional_context_limit: None }"
+     && Hooks.handler_debug mcp_h
+        = "McpTool { server: \"srv\", tool: \"lookup\", input: {\"q\": String(\"x\"), \"n\": Number(3), \"f\": Number(1.5), \"b\": Bool(true), \"a\": Array([Number(1), String(\"y\")]), \"o\": Object({})}, timeout_sec: Some(30), status_message: None, on_failure: Some(Continue), include_workspace_roots: false, additional_context_limit: Some(10000) }"
+     && Hooks.handler_debug Hooks.Prompt
+        = "Prompt"
+     && Hooks.handler_debug Hooks.Agent
+        = "Agent"
+     && Hooks.matcher_group_debug { Hooks.matcher = Some "Bash"; hooks = [ cmd_min_h; Hooks.Prompt; Hooks.Agent ] }
+        = "MatcherGroup { matcher: Some(\"Bash\"), hooks: [Command { command: \"true\", command_windows: None, timeout_sec: None, async: false, status_message: None, on_failure: None, include_workspace_roots: false, additional_context_limit: None }, Prompt, Agent] }"
+     && Hooks.matcher_group_debug { Hooks.matcher = None; hooks = [] }
+        = "MatcherGroup { matcher: None, hooks: [] }"
+     && Hooks.hook_events_debug []
+        = "HookEventsToml { pre_model_request: [], post_model_request: [], pre_tool_use: [], permission_request: [], post_tool_use: [], pre_compact: [], post_compact: [], session_start: [], session_end: [], user_prompt_submit: [], subagent_start: [], subagent_stop: [], stop: [], interrupt: [] }"
+     && Hooks.hook_events_debug [ ("PreToolUse", [ { Hooks.matcher = Some "Bash"; hooks = [ cmd_min_h; Hooks.Prompt; Hooks.Agent ] } ]) ]
+        = "HookEventsToml { pre_model_request: [], post_model_request: [], pre_tool_use: [MatcherGroup { matcher: Some(\"Bash\"), hooks: [Command { command: \"true\", command_windows: None, timeout_sec: None, async: false, status_message: None, on_failure: None, include_workspace_roots: false, additional_context_limit: None }, Prompt, Agent] }], permission_request: [], post_tool_use: [], pre_compact: [], post_compact: [], session_start: [], session_end: [], user_prompt_submit: [], subagent_start: [], subagent_stop: [], stop: [], interrupt: [] }"
+     && Typed.managed_hooks_debug { Typed.managed_dir = Some "/e\xcc\x81"; windows_managed_dir = None; hook_events = T.Table [] }
+        = "ManagedHooksRequirementsToml { managed_dir: Some(\"/e\\u{301}\"), windows_managed_dir: None, hooks: HookEventsToml { pre_model_request: [], post_model_request: [], pre_tool_use: [], permission_request: [], post_tool_use: [], pre_compact: [], post_compact: [], session_start: [], session_end: [], user_prompt_submit: [], subagent_start: [], subagent_stop: [], stop: [], interrupt: [] } }"
+     && Typed.managed_hooks_debug { Typed.managed_dir = None; windows_managed_dir = Some "/win"; hook_events = parse_exn "Stop = [{ hooks = [{ type = 'command', command = 'true' }] }]\nBogus = 1\n" }
+        = "ManagedHooksRequirementsToml { managed_dir: None, windows_managed_dir: Some(\"/win\"), hooks: HookEventsToml { pre_model_request: [], post_model_request: [], pre_tool_use: [], permission_request: [], post_tool_use: [], pre_compact: [], post_compact: [], session_start: [], session_end: [], user_prompt_submit: [], subagent_start: [], subagent_stop: [], stop: [MatcherGroup { matcher: None, hooks: [Command { command: \"true\", command_windows: None, timeout_sec: None, async: false, status_message: None, on_failure: None, include_workspace_roots: false, additional_context_limit: None }] }], interrupt: [] } }"
+     && (match Hooks.decode_managed_hooks_requirements_toml (parse_exn "managed_dir = '/m'\n") with Ok m -> Hooks.managed_hooks_debug m | Error e -> e)
+        = "ManagedHooksRequirementsToml { managed_dir: Some(\"/m\"), windows_managed_dir: None, hooks: HookEventsToml { pre_model_request: [], post_model_request: [], pre_tool_use: [], permission_request: [], post_tool_use: [], pre_compact: [], post_compact: [], session_start: [], session_end: [], user_prompt_submit: [], subagent_start: [], subagent_stop: [], stop: [], interrupt: [] } }");
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

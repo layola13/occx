@@ -449,3 +449,128 @@ let handler_to_json = function
         | None -> [])
   | Prompt -> Json_object [ ("type", Json_string "prompt") ]
   | Agent -> Json_object [ ("type", Json_string "agent") ]
+
+(* ---------- derived Debug exactness (round 39) ----------
+
+   HookEventsToml / MatcherGroup / HookHandlerConfig /
+   HookFailurePolicy all derive Debug upstream
+   (protocol/src/hooks.rs), as does ManagedHooksRequirementsToml
+   (config/src/hook_config.rs, hooks: Box<HookEventsToml> -- Box
+   Debug forwards to the inner value).  Field order is the
+   declaration order, serde renames do not apply, and the
+   mcp_tool input is a serde_json::Map<String, Value>: Value
+   derives Debug (Null / Bool(..) / Number(..) / String(..) /
+   Array([..]) / Object({..})), Map Debug is the debug_map
+   spelling, and Number Debug is its Display (ryu spelling for
+   f64, via the round-15 ryu_format_finite).  preserve_order is
+   unified on workspace-wide (tui enables it), so Map keeps
+   insertion order. *)
+
+let opt_debug render = function
+  | Some value -> "Some(" ^ render value ^ ")"
+  | None -> "None"
+
+let rec json_value_debug = function
+  | Json_null -> "Null"
+  | Json_bool b -> Printf.sprintf "Bool(%b)" b
+  | Json_int i -> Printf.sprintf "Number(%Ld)" i
+  | Json_uint bits -> Printf.sprintf "Number(%Lu)" bits
+  | Json_float f ->
+      let text =
+        match
+          Codex_config_ecma_regexp_json_rendering.ryu_format_finite f
+        with
+        | Some text -> text
+        | None -> T.rust_float_display f
+      in
+      "Number(" ^ text ^ ")"
+  | Json_string s -> "String(" ^ T.rust_debug_string s ^ ")"
+  | Json_array items ->
+      "Array([" ^ String.concat ", " (List.map json_value_debug items)
+      ^ "])"
+  | Json_object entries -> "Object(" ^ json_map_debug entries ^ ")"
+
+and json_map_debug entries =
+  "{"
+  ^ String.concat ", "
+      (List.map
+         (fun (k, v) ->
+           T.rust_debug_string k ^ ": " ^ json_value_debug v)
+         entries)
+  ^ "}"
+
+let failure_policy_debug = function Continue -> "Continue" | Block -> "Block"
+
+let handler_debug = function
+  | Command c ->
+      Printf.sprintf
+        "Command { command: %s, command_windows: %s, timeout_sec: %s, \
+         async: %b, status_message: %s, on_failure: %s, \
+         include_workspace_roots: %b, additional_context_limit: %s }"
+        (T.rust_debug_string c.command)
+        (opt_debug T.rust_debug_string c.command_windows)
+        (opt_debug (Printf.sprintf "%Ld") c.timeout_sec)
+        c.async_
+        (opt_debug T.rust_debug_string c.status_message)
+        (opt_debug failure_policy_debug c.on_failure)
+        c.include_workspace_roots
+        (opt_debug string_of_int c.additional_context_limit)
+  | Mcp_tool m ->
+      Printf.sprintf
+        "McpTool { server: %s, tool: %s, input: %s, timeout_sec: %s, \
+         status_message: %s, on_failure: %s, \
+         include_workspace_roots: %b, additional_context_limit: %s }"
+        (T.rust_debug_string m.server) (T.rust_debug_string m.tool)
+        (json_map_debug m.input)
+        (opt_debug (Printf.sprintf "%Ld") m.timeout_sec)
+        (opt_debug T.rust_debug_string m.status_message)
+        (opt_debug failure_policy_debug m.on_failure)
+        m.include_workspace_roots
+        (opt_debug string_of_int m.additional_context_limit)
+  | Prompt -> "Prompt"
+  | Agent -> "Agent"
+
+let matcher_group_debug (group : matcher_group) =
+  Printf.sprintf "MatcherGroup { matcher: %s, hooks: [%s] }"
+    (opt_debug T.rust_debug_string group.matcher)
+    (String.concat ", " (List.map handler_debug group.hooks))
+
+(* Rust field names in declaration order, paired with the serde
+   event names hook_events is keyed by. *)
+let hook_event_debug_fields =
+  [
+    ("PreModelRequest", "pre_model_request");
+    ("PostModelRequest", "post_model_request");
+    ("PreToolUse", "pre_tool_use");
+    ("PermissionRequest", "permission_request");
+    ("PostToolUse", "post_tool_use");
+    ("PreCompact", "pre_compact");
+    ("PostCompact", "post_compact");
+    ("SessionStart", "session_start");
+    ("SessionEnd", "session_end");
+    ("UserPromptSubmit", "user_prompt_submit");
+    ("SubagentStart", "subagent_start");
+    ("SubagentStop", "subagent_stop");
+    ("Stop", "stop");
+    ("Interrupt", "interrupt");
+  ]
+
+let hook_events_debug (events : hook_events) =
+  "HookEventsToml { "
+  ^ String.concat ", "
+      (List.map
+         (fun (event, field) ->
+           field ^ ": ["
+           ^ String.concat ", "
+               (List.map matcher_group_debug (groups_for events event))
+           ^ "]")
+         hook_event_debug_fields)
+  ^ " }"
+
+let managed_hooks_debug (m : managed_hooks_requirements) =
+  Printf.sprintf
+    "ManagedHooksRequirementsToml { managed_dir: %s, \
+     windows_managed_dir: %s, hooks: %s }"
+    (opt_debug T.rust_debug_string m.managed_dir)
+    (opt_debug T.rust_debug_string m.windows_managed_dir)
+    (hook_events_debug m.hooks)
