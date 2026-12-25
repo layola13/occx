@@ -516,6 +516,110 @@ let home_read_failed_message path err =
    a warning and continue. Contents are lossy UTF-8, trimmed;
    the first non-empty trimmed candidate wins with its path as
    source. Empty/whitespace candidates fall through. *)
+(* String::from_utf8_lossy + str::trim: invalid sequences become
+   U+FFFD (maximal-subpart replacement) and trimming removes
+   Unicode White_Space, not only ASCII blanks. *)
+let home_utf8_lossy bytes =
+  let n = String.length bytes in
+  let buf = Buffer.create (n + 8) in
+  let replacement = "\xef\xbf\xbd" in
+  let cont i = i < n && Char.code bytes.[i] land 0xc0 = 0x80 in
+  let rec go i =
+    if i < n then begin
+      let b = Char.code bytes.[i] in
+      if b < 0x80 then begin
+        Buffer.add_char buf bytes.[i];
+        go (i + 1)
+      end
+      else if b >= 0xc2 && b <= 0xdf && cont (i + 1) then begin
+        Buffer.add_substring buf bytes i 2;
+        go (i + 2)
+      end
+      else if
+        b >= 0xe0 && b <= 0xef && cont (i + 1) && cont (i + 2)
+        && (b <> 0xe0 || Char.code bytes.[i + 1] >= 0xa0)
+        && (b <> 0xed || Char.code bytes.[i + 1] <= 0x9f)
+      then begin
+        Buffer.add_substring buf bytes i 3;
+        go (i + 3)
+      end
+      else if
+        b >= 0xf0 && b <= 0xf4 && cont (i + 1) && cont (i + 2)
+        && cont (i + 3)
+        && (b <> 0xf0 || Char.code bytes.[i + 1] >= 0x90)
+        && (b <> 0xf4 || Char.code bytes.[i + 1] <= 0x8f)
+      then begin
+        Buffer.add_substring buf bytes i 4;
+        go (i + 4)
+      end
+      else begin
+        Buffer.add_string buf replacement;
+        (* Consume the maximal valid subpart of the sequence. *)
+        let advance =
+          if b >= 0xc2 && b <= 0xdf then 1
+          else if b >= 0xe0 && b <= 0xef && cont (i + 1) then 2
+          else if
+            b >= 0xf0 && b <= 0xf4 && cont (i + 1) && cont (i + 2)
+          then 3
+          else 1
+        in
+        go (i + advance)
+      end
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let home_is_white_space cp =
+  (cp >= 0x09 && cp <= 0x0d)
+  || cp = 0x20 || cp = 0x85 || cp = 0xa0 || cp = 0x1680
+  || (cp >= 0x2000 && cp <= 0x200a)
+  || cp = 0x2028 || cp = 0x2029 || cp = 0x202f || cp = 0x205f
+  || cp = 0x3000
+
+let home_trim text =
+  let n = String.length text in
+  let decode i =
+    let b = Char.code text.[i] in
+    if b < 0x80 then (b, 1)
+    else if b < 0xe0 && i + 1 < n then
+      (((b land 0x1f) lsl 6) lor (Char.code text.[i + 1] land 0x3f), 2)
+    else if b < 0xf0 && i + 2 < n then
+      ( ((b land 0x0f) lsl 12)
+        lor ((Char.code text.[i + 1] land 0x3f) lsl 6)
+        lor (Char.code text.[i + 2] land 0x3f),
+        3 )
+    else if i + 3 < n then
+      ( ((b land 0x07) lsl 18)
+        lor ((Char.code text.[i + 1] land 0x3f) lsl 12)
+        lor ((Char.code text.[i + 2] land 0x3f) lsl 6)
+        lor (Char.code text.[i + 3] land 0x3f),
+        4 )
+    else (b, 1)
+  in
+  let lo = ref 0 in
+  let continue = ref true in
+  while !continue && !lo < n do
+    let cp, len = decode !lo in
+    if home_is_white_space cp then lo := !lo + len
+    else continue := false
+  done;
+  let hi = ref n in
+  continue := true;
+  while !continue && !hi > !lo do
+    (* Step back over continuation bytes to the scalar start. *)
+    let start = ref (!hi - 1) in
+    while
+      !start > !lo && Char.code text.[!start] land 0xc0 = 0x80
+    do
+      decr start
+    done;
+    let cp, _ = decode !start in
+    if home_is_white_space cp then hi := !start
+    else continue := false
+  done;
+  String.sub text !lo (!hi - !lo)
+
 type home_candidate_result =
   | Home_not_file
   | Home_not_found
@@ -537,7 +641,7 @@ let home_load ~codex_home results =
         | Home_io_error err ->
             go (home_read_failed_message path err :: warnings) rest
         | Home_contents contents ->
-            let trimmed = U.trim contents in
+            let trimmed = home_trim (home_utf8_lossy contents) in
             if trimmed = "" then go warnings rest
             else
               { home_instructions = Some (trimmed, path);
@@ -638,7 +742,31 @@ let home_resolve_plan ~codex_home_env ~home_dir =
       | None -> Home_error ("not_found", home_no_home_message))
 
 (* Real filesystem execution, upstream order and wording. *)
+let home_absolutize path =
+  (* AbsolutePathBuf::from_absolute_path: relative paths resolve
+     against the cwd and ./.. components normalize away (a .. at
+     the root stays at the root). *)
+  let joined =
+    if path <> "" && path.[0] = '/' then path
+    else Sys.getcwd () ^ "/" ^ path
+  in
+  let parts =
+    List.fold_left
+      (fun acc part ->
+        match part with
+        | "" | "." -> acc
+        | ".." -> ( match acc with [] -> [] | _ :: rest -> rest)
+        | part -> part :: acc)
+      [] (String.split_on_char '/' joined)
+  in
+  "/" ^ String.concat "/" (List.rev parts)
+
 let find_codex_home_from_env codex_home_env =
+  let codex_home_env =
+    match codex_home_env with
+    | Some value when U.utf8_is_valid value -> Some value
+    | _ -> None
+  in
   match codex_home_env with
   | Some value when value <> "" -> (
       match Unix.stat value with
@@ -661,7 +789,8 @@ let find_codex_home_from_env codex_home_env =
                       (Unix.error_message err) ))
   | _ -> (
       match Sys.getenv_opt "HOME" with
-      | Some home when home <> "" -> Ok (home ^ "/.codex")
+      | Some home when home <> "" ->
+          Ok (home_absolutize (home ^ "/.codex"))
       | _ -> Error ("not_found", home_no_home_message))
 
 let find_codex_home () =
@@ -684,7 +813,7 @@ type build_info = {
 }
 
 let build_info_zero_version =
-  { Local_providers.sv_major = 0; sv_minor = 0; sv_patch = 0; sv_pre = [] }
+  { Local_providers.sv_major = 0; sv_minor = 0; sv_patch = 0; sv_pre = []; sv_build = [] }
 
 let build_info_is_source info =
   info.bi_version.Local_providers.sv_major = 0

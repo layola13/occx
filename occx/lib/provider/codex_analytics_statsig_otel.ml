@@ -1558,7 +1558,16 @@ let debug_first_header headers name =
     | [] -> None
     | (n, value) :: rest ->
         if lowercase n = name then
-          if Codex_encoding_utilities.utf8_is_valid value then Some value else None
+          (* HeaderValue::to_str: visible ASCII (and tab) only;
+             valid UTF-8 beyond ASCII is still unreadable. *)
+          if
+            String.for_all
+              (fun c ->
+                let code = Char.code c in
+                code = 9 || (code >= 32 && code <= 126))
+              value
+          then Some value
+          else None
         else go rest
   in
   go headers
@@ -1596,13 +1605,54 @@ let response_debug_default =
 
 (* x-error-json: standard base64 of {"error":{"code":...}};
    any failure in the chain yields None, never an error. *)
+(* base64 STANDARD engine: padded, '+'/'/' alphabet only;
+   url-safe '-'/'_' and unpadded spellings are rejected. *)
+let debug_standard_base64_decode encoded =
+  let n = String.length encoded in
+  if n mod 4 <> 0 then None
+  else begin
+    let value c =
+      match c with
+      | 'A' .. 'Z' -> Char.code c - Char.code 'A'
+      | 'a' .. 'z' -> Char.code c - Char.code 'a' + 26
+      | '0' .. '9' -> Char.code c - Char.code '0' + 52
+      | '+' -> 62
+      | '/' -> 63
+      | _ -> -1
+    in
+    let pad =
+      if n >= 2 && encoded.[n - 1] = '=' && encoded.[n - 2] = '=' then 2
+      else if n >= 1 && encoded.[n - 1] = '=' then 1
+      else 0
+    in
+    let buf = Buffer.create (n / 4 * 3) in
+    let ok = ref true in
+    let i = ref 0 in
+    while !ok && !i < n do
+      let last = !i + 4 = n in
+      let take = if last then 4 - pad else 4 in
+      let vs = Array.init 4 (fun k -> if k < take then value encoded.[!i + k] else 0) in
+      if Array.exists (fun v -> v < 0) vs then ok := false
+      else begin
+        Buffer.add_char buf (Char.chr ((vs.(0) lsl 2) lor (vs.(1) lsr 4)));
+        if take > 2 then
+          Buffer.add_char buf
+            (Char.chr (((vs.(1) land 15) lsl 4) lor (vs.(2) lsr 2)));
+        if take > 3 then
+          Buffer.add_char buf (Char.chr (((vs.(2) land 3) lsl 6) lor vs.(3)))
+      end;
+      i := !i + 4
+    done;
+    if !ok then Some (Buffer.contents buf) else None
+  end
+
 let debug_auth_error_code headers =
   match debug_first_header headers "x-error-json" with
   | None -> None
   | Some encoded -> (
-      match Codex_encoding_utilities.base64url_decode encoded with
-      | Error _ -> None
-      | Ok decoded -> (
+      match debug_standard_base64_decode encoded with
+      | None -> None
+      | Some decoded -> (
           match Codex_json.of_string decoded with
           | Ok json -> (
               match Codex_json.get "error" json with
@@ -1642,7 +1692,8 @@ let telemetry_api_error_message ~kind ~status ~detail =
   | "Transport" -> detail
   | "Api" -> Printf.sprintf "api error %d" status
   | "Stream" -> detail
-  | "WebsocketMessageTooLarge" -> detail
+  | "WebsocketMessageTooLarge" ->
+      "websocket request exceeds the peer's message size limit"
   | "ContentFilter" -> "Incomplete response returned, reason: content_filter"
   | "ResponseIncomplete" -> "incomplete response"
   | "ContextWindowExceeded" -> "context window exceeded"

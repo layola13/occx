@@ -3124,7 +3124,7 @@ let () =
      && d "no delay here" = None);
   check "unit ollama responses version cutoff and host root"
     (let module L = P.Codex_local_providers_websocket in
-     let v a b c = { L.sv_major = a; sv_minor = b; sv_patch = c; sv_pre = [] } in
+     let v a b c = { L.sv_major = a; sv_minor = b; sv_patch = c; sv_pre = []; sv_build = [] } in
      L.ollama_supports_responses (v 0 0 0)
      && not (L.ollama_supports_responses (v 0 13 3))
      && L.ollama_supports_responses (v 0 13 4)
@@ -18491,6 +18491,36 @@ let () =
      && A.turn_cost_microusd "1.2345678" = Some 1234568L
      && A.websocket_connect_success None false
      && X.production_agrees () && X.registry_count = 61);
+
+  check "r55 install home build execution"
+    (let module X =
+       P.Codex_provider_install_home_build_execution_semantics
+     in
+     let module L = P.Codex_local_providers_websocket in
+     let module V = P.Codex_voice_host_install_context in
+     (match L.semver_parse "1.0.0-rc.1+build.01" with
+      | Some version -> L.semver_to_string version = "1.0.0-rc.1+build.01"
+      | None -> false)
+     && L.semver_parse "1.0.0-01" = None
+     && V.ic_parent "/" = None
+     && V.ic_starts_with ~prefix:"/" "/usr/local/bin/codex"
+     && X.model_environment_parse "ENV007" = Ok 7L
+     && X.production_agrees () && X.registry_count = 69);
+
+  check "r55 direct timing debug execution"
+    (let module X =
+       P.Codex_provider_direct_timing_debug_execution_semantics
+     in
+     let module A = P.Codex_attachment_diagnostics_timing in
+     A.path_join (A.path_work [] 0 5 A.Work_tools) 5 9
+       (A.path_work [] 0 7 A.Work_sampling)
+     = [ { A.seg_start = 0; seg_end = 7; seg_kind = A.Work_sampling;
+           seg_reviews = [] };
+         { A.seg_start = 7; seg_end = 9; seg_kind = A.Work_tools;
+           seg_reviews = [] } ]
+     && X.telemetry_api_message X.Api_websocket_message_too_large
+        = "websocket request exceeds the peer's message size limit"
+     && X.production_agrees () && X.registry_count = 56);
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

@@ -228,7 +228,9 @@
   codex_provider_message_history_execution_semantics
   codex_provider_graph_attachment_headers_execution_semantics
   codex_provider_connector_runtime_policy_execution_semantics
-  codex_provider_otel_session_telemetry_execution_semantics))
+  codex_provider_otel_session_telemetry_execution_semantics
+  codex_provider_install_home_build_execution_semantics
+  codex_provider_direct_timing_debug_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

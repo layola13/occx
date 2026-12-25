@@ -365,10 +365,10 @@ let precision_r18_checks =
      | _ -> false);
     ("ollama version gate",
      ollama_supports_responses
-       { sv_major = 0; sv_minor = 0; sv_patch = 0; sv_pre = [] }
+       { sv_major = 0; sv_minor = 0; sv_patch = 0; sv_pre = []; sv_build = [] }
      && not
           (ollama_supports_responses
-             { sv_major = 0; sv_minor = 13; sv_patch = 3; sv_pre = [] })
+             { sv_major = 0; sv_minor = 13; sv_patch = 3; sv_pre = []; sv_build = [] })
      && ollama_supports_responses ollama_min_responses_version);
     ("ollama pull double success",
      let state = pull_stream_create () in

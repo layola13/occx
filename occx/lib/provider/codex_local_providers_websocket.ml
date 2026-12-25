@@ -369,13 +369,35 @@ type semver = {
   sv_minor : int;
   sv_patch : int;
   sv_pre : string list;
+  sv_build : string list;
 }
 
 let semver_parse s =
-  let no_build =
+  (* semver crate Version::parse: build metadata after the first
+     '+' is validated and retained for Display (ignored only by
+     ordering); prerelease/build identifiers are dot-separated
+     ASCII alphanumeric/hyphen, never empty, and numeric
+     prerelease identifiers carry no leading zero. *)
+  let ident_ok ident =
+    ident <> ""
+    && String.for_all
+         (fun c ->
+           (c >= '0' && c <= '9')
+           || (c >= 'a' && c <= 'z')
+           || (c >= 'A' && c <= 'Z')
+           || c = '-')
+         ident
+  in
+  let numeric ident =
+    String.for_all (fun c -> c >= '0' && c <= '9') ident
+  in
+  let no_build, build =
     match String.index_opt s '+' with
-    | Some i -> String.sub s 0 i
-    | None -> s
+    | Some i ->
+        ( String.sub s 0 i,
+          String.split_on_char '.'
+            (String.sub s (i + 1) (String.length s - i - 1)) )
+    | None -> (s, [])
   in
   let core, pre =
     match String.index_opt no_build '-' with
@@ -391,24 +413,31 @@ let semver_parse s =
     else if
       String.length part > 1 && part.[0] = '0'
     then None
-    else
-      let rec digits i =
-        i = String.length part
-        || (part.[i] >= '0' && part.[i] <= '9' && digits (i + 1))
-      in
-      if digits 0 then int_of_string_opt part else None
+    else if numeric part then int_of_string_opt part
+    else None
   in
+  let pre_ok =
+    List.for_all
+      (fun ident ->
+        ident_ok ident
+        && not
+             (numeric ident && String.length ident > 1
+             && ident.[0] = '0'))
+      pre
+  in
+  let build_ok = List.for_all ident_ok build in
   match String.split_on_char '.' core with
   | [ a; b; c ] -> (
       match (num a, num b, num c) with
       | Some major, Some minor, Some patch ->
-          if List.exists (fun p -> p = "") pre then None
-          else
+          if pre_ok && build_ok then
             Some
               { sv_major = major;
                 sv_minor = minor;
                 sv_patch = patch;
-                sv_pre = pre }
+                sv_pre = pre;
+                sv_build = build }
+          else None
       | _ -> None)
   | _ -> None
 
@@ -441,10 +470,13 @@ let semver_compare a b =
         go pa pb
 
 let semver_to_string v =
-  Printf.sprintf "%d.%d.%d%s" v.sv_major v.sv_minor v.sv_patch
+  Printf.sprintf "%d.%d.%d%s%s" v.sv_major v.sv_minor v.sv_patch
     (match v.sv_pre with
      | [] -> ""
      | pre -> "-" ^ String.concat "." pre)
+    (match v.sv_build with
+     | [] -> ""
+     | build -> "+" ^ String.concat "." build)
 
 (* fetch_version: non-success -> Ok(None); missing/non-string
    version -> Ok(None); the string is trimmed, then every
@@ -478,7 +510,7 @@ let ollama_fetch_version_verdict = function
    counts as supporting. ensure_responses_supported: missing
    version is Ok; too old errors with both versions spelled. *)
 let ollama_min_responses_version =
-  { sv_major = 0; sv_minor = 13; sv_patch = 4; sv_pre = [] }
+  { sv_major = 0; sv_minor = 13; sv_patch = 4; sv_pre = []; sv_build = [] }
 
 let ollama_supports_responses v =
   (v.sv_major = 0 && v.sv_minor = 0 && v.sv_patch = 0

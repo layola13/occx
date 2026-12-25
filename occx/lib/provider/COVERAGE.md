@@ -8243,3 +8243,76 @@ callbacks with the same ordering.  Overlap registered only:
 shaping from Codex_connector_runtime, Codex_connectors,
 Codex_analytics_events_traces and Codex_string_truncation;
 nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 55: install/home/build + direct timing/debug execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_install_home_build_execution_semantics 812,
+codex_provider_direct_timing_debug_execution_semantics 643)
+transcribe the executing layer earlier rounds left as shaping
+over supplied state — install-context/src/lib.rs whole
+(env-override precedence incl. empty values, OnceLock current,
+layout discovery incl. Windows root layoutVersion/entrypoint
+with fall-through and the MacOS CodexCLI.app arm, standalone/
+Brew/Other ladder, executable stamp, manifest strict serde,
+rg/bundled-resource/code-mode-host resolution) plus
+codex-home instructions whole (candidate walk, lossy UTF-8,
+Unicode trim, last-good retention, once-per-active warnings)
+plus utils/home-dir find_codex_home (non-UTF8/empty env unset,
+metadata/canonicalize kinds and wordings, default absolutized)
+plus build-info whole (OnceLock first-wins, resolve,
+from_version, display spellings, serde strict decode,
+build_id) plus environment-id/model-facing env spelling
+(padded groups of three, case-insensitive prefix, exact width)
+plus utils/critical-path whole (append clipping, empty drop,
+depth collapse to Unknown from origin, latest tie, join
+releasing-branch resume as Tools, exclusive durations with
+Overhead gaps, sampling-engine intact-only, review-overhead
+union/incompleteness) plus review/sampling state machines
+plus direct-tool-timing recorder/runtime gate guard lifetimes
+plus turn-milestones watches plus tool-call-id plus
+response-debug-context whole (first header, visible-ASCII
+readability, empty-ID vs empty-auth-error split, preferred
+order, standard-base64 error.code chain, transport/api gates,
+all telemetry spellings).  69+56 registry entries.  Production
+deviations fixed: semver retains and renders build metadata
+and validates prerelease/build identifiers (numeric prerelease
+leading zeros and invalid characters were accepted, +build was
+dropped from Display), install Path parent/starts_with/join/
+file_name follow component semantics (root parent, root prefix,
+absolute join replacement, trailing separators), package
+manifest duplicate version is rejected (serde derive),
+home instructions decode lossy UTF-8 and trim Unicode
+White_Space (was ASCII-only over raw bytes), find_codex_home
+treats non-UTF8 CODEX_HOME as unset and absolutizes a relative
+HOME, critical-path append clips overlap and drops empty
+segments (was appending raw), join selects the releasing
+branch and resumes as Tools (was concatenating both branches
+plus an Unknown tail), work kinds gain sampling/compaction/
+overhead and durations attribution is production, debug
+headers require visible ASCII (valid non-ASCII UTF-8 was
+accepted), x-error-json requires padded standard base64
+(url-safe/unpadded were accepted), and the websocket-too-large
+telemetry message is the upstream Display wording.  DEMO
+web_search/default tool supply and the permissions bridge
+untouched.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider55 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r55
+(provider selftest target) passes; codex_provider_selftest
+688 ok lines, all self-checks passed (2 new: semver build/
+strict idents + Path root semantics + env-id parse; critical
+join branch selection + websocket telemetry wording).
+Remaining shallow surface: 0 registered functions run through
+the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; filesystem/env/clock
+primitives are host callbacks with the same ordering.  Overlap
+registered only: shaping from Codex_voice_host_install_context,
+Codex_remote_client_home, Codex_attachment_diagnostics_timing,
+Codex_statsig_cloud_config_webrtc and
+Codex_analytics_statsig_otel; nothing replaced.  ococ overlap
+unchanged.

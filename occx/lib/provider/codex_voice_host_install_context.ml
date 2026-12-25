@@ -501,11 +501,26 @@ let ic_override_env_names =
 (* Path helpers over '/'-separated absolute paths (canonical
    form is the caller's; verdicts mirror Path semantics). *)
 let ic_parent path =
-  match String.rindex_opt path '/' with
-  | None -> None
-  | Some 0 -> Some "/"
-  | Some i -> Some (String.sub path 0 i)
+  (* Path::parent: "/" has none, a bare name's parent is "",
+     "/name"'s parent is "/".  Trailing separators are ignored
+     by component parsing upstream. *)
+  let n = ref (String.length path) in
+  while !n > 1 && path.[!n - 1] = '/' do
+    decr n
+  done;
+  let path = String.sub path 0 !n in
+  if path = "/" || path = "" then None
+  else
+    match String.rindex_opt path '/' with
+    | None -> Some ""
+    | Some 0 -> Some "/"
+    | Some i -> Some (String.sub path 0 i)
 let ic_file_name path =
+  let n = ref (String.length path) in
+  while !n > 1 && path.[!n - 1] = '/' do
+    decr n
+  done;
+  let path = String.sub path 0 !n in
   match String.rindex_opt path '/' with
   | None -> Some path
   | Some i ->
@@ -514,11 +529,20 @@ let ic_file_name path =
       in
       if name = "" then None else Some name
 let ic_join dir name =
-  if dir = "/" then "/" ^ name else dir ^ "/" ^ name
+  (* Path::join: an absolute name replaces the base entirely. *)
+  if name <> "" && name.[0] = '/' then name
+  else if dir = "" then name
+  else if dir.[String.length dir - 1] = '/' then dir ^ name
+  else dir ^ "/" ^ name
 let ic_starts_with ~prefix path =
-  U.starts_with ~prefix path
-  && (String.length path = String.length prefix
-     || path.[String.length prefix] = '/')
+  (* Path::starts_with is component-wise: "/" prefixes every
+     absolute path, "/opt/homebrew" does not prefix
+     "/opt/homebrew2". *)
+  if prefix = "/" then path <> "" && path.[0] = '/'
+  else
+    U.starts_with ~prefix path
+    && (String.length path = String.length prefix
+       || path.[String.length prefix] = '/')
 type ic_package_layout = {
   ic_package_dir : string;
   ic_bin_dir : string;
@@ -673,10 +697,17 @@ let ic_package_manifest_version ~layout ~read_file =
       | Some contents -> (
           match J.of_string contents with
           | Error _ -> None
-          | Ok json -> (
-              match J.get_string "version" json with
-              | None -> None
-              | Some version -> Local_providers.semver_parse version)))
+          | Ok (J.Obj fields) -> (
+              (* serde derive: unknown fields ignored, a duplicate
+                 known field is an error, version must be a string
+                 holding a strict semver. *)
+              match
+                List.filter (fun (key, _) -> key = "version") fields
+              with
+              | [ (_, J.Str version) ] ->
+                  Local_providers.semver_parse version
+              | _ -> None)
+          | Ok _ -> None))
 (* rg_command: package path_dir rg, then standalone
    resources rg, then bare default; bundled only if file. *)
 let ic_rg_command ~layout ~method_ ~is_file ~windows =

@@ -1756,9 +1756,22 @@ let header_first headers name =
       if lowercase key = name then Some value else None)
     headers
 
+let header_text_value value =
+  (* HeaderValue::to_str: visible ASCII (and tab) only. *)
+  if
+    String.for_all
+      (fun c ->
+        let code = Char.code c in
+        code = 9 || (code >= 32 && code <= 126))
+      value
+  then Some value
+  else None
+
 let request_id_value headers name =
   Option.bind (header_first headers name) (fun value ->
-      if value = "" then None else Some value)
+      match header_text_value value with
+      | Some value when value <> "" -> Some value
+      | _ -> None)
 
 let extract_response_debug_context headers =
   let auth_error_code =
@@ -1781,7 +1794,10 @@ let extract_response_debug_context headers =
   in
   { debug_request_id = request_id;
     debug_cf_ray = request_id_value headers "cf-ray";
-    debug_auth_error = header_first headers "x-openai-authorization-error";
+    debug_auth_error =
+      Option.bind
+        (header_first headers "x-openai-authorization-error")
+        header_text_value;
     debug_auth_error_code = auth_error_code }
 
 (* telemetry messages: bodies never surface. *)
@@ -1798,7 +1814,8 @@ let telemetry_api_error_message = function
   | `Transport transport -> telemetry_transport_error_message transport
   | `Api status -> Printf.sprintf "api error %d" status
   | `Stream message -> message
-  | `Websocket_message_too_large -> "websocket message too large"
+  | `Websocket_message_too_large ->
+      "websocket request exceeds the peer's message size limit"
   | `Content_filter ->
       "Incomplete response returned, reason: content_filter"
   | `Response_incomplete -> "incomplete response"

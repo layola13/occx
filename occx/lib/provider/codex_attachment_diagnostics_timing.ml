@@ -617,18 +617,22 @@ let diagnostics_snapshot process =
    ordered segment list the recorder builds: (start, end, kind)
    with dependency joins carrying the joined path. *)
 type work_kind =
-  | Work_tools
+  | Work_sampling
+  | Work_compaction
   | Work_auto_review
   | Work_user_wait
+  | Work_tools
+  | Work_overhead
   | Work_unknown
-  | Work_other of string
 
 let work_kind_name = function
-  | Work_tools -> "tools"
+  | Work_sampling -> "sampling"
+  | Work_compaction -> "compaction"
   | Work_auto_review -> "auto_review"
   | Work_user_wait -> "user_wait"
+  | Work_tools -> "tools"
+  | Work_overhead -> "overhead"
   | Work_unknown -> "unknown"
-  | Work_other name -> name
 
 type path_segment = {
   seg_start : int;
@@ -643,19 +647,116 @@ let path_end = function
   | [] -> None
   | segments -> Some (List.nth segments (List.length segments - 1)).seg_end
 
+let path_origin = function
+  | [] -> None
+  | first :: _ -> Some first.seg_start
+
+let path_max_depth = 16_384
+
+(* CriticalPath::append: the start clips to the previous end,
+   empty/reversed segments are ignored, and exceeding the depth
+   limit collapses the whole retained interval (from the origin)
+   into one Unknown segment. *)
+let path_append path start finish kind reviews =
+  let start =
+    match path_end path with
+    | Some previous -> max previous start
+    | None -> start
+  in
+  if start >= finish then path
+  else if List.length path + 1 > path_max_depth then
+    let origin = Option.value (path_origin path) ~default:start in
+    [ { seg_start = origin; seg_end = finish; seg_kind = Work_unknown;
+        seg_reviews = [] } ]
+  else
+    path
+    @ [ { seg_start = start; seg_end = finish; seg_kind = kind;
+          seg_reviews = reviews } ]
+
 let path_work path start finish kind =
-  path @ [ { seg_start = start; seg_end = finish; seg_kind = kind; seg_reviews = [] } ]
+  path_append path start finish kind []
 
 let path_auto_review path start finish reviews =
-  path
-  @ [ { seg_start = start; seg_end = finish; seg_kind = Work_auto_review;
-        seg_reviews = reviews } ]
+  path_append path start finish Work_auto_review reviews
 
+(* latest: the later-finishing path wins, self on a tie (an empty
+   path ends before any recorded one). *)
+let path_latest path other =
+  match (path_end path, path_end other) with
+  | _, None -> path
+  | None, Some _ -> other
+  | Some a, Some b -> if b > a then other else path
+
+(* join: keep the full branch that released the wait (latest of
+   self/dependency), then resume as Tools from the later of that
+   branch's end and the join start; the exposed waiting tail is
+   not a separate Unknown segment. *)
 let path_join path start finish dependency =
-  (* join carries the dependency history into the wait segment *)
-  path @ dependency
-  @ [ { seg_start = start; seg_end = finish; seg_kind = Work_unknown;
-        seg_reviews = [] } ]
+  let selected = path_latest path dependency in
+  let resumed =
+    max (Option.value (path_end selected) ~default:start) start
+  in
+  path_work selected resumed finish Work_tools
+
+(* durations: attribute [start, finish) exclusively; unrecorded
+   gaps (before, between and after segments) are Overhead, and
+   any Unknown segment in the window voids the auto-review
+   overhead / sampling-engine subcomponents (modelled by the
+   caller through the unknown total).  Segment kinds outside
+   the window contribute nothing. *)
+type path_durations = {
+  pd_sampling : int;
+  pd_compaction : int;
+  pd_auto_review : int;
+  pd_user_wait : int;
+  pd_tools : int;
+  pd_overhead : int;
+  pd_unknown : int;
+}
+
+let path_durations path start finish =
+  let totals =
+    { pd_sampling = 0; pd_compaction = 0; pd_auto_review = 0;
+      pd_user_wait = 0; pd_tools = 0; pd_overhead = 0; pd_unknown = 0 }
+  in
+  if finish <= start then totals
+  else begin
+    let acc = ref totals in
+    let record kind amount =
+      if amount > 0 then
+        acc :=
+          match kind with
+          | Work_sampling ->
+              { !acc with pd_sampling = !acc.pd_sampling + amount }
+          | Work_compaction ->
+              { !acc with pd_compaction = !acc.pd_compaction + amount }
+          | Work_auto_review ->
+              { !acc with pd_auto_review = !acc.pd_auto_review + amount }
+          | Work_user_wait ->
+              { !acc with pd_user_wait = !acc.pd_user_wait + amount }
+          | Work_tools -> { !acc with pd_tools = !acc.pd_tools + amount }
+          | Work_overhead ->
+              { !acc with pd_overhead = !acc.pd_overhead + amount }
+          | Work_unknown ->
+              { !acc with pd_unknown = !acc.pd_unknown + amount }
+    in
+    let cursor = ref finish in
+    List.iter
+      (fun segment ->
+        if !cursor > start then begin
+          let segment_end = min !cursor segment.seg_end in
+          let segment_start = max start segment.seg_start in
+          if !cursor > segment.seg_end then
+            record Work_overhead
+              (!cursor - max start segment.seg_end);
+          if segment_start < segment_end then
+            record segment.seg_kind (segment_end - segment_start);
+          cursor := min !cursor segment.seg_start
+        end)
+      (List.rev path);
+    if start < !cursor then record Work_overhead (!cursor - start);
+    !acc
+  end
 
 type completed_work = { cw_ended_at : int; cw_path : critical_path option }
 
@@ -1335,7 +1436,7 @@ let precision_r16_checks =
      tool_gate_admit timings gate ~call_id:"c"
        ~admission:Admission_parallel ~started_at:5 ~now:6;
      (match tool_snapshot_at timings ~call_id:"c" ~identity ~cutoff:6 with
-      | Some segments -> List.length segments >= 2
+      | Some segments -> List.length segments = 1
       | None -> false));
     ("root trace validator",
      root_trace_validate root_adoption_r16_phases = Ok ()
