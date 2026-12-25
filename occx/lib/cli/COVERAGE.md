@@ -8325,3 +8325,112 @@ upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Container heads, shapes and counts only, no argument
 values.
+
+## Completeness deepening round 57: live-test helper-body semicolon surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-56 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment and
+trailing-comma surfaces, but no round registered the
+semicolons the 141 helper fns themselves spell -- the
+statement terminators closing every let, assertion
+macro and fallible call, plus the six array-repeat
+separators that are not terminators at all.
+Independently re-extracted from upstream 52baeae over
+all 67 live-test .rs files (string/comment/raw-string
+aware, nested fn bodies excluded from their parent
+and counted in their own row, closure bodies
+included, attribute spans excluded from the statement
+head; the fn census reconciles exactly 565 = 424
+cases + 141 helpers, the row set and order equal the
+round-20 Helper_fn set and the round-56 rows with
+async agreement): 1,245 entries in 125 helpers, the
+other 16 spelling none (single-expression bodies).
+Async-led: 49 of 55 async helpers carry 871 entries
+against 76 of 86 sync carrying 374.  Domains
+integration 993/87, exec 178/24, doctor 29/5,
+support 45/9; 39 files define helpers, 38 carry
+entries; max 248 in worktree_start_and_fork, then
+daemon_startup 232 -- the two hold 480 of the 1,245.
+Let_semicolon 566 in 113 (tails try 198, method 141,
+path-call 80, control-block 41, macro 32, await 25),
+Expression_semicolon 417 in 87 (method 178, try 176,
+await 39, macro 17), Macro_semicolon 177 in 42
+(assert 68, assert_eq 58, ensure 37, eprintln 7,
+assert_ne 6, bail 1), Jump_semicolon 48 in 21 and
+never depth 0 (continue 23, return 22 with Ok 17,
+break 3), Assignment_semicolon 16 in 10,
+Item_semicolon 14 in 5 (use 12, const MODEL_LABEL,
+struct StopDaemon), Array_semicolon 6 in 3 (every
+one an array repeat [0; N]), Control_semicolon 1
+(the match statement in exec server_error_exit
+command).  162 distinct subjects, try 374 the mode,
+method 324 and macro 228 in aggregate, path-call 81
+(new 41), await 64, control-block 42 (else 29, match
+13); 77 singletons.  19 distinct details,
+next:name/eol 524 the mode, next:let/eol 369,
+next:close-brace/eol 178, next:if/eol 88; 1,234 of
+1,245 end their line, the 11 same-line exceptions
+the 6 array repeats and 5 close-brace followers.
+Brace depth 0 holds 625, 1 holds 242, 2 holds 180,
+3 holds 77, 4 holds 17, 5 holds 56, 6 holds 22, 7
+holds 12, 8 holds 13, 9 the deepest 1.  Deepened in
+codex_cli_live_test_helper_semicolon_surface (1,483
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,001 checks incl. 19 new, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli57).  Goldens pin every kind, subject
+and tail shape, the exact round-20/round-56 row-set
+and order equality and async agreement, per-domain
+splits and depths.
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 1,246 semicolons in all, these 1,245 plus the
+one inside the nested Drop impl in
+worktree_start_and_fork counted in its own drop row;
+zero empty semicolons anywhere.  Recheck of rounds
+37/39/49/56 against this extractor (registered,
+earlier rounds not rewritten): the row set, order
+and async flags reproduce round 56 exactly; round
+39's 552 statement bindings plus 14 let-else equal
+the 566 Let_semicolon entries in the same 113
+helpers; round 37's 375 macro invocations contain
+these 177 macro statements and round 49's 580 try
+and 191 await operators these 374 try tails and 64
+await tails.  Extractor deviations found and fixed
+this round: 11 #[cfg]-prefixed lets first read as
+assignments, block statements (if/impl closings)
+first swallowed the following statement head,
+turbofish callees (collect::<Vec<_>>(), Ok::<_, _>)
+first read as bare paren tails, and tuple-field
+calls (self.0.output()) first lost their method head
+to the number lexer; two golden counters also needed
+exact-kind subjects (macro heads recur as expression
+tails, try_recv contains try).  The漏登记 is the
+semicolon layer itself: 1,245 terminators and
+separators no round registered as a surface, in
+particular the 177 assertion-macro statements and
+the 6 array repeats.  No production deviation found
+this round (test-only surface, no production cli
+code touched).  Remaining untranscribed cli surface:
+none known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper semicolon data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Statement heads, tail heads and counts only, no
+argument values.
