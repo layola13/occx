@@ -130,6 +130,9 @@ let render_mounts_preserved ~fd_binds mounts =
       if !error = None then begin
         if not (is_absolute dest) then
           error := Some "relative sandbox mount destination"
+        else if
+          match op_mode op with Some mode -> mode < 0 | None -> false
+        then error := Some "invalid sandbox mount mode"
         else begin
           (match op_mode op with
            | Some mode -> push [ "--perms"; Printf.sprintf "%03o" mode ]
@@ -139,7 +142,15 @@ let render_mounts_preserved ~fd_binds mounts =
                let writable = match op with Write _ -> true | _ -> false in
                let flag = if writable then "--bind" else "--ro-bind" in
                (match source with
-                | Path path -> push [ flag; path ]
+                | Path path ->
+                    (* Planner sources are absolute (upstream
+                       AbsolutePathBuf entries); a relative source
+                       spelling like "--bind" or "--" would be
+                       re-parsed by bubblewrap / separator scans
+                       as an option or the command separator,
+                       truncating the mount plan (round 67). *)
+                    if is_absolute path then push [ flag; path ]
+                    else error := Some "relative sandbox mount source"
                 | Fd fd ->
                     let n = Obj.magic fd in
                     if n <= 2 then
@@ -160,21 +171,43 @@ let render_mounts_preserved ~fd_binds mounts =
            | Read_only_bytes _ | Data _ | File_mask | Empty_file ->
                (* mounts.rs: backing file opened at render time --
                   memfd "codex-overlay" for ReadOnlyBytes, the Data
-                  fd itself, /dev/null for FileMask/EmptyFile. *)
+                  fd itself, /dev/null for FileMask/EmptyFile.  A
+                  descriptor at or below stdio is never a valid
+                  backing file (bubblewrap would consume a stdio
+                  descriptor); the /dev/null open is moved above
+                  stdio like ReadOnlyBytes (round 67). *)
                let fd =
                  match op with
                  | Data (fd, _) -> fd
                  | Read_only_bytes bytes ->
                      Obj.magic (move_fd_above_stdio (memfd_overlay bytes))
                  | _ ->
-                     Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0
+                     Obj.magic
+                       (move_fd_above_stdio
+                          (Obj.magic
+                             (Unix.openfile "/dev/null"
+                                [ Unix.O_RDONLY ] 0)))
                in
-               preserve fd;
-               push [ "--ro-bind-data"; string_of_int (Obj.magic fd) ]
+               if (Obj.magic fd : int) <= 2 then
+                 error := Some "invalid sandbox mount descriptor"
+               else begin
+                 preserve fd;
+                 push [ "--ro-bind-data"; string_of_int (Obj.magic fd) ]
+               end
            | Tmpfs _ -> push [ "--tmpfs" ]
            | Dir _ -> push [ "--dir" ]
            | Remount_read_only -> push [ "--remount-ro" ]
-           | Symlink link -> push [ "--symlink"; link ]
+           | Symlink link ->
+               (* A "--" link target would be mistaken for the
+                  command separator by every downstream argv scan
+                  (argv0/verify/as-pid-1 insertion), corrupting
+                  the mount plan; refuse it fail-closed.  Other
+                  dash spellings are consumed as the --symlink
+                  value and stay legal (round 67). *)
+               if link = "--" then
+                 error :=
+                   Some "sandbox mount symlink target is '--'"
+               else push [ "--symlink"; link ]
            | Dev -> push [ "--dev" ]
            | Proc -> push [ "--proc" ]);
           (* render_argv returns Err at the failing mount; its
@@ -669,11 +702,17 @@ let apply_daemon_masks ~mask_wslg_distro mounts =
    --die-with-parent (mounts.rs::render_argv). *)
 let create_bwrap_command_args ~command ~policy ~sandbox_policy_cwd
     ~command_cwd options =
-  let full_filesystem = has_full_disk_write_access policy in
-  if
-    full_filesystem && options.network_mode = Full_access
-    && options.filesystem_plan = None
-  then Ok command
+  (* Upstream full_filesystem also requires no unreadable globs;
+     here a resolved filesystem_plan carrying deny masks is the
+     same signal, so a plan always means restricted mounts and
+     the canonical-cwd --chdir below (round 67: previously a
+     danger-full-access policy with a masking plan skipped
+     --chdir even though the plan could hide the cwd alias). *)
+  let full_filesystem =
+    has_full_disk_write_access policy && options.filesystem_plan = None
+  in
+  if full_filesystem && options.network_mode = Full_access then
+    Ok command
   else
     match
       match options.filesystem_plan with
@@ -722,12 +761,19 @@ let create_bwrap_command_args ~command ~policy ~sandbox_policy_cwd
               if canonical <> command_cwd then Some canonical else None
             with _ -> None
         in
-        let args =
-          args
-          @ (match chdir with Some cwd -> [ "--chdir"; cwd ] | None -> [])
-          @ [ "--cap-drop"; "ALL"; "--" ] @ command
-        in
-        Ok args)
+        (* A "--" chdir value would be mistaken for the command
+           separator by downstream argv scans (round 67). *)
+        if chdir = Some "--" then
+          Error "sandbox command cwd is '--'"
+        else
+          let args =
+            args
+            @ (match chdir with
+               | Some cwd -> [ "--chdir"; cwd ]
+               | None -> [])
+            @ [ "--cap-drop"; "ALL"; "--" ] @ command
+          in
+          Ok args)
 
 (* launcher.rs::exec_bwrap: insert --as-pid-1 at argv[1] when the
    plan unshares the pid namespace. [argv] includes "bwrap" at 0. *)

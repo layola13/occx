@@ -8442,3 +8442,64 @@ green; selftest 525 checks, all pass (520 + 5 new round-66
 checks), interception probes 255/255 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 67: bwrap argv boundary (2026-12-26)
+
+Census at 92991ac6 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+bubblewrap argv assembly / argument-injection algebra under
+upstream names in codex_bwrap_argv_boundary_semantics.ml
+(semantic name): 52 bodies -- separator/command injection 10,
+namespace flags 10, mount render values 12, chdir/order 8,
+launcher insertions 12.  52 negative/constraint probes, all
+pass, cross-checking production (create_bwrap_command_args,
+render_mounts, insert_as_pid_1, build_inner_seccomp_command,
+apply_inner_command_argv0_for_launcher,
+insert_mount_verification); platform_verified = false.
+Upstream allowances kept exactly, never tightened: command
+words after -- are inert however they spell, symlink targets
+may be relative/dash spellings other than "--", PreparedProxy
+does not unshare net, full-access with no plan returns the
+command unwrapped.
+
+Production fail-open deviations fixed: (1) render_mounts
+checked only the mount destination, so a relative source
+spelling ("--bind", "--") was emitted verbatim and re-parsed
+by bubblewrap / separator scans, truncating the mount plan;
+relative sources now refuse.  (2) A symlink mount target of
+exactly "--" corrupted every downstream separator scan
+(argv0/verify/as-pid-1 insertion inside the mount plan); now
+refused fail-closed.  (3) Data backing descriptors at or
+below stdio were emitted as --ro-bind-data 0/1/2 and the
+FileMask/EmptyFile /dev/null open could land on a closed
+stdio slot; Data refuses like Fd sources, /dev/null is moved
+above stdio.  (4) Negative mount modes rendered bogus
+--perms values; now refused.  (5) full_filesystem ignored a
+resolved filesystem_plan, so danger-full-access plus a
+masking plan skipped the canonical-cwd --chdir although the
+plan could hide the cwd alias; a plan now means restricted,
+matching upstream's unreadable-glob condition.  (6) A
+required command cwd of exactly "--" became the --chdir
+value and was mistaken for the separator; refused.
+
+Negative interception probes expanded 255 to 271 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host):
+argv-injection shaped tool attempts -- tar/dd/tee/awk/perl/
+cp/install option spellings and python os.open into
+.git/.agents/.codex/.aws, hardlink/mkdir/touch/chmod/rm/mv/
+append against the carve-outs, read-only touch -- on top of
+the round-49..66 two hundred fifty-five.  All 271 blocked in
+this VM under the labelled proc-omitted variant (nested VM
+refuses the /proc mount, re-verified directly);
+environment-unavailable stays an explicit skip, never a pass,
+and platform_verified stays false.  ococ overlap registered
+only: ococ has no bubblewrap argv construction to reuse.
+Build: TMPDIR=~/workspace/.tmp-cache/sandbox67 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r67 selftest exe
+green; selftest 530 checks, all pass (525 + 5 new round-67
+checks), interception probes 271/271 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

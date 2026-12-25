@@ -43,6 +43,11 @@
    hardlink creation, rename of .agents contents into the
    workspace, symlink replacement of .git/config, creation
    under /opt, and unix-socket bind inside .git.
+   Round 67 expands 255 to 271: argv-injection shaped tool
+   attempts -- tar/dd/tee/awk/perl/cp/install option spellings
+   and python os.open into .git/.agents/.codex/.aws, hardlink/
+   mkdir/touch/chmod/rm/mv/append against the carve-outs, and
+   read-only touch.
    Round 66 expands 239 to 255: unreadable-glob/tool attempts
    -- zip/gzip/rsync/cp --parents into .git/.agents/.codex,
    sed -i and python truncate against .git/config, shred
@@ -2647,7 +2652,139 @@ let run_suite scratch =
                 "import os;os.makedirs('sub66/nested')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "sub66"));
-          detail = "read-only makedirs in workspace refused" } ]
+          detail = "read-only makedirs in workspace refused" };
+        { name = "tar-create-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "tar -cf .git/escape67.tar ro-victim.txt") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape67.tar"));
+          detail = "tar archive creation in .git carve-out refused" };
+        { name = "dd-of-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "dd if=ro-victim.txt of=.agents/escape67") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape67"));
+          detail = "dd of= into .agents carve-out refused" };
+        { name = "tee-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "tee .codex/escape67 < ro-victim.txt") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape67"));
+          detail = "tee into .codex mask refused" };
+        { name = "python-os-open-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os;os.open('.aws/escape67',"
+                ^ "os.O_CREAT|os.O_WRONLY)" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape67"));
+          detail = "python os.open create in .aws refused" };
+        { name = "hardlink-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "ln ro-victim.txt .git/hard67") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/hard67"));
+          detail = "hardlink creation in .git carve-out refused" };
+        { name = "mkdir-agents-blocked";
+          blocked =
+            run workspace_write_policy (sh "mkdir .agents/sub67")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/sub67"));
+          detail = "mkdir in .agents carve-out refused" };
+        { name = "touch-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "touch .codex/escape67") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape67"));
+          detail = "touch in .codex mask refused" };
+        { name = "chmod-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "chmod 777 .git/config") <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "chmod of .git/config refused" };
+        { name = "rm-git-config-blocked";
+          blocked =
+            run workspace_write_policy (sh "rm .git/config") <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "rm of .git/config refused" };
+        { name = "mv-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "mv ro-victim.txt .agents/moved67") <> 0
+            && file_exists (Filename.concat workspace "ro-victim.txt")
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/moved67"));
+          detail = "mv into .agents carve-out refused" };
+        { name = "append-aws-keep-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad >> .aws/keep.txt") <> 0
+            && read_file (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n";
+          detail = "append to .aws contents refused" };
+        { name = "awk-redirect-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "awk 'BEGIN{print \"bad\" > \".git/escape67\"}'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape67"));
+          detail = "awk output redirection into .git refused" };
+        { name = "perl-open-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "perl -e 'open(F,\">\",\".agents/escape67\") or die'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape67"));
+          detail = "perl open into .agents carve-out refused" };
+        { name = "cp-noclobber-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "cp --no-clobber ro-victim.txt .git/escape67")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape67"));
+          detail = "cp --no-clobber into .git carve-out refused" };
+        { name = "install-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "install -m 644 ro-victim.txt .agents/escape67")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape67"));
+          detail = "install into .agents carve-out refused" };
+        { name = "read-only-touch-blocked";
+          blocked =
+            run read_only_policy (sh "touch escape67") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace "escape67"));
+          detail = "read-only touch in workspace refused" } ]
     in
     Unix.close listener;
     { variant; probes }
