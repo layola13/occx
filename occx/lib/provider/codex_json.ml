@@ -249,12 +249,20 @@ let utf8_encode buf cp =
 let parse_hex4 p =
   if p.pos + 4 > String.length p.s then
     raise (Parse_error "truncated \\u escape");
-  let v = int_of_string_opt ("0x" ^ String.sub p.s p.pos 4) in
-  match v with
-  | Some v ->
-      p.pos <- p.pos + 4;
-      v
-  | None -> raise (Parse_error "invalid \\u escape")
+  let digit c =
+    if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+    else if c >= 'a' && c <= 'f' then Char.code c - Char.code 'a' + 10
+    else if c >= 'A' && c <= 'F' then Char.code c - Char.code 'A' + 10
+    else -1
+  in
+  let v = ref 0 in
+  for i = 0 to 3 do
+    let d = digit p.s.[p.pos + i] in
+    if d < 0 then raise (Parse_error "invalid \\u escape");
+    v := (!v lsl 4) lor d
+  done;
+  p.pos <- p.pos + 4;
+  !v
 
 let parse_string p =
   expect p '"';
@@ -281,7 +289,9 @@ let parse_string p =
             p.pos <- p.pos + 1;
             let cp = parse_hex4 p in
             if cp >= 0xD800 && cp <= 0xDBFF then begin
-              (* surrogate pair *)
+              (* surrogate pair; serde_json rejects a high
+                 surrogate not followed by a low-surrogate
+                 escape, and any lone low surrogate *)
               if
                 p.pos + 6 <= String.length p.s
                 && p.s.[p.pos] = '\\'
@@ -292,19 +302,69 @@ let parse_string p =
                 if lo >= 0xDC00 && lo <= 0xDFFF then
                   utf8_encode buf
                     (0x10000 + ((cp - 0xD800) lsl 10) + (lo - 0xDC00))
-                else utf8_encode buf 0xFFFD
+                else raise (Parse_error "lone leading surrogate in \\u escape")
               end
-              else utf8_encode buf 0xFFFD
+              else raise (Parse_error "lone leading surrogate in \\u escape")
             end
+            else if cp >= 0xDC00 && cp <= 0xDFFF then
+              raise (Parse_error "lone trailing surrogate in \\u escape")
             else utf8_encode buf cp;
             p.pos <- p.pos - 1
         | c ->
             raise (Parse_error (Printf.sprintf "invalid escape \\%c" c)));
         p.pos <- p.pos + 1;
         loop ()
-    | c ->
+    | c when Char.code c < 0x20 ->
+        raise (Parse_error "control character in string")
+    | c when Char.code c < 0x80 ->
         Buffer.add_char buf c;
         p.pos <- p.pos + 1;
+        loop ()
+    | c ->
+        (* serde_json::from_slice validates UTF-8; copy one
+           well-formed sequence, reject overlong forms,
+           surrogates and values above U+10FFFF *)
+        let b0 = Char.code c in
+        let cont j =
+          j < String.length p.s
+          && Char.code p.s.[j] >= 0x80
+          && Char.code p.s.[j] <= 0xBF
+        in
+        let byte j = Char.code p.s.[j] in
+        let len =
+          if b0 >= 0xC2 && b0 <= 0xDF && cont (p.pos + 1) then 2
+          else if
+            b0 = 0xE0 && cont (p.pos + 1) && byte (p.pos + 1) >= 0xA0
+            && cont (p.pos + 2)
+          then 3
+          else if
+            b0 >= 0xE1 && b0 <= 0xEC && cont (p.pos + 1)
+            && cont (p.pos + 2)
+          then 3
+          else if
+            b0 = 0xED && cont (p.pos + 1) && byte (p.pos + 1) <= 0x9F
+            && cont (p.pos + 2)
+          then 3
+          else if
+            b0 >= 0xEE && b0 <= 0xEF && cont (p.pos + 1)
+            && cont (p.pos + 2)
+          then 3
+          else if
+            b0 = 0xF0 && cont (p.pos + 1) && byte (p.pos + 1) >= 0x90
+            && cont (p.pos + 2) && cont (p.pos + 3)
+          then 4
+          else if
+            b0 >= 0xF1 && b0 <= 0xF3 && cont (p.pos + 1)
+            && cont (p.pos + 2) && cont (p.pos + 3)
+          then 4
+          else if
+            b0 = 0xF4 && cont (p.pos + 1) && byte (p.pos + 1) <= 0x8F
+            && cont (p.pos + 2) && cont (p.pos + 3)
+          then 4
+          else raise (Parse_error "invalid UTF-8 in string")
+        in
+        Buffer.add_substring buf p.s p.pos len;
+        p.pos <- p.pos + len;
         loop ()
   in
   loop ();
@@ -318,15 +378,28 @@ let parse_literal p lit value =
   end
   else raise (Parse_error (Printf.sprintf "invalid literal at byte %d" p.pos))
 
+(* serde_json number grammar: optional minus, zero or a
+   non-zero digit then digits, optional fraction with at
+   least one digit, optional exponent with at least one
+   digit.  Leading zeros, a bare minus, a trailing decimal
+   point and an empty exponent all fail. *)
 let parse_number p =
   let start = p.pos in
   let is_digit c = c >= '0' && c <= '9' in
+  let fail () =
+    raise (Parse_error (Printf.sprintf "invalid number at byte %d" start))
+  in
   if peek p = Some '-' then p.pos <- p.pos + 1;
-  while p.pos < String.length p.s && is_digit p.s.[p.pos] do
-    p.pos <- p.pos + 1
-  done;
+  (match peek p with
+  | Some '0' -> p.pos <- p.pos + 1
+  | Some c when c >= '1' && c <= '9' ->
+      while p.pos < String.length p.s && is_digit p.s.[p.pos] do
+        p.pos <- p.pos + 1
+      done
+  | _ -> fail ());
   if peek p = Some '.' then begin
     p.pos <- p.pos + 1;
+    (match peek p with Some c when is_digit c -> () | _ -> fail ());
     while p.pos < String.length p.s && is_digit p.s.[p.pos] do
       p.pos <- p.pos + 1
     done
@@ -335,18 +408,19 @@ let parse_number p =
   | Some ('e' | 'E') ->
       p.pos <- p.pos + 1;
       (match peek p with Some ('+' | '-') -> p.pos <- p.pos + 1 | _ -> ());
+      (match peek p with Some c when is_digit c -> () | _ -> fail ());
       while p.pos < String.length p.s && is_digit p.s.[p.pos] do
         p.pos <- p.pos + 1
       done
   | _ -> ());
-  if p.pos = start then
-    raise (Parse_error (Printf.sprintf "invalid value at byte %d" start));
   Num (String.sub p.s start (p.pos - start))
 
-let rec parse_value p =
+let rec parse_value ?(depth = 0) p =
   skip_ws p;
   match peek p with
   | Some '{' ->
+      if depth >= 128 then
+        raise (Parse_error "recursion limit exceeded");
       p.pos <- p.pos + 1;
       skip_ws p;
       if peek p = Some '}' then begin
@@ -358,7 +432,7 @@ let rec parse_value p =
           skip_ws p;
           let k = parse_string p in
           expect p ':';
-          let v = parse_value p in
+          let v = parse_value ~depth:(depth + 1) p in
           skip_ws p;
           match peek p with
           | Some ',' ->
@@ -372,6 +446,8 @@ let rec parse_value p =
         fields []
       end
   | Some '[' ->
+      if depth >= 128 then
+        raise (Parse_error "recursion limit exceeded");
       p.pos <- p.pos + 1;
       skip_ws p;
       if peek p = Some ']' then begin
@@ -380,7 +456,7 @@ let rec parse_value p =
       end
       else begin
         let rec items acc =
-          let v = parse_value p in
+          let v = parse_value ~depth:(depth + 1) p in
           skip_ws p;
           match peek p with
           | Some ',' ->

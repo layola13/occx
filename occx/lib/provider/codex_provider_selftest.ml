@@ -18628,6 +18628,19 @@ let () =
      U.epoch_of_rfc3339 "1970-01-01T00:00:00.500Z" = Some 0.5
      && X.production_agrees () && X.registry_count = 51);
 
+  check "r61 json execution"
+    (let module X = P.Codex_provider_json_execution_semantics in
+     let module J = P.Codex_json in
+     J.of_string "01" |> Result.is_error
+     && J.of_string "1." |> Result.is_error
+     && X.production_agrees () && X.registry_count = 51);
+
+  check "r61 sse execution"
+    (let module X = P.Codex_provider_sse_execution_semantics in
+     let module S = P.Codex_sse in
+     S.feed_counted (S.create_decoder ()) ": keepalive\n\n" = ([], 0)
+     && X.production_agrees () && X.registry_count = 35);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -8611,3 +8611,63 @@ registered.  Overlap registered only: shaping from
 Codex_http2_codec, Codex_compress and
 Codex_encoding_utilities; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 61: JSON value + SSE framing execution本体 (2026-12-26)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_json_execution_semantics 244,
+codex_provider_sse_execution_semantics 239) execute the two
+wire layers every provider payload passes through — serde_json
+Value semantics (strict number grammar, string escapes with
+surrogate-pair rules, raw control-character and UTF-8
+validation incl. overlong/surrogate byte forms, the default
+128-container recursion limit, whitespace/trailing rules,
+arbitrary-precision number spelling retention, ryu float
+spelling, compact/pretty/ASCII printing, duplicate-key
+last-wins lookup with fields preserved for struct duplicate
+detection) plus eventsource-stream 0.2.3 framing as
+process_sse_with_treatment drives it (LF/CRLF/CR line endings
+with a held trailing CR, one leading BOM stripped even split
+across chunks, bare field names, one leading space stripped,
+multi-data joining, comment/event/id/retry-only blocks
+dispatching nothing so they do not reset the idle deadline,
+[DONE]/unparseable dispatch-and-skip, Completed/failed
+termination, server-model dedup order, every two-chunk split
+and byte-by-byte feeding of a mixed-ending stream identical).
+51+35 registry entries.  Production deviations fixed:
+Codex_json parse_number now rejects leading zeros, a bare
+minus, trailing decimal points, empty exponents and bare
+fractions (01, -, 1., 1e, .5 were accepted); parse_string
+rejects raw control characters, invalid/overlong/surrogate
+UTF-8 byte sequences and lone high/low surrogates (a lone
+surrogate was emitted as CESU bytes or U+FFFD), and hex
+escapes are strict hex digits (an underscore form slipped
+through int_of_string); container nesting past 128 is a
+recursion-limit error instead of unbounded recursion.
+Codex_sse framing is now a line state machine: CR-only line
+endings dispatch, a leading BOM no longer loses the first
+event, a bare data line adds an empty payload, and
+feed_counted counts dispatched events only (comment-only
+keepalive blocks previously counted, resetting the idle
+deadline upstream would not reset).  DEMO web_search/default
+tool supply and the permissions bridge untouched.  Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider61 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r61
+(provider selftest target) passes; codex_provider_selftest
+700 ok lines, all self-checks passed (2 new: json grammar/
+surrogates/depth/float spelling; sse framing/BOM/CR/dispatch
+counts/split sweep).  Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum field
+types remain Codex_json.t at the JSON boundary (object key
+order is insertion order, not serde_json's default BTreeMap
+sorting on Value re-serialization; duplicate keys stay in the
+field list for struct duplicate detection); invalid UTF-8
+outside JSON strings and a stream ending on a bare CR are
+held/skipped rather than surfacing the crate's UTF-8 stream
+error.  Overlap registered only: shaping from Codex_json and
+Codex_sse; nothing replaced.  ococ overlap unchanged.

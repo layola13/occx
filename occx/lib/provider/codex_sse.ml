@@ -875,6 +875,8 @@ let process_event ev =
 
 type decoder = {
   mutable buffer : string;
+  mutable datas : string list;
+  mutable at_start : bool;
   mutable finished : bool;
   mutable last_server_model : string option;
   mutable treatment : safety_buffering_treatment;
@@ -883,6 +885,8 @@ type decoder = {
 let create_decoder () =
   {
     buffer = "";
+    datas = [];
+    at_start = true;
     finished = false;
     last_server_model = None;
     treatment = { treatment_faster_model = None };
@@ -891,113 +895,134 @@ let create_decoder () =
 let set_safety_buffering_treatment decoder faster_model =
   decoder.treatment <- { treatment_faster_model = faster_model }
 
-let split_blocks buffer =
-  (* returns (complete blocks, remainder) split on blank lines,
-     accepting \n\n and \r\n\r\n *)
-  let n = String.length buffer in
-  let rec find_sep i =
-    if i + 1 < n && buffer.[i] = '\n' && buffer.[i + 1] = '\n' then
-      Some (i, 2)
-    else if
-      i + 3 < n
-      && buffer.[i] = '\r'
-      && buffer.[i + 1] = '\n'
-      && buffer.[i + 2] = '\r'
-      && buffer.[i + 3] = '\n'
-    then Some (i, 4)
-    else if i + 2 < n && buffer.[i] = '\n' && buffer.[i + 1] = '\r' && buffer.[i + 2] = '\n'
-    then Some (i, 3)
-    else if i >= n then None
-    else find_sep (i + 1)
-  in
-  let rec go start acc =
-    match find_sep start with
-    | None ->
-        ( List.rev acc,
-          String.sub buffer start (String.length buffer - start) )
-    | Some (idx, sep_len) ->
-        go (idx + sep_len)
-          (String.sub buffer start (idx - start) :: acc)
-  in
-  go 0 []
+(* eventsource-stream line framing: lines end at CRLF, LF or
+   a bare CR.  A CR that is the last buffered byte is held,
+   since the next chunk may supply the LF of a CRLF pair.
+   One leading UTF-8 BOM is stripped, even when split across
+   chunks; a partial BOM prefix is held until decided. *)
+let rec extract_lines decoder =
+  if decoder.at_start then begin
+    let bom = "\xEF\xBB\xBF" in
+    let n = String.length decoder.buffer in
+    if n < 3 && String.sub bom 0 n = decoder.buffer then []
+    else begin
+      decoder.at_start <- false;
+      if n >= 3 && String.sub decoder.buffer 0 3 = bom then
+        decoder.buffer <- String.sub decoder.buffer 3 (n - 3);
+      extract_lines decoder
+    end
+  end
+  else begin
+    let buf = decoder.buffer in
+    let n = String.length buf in
+    let rec scan i start acc =
+      if i >= n then (List.rev acc, String.sub buf start (n - start))
+      else if buf.[i] = '\n' then
+        scan (i + 1) (i + 1) (String.sub buf start (i - start) :: acc)
+      else if buf.[i] = '\r' then
+        if i + 1 >= n then
+          (List.rev acc, String.sub buf start (n - start))
+        else if buf.[i + 1] = '\n' then
+          scan (i + 2) (i + 2) (String.sub buf start (i - start) :: acc)
+        else
+          scan (i + 1) (i + 1) (String.sub buf start (i - start) :: acc)
+      else scan (i + 1) start acc
+    in
+    let lines, rest = scan 0 0 [] in
+    decoder.buffer <- rest;
+    lines
+  end
 
-let data_of_block block =
-  let lines = String.split_on_char '\n' block in
-  let datas =
-    List.filter_map
-      (fun line ->
-        let line = U.trim_end_matches '\r' line in
-        if U.starts_with ~prefix:"data:" line then
-          let rest = String.sub line 5 (String.length line - 5) in
-          let rest =
-            if U.starts_with ~prefix:" " rest then
-              String.sub rest 1 (String.length rest - 1)
-            else rest
+(* One field line: a colon splits field and value (one leading
+   space stripped from the value); a line without a colon is a
+   field name with an empty value, so a bare [data] line adds
+   an empty data line.  Comment lines and every field other
+   than data are ignored by this consumer, as upstream reads
+   only [sse.data]. *)
+let apply_field_line decoder line =
+  if line <> "" && line.[0] = ':' then ()
+  else
+    let field, value =
+      match String.index_opt line ':' with
+      | Some i ->
+          let value =
+            String.sub line (i + 1) (String.length line - i - 1)
           in
-          Some rest
-        else None)
-      lines
-  in
-  match datas with [] -> None | _ -> Some (String.concat "\n" datas)
+          let value =
+            if value <> "" && value.[0] = ' ' then
+              String.sub value 1 (String.length value - 1)
+            else value
+          in
+          (String.sub line 0 i, value)
+      | None -> (line, "")
+    in
+    if field = "data" then decoder.datas <- value :: decoder.datas
 
 (* Feed one chunk; returns the events/errors completed by it and
-   the number of complete SSE blocks consumed. The block count
-   drives the stream idle timeout: upstream polls the
-   eventsource stream with timeout(idle_timeout) per event, so
-   the deadline resets on every complete event (including
-   unparseable and [DONE] blocks), never on partial bytes.
+   the number of events dispatched.  The dispatch count drives
+   the stream idle timeout: upstream polls the eventsource
+   stream with timeout(idle_timeout) per event, so the deadline
+   resets on every dispatched event (including unparseable and
+   [DONE] payloads), never on partial bytes and never on a
+   comment/event/id/retry-only block, which dispatches nothing.
    After a Completed event the decoder is finished and further
    input is ignored (upstream breaks the loop). *)
 let feed_counted decoder chunk =
   if decoder.finished then ([], 0)
   else begin
     decoder.buffer <- decoder.buffer ^ chunk;
-    let blocks, rest = split_blocks decoder.buffer in
-    decoder.buffer <- rest;
+    let lines = extract_lines decoder in
     let results = ref [] in
     let consumed = ref 0 in
+    let dispatch data =
+      incr consumed;
+      if data = "[DONE]" then ()
+      else
+        match J.of_string data with
+        | Error _ -> () (* upstream: debug + continue *)
+        | Ok json -> (
+            match stream_event_of_json json with
+            | None -> ()
+            | Some ev ->
+                (* upstream order: deduped ServerModel,
+                   metadata events, then the main event *)
+                (match response_model ev with
+                | Some model
+                  when decoder.last_server_model <> Some model ->
+                    results := Ok (Server_model model) :: !results;
+                    decoder.last_server_model <- Some model
+                | _ -> ());
+                let safety =
+                  safety_buffering_event ev decoder.treatment
+                in
+                List.iter
+                  (fun e -> results := Ok e :: !results)
+                  (metadata_events ev safety);
+                (match process_event ev with
+                | Ok (Some (Completed _ as e)) ->
+                    results := Ok e :: !results;
+                    decoder.finished <- true
+                | Ok (Some e) -> results := Ok e :: !results
+                | Ok None -> ()
+                | Error e ->
+                    (* Round 35: upstream sends the error
+                       and returns; later blocks in the
+                       same chunk are not processed. *)
+                    results := Error e :: !results;
+                    decoder.finished <- true))
+    in
     List.iter
-      (fun block ->
-        if not decoder.finished then begin
-          incr consumed;
-          match data_of_block block with
-          | None -> ()
-          | Some "[DONE]" -> ()
-          | Some data -> (
-              match J.of_string data with
-              | Error _ -> () (* upstream: debug + continue *)
-              | Ok json -> (
-                  match stream_event_of_json json with
-                  | None -> ()
-                  | Some ev ->
-                      (* upstream order: deduped ServerModel,
-                         metadata events, then the main event *)
-                      (match response_model ev with
-                      | Some model
-                        when decoder.last_server_model <> Some model ->
-                          results := Ok (Server_model model) :: !results;
-                          decoder.last_server_model <- Some model
-                      | _ -> ());
-                      let safety =
-                        safety_buffering_event ev decoder.treatment
-                      in
-                      List.iter
-                        (fun e -> results := Ok e :: !results)
-                        (metadata_events ev safety);
-                      (match process_event ev with
-                      | Ok (Some (Completed _ as e)) ->
-                          results := Ok e :: !results;
-                          decoder.finished <- true
-                      | Ok (Some e) -> results := Ok e :: !results
-                      | Ok None -> ()
-                      | Error e ->
-                          (* Round 35: upstream sends the error
-                             and returns; later blocks in the
-                             same chunk are not processed. *)
-                          results := Error e :: !results;
-                          decoder.finished <- true)))
-        end)
-      blocks;
+      (fun line ->
+        if not decoder.finished then
+          if line = "" then begin
+            match decoder.datas with
+            | [] -> ()
+            | datas ->
+                decoder.datas <- [];
+                dispatch (String.concat "\n" (List.rev datas))
+          end
+          else apply_field_line decoder line)
+      lines;
     (List.rev !results, !consumed)
   end
 
