@@ -9987,3 +9987,98 @@ directly and were already rename-correct, not re-pinned here;
 the remaining FEnum fields keep their unit-variant wording
 pending their own pins; schemars shapes stay with the schema
 track.
+
+## Completeness deepening round 70 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(330 total).  One new semantic file
+(codex_config_otel_config_toml.ml, 680 lines).
+
+Cluster: types.rs OtelConfigToml / OtelExporterKind /
+OtelHttpProtocol / OtelTlsConfig / OtelConfig typed serde
+surface (previously only the FOtelExporter field-check arm,
+with ToolResultLogConfig and RedactedString nested).
+Exact pins in three new checks (~130 assertion arms: empty /
+derived-Default decode; full document with every field, maps
+sorted canonical, tls path absolutize-normalized, round trip;
+unit variants as bare strings in each exporter slot vs the
+struct-variant names as bare strings; unknown-variant wording
+for bogus/case/empty/datetime spellings; enum-expectation
+wording for integer/boolean/sequence/float exporter shapes;
+map form with unit-variant payload ignored, unknown key,
+empty and multi-key single-key error, struct-variant payload
+shape wording for both variants; required endpoint/protocol
+missing order with present-field errors beating missing;
+OtelHttpProtocol derive-enum wording incl. datetime; headers
+RedactedString transparency, ill-typed arms, datetime value,
+duplicate header last-wins; tls snake_case Rust names ignored
+ill-typed vs kebab ill-typed path-string wording, relative
+path without a base, base resolution and ~/ expansion with
+~user staying relative; protocol unknown inside otlp-grpc;
+unknown keys ignored repeated/ill-typed, duplicate known
+field before its second value, document-order first error
+both directions; NonZeroU64 zero/negative invalid-value vs
+other-type invalid-type arms; ToolResultLogConfig container
+default 2048, usize negative/string arms, duplicate
+max_bytes; scalar/map/tracestate ill-typed arms and struct
+wording; Serialize all-None empty table, declaration order,
+empty maps and empty headers materializing, tls None skipped
+and empty tls materializing, kebab tls keys, unit exporters
+as bare strings, no protocol key in otlp-grpc; is_explicit_otlp
+matrix; effective defaults and overrides; agent/guardian
+content-logging gates; derived Debug incl. redacted headers,
+AbsolutePathBuf tuple, snake_case tls field names, NonZeroU64
+inner, OtelConfig effective Debug; ConfigToml wiring
+path+wording incl. duplicate ca-certificate and duplicate
+exporter through Ty.decode).
+
+Production fixes from the deepened pins: the FOtelExporter arm
+accepted exporter = "otlp-http" / "otlp-grpc" as bare strings
+-- the struct variants loaded silently instead of the
+unit-variant error (fail-open on an exporter surface).  It
+also rejected the map form of the unit variants
+({none = ...}) as unknown variants, reported empty/multi-key
+tables and every non-string shape with the custom string-only
+"unit variant" wording instead of "expected map with a single
+key" / "expected enum OtelExporterKind", and reported a
+non-table struct-variant payload as an unknown variant
+instead of the struct-variant wording.  The tls field table
+shape-checked the snake_case Rust field names
+(ca_certificate etc.) beside the kebab renames, so an
+ill-typed unknown key could reject a config upstream accepts
+(one old pin corrected to the kebab spelling); only the kebab
+keys remain.  A `protocol` key inside otlp-grpc was
+shape-checked though it is unknown there, and OtelHttpProtocol
+used the unit-variant wording instead of the derive-enum
+wording (now FDeriveEnum, datetime spelling included).  The
+typed OtelConfigToml cluster decode, encode, Debug,
+is_explicit_otlp, OtelConfig default/effective defaults and
+content-logging gates had no bodies; all added in the new
+file with upstream semantics.
+
+ococ overlap registration (registration only, no linking):
+ococ has no OTEL-config surface.  Nothing verified to reuse.
+No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 330, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: HashMap iteration order is unspecified
+upstream and canonicalized sorted here, including in Debug
+and encode; duplicate known fields and duplicate map keys
+are only reachable programmatically since TOML text rejects
+duplicate keys at parse; the typed decode takes base/home as
+injected facts (the live guard thread-locals stay platform
+capture) and Windows path spellings are not pinned;
+effective_of_toml applies defaults only -- the span/resource
+attribute and tracestate sanitization with startup warnings
+is core's resolve_config and stays with the otel provider
+track; the remaining FEnum fields keep their unit-variant
+wording pending their own pins; schemars shapes stay with
+the schema track.

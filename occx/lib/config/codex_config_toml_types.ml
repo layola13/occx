@@ -3201,45 +3201,73 @@ and check_value path check value =
   | FNotifications, _ ->
       err (parent_path path)
         "data did not match any variant of untagged enum Notifications"
-  | FOtelExporter, T.String s ->
-      let variants =
-        [ "none"; "gateway"; "statsig"; "otlp-http"; "otlp-grpc" ]
-      in
-      if List.mem s variants then Ok ()
-      else unknown_variant path s variants
+  (* OtelExporterKind is an externally tagged derive enum
+     (round 70): a bare string decodes only the unit variants
+     (the struct-variant names are the unit-variant error, not
+     accepted -- previously fail-open), the map form takes a
+     single key whose unit-variant payload is ignored, an
+     empty/multi-key table is the single-key error, and any
+     other shape is the enum-expectation wording.  A datetime
+     deserializes as its string spelling.  OtelTlsConfig is
+     rename_all = "kebab-case", so the snake_case Rust field
+     names are unknown keys (previously shape-checked, which
+     could reject a config upstream accepts); `protocol` is
+     unknown inside otlp-grpc; OtelHttpProtocol is a derive
+     enum, not the unit-variant wording. *)
+  | FOtelExporter, (T.String s | T.Datetime (s, _)) -> (
+      match s with
+      | "none" | "gateway" | "statsig" -> Ok ()
+      | "otlp-http" | "otlp-grpc" ->
+          err path
+            "invalid type: unit variant, expected struct variant"
+      | _ ->
+          unknown_variant path s
+            [ "none"; "gateway"; "statsig"; "otlp-http"; "otlp-grpc" ])
   | FOtelExporter, T.Table entries -> (
+      let tls_check =
+        ( "tls",
+          FTable
+            ( "OtelTlsConfig",
+              [
+                ("ca-certificate", FPath);
+                ("client-certificate", FPath);
+                ("client-private-key", FPath);
+              ] ) )
+      in
       match entries with
+      | [ (("none" | "gateway" | "statsig"), _) ] -> Ok ()
       | [ (("otlp-http" | "otlp-grpc") as kind, T.Table inner) ] ->
-          let required =
-            if kind = "otlp-http" then [ "endpoint"; "protocol" ]
-            else [ "endpoint" ]
+          let required, fields =
+            if kind = "otlp-http" then
+              ( [ "endpoint"; "protocol" ],
+                [
+                  ("endpoint", FString);
+                  ("headers", FStringMap);
+                  ( "protocol",
+                    FDeriveEnum
+                      ("OtelHttpProtocol", [ "binary"; "json" ]) );
+                  tls_check;
+                ] )
+            else
+              ( [ "endpoint" ],
+                [
+                  ("endpoint", FString);
+                  ("headers", FStringMap);
+                  tls_check;
+                ] )
           in
           check_value path
-            (FTableReq
-               ( "OtelExporterKind",
-                 required,
-                 [
-                   ("endpoint", FString);
-                   ("headers", FStringMap);
-                   ("protocol", FEnum [ "binary"; "json" ]);
-                   ( "tls",
-                     FTable
-                       ( "OtelTlsConfig",
-                         [
-                           ("ca-certificate", FPath);
-                           ("ca_certificate", FPath);
-                           ("client-certificate", FPath);
-                           ("client_certificate", FPath);
-                           ("client-private-key", FPath);
-                           ("client_private_key", FPath);
-                         ] ) );
-                 ] ))
+            (FTableReq ("OtelExporterKind", required, fields))
             (T.Table inner)
+      | [ (("otlp-http" | "otlp-grpc") as kind, v) ] ->
+          invalid_type path v
+            ("struct variant OtelExporterKind::"
+            ^ if kind = "otlp-http" then "OtlpHttp" else "OtlpGrpc")
       | [ (other, _) ] ->
           unknown_variant path other
             [ "none"; "gateway"; "statsig"; "otlp-http"; "otlp-grpc" ]
-      | _ -> invalid_unit_variant path)
-  | FOtelExporter, _ -> invalid_unit_variant path
+      | _ -> err path "expected map with a single key")
+  | FOtelExporter, v -> invalid_type path v "enum OtelExporterKind"
   | FWorkspaceIds, T.String value when String.contains value ',' ->
       (* ForcedChatgptWorkspaceIds custom Deserialize: a single
          comma-bearing string is rejected with guidance, a list

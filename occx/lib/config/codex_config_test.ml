@@ -2960,15 +2960,17 @@ code_mode = { enabled = true }
         = Some
             ( [ "otel"; "tool_result"; "max_bytes" ],
               "invalid type: string \"yes\", expected usize" )
-     && err_path "[otel.exporter.otlp-http.tls]\nca_certificate = 1.5\n"
+     && err_path "[otel.exporter.otlp-http.tls]\nca-certificate = 1.5\n"
         = Some
-            ( [ "otel"; "exporter"; "tls"; "ca_certificate" ],
+            ( [ "otel"; "exporter"; "tls"; "ca-certificate" ],
               "invalid type: floating point `1.5`, expected path \
                string" )
      (* pass 16: present-field error now beats missing endpoint
         (source serde order); oracle predates otel tls
         validation and answers missing endpoint / accepts the
-        float -- registered drift cfg-289, not copied-old *)
+        float -- registered drift cfg-289, not copied-old.
+        Round 70: the tls key is the kebab rename; the
+        snake_case Rust field name is an unknown key *)
      && err_path "[[hooks.PreToolUse]]\nmatcher = 1.5\n"
         = Some
             ( [ "hooks" ],
@@ -2990,7 +2992,7 @@ code_mode = { enabled = true }
            [skills.bundled]\nenabled = false\n\
            [otel.exporter.otlp-http]\nendpoint = \
            \"https://example.com\"\nprotocol = \"json\"\n\
-           [otel.exporter.otlp-http.tls]\nca_certificate = \
+           [otel.exporter.otlp-http.tls]\nca-certificate = \
            \"/tmp/ca.pem\"\n[apps.myapp]\nenabled = true\n\
            omit_tools_from = [\"direct\"]\n");
 
@@ -18425,6 +18427,720 @@ all "inv" (fun src -> err src = gateway_err)
            sparse_paths=['plugins/x']\n\
            [marketplaces.local]\nsource_type='local'\n\
            source='/srv/local'\n"
+        = None);
+
+  check "round70 otel config typed serde decode"
+    (let module Ot = Codex_config.Codex_config_otel_config_toml in
+     let decode src =
+       match T.parse src with
+       | Ok v -> Ot.decode v
+       | Error e -> Error e.message
+     in
+     let decode_base src =
+       match T.parse src with
+       | Ok v -> Ot.decode ~base:"/cfg" ~home:"/home/u" v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let exporter_of src =
+       match decode src with Ok c -> c.Ot.exporter | Error _ -> None
+     in
+     let unknown msg =
+       "unknown variant `" ^ msg
+       ^ "`, expected one of `none`, `gateway`, `statsig`, \
+          `otlp-http`, `otlp-grpc`"
+     in
+     decode "" = Ok Ot.default_otel_config_toml
+     && Ot.default_otel_config_toml.Ot.exporter = None
+     && Ot.default_otel_config_toml.Ot.tool_result = None
+     (* full document: every field, maps sorted canonical,
+        tls path absolutize-normalized, round trip *)
+     && (match
+           decode
+             "headers_helper='helper --flag'\n\
+              headers_helper_refresh_interval_ms=60000\n\
+              log_sse_deltas=false\nlog_user_prompt=true\n\
+              log_agent_responses=true\n\
+              log_guardian_assessments=true\nenvironment='prod'\n\
+              exporter={otlp-http={endpoint='https://x/v1/logs', \
+              headers={zeta='z', alpha='a'}, protocol='json', \
+              tls={'ca-certificate'='/tmp/../tmp/ca.pem', \
+              'client-private-key'='/tmp/key.pem'}}}\n\
+              trace_exporter={otlp-grpc={endpoint='https://x:4317'}}\n\
+              metrics_exporter='gateway'\n\
+              span_attributes={b='2', a='1'}\n\
+              resource_attributes={r='v'}\n\
+              tracestate={member={y='2', x='1'}}\n\
+              [tool_result]\nmax_bytes=4096\n"
+         with
+        | Ok c ->
+            c.Ot.headers_helper = Some "helper --flag"
+            && c.Ot.headers_helper_refresh_interval_ms = Some 60000L
+            && c.Ot.tool_result = Some { Ot.max_bytes = 4096L }
+            && c.Ot.log_sse_deltas = Some false
+            && c.Ot.log_user_prompt = Some true
+            && c.Ot.log_agent_responses = Some true
+            && c.Ot.log_guardian_assessments = Some true
+            && c.Ot.environment = Some "prod"
+            && c.Ot.exporter
+               = Some
+                   (Ot.Otlp_http
+                      {
+                        Ot.http_endpoint = "https://x/v1/logs";
+                        http_headers = [ ("alpha", "a"); ("zeta", "z") ];
+                        http_protocol = Ot.Json;
+                        http_tls =
+                          Some
+                            {
+                              Ot.ca_certificate = Some "/tmp/ca.pem";
+                              client_certificate = None;
+                              client_private_key = Some "/tmp/key.pem";
+                            };
+                      })
+            && c.Ot.trace_exporter
+               = Some
+                   (Ot.Otlp_grpc
+                      {
+                        Ot.grpc_endpoint = "https://x:4317";
+                        grpc_headers = [];
+                        grpc_tls = None;
+                      })
+            && c.Ot.metrics_exporter = Some Ot.Gateway
+            && c.Ot.span_attributes = Some [ ("a", "1"); ("b", "2") ]
+            && c.Ot.resource_attributes = Some [ ("r", "v") ]
+            && c.Ot.tracestate
+               = Some [ ("member", [ ("x", "1"); ("y", "2") ]) ]
+            && Ot.decode (Ot.encode c) = Ok c
+        | Error _ -> false)
+     (* unit variants as bare strings, in each exporter slot *)
+     && exporter_of "exporter='none'\n" = Some Ot.Exporter_none
+     && exporter_of "exporter='gateway'\n" = Some Ot.Gateway
+     && exporter_of "exporter='statsig'\n" = Some Ot.Statsig
+     (* struct variants as bare strings were accepted before
+        round 70 (fail-open) *)
+     && err "exporter='otlp-http'\n"
+          "invalid type: unit variant, expected struct variant"
+     && err "exporter='otlp-grpc'\n"
+          "invalid type: unit variant, expected struct variant"
+     && err "exporter='bogus'\n" (unknown "bogus")
+     && err "exporter='None'\n" (unknown "None")
+     && err "exporter=''\n" (unknown "")
+     && err "exporter=2026-01-02\n" (unknown "2026-01-02")
+     (* non-string non-table shapes: enum expectation *)
+     && err "exporter=7\n"
+          "invalid type: integer `7`, expected enum OtelExporterKind"
+     && err "exporter=true\n"
+          "invalid type: boolean `true`, expected enum \
+           OtelExporterKind"
+     && err "exporter=[]\n"
+          "invalid type: sequence, expected enum OtelExporterKind"
+     && err "exporter=1.5\n"
+          "invalid type: floating point `1.5`, expected enum \
+           OtelExporterKind"
+     (* map form: unit-variant payload ignored entirely *)
+     && exporter_of "exporter={none=1}\n" = Some Ot.Exporter_none
+     && exporter_of "exporter={gateway={x=1}}\n" = Some Ot.Gateway
+     && exporter_of "exporter={statsig='x'}\n" = Some Ot.Statsig
+     && err "exporter={bogus=1}\n" (unknown "bogus")
+     && err "exporter={}\n" "expected map with a single key"
+     && err "exporter={none=1, gateway=2}\n"
+          "expected map with a single key"
+     (* struct-variant payload shape *)
+     && err "exporter={otlp-http='x'}\n"
+          "invalid type: string \"x\", expected struct variant \
+           OtelExporterKind::OtlpHttp"
+     && err "exporter={otlp-grpc=7}\n"
+          "invalid type: integer `7`, expected struct variant \
+           OtelExporterKind::OtlpGrpc"
+     (* required fields: declaration order, present beats missing *)
+     && err "exporter={otlp-http={protocol='json'}}\n"
+          "missing field `endpoint`"
+     && err "exporter={otlp-http={endpoint='e'}}\n"
+          "missing field `protocol`"
+     && err "exporter={otlp-http={}}\n" "missing field `endpoint`"
+     && err "exporter={otlp-grpc={}}\n" "missing field `endpoint`"
+     && err "exporter={otlp-http={protocol='bogus'}}\n"
+          "unknown variant `bogus`, expected `binary` or `json`"
+     && err "exporter={otlp-http={endpoint=5}}\n"
+          "invalid type: integer `5`, expected a string"
+     (* OtelHttpProtocol derive-enum wording *)
+     && err "exporter={otlp-http={endpoint='e', protocol=7}}\n"
+          "invalid type: integer `7`, expected enum OtelHttpProtocol"
+     && err "exporter={otlp-http={endpoint='e', protocol=true}}\n"
+          "invalid type: boolean `true`, expected enum \
+           OtelHttpProtocol"
+     && err "exporter={otlp-http={endpoint='e', protocol='Binary'}}\n"
+          "unknown variant `Binary`, expected `binary` or `json`"
+     && err
+          "exporter={otlp-http={endpoint='e', protocol=2026-01-02}}\n"
+          "unknown variant `2026-01-02`, expected `binary` or `json`"
+     (* headers: RedactedString transparent, duplicate last wins *)
+     && err "exporter={otlp-http={endpoint='e', protocol='json', \
+             headers=7}}\n"
+          "invalid type: integer `7`, expected a map"
+     && err "exporter={otlp-http={endpoint='e', protocol='json', \
+             headers={x=5}}}\n"
+          "invalid type: integer `5`, expected a string"
+     && exporter_of
+          "exporter={otlp-grpc={endpoint='e', \
+           headers={x=2026-01-02}}}\n"
+        = Some
+            (Ot.Otlp_grpc
+               {
+                 Ot.grpc_endpoint = "e";
+                 grpc_headers = [ ("x", "2026-01-02") ];
+                 grpc_tls = None;
+               })
+     && Ot.decode_exporter
+          (T.Table
+             [
+               ( "otlp-grpc",
+                 T.Table
+                   [
+                     ("endpoint", T.String "e");
+                     ( "headers",
+                       T.Table
+                         [ ("x", T.String "first");
+                           ("x", T.String "second") ] );
+                   ] );
+             ])
+        = Ok
+            (Ot.Otlp_grpc
+               {
+                 Ot.grpc_endpoint = "e";
+                 grpc_headers = [ ("x", "second") ];
+                 grpc_tls = None;
+               })
+     (* tls: snake_case Rust names are unknown keys; kebab
+        ill-typed is the path-string wording; relative needs a
+        base, then resolves / expands like round 66 *)
+     && exporter_of
+          "exporter={otlp-http={endpoint='e', protocol='json', \
+           tls={ca_certificate=1.5}}}\n"
+        = Some
+            (Ot.Otlp_http
+               {
+                 Ot.http_endpoint = "e";
+                 http_headers = [];
+                 http_protocol = Ot.Json;
+                 http_tls = Some Ot.default_tls_config;
+               })
+     && err
+          "exporter={otlp-http={endpoint='e', protocol='json', \
+           tls={'ca-certificate'=1.5}}}\n"
+          "invalid type: floating point `1.5`, expected path string"
+     && err
+          "exporter={otlp-grpc={endpoint='e', \
+           tls={'ca-certificate'='ca.pem'}}}\n"
+          "AbsolutePathBuf deserialized without a base path"
+     && (match
+           decode_base
+             "exporter={otlp-grpc={endpoint='e', \
+              tls={'ca-certificate'='ca.pem', \
+              'client-certificate'='~/cert.pem', \
+              'client-private-key'='~other/key.pem'}}}\n"
+         with
+        | Ok c ->
+            c.Ot.exporter
+            = Some
+                (Ot.Otlp_grpc
+                   {
+                     Ot.grpc_endpoint = "e";
+                     grpc_headers = [];
+                     grpc_tls =
+                       Some
+                         {
+                           Ot.ca_certificate = Some "/cfg/ca.pem";
+                           client_certificate =
+                             Some "/home/u/cert.pem";
+                           client_private_key =
+                             Some "/cfg/~other/key.pem";
+                         };
+                   })
+        | Error _ -> false)
+     (* protocol is unknown inside otlp-grpc, ignored ill-typed *)
+     && exporter_of
+          "exporter={otlp-grpc={endpoint='e', protocol=7}}\n"
+        = Some
+            (Ot.Otlp_grpc
+               {
+                 Ot.grpc_endpoint = "e";
+                 grpc_headers = [];
+                 grpc_tls = None;
+               })
+     (* unknown keys ignored repeated/ill-typed; duplicate known
+        field before its second value; document order *)
+     && Ot.decode
+          (T.Table
+             [ ("bogus", T.Integer 7L); ("bogus", T.String "x");
+               ("environment", T.String "prod") ])
+        = Ok
+            { Ot.default_otel_config_toml with
+              Ot.environment = Some "prod" }
+     && Ot.decode
+          (T.Table
+             [ ("environment", T.String "prod");
+               ("environment", T.Integer 7L) ])
+        = Error "duplicate field `environment`"
+     && Ot.decode
+          (T.Table
+             [ ("environment", T.Integer 7L);
+               ("environment", T.String "prod") ])
+        = Error "invalid type: integer `7`, expected a string"
+     && err "environment=7\nlog_user_prompt='yes'\n"
+          "invalid type: integer `7`, expected a string"
+     && err "log_user_prompt='yes'\nenvironment=7\n"
+          "invalid type: string \"yes\", expected a boolean"
+     (* NonZeroU64 interval *)
+     && err "headers_helper_refresh_interval_ms=0\n"
+          "invalid value: integer `0`, expected a nonzero u64"
+     && err "headers_helper_refresh_interval_ms=-5\n"
+          "invalid value: integer `-5`, expected a nonzero u64"
+     && err "headers_helper_refresh_interval_ms='x'\n"
+          "invalid type: string \"x\", expected a nonzero u64"
+     && err "headers_helper_refresh_interval_ms=1.5\n"
+          "invalid type: floating point `1.5`, expected a nonzero u64"
+     (* ToolResultLogConfig container default + usize *)
+     && (match decode "[tool_result]\n" with
+        | Ok c -> c.Ot.tool_result = Some Ot.default_tool_result
+        | Error _ -> false)
+     && Ot.default_tool_result.Ot.max_bytes = 2048L
+     && err "[tool_result]\nmax_bytes=-2\n"
+          "invalid value: integer `-2`, expected usize"
+     && err "[tool_result]\nmax_bytes='x'\n"
+          "invalid type: string \"x\", expected usize"
+     && err "tool_result=7\n"
+          "invalid type: integer `7`, expected struct \
+           ToolResultLogConfig"
+     && Ot.decode
+          (T.Table
+             [ ( "tool_result",
+                 T.Table
+                   [ ("max_bytes", T.Integer 1L);
+                     ("max_bytes", T.Integer 2L);
+                     ("bogus", T.Integer 7L) ] ) ])
+        = Error "duplicate field `max_bytes`"
+     (* scalar / map field arms *)
+     && err "headers_helper=true\n"
+          "invalid type: boolean `true`, expected a string"
+     && err "log_sse_deltas=1\n"
+          "invalid type: integer `1`, expected a boolean"
+     && err "span_attributes=7\n"
+          "invalid type: integer `7`, expected a map"
+     && err "span_attributes={k=true}\n"
+          "invalid type: boolean `true`, expected a string"
+     && err "tracestate=7\n"
+          "invalid type: integer `7`, expected a map"
+     && err "tracestate={member=7}\n"
+          "invalid type: integer `7`, expected a map"
+     && err "tracestate={member={k=true}}\n"
+          "invalid type: boolean `true`, expected a string"
+     && Ot.decode (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct OtelConfigToml"
+     && Ot.decode (T.Array [])
+        = Error "invalid type: sequence, expected struct OtelConfigToml");
+
+  check "round70 otel encode debug effective"
+    (let module Ot = Codex_config.Codex_config_otel_config_toml in
+     let http =
+       Ot.Otlp_http
+         {
+           Ot.http_endpoint = "https://x/v1/logs";
+           http_headers = [ ("zeta", "z"); ("alpha", "a") ];
+           http_protocol = Ot.Binary;
+           http_tls =
+             Some
+               {
+                 Ot.ca_certificate = Some "/tmp/ca.pem";
+                 client_certificate = None;
+                 client_private_key = Some "/tmp/key.pem";
+               };
+         }
+     in
+     let full =
+       {
+         Ot.headers_helper = Some "helper";
+         headers_helper_refresh_interval_ms = Some 60000L;
+         tool_result = Some { Ot.max_bytes = 4096L };
+         log_sse_deltas = Some false;
+         log_user_prompt = Some true;
+         log_agent_responses = Some true;
+         log_guardian_assessments = Some false;
+         environment = Some "prod";
+         exporter = Some http;
+         trace_exporter = Some Ot.Exporter_none;
+         metrics_exporter = Some Ot.Statsig;
+         span_attributes = Some [ ("b", "2"); ("a", "1") ];
+         resource_attributes = Some [];
+         tracestate = Some [ ("member", [ ("y", "2"); ("x", "1") ]) ];
+       }
+     in
+     Ot.http_protocol_to_string Ot.Binary = "binary"
+     && Ot.http_protocol_to_string Ot.Json = "json"
+     && Ot.http_protocol_of_string "binary" = Some Ot.Binary
+     && Ot.http_protocol_of_string "json" = Some Ot.Json
+     && Ot.http_protocol_of_string "Binary" = None
+     (* encode: all-None is the empty table; declaration order,
+        empty maps materialize, unit exporters are bare strings *)
+     && Ot.encode Ot.default_otel_config_toml = T.Table []
+     && Ot.encode full
+        = T.Table
+            [
+              ("headers_helper", T.String "helper");
+              ("headers_helper_refresh_interval_ms", T.Integer 60000L);
+              ( "tool_result",
+                T.Table [ ("max_bytes", T.Integer 4096L) ] );
+              ("log_sse_deltas", T.Boolean false);
+              ("log_user_prompt", T.Boolean true);
+              ("log_agent_responses", T.Boolean true);
+              ("log_guardian_assessments", T.Boolean false);
+              ("environment", T.String "prod");
+              ( "exporter",
+                T.Table
+                  [
+                    ( "otlp-http",
+                      T.Table
+                        [
+                          ("endpoint", T.String "https://x/v1/logs");
+                          ( "headers",
+                            T.Table
+                              [ ("alpha", T.String "a");
+                                ("zeta", T.String "z") ] );
+                          ("protocol", T.String "binary");
+                          ( "tls",
+                            T.Table
+                              [ ("ca-certificate",
+                                 T.String "/tmp/ca.pem");
+                                ("client-private-key",
+                                 T.String "/tmp/key.pem") ] );
+                        ] );
+                  ] );
+              ("trace_exporter", T.String "none");
+              ("metrics_exporter", T.String "statsig");
+              ( "span_attributes",
+                T.Table [ ("a", T.String "1"); ("b", T.String "2") ] );
+              ("resource_attributes", T.Table []);
+              ( "tracestate",
+                T.Table
+                  [ ( "member",
+                      T.Table
+                        [ ("x", T.String "1"); ("y", T.String "2") ] )
+                  ] );
+            ]
+     (* empty headers materialize, tls None skips, empty tls
+        materializes as an empty table, grpc has no protocol *)
+     && Ot.encode_exporter
+          (Ot.Otlp_grpc
+             {
+               Ot.grpc_endpoint = "e";
+               grpc_headers = [];
+               grpc_tls = None;
+             })
+        = T.Table
+            [ ( "otlp-grpc",
+                T.Table
+                  [ ("endpoint", T.String "e");
+                    ("headers", T.Table []) ] ) ]
+     && Ot.encode_tls_config Ot.default_tls_config = T.Table []
+     && Ot.encode_exporter Ot.Gateway = T.String "gateway"
+     && (match Ot.decode (Ot.encode full) with
+        | Ok c ->
+            (* maps come back sorted canonical *)
+            c.Ot.span_attributes = Some [ ("a", "1"); ("b", "2") ]
+            && c.Ot.exporter
+               = Some
+                   (Ot.Otlp_http
+                      {
+                        Ot.http_endpoint = "https://x/v1/logs";
+                        http_headers = [ ("alpha", "a"); ("zeta", "z") ];
+                        http_protocol = Ot.Binary;
+                        http_tls =
+                          Some
+                            {
+                              Ot.ca_certificate = Some "/tmp/ca.pem";
+                              client_certificate = None;
+                              client_private_key = Some "/tmp/key.pem";
+                            };
+                      })
+        | Error _ -> false)
+     (* is_explicit_otlp matrix *)
+     && not (Ot.is_explicit_otlp Ot.Exporter_none)
+     && Ot.is_explicit_otlp Ot.Gateway
+     && not (Ot.is_explicit_otlp Ot.Statsig)
+     && Ot.is_explicit_otlp http
+     && Ot.is_explicit_otlp
+          (Ot.Otlp_grpc
+             {
+               Ot.grpc_endpoint = "e";
+               grpc_headers = [];
+               grpc_tls = None;
+             })
+     (* effective defaults + overrides *)
+     && Ot.effective_of_toml Ot.default_otel_config_toml
+        = Ot.default_otel_config
+     && Ot.default_otel_config.Ot.eff_environment = "dev"
+     && Ot.default_otel_config.Ot.eff_metrics_exporter = Ot.Statsig
+     && Ot.default_otel_config.Ot.eff_log_sse_deltas
+     && (let eff = Ot.effective_of_toml full in
+         eff.Ot.eff_environment = "prod"
+         && eff.Ot.eff_tool_result.Ot.max_bytes = 4096L
+         && not eff.Ot.eff_log_sse_deltas
+         && eff.Ot.eff_exporter = http
+         && eff.Ot.eff_span_attributes = [ ("b", "2"); ("a", "1") ])
+     (* content-logging gates: opt-in AND explicit OTLP *)
+     && Ot.agent_response_logging_enabled
+          (Ot.effective_of_toml full)
+     && not
+          (Ot.agent_response_logging_enabled
+             { Ot.default_otel_config with
+               Ot.eff_log_agent_responses = true })
+     && not
+          (Ot.agent_response_logging_enabled
+             { Ot.default_otel_config with
+               Ot.eff_log_agent_responses = true;
+               eff_exporter = Ot.Statsig })
+     && Ot.guardian_assessment_logging_enabled
+          { Ot.default_otel_config with
+            Ot.eff_log_guardian_assessments = true;
+            eff_exporter = Ot.Gateway }
+     && not
+          (Ot.guardian_assessment_logging_enabled
+             { Ot.default_otel_config with
+               Ot.eff_exporter = http })
+     (* derived Debug: redacted headers, AbsolutePathBuf tuple,
+        snake_case tls field names, NonZeroU64 inner *)
+     && Ot.debug Ot.default_otel_config_toml
+        = "OtelConfigToml { headers_helper: None, \
+           headers_helper_refresh_interval_ms: None, tool_result: \
+           None, log_sse_deltas: None, log_user_prompt: None, \
+           log_agent_responses: None, log_guardian_assessments: \
+           None, environment: None, exporter: None, \
+           trace_exporter: None, metrics_exporter: None, \
+           span_attributes: None, resource_attributes: None, \
+           tracestate: None }"
+     && Ot.debug full
+        = "OtelConfigToml { headers_helper: Some(\"helper\"), \
+           headers_helper_refresh_interval_ms: Some(60000), \
+           tool_result: Some(ToolResultLogConfig { max_bytes: \
+           4096 }), log_sse_deltas: Some(false), log_user_prompt: \
+           Some(true), log_agent_responses: Some(true), \
+           log_guardian_assessments: Some(false), environment: \
+           Some(\"prod\"), exporter: Some(OtlpHttp { endpoint: \
+           \"https://x/v1/logs\", headers: {\"alpha\": <redacted>, \
+           \"zeta\": <redacted>}, protocol: Binary, tls: \
+           Some(OtelTlsConfig { ca_certificate: \
+           Some(AbsolutePathBuf(\"/tmp/ca.pem\")), \
+           client_certificate: None, client_private_key: \
+           Some(AbsolutePathBuf(\"/tmp/key.pem\")) }) }), \
+           trace_exporter: Some(None), metrics_exporter: \
+           Some(Statsig), span_attributes: Some({\"a\": \"1\", \
+           \"b\": \"2\"}), resource_attributes: Some({}), \
+           tracestate: Some({\"member\": {\"x\": \"1\", \"y\": \
+           \"2\"}}) }"
+     && Ot.debug_exporter Ot.Exporter_none = "None"
+     && Ot.debug_exporter Ot.Gateway = "Gateway"
+     && Ot.debug_exporter
+          (Ot.Otlp_grpc
+             {
+               Ot.grpc_endpoint = "e";
+               grpc_headers = [];
+               grpc_tls = None;
+             })
+        = "OtlpGrpc { endpoint: \"e\", headers: {}, tls: None }"
+     && Ot.debug_effective Ot.default_otel_config
+        = "OtelConfig { headers_helper: None, \
+           headers_helper_refresh_interval_ms: None, tool_result: \
+           ToolResultLogConfig { max_bytes: 2048 }, \
+           log_sse_deltas: true, log_user_prompt: false, \
+           log_agent_responses: false, \
+           log_guardian_assessments: false, environment: \"dev\", \
+           exporter: None, trace_exporter: None, \
+           metrics_exporter: Statsig, span_attributes: {}, \
+           resource_attributes: {}, tracestate: {} }");
+
+  check "round70 otel config wiring"
+    (let err_path src =
+       match T.parse src with
+       | Ok v -> (
+           match Ty.decode v with
+           | Error e -> Some (e.Ty.path, e.Ty.message)
+           | Ok _ -> None)
+       | Error _ -> None
+     in
+     let unknown =
+       "unknown variant `bogus`, expected one of `none`, `gateway`, \
+        `statsig`, `otlp-http`, `otlp-grpc`"
+     in
+     err_path "otel=7\n"
+     = Some
+         ( [ "otel" ],
+           "invalid type: integer `7`, expected struct OtelConfigToml" )
+     (* bare struct-variant strings loaded silently before
+        round 70 (fail-open) *)
+     && err_path "[otel]\nexporter='otlp-http'\n"
+        = Some
+            ( [ "otel"; "exporter" ],
+              "invalid type: unit variant, expected struct variant" )
+     && err_path "[otel]\ntrace_exporter='otlp-grpc'\n"
+        = Some
+            ( [ "otel"; "trace_exporter" ],
+              "invalid type: unit variant, expected struct variant" )
+     && err_path "[otel]\nexporter='bogus'\n"
+        = Some ([ "otel"; "exporter" ], unknown)
+     && err_path "[otel]\nexporter=7\n"
+        = Some
+            ( [ "otel"; "exporter" ],
+              "invalid type: integer `7`, expected enum \
+               OtelExporterKind" )
+     && err_path "[otel]\nexporter=true\n"
+        = Some
+            ( [ "otel"; "exporter" ],
+              "invalid type: boolean `true`, expected enum \
+               OtelExporterKind" )
+     && err_path "[otel]\nexporter=[]\n"
+        = Some
+            ( [ "otel"; "exporter" ],
+              "invalid type: sequence, expected enum OtelExporterKind" )
+     && err_path "[otel]\nexporter=2026-01-02\n"
+        = Some
+            ( [ "otel"; "exporter" ],
+              "unknown variant `2026-01-02`, expected one of `none`, \
+               `gateway`, `statsig`, `otlp-http`, `otlp-grpc`" )
+     (* map form of the unit variants: payload ignored *)
+     && err_path "[otel]\nexporter={none=1}\n" = None
+     && err_path "[otel]\nexporter={gateway={x=1}}\n" = None
+     && err_path "[otel]\nexporter={}\n"
+        = Some ([ "otel"; "exporter" ], "expected map with a single key")
+     && err_path "[otel]\nexporter={none=1, gateway=2}\n"
+        = Some ([ "otel"; "exporter" ], "expected map with a single key")
+     && err_path "[otel]\nexporter={bogus=1}\n"
+        = Some ([ "otel"; "exporter" ], unknown)
+     && err_path "[otel]\nexporter={otlp-http='x'}\n"
+        = Some
+            ( [ "otel"; "exporter" ],
+              "invalid type: string \"x\", expected struct variant \
+               OtelExporterKind::OtlpHttp" )
+     && err_path "[otel]\nexporter={otlp-grpc=7}\n"
+        = Some
+            ( [ "otel"; "exporter" ],
+              "invalid type: integer `7`, expected struct variant \
+               OtelExporterKind::OtlpGrpc" )
+     (* protocol derive-enum wording, not unit-variant *)
+     && err_path
+          "[otel.exporter.otlp-http]\nendpoint='e'\nprotocol=7\n"
+        = Some
+            ( [ "otel"; "exporter"; "protocol" ],
+              "invalid type: integer `7`, expected enum \
+               OtelHttpProtocol" )
+     && err_path
+          "[otel.exporter.otlp-http]\nendpoint='e'\nprotocol='bogus'\n"
+        = Some
+            ( [ "otel"; "exporter"; "protocol" ],
+              "unknown variant `bogus`, expected `binary` or `json`" )
+     && err_path "[otel.exporter.otlp-http]\nprotocol='json'\n"
+        = Some ([ "otel"; "exporter" ], "missing field `endpoint`")
+     (* protocol inside otlp-grpc is unknown: ignored ill-typed *)
+     && err_path
+          "[otel.exporter.otlp-grpc]\nendpoint='e'\nprotocol=7\n"
+        = None
+     && err_path
+          "[otel.exporter.otlp-grpc]\nendpoint='e'\nprotocol='bogus'\n"
+        = None
+     (* tls kebab renames; snake_case names are unknown keys *)
+     && err_path
+          "[otel.exporter.otlp-http]\nendpoint='e'\nprotocol='json'\n\
+           [otel.exporter.otlp-http.tls]\nca_certificate=1.5\n"
+        = None
+     && err_path
+          "[otel.exporter.otlp-http]\nendpoint='e'\nprotocol='json'\n\
+           [otel.exporter.otlp-http.tls]\nca-certificate=1.5\n"
+        = Some
+            ( [ "otel"; "exporter"; "tls"; "ca-certificate" ],
+              "invalid type: floating point `1.5`, expected path \
+               string" )
+     && err_path
+          "[otel.exporter.otlp-grpc]\nendpoint='e'\n\
+           [otel.exporter.otlp-grpc.tls]\nclient-private-key=true\n"
+        = Some
+            ( [ "otel"; "exporter"; "tls"; "client-private-key" ],
+              "invalid type: boolean `true`, expected path string" )
+     (* duplicate kebab tls field / duplicate exporter through
+        Ty.decode (programmatic; TOML text rejects duplicate
+        keys at parse) *)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "otel",
+                    T.Table
+                      [
+                        ( "exporter",
+                          T.Table
+                            [
+                              ( "otlp-http",
+                                T.Table
+                                  [
+                                    ("endpoint", T.String "e");
+                                    ("protocol", T.String "json");
+                                    ( "tls",
+                                      T.Table
+                                        [ ("ca-certificate",
+                                           T.String "/tmp/a.pem");
+                                          ("ca-certificate",
+                                           T.Integer 7L) ] );
+                                  ] );
+                            ] );
+                      ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "otel"; "exporter"; "tls" ]
+            && e.Ty.message = "duplicate field `ca-certificate`"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "otel",
+                    T.Table
+                      [ ("exporter", T.String "none");
+                        ("exporter", T.Integer 7L) ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "otel" ]
+            && e.Ty.message = "duplicate field `exporter`"
+        | Ok _ -> false)
+     (* remaining field arms keep their paths *)
+     && err_path "[otel]\nheaders_helper_refresh_interval_ms=0\n"
+        = Some
+            ( [ "otel"; "headers_helper_refresh_interval_ms" ],
+              "invalid value: integer `0`, expected a nonzero u64" )
+     && err_path "[otel.tool_result]\nmax_bytes=-2\n"
+        = Some
+            ( [ "otel"; "tool_result"; "max_bytes" ],
+              "invalid value: integer `-2`, expected usize" )
+     && err_path
+          "[otel.exporter.otlp-http]\nendpoint='e'\nprotocol='json'\n\
+           [otel.exporter.otlp-http.headers]\nx=5\n"
+        = Some
+            ( [ "otel"; "exporter"; "headers"; "x" ],
+              "invalid type: integer `5`, expected a string" )
+     && err_path "[otel]\nspan_attributes={k=true}\n"
+        = Some
+            ( [ "otel"; "span_attributes"; "k" ],
+              "invalid type: boolean `true`, expected a string" )
+     && err_path "[otel.tracestate.member]\nk=true\n"
+        = Some
+            ( [ "otel"; "tracestate"; "member"; "k" ],
+              "invalid type: boolean `true`, expected a string" )
+     && err_path
+          "[otel]\nheaders_helper='helper'\nenvironment='prod'\n\
+           exporter={otlp-http={endpoint='https://x/v1/logs', \
+           protocol='binary', headers={Authorization='Bearer t'}, \
+           tls={'ca-certificate'='/tmp/ca.pem'}}}\n\
+           trace_exporter='none'\nmetrics_exporter='statsig'\n"
         = None);
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
