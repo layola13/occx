@@ -25,6 +25,12 @@ module Hooks = Codex_config_hook_handler_config
 let entries_of = function T.Table entries -> entries | _ -> []
 let get key value = T.get key value
 let err fmt = Printf.ksprintf (fun s -> Error s) fmt
+
+(* Round 37: field errors spell the serde Unexpected value, as the
+   requirements validator does (rounds 33-36). *)
+let invalid_type value expected path =
+  err "invalid type: %s, expected %s for `%s`" (T.unexpected value) expected
+    path
 let ( let* ) = Result.bind
 
 (* ---------- skills_config.rs ---------- *)
@@ -204,7 +210,7 @@ let decode_tui_config raw =
         err
           "unknown variant `%s`, expected `composer` or `screen-bottom`"
           anchor
-    | Some _ -> err "invalid type for `pet_anchor`, expected a string"
+    | Some v -> invalid_type v "a string" "pet_anchor"
   in
   let* notification_condition =
     match get "notification_condition" tui with
@@ -216,8 +222,7 @@ let decode_tui_config raw =
         err
           "unknown variant `%s`, expected `unfocused` or `always`"
           condition
-    | Some _ ->
-        err "invalid type for `notification_condition`, expected a string"
+    | Some v -> invalid_type v "a string" "notification_condition"
   in
   let enum_field key ~default variants =
     match get key tui with
@@ -227,7 +232,7 @@ let decode_tui_config raw =
         err "unknown variant `%s`, expected %s" value
           (String.concat " or "
              (List.map (fun variant -> "`" ^ variant ^ "`") variants))
-    | Some _ -> err "invalid type for `%s`, expected a string" key
+    | Some v -> invalid_type v "a string" key
   in
   let* notification_method =
     enum_field "notification_method" ~default:"auto"
@@ -245,7 +250,7 @@ let decode_tui_config raw =
         err "unknown variant `%s`, expected %s" value
           (String.concat " or "
              (List.map (fun variant -> "`" ^ variant ^ "`") variants))
-    | Some _ -> err "invalid type for `%s`, expected a string" key
+    | Some v -> invalid_type v "a string" key
   in
   let* session_picker_view =
     optional_enum_field "session_picker_view" [ "comfortable"; "dense" ]
@@ -274,7 +279,7 @@ let decode_tui_config raw =
     match get key tui with
     | None -> Ok default
     | Some (T.Boolean value) -> Ok value
-    | Some _ -> err "invalid type for `%s`, expected a boolean" key
+    | Some v -> invalid_type v "a boolean" key
   in
   let* vim_mode = bool_field "vim_mode_default" ~default:false in
   let* animations = bool_field "animations" ~default:true in
@@ -297,7 +302,7 @@ let decode_tui_config raw =
     match get key tui with
     | None -> Ok None
     | Some (T.String value) -> Ok (Some value)
-    | Some _ -> err "invalid type for `%s`, expected a string" key
+    | Some v -> invalid_type v "a string" key
   in
   let* theme = optional_string_field "theme" in
   let* pet = optional_string_field "pet" in
@@ -308,10 +313,13 @@ let decode_tui_config raw =
         Ok (Some columns)
     | Some (T.Integer columns) when columns >= 0L && columns < 20L ->
         err "tui.max_conversation_width must be at least 20 columns"
-    | Some _ ->
+    | Some (T.Integer columns) ->
         err
-          "invalid type for `max_conversation_width`, expected an \
-           unsigned 16-bit integer"
+          "invalid value: integer `%Ld`, expected an unsigned 16-bit \
+           integer for `max_conversation_width`"
+          columns
+    | Some v ->
+        invalid_type v "an unsigned 16-bit integer" "max_conversation_width"
   in
   Ok
     {

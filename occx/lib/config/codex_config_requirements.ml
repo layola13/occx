@@ -450,7 +450,12 @@ let decode_requirements ~source raw =
                           `untrusted`, `on-failure`, `on-request`, \
                           `granular`, `never`"
                          other)
-                | _ -> Some "invalid type in allowed_approval_policies")
+                | v ->
+                    Some
+                      (Printf.sprintf
+                         "invalid type: %s, expected a string for \
+                          `allowed_approval_policies`"
+                         (T.unexpected v)))
               entries
         | _ -> None
       in
@@ -3727,10 +3732,9 @@ let validate_browser_use value =
                               "browser_use.extension.request_headers entries \
                                require nonempty name and string value")
                       (Ok ()) items
-                | Some _ ->
-                    err
-                      "invalid type for \
-                       `browser_use.extension.request_headers`") );
+                | Some v ->
+                    invalid_type v "a list"
+                      "browser_use.extension.request_headers") );
       ])
 
 let validate_computer_use value =
@@ -3811,8 +3815,9 @@ let validate_computer_use value =
                                      require publisher_name, product_name \
                                      and access")
                             (Ok ()) items
-                      | Some _ ->
-                          err "invalid type for `computer_use.windows.exes`" );
+                      | Some v ->
+                          invalid_type v "a list"
+                            "computer_use.windows.exes" );
                 ] );
     ]
 
@@ -3865,12 +3870,11 @@ let validate_apps value =
                                     "unknown variant `%s`, expected one of \
                                      `auto`, `prompt`, `writes`, `approve`"
                                     mode
-                              | Some _ ->
-                                  err
-                                    "invalid type for \
-                                     `apps.%s.tools.%s.approval_mode`, \
-                                     expected a string"
-                                    app_id tool_name );
+                              | Some v ->
+                                  invalid_type v "a string"
+                                    (Printf.sprintf
+                                       "apps.%s.tools.%s.approval_mode" app_id
+                                       tool_name) );
                           ( "analytics_result_source",
                             fun () ->
                               match get "analytics_result_source" tool with
@@ -3906,11 +3910,9 @@ let validate_apps value =
                                                    expected \
                                                    `detailed_message_search_v1`"
                                                   format
-                                            | Some _ ->
-                                                err
-                                                  "invalid type for \
-                                                   `analytics_result_source.format`, \
-                                                   expected a string"
+                                            | Some v ->
+                                                invalid_type v "a string"
+                                                  "analytics_result_source.format"
                                             | None -> Ok () );
                                         ( "type",
                                           fun () ->
@@ -4035,7 +4037,8 @@ let validate_marketplaces value =
                           (key, fun () -> validate_string_field context item key))
                         [ "url"; "ref"; "host_pattern"; "path" ]))
                 (Ok ()) sources
-          | Some _ -> err "invalid type for `marketplaces.allowed_sources`" );
+          | Some v ->
+              invalid_type v "a table" "marketplaces.allowed_sources" );
     ]
 
 let validate_otel_exporter context = function
@@ -4053,9 +4056,9 @@ let validate_otel_exporter context = function
               fun () ->
                 match get "endpoint" body with
                 | None | Some (T.String _) -> Ok ()
-                | Some _ ->
-                    err "invalid type for `%s.%s.endpoint`, expected a string"
-                      context kind );
+                | Some v ->
+                    invalid_type v "a string"
+                      (context ^ "." ^ kind ^ ".endpoint") );
             ( "headers",
               fun () ->
                 match get "headers" body with
@@ -4069,11 +4072,9 @@ let validate_otel_exporter context = function
                         let* () = acc in
                         match v with
                         | T.String _ -> Ok ()
-                        | _ ->
-                            err
-                              "invalid type for `%s.%s.headers.%s`, expected \
-                               a string"
-                              context kind name)
+                        | v ->
+                            invalid_type v "a string"
+                              (context ^ "." ^ kind ^ ".headers." ^ name))
                       (Ok ()) (entries_of headers) );
             ( "protocol",
               fun () ->
@@ -4116,7 +4117,7 @@ let validate_otel_exporter context = function
       unknown_variant context
         "`none`, `gateway`, `statsig`, `otlp-http` or `otlp-grpc`"
         (T.String kind)
-  | _ -> err "invalid type for `%s`, expected an OTEL exporter" context
+  | v -> invalid_type v "an OTEL exporter" context
 
 let validate_otel value =
   let* () = require_table "otel" value in
@@ -4167,11 +4168,9 @@ let validate_otel value =
                  "invalid value: integer `%Ld`, expected a nonzero u64 for \
                   `otel.headers_helper_refresh_interval_ms`"
                  n
-           | Some _ ->
-               err
-                 "invalid type for \
-                  `otel.headers_helper_refresh_interval_ms`, expected a \
-                  nonzero u64" );
+           | Some v ->
+               invalid_type v "a nonzero u64"
+                 "otel.headers_helper_refresh_interval_ms" );
        ( "tool_result",
          fun () ->
            match get "tool_result" value with
@@ -4181,10 +4180,14 @@ let validate_otel value =
                (match get "max_bytes" tool_result with
                | None -> Ok ()
                | Some (T.Integer n) when n >= 0L -> Ok ()
-               | Some _ ->
+               | Some (T.Integer n) ->
                    err
-                     "invalid type for `otel.tool_result.max_bytes`, \
-                      expected a nonnegative integer") );
+                     "invalid value: integer `%Ld`, expected a nonnegative \
+                      integer for `otel.tool_result.max_bytes`"
+                     n
+               | Some v ->
+                   invalid_type v "a nonnegative integer"
+                     "otel.tool_result.max_bytes") );
        ( "span_attributes",
          fun () ->
            string_map "otel.span_attributes" (get "span_attributes" value) );
@@ -4244,9 +4247,13 @@ let validate_opt_nonnegative_int context value key =
   match get key value with
   | None -> Ok ()
   | Some (T.Integer n) when n >= 0L -> Ok ()
-  | Some _ ->
-      err "invalid type for `%s.%s`, expected a nonnegative integer" context
-        key
+  | Some (T.Integer n) ->
+      err
+        "invalid value: integer `%Ld`, expected a nonnegative integer for \
+         `%s.%s`"
+        n context key
+  | Some v ->
+      invalid_type v "a nonnegative integer" (context ^ "." ^ key)
 
 (* GatewayRequirementsToml: deny_unknown_fields, base_url required,
    auth = delivery + flattened ConfigServerOAuth, then the same
@@ -4497,15 +4504,11 @@ let validate_hooks_requirements value =
                                  fold_ok
                                    (validate_hook_handler (context ^ ".hooks"))
                                    handlers
-                             | Some _ ->
-                                 err
-                                   "invalid type for `%s.hooks`, expected a \
-                                    list"
-                                   context );
+                             | Some v ->
+                                 invalid_type v "a list" (context ^ ".hooks") );
                        ])
                    groups
-             | Some _ ->
-                 err "invalid type for `hooks.%s`, expected a list" event ))
+             | Some v -> invalid_type v "a list" ("hooks." ^ event) ))
        events)
 
 (* McpServerRequirement (protocol mcp_policy.rs): the identity is
@@ -4656,17 +4659,15 @@ let validate_rules_requirements value =
                                       "any_of" );
                               ])
                           tokens
-                    | Some _ ->
-                        err
-                          "invalid type for `rules.prefix_rules.pattern`, \
-                           expected a list" );
+                    | Some v ->
+                        invalid_type v "a list" "rules.prefix_rules.pattern" );
               ]
           in
           if get "pattern" rule = None then
             err "missing field `pattern` in rules.prefix_rules"
           else Ok ())
         rules
-  | Some _ -> err "invalid type for `rules.prefix_rules`, expected a list"
+  | Some v -> invalid_type v "a list" "rules.prefix_rules"
 
 (* RawNetworkRequirementsToml: typed scalars (u16 ports, booleans),
    allow/deny permission maps, legacy list spellings, and the two
@@ -4714,8 +4715,8 @@ let validate_network_requirements ~context value =
                 | Some (T.Integer n) ->
                     err "invalid value: integer `%Ld`, expected u16 for `%s.%s`"
                       n context key
-                | Some _ ->
-                    err "invalid type for `%s.%s`, expected u16" context key ))
+                | Some v ->
+                    invalid_type v "u16" (context ^ "." ^ key) ))
           [ "http_port"; "socks_port" ]
       @ List.map
           (fun key -> (key, fun () -> permission_map key))
@@ -4757,11 +4758,9 @@ let validate_network_requirements ~context value =
                                        (fun (name, v) ->
                                          match v with
                                          | T.String _ -> Ok ()
-                                         | _ ->
-                                             err
-                                               "invalid type for `%s.%s`, \
-                                                expected a string"
-                                               hcontext name)
+                                         | v ->
+                                             invalid_type v "a string"
+                                               (hcontext ^ "." ^ name))
                                        (entries_of headers) );
                            ]
                           @ List.map
@@ -4775,9 +4774,8 @@ let validate_network_requirements ~context value =
                       validate_missing_fields icontext injection
                         [ "host"; "methods"; "path_prefixes"; "headers" ])
                     injections
-              | Some _ ->
-                  err "invalid type for `%s.header_injections`, expected a list"
-                    context );
+              | Some v ->
+                  invalid_type v "a list" (context ^ ".header_injections") );
         ])
   in
   let* () =
@@ -4818,7 +4816,7 @@ let validate_network_requirements ~context value =
 let validate_required_string context value key =
   match get key value with
   | Some (T.String _) -> Ok ()
-  | Some _ -> err "invalid type for `%s.%s`, expected a string" context key
+  | Some v -> invalid_type v "a string" (context ^ "." ^ key)
   | None -> err "missing field `%s` in %s" key context
 
 let validate_opt_u16 context value key =
@@ -4828,14 +4826,17 @@ let validate_opt_u16 context value key =
   | Some (T.Integer n) ->
       err "invalid value: integer `%Ld`, expected u16 for `%s.%s`" n context
         key
-  | Some _ -> err "invalid type for `%s.%s`, expected u16" context key
+  | Some v -> invalid_type v "u16" (context ^ "." ^ key)
 
 let validate_opt_nonzero_int context value key =
   match get key value with
   | None -> Ok ()
   | Some (T.Integer n) when n > 0L -> Ok ()
-  | Some _ ->
-      err "invalid type for `%s.%s`, expected a nonzero integer" context key
+  | Some (T.Integer n) ->
+      err
+        "invalid value: integer `%Ld`, expected a nonzero integer for `%s.%s`"
+        n context key
+  | Some v -> invalid_type v "a nonzero integer" (context ^ "." ^ key)
 
 let validate_string_map context value key =
   match get key value with
@@ -4847,7 +4848,7 @@ let validate_string_map context value key =
         (fun (name, v) ->
           match v with
           | T.String _ -> Ok ()
-          | _ -> err "invalid type for `%s.%s`, expected a string" mcontext name)
+          | v -> invalid_type v "a string" (mcontext ^ "." ^ name))
         (entries_of table)
 
 (* CredentialPermissionsToml + CredentialFileRule (deny_unknown). *)
@@ -4888,8 +4889,7 @@ let validate_credential_permissions context value =
                   validate_missing_fields rcontext rule
                     [ "path"; "url_prefixes" ])
                 rules
-          | Some _ ->
-              err "invalid type for `%s.files`, expected a list" context );
+          | Some v -> invalid_type v "a list" (context ^ ".files") );
     ]
 
 (* ProxySecretSource (network-proxy aws_sigv4.rs): externally
@@ -4900,7 +4900,7 @@ let validate_secret_source context value =
   | T.Table [ ((("env_var" | "file") as key), payload) ] -> (
       match payload with
       | T.String _ -> Ok ()
-      | _ -> err "invalid type for `%s.%s`, expected a string" context key)
+      | v -> invalid_type v "a string" (context ^ "." ^ key))
   | T.Table entries -> (
       match
         List.find_opt
@@ -4912,13 +4912,10 @@ let validate_secret_source context value =
             "unknown variant `%s` for `%s`, expected one of `env_var`, `file`"
             k context
       | None ->
-          err
-            "invalid type for `%s`, expected exactly one of `env_var`, `file`"
-            context)
-  | _ ->
-      err
-        "invalid type for `%s`, expected a table with exactly one of `env_var`, `file`"
-        context
+          invalid_type (T.Table entries)
+            "exactly one of `env_var`, `file`" context)
+  | v ->
+      invalid_type v "a table with exactly one of `env_var`, `file`" context
 
 (* AwsSigV4Config (network-proxy): deny_unknown, required
    placeholder/region/service strings and secret sources,
@@ -5015,9 +5012,8 @@ let validate_body_secret_substitution context value =
                     validate_missing_fields rcontext replacement
                       [ "placeholder"; "secret" ])
                   replacements
-            | Some _ ->
-                err "invalid type for `%s.replacements`, expected a list"
-                  context );
+            | Some v ->
+                invalid_type v "a list" (context ^ ".replacements") );
         ("port", fun () -> validate_opt_u16 context value "port");
         ( "max_body_bytes",
           fun () ->
@@ -5050,8 +5046,7 @@ let validate_mitm context value =
             | Some (T.Integer n) ->
                 err "invalid value: integer `%Ld`, expected u8 for `%s.version`"
                   n context
-            | Some _ ->
-                err "invalid type for `%s.version`, expected u8" context );
+            | Some v -> invalid_type v "u8" (context ^ ".version") );
         ( "hooks",
           fun () ->
             match get "hooks" value with
@@ -5100,17 +5095,13 @@ let validate_mitm context value =
                                              "invalid value: integer `%Ld`, \
                                               expected u16 for `%s.ports`"
                                              n context
-                                       | _ ->
-                                           err
-                                             "invalid type for `%s.ports`, \
-                                              expected u16"
-                                             context)
+                                       | v ->
+                                           invalid_type v "u16"
+                                             (context ^ ".ports"))
                                      ports
-                               | Some _ ->
-                                   err
-                                     "invalid type for `%s.ports`, expected \
-                                      a list"
-                                     context );
+                               | Some v ->
+                                   invalid_type v "a list"
+                                     (context ^ ".ports") );
                            ( "host",
                              fun () ->
                                validate_string_field context hook "host" );
@@ -5141,10 +5132,9 @@ let validate_mitm context value =
                                           match string_list_of_value values with
                                           | Some _ -> Ok ()
                                           | None ->
-                                              err
-                                                "invalid type for `%s.%s`, \
-                                                 expected a list of strings"
-                                                mcontext entry)
+                                              string_list_error
+                                                (mcontext ^ "." ^ entry)
+                                                values)
                                         (entries_of table) ))
                             [ "query"; "headers" ])
                     in
@@ -5230,12 +5220,9 @@ let validate_mitm context value =
                                            "prefix";
                                          ]))
                                   headers
-                            | Some _ ->
-                                err
-                                  "invalid type for \
-                                   `%s.inject_request_headers`, expected a \
-                                   list"
-                                  context );
+                            | Some v ->
+                                invalid_type v "a list"
+                                  (context ^ ".inject_request_headers") );
                       ])
                   (entries_of actions) );
       ]
@@ -5408,10 +5395,8 @@ let validate_permission_profile context value =
                   (fun (path, enabled) ->
                     match enabled with
                     | T.Boolean _ -> Ok ()
-                    | _ ->
-                        err
-                          "invalid type for `%s.%s`, expected a boolean"
-                          rcontext path)
+                    | v ->
+                        invalid_type v "a boolean" (rcontext ^ "." ^ path))
                   (entries_of roots) );
         ( "filesystem",
           fun () ->
@@ -5425,11 +5410,15 @@ let validate_permission_profile context value =
                     if path = "glob_scan_max_depth" then
                       match permission with
                       | T.Integer n when n >= 0L -> Ok ()
-                      | _ ->
+                      | T.Integer n ->
                           err
-                            "invalid type for `%s.glob_scan_max_depth`, \
-                             expected a nonnegative integer"
-                            fcontext
+                            "invalid value: integer `%Ld`, expected a \
+                             nonnegative integer for \
+                             `%s.glob_scan_max_depth`"
+                            n fcontext
+                      | v ->
+                          invalid_type v "a nonnegative integer"
+                            (fcontext ^ ".glob_scan_max_depth")
                     else
                       match permission with
                       | T.String ("read" | "write" | "deny" | "none") -> Ok ()
@@ -5980,7 +5969,7 @@ let validate_requirements_toml raw =
                              `on-request`, `never`, `granular`"
                             v)
                     (Ok ()) items
-              | _ -> err "invalid type for `allowed_approval_policies`")
+              | v -> invalid_type v "a list" "allowed_approval_policies")
           | "allowed_approvals_reviewers" ->
               validate_enum_list key approvals_reviewers value
           | "allowed_sandbox_modes" ->
@@ -5994,12 +5983,9 @@ let validate_requirements_toml raw =
                   let* () = acc in
                   match v with
                   | T.Boolean _ -> Ok ()
-                  | _ ->
-                      err
-                        "invalid type for \
-                         `allowed_permission_profiles.%s`, expected a \
-                         boolean"
-                        name)
+                  | v ->
+                      invalid_type v "a boolean"
+                        ("allowed_permission_profiles." ^ name))
                 (Ok ()) (entries_of value)
           | "remote_sandbox_config" -> validate_remote_sandbox_config value
           | "workspace_announcements" ->

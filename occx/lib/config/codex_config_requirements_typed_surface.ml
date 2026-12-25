@@ -1090,7 +1090,11 @@ let decode_exec_policy_toml raw =
                        "unknown variant `%s`, expected one of `allow`, \
                         `prompt`, `prompt-user`, `forbidden`"
                        other)
-              | Some _ -> Error "invalid type for `decision`"
+              | Some v ->
+                  Error
+                    (Printf.sprintf
+                       "invalid type: %s, expected a string for `decision`"
+                       (T.unexpected v))
             in
             match (pattern, decision) with
             | Some pattern, Ok decision ->
@@ -1216,7 +1220,11 @@ let decode_exec_policy ~source raw =
                   | Some _ -> fail "unknown decision in prefix rule")
           in
           go 0 [] items
-      | Some _ -> fail "invalid type for `rules.prefix_rules`")
+      | Some v ->
+          fail
+            (Printf.sprintf
+               "invalid type: %s, expected a list for `rules.prefix_rules`"
+               (T.unexpected v)))
 
 (* Network domain permission containers project to allowed/denied lists. *)
 let network_domain_projection domains =

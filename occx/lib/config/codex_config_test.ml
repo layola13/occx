@@ -6736,5 +6736,249 @@ all "inv" (fun src -> err src = gateway_err)
      && invalid "[otel.tracestate.managed]\ntenant = true\n"
           "invalid type: boolean `true`, expected a string for `otel.tracestate.managed.tenant`");
 
+
+  (* round 37: the remaining direct arms spell the serde Unexpected
+     value (round 36's long-tail item): the last 36 requirements-
+     validator arms (network-proxy/permissions/hooks/rules/mcp-adjacent/
+     marketplace/otel-exporter shapes) plus guardian-policy,
+     loader-state tui, loader-blocked memories and typed-surface
+     rules arms reported "invalid type for `x`, expected ..." or no
+     expected type at all.  Integer values outside a nonnegative /
+     nonzero / u16-width range are invalid-value, as serde reports
+     them for the unsigned types; string-list map values report
+     their first non-string element.  70 exact pins. *)
+  check "round37 remaining direct-arm unexpected values"
+    (let module LS = Codex_config.Codex_config_layer_source in
+     let module Guardian =
+       Codex_config.Codex_config_guardian_policy_refresh
+     in
+     let module LoaderState =
+       Codex_config.Codex_config_loader_state_surface
+     in
+     let module Blocked =
+       Codex_config.Codex_config_loader_blocked_surfaces
+     in
+     let module Typed =
+       Codex_config.Codex_config_requirements_typed_surface
+     in
+     let invalid src expected =
+       match T.parse src with
+       | Ok v -> Req.validate_requirements_toml v = Error expected
+       | Error _ -> false
+     in
+     let tui_invalid src expected =
+       match T.parse src with
+       | Ok v -> LoaderState.decode_tui_config v = Error expected
+       | Error _ -> false
+     in
+     let guardian_invalid src expected =
+       match T.parse src with
+       | Ok v ->
+           Guardian.guardian_config
+             (Guardian.make_stack
+                ~layers:
+                  [
+                    LS.make_layer
+                      (LS.Enterprise_managed { id = "w"; name = "W" })
+                      v;
+                  ]
+                ~requirements:(T.Table []))
+           = Error expected
+       | Error _ -> false
+     in
+     (* browser/computer/apps/marketplaces/approval (9) *)
+        invalid "[browser_use.extension]\nrequest_headers = 7\n"
+          "invalid type: integer `7`, expected a list for `browser_use.extension.request_headers`"
+     && invalid "[computer_use.windows]\nexes = 7\n"
+          "invalid type: integer `7`, expected a list for `computer_use.windows.exes`"
+     && invalid "[apps.docs.tools.search]\napproval_mode = true\n"
+          "invalid type: boolean `true`, expected a string for `apps.docs.tools.search.approval_mode`"
+     && invalid
+          "[apps.a.tools.t]\nanalytics_result_source = {format = true, type = 'x'}\n"
+          "invalid type: boolean `true`, expected a string for `analytics_result_source.format`"
+     && invalid "[marketplaces]\nallowed_sources = 'x'\n"
+          "invalid type: string \"x\", expected a table for `marketplaces.allowed_sources`"
+     && invalid "allowed_permission_profiles = {a = 'yes'}\n"
+          "invalid type: string \"yes\", expected a boolean for `allowed_permission_profiles.a`"
+     && invalid "allowed_approval_policies = 'never'\n"
+          "invalid type: string \"never\", expected a list for `allowed_approval_policies`"
+     && invalid "allowed_approval_policies = [7]\n"
+          "invalid type: integer `7`, expected a string for `allowed_approval_policies`"
+     && (match T.parse "allowed_approval_policies = [true]\n" with
+         | Ok v ->
+             Req.decode_requirements ~source:Req.Unknown v
+             = Error
+                 "invalid type: boolean `true`, expected a string for `allowed_approval_policies`"
+         | Error _ -> false)
+     (* otel exporter / numeric (7) *)
+     && invalid "[otel]\ntrace_exporter = true\n"
+          "invalid type: boolean `true`, expected an OTEL exporter for `otel.trace_exporter`"
+     && invalid "[otel]\nexporter = []\n"
+          "invalid type: sequence, expected an OTEL exporter for `otel.exporter`"
+     && invalid
+          "[otel.exporter.otlp-http]\nendpoint = true\nprotocol = 'json'\n"
+          "invalid type: boolean `true`, expected a string for `otel.exporter.otlp-http.endpoint`"
+     && invalid
+          "[otel.exporter.otlp-http]\nendpoint = 'https://x'\nprotocol = 'json'\nheaders = {auth = true}\n"
+          "invalid type: boolean `true`, expected a string for `otel.exporter.otlp-http.headers.auth`"
+     && invalid "[otel]\nheaders_helper_refresh_interval_ms = true\n"
+          "invalid type: boolean `true`, expected a nonzero u64 for `otel.headers_helper_refresh_interval_ms`"
+     && invalid "[otel.tool_result]\nmax_bytes = 'x'\n"
+          "invalid type: string \"x\", expected a nonnegative integer for `otel.tool_result.max_bytes`"
+     && invalid "[otel.tool_result]\nmax_bytes = -2\n"
+          "invalid value: integer `-2`, expected a nonnegative integer for `otel.tool_result.max_bytes`"
+     (* hooks / rules (7) *)
+     && invalid "[hooks]\nPreToolUse = 7\n"
+          "invalid type: integer `7`, expected a list for `hooks.PreToolUse`"
+     && invalid "[[hooks.PreToolUse]]\nhooks = 'x'\n"
+          "invalid type: string \"x\", expected a list for `hooks.PreToolUse.hooks`"
+     && invalid
+          "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = 'x'\ntimeout = 'x'\n"
+          "invalid type: string \"x\", expected a nonnegative integer for `hooks.PreToolUse.hooks.timeout`"
+     && invalid
+          "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = 'x'\ntimeout = -2\n"
+          "invalid value: integer `-2`, expected a nonnegative integer for `hooks.PreToolUse.hooks.timeout`"
+     && invalid
+          "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = 'x'\nadditionalContextLimit = -1\n"
+          "invalid value: integer `-1`, expected a nonnegative integer for `hooks.PreToolUse.hooks.additionalContextLimit`"
+     && invalid "[rules]\nprefix_rules = 'x'\n"
+          "invalid type: string \"x\", expected a list for `rules.prefix_rules`"
+     && invalid "[rules]\nprefix_rules = [{pattern = 7}]\n"
+          "invalid type: integer `7`, expected a list for `rules.prefix_rules.pattern`"
+     (* network proxy (5) *)
+     && invalid "[network_proxy]\nhttp_port = true\n"
+          "invalid type: boolean `true`, expected u16 for `network_proxy.http_port`"
+     && invalid "[network_proxy]\nsocks_port = 1.5\n"
+          "invalid type: floating point `1.5`, expected u16 for `network_proxy.socks_port`"
+     && invalid "[network_proxy]\nheader_injections = 'x'\n"
+          "invalid type: string \"x\", expected a list for `network_proxy.header_injections`"
+     && invalid
+          "[network_proxy]\nheader_injections = [{host = 'a.test', methods = [], path_prefixes = [], headers = {x = true}}]\n"
+          "invalid type: boolean `true`, expected a string for `network_proxy.header_injections.headers.x`"
+     && invalid "[experimental_network]\nhttp_port = 'x'\n"
+          "invalid type: string \"x\", expected u16 for `experimental_network.http_port`"
+     (* permissions / mitm / credentials (20) *)
+     && invalid "[permissions.build.workspace_roots]\n'/w' = 1\n"
+          "invalid type: integer `1`, expected a boolean for `permissions.build.workspace_roots./w`"
+     && invalid "[permissions.build.filesystem]\nglob_scan_max_depth = 'x'\n"
+          "invalid type: string \"x\", expected a nonnegative integer for `permissions.build.filesystem.glob_scan_max_depth`"
+     && invalid "[permissions.build.filesystem]\nglob_scan_max_depth = -2\n"
+          "invalid value: integer `-2`, expected a nonnegative integer for `permissions.build.filesystem.glob_scan_max_depth`"
+     && invalid "[permissions.credentials]\nfiles = 7\n"
+          "invalid type: integer `7`, expected a list for `permissions.credentials.files`"
+     && invalid "[permissions.build.credentials]\nfiles = 'x'\n"
+          "invalid type: string \"x\", expected a list for `permissions.build.credentials.files`"
+     && invalid "[permissions.build.network.mitm]\nversion = 'x'\n"
+          "invalid type: string \"x\", expected u8 for `permissions.build.network.mitm.version`"
+     && invalid
+          "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a']\nports = 'x'\n"
+          "invalid type: string \"x\", expected a list for `permissions.build.network.mitm.hooks.h.ports`"
+     && invalid
+          "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a']\nports = ['x']\n"
+          "invalid type: string \"x\", expected u16 for `permissions.build.network.mitm.hooks.h.ports`"
+     && invalid
+          "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a']\nports = [true]\n"
+          "invalid type: boolean `true`, expected u16 for `permissions.build.network.mitm.hooks.h.ports`"
+     && invalid
+          "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a']\nquery = {q = [7]}\n"
+          "invalid type: integer `7`, expected a string for `permissions.build.network.mitm.hooks.h.query.q`"
+     && invalid
+          "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a']\nheaders = {h = [true]}\n"
+          "invalid type: boolean `true`, expected a string for `permissions.build.network.mitm.hooks.h.headers.h`"
+     && invalid
+          "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a']\nquery = {q = 7}\n"
+          "invalid type: integer `7`, expected a list of strings for `permissions.build.network.mitm.hooks.h.query.q`"
+     && invalid
+          "[permissions.build.network.mitm.actions.a]\ninject_request_headers = 'x'\n"
+          "invalid type: string \"x\", expected a list for `permissions.build.network.mitm.actions.a.inject_request_headers`"
+     && invalid
+          "[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = 7\n"
+          "invalid type: integer `7`, expected a list for `permissions.build.network.mitm.actions.a.body_secret_substitution.replacements`"
+     && invalid
+          "[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'p', secret = {env_var = true}}]\n"
+          "invalid type: boolean `true`, expected a string for `permissions.build.network.mitm.actions.a.body_secret_substitution.replacements.secret.env_var`"
+     && invalid
+          "[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'p', secret = 'x'}]\n"
+          "invalid type: string \"x\", expected a table with exactly one of `env_var`, `file` for `permissions.build.network.mitm.actions.a.body_secret_substitution.replacements.secret`"
+     && invalid
+          "[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'p', secret = {env_var = 'A', file = '/x'}}]\n"
+          "invalid type: map, expected exactly one of `env_var`, `file` for `permissions.build.network.mitm.actions.a.body_secret_substitution.replacements.secret`"
+     && invalid
+          "[permissions.build.network.mitm.actions.a.aws_sigv4]\naccess_key_id = 7\n"
+          "invalid type: integer `7`, expected a table with exactly one of `env_var`, `file` for `permissions.build.network.mitm.actions.a.aws_sigv4.access_key_id`"
+     && invalid
+          "[permissions.build.network.mitm.actions.a.aws_sigv4]\nport = 'x'\n"
+          "invalid type: string \"x\", expected u16 for `permissions.build.network.mitm.actions.a.aws_sigv4.port`"
+     && invalid
+          "[permissions.build.network.mitm.actions.a.aws_sigv4]\nmax_body_bytes = 'x'\n"
+          "invalid type: string \"x\", expected a nonnegative integer for `permissions.build.network.mitm.actions.a.aws_sigv4.max_body_bytes`"
+     (* model provider maps / numeric (6) *)
+     && invalid "[model_providers.p]\nquery_params = {b = true}\n"
+          "invalid type: boolean `true`, expected a string for `model_providers.p.query_params.b`"
+     && invalid "[model_providers.p]\nenv_http_headers = {c = 1.5}\n"
+          "invalid type: floating point `1.5`, expected a string for `model_providers.p.env_http_headers.c`"
+     && invalid "[model_providers.p.auth]\ntimeout_ms = 'x'\n"
+          "invalid type: string \"x\", expected a nonzero integer for `model_providers.p.auth.timeout_ms`"
+     && invalid "[model_providers.p.auth]\ntimeout_ms = -1\n"
+          "invalid value: integer `-1`, expected a nonzero integer for `model_providers.p.auth.timeout_ms`"
+     && invalid "[model_providers.p.auth]\nrefresh_interval_ms = 'x'\n"
+          "invalid type: string \"x\", expected a nonnegative integer for `model_providers.p.auth.refresh_interval_ms`"
+     && invalid "[model_providers.p]\nrequest_max_retries = 'x'\n"
+          "invalid type: string \"x\", expected a nonnegative integer for `model_providers.p.request_max_retries`"
+     (* loader-state tui (10) *)
+     && tui_invalid "[tui]\npet_anchor = true\n"
+          "invalid type: boolean `true`, expected a string for `pet_anchor`"
+     && tui_invalid "[tui]\nnotification_condition = []\n"
+          "invalid type: sequence, expected a string for `notification_condition`"
+     && tui_invalid "[tui]\nnotification_method = 7\n"
+          "invalid type: integer `7`, expected a string for `notification_method`"
+     && tui_invalid "[tui]\nalternate_screen = true\n"
+          "invalid type: boolean `true`, expected a string for `alternate_screen`"
+     && tui_invalid "[tui]\nsession_picker_view = 7\n"
+          "invalid type: integer `7`, expected a string for `session_picker_view`"
+     && tui_invalid "[tui]\nresume_cwd = 1.5\n"
+          "invalid type: floating point `1.5`, expected a string for `resume_cwd`"
+     && tui_invalid "[tui]\nanimations = 1\n"
+          "invalid type: integer `1`, expected a boolean for `animations`"
+     && tui_invalid "[tui]\ntheme = true\n"
+          "invalid type: boolean `true`, expected a string for `theme`"
+     && tui_invalid "[tui]\npet = 7\n"
+          "invalid type: integer `7`, expected a string for `pet`"
+     && tui_invalid "[tui]\nmax_conversation_width = true\n"
+          "invalid type: boolean `true`, expected an unsigned 16-bit integer for `max_conversation_width`"
+     (* guardian / typed / blocked (6) *)
+     && guardian_invalid "[auto_review]\npolicy = 7\n"
+          "invalid type: integer `7`, expected a string for `auto_review.policy`"
+     && guardian_invalid "auto_review = 'x'\n"
+          "invalid type: string \"x\", expected a table for `auto_review`"
+     && (match
+           T.parse
+             "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], decision = 7}]\n"
+         with
+         | Ok v ->
+             Typed.decode_exec_policy_toml v
+             = Error
+                 "invalid type: integer `7`, expected a string for `decision`"
+         | Error _ -> false)
+     && (match T.parse "[rules]\nprefix_rules = 'x'\n" with
+         | Ok v ->
+             Typed.decode_exec_policy ~source:Req.Unknown v
+             = Error
+                 "invalid rules in requirements (set by <unspecified>): invalid type: string \"x\", expected a list for `rules.prefix_rules`"
+         | Error _ -> false)
+     && (match T.parse "memories = 7\n" with
+         | Ok v ->
+             Blocked.memories_table_of_effective v
+             = Error
+                 "invalid type: integer `7`, expected struct MemoriesToml for `memories`"
+         | Error _ -> false)
+     && (match T.parse "memories = 'x'\n" with
+         | Ok v ->
+             Blocked.memories_table_of_effective v
+             = Error
+                 "invalid type: string \"x\", expected struct MemoriesToml for `memories`"
+         | Error _ -> false));
+
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

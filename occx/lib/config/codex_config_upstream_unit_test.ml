@@ -1194,17 +1194,13 @@ let () =
          ("19", "tui.max_conversation_width must be at least 20 columns");
          ("0", "tui.max_conversation_width must be at least 20 columns");
          ( "-5",
-           "invalid type for `max_conversation_width`, expected an \
-            unsigned 16-bit integer" );
+           "invalid value: integer `-5`, expected an unsigned 16-bit integer for `max_conversation_width`" );
          ( "65536",
-           "invalid type for `max_conversation_width`, expected an \
-            unsigned 16-bit integer" );
+           "invalid value: integer `65536`, expected an unsigned 16-bit integer for `max_conversation_width`" );
          ( "80.5",
-           "invalid type for `max_conversation_width`, expected an \
-            unsigned 16-bit integer" );
+           "invalid type: floating point `80.5`, expected an unsigned 16-bit integer for `max_conversation_width`" );
          ( "'80'",
-           "invalid type for `max_conversation_width`, expected an \
-            unsigned 16-bit integer" );
+           "invalid type: string \"80\", expected an unsigned 16-bit integer for `max_conversation_width`" );
        ]
      && (match
            Surface.decode_tui_config

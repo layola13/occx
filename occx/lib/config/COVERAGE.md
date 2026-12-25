@@ -7434,3 +7434,76 @@ valid/decode_ok boolean helpers remain where the exact value is
 already pinned by sibling assertions; async transport / OAuth
 session manager / production-loader timing stay with their
 owning tracks.
+
+## Completeness deepening round 37 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: the remaining direct-arm Unexpected value spelling
+(round 36's long-tail item; rounds 33-36 did the config TOML/JSON
+sides and the validator's central helpers).  70 new exact pins in
+one new check (9 browser/computer/apps/marketplaces/approval,
+7 otel exporter/numeric, 7 hooks/rules, 5 network-proxy,
+20 permissions/mitm/credentials, 6 model-provider maps/numeric,
+10 loader-state tui, 6 guardian/typed/blocked), plus 59 existing
+pins updated from "invalid type for `x`, expected ..." to the
+exact spelling (50 requirements-unit, 5 misc, 4 upstream-unit).
+No "invalid type for" wording remains in config production code.
+
+Production fixes from the deepened pins:
+- The last 37 requirements-validator arms now spell the value
+  via invalid_type (browser extension request_headers, computer
+  exes, apps approval_mode, analytics format, marketplaces
+  allowed_sources, otel exporter endpoint/headers/fallback,
+  refresh interval, tool_result max_bytes, hooks event/group
+  lists, rules pattern/prefix_rules, network u16 ports and
+  header injections, required-string / opt-u16 / string-map
+  helpers, credential files, secret-source payload/exactly-one/
+  non-table, replacements, mitm version/ports/query/headers/
+  inject_request_headers, workspace_roots, glob_scan_max_depth,
+  allowed_approval_policies list, allowed_permission_profiles),
+  as do the compose-path approval-policy element, guardian
+  auto_review policy/table (colon wording dropped), loader-state
+  tui fields (new local invalid_type helper), loader-blocked
+  memories struct arm and typed-surface decision/prefix_rules.
+  Arms that named no expected type now name one (a list for
+  request_headers/exes/allowed_approval_policies, a table for
+  allowed_sources, a string for decision).
+- Integer values outside the unsigned range are invalid-value,
+  not invalid-type, as serde reports them: negative
+  nonnegative-integer fields (hook timeout/additionalContextLimit,
+  max_body_bytes, glob_scan_max_depth, otel max_bytes, provider
+  retries/refresh), zero/negative nonzero-integer fields
+  (timeout_ms) and max_conversation_width outside u16 now read
+  "invalid value: integer `n`, expected ... for `path`";
+  non-integer values keep invalid-type with the Unexpected
+  spelling.
+- Mitm hook query/headers string-list map values report their
+  first non-string element (string_list_error), as serde's
+  Vec<String> does, not the whole sequence.
+
+ococ overlap registration (registration only, no linking):
+serde Unexpected spelling has no verified ococ counterpart
+(round 33 registration stands).  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune build -j 2,
+separate build dir to avoid the shared lock): config_test 251,
+upstream 147 (146 consistent / 1 drift / 0 blocked),
+requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: duplicate keys in a programmatically built
+raw table are not modeled as serde duplicate-field errors; Rust
+Debug grapheme-extend (combining mark) escaping and the datetime
+Unexpected spelling follow the config-decode convention rather
+than a verified toml-crate probe; BTreeMap-valued fields other
+than application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

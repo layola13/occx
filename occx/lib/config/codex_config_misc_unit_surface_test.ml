@@ -893,7 +893,7 @@ let () =
         in
         [
           ( "true",
-            "invalid type for `browser_use.extension.request_headers`" );
+            "invalid type: boolean `true`, expected a list for `browser_use.extension.request_headers`" );
           ("[{ name = 'x-test' }]", entry_msg);
           ("[{ name = 'x-test', value = 1 }]", entry_msg);
           ("[{ name = 'x-test', value = 'ok', typo = true }]", entry_msg);
@@ -2086,11 +2086,11 @@ let () =
             `screen-bottom`"
      | Ok _ -> false)
     && Surface.decode_tui_config (parse "[tui]\npet_anchor = 1\n")
-       = Error "invalid type for `pet_anchor`, expected a string"
+       = Error "invalid type: integer `1`, expected a string for `pet_anchor`"
     && Surface.decode_tui_config (parse "[tui]\nanimations = 'yes'\n")
-       = Error "invalid type for `animations`, expected a boolean"
+       = Error "invalid type: string \"yes\", expected a boolean for `animations`"
     && Surface.decode_tui_config (parse "[tui]\ntheme = 1\n")
-       = Error "invalid type for `theme`, expected a string");
+       = Error "invalid type: integer `1`, expected a string for `theme`");
 
   check "empty_tui_table_uses_config_defaults"
     (match tui_view "[tui]\n" with
@@ -2155,7 +2155,7 @@ let () =
     && Surface.decode_tui_config
          (parse "[tui]\nnotification_condition = 1\n")
        = Error
-           "invalid type for `notification_condition`, expected a string"
+           "invalid type: integer `1`, expected a string for `notification_condition`"
     && tui_view "[tui]\nnotification_condition = 'never'\n" = None
     && (match tui_view "[tui]\nnotification_condition = 'always'\n" with
        | Some view -> view.Surface.notification_condition = "always"

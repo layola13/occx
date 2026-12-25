@@ -484,8 +484,11 @@ let memories_table_of_effective effective =
       in
       Ok (T.Table (zip memories_toml_fields items))
   | Some (T.Table _) | None -> Ok (T.Table [])
-  | Some _ ->
-      Error "invalid type for `memories`, expected struct MemoriesToml"
+  | Some v ->
+      Error
+        (Printf.sprintf
+           "invalid type: %s, expected struct MemoriesToml for `memories`"
+           (T.unexpected v))
 
 let set_table_field key value = function
   | T.Table entries ->

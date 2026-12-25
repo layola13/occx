@@ -275,9 +275,16 @@ let guardian_config stack =
       match List.assoc_opt "policy" entries with
       | None -> Ok None
       | Some (T.String policy) -> Ok (Some policy)
-      | Some _ ->
-          Error "invalid type for auto_review.policy: expected a string")
-  | _ -> Error "invalid type for auto_review: expected a table"
+      | Some v ->
+          Error
+            (Printf.sprintf
+               "invalid type: %s, expected a string for `auto_review.policy`"
+               (T.unexpected v)))
+  | v ->
+      Error
+        (Printf.sprintf
+           "invalid type: %s, expected a table for `auto_review`"
+           (T.unexpected v))
 
 (* refresh_mcp_requirements: MCP, plugin and feature restrictions
    update on the retained stack without touching guardian policy. *)
