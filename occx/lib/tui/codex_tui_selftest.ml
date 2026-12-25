@@ -4697,6 +4697,9 @@ let () =
   check "attribute key chords thread events surface"
     Codex_attribute_key_chords_to_thread_events_surface
     .attribute_key_chords_thread_events_pin;
+  check "attribute thread events warning notice surface"
+    Codex_attribute_thread_events_to_warning_notice_surface
+    .attribute_thread_events_warning_notice_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

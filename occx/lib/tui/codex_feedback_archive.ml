@@ -415,7 +415,11 @@ let note_key_action ~can_save ~upload_audience ~has_share
 (* submit(): note trimmed; empty -> reason None;
    view completes immediately. *)
 let note_submit_reason text =
-  let trimmed = String.trim text in
+  (* feedback_note_view.rs submit: Rust str::trim
+     (Unicode White_Space), not OCaml String.trim. *)
+  let trimmed =
+    Codex_markdown_table_render.trim_whitespace text
+  in
   if trimmed = "" then None else Some trimmed
 
 (* Paste: empty paste not handled (false); otherwise

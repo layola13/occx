@@ -7416,3 +7416,44 @@ upstream.  selftest +1 check (attribute key chords
 thread events surface; 578 checks ok).  ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Attribute-occurrence round nine (tui line, 2026-12-25)
+
+Completeness deepening round forty-seven.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+forty-six's app/thread_events.rs:1659 #[test]
+(app/thread_events.rs:1689 #[test] ..
+bottom_pane/chat_composer/warning_notice.rs:104
+#[cfg(test)]; test 444, tokio::test 113, cfg 98,
+path 43, derive 2) in
+codex_attribute_thread_events_to_warning_notice_surface
+(910 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry (the
+transcript_composer_to_feedback_view module goes
+1,058 -> 358).  It pins the 557 harness fn names
+(buffered_voice_handoff_retains_only_preexisting_typed_reasoning
+.. empty_vim_normal_slash_opens_commands), the 12 tokio
+runtime arguments (all start_paused, no multi_thread in
+this chunk), the cfg census (80 cfg(test) of which 9
+inner #![cfg(test)], plus unix 10, all(test, windows) 4,
+windows 3 and all(test, not(windows)) 1), the 43 path
+redirects and the 2 derive trait lists on the
+thread-title / user-verification scenario enums.
+Attribute residual 7,327 -> 6,627 of 11,877 (5,250
+embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+0/358/1225/1402/1106/1148/1119/269).
+
+Production deviation fixed:
+Codex_feedback_archive.note_submit_reason trimmed with
+OCaml String.trim (ASCII whitespace only) -- it now
+follows feedback_note_view.rs submit, where Rust
+str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+emptiness, so an NBSP-only feedback note omits the
+reason and NBSP / ideographic-space padding is removed
+exactly as upstream.  selftest +1 check (attribute
+thread events warning notice surface; 579 checks ok).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
