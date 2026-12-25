@@ -18642,6 +18642,253 @@ let () =
           None
         = Ok "/plugin")
 
+module Body59 = Codex_tools.Codex_body_let_zero_arg_factory_semantics
+module Body59_core =
+  Codex_tools.Codex_core_body_let_zero_arg_factory_semantics
+module Body59_mcp = Codex_tools.Codex_mcp_body_let_zero_arg_factory_semantics
+module Body59_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_zero_arg_factory_semantics
+module Body59_tools =
+  Codex_tools.Codex_tools_body_let_zero_arg_factory_semantics
+
+let body59_all =
+  Body59_core.all_occurrences @ Body59_mcp.all_occurrences
+  @ Body59_rmcp.all_occurrences @ Body59_tools.all_occurrences
+
+let () =
+  check "body59 zero-arg factory let bodied occurrences total 517"
+    (Body59_core.bodied_occurrences + Body59_mcp.bodied_occurrences
+     + Body59_rmcp.bodied_occurrences
+     + Body59_tools.bodied_occurrences = 517
+     && List.length body59_all = 517
+     && List.length Body59_core.all_occurrences = 153
+     && List.length Body59_mcp.all_occurrences = 122
+     && List.length Body59_rmcp.all_occurrences = 125
+     && List.length Body59_tools.all_occurrences = 117
+     && Body59.count_factory_kind "default" body59_all = 273
+     && Body59.count_factory_kind "clock" body59_all = 77
+     && Body59.count_factory_kind "builder" body59_all = 50
+     && Body59.count_factory_kind "temporary" body59_all = 44
+     && Body59.count_factory_kind "preset" body59_all = 22
+     && Body59.count_factory_kind "environment" body59_all = 17
+     && Body59.count_factory_kind "identity" body59_all = 13
+     && Body59.count_factory_kind "current-context" body59_all = 9
+     && Body59.count_factory_kind "test-fixture" body59_all = 8
+     && Body59.count_factory_kind "empty-handle" body59_all = 4
+     && Body59.count_factory_kind_agree body59_all = 517
+     && Body59.count_pattern_kind_agree body59_all = 517
+     && Body59.count_zero_arg_factory body59_all = 517);
+  check "body59 pattern context terminator totals"
+    (Body59.count_pattern_kind "ident" body59_all = 302
+     && Body59.count_pattern_kind "mut-ident" body59_all = 215
+     && Body59.count_mutable body59_all = 215
+     && Body59.count_context "after-semicolon" body59_all = 279
+     && Body59.count_context "block-head" body59_all = 207
+     && Body59.count_context "after-close-brace" body59_all = 27
+     && Body59.count_context "after-attribute" body59_all = 4
+     && Body59.count_terminator "semicolon" body59_all = 517);
+  check "body59 scan totals"
+    (Body59.count_test_source body59_all = 341
+     && Body59.count_single_line body59_all = 517
+     && Body59.count_factory_name "default" body59_all = 273
+     && Body59.count_factory_name "now" body59_all = 75
+     && Body59.count_factory_name "builder" body59_all = 50
+     && Body59.count_factory_name "tempdir" body59_all = 43
+     && Body59.count_factory_name "new_v4" body59_all = 11
+     && Body59.count_type_name "Instant" body59_all = 75
+     && Body59.count_type_name "ResolvedMcpCatalog" body59_all = 51
+     && Body59.count_type_name "tempfile" body59_all = 44
+     && Body59.count_type_name "MockKeyringStore" body59_all = 40
+     && Body59.count_type_name "StreamingPatchParser" body59_all = 30
+     && Body59.count_default body59_all = 273
+     && Body59.count_clock body59_all = 77
+     && Body59.count_builder body59_all = 50
+     && Body59.count_temporary body59_all = 44
+     && Body59.count_preset body59_all = 22
+     && Body59.count_environment body59_all = 17
+     && Body59.count_identity body59_all = 13
+     && Body59.count_current_context body59_all = 9
+     && Body59.count_test_fixture body59_all = 8
+     && Body59.count_empty_handle body59_all = 4
+     && Body59.count_instant_now body59_all = 75
+     && Body59.count_tempdir body59_all = 44
+     && Body59.count_fallible body59_all = 50
+     && Body59.count_mutable_accumulator body59_all = 197);
+  check "body59 path segment totals"
+    (Body59.count_where (fun o -> Body59.path_segments o = 0) body59_all
+     = 455
+     && Body59.count_where (fun o -> Body59.path_segments o = 1)
+          body59_all
+        = 33
+     && Body59.count_where (fun o -> Body59.path_segments o = 2)
+          body59_all
+        = 27
+     && Body59.count_where (fun o -> Body59.path_segments o = 3)
+          body59_all
+        = 2);
+  check "body59 StreamingPatchParser::default semantics"
+    (match
+       Body59.find ~source:"apply-patch/src/parser.rs" ~line:197
+         Body59_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "let mut parser = StreamingPatchParser::default();"
+         && Body59.binding_name occ = "parser"
+         && Body59.is_mutable occ
+         && Body59.is_default occ
+         && Body59.is_mutable_accumulator occ
+         && Body59.factory_path occ = "StreamingPatchParser::default"
+         && Body59.factory_name occ = "default"
+         && Body59.type_name occ = "StreamingPatchParser"
+         && Body59.path_segments occ = 0
+         && not (Body59.is_fallible occ)
+         && Body59.run ~check:Body59.is_zero_arg_factory occ
+     | None -> false);
+  check "body59 catalog builder and tempdir semantics"
+    ((match
+        Body59.find ~source:"codex-mcp/src/catalog_tests.rs" ~line:107
+          Body59_mcp.all_occurrences
+      with
+      | Some occ ->
+          Body59.binding_name occ = "executor"
+          && Body59.is_mutable occ
+          && Body59.is_builder occ
+          && Body59.is_mutable_accumulator occ
+          && Body59.type_name occ = "ResolvedMcpCatalog"
+      | None -> false)
+     && (match
+           Body59.find ~source:"apply-patch/tests/suite/no_follow.rs"
+             ~line:24 Body59_tools.all_occurrences
+         with
+         | Some occ ->
+             occ.text = "let temp = tempfile::tempdir()?;"
+             && Body59.binding_name occ = "temp"
+             && Body59.is_temporary occ
+             && Body59.is_tempdir occ
+             && Body59.is_fallible occ
+             && Body59.try_suffix_count occ = 1
+             && Body59.type_name occ = "tempfile"
+         | None -> false));
+  check "body59 clock identity and preset semantics"
+    ((match
+        Body59.find
+          ~source:"codex-mcp/src/connection_manager_tests.rs" ~line:676
+          Body59_mcp.all_occurrences
+      with
+      | Some occ ->
+          Body59.binding_name occ = "started"
+          && Body59.is_clock occ
+          && Body59.is_instant_now occ
+          && Body59.factory_path occ = "tokio::time::Instant::now"
+          && Body59.type_name occ = "Instant"
+          && Body59.path_segments occ = 2
+      | None -> false)
+     && (match
+           Body59.find ~source:"code-mode-host/src/grpc/delegate.rs"
+             ~line:47 Body59_tools.all_occurrences
+         with
+         | Some occ ->
+             Body59.binding_name occ = "invocation_id"
+             && Body59.is_identity occ
+             && Body59.factory_name occ = "new_v4"
+             && Body59.type_name occ = "Uuid"
+         | None -> false)
+     && (match
+           Body59.find
+             ~source:
+               "codex-mcp/src/connection_manager/network_policy_tests.rs"
+             ~line:249 Body59_mcp.all_occurrences
+         with
+         | Some occ ->
+             Body59.binding_name occ = "profile"
+             && Body59.is_preset occ
+             && Body59.factory_name occ = "read_only"
+             && Body59.type_name occ = "PermissionProfile"
+         | None -> false));
+  check "body59 environment and keyring default semantics"
+    ((match
+        Body59.find ~source:"code-mode-host/src/main.rs" ~line:92
+          Body59_tools.all_occurrences
+      with
+      | Some occ ->
+          occ.text = "let cli = Cli::parse();"
+          && Body59.is_environment occ
+          && Body59.factory_name occ = "parse"
+          && Body59.type_name occ = "Cli"
+      | None -> false)
+     && (match
+           Body59.find ~source:"rmcp-client/src/ema_identity_tests.rs"
+             ~line:191 Body59_rmcp.all_occurrences
+         with
+         | Some occ ->
+             Body59.binding_name occ = "inner"
+             && Body59.is_default occ
+             && Body59.type_name occ = "MockKeyringStore"
+             && not (Body59.is_mutable occ)
+         | None -> false));
+  check "body59 span totals"
+    (List.fold_left (fun acc o -> acc + Body59.span_lines o) 0 body59_all
+     = 517
+     && List.fold_left
+          (fun acc o -> max acc (Body59.span_lines o))
+          0 body59_all
+        = 1);
+  (* Negative probes: the zero-argument factory shape
+     must actually constrain -- a [::new()] construction
+     (round 57's family), an argument-carrying factory,
+     a tuple-pattern channel pair (the later family), a
+     plain function call and a method chained after the
+     factory are not this family. *)
+  check "body59 negative probe shape rejected"
+    (let probe text =
+       { Body59.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; factory_kind = "default";
+         context = "block-head"; terminator = "semicolon"; text }
+     in
+     Body59.is_zero_arg_factory (probe "let v = Vec::new();") = false
+     && not (Body59.is_zero_arg_factory (probe "let v = Vec::with_capacity(4);"))
+     && not
+          (Body59.is_zero_arg_factory
+             (probe "let (tx, rx) = oneshot::channel();"))
+     && not (Body59.is_zero_arg_factory (probe "let x = make_thing();"))
+     && not
+          (Body59.is_zero_arg_factory
+             (probe "let x = Foo::default().build();"))
+     && not
+          (Body59.is_zero_arg_factory
+             (probe "let x = Foo::default().await;"))
+     && Body59.is_zero_arg_factory (probe "let mut p = Foo::default();")
+     && Body59.is_zero_arg_factory (probe "let d = tempfile::tempdir()?;")
+     && Body59.factory_kind (probe "let d = tempfile::tempdir()?;")
+        = "temporary"
+     && Body59.factory_kind (probe "let t = Instant::now();") = "clock");
+  (* The builder factory starts empty and is filled in
+     place, as [ResolvedMcpCatalog::builder()] is: the
+     production catalog builder likewise starts with no
+     actions and no disabled servers, and a preset
+     profile id only resolves to its built-in profile
+     when no [extends] overrides it. *)
+  check "body59 negative probe builder starts empty preset gated"
+    (let module Cat = Codex_tools.Codex_mcp_agent_body in
+     let module Appr =
+       Codex_tools.Codex_approval_network_process_utils_body
+     in
+     let b = Cat.new_builder () in
+     b.Cat.actions = [] && b.Cat.disabled_server_names = []
+     && not b.Cat.ema_idp_present
+     && (Cat.builder_disable b "docs";
+         b.Cat.disabled_server_names = [ "docs" ])
+     && Appr.builtin_permission_profile_for_active
+          ~id:Appr.built_in_profile_read_only ~extends:None
+        = Some Appr.Profile_read_only
+     && Appr.builtin_permission_profile_for_active
+          ~id:Appr.built_in_profile_read_only
+          ~extends:(Some "custom")
+        = None
+     && Appr.builtin_permission_profile_for_active
+          ~id:Appr.built_in_profile_workspace ~extends:None
+        = Some Appr.Profile_workspace_write)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

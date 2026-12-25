@@ -1,5 +1,129 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 59 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round 47,
+remaining let-else destructure bindings 336 round 48 closing the let-
+else lens, literal-construction macro let bindings 586 round 49, self-
+receiver let bindings 465 round 50, clone-tail let bindings 631 round
+51, literal-value let bindings 476 round 52, plain place-expression let
+bindings 495 round 53, panic-variant extraction let bindings 517 round
+54, error-supplying combinator let bindings 501 round 55, value-
+combinator let bindings 486 round 56, zero-argument associated-
+constructor let bindings 603 round 57, argument-carrying associated-
+constructor let bindings 562 round 58, 49,308 remaining); this round
+bodies the next coherent family, the remaining single-binding zero-
+argument associated-factory let bindings -- the initializer partition
+of the [let] primary lens where the bound value is obtained from a
+type or module with no inputs at all, through a named factory other
+than [new]: [let <pat> = <Path>::<factory>();] (467) and its fallible
+form [let <pat> = <Path>::<factory>()?;] (50), 517 occurrences, the
+pattern a plain or [mut] identifier. The tuple-destructure zero-
+argument factories (140, the [channel] / [unbounded_channel] /
+[unbounded] / [pending] pair constructors) are their own later family.
+Masked census as in round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim excerpts; 636 files,
+reproducing round 30's [let] 21,822 exactly as a census check); if-let
+/ while-let / let-chain heads excluded from this family as in earlier
+rounds. A single-binding zero-argument-factory let occurrence is a
+[let] statement with an identifier pattern whose whole initializer,
+after stripping a trailing [?] try operator, is exactly
+[<Path>::<factory>()] with [<factory>] other than [new]: 517 in all,
+none of them already bodied in rounds 40-58 under their pattern or
+initializer partitions, so this round bodies all 517 and no occurrence
+is deducted twice. Patterns: plain identifier 302, [mut] identifier
+215; no tuple, struct, slice, discard, type-ascribed or let-else form
+remains in the family. Binding names led by [parser] 30, [catalog] 27,
+[state] 24, [builder] 21, [keyring] 21. Test-file 341, production-file
+176; 17 of 18 crates carry any: core/tools 126, rmcp-client 125,
+codex-mcp 122, apply-patch 37, core/unified_exec 27, code-mode-host 22,
+code-mode 16, code-mode-runtime 10, ext/goal 7, exec-server-protocol 5,
+execpolicy 5, git-utils 5, shell-command 4, file-watcher 3, code-mode-
+protocol 1, file-search 1, tools 1 (file-system none). Contexts: after
+[;] 279, block head after [{] 207, after [}] 27, after an attribute 4.
+Terminator [;] throughout; all 517 single-line. Factory names: 36
+distinct, led by [default] 273, [now] 75, [builder] 50, [tempdir] 43,
+[new_v4] 11, [current] 8, [create_dummy_chatgpt_auth_for_testing] 6,
+[empty] 5, [read_only] 4; type segments 96 distinct, led by [Instant]
+75, [ResolvedMcpCatalog] 51, [tempfile] 44, [MockKeyringStore] 40,
+[StreamingPatchParser] 30, [NetworkApprovalService] 23; 455 paths are
+a bare type name, 33 carry one [::] qualifier, 27 carry two and 2 carry
+three. Factory kinds: default 273, clock 77, builder 50, temporary 44,
+preset 22, environment 17, identity 13, current-context 9, test-
+fixture 8, empty-handle 4. The 50 fallible sites are
+[tempfile::tempdir()?] 43 and [tempfile::tempfile()?] 1 (the temporary
+kind entire) plus the environment reads [super::fallback_file_path()?]
+3, [std::env::current_dir()?] 2 and [std::env::current_exe()?] 1. This
+round bodies all 517 semantic 1:1 (source, line, end_line,
+pattern_kind, factory_kind, context, terminator, binding text verbatim
+with whitespace outside string literals collapsed and comments dropped,
+since collapsing would let a line comment swallow the following code;
+shared core codex_body_let_zero_arg_factory_semantics.ml (495) derives
+[pattern] / [binding_name], [initializer_text], [pattern_kind] and
+[factory_kind] (agreeing with every registry field), [factory_path] /
+[factory_name] / [type_name] / [path_segments] /
+[is_zero_arg_factory] / [is_fallible] / [try_suffix_count] /
+[is_mutable_accumulator] and the kind predicates on the bodied text;
+host effects via run's check callback):
+
+- codex_core_body_let_zero_arg_factory_semantics.ml (641): core 153
+  (test-file 101; core/tools 126, core/unified_exec 27).
+
+- codex_mcp_body_let_zero_arg_factory_semantics.ml (516): codex-mcp 122.
+
+- codex_rmcp_client_body_let_zero_arg_factory_semantics.ml (529):
+  rmcp-client 125.
+
+- codex_tools_body_let_zero_arg_factory_semantics.ml (500): remaining
+  crates 117 (apply-patch 37, code-mode-host 22, code-mode 16, code-
+  mode-runtime 10, ext/goal 7, exec-server-protocol 5, execpolicy 5,
+  git-utils 5, shell-command 4, file-watcher 3, code-mode-protocol 1,
+  file-search 1, tools 1).
+
+Recount after this round: remaining single-binding zero-argument
+associated-factory [let <pat> = <Path>::<factory>();] /
+[<Path>::<factory>()?;] absent 0 of 517; body primary-lens remaining
+48,791 of 64,250 registered by lens (let 11,638, macro 11,181, if
+4,867, match 1,502, for-loop 1,233, while 117, loop 101, return 0,
+break 0, continue 0, [?] 5,795, [.await] 6,995, async block 302,
+closure approx 5,012, unsafe block 48), plus the secondary expression
+lenses and the unpartitioned expression-statement layer from round 30.
+Note the macro remainder still contains the assert-family occurrences
+already bodied as test assertion steps in earlier rounds, not
+subtracted, since this census registers occurrences, not renamed-body
+equivalence; likewise the inner [let]/[match]/[.await]/[?] and other
+occurrences inside these 517 binding texts stay in their own lens
+remainders, and the tuple-destructure zero-argument factories (140)
+stay in the [let] remainder as their own later family. Sampled factory
+decisions (apply-patch [mut parser = StreamingPatchParser::default()]
+then push_delta/finish in parser.rs, codex-mcp [mut executor =
+ResolvedMcpCatalog::builder()] then register/build in catalog_tests.rs,
+apply-patch [temp = tempfile::tempdir()?] in no_follow.rs, codex-mcp
+[profile = PermissionProfile::read_only()] in network_policy_tests.rs)
+match the bodied texts and the corresponding production surfaces (the
+catalog builder starts empty in codex_mcp_agent_body, the read-only /
+workspace preset ids resolve in
+codex_approval_network_process_utils_body); no production deviation
+found this round. Negative probes added: a [::new()] construction, an
+argument-carrying factory, a tuple-pattern channel pair, a plain
+function call and a method chained or awaited after the factory are
+rejected by [is_zero_arg_factory], and the production catalog builder
+starts with no actions or disabled servers while a built-in preset id
+with an [extends] override does not resolve to the built-in profile.
+ococ overlap: OCaml [create]/[make] functions and module-level values
+build the same starting values but there is no [Default] trait or
+associated-factory convention; registered only, no replacement.
+Selftest +11 checks added (1,823 total).
+
 Completeness deepening round 58 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
