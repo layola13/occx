@@ -1203,8 +1203,9 @@ let input_has_developer_message input =
    rendering. The mode comes from the identity sandbox tags,
    so a root with_sandbox_mode override flows into both the
    permissions developer item and the environment user item;
-   exec defaults are approval never, network restricted except
-   danger-full-access, workspace root = cwd. The skills
+   approval defaults on-request (untrusted projects
+   unless-trusted, bridged by root), network restricted
+   except danger-full-access, workspace root = cwd. The skills
    catalog part comes from host discovery
    (codex_skills_catalog); configured writable roots / network
    access / approval policy, plugin/cloud skills, and
@@ -1223,8 +1224,102 @@ let xml_escape_text s =
     s;
   Buffer.contents buf
 
-let permissions_instructions_text ~mode ~cwd
-    ?(network_enabled = false) ?writable_roots ?approval () =
+(* Approval-policy templates verbatim from
+   prompts/templates/permissions/approval_policy (trimmed of
+   the trailing newline; section joining re-adds it, so the
+   rendered bytes match PermissionsInstructions::from_resolved
+   + append_section). *)
+let approval_on_request_text =
+  "# Escalation Requests\n\n\
+   Commands are run outside the sandbox if they are approved by the user, or match an existing rule that allows it to run unrestricted. The command string is split into independent command segments at shell control operators, including but not limited to:\n\n\
+   - Pipes: |\n\
+   - Logical operators: &&, ||\n\
+   - Command separators: ;\n\
+   - Subshell boundaries: (...), $(...)\n\n\
+   Each resulting segment is evaluated independently for sandbox restrictions and approval requirements.\n\n\
+   Example:\n\n\
+   git pull | tee output.txt\n\n\
+   This is treated as two command segments:\n\n\
+   [\"git\", \"pull\"]\n\n\
+   [\"tee\", \"output.txt\"]\n\n\
+   Commands that use more advanced shell features like redirection (>, >>, <), substitutions ($(...), ...), environment variables (FOO=bar), or wildcard patterns (*, ?) will not be evaluated against rules, to limit the scope of what an approved rule allows.\n\n\
+   ## How to request escalation\n\n\
+   IMPORTANT: To request approval to execute a command that will require escalated privileges:\n\n\
+   - Provide the `sandbox_permissions` parameter with the value `\"require_escalated\"`\n\
+   - Include a short question asking the user if they want to allow the action in `justification` parameter. e.g. \"Do you want to download and install dependencies for this project?\"\n\
+   - Optionally suggest a `prefix_rule` - this will be shown to the user with an option to persist the rule approval for future sessions.\n\n\
+   If you run a command that is important to solving the user's query, but it fails because of sandboxing or with a likely sandbox-related network error (for example DNS/host resolution, registry/index access, or dependency download failure), rerun the command with \"require_escalated\". ALWAYS proceed to use the `justification` parameter - do not message the user before requesting approval for the command.\n\n\
+   ## When to request escalation\n\n\
+   While commands are running inside the sandbox, here are some scenarios that will require escalation outside the sandbox:\n\n\
+   - You need to run a command that writes to a directory that requires it (e.g. running tests that write to /var)\n\
+   - You need to run a GUI app (e.g., open/xdg-open/osascript) to open browsers or files.\n\
+   - If you run a command that is important to solving the user's query, but it fails because of sandboxing or with a likely sandbox-related network error (for example DNS/host resolution, registry/index access, or dependency download failure), rerun the command with `require_escalated`. ALWAYS proceed to use the `sandbox_permissions` and `justification` parameters. do not message the user before requesting approval for the command.\n\
+   - You are about to take a potentially destructive action such as an `rm` or `git reset` that the user did not explicitly ask for.\n\
+   - Be judicious with escalating, but if completing the user's request requires it, you should do so - don't try and circumvent approvals by using other tools.\n\n\
+   ## prefix_rule guidance\n\n\
+   When choosing a `prefix_rule`, request one that will allow you to fulfill similar requests from the user in the future without re-requesting escalation. It should be categorical and reasonably scoped to similar capabilities. You should rarely pass the entire command into `prefix_rule`.\n\n\
+   ### Banned prefix_rules \n\
+   Avoid requesting overly broad prefixes that the user would be ill-advised to approve. For example, do not request [\"python3\"], [\"python\", \"-\"], or other similar prefixes that would allow arbitrary scripting.\n\
+   NEVER provide a prefix_rule argument for destructive commands like rm.\n\
+   NEVER provide a prefix_rule if your command uses a heredoc or herestring. \n\n\
+   ### Examples\n\
+   Good examples of prefixes:\n\
+   - [\"npm\", \"run\", \"dev\"]\n\
+   - [\"gh\", \"pr\", \"check\"]\n\
+   - [\"cargo\", \"test\"]"
+
+let approval_permission_request_rule_text =
+  "# Permission Requests\n\n\
+   Commands may require user approval before execution. Prefer requesting sandboxed additional permissions instead of asking to run fully outside the sandbox.\n\n\
+   ## Preferred request mode\n\n\
+   When you need extra sandboxed permissions for one command, use:\n\n\
+   - `sandbox_permissions: \"with_additional_permissions\"`\n\
+   - `additional_permissions` with one or more of:\n\
+   \  - `network.enabled`: set to `true` to enable network access\n\
+   \  - `file_system.read`: list of paths that need read access\n\
+   \  - `file_system.write`: list of paths that need write access\n\n\
+   When using the `request_permissions` tool directly, only request `network` and `file_system` permissions.\n\n\
+   This keeps execution inside the current sandbox policy, while adding only the requested permissions for that command, unless an exec-policy allow rule applies and authorizes running the command outside the sandbox.\n\n\
+   If the command already matches an exec-policy allow rule, the command can be auto-approved without an extra prompt. In that case, exec-policy allow behavior (including any sandbox bypass) takes precedence.\n\n\
+   ## Escalation Requests\n\n\
+   Use full escalation only when sandboxed additional permissions cannot satisfy the task.\n\n\
+   - `sandbox_permissions: \"require_escalated\"`\n\
+   - Include `justification` as a short question asking for approval.\n\
+   - Optionally include `prefix_rule` to suggest a reusable allow rule.\n\n\
+   ## Command segmentation reminder\n\n\
+   The command string is split into independent command segments at shell control operators, including pipes (`|`), logical operators (`&&`, `||`), command separators (`;`), and subshell boundaries (`(...)`, `$()`).\n\n\
+   Each segment is evaluated independently for sandbox restrictions and approval requirements."
+
+let request_permissions_tool_text =
+  "# request_permissions Tool\n\n\
+   The built-in `request_permissions` tool is available in this session. Invoke it when you need to request additional `network` or `file_system` permissions before later shell-like commands need them. Request only the specific permissions required for the task."
+
+let auto_review_suffix_text =
+  "`approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for compliance with the policy. If a rejection happens, you should proceed only with a materially safer alternative, or inform the user of the risk and send a final message to ask for approval."
+
+(* PermissionsInstructions::from_resolved (prompts
+   permissions_instructions.rs) on the bundled templates:
+   sandbox section, approval section, writable-roots
+   sentence. [approval] None is the upstream default
+   on-request (AskForApproval::default; trusted and
+   undecided projects), never the never text. The
+   exec_permission_approvals / request_permissions_tool
+   feature gates (both UnderDevelopment, default off) swap
+   in the permission-request rule and the tool section;
+   an auto_review reviewer appends its suffix to every
+   approval arm except never. Approved command prefixes,
+   denied-read paths and catalog message overrides remain
+   root supply. *)
+let permissions_instructions_text ~mode ~cwd ?network_enabled
+    ?writable_roots ?approval ?granular ?reviewer
+    ?exec_permission_approvals ?request_permissions_tool () =
+  let network_enabled =
+    match network_enabled with
+    | Some enabled -> enabled
+    | None ->
+        mode = "danger-full-access" || mode = "external-sandbox"
+  in
+  let network = if network_enabled then "enabled" else "restricted" in
   let sandbox =
     match mode with
     | "workspace-write" ->
@@ -1234,61 +1329,135 @@ let permissions_instructions_text ~mode ~cwd
          permits reading files, and editing files in `cwd` and \
          `writable_roots`. Editing files in other directories \
          requires approval. Network access is %s."
-           (if network_enabled then "enabled" else "restricted")
+          network
     | "danger-full-access" ->
-        "Filesystem sandboxing defines which files can be read or \
+        Printf.sprintf
+          "Filesystem sandboxing defines which files can be read or \
          written. `sandbox_mode` is `danger-full-access`: No \
          filesystem sandboxing - all commands are permitted. \
-         Network access is enabled."
+         Network access is %s."
+          network
     | _ ->
-        "Filesystem sandboxing defines which files can be read or \
+        Printf.sprintf
+          "Filesystem sandboxing defines which files can be read or \
          written. `sandbox_mode` is `read-only`: The sandbox only \
-         permits reading files. Network access is restricted."
+         permits reading files. Network access is %s."
+          network
   in
-  (* approval_policy/never, except the danger-full-access +
-     network-enabled + never arm uses never_full_access at
-     52baeae (oracle 0.164.0-alpha.9 predates that arm and
-     still sends the long never text; source spelling kept). *)
+  let exec_permission_approvals =
+    Option.value exec_permission_approvals ~default:false
+  in
+  let request_permissions_tool =
+    Option.value request_permissions_tool ~default:false
+  in
   let approval =
     match approval with
-    | Some ("on-request" | "granular") ->
-        "# Escalation Requests\n\nCommands are run outside the \
-         sandbox if they are approved by the user, or match an \
-         existing rule that allows it to run unrestricted. To \
-         request approval for a command that requires escalated \
-         privileges, provide the `sandbox_permissions` parameter \
-         with the value \"require_escalated\" and include a short \
-         `justification` question asking the user whether to \
-         allow the action. If a command fails because of \
-         sandboxing or a sandbox-related network error, rerun it \
-         with \"require_escalated\" instead of messaging the user \
-         first."
-    | Some "untrusted" ->
-        " `approval_policy` is `unless-trusted`: The harness \
-         will require user approval before running commands \
-         unless an explicit exec policy rule allows them."
-    | _ ->
-        if mode = "danger-full-access" then
+    | Some "never" ->
+        (* never_full_access arm: danger-full-access with
+           network enabled only (52baeae; oracle predates it) *)
+        if mode = "danger-full-access" && network_enabled then
           "Approval policy is currently never."
         else
           "Approval policy is currently never. Do not provide \
            the `sandbox_permissions` for any reason, commands \
            will be rejected."
+    | Some "untrusted" ->
+        let base =
+          " `approval_policy` is `unless-trusted`: The harness \
+           will require user approval before running commands \
+           unless an explicit exec policy rule allows them."
+        in
+        if request_permissions_tool then
+          base ^ "\n\n" ^ request_permissions_tool_text
+        else base
+    | Some "granular" ->
+        let sandbox_approval, rules, skill_approval,
+            request_permissions, mcp_elicitations =
+          Option.value granular
+            ~default:(true, true, false, false, true)
+        in
+        let categories =
+          [ Some (sandbox_approval, "`sandbox_approval`");
+            Some (rules, "`rules`");
+            Some (skill_approval, "`skill_approval`") ]
+          @ (if request_permissions_tool then
+               [ Some (request_permissions, "`request_permissions`") ]
+             else [])
+          @ [ Some (mcp_elicitations, "`mcp_elicitations`") ]
+        in
+        let listed allowed =
+          categories
+          |> List.filter_map (fun entry ->
+                 match entry with
+                 | Some (value, name) when value = allowed ->
+                     Some ("- " ^ name)
+                 | _ -> None)
+        in
+        let sections =
+          [ "# Approval Requests\n\n\
+             Approval policy is `granular`. Categories set to \
+             `false` are automatically rejected instead of \
+             prompting the user." ]
+          @ (match listed true with
+             | [] -> []
+             | prompted ->
+                 [ "These approval categories may still prompt \
+                    the user when needed:\n"
+                   ^ String.concat "\n" prompted ])
+          @ (match listed false with
+             | [] -> []
+             | rejected ->
+                 [ "These approval categories are automatically \
+                    rejected instead of prompting the user:\n"
+                   ^ String.concat "\n" rejected ])
+          @ (if exec_permission_approvals && sandbox_approval then
+               [ approval_permission_request_rule_text ]
+             else [])
+          @ (if request_permissions_tool && request_permissions
+             then [ request_permissions_tool_text ]
+             else [])
+        in
+        String.concat "\n\n" sections
+    | _ ->
+        (* on-request, explicit or upstream default *)
+        let sections =
+          [ (if exec_permission_approvals then
+               approval_permission_request_rule_text
+             else approval_on_request_text) ]
+          @ (if request_permissions_tool then
+               [ request_permissions_tool_text ]
+             else [])
+        in
+        String.concat "\n\n" sections
+  in
+  let approval =
+    if reviewer = Some "auto_review"
+       && not
+            (String.length approval >= 35
+            && String.sub approval 0 35
+               = "Approval policy is currently never.")
+    then approval ^ "\n\n" ^ auto_review_suffix_text
+    else approval
   in
   let roots =
-    if mode = "workspace-write" then
+    (* full-disk-write profiles list no roots upstream *)
+    if mode = "danger-full-access" then ""
+    else
       let roots =
         match writable_roots with
         | Some roots -> roots
-        | None -> [ cwd; "/tmp" ]
+        | None ->
+            if mode = "workspace-write" then [ cwd; "/tmp" ]
+            else []
       in
-      let sorted =
-        List.sort_uniq String.compare roots
-      in
-      Printf.sprintf "\n The writable roots are %s."
-        (String.concat ", "
-           (List.map (fun root -> "`" ^ root ^ "`") sorted))
-    else ""
+      match List.sort_uniq String.compare roots with
+      | [] -> ""
+      | [ root ] ->
+          Printf.sprintf "\n The writable root is `%s`." root
+      | sorted ->
+          Printf.sprintf "\n The writable roots are %s."
+            (String.concat ", "
+               (List.map (fun root -> "`" ^ root ^ "`") sorted))
   in
   Printf.sprintf
     "<permissions instructions>\n%s\n%s%s\n</permissions instructions>"
@@ -1440,12 +1609,13 @@ let default_prefix_items ~identity ~model ~input =
   let cwd = try Sys.getcwd () with _ -> "." in
   let configured_roots =
     if mode = "workspace-write" then
-      match
-        Codex_user_config_defaults
-        .workspace_write_writable_roots ()
-      with
-      | Some roots -> roots
-      | None -> []
+      (match
+         Codex_user_config_defaults
+         .workspace_write_writable_roots ()
+       with
+       | Some roots -> roots
+       | None -> [])
+      @ Codex_user_config_defaults.additional_writable_roots ()
     else []
   in
   let network_enabled, writable_roots =
@@ -1458,14 +1628,29 @@ let default_prefix_items ~identity ~model ~input =
          | None -> false),
         (* :slash_tmp and :tmpdir both expand in the
            permissions roots list (pass 12 oracle capture
-           lists $TMPDIR beside /tmp) *)
+           lists $TMPDIR beside /tmp), unless the resolved
+           exclude_slash_tmp / exclude_tmpdir_env_var flags
+           drop them (protocol/src/permissions.rs
+           workspace_write_template) *)
         Some
-          (cwd :: "/tmp"
-          :: (match Sys.getenv_opt "TMPDIR" with
-              | Some tmpdir when tmpdir <> "" -> [ tmpdir ]
-              | _ -> [])
+          (cwd
+          :: (if
+                Codex_user_config_defaults
+                .workspace_write_exclude_slash_tmp ()
+              then []
+              else [ "/tmp" ])
+          @ (if
+               Codex_user_config_defaults
+               .workspace_write_exclude_tmpdir_env_var ()
+             then []
+             else
+               match Sys.getenv_opt "TMPDIR" with
+               | Some tmpdir when tmpdir <> "" -> [ tmpdir ]
+               | _ -> [])
           @ configured_roots) )
-    else (false, None)
+    else
+      ( mode = "danger-full-access" || mode = "external-sandbox",
+        None )
   in
   let include_usage =
     match M.bundled_models () with
@@ -1512,6 +1697,16 @@ let default_prefix_items ~identity ~model ~input =
              ~network_enabled ?writable_roots
              ?approval:
                (Codex_user_config_defaults.approval_policy ())
+             ?granular:
+               (Codex_user_config_defaults.granular_categories ())
+             ?reviewer:
+               (Codex_user_config_defaults.approvals_reviewer ())
+             ~exec_permission_approvals:
+               (Codex_user_config_defaults.feature_enabled
+                  ~key:"exec_permission_approvals" ~default:false)
+             ~request_permissions_tool:
+               (Codex_user_config_defaults.feature_enabled
+                  ~key:"request_permissions_tool" ~default:false)
              ()) ]
     else []
   in

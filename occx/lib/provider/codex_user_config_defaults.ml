@@ -156,22 +156,149 @@ let workspace_write_network_access () =
         ~key:"network_access"
 
 (* Top-level approval_policy spelling; root-bridged resolved
-   value (config + -c + -a) wins. *)
+   value (config + -c + -a + trust-derived default) wins.
+   The granular arm bridges its categories inline
+   (granular:sandbox_approval=true,rules=false,...) so the
+   permissions prompt can render prompted vs rejected
+   categories; the base spelling is what callers see here. *)
+let bridged_approval_policy () =
+  Sys.getenv_opt "OCCX_RESOLVED_APPROVAL_POLICY"
+
 let approval_policy () =
-  match Sys.getenv_opt "OCCX_RESOLVED_APPROVAL_POLICY" with
+  match bridged_approval_policy () with
   | Some (("never" | "on-request" | "untrusted" | "granular") as v) ->
       Some v
+  | Some v
+    when String.length v > 9 && String.sub v 0 9 = "granular:" ->
+      Some "granular"
   | _ -> (
       match string_value ~section:"" ~key:"approval_policy" with
       | Some
           (("never" | "on-request" | "on-failure" | "untrusted"
            | "granular") as v) ->
           Some (if v = "on-failure" then "on-request" else v)
+      | _ -> (
+          (* inline-table form: approval_policy = { granular =
+             { sandbox_approval = .., .. } } *)
+          match raw_value ~section:"" ~key:"approval_policy" with
+          | Some raw
+            when let needle = "granular" in
+                 let rec contains i =
+                   i + String.length needle <= String.length raw
+                   && (String.sub raw i (String.length needle)
+                       = needle
+                      || contains (i + 1))
+                 in
+                 contains 0 ->
+              Some "granular"
+          | _ -> None))
+
+(* GranularApprovalConfig categories (protocol.rs):
+   (sandbox_approval, rules, skill_approval,
+   request_permissions, mcp_elicitations). Bridged encoding
+   wins; otherwise the inline-table config form is scanned
+   for key = true/false pairs (skill_approval and
+   request_permissions default false upstream, the other
+   three are required fields). *)
+let granular_categories () =
+  let parse_pairs text =
+    let text =
+      String.concat ""
+        (String.split_on_char ' ' text)
+    in
+    let get key default =
+      let needle = key ^ "=" in
+      let rec find i =
+        if i + String.length needle > String.length text then None
+        else if String.sub text i (String.length needle) = needle
+        then
+          let rest =
+            String.sub text (i + String.length needle)
+              (String.length text - i - String.length needle)
+          in
+          let rest = trim rest in
+          if String.length rest >= 4 && String.sub rest 0 4 = "true"
+          then Some true
+          else if
+            String.length rest >= 5 && String.sub rest 0 5 = "false"
+          then Some false
+          else None
+        else find (i + 1)
+      in
+      Option.value (find 0) ~default
+    in
+    ( get "sandbox_approval" true,
+      get "rules" true,
+      get "skill_approval" false,
+      get "request_permissions" false,
+      get "mcp_elicitations" true )
+  in
+  match bridged_approval_policy () with
+  | Some v
+    when String.length v > 9 && String.sub v 0 9 = "granular:" ->
+      Some
+        (parse_pairs
+           (String.sub v 9 (String.length v - 9)
+           |> String.map (fun c -> if c = ',' then ' ' else c)))
+  | _ -> (
+      match raw_value ~section:"" ~key:"approval_policy" with
+      | Some raw -> Some (parse_pairs raw)
+      | None -> None)
+
+(* Top-level approvals_reviewer spelling (user default,
+   auto_review alias guardian_subagent); root-bridged
+   resolved value (config + -c + --approve-for-me) wins. *)
+let approvals_reviewer () =
+  match Sys.getenv_opt "OCCX_RESOLVED_APPROVALS_REVIEWER" with
+  | Some (("user" | "auto_review") as v) -> Some v
+  | _ -> (
+      match string_value ~section:"" ~key:"approvals_reviewer" with
+      | Some "guardian_subagent" -> Some "auto_review"
+      | Some (("user" | "auto_review") as v) -> Some v
       | _ -> None)
 
+(* --add-dir roots bridged by root (additional_writable_roots),
+   newline-joined; they join the workspace-write writable
+   roots in the permissions prompt and environment context. *)
+let additional_writable_roots () =
+  match Sys.getenv_opt "OCCX_RESOLVED_ADDITIONAL_WRITABLE_ROOTS" with
+  | Some v when v <> "" ->
+      List.filter (fun s -> s <> "") (String.split_on_char '\n' v)
+  | _ -> []
+
+(* Resolved writable_roots bridged by root (all layers + -c,
+   relative roots absolutized by the loader), unit-separator
+   joined; the raw config.toml spelling is only a fallback for
+   callers that never loaded config through the root. *)
 let workspace_write_writable_roots () =
-  string_array_value ~section:"sandbox_workspace_write"
-    ~key:"writable_roots"
+  match Sys.getenv_opt "OCCX_RESOLVED_WRITABLE_ROOTS" with
+  | Some v ->
+      Some
+        (if v = "" then []
+         else String.split_on_char '\x1f' v)
+  | None ->
+      string_array_value ~section:"sandbox_workspace_write"
+        ~key:"writable_roots"
+
+let workspace_write_exclude_tmpdir_env_var () =
+  match Sys.getenv_opt "OCCX_RESOLVED_EXCLUDE_TMPDIR_ENV_VAR" with
+  | Some "true" -> true
+  | Some "false" -> false
+  | _ ->
+      Option.value
+        (bool_value ~section:"sandbox_workspace_write"
+           ~key:"exclude_tmpdir_env_var")
+        ~default:false
+
+let workspace_write_exclude_slash_tmp () =
+  match Sys.getenv_opt "OCCX_RESOLVED_EXCLUDE_SLASH_TMP" with
+  | Some "true" -> true
+  | Some "false" -> false
+  | _ ->
+      Option.value
+        (bool_value ~section:"sandbox_workspace_write"
+           ~key:"exclude_slash_tmp")
+        ~default:false
 
 (* [skills.bundled] enabled (config skills_config.rs
    bundled_skills_enabled_from_stack): default true, a
@@ -205,11 +332,22 @@ let default_mode_request_user_input_enabled () =
 
 (* [features] <key> (features/src/lib.rs FeatureSpec
    default_enabled): only an explicit value overrides the
-   caller's registered default. *)
+   caller's registered default. The root bridges the fully
+   resolved value (config + -c + --enable/--disable) as
+   OCCX_RESOLVED_FEATURE_<KEY>; it wins over the raw
+   config.toml spelling. *)
 let feature_enabled ~key ~default =
-  match bool_value ~section:"features" ~key with
-  | Some enabled -> enabled
-  | None -> default
+  let env_key =
+    "OCCX_RESOLVED_FEATURE_"
+    ^ String.uppercase_ascii key
+  in
+  match Sys.getenv_opt env_key with
+  | Some "true" -> true
+  | Some "false" -> false
+  | _ -> (
+      match bool_value ~section:"features" ~key with
+      | Some enabled -> enabled
+      | None -> default)
 
 (* Top-level web_search (WebSearchMode, default cached):
    disabled/cached/indexed/live spellings only. *)

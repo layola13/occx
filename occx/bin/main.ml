@@ -82,8 +82,26 @@ let session_overrides (m : Clap.matches) =
     | Some v -> [ (key, Toml.String v) ]
     | None -> []
   in
-  opt "model" "model" @ opt "sandbox_mode" "sandbox_mode"
-  @ opt "approval_policy" "approval_policy"
+  let bypass =
+    Clap.get_flag m "dangerously_bypass_approvals_and_sandbox"
+  in
+  let auto_review = Clap.get_flag m "auto_review" in
+  opt "model" "model"
+  (* --yolo / --approve-for-me expand to the upstream
+     ConfigOverrides (exec lib.rs, shared_options.rs
+     take_auto_review_config_overrides): bypass wins over
+     -s/-a, auto-review pins workspace-write + on-request +
+     auto_review reviewer. *)
+  @ (if bypass then
+       [ ("sandbox_mode", Toml.String "danger-full-access");
+         ("approval_policy", Toml.String "never") ]
+     else if auto_review then
+       [ ("sandbox_mode", Toml.String "workspace-write");
+         ("approval_policy", Toml.String "on-request");
+         ("approvals_reviewer", Toml.String "auto_review") ]
+     else
+       opt "sandbox_mode" "sandbox_mode"
+       @ opt "approval_policy" "approval_policy")
   @ opt "web_search" "web_search"
   @ (if Clap.get_flag m "web_search" then [ ("web_search", Toml.String "live") ] else [])
   @ List.map
@@ -155,10 +173,63 @@ let apply_web_search_cli_override (m : Clap.matches) =
   | Some v -> Unix.putenv "OCCX_RESOLVED_WEB_SEARCH" v
   | None -> ()
 
-let load_config_result (m : Clap.matches) =
+(* Base OCCX_RESOLVED_* values from the first (cached)
+   config load; dedicated CLI flags replay on top on every
+   load_config_result call so a later matches with a
+   different -s/-a/--enable is not stuck with the first
+   load's bridge (negative probe: changing -s must change
+   the permissions prompt). *)
+let bridge_base : (string * string) list ref = ref []
+
+let bridge_put key value =
+  bridge_base :=
+    (key, value) :: List.remove_assoc key !bridge_base;
+  Unix.putenv key value
+
+let apply_cli_bridge_overrides (m : Clap.matches) =
+  List.iter (fun (key, value) -> Unix.putenv key value) !bridge_base;
   apply_web_search_cli_override m;
+  let put key = function
+    | Some v -> Unix.putenv key v
+    | None -> ()
+  in
+  if Clap.get_flag m "dangerously_bypass_approvals_and_sandbox" then begin
+    Unix.putenv "OCCX_RESOLVED_SANDBOX_MODE" "danger-full-access";
+    Unix.putenv "OCCX_RESOLVED_APPROVAL_POLICY" "never"
+  end
+  else if Clap.get_flag m "auto_review" then begin
+    Unix.putenv "OCCX_RESOLVED_SANDBOX_MODE" "workspace-write";
+    Unix.putenv "OCCX_RESOLVED_APPROVAL_POLICY" "on-request";
+    Unix.putenv "OCCX_RESOLVED_APPROVALS_REVIEWER" "auto_review"
+  end
+  else begin
+    put "OCCX_RESOLVED_SANDBOX_MODE" (Clap.get_one m "sandbox_mode");
+    put "OCCX_RESOLVED_APPROVAL_POLICY"
+      (Clap.get_one m "approval_policy")
+  end;
+  List.iter
+    (fun feature ->
+      Unix.putenv
+        ("OCCX_RESOLVED_FEATURE_" ^ String.uppercase_ascii feature)
+        "true")
+    (Clap.get_all m "enable");
+  List.iter
+    (fun feature ->
+      Unix.putenv
+        ("OCCX_RESOLVED_FEATURE_" ^ String.uppercase_ascii feature)
+        "false")
+    (Clap.get_all m "disable");
+  (match Clap.get_all m "add_dir" with
+   | [] -> ()
+   | dirs ->
+       Unix.putenv "OCCX_RESOLVED_ADDITIONAL_WRITABLE_ROOTS"
+         (String.concat "\n" dirs))
+
+let load_config_result (m : Clap.matches) =
   match !config_cache with
-  | Some cached -> cached
+  | Some cached ->
+      apply_cli_bridge_overrides m;
+      cached
   | None ->
       let loaded =
         match Codex_home.find_codex_home () with
@@ -172,47 +243,96 @@ let load_config_result (m : Clap.matches) =
                 cli_overrides = Clap.get_all m "raw_overrides";
                 session_overrides = session_overrides m;
                 ignore_user_config = Clap.get_flag m "ignore_user_config";
+                ignore_user_and_project_exec_policy_rules =
+                  Clap.get_flag m "ignore_rules";
                 strict_config = Clap.get_flag m "strict_config";
               }
             in
             (match Loader.load_detailed options with
             | Ok result ->
-                (* Bridge the fully resolved web_search mode
-                   (config file + -c overrides + --web-search /
-                   --search session overrides) to the provider
-                   default tool supply, which otherwise only
-                   reads config.toml. Covers exec/TUI/appserver:
-                   all load config through here before a turn. *)
-                (match result.Loader.config.Cfg.web_search with
-                | Some mode ->
-                    Unix.putenv "OCCX_RESOLVED_WEB_SEARCH"
-                      (Cfg.web_search_mode_to_string mode)
-                | None -> ());
-                (* Same bridge for the resolved sandbox mode /
-                   workspace-write network flag / approval
-                   policy: the provider permissions prompt
-                   otherwise only reads config.toml, so CLI
-                   -s/-a and -c overrides never reached the
-                   model (it kept describing read-only/never
-                   and refused tool use). *)
-                (match result.Loader.config.Cfg.sandbox_mode with
-                | Some mode ->
-                    Unix.putenv "OCCX_RESOLVED_SANDBOX_MODE"
-                      (Cfg.sandbox_mode_to_string mode)
-                | None -> ());
-                (match
-                   result.Loader.config.Cfg.sandbox_workspace_write
-                 with
-                | Some w ->
-                    Unix.putenv "OCCX_RESOLVED_NETWORK_ACCESS"
-                      (if w.Cfg.network_access then "true"
-                       else "false")
-                | None -> ());
-                (match result.Loader.config.Cfg.approval_policy with
-                | Some policy ->
-                    Unix.putenv "OCCX_RESOLVED_APPROVAL_POLICY"
-                      (Cfg.ask_for_approval_to_string policy)
-                | None -> ());
+                (* Bridge the fully resolved sandbox/approval/
+                   web-search/feature values to the provider,
+                   which otherwise only reads config.toml, so
+                   CLI -s/-a/--enable and -c overrides reach
+                   the permissions prompt and tool supply.
+                   Covers exec/TUI/appserver: all load config
+                   through here before a turn. Defaults follow
+                   upstream derivation when unset: a trust
+                   decision (either way) defaults sandbox to
+                   workspace-write, no decision to read-only
+                   (config_toml derive_permission_profile);
+                   approval defaults on-request, unless-trusted
+                   for an untrusted project (config mod.rs). *)
+                let config = result.Loader.config in
+                bridge_put "OCCX_RESOLVED_WEB_SEARCH"
+                  (Cfg.web_search_mode_to_string
+                     (Option.value config.Cfg.web_search
+                        ~default:Cfg.Cached));
+                bridge_put "OCCX_RESOLVED_SANDBOX_MODE"
+                  (match config.Cfg.sandbox_mode with
+                   | Some mode -> Cfg.sandbox_mode_to_string mode
+                   | None -> (
+                       match result.Loader.project_trust with
+                       | Some _ -> "workspace-write"
+                       | None -> "read-only"));
+                bridge_put "OCCX_RESOLVED_NETWORK_ACCESS"
+                  (match config.Cfg.sandbox_workspace_write with
+                   | Some w when w.Cfg.network_access -> "true"
+                   | _ -> "false");
+                (* Resolved writable_roots (layer-relative roots
+                   already absolutized by the loader) plus the
+                   tmp exclusion flags, unit-separator joined so
+                   paths with commas/newlines survive; always
+                   written so a stale inherited value cannot
+                   widen the permissions prompt. *)
+                bridge_put "OCCX_RESOLVED_WRITABLE_ROOTS"
+                  (match config.Cfg.sandbox_workspace_write with
+                   | Some w -> String.concat "\x1f" w.Cfg.writable_roots
+                   | None -> "");
+                bridge_put "OCCX_RESOLVED_EXCLUDE_TMPDIR_ENV_VAR"
+                  (match config.Cfg.sandbox_workspace_write with
+                   | Some w when w.Cfg.exclude_tmpdir_env_var -> "true"
+                   | _ -> "false");
+                bridge_put "OCCX_RESOLVED_EXCLUDE_SLASH_TMP"
+                  (match config.Cfg.sandbox_workspace_write with
+                   | Some w when w.Cfg.exclude_slash_tmp -> "true"
+                   | _ -> "false");
+                bridge_put "OCCX_RESOLVED_APPROVAL_POLICY"
+                  (match config.Cfg.approval_policy with
+                   | Some (Cfg.Granular g) ->
+                       Printf.sprintf
+                         "granular:sandbox_approval=%b,rules=%b,skill_approval=%b,request_permissions=%b,mcp_elicitations=%b"
+                         g.Cfg.sandbox_approval g.Cfg.rules
+                         g.Cfg.skill_approval
+                         g.Cfg.request_permissions
+                         g.Cfg.mcp_elicitations
+                   | Some policy ->
+                       Cfg.ask_for_approval_to_string policy
+                   | None -> (
+                       match result.Loader.project_trust with
+                       | Some Cfg.Untrusted -> "untrusted"
+                       | _ -> "on-request"));
+                bridge_put "OCCX_RESOLVED_APPROVALS_REVIEWER"
+                  (match config.Cfg.approvals_reviewer with
+                   | Some Cfg.Auto_review -> "auto_review"
+                   | _ -> "user");
+                List.iter
+                  (fun (key, value) ->
+                    match value with
+                    | Toml.Boolean enabled ->
+                        bridge_put
+                          ("OCCX_RESOLVED_FEATURE_"
+                          ^ String.uppercase_ascii key)
+                          (if enabled then "true" else "false")
+                    | _ -> ())
+                  config.Cfg.features;
+                (match Clap.get_all m "add_dir" with
+                 | [] -> ()
+                 | dirs ->
+                     bridge_put
+                       "OCCX_RESOLVED_ADDITIONAL_WRITABLE_ROOTS"
+                       (String.concat "\n" dirs));
+                apply_cli_bridge_overrides m;
                 Ok { home; result; warnings = result.Loader.warnings }
             | Error err ->
                 Error
@@ -240,6 +360,28 @@ let load_config (m : Clap.matches) =
       loaded
 
 let config_of loaded = loaded.result.Loader.config
+
+(* Exec-policy session: rules/*.rules from the enabled config
+   layers (low-to-high) plus the requirements [rules] overlay,
+   loaded once per session (core/src/exec_policy.rs
+   ExecPolicyManager::load).  A parse error warns and degrades
+   to requirements-only; read/requirements errors are fatal. *)
+let make_permission_session loaded =
+  let session = Codex_permission.create_session () in
+  let requirements =
+    Option.map
+      (fun req -> req.Codex_config.Codex_config_requirements.raw)
+      loaded.result.Loader.requirements
+  in
+  (match
+     Codex_permission.load_exec_policy session
+       ~folders:(Loader.exec_policy_folders loaded.result)
+       ~requirements
+   with
+  | Ok (Some warning) -> prerr_endline ("warning: " ^ warning)
+  | Ok None -> ()
+  | Error err -> fatal err);
+  session
 
 (* State databases open once per process before exec /
    app-server / interactive dispatch (protocol entry). *)
@@ -903,7 +1045,7 @@ let run_exec_turn (m : Clap.matches) ~prompt ~cwd ~resume_id ~fork =
             thread_id;
             codex_home = home;
             config;
-            permission = Codex_permission.create_session ();
+            permission = make_permission_session loaded;
             interactive = false;
             ask_approval = None;
             ask_patch = None;
@@ -1180,7 +1322,7 @@ let run_app_server (m : Clap.matches) =
   let permission_sessions = Approval_channel.create_thread_cache () in
   let permission_for_thread thread_id =
     Approval_channel.for_thread permission_sessions thread_id
-      Codex_permission.create_session
+      (fun () -> make_permission_session loaded)
   in
   match
     Server.run_entry
@@ -1657,7 +1799,7 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
   (* Approval session cache lives for the whole TUI session
      (upstream ApprovedForSession is per-session, not per-turn):
      option 3 must skip the same exact command on later turns. *)
-  let permission_session = Codex_permission.create_session () in
+  let permission_session = make_permission_session loaded in
   let callbacks : Session.callbacks =
     {
       run_turn =

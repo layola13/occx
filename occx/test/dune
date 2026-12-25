@@ -1,3 +1,9 @@
 (test
  (name test_occx)
+ (modules test_occx)
  (libraries occx_lib))
+
+(test
+ (name codex_permission_sandbox_surface_test)
+ (modules codex_permission_sandbox_surface_test)
+ (libraries occx_lib codex_config unix))

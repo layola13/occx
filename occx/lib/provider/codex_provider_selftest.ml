@@ -1562,6 +1562,12 @@ let () =
         = 20903);
   check "default prefix permissions and environment supply"
     (let module R = P.Codex_responses in
+     let saved_sandbox = Sys.getenv_opt "OCCX_RESOLVED_SANDBOX_MODE" in
+     let saved_approval =
+       Sys.getenv_opt "OCCX_RESOLVED_APPROVAL_POLICY"
+     in
+     Unix.putenv "OCCX_RESOLVED_SANDBOX_MODE" "read-only";
+     Unix.putenv "OCCX_RESOLVED_APPROVAL_POLICY" "never";
      let identity =
        R.exec_identity ~installation_id:"inst" ~session_id:"s"
          ~thread_id:"t" ~turn_id:"turn" ~window_number:0
@@ -1615,13 +1621,267 @@ let () =
              && contains (text_of environment) "/.git</path>"
          | _ -> false)
      && R.permissions_instructions_text ~mode:"danger-full-access"
-          ~cwd:"/work" ()
+          ~cwd:"/work" ~approval:"never" ()
         = "<permissions instructions>\nFilesystem sandboxing defines \
            which files can be read or written. `sandbox_mode` is \
            `danger-full-access`: No filesystem sandboxing - all \
            commands are permitted. Network access is enabled.\n\
            Approval policy is currently never.\n\
-           </permissions instructions>");
+           </permissions instructions>"
+     &&
+     (Unix.putenv "OCCX_RESOLVED_SANDBOX_MODE"
+        (Option.value saved_sandbox ~default:"");
+      Unix.putenv "OCCX_RESOLVED_APPROVAL_POLICY"
+        (Option.value saved_approval ~default:"");
+      true));
+
+  (* Sandbox provider-surface probes: permissions prompt
+     matrix (3 sandbox modes x approval arms), the -s
+     differential (changing the bridged sandbox mode must
+     change the prompt), approval never must not promise a
+     popup, web_search supply is sandbox-independent, and
+     every supplied tool reaches the model face. *)
+  check "sandbox permissions prompt matrix and negative probes"
+    (let module R = P.Codex_responses in
+     let contains text sub =
+       P.Codex_encoding_utilities.contains_substring text sub
+     in
+     let text mode approval =
+       R.permissions_instructions_text ~mode ~cwd:"/work"
+         ?approval ()
+     in
+     let modes =
+       [ "read-only"; "workspace-write"; "danger-full-access" ]
+     in
+     (* every mode renders its own sandbox sentence *)
+     List.for_all
+       (fun mode ->
+         contains (text mode (Some "never"))
+           ("`sandbox_mode` is `" ^ mode ^ "`"))
+       modes
+     (* approval arms are pairwise distinct per mode *)
+     && List.for_all
+          (fun mode ->
+            let never = text mode (Some "never") in
+            let on_request = text mode (Some "on-request") in
+            let untrusted = text mode (Some "untrusted") in
+            never <> on_request && never <> untrusted
+            && on_request <> untrusted
+            && contains on_request "# Escalation Requests"
+            && contains on_request "## prefix_rule guidance"
+            && contains untrusted "`unless-trusted`")
+          modes
+     (* default approval is on-request, not never *)
+     && text "read-only" None = text "read-only" (Some "on-request")
+     (* negative probe: never must not promise a popup /
+        escalation path in any mode *)
+     && List.for_all
+          (fun mode ->
+            let never = text mode (Some "never") in
+            contains never "Approval policy is currently never."
+            && (not (contains never "require_escalated"))
+            && (not (contains never "# Escalation Requests"))
+            && not (contains never "approved by the user"))
+          modes
+     (* danger + never + network restricted keeps the long
+        never text; network enabled uses the short arm *)
+     && contains
+          (R.permissions_instructions_text
+             ~mode:"danger-full-access" ~cwd:"/work"
+             ~network_enabled:false ~approval:"never" ())
+          "Do not provide the `sandbox_permissions`"
+     && (not
+           (contains
+              (R.permissions_instructions_text
+                 ~mode:"danger-full-access" ~cwd:"/work"
+                 ~network_enabled:true ~approval:"never" ())
+              "Do not provide"))
+     (* granular renders prompted vs rejected categories,
+        not the on-request escalation text *)
+     && (let granular =
+           R.permissions_instructions_text ~mode:"workspace-write"
+             ~cwd:"/work" ~approval:"granular"
+             ~granular:(true, false, false, false, true) ()
+         in
+         contains granular "Approval policy is `granular`."
+         && contains granular
+              "may still prompt the user when needed:\n\
+               - `sandbox_approval`\n- `mcp_elicitations`"
+         && contains granular
+              "automatically rejected instead of prompting the \
+               user:\n- `rules`\n- `skill_approval`"
+         && not (contains granular "# Escalation Requests"))
+     (* feature gates swap in the permission-request rule
+        and request_permissions tool section *)
+     && (let gated =
+           R.permissions_instructions_text ~mode:"workspace-write"
+             ~cwd:"/work" ~approval:"on-request"
+             ~exec_permission_approvals:true
+             ~request_permissions_tool:true ()
+         in
+         contains gated "# Permission Requests"
+         && contains gated "with_additional_permissions"
+         && contains gated "# request_permissions Tool")
+     (* auto_review suffix on prompting arms, never on never *)
+     && contains
+          (R.permissions_instructions_text ~mode:"workspace-write"
+             ~cwd:"/work" ~approval:"on-request"
+             ~reviewer:"auto_review" ())
+          "`approvals_reviewer` is `auto_review`"
+     && (not
+           (contains
+              (R.permissions_instructions_text
+                 ~mode:"workspace-write" ~cwd:"/work"
+                 ~approval:"never" ~reviewer:"auto_review" ())
+              "auto_review"))
+     (* writable-root singular/plural *)
+     && contains
+          (R.permissions_instructions_text ~mode:"workspace-write"
+             ~cwd:"/work" ~writable_roots:[ "/only" ]
+             ~approval:"never" ())
+          "The writable root is `/only`."
+     && contains
+          (R.permissions_instructions_text ~mode:"workspace-write"
+             ~cwd:"/work" ~writable_roots:[ "/b"; "/a" ]
+             ~approval:"never" ())
+          "The writable roots are `/a`, `/b`.");
+  check "sandbox -s bridge differential changes prompt"
+    (let module R = P.Codex_responses in
+     let saved =
+       List.map
+         (fun key -> (key, Sys.getenv_opt key))
+         [ "OCCX_RESOLVED_SANDBOX_MODE";
+           "OCCX_RESOLVED_APPROVAL_POLICY"; "CODEX_HOME" ]
+     in
+     let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-provider-sandbox-probe-"
+         ^ string_of_int (Unix.getpid ()))
+     in
+     (try Unix.mkdir home 0o755 with _ -> ());
+     Unix.putenv "CODEX_HOME" home;
+     Unix.putenv "OCCX_RESOLVED_APPROVAL_POLICY" "never";
+     let prompt_for mode =
+       Unix.putenv "OCCX_RESOLVED_SANDBOX_MODE" mode;
+       let identity =
+         R.exec_identity ~installation_id:"inst" ~session_id:"s"
+           ~thread_id:"t" ~turn_id:"turn" ~window_number:0
+           ~context_window_id:"ctx" ~agent_name:"/root"
+       in
+       let request, _ =
+         R.assemble_exec_request ~identity ~model:"gpt-mock"
+           ~input:[ R.user_message "hi" ] ~tools:None
+       in
+       String.concat "\n"
+         (List.filter_map
+            (fun item ->
+              match P.Codex_json.get "content" item with
+              | Some (P.Codex_json.Arr parts) ->
+                  Some
+                    (String.concat "\n"
+                       (List.filter_map
+                          (P.Codex_json.get_string "text")
+                          parts))
+              | _ -> None)
+            request.R.input)
+     in
+     let read_only = prompt_for "read-only" in
+     let workspace = prompt_for "workspace-write" in
+     let danger = prompt_for "danger-full-access" in
+     List.iter
+       (fun (key, value) ->
+         Unix.putenv key (Option.value value ~default:""))
+       saved;
+     let contains text sub =
+       P.Codex_encoding_utilities.contains_substring text sub
+     in
+     read_only <> workspace && workspace <> danger
+     && read_only <> danger
+     && contains read_only "`sandbox_mode` is `read-only`"
+     && contains workspace "`sandbox_mode` is `workspace-write`"
+     && contains danger "`sandbox_mode` is `danger-full-access`"
+     && contains danger "Approval policy is currently never.\n");
+  check "web_search supply sandbox-independent, tools complete"
+    (let module D = P.Codex_default_tool_supply in
+     let saved =
+       List.map
+         (fun key -> (key, Sys.getenv_opt key))
+         [ "OCCX_RESOLVED_SANDBOX_MODE"; "OCCX_RESOLVED_WEB_SEARCH";
+           "CODEX_HOME" ]
+     in
+     let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-provider-websearch-probe-"
+         ^ string_of_int (Unix.getpid ()))
+     in
+     (try Unix.mkdir home 0o755 with _ -> ());
+     Unix.putenv "CODEX_HOME" home;
+     let fn name =
+       J.obj
+         [ ("type", J.str "function"); ("name", J.str name);
+           ("description", J.str "x"); ("strict", J.bool false);
+           ("parameters", J.obj [ ("type", J.str "object") ]) ]
+     in
+     let supplied =
+       J.arr
+         [ fn "exec_command"; fn "write_stdin"; fn "view_image";
+           fn "update_plan"; fn "custom_tool";
+           J.obj [ ("type", J.str "web_search") ] ]
+     in
+     let complete () =
+       match D.complete_default_tools ~model:"gpt-mock" (Some supplied) with
+       | Some (J.Arr items) -> items
+       | _ -> []
+     in
+     let names items =
+       List.filter_map (J.get_string "name") items
+     in
+     let web_search items =
+       List.find_opt
+         (fun tool -> J.get_string "type" tool = Some "web_search")
+         items
+     in
+     (* live web search is external in every sandbox mode,
+        including read-only: the hosted tool is not gated
+        by the filesystem sandbox *)
+     Unix.putenv "OCCX_RESOLVED_WEB_SEARCH" "live";
+     let live_by_mode =
+       List.map
+         (fun mode ->
+           Unix.putenv "OCCX_RESOLVED_SANDBOX_MODE" mode;
+           web_search (complete ()))
+         [ "read-only"; "workspace-write"; "danger-full-access" ]
+     in
+     (* disabled drops it in every mode *)
+     Unix.putenv "OCCX_RESOLVED_WEB_SEARCH" "disabled";
+     let disabled_by_mode =
+       List.map
+         (fun mode ->
+           Unix.putenv "OCCX_RESOLVED_SANDBOX_MODE" mode;
+           web_search (complete ()))
+         [ "read-only"; "workspace-write"; "danger-full-access" ]
+     in
+     Unix.putenv "OCCX_RESOLVED_WEB_SEARCH" "cached";
+     let items = complete () in
+     List.iter
+       (fun (key, value) ->
+         Unix.putenv key (Option.value value ~default:""))
+       saved;
+     List.for_all
+       (function
+         | Some tool ->
+             J.get "external_web_access" tool = Some (J.Bool true)
+         | None -> false)
+       live_by_mode
+     && List.for_all (fun tool -> tool = None) disabled_by_mode
+     (* every supplied registered tool reaches the model
+        face (request_user_input is added, none dropped) *)
+     && List.for_all
+          (fun name -> List.mem name (names items))
+          [ "exec_command"; "write_stdin"; "view_image";
+            "update_plan"; "custom_tool" ]
+     && web_search items <> None);
+
   check "skills catalog discovery and rendering"
     (let module S = P.Codex_skills_catalog in
      let base =

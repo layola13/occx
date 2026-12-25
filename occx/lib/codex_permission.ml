@@ -28,6 +28,7 @@
    immediately reject approval requests). *)
 
 module Cfg = Codex_config.Codex_config_toml_types
+module Toml = Codex_config.Codex_toml
 module Execpolicy = Codex_sandbox.Codex_execpolicy
 module Dangerous = Codex_sandbox.Codex_dangerous_command
 module Approval = Codex_tui.Codex_approval
@@ -110,7 +111,7 @@ let rules_of_execpolicy (policy : Execpolicy.policy) =
 let base_rules ~approval ~escalated ~dangerous =
   let rule effect = { action = "exec_command"; resource = "*"; effect } in
   match approval with
-  | Cfg.Never -> [ rule Allow ]
+  | Cfg.Never -> if escalated then [ rule Deny ] else [ rule Allow ]
   | Cfg.On_request ->
       if escalated || dangerous then [ rule Ask ] else [ rule Allow ]
   | Cfg.Unless_trusted -> [ rule Ask ]
@@ -160,34 +161,58 @@ let set_codex_home session codex_home =
 let split_words cmd =
   String.split_on_char ' ' cmd |> List.filter (fun s -> s <> "")
 
+(* Evaluation decision precedence (execpolicy policy.rs
+   Evaluation): the most restrictive matched decision wins
+   (Forbidden > PromptUser > Prompt > Allow), regardless of
+   rule order or layer; a later allow rule never overrides an
+   earlier forbidden rule, and the requirements overlay cannot
+   be diluted by user/project allow rules.  Prompt prompts are
+   then filtered by prompt_is_rejected_by_policy
+   (core/src/exec_policy.rs): Never rejects rule prompts,
+   Granular.rules=false rejects rule prompts, and
+   Granular.sandbox_approval=false rejects escalation prompts
+   (but a dangerous-command prompt within existing permissions
+   may still surface).  Dangerous heuristics apply only to
+   unmatched commands; Never forbids them outright. *)
 let evaluate_command session ~approval ~cmd ~key ~escalated =
   let dangerous =
     Dangerous.is_dangerous_command [ "/bin/sh"; "-c"; cmd ]
   in
-  let explicit_rules =
-    rules_of_execpolicy session.execpolicy @ session.amendments
+  let matched =
+    List.filter_map
+      (fun rule ->
+        if
+          wildcard_match "exec_command" rule.action
+          && wildcard_match cmd rule.resource
+        then Some rule.effect
+        else None)
+      (rules_of_execpolicy session.execpolicy @ session.amendments)
   in
-  let rules =
-    base_rules ~approval ~escalated ~dangerous @ explicit_rules
+  let decision =
+    if List.mem Deny matched then Deny
+    else if List.mem Ask matched then
+      (* prompt_is_rule = true *)
+      match approval with
+      | Cfg.Never -> Deny
+      | Cfg.Granular g when not g.rules -> Deny
+      | _ -> Ask
+    else if List.mem Allow matched then Allow
+    else if dangerous then
+      match approval with Cfg.Never -> Deny | _ -> Ask
+    else
+      evaluate (base_rules ~approval ~escalated ~dangerous)
+        "exec_command" cmd
   in
-  match evaluate rules "exec_command" cmd with
+  match decision with
   | Deny -> Deny
   | _ when List.mem key session.approved_for_session ->
       (* with_cached_approval: an exact-key session approval
          skips prompting; it never overrides a forbidden rule
-         (checked above) and never matches a different command,
-         cwd, tty, or permission shape. *)
+         or an auto-rejected prompt (checked above) and never
+         matches a different command, cwd, tty, or permission
+         shape. *)
       Allow
-  | effect ->
-      if dangerous && approval = Cfg.Never then
-        (* render_decision_for_unmatched_command: a dangerous
-           command under Never is Forbidden, not silently
-           allowed; only an explicit execpolicy/amendment allow
-           rule (a matched rule upstream) overrides. *)
-        if evaluate explicit_rules "exec_command" cmd = Allow then Allow
-        else Deny
-      else if dangerous then Ask
-      else effect
+  | effect -> effect
 
 (* AskForApproval Debug names as upstream error wording renders
    them (preparation.rs / handlers/mod.rs). *)
@@ -261,6 +286,249 @@ let denied_feedback =
 let abort_feedback =
   "The user cancelled this action and interrupted the turn. \
    Continue without this action."
+
+(* ---- exec-policy rules loading (core/src/exec_policy.rs
+   policy_files / collect_policy_files / load_exec_policy /
+   load_exec_policy_with_warning) ----
+
+   Folders are the enabled config layers' config folders in
+   low-to-high precedence (Loader.exec_policy_folders); each
+   contributes its rules/*.rules regular files in sorted order,
+   parsed sequentially into one policy.  The requirements
+   [rules] prefix_rules overlay merges on top.  A parse error
+   degrades to the requirements-only policy with a warning
+   (never to an empty policy when requirements rules exist);
+   read errors are fatal. *)
+
+let collect_policy_files folder =
+  let dir = Filename.concat folder "rules" in
+  match (try Ok (Sys.readdir dir) with Sys_error msg -> Error msg) with
+  | Error msg ->
+      if Sys.file_exists dir then
+        Error
+          (Printf.sprintf "failed to read rules files from %s: %s" dir
+             msg)
+      else Ok []
+  | Ok entries ->
+      Ok
+        (entries |> Array.to_list
+        |> List.filter_map (fun entry ->
+               let path = Filename.concat dir entry in
+               if
+                 Filename.check_suffix entry ".rules"
+                 &&
+                 match Unix.lstat path with
+                 | { Unix.st_kind = Unix.S_REG; _ } -> true
+                 | _ -> false
+                 | exception Unix.Unix_error _ -> false
+               then Some path
+               else None)
+        |> List.sort String.compare)
+
+let read_policy_file path =
+  try
+    let ic = open_in_bin path in
+    let contents =
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr ic)
+        (fun () -> really_input_string ic (in_channel_length ic))
+    in
+    Ok contents
+  with Sys_error msg ->
+    Error (Printf.sprintf "failed to read rules file %s: %s" path msg)
+
+(* RequirementsExecPolicyToml::to_policy
+   (config/src/requirements_exec_policy.rs): decision is
+   required and allow is not permitted in requirements.toml;
+   pattern tokens are {token} or {any_of} tables. *)
+let requirements_policy raw =
+  match Toml.get_path [ "rules"; "prefix_rules" ] raw with
+  | None -> Ok Execpolicy.empty_policy
+  | Some (Toml.Array []) -> Error "rules prefix_rules cannot be empty"
+  | Some (Toml.Array items) ->
+      let trim = String.trim in
+      let rec go index acc = function
+        | [] ->
+            Ok
+              {
+                Execpolicy.empty_policy with
+                rules = List.concat (List.rev acc);
+              }
+        | item :: rest -> (
+            let pattern =
+              match Toml.get "pattern" item with
+              | Some (Toml.Array tokens) -> tokens
+              | _ -> []
+            in
+            if pattern = [] then
+              Error
+                (Printf.sprintf
+                   "rules prefix_rule at index %d has an empty pattern"
+                   index)
+            else
+              let tokens =
+                List.mapi
+                  (fun token_index token ->
+                    let single =
+                      match Toml.get "token" token with
+                      | Some (Toml.String s) -> Some s
+                      | _ -> None
+                    in
+                    let any_of =
+                      match Toml.get "any_of" token with
+                      | Some (Toml.Array xs) ->
+                          Some
+                            (List.filter_map
+                               (function
+                                 | Toml.String s -> Some s | _ -> None)
+                               xs)
+                      | _ -> None
+                    in
+                    let invalid reason =
+                      Error
+                        (Printf.sprintf
+                           "rules prefix_rule at index %d has an                             invalid pattern token at index %d: %s"
+                           index token_index reason)
+                    in
+                    match (single, any_of) with
+                    | Some s, None ->
+                        if trim s = "" then invalid "token cannot be empty"
+                        else Ok (Execpolicy.Single s)
+                    | None, Some [] -> invalid "any_of cannot be empty"
+                    | None, Some alts ->
+                        if List.exists (fun a -> trim a = "") alts then
+                          invalid "any_of cannot include empty tokens"
+                        else Ok (Execpolicy.Alts alts)
+                    | Some _, Some _ ->
+                        invalid "set either token or any_of, not both"
+                    | None, None -> invalid "set either token or any_of")
+                  pattern
+              in
+              match
+                List.find_map
+                  (function Error e -> Some e | Ok _ -> None)
+                  tokens
+              with
+              | Some e -> Error e
+              | None -> (
+                  let tokens =
+                    List.filter_map
+                      (function Ok t -> Some t | Error _ -> None)
+                      tokens
+                  in
+                  let justification =
+                    match Toml.get "justification" item with
+                    | Some (Toml.String s) -> Some s
+                    | _ -> None
+                  in
+                  if
+                    match justification with
+                    | Some s -> trim s = ""
+                    | None -> false
+                  then
+                    Error
+                      (Printf.sprintf
+                         "rules prefix_rule at index %d has an empty                           justification"
+                         index)
+                  else
+                    match Toml.get "decision" item with
+                    | None ->
+                        Error
+                          (Printf.sprintf
+                             "rules prefix_rule at index %d is missing                               a decision"
+                             index)
+                    | Some (Toml.String "allow") ->
+                        Error
+                          (Printf.sprintf
+                             "rules prefix_rule at index %d has                               decision 'allow', which is not permitted                               in requirements.toml: Codex merges these                               rules with other config and uses the most                               restrictive result (use 'prompt',                               'prompt-user', or 'forbidden')"
+                             index)
+                    | Some (Toml.String decision) -> (
+                        let decision =
+                          match decision with
+                          | "prompt" -> Some Execpolicy.Prompt
+                          | "prompt-user" -> Some Execpolicy.Prompt_user
+                          | "forbidden" -> Some Execpolicy.Forbidden
+                          | _ -> None
+                        in
+                        match (decision, tokens) with
+                        | Some decision, first :: rest_tokens ->
+                            let canonical_matching =
+                              Toml.get "canonical_matching" item
+                              = Some (Toml.Boolean true)
+                            in
+                            let heads =
+                              Execpolicy.pattern_token_alternatives first
+                            in
+                            let rules =
+                              List.map
+                                (fun head ->
+                                  {
+                                    Execpolicy.pattern =
+                                      {
+                                        Execpolicy.canonical_matching;
+                                        first = head;
+                                        rest = rest_tokens;
+                                      };
+                                    decision;
+                                    justification;
+                                  })
+                                heads
+                            in
+                            go (index + 1) (rules :: acc) rest
+                        | _ ->
+                            Error
+                              (Printf.sprintf
+                                 "rules prefix_rule at index %d has an                                   invalid decision"
+                                 index))
+                    | Some _ ->
+                        Error
+                          (Printf.sprintf
+                             "rules prefix_rule at index %d has an                               invalid decision"
+                             index)))
+      in
+      go 0 [] items
+  | Some _ -> Error "missing field `prefix_rules` in rules"
+
+(* Returns Ok (Some warning) on the parse-error degradation,
+   Ok None on a clean load, Error on read/requirements errors. *)
+let load_exec_policy session ~folders ~requirements =
+  let ( let* ) = Result.bind in
+  let* overlay =
+    match requirements with
+    | None -> Ok Execpolicy.empty_policy
+    | Some raw -> requirements_policy raw
+  in
+  let* paths =
+    List.fold_left
+      (fun acc folder ->
+        let* acc = acc in
+        let* files = collect_policy_files folder in
+        Ok (acc @ files))
+      (Ok []) folders
+  in
+  let builder = Execpolicy.new_policy_builder () in
+  let rec parse_all = function
+    | [] -> Ok None
+    | path :: rest -> (
+        let* contents = read_policy_file path in
+        match
+          Execpolicy.parse_into builder ~policy_identifier:path contents
+        with
+        | Ok () -> parse_all rest
+        | Error err ->
+            Ok
+              (Some
+                 (Printf.sprintf "failed to parse rules file %s: %s"
+                    path (Execpolicy.error_to_string err))))
+  in
+  let* warning = parse_all paths in
+  session.execpolicy <-
+    (match warning with
+    | Some _ -> overlay
+    | None ->
+        Execpolicy.merge_overlay (Execpolicy.builder_build builder)
+          overlay);
+  Ok warning
 
 let noninteractive_feedback =
   "This non-interactive run cannot ask the user for permission, \
@@ -406,8 +674,9 @@ let ask_popup ~cmd ~prefix =
    No ask channel (exec, app-server without a client approval
    route) rejects explicitly and never touches /dev/tty.
    Ok () = run it; Error msg = tool output for the model. *)
-let gate ?ask session ~approval ~cmd ~cwd ~tty ~sandbox_permissions
-    ~additional_permissions ~escalated ~prefix =
+let gate ?ask ?(retry = false) ?(patch = false) session ~approval ~cmd
+    ~cwd ~tty ~sandbox_permissions ~additional_permissions ~escalated
+    ~prefix =
   let key =
     { command = cmd; cwd; tty; sandbox_permissions; additional_permissions }
   in

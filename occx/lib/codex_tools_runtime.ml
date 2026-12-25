@@ -163,6 +163,14 @@ let terminal_request_user_input
    shell_tool / unified_exec / view_image toggles in
    [features] drive the assembly host switches. *)
 let feature_enabled (config : Cfg.config_toml) key =
+  (* root bridge (config + -c + --enable/--disable) wins *)
+  match
+    Sys.getenv_opt
+      ("OCCX_RESOLVED_FEATURE_" ^ String.uppercase_ascii key)
+  with
+  | Some "true" -> true
+  | Some "false" -> false
+  | _ ->
   let module Features = Codex_config.Codex_config_features_registry in
   let entries =
     List.filter_map
@@ -275,6 +283,104 @@ let create ctx =
       (Codex_tools.Codex_host_supply.default_root_supply ~cwd:ctx.cwd
          ~codex_home:ctx.codex_home ~thread_id:ctx.thread_id
          ~session_id:ctx.thread_id)
+  in
+  (* apply_root_supply carries zero-config defaults; re-pin
+     the config-resolved gates it overwrites so the
+     registered tool set matches the provider prompt/tool
+     supply: web_search mode (bridge wins, sandbox mode
+     never gates the hosted tool), goals/multi_agent
+     feature opt-outs, and the request_permissions /
+     exec_permission_approvals feature pair (both default
+     off; when on, the prompt promises the tool and the
+     with_additional_permissions parameter, so both must
+     be registered). *)
+  let web_search_mode =
+    match Sys.getenv_opt "OCCX_RESOLVED_WEB_SEARCH" with
+    | Some "disabled" -> Some `Disabled
+    | Some "indexed" -> Some `Indexed
+    | Some "live" -> Some `Live
+    | Some "cached" -> Some `Cached
+    | _ -> (
+        match ctx.config.web_search with
+        | Some Cfg.Disabled -> Some `Disabled
+        | Some Cfg.Indexed -> Some `Indexed
+        | Some Cfg.Live -> Some `Live
+        | _ -> Some `Cached)
+  in
+  let request_permissions_enabled =
+    feature_enabled ctx.config "request_permissions_tool"
+  in
+  let host =
+    {
+      host with
+      Assembly.web_search_mode;
+      (* [tools.update_plan] enabled (resolve_update_plan_
+         enabled is_some_and) and the catalog apply_patch
+         freeform gate for the configured model: provider
+         supply inserts the apply_patch spec for such
+         models, so the handler must be registered too *)
+      update_plan_enabled =
+        (match
+           Codex_config.Codex_toml.get_path
+             [ "tools"; "update_plan"; "enabled" ]
+             ctx.config.raw
+         with
+         | Some (Codex_config.Codex_toml.Boolean enabled) ->
+             enabled
+         | _ -> false);
+      apply_patch_enabled =
+        (match ctx.config.model with
+         | Some model -> (
+             match
+               Codex_provider.Codex_models.bundled_models ()
+             with
+             | Ok models -> (
+                 match
+                   Codex_provider.Codex_models.find_model models
+                     model
+                 with
+                 | Some info ->
+                     info
+                     .Codex_provider.Codex_models
+                      .apply_patch_tool_type
+                     <> None
+                 | None -> false)
+             | Error _ -> false)
+         | None -> false);
+      goals_enabled = feature_enabled ctx.config "goals";
+      multi_agent_enabled =
+        feature_enabled ctx.config "multi_agent";
+      request_permissions_enabled;
+      request_permissions =
+        (if request_permissions_enabled then
+           Some
+             (fun (args : Exec.request_permissions_args) ->
+               match
+                 Permission.gate ?ask:ctx.ask_approval
+                   ctx.permission ~approval
+                   ~cmd:
+                     ("request_permissions "
+                     ^ Option.value args.reason ~default:"")
+                   ~cwd:ctx.cwd ~tty:false
+                   ~sandbox_permissions:"with_additional_permissions"
+                   ~additional_permissions:"" ~escalated:true
+                   ~prefix:[ "request_permissions" ]
+               with
+               | Ok () ->
+                   Ok
+                     (Printf.sprintf
+                        "{\"permissions\":%s,\"scope\":\"turn\"}"
+                        (Codex_tools.Codex_json.to_string
+                           args.permissions_json))
+               | Error msg -> Error msg)
+         else None);
+      exec_options =
+        {
+          host.exec_options with
+          Exec.exec_permission_approvals_enabled =
+            feature_enabled ctx.config "exec_permission_approvals";
+        };
+    }
   in
   { host; assembly = Assembly.build host }
 
