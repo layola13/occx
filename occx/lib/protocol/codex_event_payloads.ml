@@ -1966,6 +1966,14 @@ let exec_command_source_of_string = function
 
 let exec_command_source_default = Exec_source_agent
 
+(* strum Display (protocol.rs): no serialize_all, so variant
+   names verbatim, unlike the snake_case serde wire above. *)
+let exec_command_source_display = function
+  | Exec_source_agent -> "Agent"
+  | Exec_source_user_shell -> "UserShell"
+  | Exec_source_unified_exec_startup -> "UnifiedExecStartup"
+  | Exec_source_unified_exec_interaction -> "UnifiedExecInteraction"
+
 type exec_command_status =
   | Exec_status_completed
   | Exec_status_failed

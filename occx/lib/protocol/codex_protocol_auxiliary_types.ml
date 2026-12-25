@@ -54,6 +54,20 @@ let auth_mode_of_string = function
   | "bedrockAccessKeys" -> Ok Auth_bedrock_access_keys
   | s -> Error ("unknown auth_mode: " ^ s)
 
+(* strum Display (auth.rs): no serialize_all, so ApiKey/Chatgpt
+   render as variant names; the rest carry explicit strum
+   serialize spellings equal to their serde renames.  This is
+   NOT the serde wire form above (apikey/chatgpt). *)
+let auth_mode_display = function
+  | Auth_api_key -> "ApiKey"
+  | Auth_chatgpt -> "Chatgpt"
+  | Auth_chatgpt_auth_tokens -> "chatgptAuthTokens"
+  | Auth_headers -> "headers"
+  | Auth_agent_identity -> "agentIdentity"
+  | Auth_personal_access_token -> "personalAccessToken"
+  | Auth_bedrock_api_key -> "bedrockApiKey"
+  | Auth_bedrock_access_keys -> "bedrockAccessKeys"
+
 (* account.rs/auth.rs PlanType: raw string + known spellings *)
 let known_plan_types =
   [ "free"; "go"; "plus"; "pro"; "prolite"; "team"; "self_serve_business_prolite";

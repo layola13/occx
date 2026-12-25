@@ -7582,3 +7582,122 @@ first run died on a full /tmp tmpfs (stale round-29 tools
 build dir, removed; it is ephemeral cache) with
 Sys_error("No space left on device") before printing; the
 rerun above is the full green run.
+
+## Round 33 — derive-set + cfg-arm layers (2026-12-25)
+
+Census layers: per-type derive sets and cfg-arm body
+differences, the two layers registered since round 28 (77
+platform cfgs).  Method as before: upstream codex 52baeae,
+owned crates protocol / history / rollout / state /
+app-server-protocol / prompts + the named utils subcrates;
+non-test .rs, #[cfg(test)] items stripped.
+
+Derive layer: 1,934 type declarations (1,395 struct, 539
+enum), 1,840 with a derive set, 94 without, 144 distinct
+sets, 12,679 per-type trait memberships over 22 traits
+(Clone 1,734, Debug 1,719, PartialEq 1,604, Deserialize
+1,533, Serialize 1,514, JsonSchema 1,457, TS 1,414, Eq 955,
+Copy 336, Default 233, Hash 52, ExperimentalApi 44, Display
+33, Error/Ord/PartialOrd 12, IntoStaticStr/EnumIter 5,
+FromRow 2, EnumDiscriminants/AsRefStr/EnumString 1).
+Reconciliation with the lexical counts of round 28: 1,826
+derive attrs = 1,824 directly-attributed types + the second
+derive(Default) attr on app-server SessionSource + the
+v2_enum_from_core macro template (1 attr, 9 traits, 21
+instantiations recorded expanded); 12,499 lexical trait
+occurrences vs 12,679 memberships is the macro expansion
+(+180).  The one cfg_attr is PrecomputedExports'
+cfg_attr(test, derive(Debug, PartialEq, Eq, serde::Serialize)).
+Absent at round start: no per-type derive-set home for any
+deriving type and no exact-name bodies for the rare traits.
+Every type's set is now registered
+(`codex_derive_set_registry_core.ml` 924 lines / 903 types,
+`codex_derive_set_registry_app_server.ml` 1,048 / 1,031),
+with census + agreement pins in `codex_derive_set_census.ml`
+(303 lines, 7 pins; the only derive-law violator is
+ProfileWorkspaceRoot, Eq with a manual PartialEq impl) and
+the obligation engine + rare bodies in
+`codex_derive_set_surface.ml` (926 lines, 18 pins): trait
+obligation classification, derive-set consistency laws,
+strum/heck rename engine, Display tables for all 33 types
+(EventMsg 88 variants, ServerNotification 90 method names,
+ClientNotification 1), IntoStaticStr tables (5 types +
+CodexErrKind 54 discriminants with the api_spend_limit /
+landlock overrides), EnumString inverse, EnumIter lists (5),
+Ord comparators (declaration order incl. FileSystemAccessMode
+Read<Write<Deny and RealtimeVoice 35, RequestId
+String<Integer, RetainedContextOrder Inherited<Local,
+field-order struct comparators, AbsolutePathBuf
+component-wise), Hash consistency model, thiserror message
+bodies/templates for the 12 Error types, sqlx FromRow column
+tables + decoder (LogRow 10, FeedbackLogRow 4).
+
+Production deviations found and fixed in place: three
+Display derives have no strum serialize_all, so they render
+verbatim variant names, not the serde wire form occx had as
+its only string body -- `auth_mode_display` in
+codex_protocol_auxiliary_types.ml (ApiKey/Chatgpt vs wire
+apikey/chatgpt; later variants keep their explicit strum
+spellings), `exec_command_source_display` in
+codex_event_payloads.ml (UserShell vs user_shell),
+`review_decision_display` in codex_approvals.ml (Approved /
+Denied / TimedOut vs approved / denied / timed_out).  Also
+registered: EventMsg Display turn_started/turn_complete
+against wire task_started/task_complete, and payload-dropping
+Display for MultiAgentMode::Custom / AskForApproval::Granular.
+
+cfg layer: 82 non-test #[cfg] attrs = 77 platform (unix 26,
+target_os="macos" 23, windows 13, target_os="linux" 5,
+not(windows) 3, not(target_os="windows") 2,
+target_os="windows" 2, not(unix) 2, and one
+all(test, not(target_os="windows")) gating a test module, so
+76 production platform arms) + 5 not(test); 28 cfg! macros;
+1 cfg_attr.  Platform attrs by crate: protocol 28, state 22,
+rollout 19, utils/path-uri 6, utils/absolute-path 2.  Every
+arm is registered with crate/file/line/condition in
+`codex_cfg_arm_census.ml` (252 lines, 6 pins) and classified
+to its semantic home; `codex_cfg_arm_surface.ml` (628 lines,
+14 pins) is the platform-decision home: cfg-condition
+evaluator, shell-environment arms over the production
+for_platform bodies (core allowlists, case-insensitive
+windows removal/override, PATHEXT workaround), path
+convention/platform identity, opaque-path bytes (unix raw vs
+windows UTF-16LE, odd-length decode rejection), absolutize
+path_with_base windows has_root/drive-relative arms, home
+expansion ~\ windows-only, permissions decisions
+(METADATA_LINKS linux|macos, SlashTmp/optional_read unix,
+include_resolved_gitdirs by projection, linux ELOOP filter,
+seatbelt macos-only, allows_reopening/seccomp linux-only,
+macOS metadata case-alias + pathconf decision), intersection
+tmp decisions, rollout arms (0o600 temp mode, ctime
+same_file_state, access-metadata copy order + macOS
+delete-deny ACL rejection, directories_to_sync,
+path_from_rg_bytes pair), state arms (private-db unix mode /
+nlink checks, macOS check_acl DenyOnly/NoEntries decision,
+windows guard, NFS unix lock / permission confirmation /
+owner-rw / same_file dev-ino vs non-unix false), and the
+not(test)/cfg_attr constant arms.  OS-call arms (macOS ACL
+FFI, windows private handles, seatbelt resolution) are
+modelled as the decision over their inputs, not executed.
+
+ococ overlap registered only; nothing reused.
+
+Remaining: absent derive-set surface 0 (1,840/1,840 deriving
+types registered, rare-trait bodies homed); absent cfg-arm
+surface 0 (77/77 platform attrs + 28/28 cfg! + 5/5 not(test)
++ 1/1 cfg_attr registered and classified); absent
+pub/private/variant/field-name/field-type 0; shallow pins 0.
+No registered next layer remains in the protocol census
+stack; further depth would be a new layer definition (e.g.
+per-field serde attribute tables, manual impl bodies).
+
+Selftest round 33: `TMPDIR=~/workspace/.tmp-cache/protocol33/run
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/protocol33/build
+occx/lib/protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run (not a subset): 1,946 ok, 0 FAIL, "all
+self-checks passed" (+49 over round 32's 1,897).  The first
+run had 1 FAIL (RealtimeVoice order table length pinned as 40,
+actual 35 variants; table was right, pin was wrong), fixed
+and rerun green; the toolchain disappeared once mid-round
+(service restart) and was restored with
+~/workspace/occx-toolchain/restore-toolchain.sh.

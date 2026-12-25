@@ -177,6 +177,19 @@ let review_decision_to_opaque_string = function
   | Timed_out -> "timed_out"
   | Abort -> "abort"
 
+(* strum Display (protocol.rs): no serialize_all, so variant
+   names verbatim (payloads ignored), unlike the snake_case
+   serde wire and to_opaque_string above. *)
+let review_decision_display = function
+  | Approved -> "Approved"
+  | Approved_execpolicy_amendment _ -> "ApprovedExecpolicyAmendment"
+  | Approved_for_session -> "ApprovedForSession"
+  | Approved_mcp_policy_amendment -> "ApprovedMcpPolicyAmendment"
+  | Network_policy_amendment _ -> "NetworkPolicyAmendment"
+  | Denied _ -> "Denied"
+  | Timed_out -> "TimedOut"
+  | Abort -> "Abort"
+
 (* FileChange (protocol.rs, tag="type", snake_case) *)
 type file_change =
   | File_add of { content : string }

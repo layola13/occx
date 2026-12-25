@@ -3422,6 +3422,26 @@ let () =
     Codex_protocol.Codex_field_type_census.checks;
   check "field type census pin count"
     (Codex_protocol.Codex_field_type_census.check_count = 5);
+  List.iter
+    (fun (name, ok) -> check ("derive set surface: " ^ name) ok)
+    Codex_protocol.Codex_derive_set_surface.checks;
+  check "derive set surface pin count"
+    (Codex_protocol.Codex_derive_set_surface.check_count = 18);
+  List.iter
+    (fun (name, ok) -> check ("derive set census: " ^ name) ok)
+    Codex_protocol.Codex_derive_set_census.checks;
+  check "derive set census pin count"
+    (Codex_protocol.Codex_derive_set_census.check_count = 7);
+  List.iter
+    (fun (name, ok) -> check ("cfg arm surface: " ^ name) ok)
+    Codex_protocol.Codex_cfg_arm_surface.checks;
+  check "cfg arm surface pin count"
+    (Codex_protocol.Codex_cfg_arm_surface.check_count = 14);
+  List.iter
+    (fun (name, ok) -> check ("cfg arm census: " ^ name) ok)
+    Codex_protocol.Codex_cfg_arm_census.checks;
+  check "cfg arm census pin count"
+    (Codex_protocol.Codex_cfg_arm_census.check_count = 6);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
