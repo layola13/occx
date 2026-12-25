@@ -5115,6 +5115,9 @@ let () =
   check "key code mcp elicitation app server tests surface"
     Codex_key_code_mcp_elicitation_to_app_server_tests_surface
     .key_code_mcp_elicitation_app_server_tests_pin;
+  check "key code app server review mode tests surface"
+    Codex_key_code_app_server_to_review_mode_tests_surface
+    .key_code_app_server_review_mode_tests_pin;
   check "key code census registry pins"
     Codex_key_code_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

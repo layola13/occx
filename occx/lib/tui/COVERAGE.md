@@ -8208,3 +8208,42 @@ and bottom-pane semantics untouched.  selftest +1 check
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Key-code occurrence round seven (tui line, 2026-12-26)
+
+Completeness deepening round sixty-four.  Next chunk
+embodied: occurrences 4,201..4,900 of the key-event
+branch census in path-component order
+(src/chatwidget/tests/app_server.rs:1540 KeyCode::Esc ..
+src/chatwidget/tests/review_mode.rs:304 KeyCode::Esc;
+Enter 232, Char 114, Up 87, Esc 83, Down 68, F 40,
+Tab 33, Right 15, Left 14, BackTab 5, Backspace 3,
+End 2, PageDown 2, Null 1, Delete 1) across 30 files in
+codex_key_code_app_server_to_review_mode_tests_surface
+(819 lines), each entry carrying source, line, variant,
+parenthesised argument and trimmed source line, reusing
+the round fifty-eight semantic category classifier and
+Codex_key.code mapping.  Census registry pins updated:
+embodied 4,900, residual 2,516 of 7,416 (275 embodied
+files; next occurrence
+src/chatwidget/tests/review_mode.rs:505 KeyCode::Enter);
+no cross-track sums; key-code sequence kept separate
+from the cleared attribute sequence.
+
+Production deviation fixed:
+Codex_exit_attachment_rename_tips_chooser_surface
+.is_final_answer tested agent-message blankness with
+OCaml String.trim (ASCII whitespace only) -- it now
+follows app/turn_tips.rs line 51, where Rust str::trim
+(Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides, so
+an NBSP-only or ideographic-space-only final answer no
+longer counts as a final answer for completion tips,
+while an NBSP-padded real answer still counts in both
+accepted phases and a commentary-phase answer never
+does.  Working spinner, approval overlay and
+bottom-pane semantics untouched.  selftest +1 check
+(key code app server review mode tests surface; 625
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.

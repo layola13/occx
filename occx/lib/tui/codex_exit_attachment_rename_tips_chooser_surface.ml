@@ -327,7 +327,7 @@ type phase = Phase_working | Phase_waiting_for_history
 (* is_final_answer: non-empty agent message with final or
    absent phase *)
 let is_final_answer ~text ~phase =
-  String.trim text <> ""
+  Codex_markdown_table_render.trim_whitespace text <> ""
   && (phase = None || phase = Some "FinalAnswer")
 
 (* Completion tips: completed status, final answer, not
