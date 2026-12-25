@@ -229,11 +229,13 @@ let pending_status_indicator entries =
 (* ---- tool_requests.rs on_guardian_assessment ---- *)
 
 (* permission_request_summary: reason trimmed, empty
-   dropped, "subject: reason" otherwise. *)
+   dropped, "subject: reason" otherwise.  Upstream
+   reason.map(str::trim) (tool_requests.rs line 41) is
+   Unicode White_Space trim, not OCaml String.trim. *)
 let permission_request_summary subject reason =
   match reason with
   | Some r ->
-      let r = String.trim r in
+      let r = Codex_markdown_table_render.trim_whitespace r in
       if r = "" then subject else subject ^ ": " ^ r
   | None -> subject
 

@@ -824,9 +824,17 @@ and handle_effects session effects =
                     `Continue)
                   else if
                     cmd.command = "rename"
-                    && String.trim args <> ""
+                    && Codex_markdown_table_render
+                         .trim_whitespace args
+                       <> ""
                   then (
-                    let name = String.trim args in
+                    (* Upstream trimmed = args.trim()
+                       (slash_dispatch.rs lines 949, 1104)
+                       is Unicode White_Space trim. *)
+                    let name =
+                      Codex_markdown_table_render
+                        .trim_whitespace args
+                    in
                     let chat = session.app.chat in
                     session.app <-
                       { session.app with

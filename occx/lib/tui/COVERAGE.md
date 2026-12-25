@@ -8522,3 +8522,46 @@ overlay and bottom-pane semantics untouched.  selftest
 tests surface; 632 checks ok).  ococ overlap registered
 only; no replacement.  Only occx/lib/tui/ files changed;
 not pushed.
+
+### AppEvent occurrence round three (tui line, 2026-12-26)
+
+Completeness deepening round seventy-one.  Third chunk of
+the AppEvent occurrence census opened round sixty-nine
+(denominator 3,599 occurrences in 393 files across all
+391 variants, path-component order): occurrences
+1,401..2,100 embodied (src/app/tests/mcp_login_tests.rs:315
+AppEvent::InsertHistoryCell ..
+src/app/view_routing.rs:297
+AppEvent::StatusLineGitSummaryUpdated; struct-payload
+383, tuple-payload 250, unit/reference 67;
+InsertHistoryCell 123, CodexOp 64, SubmitThreadOp 31)
+across 55 files in
+codex_app_event_occurrence_mcp_login_tests_to_view_
+routing_surface (832 lines), each entry carrying source,
+line, variant, payload-form head character and trimmed
+source line.  Census registry pins updated: embodied
+2,100 (188 files), residual 1,499 of 3,599; next
+occurrence src/app/view_routing.rs:300
+AppEvent::StatusLineWorkspaceHeadlineUpdated.  No
+cross-track sums.
+
+Production deviations fixed, both OCaml String.trim
+(ASCII whitespace only) where upstream uses Rust
+str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace):
+Codex_guardian_transcript.permission_request_summary
+against chatwidget/tool_requests.rs line 41 (an
+NBSP/ideographic-space-only reason was appended after
+the subject instead of dropped, Unicode padding
+survived); Codex_interactive_session /rename handling
+against chatwidget/slash_dispatch.rs lines 949/1104
+(NBSP-only rename args accepted as a thread name
+instead of falling through to the empty-args dispatch,
+Unicode padding survived in the name).  Negative probes
+pin the guardian summary and the shared trim predicate.
+Working spinner, approval overlay and bottom-pane
+semantics untouched.  selftest +1 check (app event
+occurrence mcp login tests view routing surface; 633
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
