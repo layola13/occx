@@ -50,17 +50,6 @@ let collab_status_field_r ctx j =
       | Ok _ -> Ok ()
       | Error e -> Error e)
 
-let strict_list_field_r ctx j key decode =
-  match J.find key j with
-  | None -> Ok ()
-  | Some (J.Array xs) ->
-      let rec go = function
-        | [] -> Ok ()
-        | x :: rest -> (
-            match decode x with Ok _ -> go rest | Error e -> Error e)
-      in
-      go xs
-  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
 
 
 (* Round 53 strict validators for approval-shaped events
@@ -4889,48 +4878,101 @@ let event_msg_to_json = function
   | SubAgentActivity_event e -> with_type "sub_agent_activity" (sub_agent_activity_event_fields e)
   | Raw_event raw -> raw
 
-(* Round 52: collab end/waiting events validate their
-   agent-status surface strictly before the total decoder
-   fills the remaining fields. *)
+(* Round 61 strict forms (protocol.rs collab end / waiting
+   events, superseding the round-52 status-only checks):
+   required identity / prompt / model fields and enum
+   spellings are serde-strict, upstream serde(default)
+   timestamps and Option nickname / role fields stay
+   defaulted, new_thread_id is a required Option (absence
+   errors, null is None), receiver_thread_ids is a
+   required Vec, receiver_agents / agent_statuses keep
+   their Vec defaults with strict elements. *)
+let collab_end_common_fields_r ctx j extra_keys =
+  let* () =
+    no_duplicate_fields_r ctx j
+      ([ "type"; "call_id"; "completed_at_ms"; "sender_thread_id";
+         "receiver_thread_id"; "receiver_agent_nickname";
+         "receiver_agent_role"; "status" ]
+      @ extra_keys)
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_int64_field_r ctx j "completed_at_ms" in
+  let* _ = req_string_field_r ctx j "sender_thread_id" in
+  let* _ = req_string_field_r ctx j "receiver_thread_id" in
+  let* _ = default_opt_string_field_r ctx j "receiver_agent_nickname" in
+  let* _ = default_opt_string_field_r ctx j "receiver_agent_role" in
+  collab_status_field_r ctx j
+
 let collab_agent_spawn_end_event_of_json_result j =
-  let* () = collab_status_field_r "CollabAgentSpawnEndEvent" j in
+  let ctx = "collab_agent_spawn_end" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "call_id"; "completed_at_ms"; "sender_thread_id";
+        "new_thread_id"; "new_agent_nickname"; "new_agent_role";
+        "prompt"; "model"; "reasoning_effort"; "status" ]
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_int64_field_r ctx j "completed_at_ms" in
+  let* _ = req_string_field_r ctx j "sender_thread_id" in
+  let* _ = req_opt_string_field_r ctx j "new_thread_id" in
+  let* _ = default_opt_string_field_r ctx j "new_agent_nickname" in
+  let* _ = default_opt_string_field_r ctx j "new_agent_role" in
+  let* _ = req_string_field_r ctx j "prompt" in
+  let* _ = req_string_field_r ctx j "model" in
+  let* _ =
+    req_typed_field_r ctx j "reasoning_effort" Cfg.reasoning_effort_of_json
+  in
+  let* () = collab_status_field_r ctx j in
   Ok (collab_agent_spawn_end_event_of_json j)
 
 let collab_agent_interaction_end_event_of_json_result j =
-  let* () = collab_status_field_r "CollabAgentInteractionEndEvent" j in
+  let ctx = "collab_agent_interaction_end" in
+  let* () = collab_end_common_fields_r ctx j [ "prompt" ] in
+  let* _ = req_string_field_r ctx j "prompt" in
   Ok (collab_agent_interaction_end_event_of_json j)
 
 let collab_close_end_event_of_json_result j =
-  let* () = collab_status_field_r "CollabCloseEndEvent" j in
+  let* () = collab_end_common_fields_r "collab_close_end" j [] in
   Ok (collab_close_end_event_of_json j)
 
 let collab_resume_end_event_of_json_result j =
-  let* () = collab_status_field_r "CollabResumeEndEvent" j in
+  let* () = collab_end_common_fields_r "collab_resume_end" j [] in
   Ok (collab_resume_end_event_of_json j)
 
 let collab_waiting_begin_event_of_json_result j =
+  let ctx = "collab_waiting_begin" in
   let* () =
-    strict_list_field_r "CollabWaitingBeginEvent" j "receiver_agents"
-      P.collab_agent_ref_of_json
+    no_duplicate_fields_r ctx j
+      [ "type"; "started_at_ms"; "sender_thread_id";
+        "receiver_thread_ids"; "receiver_agents"; "call_id" ]
   in
+  let* _ = default_int64_field_r ctx j "started_at_ms" in
+  let* _ = req_string_field_r ctx j "sender_thread_id" in
+  let* _ = req_string_list_field_r ctx j "receiver_thread_ids" in
+  let* () =
+    default_list_field_r ctx j "receiver_agents" P.collab_agent_ref_of_json
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
   Ok (collab_waiting_begin_event_of_json j)
 
 let collab_waiting_end_event_of_json_result j =
+  let ctx = "collab_waiting_end" in
   let* () =
-    strict_list_field_r "CollabWaitingEndEvent" j "agent_statuses"
+    no_duplicate_fields_r ctx j
+      [ "type"; "sender_thread_id"; "call_id"; "completed_at_ms";
+        "agent_statuses"; "statuses" ]
+  in
+  let* _ = req_string_field_r ctx j "sender_thread_id" in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_int64_field_r ctx j "completed_at_ms" in
+  let* () =
+    default_list_field_r ctx j "agent_statuses"
       P.collab_agent_status_entry_of_json
   in
-  let* statuses_json =
-    match J.find "statuses" j with
-    | Some v -> Ok v
-    | None -> Error "CollabWaitingEndEvent: missing field `statuses`"
+  let* statuses =
+    req_typed_field_r ctx j "statuses" P.agent_statuses_of_json
   in
-  let* _statuses = P.agent_statuses_of_json statuses_json in
-  Ok
-    {
-      (collab_waiting_end_event_of_json j) with
-      statuses = _statuses;
-    }
+  Ok { (collab_waiting_end_event_of_json j) with statuses }
 
 
 (* Round 54 strict forms (protocol.rs tool-call events):

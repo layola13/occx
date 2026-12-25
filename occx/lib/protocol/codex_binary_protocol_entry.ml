@@ -2103,3 +2103,8 @@ let thread_state_event_gate_entry =
    gate (round 60 wiring). *)
 let session_collab_event_gate_entry =
   Codex_session_collab_event_negative_probes.session_collab_event_gate
+
+(* Collab end / waiting event constraint gate (round 61
+   wiring). *)
+let collab_end_event_gate_entry =
+  Codex_collab_end_event_negative_probes.collab_end_event_gate

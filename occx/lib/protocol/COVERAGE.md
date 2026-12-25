@@ -9897,3 +9897,64 @@ codex_protocol_selfcheck.exe; full protocol selfcheck:
 binary-entry gate; first pre-fix run 2,910 ok / 24 FAIL,
 exactly the deviations above). Remaining primary body
 occurrences 0 (unchanged).
+
+Round 61 (collab end / waiting event negative probes;
+primary occurrence already 0, unchanged): 24 new
+adversarial probes in the new sibling file
+codex_collab_end_event_negative_probes.ml over
+collab_agent_spawn_end / collab_agent_interaction_end /
+collab_waiting_begin / collab_waiting_end /
+collab_close_end / collab_resume_end with the nested
+CollabAgentRef, CollabAgentStatusEntry and AgentStatus
+payloads, each triggered valid and adversarial through
+event_msg_of_json (main path) plus the
+collab_end_event_gate sub-path re-exported from the
+binary protocol entry; wiring registry 11 points, every
+registered point has a caller. This closes the last
+event_msg arms not covered by rounds 53-60 (the
+serde(skip) network_approval_resolved /
+permission_reply_error variants have no upstream wire
+form and stay Raw_event). First run: 2,943 ok / 17 FAIL
+(17 probes; the 7 controls / already-strict probes,
+count pin and binary-entry gate already passing via the
+round-52 status check),
+all real deviations verified against upstream
+protocol.rs: (1) call / sender / receiver identity,
+prompt and model fabricated empty on all six arms;
+(2) spawn reasoning_effort defaulted to medium on
+missing / wrong type; (3) Option nickname / role /
+new_thread_id fabricated as Some "" on wrong type, and
+new_thread_id absence accepted although it is a required
+Option upstream (no serde default); (4)
+receiver_thread_ids missing degraded to [] and wrong-type
+elements fabricated empty; (5) nested agent ref / status
+entry duplicate known fields let the first spelling win;
+(6) duplicate known fields let the first spelling win.
+All now strict serde-form errors via the rewritten
+*_of_json_result forms in codex_protocol_types.ml
+(superseding the round-52 status-only checks; the now
+unused strict_list_field_r helper removed), plus
+duplicate-field checks in collab_agent_ref_of_json /
+collab_agent_status_entry_of_json in
+codex_event_payloads.ml (valid fixtures unchanged).
+Controls pin upstream defaults: started_at_ms /
+completed_at_ms serde defaults, nickname / role Option
+missing-as-None, new_thread_id null as None,
+receiver_agents / agent_statuses Vec defaults,
+agent_type alias alone, AgentStatus completed null
+payload, unknown extra fields ignored. Registered
+divergence, not probed: thread ids are UUIDs upstream,
+but the occx wire carries plain strings and established
+fixtures use non-UUID ids. ococ overlap registered only;
+nothing reused.
+
+Selftest round 61: TMPDIR=~/workspace/.tmp-cache/proto61
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+proto61/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+2,960 ok, 0 FAIL, "all self-checks passed" (+26 over the
+2,934 pre-round total: 24 probes + count pin +
+binary-entry gate; first pre-fix run 2,943 ok / 17 FAIL,
+exactly the deviations above; runs CPU-starved by
+concurrent tracks). Remaining primary body occurrences
+0 (unchanged).

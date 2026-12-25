@@ -3737,6 +3737,19 @@ let () =
   check "session collab event negative probe count"
     (Codex_protocol.Codex_session_collab_event_negative_probes.check_count
      = 25);
+  List.iter
+    (fun (name, ok) -> check ("collab end event negative probe: " ^ name) ok)
+    Codex_protocol.Codex_collab_end_event_negative_probes.checks;
+  check "collab end event negative probe count"
+    (Codex_protocol.Codex_collab_end_event_negative_probes.check_count
+     = 24);
+  check "binary entry collab end gate intercepts missing spawn call id"
+    (match
+       Entry.collab_end_event_gate_entry
+         (J.Object [ ("type", J.String "collab_agent_spawn_end") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry session collab gate intercepts missing session id"
     (match
        Entry.session_collab_event_gate_entry

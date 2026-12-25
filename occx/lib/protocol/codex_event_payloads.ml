@@ -3824,6 +3824,10 @@ let collab_role_r ctx j =
 
 let collab_agent_ref_of_json j =
   let ctx = "CollabAgentRef" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "thread_id"; "agent_nickname"; "agent_role"; "agent_type" ]
+  in
   let* car_thread_id = req_string_r ctx j "thread_id" in
   let* car_agent_nickname = default_opt_string_r ctx j "agent_nickname" in
   let* car_agent_role = collab_role_r ctx j in
@@ -3847,6 +3851,11 @@ let collab_agent_status_entry_to_json e =
 
 let collab_agent_status_entry_of_json j =
   let ctx = "CollabAgentStatusEntry" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "thread_id"; "agent_nickname"; "agent_role"; "agent_type";
+        "status" ]
+  in
   let* case_thread_id = req_string_r ctx j "thread_id" in
   let* case_agent_nickname =
     default_opt_string_r ctx j "agent_nickname"
