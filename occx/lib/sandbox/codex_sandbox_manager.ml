@@ -49,10 +49,17 @@ let get_platform_sandbox ~windows_sandbox_enabled =
    (managed-network requirements always require it). *)
 let should_require_platform_sandbox policy
     ~has_managed_network_requirements =
-  has_managed_network_requirements
-  || not
-       (has_full_disk_write_access policy
-       && has_full_network_access policy)
+  (* policy_transforms.rs should_require_platform_sandbox_for_convention:
+     managed requirements always require; network disabled requires
+     unless ExternalSandbox kind; network enabled requires only for
+     Restricted without full disk write. *)
+  if has_managed_network_requirements then true
+  else if not (has_full_network_access policy) then
+    file_system_sandbox_kind policy <> External_sandbox_kind
+  else
+    match file_system_sandbox_kind policy with
+    | Restricted -> not (has_full_disk_write_access policy)
+    | Unrestricted | External_sandbox_kind -> false
 
 (* manager.rs SandboxManager::should_sandbox / select_initial *)
 let should_sandbox policy pref ~has_managed_network_requirements =

@@ -910,7 +910,12 @@ let is_proc_mount_failure stderr =
                && List.mem diag
                     [ "Invalid argument"; "Operation not permitted";
                       "Permission denied" ]))
-    (String.split_on_char '\n' stderr)
+    (List.map
+       (fun line ->
+         let n = String.length line in
+         if n > 0 && line.[n - 1] = '\r' then String.sub line 0 (n - 1)
+         else line)
+       (String.split_on_char '\n' stderr))
 
 let preflight_gate ~transparent_tcp ~projection_present ~mount_proc : bool =
   (not transparent_tcp) && (not projection_present) && mount_proc

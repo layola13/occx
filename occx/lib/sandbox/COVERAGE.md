@@ -6906,3 +6906,59 @@ filesystem-arg helpers + linux_run_main supervisors, sandboxing
 manager/policy_transforms/seatbelt residual, execpolicy-rules
 6, mxc 2; next sweep linux_run_main + sandboxing manager
 cluster.  No push (integrator).
+
+## Completeness deepening round 45: linux run + manager transform (2026-12-25)
+
+Census at 9e4c6333 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 44 left linux_run_main supervisors +
+sandboxing manager as the next sweep; deepened that cluster, 62
+bodies semantic 1:1 in
+codex_linux_run_manager_transform_semantics.ml (1,238 lines,
+semantic name, <= 2,000): manager 22 (get_platform_sandbox,
+with_managed_mitm_ca_readable_root, exec-request hash inputs,
+program_and_args, SandboxNetwork new/default, prepare_native_
+sandbox cwd-then-policy-cwd order, transform error Display/source,
+manager builders incl. filesystem-helper 64-entry cache and
+macOS-only inherited-terminal sockets, select_initial with Windows
+MXC arm, should_sandbox, transform factored {runtime readable
+paths, filesystem-helper managed-network refusal, caller-route
+wins over live proxy, Auto-to-Require encoding upgrade, Require
+unavailable, inherited-metadata gate, helper None-backend refusal,
+elevated Windows managed-network gate, native_program UTF-8
+filter, argv assembly, route retention seatbelt/enforced, MXC and
+seatbelt-unavailable arms}, windows_proxy_restricting_sid,
+wrapper setup env allowlist case-insensitive replace + registered
+core), policy_transforms 8 (merge entries dedup, restricted-only
+merge, effective fs/network/profile, should_require kind matrix),
+linux_run_main 32 factored groups (parse/resolve profile + managed
+network wordings, inner-stage mode panic, run_bwrap_with_proc_
+fallback step order + preflight gate + fd-mount support +
+parent-death gate, inner_route_marker P/R/F, bwrap_network_mode,
+build_bwrap_argv, EMFILE hint, argv0 splice/fallback panics,
+preflight argv + exact proc-failure matcher, resolve_true_command,
+track_launcher statm splice, supervisor layer order,
+fork_supervised_child, supervise_child cleanup order, signal mask
+block/restore removing forwarded set, kill_on_parent_death,
+handler install/restore, forward group-then-pid, pending replay
+once, reset defaults, waitpid EINTR-only retry, process_is_active
+ESRCH-only inactive, exit_with_wait_status, preflight capture
+64KiB + signaled re-raise, close_fd_or_panic, inner seccomp argv,
+exec_or_panic).  Production deviations fixed:
+codex_sandbox_manager.should_require_platform_sandbox required a
+platform sandbox for ExternalSandbox with restricted network
+(full-write && full-network test) where upstream returns false;
+now kind-based.  codex_bwrap and codex_helper_stage_order
+is_proc_mount_failure kept trailing CR where Rust str::lines
+strips it, so CRLF diagnostics never matched; both strip CR.
+Host effects (proxy prepare, policy resolve, backend prepare,
+fork/exec/signal/wait, metadata, JSON) enter as injected
+fields/callbacks; no platform arms, platform_verified = false.
+ococ overlap registered only: no ococ sandbox manager/helper
+code.  Build: TMPDIR=~/workspace/.tmp-cache/sbx45 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r45 selftest exe green;
+selftest 432 checks, all pass (429 + 3 new).  Remaining
+absent-by-name: network-proxy 5, sandboxing seatbelt residual,
+execpolicy-rules 6, mxc 2, linux bwrap.rs filesystem-arg helpers;
+next sweep seatbelt + execpolicy-rules cluster.  No push
+(integrator).

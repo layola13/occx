@@ -15669,6 +15669,154 @@ let () =
         = false
      && A.system_bwrap_has_user_namespace_access A.Probe_spawn_error);
 
+  check "manager transform gates round45"
+    (let module A = Codex_linux_run_manager_transform_semantics in
+     let fs kind =
+       { A.kind; entries = []; glob_scan_max_depth = None;
+         has_full_disk_write = false }
+     in
+     (* External + restricted network: no platform sandbox, unless
+        managed-network requirements force it. *)
+     not
+       (A.should_require_platform_sandbox (fs A.Fs_external)
+          A.Network_restricted ~has_managed_network_requirements:false)
+     && A.should_require_platform_sandbox (fs A.Fs_external)
+          A.Network_restricted ~has_managed_network_requirements:true
+     && A.should_require_platform_sandbox (fs A.Fs_restricted)
+          A.Network_enabled ~has_managed_network_requirements:false
+     && not
+          (A.should_require_platform_sandbox (fs A.Fs_unrestricted)
+             A.Network_enabled ~has_managed_network_requirements:false)
+     (* Production fix: manager-level External restricted. *)
+     && not
+          (Codex_sandbox_manager.should_require_platform_sandbox
+             (Codex_sandbox_policy.External_sandbox
+                { network_access = Codex_sandbox_policy.Restricted })
+             ~has_managed_network_requirements:false)
+     && A.get_platform_sandbox ~platform:A.Host_windows
+          ~windows_sandbox_enabled:false
+        = None
+     && A.get_platform_sandbox ~platform:A.Host_linux
+          ~windows_sandbox_enabled:false
+        = Some A.Linux_seccomp
+     && A.transform_error_display A.Sandbox_unavailable
+        = "sandbox intent cannot be enforced on this executor"
+     && A.transform_error_source A.Sandbox_unavailable = None
+     && (let env =
+           A.add_windows_sandbox_wrapper_setup_env_from_vars
+             [ ("Path", "x"); ("username", "old");
+               ("CODEX_WINDOWS_REGISTERED_CORE", "0") ]
+             [ ("USERNAME", "u"); ("SystemRoot", "C:\\Windows");
+               ("OTHER", "no") ]
+             ~registered_core:true
+         in
+         List.mem ("USERNAME", "u") env
+         && List.mem ("SystemRoot", "C:\\Windows") env
+         && List.mem ("CODEX_WINDOWS_REGISTERED_CORE", "1") env
+         && not (List.mem_assoc "OTHER" env)
+         && not (List.mem ("username", "old") env)));
+
+  check "linux run proc fallback and argv0 round45"
+    (let module A = Codex_linux_run_manager_transform_semantics in
+     A.is_proc_mount_failure
+       "bwrap: Can't mount proc on /newroot/proc: Operation not permitted\r\n"
+     && Codex_bwrap.is_proc_mount_failure
+          "Can't mount proc on /proc: Permission denied\r\n"
+     && not
+          (A.is_proc_mount_failure
+             "Can't mount proc on /proc: No such file or directory\n")
+     && not
+          (A.is_proc_mount_failure
+             "Can't mount proc on /other/proc: Permission denied\n")
+     && A.bwrap_network_mode A.Network_enabled ~allow_network_for_proxy:true
+        = A.Proxy_only
+     && A.bwrap_network_mode A.Network_enabled ~allow_network_for_proxy:false
+        = A.Full_access
+     && A.bwrap_network_mode A.Network_restricted
+          ~allow_network_for_proxy:false
+        = A.Isolated
+     && A.apply_inner_command_argv0_for_launcher
+          [ "bwrap"; "--"; "/helper"; "sh" ] ~supports_argv0:true
+          ~argv0_fallback_command:"/fallback"
+        = Ok
+            [ "bwrap"; "--argv0"; "codex-linux-sandbox"; "--"; "/helper";
+              "sh" ]
+     && A.apply_inner_command_argv0_for_launcher
+          [ "bwrap"; "--"; "/helper" ] ~supports_argv0:false
+          ~argv0_fallback_command:"/fallback"
+        = Ok [ "bwrap"; "--"; "/fallback" ]
+     && A.apply_inner_command_argv0_for_launcher [ "bwrap"; "sh" ]
+          ~supports_argv0:true ~argv0_fallback_command:"/fallback"
+        = Error "bubblewrap argv is missing command separator '--'"
+     && A.apply_inner_command_argv0_for_launcher [ "bwrap"; "--" ]
+          ~supports_argv0:false ~argv0_fallback_command:"/fallback"
+        = Error "bubblewrap argv is missing inner command after '--'"
+     && A.inner_route_marker ~fd_install_path:None ~system_bwrap:true
+          ~installed_identity:None ~running_identity:None
+          ~metadata_error_kind:None
+        = 'P'
+     && A.inner_route_marker ~fd_install_path:(Some "/pin")
+          ~system_bwrap:true ~installed_identity:(Some (1, 2))
+          ~running_identity:(Some (1, 3)) ~metadata_error_kind:None
+        = 'R'
+     && (match
+           A.run_bwrap_with_proc_fallback
+             { A.network_mode = A.Isolated; has_projection = false;
+               mount_proc = true; preflight_supports_proc = false;
+               has_registry = true; synthetic_targets_empty = false;
+               registrations_empty = true; has_proxy_bridges = false;
+               pin_helper = false; pinned = false; system_bwrap = true;
+               route_report = true }
+         with
+         | Ok outcome ->
+             (not outcome.A.mount_proc) && outcome.apply_argv0
+             && outcome.route_marker = Some 'P'
+         | Error _ -> false));
+
+  check "linux supervisor signal semantics round45"
+    (let module A = Codex_linux_run_manager_transform_semantics in
+     let state = A.signal_state_new () in
+     (* Pending signal before install is replayed once, group first. *)
+     A.forward_signal_to_bwrap_child state 15;
+     state.A.sent = []
+     && (match
+           A.install_bwrap_signal_forwarders state 42
+             ~install:(fun _ -> Ok "prev")
+         with
+         | Ok previous -> List.length previous = 4
+         | Error _ -> false)
+     && state.A.sent = [ (-42, 15); (42, 15) ]
+     && state.A.pending = 0
+     && (A.forward_signal_to_bwrap_child state 2;
+         state.A.sent = [ (-42, 15); (42, 15); (-42, 2); (42, 2) ])
+     && A.start_bwrap_supervisors ~has_proxy_bridges:true
+          ~has_registrations:true
+        = [ "proxy-supervisor"; "mount-cleanup-supervisor" ]
+     && A.exit_with_wait_status (A.Exited 7) = `Exit 7
+     && A.exit_with_wait_status (A.Signaled 9) = `Reraise 9
+     && A.exit_with_wait_status A.Other_status = `Exit 1
+     && (let calls = ref 0 in
+         A.wait_for_child 42 ~waitpid:(fun pid ->
+             incr calls;
+             if !calls < 3 then
+               Error
+                 { A.kind = "Interrupted"; message = "Interrupted system call";
+                   raw_os_error = Some 4 }
+             else Ok (pid, A.Exited 0))
+         = Ok (42, A.Exited 0))
+     && not
+          (A.process_is_active
+             ~kill_result:
+               (Error
+                  { A.kind = "NotFound"; message = "No such process";
+                    raw_os_error = Some 3 }))
+     && A.process_is_active
+          ~kill_result:
+            (Error
+               { A.kind = "PermissionDenied"; message = "Operation not permitted";
+                 raw_os_error = Some 1 }));
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
