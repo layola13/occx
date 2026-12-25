@@ -9959,3 +9959,124 @@ live-test surface); helper comma data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 71: live-test helper-body paren-group surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-70 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand,
+exclamation, angle-bracket, sigil, underscore,
+self/Self, mut, path-separator, dot and comma
+surfaces, but no round registered every paren group
+the 141 helper fns themselves spell in-body as one
+surface -- bracket groups got round 53 and brace
+blocks their own round, but the paren spine was only
+counted inside other taxonomies (round 70 the 1,012
+commas inside parens, rounds 41-43 the call heads).
+This round transcribes that surface 1:1 per helper,
+in body order, over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included, attribute spans and
+signature parens excluded; fn census reconciles
+exactly 565 = 424 cases + 141 helpers, row set and
+order equal the round-20 Helper_fn set and the
+round-70 rows with async agreement; extractor
+validated against known totals :: 1,206, ? 580, @ 1,
+79 standalone underscores, 10 Self, 588 let, 191
+await, 1,245 semicolons, 2,540 single dots, 1,631
+commas and 276 bracket opens): 3,788 entries in 140
+helpers, one helper (configured_local_marketplace)
+spelling no paren group in-body.  Async-led: 55 of
+55 async helpers carry 2,676 entries against 85 of
+86 sync carrying 1,112.  Domains integration
+3,013/94, exec 517/32, doctor 114/5, support 144/9;
+39 files define helpers and all 39 carry entries;
+max 777 in worktree_start_and_fork, then
+daemon_startup 601 -- the two hold 1,378 of the
+3,788.  Deepened in
+codex_cli_live_test_helper_paren_surface (1,866
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,459 checks incl. 19 new goldens and 22 new
+parameter differential probes, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli71/tmp).  Goldens pin every kind,
+subject and shape, the exact round-20/round-70
+row-set and order equality and async agreement,
+per-domain splits and depths.  Named 3,194 in 139
+(subjects join 192, path 153, new 151, Ok 133, into
+113), Macro 346 in 66 (format 70, assert 68,
+assert_eq 58, ensure 45, json 39, matches 23, cfg 9
+in-body only), Tuple 152 in 35, Unit 43 in 27,
+Group 18 in 9, Generic 34 in 10 (turbofish
+collect::<..>() seat, subject angle-close), exactly
+one Chained.  Arity args:0 1,205, args:1 1,888,
+args:2 480 plus 88 trailing, widest args:8t; the
+150 trailing-comma groups reproduce round 70
+Paren_trailing term for term and top-level commas
+inside parens sum to 1,012 = Paren_separator 862 +
+Paren_trailing 150.  395 distinct subjects, 15
+distinct details.  Brace depth 0/1/2/3/4/5/6/7/8/9
+as 2,030/684/536/194/63/161/39/49/31/1.  Kinds per
+helper: 51 one, 53 two, 23 three, 9 four, none five,
+3 six, 1 seven, 1 none.  Recheck of rounds 53/69/70
+against this extractor (registered, earlier rounds
+not rewritten): bracket opens 276, single dots
+2,540, commas 1,631 and row set/order/async flags
+all reproduce exactly.  The paren layer is the
+unregistered surface: 3,788 paren groups no round
+registered as a surface, in particular the 152 bare
+tuples, 43 units and 34 generic-seat groups outside
+every call taxonomy.
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes, oracle-probed
+against 0.164.0-alpha.9 (help-tail parse checks,
+required-argument wording probed bare where parse
+fails before execution, no inference): resume
+--last/--all/--include-non-interactive toggle with
+session_id/prompt positional binding and change,
+fork --last/--all toggle with
+--include-non-interactive rejection wording; review
+--uncommitted toggle, --base/--commit/--title bind
+and change, --base missing/duplicate wording,
+--title without --commit required-argument wording
+(requires = commit, help-tail masks it, probed
+bare), review prompt positional; login
+--with-api-key/--with-access-token/--device-auth
+toggle, login status extra-argument wording;
+completion shell positional binds/changes with
+bogus-shell possible-values wording; archive
+session positional binds/changes with
+archive/delete/unarchive required-session wording;
+queue --thread/--message bind and change with each
+missing-required wording; features enable/disable
+feature positional binds/changes with missing-
+feature and unrecognized-subcommand wording; doctor
+--json/--summary toggle with bogus-flag wording.
+Version drift registered, not a defect: oracle
+0.164.0-alpha.9 has a top-level apply subcommand
+(required TASK_ID) that upstream source 52baeae and
+therefore occx do not have; no probe pins it.  No
+other production deviation found this round.
+Remaining untranscribed cli surface: none known;
+live replay of the 424 stays with the differential
+loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper paren data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.

@@ -55,6 +55,11 @@ let all argv id =
   | Some m -> Clap.get_all m id
   | None -> []
 
+let pos argv id =
+  match parsed argv with
+  | Some m -> Clap.get_positional m id
+  | None -> None
+
 let invalid_sandbox =
   "error: invalid value 'bogus' for '--sandbox <SANDBOX_MODE>'\n  \
    [possible values: read-only, workspace-write, danger-full-access]"
@@ -1287,4 +1292,143 @@ let probes () =
       = one [ "--remote"; "ws://127.0.0.1:9"; "hi" ] "remote"
       && one [ "--remote=ws://127.0.0.1:9"; "hi" ] "remote"
          = Some "ws://127.0.0.1:9" );
+    (* round 71: subcommand neighbours differential --
+       resume/fork/review/login/completion/archive/queue/
+       features/doctor; changing each value must change the
+       binding; oracle-probed 0.164.0-alpha.9 with --help
+       tail (required-argument wording probed bare, parse
+       error before any execution), no inference *)
+    ( "resume last all include-non-interactive toggle",
+      flag [ "resume"; "--last" ] "last"
+      && flag [ "resume"; "--all" ] "all"
+      && flag [ "resume"; "--include-non-interactive" ]
+           "include_non_interactive"
+      && not (flag [ "resume" ] "last")
+      && not (flag [ "resume" ] "all") );
+    ( "resume session id and prompt bind and change",
+      pos [ "resume"; "sess-a"; "hi" ] "session_id"
+      = Some "sess-a"
+      && pos [ "resume"; "sess-b"; "hi" ] "session_id"
+         <> pos [ "resume"; "sess-a"; "hi" ] "session_id"
+      && pos [ "resume"; "sess-a"; "hi" ] "prompt" = Some "hi"
+      && pos [ "resume"; "sess-a"; "yo" ] "prompt"
+         <> pos [ "resume"; "sess-a"; "hi" ] "prompt" );
+    ( "fork last all toggle, include-non-interactive rejects",
+      flag [ "fork"; "--last" ] "last"
+      && flag [ "fork"; "--all" ] "all"
+      && not (flag [ "fork" ] "last")
+      && is_error_with [ "fork"; "--include-non-interactive" ]
+           "error: unexpected argument \
+            '--include-non-interactive' found" );
+    ( "review uncommitted toggles",
+      flag [ "review"; "--uncommitted" ] "uncommitted"
+      && not (flag [ "review" ] "uncommitted") );
+    ( "review base binds and changes",
+      one [ "review"; "--base"; "main" ] "base" = Some "main"
+      && one [ "review"; "--base"; "dev" ] "base"
+         <> one [ "review"; "--base"; "main" ] "base"
+      && one [ "review" ] "base" = None );
+    ( "review commit and title bind and change",
+      one [ "review"; "--commit"; "abc123"; "--title"; "T" ]
+        "commit"
+      = Some "abc123"
+      && one [ "review"; "--commit"; "def456"; "--title"; "T" ]
+           "commit"
+         <> one [ "review"; "--commit"; "abc123"; "--title"; "T" ]
+              "commit"
+      && one [ "review"; "--commit"; "abc123"; "--title"; "T" ]
+           "commit_title"
+         = Some "T"
+      && one [ "review"; "--commit"; "abc123"; "--title"; "U" ]
+           "commit_title"
+         <> one [ "review"; "--commit"; "abc123"; "--title"; "T" ]
+              "commit_title"
+      && is_error_with [ "review"; "--title"; "T" ]
+           "error: the following required arguments were not \
+            provided:\n  --commit <SHA>" );
+    ( "review base missing and duplicate wording",
+      is_error_with [ "review"; "--base" ]
+        "error: a value is required for '--base <BRANCH>' \
+         but none was supplied"
+      && is_error_with [ "review"; "--base"; "a"; "--base"; "b" ]
+           "error: the argument '--base <BRANCH>' cannot be \
+            used multiple times" );
+    ( "login stdin credential flags toggle",
+      flag [ "login"; "--with-api-key" ] "with_api_key"
+      && flag [ "login"; "--with-access-token" ]
+           "with_access_token"
+      && not (flag [ "login" ] "with_api_key")
+      && not (flag [ "login" ] "with_access_token") );
+    ( "login device auth toggles",
+      flag [ "login"; "--device-auth" ] "use_device_code"
+      && not (flag [ "login" ] "use_device_code") );
+    ( "login status extra argument wording",
+      is_error_with [ "login"; "status"; "extra" ]
+        "error: unexpected argument 'extra' found" );
+    ( "completion shell binds and changes",
+      pos [ "completion"; "zsh" ] "shell" = Some "zsh"
+      && pos [ "completion"; "bash" ] "shell"
+         <> pos [ "completion"; "zsh" ] "shell"
+      && pos [ "completion"; "fish" ] "shell" = Some "fish" );
+    ( "completion bogus shell wording",
+      is_error_with [ "completion"; "bogus" ]
+        "error: invalid value 'bogus' for '[SHELL]'\n  \
+         [possible values: bash, elvish, fish, powershell, \
+         zsh]" );
+    ( "archive session binds and changes",
+      pos [ "archive"; "sess-a" ] "target" = Some "sess-a"
+      && pos [ "archive"; "sess-b" ] "target"
+         <> pos [ "archive"; "sess-a" ] "target" );
+    ( "archive delete unarchive required session wording",
+      is_error_with [ "archive" ]
+        "error: the following required arguments were not \
+         provided:\n  <SESSION>"
+      && is_error_with [ "delete" ] "<SESSION>"
+      && is_error_with [ "unarchive" ] "<SESSION>" );
+    ( "queue thread and message bind and change",
+      one [ "queue"; "--thread"; "t1"; "--message"; "hi" ]
+        "thread"
+      = Some "t1"
+      && one [ "queue"; "--thread"; "t2"; "--message"; "hi" ]
+           "thread"
+         <> one [ "queue"; "--thread"; "t1"; "--message"; "hi" ]
+              "thread"
+      && one [ "queue"; "--thread"; "t1"; "--message"; "hi" ]
+           "message"
+         = Some "hi"
+      && one [ "queue"; "--thread"; "t1"; "--message"; "yo" ]
+           "message"
+         <> one [ "queue"; "--thread"; "t1"; "--message"; "hi" ]
+              "message" );
+    ( "queue missing thread wording",
+      is_error_with [ "queue"; "--message"; "hi" ]
+        "error: the following required arguments were not \
+         provided:\n  --thread <THREAD>" );
+    ( "queue missing message wording",
+      is_error_with [ "queue"; "--thread"; "t1" ]
+        "error: the following required arguments were not \
+         provided:\n  --message <TEXT>" );
+    ( "features enable feature binds and changes",
+      pos [ "features"; "enable"; "foo" ] "feature" = Some "foo"
+      && pos [ "features"; "enable"; "bar" ] "feature"
+         <> pos [ "features"; "enable"; "foo" ] "feature"
+      && pos [ "features"; "disable"; "foo" ] "feature"
+         = Some "foo" );
+    ( "features enable missing feature wording",
+      is_error_with [ "features"; "enable" ]
+        "error: the following required arguments were not \
+         provided:\n  <FEATURE>" );
+    ( "features bogus subcommand wording",
+      is_error_with [ "features"; "bogus" ]
+        "error: unrecognized subcommand 'bogus'" );
+    ( "doctor json summary flags toggle, bogus rejects",
+      flag [ "doctor"; "--json" ] "json"
+      && flag [ "doctor"; "--summary" ] "summary"
+      && not (flag [ "doctor" ] "json")
+      && is_error_with [ "doctor"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "review prompt binds and changes",
+      pos [ "review"; "check it" ] "prompt" = Some "check it"
+      && pos [ "review"; "check that" ] "prompt"
+         <> pos [ "review"; "check it" ] "prompt" );
   ]

@@ -201,6 +201,8 @@ module Live_test_helper_dot_surface =
   Codex_cli_live_test_helper_dot_surface
 module Live_test_helper_comma_surface =
   Codex_cli_live_test_helper_comma_surface
+module Live_test_helper_paren_surface =
+  Codex_cli_live_test_helper_paren_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches
