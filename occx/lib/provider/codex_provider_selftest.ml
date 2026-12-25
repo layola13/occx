@@ -18641,6 +18641,27 @@ let () =
      S.feed_counted (S.create_decoder ()) ": keepalive\n\n" = ([], 0)
      && X.production_agrees () && X.registry_count = 35);
 
+  check "r62 string truncation execution"
+    (let module X =
+       P.Codex_provider_string_truncation_execution_semantics
+     in
+     let module T = P.Codex_string_truncation in
+     let module J = P.Codex_json in
+     T.to_json_string_bounded
+       (J.obj [ ("b", J.int 1); ("a", J.int 2); ("b", J.int 3) ]) 64
+     = Ok "{\"b\":1,\"a\":2,\"b\":3}"
+     && T.approx_bytes_for_tokens (-3) = 0
+     && X.production_agrees () && X.registry_count = 67);
+
+  check "r62 unicode case folding execution"
+    (let module X =
+       P.Codex_provider_unicode_case_folding_execution_semantics
+     in
+     let module F = P.Codex_unicode_case_folding in
+     F.fold_codepoint 0xab70 = [ 0xab70 ]
+     && F.text_of_codepoints [ 0xd800 ] = "\xef\xbf\xbd"
+     && X.production_agrees () && X.registry_count = 56);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

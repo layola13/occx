@@ -242,7 +242,9 @@
   codex_provider_http2_codec_execution_semantics
   codex_provider_compress_encoding_execution_semantics
   codex_provider_json_execution_semantics
-  codex_provider_sse_execution_semantics))
+  codex_provider_sse_execution_semantics
+  codex_provider_string_truncation_execution_semantics
+  codex_provider_unicode_case_folding_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

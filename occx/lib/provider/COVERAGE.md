@@ -8671,3 +8671,61 @@ outside JSON strings and a stream ending on a bare CR are
 held/skipped rather than surfacing the crate's UTF-8 stream
 error.  Overlap registered only: shaping from Codex_json and
 Codex_sse; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 62: string truncation + unicode case folding execution本体 (2026-12-26)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_string_truncation_execution_semantics 236,
+codex_provider_unicode_case_folding_execution_semantics 161)
+execute the two text layers earlier rounds left as shaping —
+utils/string end to end (char-boundary prefix takes,
+metric-tag sanitization incl. the 256 cap and unspecified
+fallback, leftmost UUID scanning, markdown #L suffix
+normalization incl. bare/empty-column forms, approx token
+counting with saturation, token/char/marker middle
+truncation at odd and multibyte budgets with the marker
+outside vs inside the budget, and the JSON byte-count /
+ASCII / bounded serializers over serializer field order)
+plus the fuzzy-match fold composition (nucleo simple case
+fold then char::to_lowercase: fold/lowercase distinctions
+for micro sign, long s, final sigma and capital sharp s,
+the U+0130 expansion, Cherokee fold/lowercase opposition,
+astral capitals, context-free sigma, whole-scalar
+idempotence sweeps of both tables and the composition).
+67+56 registry entries.  Production deviations fixed:
+integer spellings outside i64..u64 now store as f64 and a
+non-finite float spelling stores as Null (serde_json
+Number storage; both previously passed through verbatim);
+negative OCaml budgets/counts clamp to the unsigned
+upstream domain instead of wrapping (approx_bytes_for_tokens,
+split budgets, split_string, truncate_middle_*,
+approx_tokens_from_byte_count) and saturating add/mul are
+sign-correct; text_of_codepoints carries surrogates,
+values past U+10FFFF and negatives as U+FFFD instead of
+encoding invalid UTF-8 or raising.  A BTreeMap key-sort
+attempt was reverted before commit: the json helpers are
+generic over Serialize, so struct field order must be
+preserved (r59 output-truncation check caught it).
+DEMO web_search/default tool supply and the permissions
+bridge untouched.  Missing remains 0: no registry entry was
+removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider62 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r62
+(provider selftest target) passes; codex_provider_selftest
+702 ok lines, all self-checks passed (2 new: string
+truncation boundaries/sanitize/uuid/markdown/truncation/
+json serializers; unicode fold distinctions/Cherokee/
+astral/idempotence sweeps/invalid scalars).  Remaining
+shallow surface: 0 registered functions run through the
+generic engine; struct/enum field types remain Codex_json.t
+at the JSON boundary (Value map key order is as built, not
+serde_json's default BTreeMap sorting, because the same
+value type carries struct serialization); Unicode tables
+track 15.0.0, later-assigned codepoints remain the known
+deviation surface.  Overlap registered only: shaping from
+Codex_string_truncation, Codex_unicode_case_folding and
+Codex_json; nothing replaced.  ococ overlap unchanged.

@@ -197,11 +197,23 @@ let normalize_markdown_hash_location_suffix suffix =
 
 let approx_bytes_per_token = 4
 
+(* Rust usize saturating arithmetic; budgets and counts are
+   unsigned upstream, so negative OCaml inputs clamp to 0 at
+   the entry points below instead of wrapping. *)
 let saturating_add_int a b =
-  if a > max_int - b then max_int else a + b
+  if b > 0 && a > max_int - b then max_int
+  else if b < 0 && a < min_int - b then min_int
+  else a + b
 
 let saturating_mul_int a b =
-  if a <> 0 && b > max_int / a then max_int else a * b
+  if a = 0 || b = 0 then 0
+  else if a > 0 && b > 0 && b > max_int / a then max_int
+  else if a < 0 && b < 0 && a < max_int / b then max_int
+  else if a > 0 && b < 0 && b < min_int / a then min_int
+  else if a < 0 && b > 0 && a < min_int / b then min_int
+  else a * b
+
+let clamp_budget n = if n < 0 then 0 else n
 
 type text_truncation = {
   removed_start : int;
@@ -220,7 +232,7 @@ let text_truncation_apply truncation original =
     truncation.marker
 
 let approx_bytes_for_tokens tokens =
-  saturating_mul_int tokens approx_bytes_per_token
+  saturating_mul_int (clamp_budget tokens) approx_bytes_per_token
 
 let approx_token_count text =
   saturating_add_int (String.length text) (approx_bytes_per_token - 1)
@@ -228,7 +240,7 @@ let approx_token_count text =
 
 let approx_tokens_from_byte_count bytes =
   (* saturating_add((ratio - 1)) over the u64 byte count *)
-  let bytes64 = Int64.of_int bytes in
+  let bytes64 = Int64.of_int (clamp_budget bytes) in
   let bump = Int64.of_int (approx_bytes_per_token - 1) in
   let bumped =
     if bytes64 > Int64.sub Int64.max_int bump then Int64.max_int
@@ -237,6 +249,7 @@ let approx_tokens_from_byte_count bytes =
   Int64.div bumped (Int64.of_int approx_bytes_per_token)
 
 let split_budget budget =
+  let budget = clamp_budget budget in
   let left = budget / 2 in
   (left, budget - left)
 
@@ -266,6 +279,8 @@ let plan_token_truncation s max_tokens =
    budget, suffix from the first char starting at/after the tail
    target, everything between counted as removed. *)
 let split_string s beginning_bytes end_bytes =
+  let beginning_bytes = clamp_budget beginning_bytes in
+  let end_bytes = clamp_budget end_bytes in
   if s = "" then (0, "", "")
   else begin
     let len = String.length s in
@@ -298,6 +313,7 @@ let split_string s beginning_bytes end_bytes =
   end
 
 let truncate_middle_chars s max_bytes =
+  let max_bytes = clamp_budget max_bytes in
   if String.length s <= max_bytes then s
   else begin
     let left_budget, right_budget = split_budget max_bytes in
@@ -310,6 +326,7 @@ let truncate_middle_chars s max_bytes =
   end
 
 let truncate_middle_with_marker s max_bytes marker =
+  let max_bytes = clamp_budget max_bytes in
   if String.length s <= max_bytes then s
   else if max_bytes < String.length marker then
     take_bytes_at_char_boundary s max_bytes
@@ -345,8 +362,23 @@ let truncate_middle_with_token_budget s max_tokens =
    spellings in u64 range pass through verbatim.  Normalize
    before printing so the byte count and both string forms
    match the Value serializer, not the raw spelling. *)
+let integer_in_value_range raw =
+  (* serde_json::Number holds i64, u64 or f64: an integer
+     spelling outside i64..u64 range is stored as f64. *)
+  let digits =
+    if String.length raw > 0 && raw.[0] = '-' then
+      String.sub raw 1 (String.length raw - 1)
+    else raw
+  in
+  let bound =
+    if String.length raw > 0 && raw.[0] = '-' then "9223372036854775808"
+    else "18446744073709551615"
+  in
+  String.length digits < String.length bound
+  || (String.length digits = String.length bound && digits <= bound)
+
 let rec normalize_value_numbers = function
-  | J.Num raw ->
+  | J.Num raw -> begin
       if raw = "-0" then J.Num "0"
       else if
         String.contains raw '.' || String.contains raw 'e'
@@ -354,10 +386,20 @@ let rec normalize_value_numbers = function
       then
         match float_of_string_opt raw with
         | Some f when Float.is_finite f -> J.float f
-        | _ -> J.Num raw
-      else J.Num raw
+        (* a non-finite f64 has no Number form; Value holds
+           Null for it (serde_json::Number::from_f64) *)
+        | _ -> J.Null
+      else if integer_in_value_range raw then J.Num raw
+      else
+        match float_of_string_opt raw with
+        | Some f when Float.is_finite f -> J.float f
+        | _ -> J.Null
+    end
   | J.Arr items -> J.Arr (List.map normalize_value_numbers items)
   | J.Obj fields ->
+      (* Field order is the serializer's order: struct fields
+         in declaration order, Value map entries as built.
+         Only number storage is normalized here. *)
       J.Obj
         (List.map
            (fun (k, v) -> (k, normalize_value_numbers v))

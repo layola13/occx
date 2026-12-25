@@ -302,9 +302,19 @@ let codepoints_of_text text =
   in
   go 0 []
 
+(* Rust char is a Unicode scalar value: a surrogate, a value
+   past U+10FFFF or a negative input has no char form and is
+   carried as U+FFFD instead of encoding invalid UTF-8 (or
+   raising in Char.chr for negatives). *)
+let is_scalar_value cp =
+  cp >= 0 && cp <= 0x10ffff && not (cp >= 0xd800 && cp <= 0xdfff)
+
 let text_of_codepoints cps =
   let buf = Buffer.create 64 in
-  List.iter (U.utf8_encode_into buf) cps;
+  List.iter
+    (fun cp ->
+      U.utf8_encode_into buf (if is_scalar_value cp then cp else 0xfffd))
+    cps;
   Buffer.contents buf
 
 let simple_fold_text text =
