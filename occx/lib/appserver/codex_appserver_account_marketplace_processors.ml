@@ -751,45 +751,77 @@ let user_verification_invalid_challenge_message =
   "Invalid verification challenge or display text."
 
 (* UserVerificationStatusResponse { credentialId,
-   unavailableReason, unavailableMessage } *)
+   unavailableReason, unavailableMessage }: local readiness
+   without a provider/account is providerUnavailable
+   (user_verification.rs status arm, deepening64). *)
 let user_verification_status_json () =
   J.Object
     [
       ("credentialId", J.Null);
-      ("unavailableReason", J.String "notAvailable");
+      ("unavailableReason", J.String "providerUnavailable");
       ( "unavailableMessage",
         J.String user_verification_unavailable_message );
     ]
 
-(* UserVerificationErrorDetails { type:"failed", reason,
-   providerError } carried as JSONRPC error data. *)
-let user_verification_error ~reason ~message =
+(* UserVerificationErrorDetails { type, reason } carried as
+   JSONRPC error data; adapter error(): invalidRequest is
+   -32602, every other category -32603, and native
+   diagnostics never cross the boundary (deepening64). *)
+let user_verification_error ~category ~reason ~message =
   {
-    (R.invalid_request message) with
+    (if category = "invalidRequest" then R.invalid_params message
+     else R.internal_error message)
+    with
     R.data =
       Some
         (J.Object
-           [
-             ("type", J.String "failed");
-             ("reason", J.String reason);
-             ("providerError", J.Null);
-           ]);
+           [ ("type", J.String category); ("reason", J.String reason) ]);
   }
 
 let user_verification_unavailable_error () =
   Error
-    (user_verification_error ~reason:"notAvailable"
+    (user_verification_error ~category:"unavailable"
+       ~reason:"providerUnavailable"
        ~message:user_verification_unavailable_message)
 
-(* adapter validate(): challenge/title/description must be
-   nonblank display text. *)
+(* adapter validate(): challenge is unpadded base64url of
+   1..4096 bytes (encoded at most 5462 chars), title 1..256
+   bytes, description at most 4096 bytes and may be empty;
+   failures are -32602 invalidRequest/invalidParams. *)
 let validate_user_verification_verify params =
+  let module M =
+    Codex_appserver_live_verification_realtime_telemetry_decision_semantics
+  in
   match
     (str params "challenge", str params "title", str params "description")
   with
-  | Some c, Some t, Some d when nonblank c && nonblank t && nonblank d ->
+  | Some challenge, Some title, Some description
+    when M.verification_challenge_valid ~challenge ~title ~description ->
       Ok ()
-  | _ -> invalid user_verification_invalid_challenge_message
+  | _ ->
+      Error
+        (user_verification_error ~category:"invalidRequest"
+           ~reason:"invalidParams"
+           ~message:user_verification_invalid_challenge_message)
+
+(* UserVerificationCancelParams is a closed struct with a
+   required typed requestId (integer or string); unknown or
+   finished ids acknowledge {} as a no-op. *)
+let validate_user_verification_cancel params =
+  match params with
+  | J.Object [ ("requestId", J.Number raw) ] ->
+      if int_of_string_opt raw <> None then Ok ()
+      else invalid "invalid type: floating point, expected a request id"
+  | J.Object [ ("requestId", J.String _) ] -> Ok ()
+  | J.Object fields ->
+      if List.mem_assoc "requestId" fields then
+        invalid "invalid type for field `requestId`"
+      else if fields = [] then missing "requestId"
+      else
+        invalid
+          (Printf.sprintf "unknown field `%s`"
+             (fst (List.hd fields)))
+  | _ -> invalid "invalid type: expected struct UserVerificationCancelParams"
 
 (* user_verification_response.rs from_client_result: a client
    error result maps to the cancelled/failed wording by reason. *)
@@ -1838,7 +1870,10 @@ let dispatch env state wire params : dispatch_result =
       match validate_user_verification_verify params with
       | Error _ as e -> no_notify e
       | Ok () -> no_notify (user_verification_unavailable_error ()))
-  | "userVerification/cancel" -> no_notify empty
+  | "userVerification/cancel" -> (
+      match validate_user_verification_cancel params with
+      | Ok () -> no_notify empty
+      | Error _ as e -> no_notify e)
   (* ----- marketplace ----- *)
   | "marketplace/add" -> (
       match str params "source" with
@@ -2190,25 +2225,57 @@ let dispatch env state wire params : dispatch_result =
             then Some "delegationAckFiller"
             else None
       in
-      match unsupported_option with
-      | Some option ->
+      (* voice_backend observer_endpoint (deepening64): an
+         existingCall observer opt-in is admitted before the
+         thread is loaded -- host opt-in endpoint first (the
+         trusted live gateway covers live_ calls), then the
+         v3 requirement; an omitted version defaults to v3. *)
+      let observer_error =
+        match J.find "transport" params with
+        | Some transport
+          when str transport "type" = Some "existingCall"
+               && bool transport "useVoiceBackendObserver" = Some true -> (
+            let call_id =
+              Option.value (str transport "callId") ~default:""
+            in
+            let configured = non_empty_env voice_backend_endpoint_env in
+            let endpoint_error =
+              match configured with
+              | None ->
+                  if starts_with "live_" call_id then None
+                  else
+                    Some "Voice Backend is not configured on this host"
+              | Some url
+                when url
+                     = "https://chatgpt.com/backend-api/codex-voice/live" ->
+                  None
+              | Some url -> (
+                  match validate_voice_backend_endpoint url with
+                  | Ok _ -> None
+                  | Error message -> Some message)
+            in
+            match endpoint_error with
+            | Some _ as error -> error
+            | None -> (
+                match str params "version" with
+                | Some ("v1" | "v2") ->
+                    Some "Voice Backend requires realtime v3"
+                | _ -> None))
+        | _ -> None
+      in
+      match (observer_error, unsupported_option) with
+      | Some message, _ -> no_notify (invalid message)
+      | None, Some option ->
           no_notify
             (invalid
                (Printf.sprintf
                   "existingCall transport does not support %s" option))
-      | None -> (
+      | None, None -> (
           match str params "threadId" with
           | None -> no_notify (missing "threadId")
           | Some thread_id ->
               if not (env.thread_exists thread_id) then
             no_notify (invalid (Printf.sprintf "thread not found: %s" thread_id))
-          else if str params "version" = Some "v3"
-                  && Option.is_none (non_empty_env voice_backend_endpoint_env)
-          then
-            no_notify
-              (invalid
-                 "failed to start realtime conversation: Voice Backend \
-                  is not configured on this host")
           else
             no_notify
               (invalid

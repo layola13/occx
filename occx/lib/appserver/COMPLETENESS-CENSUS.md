@@ -1212,3 +1212,44 @@ variant and answered integer timestamps with an empty
 path.  Live model turns, sockets, sqlite stores, filesystem
 watchers and cloud fetches stay behind these decisions;
 windows/macOS platform entries stay blocked.
+Deepening round 64 (process drain, otel/cost, guardian audio,
+realtime timeline/transcript/voice backend, user
+verification, schema generator, thread
+environments/resume/unload, view image, prompt prefix, fs
+unique directory; appserver round63 dispatch): executable
+decision core for 3 blocked process_exec_processor_tests.rs,
+the blocked command_exec.rs, both blocked otel.rs, all 4
+blocked dynamic_tool_audio_tests.rs, 3 blocked
+realtime_conversation.rs, all 3 blocked
+realtime_transcript_tests.rs, all 5 blocked
+realtime_voice_backend_tests.rs, both blocked
+user_verification.rs, the blocked user_verification_mcp.rs,
+the blocked user_verification_activation_tests.rs, both
+blocked user_verification_cancel_context_tests.rs, all 3
+blocked user_verification_cancel_tests.rs, 4 blocked
+user_verification_ownership_tests.rs, both blocked
+user_verification_rpc_tests.rs, both blocked
+user_verification_tests.rs, the blocked schema_generator.rs,
+the blocked thread_resume_account_tests.rs, the blocked
+turn_cost_otel.rs, the blocked prompt_prefix.rs, the blocked
+prompt_prefix/resume_tests.rs, both blocked
+thread_environments.rs, the blocked
+thread_resume_network_tests.rs, the blocked thread_unload.rs,
+both blocked view_image.rs and the blocked
+fs/unique_directory.rs entries in
+`codex_appserver_live_verification_realtime_telemetry_decision_semantics.ml`
+(shared drain grace, collector reload, transcript gating,
+steering seal, handoff reconciliation, observer routing,
+verification eligibility/cancel/ownership/lifecycle,
+environment selection, proxy grants, unload, prefix
+retention, redirect boundary); generic-note modules stay 0,
+all 300 inventory modules stay Partial, census verdicts
+advance 3,347 consistent / 72 blocked -> 3,397 consistent /
+22 blocked (50 blocked -> consistent, 0 real differences).
+Production deviations fixed: userVerification
+status/error/verify/cancel shapes, voice-backend observer
+gate ordering, thread environment selection projection,
+fs/createUniqueDirectory validation and redirect boundary.
+Live model turns, sockets, native prompts, OTLP collectors
+and sidebands stay behind these decisions; the remaining
+22 blocked entries are windows/macOS platform arms.

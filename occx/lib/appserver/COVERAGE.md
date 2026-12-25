@@ -7684,3 +7684,61 @@ one unrelated sigterm check flaked once and passed on rerun);
   unknown-thread rejection); full appserver selftest 1349
   checks, 0 failures (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver62).
+
+## Deepening round 64 (appserver round63 dispatch)
+
+- Live verification/realtime/telemetry decision core in
+  `codex_appserver_live_verification_realtime_telemetry_decision_semantics.ml`:
+  process drain shared grace and capped-reader close,
+  cancellation expiration, otel account-switch collector
+  reload with preserved trace context and trace-exporter
+  enablement, turn-cost settlement/OTLP point, guardian
+  audio transcription gating/counts/entries, realtime
+  steering seal and promoted artifacts, delegated tool
+  progress/output and non-blocking sideband audio, handoff
+  transcript reconciliation, voice-backend opt-in/routing/
+  history, user-verification experimental/init gates, typed
+  errors, challenge bounds, activation eligibility, cancel
+  context matching and queued-proof recheck, ownership and
+  account-switch non-reassignment, worker slot lifecycle,
+  key reuse/no-signing/cancelled-enroll, MCP proof round
+  trip, thread environment selection, resume account and
+  cold-resume proxy grants, idle unload under writer lock,
+  view_image inheritance, prompt-prefix determinism and
+  resume append, schema-generator stack/panic, unique
+  directory redirect boundary.  Live model turns, sockets,
+  native biometric prompts, OTLP collectors and websocket
+  sidebands stay behind these decisions.  ococ overlap (no
+  app-server user-verification, realtime observer, otel
+  reload or thread-environment surface) registered only.
+- Production deviations fixed: userVerification status
+  reported notAvailable and unavailable/verify errors used
+  the wrong code/data shape, verify rejected empty
+  descriptions while accepting non-base64url challenges,
+  and cancel acknowledged malformed params; the
+  voice-backend observer gate never ran before thread
+  lookup (host opt-in, external endpoint and v3 wording);
+  thread environments always reported local/cwd instead of
+  the explicit selection (including [] after an empty turn
+  override, null when unloaded, fresh defaults on cold
+  resume); fs/createUniqueDirectory ignored
+  resolveSymlinksThrough and input validation, followed
+  symlink parents, and used an unbounded UUID-v7 fallback
+  instead of validating first (non-UTF8 resolved prefix
+  rejected with directoryClaimAttempted=false), no-follow
+  parent creation and base/-2..-100/five-UUID candidates.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  3,347 consistent / 72 blocked -> 3,397 consistent / 22
+  blocked (50 entries across 25 files blocked -> consistent,
+  0 real differences; the remaining 22 are windows/macOS
+  platform entries and stay blocked).
+- Selftest: 24 new deepening64 checks incl. production and
+  negative probes (UV status/typed errors/cancel params,
+  voice-backend opt-in and external endpoint, explicit and
+  empty thread environments, non-UTF8 redirect, invalid
+  children before ancestors, unpermitted symlink parent);
+  full appserver selftest 1373 checks, 0 failures (dune
+  -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver63).

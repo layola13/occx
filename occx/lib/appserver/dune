@@ -132,6 +132,7 @@
   codex_appserver_requirements_policy_decision_semantics
   codex_appserver_account_mcp_runtime_decision_semantics
   codex_appserver_live_thread_client_runtime_decision_semantics
+  codex_appserver_live_verification_realtime_telemetry_decision_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

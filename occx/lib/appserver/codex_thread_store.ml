@@ -165,6 +165,13 @@ type thread = {
   (* cwd recorded alongside the saved roots, for resume
      retargeting (replace_path_and_deduplicate). *)
   mutable saved_roots_cwd : string option;
+  (* Live environment selection (thread_environments.rs,
+     deepening64): None = server defaults (local/cwd/roots),
+     Some array = the explicit selection, including [] after
+     an empty turn/start override.  Only loaded threads
+     report it; unloaded reads report null and cold resume
+     reselects defaults. *)
+  mutable environment_selection : J.t option;
 }
 
 type section = { section_id : string; mutable section_name : string }
@@ -532,6 +539,7 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       source = J.String "vscode";
       runtime_workspace_roots = None;
       saved_roots_cwd = None;
+      environment_selection = None;
     }
 
 let find store id = Hashtbl.find_opt store.threads id
@@ -685,6 +693,40 @@ let turn_completed_json (turn : turn) =
       | other -> other)
   | None -> turn_json ~view:Not_loaded turn
 
+(* Normalize an explicit environments selection for the
+   Thread.environments projection: roots default to [cwd]
+   when omitted (thread_environments.rs late subscriber). *)
+let normalize_environment_selection = function
+  | J.Array items ->
+      J.Array
+        (List.filter_map
+           (fun item ->
+             match
+               ( J.string_field "environmentId" item,
+                 J.string_field "cwd" item )
+             with
+             | Some environment_id, Some cwd ->
+                 let roots =
+                   match J.find "runtimeWorkspaceRoots" item with
+                   | Some (J.Array roots) ->
+                       List.filter_map
+                         (function J.String root -> Some root | _ -> None)
+                         roots
+                   | _ -> [ cwd ]
+                 in
+                 Some
+                   (J.Object
+                      [
+                        ("environmentId", J.String environment_id);
+                        ("cwd", J.String cwd);
+                        ( "runtimeWorkspaceRoots",
+                          J.Array
+                            (List.map (fun root -> J.String root) roots) );
+                      ])
+             | _ -> None)
+           items)
+  | other -> other
+
 (* Thread object in declaration order (thread_data.rs Thread).
    Loaded threads expose environments/canAcceptDirectInput;
    stored (notLoaded) threads carry null for both
@@ -696,20 +738,23 @@ let thread_json ~cli_version ?(include_turns = true)
      still reported for loaded threads, canAcceptDirectInput
      is null (thread_from_stored_thread) *)
   let environments =
-    if thread.loaded then
-      J.Array
-        [
-          J.Object
+    if not thread.loaded then J.Null
+    else
+      match thread.environment_selection with
+      | Some selection -> selection
+      | None ->
+          J.Array
             [
-              ("environmentId", J.String "local");
-              ("cwd", J.String thread.cwd);
-              ( "runtimeWorkspaceRoots",
-                J.Array
-                  (List.map (fun root -> J.String root)
-                     (effective_roots thread)) );
-            ];
-        ]
-    else J.Null
+              J.Object
+                [
+                  ("environmentId", J.String "local");
+                  ("cwd", J.String thread.cwd);
+                  ( "runtimeWorkspaceRoots",
+                    J.Array
+                      (List.map (fun root -> J.String root)
+                         (effective_roots thread)) );
+                ];
+            ]
   in
   J.Object
     [
@@ -1710,6 +1755,7 @@ let thread_of_rollout_lines lines : (thread, string) result =
                 (match J.find "runtime_workspace_roots" payload with
                 | Some (J.Array _) -> J.string_field "cwd" payload
                 | _ -> None);
+              environment_selection = None;
             }
           in
           let current = ref None in

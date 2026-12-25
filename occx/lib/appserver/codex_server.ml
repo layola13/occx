@@ -1297,6 +1297,13 @@ let handle_thread_start session id params =
                items);
         thread.Store.saved_roots_cwd <- Some thread.Store.cwd
     | _ -> ());
+    (* explicit environment selection is the live selection
+       reported by start/read/list/resume (deepening64) *)
+    (match J.find "environments" raw with
+    | Some (J.Array _ as selection) ->
+        thread.Store.environment_selection <-
+          Some (Store.normalize_environment_selection selection)
+    | _ -> ());
     thread.Store.isolated <-
       J.bool_field "isolatedDynamicTools" raw = Some true
       && J.string_field "baseInstructions" raw <> None
@@ -1771,6 +1778,9 @@ let handle_thread_resume session id params =
              (thread_resume_running isolated) *)
           let was_loaded = thread.Store.loaded in
           if not was_loaded then begin
+            (* cold resume selects fresh environment defaults
+               rather than reviving the old selection *)
+            thread.Store.environment_selection <- None;
             let raw =
               match params with Some json -> json | None -> J.Object []
             in
@@ -2376,6 +2386,14 @@ let handle_turn_start session id params =
              (core hook) and later turns see them. *)
           (match params with
           | Some raw ->
+              (* a turn/start environments override replaces the
+                 live selection, including [] (deepening64) *)
+              (match J.find "environments" raw with
+              | Some (J.Array _ as selection) ->
+                  thread.Store.environment_selection <-
+                    Some
+                      (Store.normalize_environment_selection selection)
+              | _ -> ());
               (match J.string_field "cwd" raw with
               | Some cwd -> thread.Store.cwd <- cwd
               | None -> ());

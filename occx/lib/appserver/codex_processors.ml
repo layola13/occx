@@ -745,38 +745,240 @@ let fs_dispatch ctx id wire params =
       if bool_field params "recursive" = Some true then mkdir_p path
       else (try Unix.mkdir path 0o755 with Unix.Unix_error _ -> ());
       empty id
-  | "fs/createUniqueDirectory", Some path ->
-      (* unique_directory.rs: preferred, then -2..-100, then UUID
-         suffix; claim is the atomic mkdir itself so concurrent
-         requests separate, and the requested subdirectories are
-         created inside the claimed directory *)
-      mkdir_p (Filename.dirname path);
+  | "fs/createUniqueDirectory", Some path -> (
+      (* unique_directory.rs (deepening64): validate every input
+         before creating ancestors; only the explicitly named
+         resolveSymlinksThrough prefix may redirect, and its
+         resolved form must be UTF-8 representable before any
+         candidate is claimed (prepare errors carry
+         directoryClaimAttempted=false).  Below the prefix,
+         traversal is no-follow.  Candidates are base,
+         base-2..base-100, then five UUID suffixes; the atomic
+         exclusive mkdir is the claim. *)
+      let module M =
+        Codex_appserver_live_verification_realtime_telemetry_decision_semantics
+      in
+      let prepare_error message =
+        [
+          respond_error id
+            {
+              (R.invalid_request message) with
+              R.data =
+                Some
+                  (J.Object
+                     [ ("directoryClaimAttempted", J.Bool false) ]);
+            };
+        ]
+      in
+      let valid_name name =
+        name <> "" && name <> "." && name <> ".."
+        && not
+             (String.exists
+                (fun c -> c = '/' || c = '\\' || c = ':' || c = '\000')
+                name)
+      in
+      let validate_path value =
+        if
+          String.length value = 0
+          || value.[0] <> '/'
+          || String.contains value '\000'
+          || List.mem ".." (String.split_on_char '/' value)
+        then
+          Error "expected an absolute path without parent traversal"
+        else Ok ()
+      in
       let subdirectories =
         match J.find "subdirectories" params with
+        | None | Some J.Null -> Ok []
         | Some (J.Array items) ->
-            List.filter_map
-              (function J.String name -> Some name | _ -> None)
-              items
-        | _ -> []
+            if
+              List.for_all
+                (function J.String _ -> true | _ -> false)
+                items
+            then
+              Ok
+                (List.filter_map
+                   (function J.String name -> Some name | _ -> None)
+                   items)
+            else Error "subdirectories must be directory names"
+        | Some _ -> Error "subdirectories must be directory names"
       in
-      let rec claim candidate n =
-        match Unix.mkdir candidate 0o755 with
-        | () -> candidate
-        | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
-            if n > 100 then
-              claim (path ^ "-" ^ Store.uuid_v7 ()) (n + 1)
-            else claim (Printf.sprintf "%s-%d" path n) (n + 1)
+      let prefix =
+        match J.find "resolveSymlinksThrough" params with
+        | None | Some J.Null -> Ok None
+        | Some (J.String value) -> Ok (Some value)
+        | Some _ -> Error "resolveSymlinksThrough must be a path"
       in
-      let claimed = claim path 2 in
-      List.iter
-        (fun name -> mkdir_p (Filename.concat claimed name))
-        subdirectories;
-      ok id
-        (J.Object
-           [
-             ("path", J.String claimed);
-             ("subdirectoriesCreated", J.Bool true);
-           ])
+      let trimmed =
+        let n = String.length path in
+        if n > 1 && path.[n - 1] = '/' then String.sub path 0 (n - 1)
+        else path
+      in
+      let base_name = Filename.basename trimmed in
+      let parent = Filename.dirname trimmed in
+      let validation =
+        match (validate_path path, subdirectories, prefix) with
+        | (Error _ as e), _, _ -> e
+        | _, (Error _ as e), _ -> e
+        | _, _, (Error _ as e) -> e
+        | Ok (), Ok children, Ok prefix ->
+            if
+              String.length base_name
+              > M.unique_directory_base_name_max_bytes
+              || not (valid_name base_name)
+            then
+              Error
+                "path must end in a directory name of up to 218 bytes"
+            else if
+              List.length children > M.unique_directory_children_max
+              || List.exists
+                   (fun name ->
+                     String.length name > 255 || not (valid_name name))
+                   children
+              || List.length (List.sort_uniq String.compare children)
+                 <> List.length children
+            then
+              Error
+                "subdirectories must contain at most 16 distinct \
+                 directory names of up to 255 bytes"
+            else
+              (match prefix with
+              | None -> Ok (children, None, parent)
+              | Some prefix -> (
+                  match validate_path prefix with
+                  | (Error _ as e) -> e
+                  | Ok () ->
+                      if parent = prefix then Ok (children, Some prefix, "")
+                      else if
+                        String.length parent > String.length prefix
+                        && String.sub parent 0 (String.length prefix + 1)
+                           = prefix ^ "/"
+                      then
+                        Ok
+                          ( children,
+                            Some prefix,
+                            String.sub parent
+                              (String.length prefix + 1)
+                              (String.length parent
+                             - String.length prefix - 1) )
+                      else
+                        Error
+                          "path must be below resolveSymlinksThrough"))
+      in
+      match validation with
+      | Error message -> prepare_error message
+      | Ok (children, prefix, relative_parent) -> (
+          (* prepare: resolve the permitted prefix, then create
+             the parent no-follow *)
+          let parent_result =
+            try
+              let parent =
+                match prefix with
+                | None -> relative_parent
+                | Some prefix ->
+                    mkdir_p prefix;
+                    let resolved = Unix.realpath prefix in
+                    if not (M.is_valid_utf8 resolved) then
+                      raise
+                        (Failure "expected a UTF-8 path");
+                    if relative_parent = "" then resolved
+                    else Filename.concat resolved relative_parent
+              in
+              let components =
+                String.split_on_char '/' parent
+                |> List.filter (fun part -> part <> "")
+              in
+              let rec create_no_follow current = function
+                | [] -> ()
+                | part :: rest ->
+                    let next = current ^ "/" ^ part in
+                    (match (Unix.lstat next).Unix.st_kind with
+                    | Unix.S_DIR -> ()
+                    | Unix.S_LNK ->
+                        raise
+                          (Failure
+                             "symlink in unique directory parent")
+                    | _ ->
+                        raise
+                          (Failure
+                             "unique directory parent is not a \
+                              directory")
+                    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+                        Unix.mkdir next 0o755);
+                    create_no_follow next rest
+              in
+              create_no_follow "" components;
+              Ok parent
+            with
+            | Failure message -> Error message
+            | Unix.Unix_error (err, _, _) ->
+                Error (Unix.error_message err)
+          in
+          match parent_result with
+          | Error message -> prepare_error message
+          | Ok parent ->
+              let uuid_v4 () =
+                let seed =
+                  Unix.getpid ()
+                  lxor int_of_float (Unix.gettimeofday () *. 1000.0)
+                in
+                let bytes =
+                  Array.init 16 (fun i ->
+                      (Random.int 256 + seed + (i * 37)) land 0xff)
+                in
+                bytes.(6) <- (bytes.(6) land 0x0f) lor 0x40;
+                bytes.(8) <- (bytes.(8) land 0x3f) lor 0x80;
+                Printf.sprintf
+                  "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x"
+                  bytes.(0) bytes.(1) bytes.(2) bytes.(3) bytes.(4)
+                  bytes.(5) bytes.(6) bytes.(7) bytes.(8) bytes.(9)
+                  bytes.(10) bytes.(11) bytes.(12) bytes.(13)
+                  bytes.(14) bytes.(15)
+              in
+              let candidates =
+                base_name
+                :: List.init 99 (fun i ->
+                       Printf.sprintf "%s-%d" base_name (i + 2))
+                @ List.init M.unique_directory_uuid_candidates
+                    (fun _ -> base_name ^ "-" ^ uuid_v4 ())
+              in
+              let rec claim = function
+                | [] ->
+                    Error
+                      (R.internal_error
+                         "unable to create a unique directory")
+                | name :: rest -> (
+                    let candidate = Filename.concat parent name in
+                    match Unix.mkdir candidate 0o755 with
+                    | () -> Ok candidate
+                    | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
+                        claim rest
+                    | exception Unix.Unix_error (err, _, _) ->
+                        Error (R.internal_error (Unix.error_message err)))
+              in
+              (match claim candidates with
+              | Error error -> [ respond_error id error ]
+              | Ok claimed ->
+                  let children_created =
+                    List.fold_left
+                      (fun complete name ->
+                        let child = Filename.concat claimed name in
+                        let created =
+                          try
+                            Unix.mkdir child 0o755;
+                            (Unix.lstat child).Unix.st_kind = Unix.S_DIR
+                          with Unix.Unix_error _ -> false
+                        in
+                        complete && created)
+                      true children
+                  in
+                  ok id
+                    (J.Object
+                       [
+                         ("path", J.String claimed);
+                         ( "subdirectoriesCreated",
+                           J.Bool children_created );
+                       ]))))
   | "fs/getMetadata", Some path -> (
       try
         let st = Unix.lstat path in
@@ -1847,6 +2049,8 @@ let dispatch ctx id wire raw_params =
                 ""
             | _ -> thread.Store.preview);
           fork.Store.name <- thread.Store.name;
+          fork.Store.environment_selection <-
+            thread.Store.environment_selection;
           (* goal snapshot inherits only on deferGoalContinuation
              (thread_fork_goal inherit_thread_goal_snapshot:
              verbatim copy retargeted at the fork) *)

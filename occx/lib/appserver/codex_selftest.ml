@@ -3874,7 +3874,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 3347 && V.blocked_count = 72
+     (V.consistent_count = 3397 && V.blocked_count = 22
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -29833,6 +29833,408 @@ for line in sys.stdin:
     in
     check "conversation summary unknown thread"
       (List.exists (contains "thread not found") unknown)));
+
+  (* deepening round 64: live verification/realtime/telemetry
+     decision core + production probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_live_verification_realtime_telemetry_decision_semantics
+   in
+   let contains64 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   check_eq "deepening64 modules transcribed" "25"
+     (string_of_int (List.length M.transcribed_modules));
+   check "process drain shared grace decisions"
+     (M.drain_deadline_ms ~exit_ms:100 ~grace_ms:50 = 150
+      && M.drain_chunk_delivered ~queued_ms:150 ~deadline_ms:150
+      && not (M.drain_chunk_delivered ~queued_ms:151 ~deadline_ms:150)
+      && not (M.slow_write_drops_tail ~write_ms:1000 ~grace_ms:50)
+      && not M.inherited_pipe_restarts_grace
+      && M.drain_output_incomplete ~pipe_open_at_deadline:true
+           ~cap_reached:false
+      && not
+           (M.drain_output_incomplete ~pipe_open_at_deadline:true
+              ~cap_reached:true)
+      && M.capped_capture_text ~cap:3 "cap-and-more" = "cap"
+      && M.capped_reader_closes_on_timeout
+      && M.sibling_stream_stays_open
+      && not (M.expiration_fires_without_terminate M.Cancellation)
+      && M.expiration_fires_without_terminate M.Default_timeout
+      && M.terminated_exit_code_nonzero && M.terminated_stdout = "");
+   check "otel switch and turn cost decisions"
+     (M.otel_reloaded_event = "codex.app_server.otel_reloaded"
+      && M.otel_endpoint_after_switch ~initial:"/initial" ~next:"/next"
+         = "/next"
+      && M.otel_trace_context_preserved
+      && not
+           (M.otel_trace_exported ~exporter_enabled:false
+              ~reloaded_after_switch:true)
+      && M.otel_trace_exported ~exporter_enabled:true
+           ~reloaded_after_switch:true
+      && M.turn_cost_metric = "codex.turn.cost_microusd"
+      && M.turn_cost_include_settled && M.turn_cost_query_count = 2
+      && M.turn_cost_point_count = 1
+      && M.turn_cost_attributes
+         = [ "turn.id"; "conversation.id"; "auth_mode" ]
+      && M.turn_cost_query_threads ~thread_id:"t" ~turn_id:"u"
+         = [ ("t", [ "u" ]) ]);
+   check "guardian audio transcription decisions"
+     (M.guardian_audio_enabled ~startup_enabled:true
+        ~thread_override:(Some false)
+      = false
+      && M.guardian_audio_enabled ~startup_enabled:false
+           ~thread_override:(Some true)
+      && M.transcription_calls ~enabled:true ~recording:M.Local = 3
+      && M.transcription_calls ~enabled:true ~recording:M.Uploaded = 2
+      && M.transcription_calls ~enabled:false ~recording:M.Mixed = 0
+      && M.guardian_missing_transcript_notice M.Mixed
+      && not (M.guardian_missing_transcript_notice M.Local)
+      && M.guardian_speech_entries ~enabled:true ~recording:M.Uploaded
+           ~turn_id:"turn" ~call_id:"listen" ~user_text:"u"
+           ~tool_text:"t"
+         = [ {|tool audio transcript (call "listen"): "t"|} ]
+      && not M.parent_request_contains_transcript
+      && M.guardian_review_subagent = "guardian");
+   check "realtime timeline and delegated tool decisions"
+     (M.steer_seals_transcript M.Steer_accepted
+      && not (M.steer_seals_transcript M.Steer_rejected)
+      && M.steer_rejection_code = -32600
+      && M.transcript_before_steering ~transcript_index:1
+           ~steering_index:2
+      && M.promoted_artifact_order = [ "promotion"; "artifact" ]
+      && M.realtime_session_started_id "s1"
+         = "realtime-session-start:s1"
+      && M.realtime_item_id_is_uuid_v7 7
+      && not (M.realtime_item_id_is_uuid_v7 4)
+      && M.delegated_function_call_output_count = 1
+      && not M.sideband_audio_blocked_by_delegated_turn
+      && M.delegated_order ~audio_before_release:true
+         = [ "audio"; "progress"; "functionCallOutput" ]);
+   check "realtime transcript reconciliation decisions"
+     (M.reconcile_assistant_transcript
+        ~deltas:[ "A bunch "; "of stuff" ]
+        ~final:"A bunch of stuff, including coding."
+      = "A bunch of stuff, including coding."
+      && M.reconcile_assistant_transcript
+           ~deltas:[ "Okay."; "I will check" ] ~final:"Okay."
+         = "Okay.I will check"
+      && not M.live_notifications_rewritten_by_reconciliation
+      && contains64 "<transcript_delta>user: q\nassistant: a"
+           (M.handoff_delegation_text ~input:"q" ~user:"q"
+              ~assistant:"a"));
+   check "voice backend routing decisions"
+     (M.voice_backend_observer_version None = "v3"
+      && M.voice_backend_history_sent ~call_id:"live_u1"
+      && not (M.voice_backend_history_sent ~call_id:"rtc_1")
+      && M.voice_backend_sideband_path ~endpoint_path:"/voice/live"
+           ~call_id:"rtc_1"
+         = "/voice/live/rtc_1"
+      && M.ordinary_existing_call_path ~version:(Some "v3")
+           ~call_id:"rtc_ordinary"
+         = "/v1/live/rtc_ordinary"
+      && M.ordinary_existing_call_path ~version:None
+           ~call_id:"rtc_ordinary"
+         = "/v1/realtime?intent=quicksilver&call_id=rtc_ordinary"
+      && not M.voice_backend_touches_ordinary_sideband
+      && not M.existing_call_creates_tc_session);
+   check "user verification gate and error decisions"
+     (List.length M.verification_methods = 5
+      && M.verification_experimental_error "userVerification/status"
+         = (-32600, "userVerification/status requires experimentalApi capability")
+      && M.verification_error_code "invalidRequest" = -32602
+      && M.verification_error_code "unavailable" = -32603
+      && M.verification_status_without_provider
+         = ( None,
+             Some "providerUnavailable",
+             Some
+               "User verification is not available in this build or account." )
+      && M.verification_challenge_valid ~challenge:"AQ" ~title:"Approve"
+           ~description:""
+      && not
+           (M.verification_challenge_valid ~challenge:"!" ~title:"Approve"
+              ~description:"")
+      && not
+           (M.verification_challenge_valid ~challenge:"" ~title:"Approve"
+              ~description:"")
+      && not
+           (M.verification_challenge_valid ~challenge:"AQ" ~title:""
+              ~description:"")
+      && not
+           (M.verification_challenge_valid ~challenge:"AQ"
+              ~title:(String.make 257 't') ~description:"")
+      && M.decode_base64url_no_pad "AQID" = Some "\001\002\003"
+      && M.decode_base64url_no_pad "AQ==" = None);
+   check "user verification activation and cancel decisions"
+     (M.verification_eligible ~origin:M.In_process
+        ~client_name:"codex-tui" ~opt_in:true ~supported:true
+      && M.verification_eligible ~origin:M.Stdio
+           ~client_name:"Codex Desktop" ~opt_in:true ~supported:true
+      && not
+           (M.verification_eligible ~origin:M.Web_socket
+              ~client_name:"codex-tui" ~opt_in:true ~supported:true)
+      && not
+           (M.verification_eligible ~origin:M.Stdio
+              ~client_name:"codex_desktop" ~opt_in:true ~supported:true)
+      && not
+           (M.verification_eligible ~origin:M.In_process
+              ~client_name:"codex-tui" ~opt_in:false ~supported:true)
+      && M.verification_cancel_params_valid
+           [ ("requestId", M.Integer_id 1) ]
+      && M.verification_cancel_params_valid
+           [ ("requestId", M.String_id "1") ]
+      && not (M.verification_cancel_params_valid [])
+      && not
+           (M.verification_cancel_params_valid
+              [ ("requestId", M.Integer_id 1); ("connectionId", M.Integer_id 2) ])
+      && M.verification_cancel_signals
+           ~method_name:"userVerification/verify" ~target_connection:1
+           ~target_request:(M.Integer_id 7) ~connection:1
+           ~request:(M.Integer_id 7)
+      && not
+           (M.verification_cancel_signals
+              ~method_name:"userVerification/cancel" ~target_connection:1
+              ~target_request:(M.Integer_id 7) ~connection:1
+              ~request:(M.Integer_id 7))
+      && not
+           (M.verification_cancel_signals ~method_name:"turn/start"
+              ~target_connection:1 ~target_request:(M.Integer_id 7)
+              ~connection:1 ~request:(M.Integer_id 7))
+      && not
+           (M.verification_cancel_signals
+              ~method_name:"userVerification/verify" ~target_connection:1
+              ~target_request:(M.Integer_id 7) ~connection:2
+              ~request:(M.Integer_id 7))
+      && not
+           (M.verification_cancel_signals
+              ~method_name:"userVerification/verify" ~target_connection:1
+              ~target_request:(M.Integer_id 7) ~connection:1
+              ~request:(M.String_id "7"))
+      && M.queued_proof_rechecked_at_enqueue);
+   check "user verification ownership and lifecycle decisions"
+     (M.verification_owner ~eligible:[ 1 ] ~candidates:[ 2; 1 ] = Some 1
+      && M.verification_owner ~eligible:[ 1 ] ~candidates:[] = None
+      && not M.verification_replay_redelivers
+      && M.verification_no_app_pending_callbacks = 0
+      && not M.verification_account_switch_reassigns
+      && not M.verification_proof_after_auth_revision_change_accepted
+      && M.verification_worker_permits = 1
+      && M.verification_provider_calls_when_cancelled_early = 0
+      && M.verification_enroll_created ~existing_key:false
+      && not (M.verification_enroll_created ~existing_key:true)
+      && not M.verification_status_signs
+      && not M.verification_delete_signs
+      && not M.cancelled_enroll_creates_key
+      && M.verification_mcp_requires_proof_in_full_access
+      && not M.verification_mcp_untrusted_meta_forwarded);
+   check "thread environment resume unload view decisions"
+     ((M.normalize_environment ~environment_id:"local" ~cwd:"/tmp"
+         ~roots:None)
+        .M.runtime_workspace_roots
+      = [ "/tmp" ]
+      && M.thread_environments_reported ~loaded:false ~selection:[] = None
+      && M.thread_environments_reported ~loaded:true ~selection:[] = Some []
+      && M.resume_account_allowed ~feature_enabled:true
+           ~creator_account:"account" ~active_account:"account"
+      && not
+           (M.resume_account_allowed ~feature_enabled:true
+              ~creator_account:"account" ~active_account:"other")
+      && M.resume_account_allowed ~feature_enabled:false
+           ~creator_account:"account" ~active_account:"other"
+      && not M.resume_account_meta_rewritten
+      && M.cold_resume_proxy_from_restored_permissions
+      && not M.cold_resume_granted_host_reapproves
+      && not M.direct_origin_reachable_outside_proxy
+      && not M.idle_unload_blocked_by_writer_lock
+      && M.idle_unload_loaded_list_empty
+      && not (M.view_image_visible ~feature_enabled:false)
+      && M.child_tools_after_view_image_disabled
+           [ "view_image"; "exec_command" ]
+         = [ "exec_command" ]
+      && M.guardian_execution_tools = [ "exec_command"; "write_stdin" ]);
+   check "prompt prefix schema and unique directory decisions"
+     (M.prompt_prefix_same_inputs_identical && M.resume_prefix_retained
+      && M.resume_appended_declaration_count = 1
+      && M.schema_generator_stack_bytes = 8 * 1024 * 1024
+      && not M.schema_generator_panic_swallowed
+      && not M.unique_directory_claim_attempted_on_prepare_error
+      && M.unique_directory_numbered_candidates = 99
+      && M.unique_directory_uuid_candidates = 5
+      && M.is_valid_utf8 "caf\195\169 notes"
+      && not (M.is_valid_utf8 "bad\255bytes")
+      && not (M.unique_directory_redirect_accepted
+                ~resolved_prefix:"/tmp/bad\255bytes"));
+   (* production probes *)
+   let session = S.create_session test_config in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest64","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let uv_status =
+     feed session
+       {|{"id":2,"method":"userVerification/status","params":{}}|}
+   in
+   check "userVerification status providerUnavailable"
+     (List.exists
+        (contains64 {|"unavailableReason":"providerUnavailable"|})
+        uv_status);
+   let uv_bad =
+     feed session
+       {|{"id":3,"method":"userVerification/verify","params":{"challenge":"!","title":"Approve","description":""}}|}
+   in
+   check "userVerification verify invalid challenge typed error"
+     (List.exists
+        (fun line ->
+          contains64 {|"code":-32602|} line
+          && contains64 {|"type":"invalidRequest"|} line
+          && contains64 {|"reason":"invalidParams"|} line)
+        uv_bad);
+   let uv_ok_challenge =
+     feed session
+       {|{"id":4,"method":"userVerification/verify","params":{"challenge":"AQ","title":"Approve","description":""}}|}
+   in
+   check "userVerification verify empty description unavailable"
+     (List.exists
+        (fun line ->
+          contains64 {|"code":-32603|} line
+          && contains64 {|"type":"unavailable"|} line
+          && contains64 {|"reason":"providerUnavailable"|} line)
+        uv_ok_challenge);
+   let uv_cancel_bad =
+     List.concat_map
+       (fun params ->
+         feed session
+           (Printf.sprintf
+              {|{"id":5,"method":"userVerification/cancel","params":%s}|}
+              params))
+       [
+         {|{}|};
+         {|{"requestId":null}|};
+         {|{"requestId":1.5}|};
+         {|{"requestId":1,"connectionId":2}|};
+       ]
+   in
+   check "userVerification cancel rejects malformed params"
+     (List.length
+        (List.filter (contains64 {|"error"|}) uv_cancel_bad)
+      = 4);
+   let uv_cancel_ok =
+     feed session
+       {|{"id":6,"method":"userVerification/cancel","params":{"requestId":"100"}}|}
+   in
+   check "userVerification cancel unknown id acknowledges"
+     (List.exists (contains64 {|"result":{}|}) uv_cancel_ok);
+   Unix.putenv "CODEX_VOICE_BACKEND_URL" "";
+   let voice_no_opt_in =
+     feed session
+       {|{"id":7,"method":"thread/realtime/start","params":{"threadId":"not-loaded","outputModality":"audio","backendReasoningStatus":false,"transport":{"type":"existingCall","callId":"rtc_probe","useVoiceBackendObserver":true}}}|}
+   in
+   check "voice backend requires host opt-in before thread lookup"
+     (List.exists
+        (fun line ->
+          contains64 {|"code":-32600|} line
+          && contains64 "Voice Backend is not configured" line)
+        voice_no_opt_in);
+   Unix.putenv "CODEX_VOICE_BACKEND_URL" "https://example.com/live";
+   let voice_external =
+     feed session
+       {|{"id":8,"method":"thread/realtime/start","params":{"threadId":"not-loaded","outputModality":"audio","backendReasoningStatus":false,"transport":{"type":"existingCall","callId":"rtc_probe","useVoiceBackendObserver":true}}}|}
+   in
+   Unix.putenv "CODEX_VOICE_BACKEND_URL" "";
+   check "voice backend rejects external endpoint"
+     (List.exists
+        (contains64 "trusted ChatGPT observer URL")
+        voice_external);
+   let started =
+     feed session
+       {|{"id":9,"method":"thread/start","params":{"cwd":"/tmp","environments":[{"environmentId":"local","cwd":"/tmp","runtimeWorkspaceRoots":["/tmp/src","/tmp/docs"]}]}}|}
+   in
+   check "thread start reports explicit environments"
+     (List.exists
+        (contains64
+           {|"environments":[{"environmentId":"local","cwd":"/tmp","runtimeWorkspaceRoots":["/tmp/src","/tmp/docs"]}]|})
+        started);
+   let thread64 =
+     match
+       List.find_map
+         (fun line ->
+           match J.find "result" (parse_exn line) with
+           | Some result -> (
+               match J.find "thread" result with
+               | Some thread -> J.string_field "id" thread
+               | None -> None)
+           | None -> None)
+         started
+     with
+     | Some id -> id
+     | None -> ""
+   in
+   ignore
+     (feed session
+        (Printf.sprintf
+           {|{"id":10,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}],"environments":[]}}|}
+           thread64));
+   let read_empty =
+     feed session
+       (Printf.sprintf
+          {|{"id":11,"method":"thread/read","params":{"threadId":"%s"}}|}
+          thread64)
+   in
+   check "empty turn environments selection reports []"
+     (thread64 <> ""
+      && List.exists (contains64 {|"environments":[]|}) read_empty);
+   (* fs unique directory negative probes *)
+   let fs_root =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest64-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir fs_root 0o755 with Unix.Unix_error _ -> ());
+   let bad_target = Filename.concat fs_root "bad\255bytes" in
+   (try Unix.mkdir bad_target 0o755 with Unix.Unix_error _ -> ());
+   let alias = Filename.concat fs_root "alias" in
+   (try Unix.symlink bad_target alias with Unix.Unix_error _ -> ());
+   let non_utf8 =
+     feed session
+       (Printf.sprintf
+          {|{"id":12,"method":"fs/createUniqueDirectory","params":{"path":"%s/group/batch/name","resolveSymlinksThrough":"%s","subdirectories":["data"]}}|}
+          alias alias)
+   in
+   check "non-UTF8 redirect rejected before claiming"
+     (List.exists
+        (fun line ->
+          contains64 {|"code":-32600|} line
+          && contains64 {|"directoryClaimAttempted":false|} line)
+        non_utf8
+      && Sys.readdir bad_target = [||]);
+   let invalid_root = Filename.concat fs_root "valid" in
+   let invalid_child =
+     feed session
+       (Printf.sprintf
+          {|{"id":13,"method":"fs/createUniqueDirectory","params":{"path":"%s/run","resolveSymlinksThrough":"%s","subdirectories":[".."]}}|}
+          invalid_root invalid_root)
+   in
+   check "unique directory validates children before ancestors"
+     (List.exists (contains64 {|"directoryClaimAttempted":false|})
+        invalid_child
+      && not (Sys.file_exists invalid_root));
+   let plain_target = Filename.concat fs_root "plain-target" in
+   (try Unix.mkdir plain_target 0o755 with Unix.Unix_error _ -> ());
+   let plain_alias = Filename.concat fs_root "plain-alias" in
+   (try Unix.symlink plain_target plain_alias with Unix.Unix_error _ -> ());
+   let unpermitted =
+     feed session
+       (Printf.sprintf
+          {|{"id":14,"method":"fs/createUniqueDirectory","params":{"path":"%s/run"}}|}
+          plain_alias)
+   in
+   check "unique directory rejects unpermitted symlink parent"
+     (List.exists (contains64 {|"directoryClaimAttempted":false|})
+        unpermitted
+      && Sys.readdir plain_target = [||]));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
