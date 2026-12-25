@@ -8230,3 +8230,98 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Opening words, shapes and counts only, no comment
 prose.
+
+## Completeness deepening round 56: live-test helper-body trailing-comma surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-55 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape and comment surfaces,
+but no round registered the trailing commas the 141
+helper fns themselves spell -- the comma closing a
+multiline argument list, array, struct literal,
+json! object or match, each previously counted only
+inside another round's taxonomy (round 47 flagged
+trailing only on its own aggregate literals, round
+53 counted the bracket groups, round 52 the brace
+blocks).  Independently re-extracted from upstream
+52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included, attribute spans
+excluded; the fn census reconciles exactly 565 =
+424 cases + 141 helpers, the row set and order equal
+the round-20 Helper_fn set and the round-55 rows
+with async agreement): 251 entries in 78 helpers,
+the other 63 spelling none, every one ending its
+line with the closer on the next line (zero
+same-line, zero comment gaps).  Async-led: 39 of 55
+async helpers carry 177 entries against 39 of 86
+sync carrying 74.  Domains integration 185/49, exec
+48/23, doctor 10/4, support 8/2; 39 files define
+helpers, 29 carry entries; max 50 in
+worktree_start_and_fork, then daemon_startup 22 --
+the two hold 72 of the 251.  Paren_trailing_comma
+150 in 63 (path-call 71 with write 43 in 22 helpers,
+free-call 41, macro 13, tuple 13, method-call 10,
+variant Some 2; elems:2 mode 88, last call 49 and
+string 46), Bracket_trailing_comma 39 in 22 (array
+27 -- for-in 10, arg 9, borrow 6, block-tail 2 --
+and vec-macro 12; elems:5 mode 10, widest the
+14-element local_command flag table),
+Brace_trailing_comma 62 in 27 (json-object 23,
+struct 19 with Self 6, match 13, struct-variant 6
+with TerminalSize 4, select-macro 1; never depth
+0).  83 distinct subjects, path-call:write 43 the
+mode, 49 singletons; 54 distinct details,
+elems:2/last:string 36 the mode.  Brace depth 0
+holds 128, 1 holds 63, 2 holds 41, 3 holds 15, 4
+holds 3, 5 the deepest 1.  Deepened in
+codex_cli_live_test_helper_trailing_comma_surface
+(1,052 lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,982 checks incl. 19 new, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli56).  Goldens pin every kind, subject
+and container shape, the exact round-20/round-55
+row-set and order equality and async agreement,
+per-domain splits and depths.
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 1,631 commas in all, 251 trailing and 1,380
+separators.  Recheck of rounds 47/52/53/55 against
+this extractor (registered, earlier rounds not
+rewritten): the row set, order and async flags
+reproduce round 55 exactly; round 47's 52 aggregate
+trailing flags reconcile term for term as this
+surface's array 27 + vec-macro 12 + tuple 13 subset;
+round 53's 276 bracket groups contain these 39
+trailing brackets and round 52's 486 opening braces
+these 62 trailing brace containers, the masked
+bodies also reproducing round 49's 580 try operators
+and round 39's 588 let bindings.  The漏登记 is the
+trailing-comma layer itself: 251 commas no round
+registered as a surface, in particular the 43
+path-call:write fixture writes, the 23 json!
+objects and the 13 match closings.  No production
+deviation found this round (test-only surface, no
+production cli code touched).  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper trailing-comma data is
+upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Container heads, shapes and counts only, no argument
+values.

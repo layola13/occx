@@ -3478,6 +3478,13 @@ let () =
     (Live_test_helper_comment_surface
      .live_helper_comment_goldens_check ());
   List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper trailing comma surface: " ^ name)
+        ok)
+    (Live_test_helper_trailing_comma_surface
+     .live_helper_trailing_comma_goldens_check ());
+  List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
