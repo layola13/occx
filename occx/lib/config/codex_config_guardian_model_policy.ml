@@ -243,3 +243,302 @@ let auto_review_required_for_model ~protected_models model =
         || not (String.for_all is_namespace_char namespace)
       then false
       else List.mem suffix protected_models
+
+(* ---------- catalog JSON exactness (round 57) ----------
+
+   GuardianModelPolicy serde (protocol openai_models/guardian.rs):
+   unknown fields ignored (future scopes), unknown mode strings
+   deserialize as Unknown / InvalidateScore (#[serde(other)]),
+   omitted Option scopes are None, other_tools/unscored_action
+   default, duplicate known fields are serde errors, and the
+   first present-field error in document order wins.  Serialize
+   skips None options and always emits other_tools +
+   unscored_action, in declaration order. *)
+
+module Json = Codex_config_json_value_conversion
+
+let unscored_action_to_string = function
+  | Ignore -> "ignore"
+  | Age_score -> "age_score"
+  | Invalidate_score -> "invalidate_score"
+
+let json_unexpected = function
+  | Json.Json_null -> "unit value"
+  | Json.Json_bool b -> Printf.sprintf "boolean `%b`" b
+  | Json.Json_number spelling -> (
+      match Json.json_number_as_i64 spelling with
+      | Some i -> Printf.sprintf "integer `%Ld`" i
+      | None -> Printf.sprintf "floating point `%s`" spelling)
+  | Json.Json_string s -> Printf.sprintf "string %S" s
+  | Json.Json_array _ -> "sequence"
+  | Json.Json_object _ -> "map"
+
+let decode_policy_json raw =
+  match raw with
+  | Json.Json_object entries ->
+      let policy = ref default_policy in
+      let seen = ref [] in
+      let set_mode key value assign =
+        match value with
+        | Json.Json_null -> assign None; Ok ()
+        | Json.Json_string s -> assign (Some (review_mode_of_string s)); Ok ()
+        | v ->
+            Error
+              (Printf.sprintf
+                 "invalid type: %s, expected enum GuardianReviewMode"
+                 (json_unexpected v))
+        |> fun r -> ignore key; r
+      in
+      let set_bool value assign =
+        match value with
+        | Json.Json_null -> assign None; Ok ()
+        | Json.Json_bool b -> assign (Some b); Ok ()
+        | v ->
+            Error
+              (Printf.sprintf "invalid type: %s, expected a boolean"
+                 (json_unexpected v))
+      in
+      let rec loop = function
+        | [] -> Ok !policy
+        | (key, value) :: rest ->
+            let known =
+              List.mem key
+                [ "computer_use"; "shell"; "file_changes"; "mcp"; "network";
+                  "permissions"; "other_tools"; "unscored_action";
+                  "initial_cua_call"; "sandboxed_exec_commands" ]
+            in
+            if not known then loop rest
+            else if List.mem key !seen then
+              Error (Printf.sprintf "duplicate field `%s`" key)
+            else (
+              seen := key :: !seen;
+              let result =
+                match key with
+                | "computer_use" ->
+                    set_mode key value (fun m ->
+                        policy := { !policy with computer_use = m })
+                | "shell" ->
+                    set_mode key value (fun m ->
+                        policy := { !policy with shell = m })
+                | "file_changes" ->
+                    set_mode key value (fun m ->
+                        policy := { !policy with file_changes = m })
+                | "mcp" ->
+                    set_mode key value (fun m ->
+                        policy := { !policy with mcp = m })
+                | "network" ->
+                    set_mode key value (fun m ->
+                        policy := { !policy with network = m })
+                | "permissions" ->
+                    set_mode key value (fun m ->
+                        policy := { !policy with permissions = m })
+                | "other_tools" -> (
+                    match value with
+                    | Json.Json_string s ->
+                        policy :=
+                          { !policy with
+                            other_tools = review_mode_of_string s };
+                        Ok ()
+                    | v ->
+                        Error
+                          (Printf.sprintf
+                             "invalid type: %s, expected enum \
+                              GuardianReviewMode"
+                             (json_unexpected v)))
+                | "unscored_action" -> (
+                    match value with
+                    | Json.Json_string s ->
+                        policy :=
+                          { !policy with
+                            unscored_action = unscored_action_of_string s };
+                        Ok ()
+                    | v ->
+                        Error
+                          (Printf.sprintf
+                             "invalid type: %s, expected enum \
+                              GuardianUnscoredAction"
+                             (json_unexpected v)))
+                | "initial_cua_call" ->
+                    set_bool value (fun b ->
+                        policy := { !policy with initial_cua_call = b })
+                | _ ->
+                    set_bool value (fun b ->
+                        policy :=
+                          { !policy with sandboxed_exec_commands = b })
+              in
+              match result with Ok () -> loop rest | Error _ as e -> e)
+      in
+      loop entries
+  | v ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected struct GuardianModelPolicy"
+           (json_unexpected v))
+
+let encode_policy_json policy =
+  let mode key = function
+    | Some m -> [ (key, Json.Json_string (review_mode_to_string m)) ]
+    | None -> []
+  in
+  let boolean key = function
+    | Some b -> [ (key, Json.Json_bool b) ]
+    | None -> []
+  in
+  Json.Json_object
+    (mode "computer_use" policy.computer_use
+    @ mode "shell" policy.shell
+    @ mode "file_changes" policy.file_changes
+    @ mode "mcp" policy.mcp
+    @ mode "network" policy.network
+    @ mode "permissions" policy.permissions
+    @ [ ("other_tools", Json.Json_string (review_mode_to_string policy.other_tools));
+        ( "unscored_action",
+          Json.Json_string (unscored_action_to_string policy.unscored_action) ) ]
+    @ boolean "initial_cua_call" policy.initial_cua_call
+    @ boolean "sandboxed_exec_commands" policy.sandboxed_exec_commands)
+
+let debug_review_mode = function
+  | Disabled -> "Disabled"
+  | Synchronous -> "Synchronous"
+  | Adaptive -> "Adaptive"
+  | Unknown_mode -> "Unknown"
+
+let debug_unscored_action = function
+  | Ignore -> "Ignore"
+  | Age_score -> "AgeScore"
+  | Invalidate_score -> "InvalidateScore"
+
+let debug_policy policy =
+  let mode = function
+    | Some m -> Printf.sprintf "Some(%s)" (debug_review_mode m)
+    | None -> "None"
+  in
+  let boolean = function
+    | Some b -> Printf.sprintf "Some(%b)" b
+    | None -> "None"
+  in
+  Printf.sprintf
+    "GuardianModelPolicy { computer_use: %s, shell: %s, file_changes: %s, \
+     mcp: %s, network: %s, permissions: %s, other_tools: %s, \
+     unscored_action: %s, initial_cua_call: %s, sandboxed_exec_commands: %s }"
+    (mode policy.computer_use) (mode policy.shell)
+    (mode policy.file_changes) (mode policy.mcp) (mode policy.network)
+    (mode policy.permissions)
+    (debug_review_mode policy.other_tools)
+    (debug_unscored_action policy.unscored_action)
+    (boolean policy.initial_cua_call)
+    (boolean policy.sandboxed_exec_commands)
+
+(* ---------- GuardianScope classification ---------- *)
+
+type guardian_scope =
+  | Computer_use
+  | Shell
+  | File_changes
+  | Mcp
+  | Network
+  | Permissions
+  | Native_tool
+
+let review_mode policy = function
+  | Computer_use -> Option.value policy.computer_use ~default:Disabled
+  | Shell -> Option.value policy.shell ~default:Disabled
+  | File_changes -> Option.value policy.file_changes ~default:Disabled
+  | Mcp -> Option.value policy.mcp ~default:Disabled
+  | Network -> Option.value policy.network ~default:Disabled
+  | Permissions -> Option.value policy.permissions ~default:Disabled
+  | Native_tool -> Synchronous
+
+let is_node_repl_backed_server server =
+  server = "node_repl" || server = "cua_repl"
+
+let is_node_repl_backed_connector server connector_id =
+  is_node_repl_backed_server server
+  || (server = "codex_apps" && connector_id = Some "connector_openai_browser")
+
+let strip_prefix prefix s =
+  let n = String.length prefix in
+  if String.length s >= n && String.sub s 0 n = prefix then
+    Some (String.sub s n (String.length s - n))
+  else None
+
+let strip_suffix suffix s =
+  let n = String.length suffix and m = String.length s in
+  if m >= n && String.sub s (m - n) n = suffix then
+    Some (String.sub s 0 (m - n))
+  else None
+
+(* is_node_repl_backed_tool (protocol mcp.rs): an explicit
+   namespace takes precedence over the tool name. *)
+let is_node_repl_backed_tool name namespace =
+  match namespace with
+  | Some namespace ->
+      let namespace =
+        Option.value (strip_prefix "mcp__" namespace) ~default:namespace
+      in
+      let namespace =
+        Option.value (strip_suffix "__" namespace) ~default:namespace
+      in
+      is_node_repl_backed_server namespace
+  | None ->
+      let name = Option.value (strip_prefix "mcp__" name) ~default:name in
+      (match String.index_opt name '_' with
+      | _ -> (
+          (* split_once("__") *)
+          let rec find i =
+            if i + 1 >= String.length name then None
+            else if name.[i] = '_' && name.[i + 1] = '_' then Some i
+            else find (i + 1)
+          in
+          match find 0 with
+          | Some i -> is_node_repl_backed_server (String.sub name 0 i)
+          | None -> false))
+
+let scope_for_mcp_server server =
+  if is_node_repl_backed_server server then Computer_use else Mcp
+
+let scope_for_mcp_connector server connector_id =
+  if is_node_repl_backed_connector server connector_id then Computer_use
+  else Mcp
+
+let is_default_namespace = function
+  | None | Some "" | Some "functions" -> true
+  | Some _ -> false
+
+let scope_for_multi_agent_tool ~namespace ~name =
+  if
+    (is_default_namespace namespace || namespace = Some "collaboration")
+    && List.mem name
+         [ "spawn_agent"; "send_message"; "followup_task"; "interrupt_agent";
+           "stop_agent" ]
+  then Some Native_tool
+  else None
+
+let scope_for_tool ~namespace ~name =
+  if is_node_repl_backed_tool name namespace then Some Computer_use
+  else if
+    (match namespace with
+    | Some ns -> strip_prefix "mcp__" ns <> None
+    | None -> false)
+    || strip_prefix "mcp__" name <> None
+  then Some Mcp
+  else if
+    name = "request_permissions"
+    && (is_default_namespace namespace || namespace = Some "permissions")
+  then Some Permissions
+  else if not (is_default_namespace namespace) then None
+  else
+    match name with
+    | "shell" | "shell_command" | "exec_command" | "write_stdin" | "execve" ->
+        Some Shell
+    | "apply_patch" -> Some File_changes
+    | _ -> None
+
+(* ModelInfo arms: absent policy keeps the legacy bit; a present
+   policy's computer_use mode decides (omitted = Disabled). *)
+let guardian_review_mode guardian scope =
+  Option.map (fun policy -> review_mode policy scope) guardian
+
+let computer_use_review_required ~guardian ~node_repl_auto_review_required =
+  match guardian_review_mode guardian Computer_use with
+  | Some mode -> mode <> Disabled
+  | None -> node_repl_auto_review_required

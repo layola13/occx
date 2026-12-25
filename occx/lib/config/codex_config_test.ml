@@ -12409,5 +12409,184 @@ all "inv" (fun src -> err src = gateway_err)
      && not
           (empty
              "[in_app_browser]\nallow_external_browser_settings_import=true\n"));
+
+  check "round57 guardian catalog json decode exact"
+    (let module G = Codex_config.Codex_config_guardian_model_policy in
+     let module J = Codex_config.Codex_config_json_value_conversion in
+     let obj xs = J.Json_object xs in
+     let str s = J.Json_string s in
+     (* upstream guardian_tests fixture: future mode/scope, null mcp *)
+     G.decode_policy_json
+       (obj
+          [ ("computer_use", str "adaptive"); ("shell", str "future_mode");
+            ("future_scope", obj [ ("version", J.Json_number "2") ]);
+            ("mcp", J.Json_null); ("permissions", str "adaptive") ])
+     = Ok
+         { G.default_policy with
+           computer_use = Some G.Adaptive; shell = Some G.Unknown_mode;
+           permissions = Some G.Adaptive }
+     && G.decode_policy_json (obj []) = Ok G.default_policy
+     (* bool fields carried, not dropped *)
+     && G.decode_policy_json
+          (obj
+             [ ("initial_cua_call", J.Json_bool false);
+               ("sandboxed_exec_commands", J.Json_bool true) ])
+        = Ok
+            { G.default_policy with
+              initial_cua_call = Some false;
+              sandboxed_exec_commands = Some true }
+     && G.decode_policy_json (obj [ ("initial_cua_call", J.Json_null) ])
+        = Ok G.default_policy
+     (* unknown unscored string -> InvalidateScore; known spellings *)
+     && G.decode_policy_json (obj [ ("unscored_action", str "future") ])
+        = Ok G.default_policy
+     && G.decode_policy_json (obj [ ("unscored_action", str "age_score") ])
+        = Ok { G.default_policy with unscored_action = G.Age_score }
+     && G.decode_policy_json (obj [ ("other_tools", str "adaptive") ])
+        = Ok { G.default_policy with other_tools = G.Adaptive }
+     (* duplicate known field; duplicated unknown ignored *)
+     && G.decode_policy_json
+          (obj [ ("shell", str "adaptive"); ("shell", str "disabled") ])
+        = Error "duplicate field `shell`"
+     && G.decode_policy_json
+          (obj [ ("future", J.Json_number "1"); ("future", J.Json_number "2") ])
+        = Ok G.default_policy
+     (* document-order first error *)
+     && G.decode_policy_json
+          (obj
+             [ ("shell", J.Json_number "1");
+               ("computer_use", J.Json_bool true) ])
+        = Error "invalid type: integer `1`, expected enum GuardianReviewMode"
+     && G.decode_policy_json
+          (obj
+             [ ("computer_use", J.Json_bool true);
+               ("shell", J.Json_number "1") ])
+        = Error "invalid type: boolean `true`, expected enum GuardianReviewMode"
+     && G.decode_policy_json (obj [ ("other_tools", J.Json_null) ])
+        = Error "invalid type: unit value, expected enum GuardianReviewMode"
+     && G.decode_policy_json (obj [ ("unscored_action", J.Json_number "1.5") ])
+        = Error
+            "invalid type: floating point `1.5`, expected enum \
+             GuardianUnscoredAction"
+     && G.decode_policy_json (obj [ ("initial_cua_call", str "yes") ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && G.decode_policy_json (str "x")
+        = Error
+            "invalid type: string \"x\", expected struct GuardianModelPolicy"
+     && G.decode_policy_json (J.Json_array [])
+        = Error "invalid type: sequence, expected struct GuardianModelPolicy");
+  check "round57 guardian catalog encode debug scoring exact"
+    (let module G = Codex_config.Codex_config_guardian_model_policy in
+     let module J = Codex_config.Codex_config_json_value_conversion in
+     (* encode: None skipped, other_tools/unscored always, decl order *)
+     G.encode_policy_json G.default_policy
+     = J.Json_object
+         [ ("other_tools", J.Json_string "disabled");
+           ("unscored_action", J.Json_string "invalidate_score") ]
+     &&
+     let policy =
+       { G.default_policy with
+         computer_use = Some G.Unknown_mode; shell = Some G.Adaptive;
+         unscored_action = G.Ignore; initial_cua_call = Some true }
+     in
+     G.encode_policy_json policy
+     = J.Json_object
+         [ ("computer_use", J.Json_string "unknown");
+           ("shell", J.Json_string "adaptive");
+           ("other_tools", J.Json_string "disabled");
+           ("unscored_action", J.Json_string "ignore");
+           ("initial_cua_call", J.Json_bool true) ]
+     (* round trip: Unknown re-decodes as Unknown *)
+     && G.decode_policy_json (G.encode_policy_json policy) = Ok policy
+     && G.debug_policy policy
+        = "GuardianModelPolicy { computer_use: Some(Unknown), shell: \
+           Some(Adaptive), file_changes: None, mcp: None, network: None, \
+           permissions: None, other_tools: Disabled, unscored_action: \
+           Ignore, initial_cua_call: Some(true), sandboxed_exec_commands: \
+           None }"
+     (* scoring_enabled ignores other_tools Adaptive *)
+     && not
+          (G.scoring_enabled
+             { G.default_policy with other_tools = G.Adaptive })
+     && G.scoring_enabled policy
+     (* disable_scoring forces other_tools Synchronous, keeps Unknown *)
+     && G.disable_scoring
+          { policy with other_tools = G.Adaptive }
+        = { policy with
+            shell = Some G.Synchronous; other_tools = G.Synchronous }
+     (* allows_initial_cua_call: explicit wins over adaptive inference *)
+     && G.allows_initial_cua_call
+          { G.default_policy with computer_use = Some G.Adaptive }
+     && not
+          (G.allows_initial_cua_call
+             { G.default_policy with
+               computer_use = Some G.Adaptive;
+               initial_cua_call = Some false })
+     && G.allows_initial_cua_call
+          { G.default_policy with initial_cua_call = Some true });
+  check "round57 guardian scope classification exact"
+    (let module G = Codex_config.Codex_config_guardian_model_policy in
+     let tool namespace name = G.scope_for_tool ~namespace ~name in
+     (* review_mode: omitted scope Disabled, NativeTool Synchronous *)
+     G.review_mode G.default_policy G.Mcp = G.Disabled
+     && G.review_mode G.default_policy G.Native_tool = G.Synchronous
+     && G.review_mode
+          { G.default_policy with shell = Some G.Unknown_mode } G.Shell
+        = G.Unknown_mode
+     (* mcp server / connector classification *)
+     && G.scope_for_mcp_server "node_repl" = G.Computer_use
+     && G.scope_for_mcp_server "cua_repl" = G.Computer_use
+     && G.scope_for_mcp_server "github" = G.Mcp
+     && G.scope_for_mcp_connector "codex_apps"
+          (Some "connector_openai_browser")
+        = G.Computer_use
+     && G.scope_for_mcp_connector "codex_apps" (Some "other") = G.Mcp
+     && G.scope_for_mcp_connector "codex_apps" None = G.Mcp
+     (* node-repl tool names: namespace precedence, flat legacy *)
+     && tool (Some "mcp__node_repl__") "js" = Some G.Computer_use
+     && tool (Some "node_repl") "js" = Some G.Computer_use
+     && tool None "mcp__cua_repl__js" = Some G.Computer_use
+     && tool (Some "mcp__github__") "mcp__node_repl__js" = Some G.Mcp
+     && tool None "mcp__github__search" = Some G.Mcp
+     && tool (Some "mcp__github__") "search" = Some G.Mcp
+     (* permissions tool: default + permissions namespaces only *)
+     && tool None "request_permissions" = Some G.Permissions
+     && tool (Some "") "request_permissions" = Some G.Permissions
+     && tool (Some "functions") "request_permissions" = Some G.Permissions
+     && tool (Some "permissions") "request_permissions" = Some G.Permissions
+     && tool (Some "other") "request_permissions" = None
+     (* shell / patch / unknown, non-default namespace gated *)
+     && List.for_all
+          (fun n -> tool None n = Some G.Shell)
+          [ "shell"; "shell_command"; "exec_command"; "write_stdin"; "execve" ]
+     && tool (Some "functions") "exec_command" = Some G.Shell
+     && tool (Some "other") "exec_command" = None
+     && tool None "apply_patch" = Some G.File_changes
+     && tool None "web_search" = None
+     (* multi-agent native tool *)
+     && G.scope_for_multi_agent_tool ~namespace:None ~name:"spawn_agent"
+        = Some G.Native_tool
+     && G.scope_for_multi_agent_tool ~namespace:(Some "collaboration")
+          ~name:"send_message"
+        = Some G.Native_tool
+     && G.scope_for_multi_agent_tool ~namespace:(Some "other")
+          ~name:"spawn_agent"
+        = None
+     && G.scope_for_multi_agent_tool ~namespace:None ~name:"shell" = None
+     (* ModelInfo legacy-bit arms *)
+     && G.computer_use_review_required ~guardian:None
+          ~node_repl_auto_review_required:true
+     && not
+          (G.computer_use_review_required
+             ~guardian:(Some G.default_policy)
+             ~node_repl_auto_review_required:true)
+     && G.computer_use_review_required
+          ~guardian:
+            (Some
+               { G.default_policy with computer_use = Some G.Synchronous })
+          ~node_repl_auto_review_required:false
+     && G.guardian_review_mode None G.Mcp = None
+     && G.guardian_review_mode (Some G.default_policy) G.Mcp
+        = Some G.Disabled);
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

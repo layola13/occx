@@ -9040,3 +9040,60 @@ rather than the serde struct wording; Windows WTF-8 OsStr
 Debug (unpaired surrogates) is platform capture; async
 transport / OAuth session manager / production-loader
 timing stay with their owning tracks.
+
+## Completeness deepening round 57 (2026-12-25)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(291 total).  No new file.
+
+Cluster: GuardianModelPolicy catalog JSON + GuardianScope
+classification (protocol openai_models/guardian.rs, previously
+only the legacy loader/resolve arms plus a string-pair
+policy_of_fields that dropped the boolean fields).  Exact pins
+in three new checks (~55 assertion arms: upstream future
+mode/scope/null fixture, empty object defaults, initial_cua_call
+/ sandboxed_exec_commands carried and null-as-None, unknown
+unscored string to InvalidateScore, duplicate known field vs
+duplicated unknown ignored, document-order first error, enum /
+boolean / struct Unexpected wording incl. unit value for null;
+encode skip-None + always other_tools/unscored in declaration
+order, Unknown round trip, derived Debug spelling,
+scoring_enabled ignoring other_tools, disable_scoring forcing
+other_tools Synchronous and keeping Unknown,
+allows_initial_cua_call explicit-over-inferred; review_mode
+omitted-Disabled / NativeTool-Synchronous, mcp server and
+codex_apps connector classification, node-repl namespace
+precedence over flat names, request_permissions namespace arms,
+shell/patch/unknown tool arms, multi-agent NativeTool arms,
+ModelInfo legacy-bit override arms).
+
+Production fixes from the deepened pins (all in
+codex_config_guardian_model_policy.ml): decode_policy_json /
+encode_policy_json / debug_policy had no bodies (catalog bool
+fields were silently dropped by policy_of_fields, which stays
+for its string-pair callers); GuardianScope, review_mode,
+scope_for_tool / for_mcp_server / for_mcp_connector /
+for_multi_agent_tool, is_node_repl_backed_* and the ModelInfo
+guardian_review_mode / computer_use_review_required arms had
+no bodies; all added with upstream semantics.
+
+ococ overlap registration (registration only, no linking):
+ococ has no guardian model-policy surface.  Nothing verified
+to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 291, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: policy_of_fields remains a string-pair
+shim for the misc unit-surface pins (bool fields only via
+decode_policy_json); JSON number Unexpected spelling keeps the
+wire spelling for floats rather than Rust f64 Display
+normalization; ts-rs/schemars shapes for the policy stay with
+the schema track; async guardian refresh stays in
+codex_config_guardian_policy_refresh.
