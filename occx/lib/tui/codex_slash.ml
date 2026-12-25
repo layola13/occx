@@ -143,7 +143,8 @@ type parsed =
 (* Composer slash parsing (bottom_pane/chat_composer.rs
    InputResult::Command / CommandWithArgs): input must start
    with '/' at position 0; first whitespace-delimited token is
-   the name; remainder trimmed is args. Commands without
+   the name; remainder trimmed (Rust str::trim, Unicode
+   White_Space) is args. Commands without
    inline-args support still parse, caller decides (upstream
    dispatch rejects/ignores args per command). *)
 let parse_input text =
@@ -156,7 +157,8 @@ let parse_input text =
       | None -> (rest, "")
       | Some i ->
           ( String.sub rest 0 i,
-            String.trim (String.sub rest (i + 1) (String.length rest - i - 1))
+            Codex_markdown_table_render.trim_whitespace
+              (String.sub rest (i + 1) (String.length rest - i - 1))
           )
     in
     if name = "" then Not_a_command

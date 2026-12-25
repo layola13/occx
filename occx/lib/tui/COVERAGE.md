@@ -7154,3 +7154,62 @@ embodied); remaining production-semantic eligible
 check (attribute cli history cell surface).  ococ
 overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Attribute-occurrence round four (tui line, 2026-12-25)
+
+Completeness deepening round forty-two.  Next chunk
+embodied: the next 700 production-semantic attribute
+occurrences in path order after round forty-one's
+history_cell/patches.rs PendingGeneratedImages derive
+(history_cell/plans.rs StreamingPlanTailCell derive ..
+system_sleep.rs macos cfg; derive 340, cfg 205, allow
+36, inline 29, serde 25, error 12, path 11, strum 10,
+default 8, expect 7, serial 4, recursion_limit 2, deny
+2, clap 2, repr 2, link 2, must_use 1, cfg_attr 1,
+from 1) in codex_attribute_history_cell_to_system_sleep_surface
+(1,012 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  This chunk is the
+first to embody the crate-root inner attributes
+(recursion_limit 256 in lib.rs/main.rs and the lib.rs
+clippy deny lints), repr(u8)/repr(C), the macOS
+framework link directives (CoreGraphics,
+SystemConfiguration), and the slash-command strum ids
+(serialize_all kebab-case, 5 to_string ids, 8 serialize
+aliases); it exhausts the residual error, strum, clap,
+from, deny, link and recursion_limit heads.  It also
+pins its 8 #[default] variants (AfterMultiline ..
+Smooth), the 11 path redirects, the 12 thiserror
+formats (last transparent), the single cfg_attr
+not(test) allow(dead_code) gate, the 4 serial pet
+image-protocol tests, the 2 clap(flatten) Cli fields,
+the 6 serde rename pairs, the serde directive census
+(default 11, rename_all 6, rename 6,
+deny_unknown_fields 5, flatten/alias/tag/
+deserialize_with 1 each), and the inline hints (plain
+21, never 8).  Attribute residual 10,477 -> 9,777 of
+11,877 (2,100 embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+1600/1352/1225/1402/1106/1165/1600/327).
+
+Recount correction (registered separately from
+embodiment): production-semantic eligible under the
+selection definition (non-test file, non-harness head,
+not a pure test gate incl. path to *_tests.rs/tests.rs/
+*_test_support.rs) recounts to 2,656, not the round
+thirty-nine census figure 2,675 -- a 19 overcount in
+the original census, occurrence totals unchanged.
+Remaining production-semantic eligible: 556 of 2,656
+(2,100 embodied).
+
+Production deviation fixed: Codex_slash.parse_input
+trimmed slash-command args with OCaml String.trim
+(ASCII whitespace only) -- it now follows Rust
+str::trim (Unicode White_Space) via
+Codex_markdown_table_render.trim_whitespace, matching
+chat_composer.rs try_dispatch_slash_command_with_args /
+prepare_inline_args_submission trimmed_rest, so NBSP /
+ideographic-space padding around slash args is removed
+exactly as upstream.  selftest +1 check (attribute
+history cell system sleep surface).  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.

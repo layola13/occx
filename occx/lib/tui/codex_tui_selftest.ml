@@ -4682,6 +4682,9 @@ let () =
   check "attribute cli history cell surface"
     Codex_attribute_cli_to_history_cell_surface
     .attribute_cli_history_cell_pin;
+  check "attribute history cell system sleep surface"
+    Codex_attribute_history_cell_to_system_sleep_surface
+    .attribute_history_cell_system_sleep_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
