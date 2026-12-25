@@ -2778,6 +2778,7 @@ type field_check =
   | FNonZero of string
   | FFloat
   | FEnum of string list
+  | FEnumAlias of string list * string list
   | FEnumAtParent of string list
   | FStringList
   | FPathList
@@ -2952,6 +2953,14 @@ let rec check_value path check value =
       if List.mem s variants then Ok ()
       else unknown_variant path s variants
   | FEnum _, _ -> invalid_unit_variant path
+  (* serde enum with #[serde(alias)]: the alias spelling
+     decodes, but unknown-variant wording lists only the
+     canonical variants (ApprovalsReviewer guardian_subagent,
+     round 63) *)
+  | FEnumAlias (variants, aliases), T.String s ->
+      if List.mem s variants || List.mem s aliases then Ok ()
+      else unknown_variant path s variants
+  | FEnumAlias _, _ -> invalid_unit_variant path
   | FEnumAtParent variants, v ->
       check_value (parent_path path) (FEnum variants) v
   | FStringList, T.Array xs -> check_string_elements path xs
@@ -4172,14 +4181,41 @@ let tui_fields =
     ("terminal_resize_reflow_max_rows", FInt "usize");
   ]
 
-(* ConfigProfile (profile_toml.rs) scalar fields *)
+(* ToolsToml (config_toml.rs), shared by the top-level [tools]
+   table and ConfigProfile.tools (profile_toml.rs, round 63:
+   the profile field was missing from profile_fields, so a
+   profile's tools sub-table was never shape-checked). *)
+let tools_toml_check =
+  FTable
+    ( "ToolsToml",
+      [
+        ("web_search", FWebSearchTool);
+        ( "experimental_request_user_input",
+          FTable
+            ("ExperimentalRequestUserInput", [ ("enabled", FBool) ]) );
+        ("update_plan", FTable ("UpdatePlanToolConfig", [ ("enabled", FBool) ]));
+        ( "image_generation",
+          FTable
+            ( "ImageGenerationToolConfig",
+              [ ("storage", FEnum [ "codex_home"; "workspace" ]) ] ) );
+        ("history", FBool);
+        ( "notes",
+          FTable
+            ( "NotesToolConfig",
+              [
+                ("enabled", FBool);
+                ("recent", FEnum [ "none"; "names"; "content" ]);
+              ] ) );
+      ] )
+
+(* ConfigProfile (profile_toml.rs) fields, declaration order *)
 let profile_fields =
   [
     ("model", FString);
     ("service_tier", FString);
     ("model_provider", FString);
     ("approval_policy", FApproval);
-    ("approvals_reviewer", FEnum [ "user"; "auto_review"; "guardian_subagent" ]);
+    ("approvals_reviewer", FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ]));
     ("sandbox_mode", FEnum [ "read-only"; "workspace-write"; "danger-full-access" ]);
     ("model_reasoning_effort", FReasoningEffort);
     ("plan_mode_reasoning_effort", FReasoningEffort);
@@ -4198,9 +4234,9 @@ let profile_fields =
     ("include_environment_context", FBool);
     ("include_environment_context_time", FBool);
     ("experimental_use_unified_exec_tool", FBool);
+    ("tools", tools_toml_check);
     ("web_search", FEnum [ "disabled"; "cached"; "indexed"; "live" ]);
     ("analytics", FTable ("AnalyticsConfigToml", [ ("enabled", FBool) ]));
-    ("windows", FTable ("WindowsToml", [ ("sandbox", FEnum [ "elevated"; "unelevated"; "mxc" ]); ("allow_mxc", FBool) ]));
     ( "tui",
       FTable
         ( "ProfileTui",
@@ -4208,6 +4244,7 @@ let profile_fields =
             ( "session_picker_view",
               FEnum [ "comfortable"; "dense" ] );
           ] ) );
+    ("windows", FTable ("WindowsToml", [ ("sandbox", FEnum [ "elevated"; "unelevated"; "mxc" ]); ("allow_mxc", FBool) ]));
     ("features", FFeatures);
     ("oss_provider", FString);
   ]
@@ -4363,33 +4400,7 @@ let remaining_field_checks : (string * field_check) list =
     ("experimental_realtime_start_instructions", FString);
     ("experimental_thread_store_endpoint", FString);
     ("experimental_thread_store", FThreadStore);
-    ( "tools",
-      FTable
-        ( "ToolsToml",
-          [
-            ("web_search", FWebSearchTool);
-            ( "experimental_request_user_input",
-              FTable
-                ( "ExperimentalRequestUserInput",
-                  [ ("enabled", FBool) ] ) );
-            ( "update_plan",
-              FTable ("UpdatePlanToolConfig", [ ("enabled", FBool) ]) );
-            ( "image_generation",
-              FTable
-                ( "ImageGenerationToolConfig",
-                  [
-                    ( "storage",
-                      FEnum [ "codex_home"; "workspace" ] );
-                  ] ) );
-            ("history", FBool);
-            ( "notes",
-              FTable
-                ( "NotesToolConfig",
-                  [
-                    ("enabled", FBool);
-                    ("recent", FEnum [ "none"; "names"; "content" ]);
-                  ] ) );
-          ] ) );
+    ("tools", tools_toml_check);
     ( "tool_suggest",
       FTable
         ( "ToolSuggestConfig",
@@ -4525,7 +4536,7 @@ let remaining_field_checks : (string * field_check) list =
         ( [
             ("enabled", FBool);
             ( "approvals_reviewer",
-              FEnum [ "user"; "auto_review"; "guardian_subagent" ] );
+              FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ]) );
             ("destructive_enabled", FBool);
             ("open_world_enabled", FBool);
             ( "default_tools_approval_mode",
@@ -4536,7 +4547,7 @@ let remaining_field_checks : (string * field_check) list =
             ( "omit_tools_from",
               FEnumList [ "code_mode"; "deferred"; "direct" ] );
             ( "approvals_reviewer",
-              FEnum [ "user"; "auto_review"; "guardian_subagent" ] );
+              FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ]) );
             ("destructive_enabled", FBool);
             ("open_world_enabled", FBool);
             ( "default_tools_approval_mode",
@@ -4550,14 +4561,14 @@ let remaining_field_checks : (string * field_check) list =
                     ( "approval_mode",
                       FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
                     ( "approvals_reviewer",
-                      FEnum [ "user"; "auto_review"; "guardian_subagent" ] );
+                      FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ]) );
                   ] ) );
             ( "links",
               FMapOf
                 ( "AppLinkConfig",
                   [
                     ( "approvals_reviewer",
-                      FEnum [ "user"; "auto_review"; "guardian_subagent" ] );
+                      FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ]) );
                     ( "default_tools_approval_mode",
                       FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
                   ] ) );
@@ -4651,7 +4662,7 @@ let validate_field root (key, value) =
   | "approval_policy" -> ignore_result (decode_approval_policy root)
   | "approvals_reviewer" ->
       check_value [ key ]
-        (FEnum [ "user"; "auto_review"; "guardian_subagent" ]) value
+        (FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ])) value
   | "sandbox_mode" ->
       check_value [ key ]
         (FEnum [ "read-only"; "workspace-write"; "danger-full-access" ])

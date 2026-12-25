@@ -9430,3 +9430,82 @@ several is unspecified there and assoc order decides here;
 the toml::Table assoc model replaces in place and appends new
 keys; apply is a pure projection of the upstream in-place
 mutation; schemars shapes stay with the schema track.
+
+## Completeness deepening round 63 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(309 total).  One new semantic file
+(codex_config_profile_toml.ml, 908 lines).
+
+Cluster: profile_toml.rs ConfigProfile / ProfileTui typed serde
+surface (previously only the field-name list plus the scalar
+field-check table in codex_config_toml_types).  Exact pins in
+three new checks (~78 assertion arms: empty/default and full
+scalar decode, unknown keys ignored even repeated/ill-typed
+(programmatic table; TOML text rejects duplicate keys at
+parse), duplicate known field before the second value decodes
+vs ill-typed first sighting, document-order first error,
+string/boolean Unexpected wording, approvals_reviewer
+guardian_subagent alias decoding with canonical-only
+unknown-variant wording and unit-variant wording, sandbox /
+summary / verbosity / personality / web_search unknown-variant
+lists, open-ended reasoning effort incl. Custom and the empty
+rejection, approval on-failure alias / granular missing-field
+/ unknown-variant list, AbsolutePathBuf resolution against the
+supplied base/home incl. ~, ~/ and ~user-relative joins,
+absolute normalization, path-string and sequence wording,
+struct ConfigProfile wording; tools web_search untagged
+bool-to-None / table-to-config / ill-typed-known-field and
+non-bool-non-table untagged wording, unknown keys ignored in
+tools and web_search, materialized defaults
+experimental_request_user_input=true / update_plan=false /
+image_generation=codex_home, enabled/storage/history wording,
+duplicate history, struct ToolsToml wording, notes recent
+variants; analytics/tui/windows struct and enum wording with
+unknown keys ignored; features reusing the top-level
+FeaturesToml decoder incl. untagged FeatureToml and struct
+FeaturesToml wording; Serialize arm canonical spellings
+(guardian_subagent -> auto_review, on-failure -> on-request,
+granular externally-tagged table), None omitted in declaration
+order, materialized tool defaults encoded; derived Debug
+spellings for ProfileTui / AnalyticsConfigToml / WindowsToml /
+ToolsToml / NotesToolConfig; loader Ty.decode wiring for
+profile tools paths and approvals_reviewer wording at top
+level and under profiles).
+
+Production fixes from the deepened pins: profile_fields was
+missing the tools field entirely, so a profile's ToolsToml
+sub-table was never shape-checked (fail-open) — tools_toml_check
+is now shared by the top-level [tools] table and
+ConfigProfile.tools, and profile_fields follows declaration
+order (tui before windows).  ApprovalsReviewer unknown-variant
+wording listed the guardian_subagent alias as a third variant
+at every FEnum site (top level, profile, apps default/per-app/
+tool/link); the new FEnumAlias field check accepts the alias
+but lists only `user` or `auto_review`, matching serde.  The
+typed ConfigProfile / ProfileTui / AnalyticsConfigToml /
+WindowsToml / ToolsToml decode, encode and sub-struct Debug
+bodies had no bodies; all added in the new file with upstream
+semantics.
+
+ococ overlap registration (registration only, no linking):
+ococ has no ConfigProfile surface.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 309, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: features keeps the raw entries after
+validation, so FeaturesToml structured-field Debug/Serialize
+order stays unpinned; AbsolutePathBuf resolution takes the
+guard base/home as parameters (the loader guard lookup stays
+with the loader) and Windows path normalization stays platform
+capture; duplicate known fields are only reachable
+programmatically since TOML text rejects duplicate keys at
+parse; schemars shapes stay with the schema track.

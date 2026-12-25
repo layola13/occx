@@ -100,7 +100,8 @@
   codex_config_loader_blocked_surfaces
   codex_config_managed_discovery_semantics
   codex_config_guardian_policy_refresh
-  codex_config_filesystem_constraints)
+  codex_config_filesystem_constraints
+  codex_config_profile_toml)
  (libraries unix str))
 
 (test

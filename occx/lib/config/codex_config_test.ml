@@ -19,6 +19,7 @@ module Tui = Codex_config.Codex_config_tui
 module Ext = Codex_config.Codex_config_extensions
 module Bcr = Codex_config.Codex_config_browser_computer_requirements
 module Proj = Codex_config.Codex_config_provider_requirement_projection
+module Prof = Codex_config.Codex_config_profile_toml
 module State = Codex_config.Codex_config_layer_stack_state
 module Thread = Codex_config.Codex_config_thread_scoped_config
 module LT = Codex_config.Codex_config_path_and_shell_env
@@ -14567,6 +14568,358 @@ all "inv" (fun src -> err src = gateway_err)
           (req None None None)
           (str "bogus")
         = tbl [ ("model", str "m") ]);
+
+
+  check "round63 config profile typed serde scalars"
+    (let decode src =
+       match T.parse src with
+       | Ok v ->
+           Prof.decode_config_profile ~base:"/cfg" ~home:(Some "/home/u") v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let field src f =
+       match decode src with Ok p -> f p | Error _ -> false
+     in
+     decode "" = Ok Prof.default_config_profile
+     && field
+          "model = 'm'\nservice_tier = 'priority'\nmodel_provider = 'p'\n\
+           sandbox_mode = 'workspace-write'\nweb_search = 'live'\n\
+           oss_provider = 'ollama'\ninclude_environment_context = false\n"
+          (fun p ->
+            p.Prof.model = Some "m"
+            && p.Prof.service_tier = Some "priority"
+            && p.Prof.sandbox_mode = Some Ty.Workspace_write
+            && p.Prof.web_search = Some Ty.Live
+            && p.Prof.include_environment_context = Some false)
+     (* unknown keys ignored, repeated and ill-typed included *)
+     && Prof.decode_config_profile ~base:"/cfg" ~home:None
+          (T.Table
+             [
+               ("bogus", T.Integer 1L);
+               ("bogus", T.String "x");
+               ("model", T.String "m");
+             ])
+        = Ok { Prof.default_config_profile with Prof.model = Some "m" }
+     (* duplicate known field, before second value is decoded *)
+     && Prof.decode_config_profile ~base:"/cfg" ~home:None
+          (T.Table [ ("model", T.String "a"); ("model", T.Integer 7L) ])
+        = Error "duplicate field `model`"
+     && Prof.decode_config_profile ~base:"/cfg" ~home:None
+          (T.Table [ ("model", T.Integer 7L); ("model", T.String "a") ])
+        = Error "invalid type: integer `7`, expected a string"
+     (* document order: first ill-typed field wins *)
+     && err "sandbox_mode = 'bogus'\nmodel = 7\n"
+          "unknown variant `bogus`, expected one of `read-only`, \
+           `workspace-write`, `danger-full-access`"
+     && err "model = 7\nsandbox_mode = 'bogus'\n"
+          "invalid type: integer `7`, expected a string"
+     && err "include_apps_instructions = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     (* approvals_reviewer alias decodes, wording canonical only *)
+     && field "approvals_reviewer = 'guardian_subagent'\n" (fun p ->
+            p.Prof.approvals_reviewer = Some Ty.Auto_review)
+     && err "approvals_reviewer = 'bogus'\n"
+          "unknown variant `bogus`, expected `user` or `auto_review`"
+     && err "approvals_reviewer = 7\n"
+          "invalid type: unit variant, expected string only"
+     && err "model_reasoning_summary = 'bogus'\n"
+          "unknown variant `bogus`, expected one of `auto`, `concise`, \
+           `detailed`, `none`"
+     && err "model_verbosity = 'bogus'\n"
+          "unknown variant `bogus`, expected one of `low`, `medium`, `high`"
+     && err "personality = 'bogus'\n"
+          "unknown variant `bogus`, expected one of `none`, `friendly`, \
+           `pragmatic`"
+     && err "web_search = 'bogus'\n"
+          "unknown variant `bogus`, expected one of `disabled`, `cached`, \
+           `indexed`, `live`"
+     && err "sandbox_mode = true\n"
+          "invalid type: unit variant, expected string only"
+     (* reasoning effort is open-ended, empty rejected *)
+     && field "model_reasoning_effort = 'xhigh'\n" (fun p ->
+            p.Prof.model_reasoning_effort = Some Ty.X_high)
+     && field "plan_mode_reasoning_effort = 'turbo-9000'\n" (fun p ->
+            p.Prof.plan_mode_reasoning_effort
+            = Some (Ty.Custom "turbo-9000"))
+     && err "model_reasoning_effort = ''\n"
+          "reasoning_effort must not be empty"
+     && err "model_reasoning_effort = 7\n"
+          "invalid type: integer `7`, expected a string"
+     (* approval policy alias + granular *)
+     && field "approval_policy = 'on-failure'\n" (fun p ->
+            p.Prof.approval_policy = Some Ty.On_request)
+     && err "approval_policy = 'bogus'\n"
+          "unknown variant `bogus`, expected one of `untrusted`, \
+           `on-failure`, `on-request`, `granular`, `never`"
+     && err "[approval_policy.granular]\nsandbox_approval = true\n"
+          "missing field `rules`"
+     && err "approval_policy = 7\n"
+          "invalid type: unit variant, expected string only"
+     (* AbsolutePathBuf resolution against base/home *)
+     && field "model_catalog_json = 'cat.json'\n" (fun p ->
+            p.Prof.model_catalog_json = Some "/cfg/cat.json")
+     && field "model_instructions_file = '~/inst.md'\n" (fun p ->
+            p.Prof.model_instructions_file = Some "/home/u/inst.md")
+     && field "js_repl_node_path = '~'\n" (fun p ->
+            p.Prof.js_repl_node_path = Some "/home/u")
+     && field "experimental_compact_prompt_file = '~other/x'\n" (fun p ->
+            p.Prof.experimental_compact_prompt_file
+            = Some "/cfg/~other/x")
+     && field "model_catalog_json = '/a/./b/../c//d.json'\n" (fun p ->
+            p.Prof.model_catalog_json = Some "/a/c/d.json")
+     && field "js_repl_node_module_dirs = ['rel', '/abs']\n" (fun p ->
+            p.Prof.js_repl_node_module_dirs
+            = Some [ "/cfg/rel"; "/abs" ])
+     && err "model_catalog_json = 7\n"
+          "invalid type: integer `7`, expected path string"
+     && err "js_repl_node_module_dirs = [7]\n"
+          "invalid type: integer `7`, expected path string"
+     && err "js_repl_node_module_dirs = 'x'\n"
+          "invalid type: string \"x\", expected a sequence"
+     (* struct wording *)
+     && Prof.decode_config_profile ~base:"/cfg" ~home:None (T.Integer 7L)
+        = Error "invalid type: integer `7`, expected struct ConfigProfile"
+     && Prof.decode_config_profile ~base:"/cfg" ~home:None (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct ConfigProfile"
+     && Prof.decode_config_profile ~base:"/cfg" ~home:None (T.Array [])
+        = Error "invalid type: sequence, expected struct ConfigProfile");
+
+  check "round63 config profile nested tools analytics tui windows features"
+    (let decode src =
+       match T.parse src with
+       | Ok v ->
+           Prof.decode_config_profile ~base:"/cfg" ~home:(Some "/home/u") v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let tools src f =
+       match decode src with
+       | Ok p -> ( match p.Prof.tools with Some t -> f t | None -> false)
+       | Error _ -> false
+     in
+     (* tools.web_search bool decodes to None, table to config *)
+     tools "[tools]\nweb_search = true\nhistory = true\n" (fun t ->
+         t.Prof.tools_web_search = None && t.Prof.tools_history = Some true)
+     && tools
+          "[tools.web_search]\ncontext_size = 'high'\n\
+           allowed_domains = ['a.com']\n[tools.web_search.location]\n\
+           country = 'US'\n"
+          (fun t ->
+            match t.Prof.tools_web_search with
+            | Some ws ->
+                ws.Prof.ws_context_size = Some Prof.Context_high
+                && ws.Prof.ws_allowed_domains = Some [ "a.com" ]
+                && (match ws.Prof.ws_location with
+                   | Some loc -> loc.Prof.location_country = Some "US"
+                   | None -> false)
+            | None -> false)
+     && err "[tools]\nweb_search = 'yes'\n"
+          "data did not match any variant of untagged enum \
+           WebSearchToolConfigInput"
+     && err "[tools.web_search]\ncontext_size = 'bogus'\n"
+          "data did not match any variant of untagged enum \
+           WebSearchToolConfigInput"
+     && err "[tools.web_search.location]\ncountry = 7\n"
+          "data did not match any variant of untagged enum \
+           WebSearchToolConfigInput"
+     && err "[tools.web_search]\nallowed_domains = [7]\n"
+          "data did not match any variant of untagged enum \
+           WebSearchToolConfigInput"
+     (* unknown keys ignored in tools and web_search config *)
+     && tools "[tools]\nbogus = 1\n[tools.web_search]\nbogus = 'x'\n"
+          (fun t -> t.Prof.tools_web_search = Some Prof.default_web_search_tool)
+     (* materialized serde defaults *)
+     && tools
+          "[tools.experimental_request_user_input]\n[tools.update_plan]\n\
+           [tools.image_generation]\n"
+          (fun t ->
+            t.Prof.tools_experimental_request_user_input = Some true
+            && t.Prof.tools_update_plan = Some false
+            && t.Prof.tools_image_generation
+               = Some Prof.Storage_codex_home)
+     && tools "[tools.update_plan]\nenabled = true\n" (fun t ->
+            t.Prof.tools_update_plan = Some true)
+     && err "[tools.update_plan]\nenabled = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     && err "[tools.image_generation]\nstorage = 'bogus'\n"
+          "unknown variant `bogus`, expected `codex_home` or `workspace`"
+     && err "[tools]\nhistory = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     && Prof.decode_config_profile ~base:"/cfg" ~home:None
+          (T.Table
+             [
+               ( "tools",
+                 T.Table
+                   [ ("history", T.Boolean true); ("history", T.Boolean false) ] );
+             ])
+        = Error "duplicate field `history`"
+     && err "tools = 7\n"
+          "invalid type: integer `7`, expected struct ToolsToml"
+     && tools "[tools.notes]\nenabled = true\nrecent = 'names'\n" (fun t ->
+            match t.Prof.tools_notes with
+            | Some n ->
+                n.Prof.notes_enabled = Some true
+                && n.Prof.notes_recent = Some Prof.Recent_names
+            | None -> false)
+     && err "[tools.notes]\nrecent = 'bogus'\n"
+          "unknown variant `bogus`, expected one of `none`, `names`, \
+           `content`"
+     (* analytics / tui / windows *)
+     && err "[analytics]\nenabled = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     && err "analytics = 7\n"
+          "invalid type: integer `7`, expected struct AnalyticsConfigToml"
+     && (match decode "[analytics]\nbogus = 1\nenabled = false\n" with
+        | Ok p ->
+            p.Prof.analytics
+            = Some { Prof.analytics_enabled = Some false }
+        | Error _ -> false)
+     && (match decode "[tui]\nsession_picker_view = 'comfortable'\n" with
+        | Ok p ->
+            p.Prof.tui
+            = Some { Prof.tui_session_picker_view = Some Prof.Comfortable }
+        | Error _ -> false)
+     && err "[tui]\nsession_picker_view = 'bogus'\n"
+          "unknown variant `bogus`, expected `comfortable` or `dense`"
+     && err "tui = 'x'\n"
+          "invalid type: string \"x\", expected struct ProfileTui"
+     && (match decode "[windows]\nsandbox = 'mxc'\nallow_mxc = false\n" with
+        | Ok p ->
+            p.Prof.windows
+            = Some
+                {
+                  Prof.windows_sandbox = Some Prof.Mxc;
+                  windows_allow_mxc = Some false;
+                }
+        | Error _ -> false)
+     && err "[windows]\nsandbox = 'bogus'\n"
+          "unknown variant `bogus`, expected one of `elevated`, \
+           `unelevated`, `mxc`"
+     && err "[windows]\nallow_mxc = 7\n"
+          "invalid type: integer `7`, expected a boolean"
+     (* features reuse the top-level FeaturesToml decoder *)
+     && (match decode "[features]\ncode_mode = true\n" with
+        | Ok p -> p.Prof.features = Some [ ("code_mode", T.Boolean true) ]
+        | Error _ -> false)
+     && err "[features]\ncode_mode = 'yes'\n"
+          "data did not match any variant of untagged enum FeatureToml"
+     && err "features = 7\n"
+          "invalid type: integer `7`, expected struct FeaturesToml");
+
+  check "round63 config profile encode debug and loader decode wiring"
+    (let decode src =
+       match T.parse src with
+       | Ok v ->
+           Prof.decode_config_profile ~base:"/cfg" ~home:(Some "/home/u") v
+       | Error e -> Error e.message
+     in
+     let encoded src =
+       match decode src with
+       | Ok p -> Prof.config_profile_to_value p
+       | Error _ -> T.String "error"
+     in
+     (* canonical spellings, None omitted, declaration order *)
+     encoded
+       "oss_provider = 'ollama'\napprovals_reviewer = 'guardian_subagent'\n\
+        approval_policy = 'on-failure'\nmodel = 'm'\n"
+     = T.Table
+         [
+           ("model", T.String "m");
+           ("approval_policy", T.String "on-request");
+           ("approvals_reviewer", T.String "auto_review");
+           ("oss_provider", T.String "ollama");
+         ]
+     && encoded
+          "[approval_policy.granular]\nsandbox_approval = true\n\
+           rules = false\nmcp_elicitations = true\n"
+        = T.Table
+            [
+              ( "approval_policy",
+                T.Table
+                  [
+                    ( "granular",
+                      T.Table
+                        [
+                          ("sandbox_approval", T.Boolean true);
+                          ("rules", T.Boolean false);
+                          ("skill_approval", T.Boolean false);
+                          ("request_permissions", T.Boolean false);
+                          ("mcp_elicitations", T.Boolean true);
+                        ] );
+                  ] );
+            ]
+     && encoded "[tools.experimental_request_user_input]\n[tools.update_plan]\n"
+        = T.Table
+            [
+              ( "tools",
+                T.Table
+                  [
+                    ( "experimental_request_user_input",
+                      T.Table [ ("enabled", T.Boolean true) ] );
+                    ( "update_plan",
+                      T.Table [ ("enabled", T.Boolean false) ] );
+                  ] );
+            ]
+     && encoded "" = T.Table []
+     && Prof.profile_tui_debug Prof.default_profile_tui
+        = "ProfileTui { session_picker_view: None }"
+     && Prof.profile_tui_debug
+          { Prof.tui_session_picker_view = Some Prof.Dense }
+        = "ProfileTui { session_picker_view: Some(Dense) }"
+     && Prof.analytics_config_debug { Prof.analytics_enabled = Some false }
+        = "AnalyticsConfigToml { enabled: Some(false) }"
+     && Prof.windows_config_debug
+          {
+            Prof.windows_sandbox = Some Prof.Elevated;
+            windows_allow_mxc = None;
+          }
+        = "WindowsToml { sandbox: Some(Elevated), allow_mxc: None }"
+     && Prof.tools_config_debug Prof.default_tools_config
+        = "ToolsToml { web_search: None, \
+           experimental_request_user_input: None, update_plan: None, \
+           image_generation: None, history: None, notes: None }"
+     && Prof.notes_tool_debug
+          { Prof.notes_enabled = None; notes_recent = Some Prof.Recent_none }
+        = "NotesToolConfig { enabled: None, recent: Some(None) }"
+     (* loader decode path: profile tools now shape-checked *)
+     && (let err_path src =
+           match T.parse src with
+           | Ok v -> (
+               match Ty.decode v with
+               | Error e -> Some (e.Ty.path, e.Ty.message)
+               | Ok _ -> None)
+           | Error _ -> None
+         in
+         err_path "[profiles.p.tools]\nhistory = 'yes'\n"
+         = Some
+             ( [ "profiles"; "p"; "tools"; "history" ],
+               "invalid type: string \"yes\", expected a boolean" )
+         && err_path "[profiles.p.tools.web_search]\ncontext_size = 'bogus'\n"
+            = Some
+                ( [ "profiles"; "p"; "tools"; "web_search" ],
+                  "data did not match any variant of untagged enum \
+                   WebSearchToolConfigInput" )
+         && err_path "[profiles.p]\ntools = 7\n"
+            = Some
+                ( [ "profiles"; "p"; "tools" ],
+                  "invalid type: integer `7`, expected struct ToolsToml" )
+         && err_path "[profiles.p]\napprovals_reviewer = 'bogus'\n"
+            = Some
+                ( [ "profiles"; "p"; "approvals_reviewer" ],
+                  "unknown variant `bogus`, expected `user` or \
+                   `auto_review`" )
+         && err_path "approvals_reviewer = 'bogus'\n"
+            = Some
+                ( [ "approvals_reviewer" ],
+                  "unknown variant `bogus`, expected `user` or \
+                   `auto_review`" )
+         && err_path "approvals_reviewer = 'guardian_subagent'\n" = None
+         && err_path "[profiles.p]\napprovals_reviewer = 'guardian_subagent'\n"
+            = None
+         && err_path "[profiles.p.tools]\nweb_search = true\nhistory = true\n"
+            = None));
 
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
