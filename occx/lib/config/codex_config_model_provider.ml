@@ -444,7 +444,7 @@ let opt_string raw key =
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a string for key `%s`"
-           (T.type_name v) key)
+           (T.unexpected v) key)
 
 let opt_bool raw key =
   match T.get key raw with
@@ -453,7 +453,7 @@ let opt_bool raw key =
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a boolean for key `%s`"
-           (T.type_name v) key)
+           (T.unexpected v) key)
 
 let opt_int raw key =
   match T.get key raw with
@@ -462,7 +462,7 @@ let opt_int raw key =
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected u64 for key `%s`"
-           (T.type_name v) key)
+           (T.unexpected v) key)
 
 let opt_string_map raw key =
   match T.get key raw with
@@ -475,13 +475,13 @@ let opt_string_map raw key =
             Error
               (Printf.sprintf
                  "invalid type: %s, expected a string for key `%s.%s`"
-                 (T.type_name v) key k)
+                 (T.unexpected v) key k)
       in
       go [] entries
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a map for key `%s`"
-           (T.type_name v) key)
+           (T.unexpected v) key)
 
 let string_list raw key =
   match T.get key raw with
@@ -494,13 +494,13 @@ let string_list raw key =
             Error
               (Printf.sprintf
                  "invalid type: %s, expected a string for key `%s`"
-                 (T.type_name v) key)
+                 (T.unexpected v) key)
       in
       go [] xs
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a sequence for key `%s`"
-           (T.type_name v) key)
+           (T.unexpected v) key)
 
 let decode_credential_export raw default_timeout =
   let* command = opt_string raw "command" in
@@ -534,7 +534,7 @@ let decode_aws raw =
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected struct \
-                               CredentialExportConfig" (T.type_name v))
+                               CredentialExportConfig" (T.unexpected v))
       in
       let* auth_refresh =
         match T.get "auth_refresh" t with
@@ -554,13 +554,13 @@ let decode_aws raw =
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected struct \
-                               AwsAuthRefreshConfig" (T.type_name v))
+                               AwsAuthRefreshConfig" (T.unexpected v))
       in
       Ok (Some ({ profile; region; credential_export; auth_refresh } : model_provider_aws_auth_info))
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct \
-                         ModelProviderAwsAuthInfo" (T.type_name v))
+                         ModelProviderAwsAuthInfo" (T.unexpected v))
 
 let decode_auth raw =
   match T.get "auth" raw with
@@ -587,7 +587,7 @@ let decode_auth raw =
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct \
-                         ModelProviderAuthInfo" (T.type_name v))
+                         ModelProviderAuthInfo" (T.unexpected v))
 
 let decode_capabilities raw =
   match T.get "capabilities" raw with
@@ -607,7 +607,7 @@ let decode_capabilities raw =
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected enum \
-                               RemoteCompactionSupport" (T.type_name v))
+                               RemoteCompactionSupport" (T.unexpected v))
       in
       Ok
         (Some
@@ -620,7 +620,7 @@ let decode_capabilities raw =
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct \
-                         ModelProviderCapabilities" (T.type_name v))
+                         ModelProviderCapabilities" (T.unexpected v))
 
 (* GatewayOAuthConfig (gateway_oauth.rs) is serde untagged with
    an expecting message: the OAuth settings variant
@@ -729,7 +729,7 @@ let decode_delivery t =
                         (Printf.sprintf
                            "invalid type: %s, expected a string for key \
                             `name`"
-                           (T.type_name value))
+                           (T.unexpected value))
                   | _ -> (
                       match T.get "scheme" d with
                       | Some value
@@ -738,7 +738,7 @@ let decode_delivery t =
                             (Printf.sprintf
                                "invalid type: %s, expected a string \
                                 for key `scheme`"
-                               (T.type_name value))
+                               (T.unexpected value))
                       | _ ->
                           Error
                             "missing field `kind` or `name` in gateway \
@@ -755,14 +755,14 @@ let decode_delivery t =
                     (Printf.sprintf
                        "invalid type: %s, expected a string for key \
                         `kind`"
-                       (T.type_name value))
+                       (T.unexpected value))
               | None ->
                   Error "missing field `kind` or `name` in gateway delivery")
           ))
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected enum \
-                         GatewayOAuthDelivery" (T.type_name v))
+                         GatewayOAuthDelivery" (T.unexpected v))
 
 let decode_gateway_oauth raw =
   match T.get "gateway_oauth" raw with
@@ -917,7 +917,7 @@ let decode_gateway_oauth raw =
            | Error () -> Error gateway_oauth_expecting))
   | Some v ->
       Error
-        (Printf.sprintf "invalid type: %s, expected %s" (T.type_name v)
+        (Printf.sprintf "invalid type: %s, expected %s" (T.unexpected v)
            gateway_oauth_expecting)
 
 let decode_provider raw =
@@ -960,7 +960,7 @@ let decode_provider raw =
             | Some v ->
                 Error
                   (Printf.sprintf "invalid type: %s, expected enum WireApi"
-                     (T.type_name v))
+                     (T.unexpected v))
           in
           let* capabilities = decode_capabilities raw in
           let* query_params = opt_string_map raw "query_params" in
@@ -1015,7 +1015,7 @@ let decode_provider raw =
   | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct ModelProviderInfo"
-           (T.type_name v))
+           (T.unexpected v))
 
 (* ---------- predicates (verbatim semantics) ---------- *)
 

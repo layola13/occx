@@ -311,7 +311,7 @@ let () =
          = Error expected)
        [
          ( "[shell_environment_policy]\nexclude = ['SECRET_*', 17]\n",
-           "invalid type: sequence element, expected a string at \
+           "invalid type: integer `17`, expected a string at \
             shell_environment_policy.exclude" );
          ( "[shell_environment_policy.filters]\n'SECRET_*' = 'keep'\n",
            "unknown variant `keep`, expected `include` or `exclude`" );

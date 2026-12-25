@@ -66,7 +66,7 @@ let decode_idp raw =
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected a string for key `%s`"
-                 (T.type_name v) key)
+                 (T.unexpected v) key)
         | None -> Ok None
       in
       let* issuer = string_field "issuer" in
@@ -83,7 +83,7 @@ let decode_idp raw =
             Error
               (Printf.sprintf
                  "invalid type: %s, expected enum McpEmaTokenEndpointAuthMethod"
-                 (T.type_name v))
+                 (T.unexpected v))
       in
       match (issuer, client_id) with
       | Some issuer, Some client_id ->
@@ -104,7 +104,7 @@ let decode_enterprise_managed_auth raw =
           Error
             (Printf.sprintf
                "invalid type: %s, expected struct McpServerIdpOAuthConfig"
-               (T.type_name v))
+               (T.unexpected v))
       | None -> Error "missing field `idp`")
 
 let is_project = function LS.Project _ -> true | _ -> false

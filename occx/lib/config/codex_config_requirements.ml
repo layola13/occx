@@ -3443,9 +3443,10 @@ let validate_remote_sandbox_config value =
                 ( "hostname_patterns",
                   fun () ->
                     match get "hostname_patterns" item with
-                    | Some (T.String _) ->
-                        err "invalid type: string, expected a sequence for \
+                    | Some (T.String _ as v) ->
+                        err "invalid type: %s, expected a sequence for \
                              `hostname_patterns`"
+                          (T.unexpected v)
                     | Some patterns -> (
                         match string_list_of_value patterns with
                         | None ->

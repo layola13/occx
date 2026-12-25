@@ -262,7 +262,7 @@ let decode_keybindings value =
               (Printf.sprintf
                  "invalid type: %s, expected a keybinding string or a list \
                   of keybinding strings"
-                 (T.type_name v))
+                 (T.unexpected v))
       in
       go [] xs
   | v ->
@@ -270,7 +270,7 @@ let decode_keybindings value =
         (Printf.sprintf
            "invalid type: %s, expected a keybinding string or a list of \
             keybinding strings"
-           (T.type_name v))
+           (T.unexpected v))
 
 (* contexts: (config key, upstream struct) *)
 let keymap_contexts =
@@ -335,13 +335,13 @@ let decode_keymap raw =
               (Printf.sprintf
                  "invalid type: %s, expected struct for keymap context \
                   `%s`"
-                 (T.type_name v) context)
+                 (T.unexpected v) context)
       in
       go_contexts [] [] contexts
   | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct TuiKeymap"
-           (T.type_name v))
+           (T.unexpected v))
 
 (* ---------- effects / rendering / mouse scroll ---------- *)
 

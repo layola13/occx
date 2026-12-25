@@ -82,6 +82,7 @@ module LayerSource = Codex_config.Codex_config_layer_source
 module McpText = Codex_config.Codex_config_mcp_text_rendering
 module DoctorAsm = Codex_config.Codex_config_doctor_assembly
 module HomeDir = Codex_config.Codex_config_home_directory
+module EmaAuth = Codex_config.Codex_config_ema_authority
 
 let failures = ref 0
 let checks = ref 0
@@ -4920,7 +4921,7 @@ all "inv" (fun src -> err src = gateway_err)
      && (match T.parse "gateway_oauth = 5\n" with
          | Ok v ->
              Prov.decode_provider v
-             = Error ("invalid type: integer, expected " ^ expecting)
+             = Error ("invalid type: integer `5`, expected " ^ expecting)
          | Error _ -> false)
      (* requirements validator: same accept set, field wording *)
      && List.for_all
@@ -5866,6 +5867,309 @@ all "inv" (fun src -> err src = gateway_err)
             "invalid type: floating point `-0`, expected struct \
              RawMcpServerRequirement");
 
+
+  (* round 34: serde Unexpected value spelling in the remaining
+     TOML decoders (round 33's long-tail item): model_provider,
+     mcp, permissions, tui, extensions, path/shell-env and ema
+     reported the bare type name; all 55 sites plus the hardcoded
+     hostname_patterns / shell-env sequence-element wordings now
+     share Codex_toml.unexpected.  70 exact pins. *)
+  check "round34 serde unexpected remaining decoders"
+    (let prov src msg =
+       match T.parse src with
+       | Ok v -> Prov.decode_provider v = Error msg
+       | Error _ -> false
+     in
+     let delivery src msg =
+       match T.parse src with
+       | Ok v -> Prov.decode_delivery v = Error msg
+       | Error _ -> false
+     in
+     let mcp src msg =
+       match T.parse src with
+       | Ok v -> Mcp.decode_mcp_server "s" v = Error msg
+       | Error _ -> false
+     in
+     let mcp_ema src msg =
+       match T.parse src with
+       | Ok v -> Mcp.decode_enterprise_managed_auth v = Error msg
+       | Error _ -> false
+     in
+     let shell src msg =
+       match T.parse src with
+       | Ok v ->
+           LT.validate_shell_environment_policy_filter_config v = Error msg
+       | Error _ -> false
+     in
+     let profiles src msg =
+       match T.parse src with
+       | Ok v ->
+           (match
+              LT.plan_profile_v2_migration ~codex_home:"/home/.codex"
+                ~profile:"work" v
+            with
+           | Error e -> e = msg
+           | Ok _ -> false)
+       | Error _ -> false
+     in
+     (* model_provider decode_provider (20) *)
+     List.for_all (fun (src, msg) -> prov src msg)
+       [
+         ( "name = 7\n",
+           "invalid type: integer `7`, expected a string for key `name`" );
+         ( "requires_openai_auth = 'yes'\n",
+           "invalid type: string \"yes\", expected a boolean for key \
+            `requires_openai_auth`" );
+         ( "request_max_retries = 1.5\n",
+           "invalid type: floating point `1.5`, expected u64 for key \
+            `request_max_retries`" );
+         ( "http_headers = {k = 7}\n",
+           "invalid type: integer `7`, expected a string for key \
+            `http_headers.k`" );
+         ( "http_headers = 7\n",
+           "invalid type: integer `7`, expected a map for key \
+            `http_headers`" );
+         ( "[auth]\ncommand = 'x'\nargs = [7]\n",
+           "invalid type: integer `7`, expected a string for key `args`" );
+         ( "[auth]\ncommand = 'x'\nargs = 'x'\n",
+           "invalid type: string \"x\", expected a sequence for key `args`" );
+         ( "[aws]\ncredential_export = 7\n",
+           "invalid type: integer `7`, expected struct \
+            CredentialExportConfig" );
+         ( "[aws]\nauth_refresh = 'x'\n",
+           "invalid type: string \"x\", expected struct AwsAuthRefreshConfig"
+         );
+         ( "aws = true\n",
+           "invalid type: boolean `true`, expected struct \
+            ModelProviderAwsAuthInfo" );
+         ( "auth = []\n",
+           "invalid type: sequence, expected struct ModelProviderAuthInfo" );
+         ( "[capabilities]\nremote_compaction = 7\n",
+           "invalid type: integer `7`, expected enum \
+            RemoteCompactionSupport" );
+         ( "capabilities = 'x'\n",
+           "invalid type: string \"x\", expected struct \
+            ModelProviderCapabilities" );
+         ( "wire_api = 7\n",
+           "invalid type: integer `7`, expected enum WireApi" );
+         ( "gateway_oauth = true\n",
+           "invalid type: boolean `true`, expected choose one gateway \
+            credential source: credential_export or OAuth settings \
+            (authorization_url, token_url, and client_id)" );
+         ( "name = 1979-05-27\n",
+           "invalid type: string \"1979-05-27\", expected a string for key \
+            `name`" );
+         ( "base_url = 2.5\n",
+           "invalid type: floating point `2.5`, expected a string for key \
+            `base_url`" );
+         ( "supports_websockets = []\n",
+           "invalid type: sequence, expected a boolean for key \
+            `supports_websockets`" );
+         ( "query_params = []\n",
+           "invalid type: sequence, expected a map for key `query_params`" );
+       ]
+     && Prov.decode_provider (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct ModelProviderInfo"
+     (* gateway delivery direct decode (4) *)
+     && List.for_all (fun (src, msg) -> delivery src msg)
+          [
+            ( "delivery = {kind = 'header', name = 7}\n",
+              "invalid type: integer `7`, expected a string for key `name`"
+            );
+            ( "delivery = {kind = 'header', name = 'x', scheme = 7}\n",
+              "invalid type: integer `7`, expected a string for key \
+               `scheme`" );
+            ( "delivery = {kind = 7, name = 'x'}\n",
+              "invalid type: integer `7`, expected a string for key `kind`"
+            );
+            ( "delivery = 'x'\n",
+              "invalid type: string \"x\", expected enum GatewayOAuthDelivery"
+            );
+          ]
+     (* mcp decode_mcp_server (18) *)
+     && List.for_all (fun (src, msg) -> mcp src msg)
+          [
+            ( "command = 7\n",
+              "invalid type: integer `7`, expected a string for key \
+               `command`" );
+            ( "enabled = 'yes'\n",
+              "invalid type: string \"yes\", expected a boolean for key \
+               `enabled`" );
+            ( "args = [7]\n",
+              "invalid type: integer `7`, expected a string for key `args`" );
+            ( "args = 'x'\n",
+              "invalid type: string \"x\", expected a sequence for key \
+               `args`" );
+            ( "env = {k = true}\n",
+              "invalid type: boolean `true`, expected a string for key \
+               `env.k`" );
+            ("env = 7\n", "invalid type: integer `7`, expected a map for key `env`");
+            ( "env_vars = [7]\n",
+              "invalid type: integer `7`, expected enum McpServerEnvVar" );
+            ( "env_vars = 'x'\n",
+              "invalid type: string \"x\", expected a sequence for key \
+               `env_vars`" );
+            ( "oauth = 'x'\n",
+              "invalid type: string \"x\", expected struct \
+               McpServerOAuthConfig" );
+            ( "tools = {t = 7}\n",
+              "invalid type: integer `7`, expected struct \
+               McpServerToolConfig for key `tools.t`" );
+            ( "tools = 7\n",
+              "invalid type: integer `7`, expected a map for key `tools`" );
+            ( "auth = 7\n",
+              "invalid type: integer `7`, expected enum McpServerAuth" );
+            ( "startup_timeout_sec = 'x'\n",
+              "invalid type: string \"x\", expected f64 for key \
+               `startup_timeout_sec`" );
+            ( "startup_timeout_ms = 1.5\n",
+              "invalid type: floating point `1.5`, expected u64 for key \
+               `startup_timeout_ms`" );
+            ( "startup_readiness = 7\n",
+              "invalid type: integer `7`, expected enum McpStartupReadiness"
+            );
+            ( "default_tools_approval_mode = true\n",
+              "invalid type: boolean `true`, expected enum AppToolApproval"
+            );
+            ( "cwd = 2.5\n",
+              "invalid type: floating point `2.5`, expected a string for \
+               key `cwd`" );
+          ]
+     && Mcp.decode_mcp_server "s" (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct McpServerConfig"
+     (* mcp ema + ema authority (7) *)
+     && List.for_all (fun (src, msg) -> mcp_ema src msg)
+          [
+            ( "[idp]\nissuer = 7\nclient_id = 'c'\n",
+              "invalid type: integer `7`, expected a string for key \
+               `issuer`" );
+            ( "[idp]\nissuer = 'i'\nclient_id = 'c'\n\
+               token_endpoint_auth_method = 7\n",
+              "invalid type: integer `7`, expected enum \
+               McpEmaTokenEndpointAuthMethod" );
+            ( "idp = 'x'\n",
+              "invalid type: string \"x\", expected struct \
+               McpServerIdpOAuthConfig" );
+          ]
+     && EmaAuth.decode_idp
+          (T.Table [ ("issuer", T.Integer 7L); ("client_id", T.String "c") ])
+        = Error "invalid type: integer `7`, expected a string for key `issuer`"
+     && EmaAuth.decode_idp
+          (T.Table
+             [
+               ("issuer", T.String "i");
+               ("client_id", T.String "c");
+               ("token_endpoint_auth_method", T.Boolean true);
+             ])
+        = Error
+            "invalid type: boolean `true`, expected enum \
+             McpEmaTokenEndpointAuthMethod"
+     && EmaAuth.decode_enterprise_managed_auth
+          (T.Table [ ("idp", T.Array []) ])
+        = Error
+            "invalid type: sequence, expected struct McpServerIdpOAuthConfig"
+     && EmaAuth.decode_idp
+          (T.Table [ ("issuer", T.String "i"); ("client_id", T.Array []) ])
+        = Error "invalid type: sequence, expected a string for key `client_id`"
+     (* permissions (2) *)
+     && Perm.decode_profile (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct PermissionProfileToml"
+     && Perm.decode_profile (T.Float 2.5)
+        = Error
+            "invalid type: floating point `2.5`, expected struct \
+             PermissionProfileToml"
+     (* tui keymap (5) *)
+     && Tui.decode_keybindings (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected a keybinding string or a \
+             list of keybinding strings"
+     && Tui.decode_keybindings (T.Array [ T.Boolean true ])
+        = Error
+            "invalid type: boolean `true`, expected a keybinding string or \
+             a list of keybinding strings"
+     && Tui.decode_keybindings (T.Table [])
+        = Error
+            "invalid type: map, expected a keybinding string or a list of \
+             keybinding strings"
+     && Tui.decode_keymap (T.Table [ ("global", T.Integer 7L) ])
+        = Error
+            "invalid type: integer `7`, expected struct for keymap context \
+             `global`"
+     && Tui.decode_keymap (T.String "x")
+        = Error "invalid type: string \"x\", expected struct TuiKeymap"
+     (* extensions (4) *)
+     && Ext.decode_hooks_toml (T.Integer 7L)
+        = Error "invalid type: integer `7`, expected struct HooksToml"
+     && Ext.decode_hooks_toml (T.Array [])
+        = Error "invalid type: sequence, expected struct HooksToml"
+     && (match T.parse "[domains]\n\"example.com\" = 7\n" with
+         | Ok v ->
+             Ext.decode_application_network v
+             = Error
+                 "invalid type: integer `7`, expected enum \
+                  NetworkDomainPermissionToml for domain `example.com`"
+         | Error _ -> false)
+     && (match T.parse "domains = 'x'\n" with
+         | Ok v ->
+             Ext.decode_application_network v
+             = Error
+                 "invalid type: string \"x\", expected a map for key `domains`"
+         | Error _ -> false)
+     (* shell environment policy filter config (5) *)
+     && List.for_all (fun (src, msg) -> shell src msg)
+          [
+            ( "[shell_environment_policy]\nexclude = 'x'\n",
+              "invalid type: string \"x\", expected a sequence" );
+            ( "[shell_environment_policy]\nexclude = [7]\n",
+              "invalid type: integer `7`, expected a string at \
+               shell_environment_policy.exclude" );
+            ( "[shell_environment_policy]\ninclude_only = [true]\n",
+              "invalid type: boolean `true`, expected a string at \
+               shell_environment_policy.include_only" );
+            ( "[shell_environment_policy.filters]\nPATH = 7\n",
+              "invalid type: integer `7`, expected enum \
+               ShellEnvironmentPolicyFilter" );
+            ( "[shell_environment_policy]\nfilters = 'x'\n",
+              "invalid type: string \"x\", expected a map" );
+          ]
+     (* legacy profiles migration (3) *)
+     && List.for_all (fun (src, msg) -> profiles src msg)
+          [
+            ( "[profiles]\nwork = 7\n",
+              "invalid type: integer `7`, expected struct ConfigProfile for \
+               key `profiles.work`" );
+            ( "profiles = 7\n",
+              "invalid type: integer `7`, expected a map for key `profiles`"
+            );
+            ( "[profiles]\nwork = 'x'\n",
+              "invalid type: string \"x\", expected struct ConfigProfile for \
+               key `profiles.work`" );
+          ]
+     (* requirements hostname_patterns hardcoded wording (2) *)
+     && (match
+           T.parse
+             "remote_sandbox_config = [{hostname_patterns = \
+              '*.example.com'}]\n"
+         with
+         | Ok v ->
+             Req.validate_requirements_toml v
+             = Error
+                 "invalid type: string \"*.example.com\", expected a \
+                  sequence for `hostname_patterns`"
+         | Error _ -> false)
+     && (match
+           T.parse
+             "remote_sandbox_config = [{hostname_patterns = \"a\\\"b\"}]\n"
+         with
+         | Ok v ->
+             Req.validate_requirements_toml v
+             = Error
+                 "invalid type: string \"a\\\"b\", expected a sequence for \
+                  `hostname_patterns`"
+         | Error _ -> false));
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

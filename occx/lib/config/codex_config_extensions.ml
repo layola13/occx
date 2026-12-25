@@ -91,7 +91,7 @@ let decode_hooks_toml raw =
   | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct HooksToml"
-           (T.type_name v))
+           (T.unexpected v))
 
 let hook_handler_count hooks =
   List.fold_left
@@ -556,13 +556,13 @@ let decode_application_network raw =
               (Printf.sprintf
                  "invalid type: %s, expected enum \
                   NetworkDomainPermissionToml for domain `%s`"
-                 (T.type_name v) domain)
+                 (T.unexpected v) domain)
       in
       go [] entries
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a map for key `domains`"
-           (T.type_name v))
+           (T.unexpected v))
 
 type application_storage_requirements = {
   default_project_parent : string option;

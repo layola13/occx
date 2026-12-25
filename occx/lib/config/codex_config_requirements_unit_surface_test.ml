@@ -756,7 +756,7 @@ let () =
                ['bogus']}]\n",
               "unknown variant `bogus` for `allowed_sandbox_modes`" );
             ( "remote_sandbox_config = [{hostname_patterns = 'x'}]\n",
-              "invalid type: string, expected a sequence for \
+              "invalid type: string \"x\", expected a sequence for \
                `hostname_patterns`" );
             ( "remote_sandbox_config = [{}]\n",
               "missing field `hostname_patterns` in \
@@ -815,7 +815,7 @@ let () =
               "unknown variant `bogus` for `allowed_sandbox_modes`" );
             ( "remote_sandbox_config = [{hostname_patterns = 'x', \
                allowed_sandbox_modes = ['bogus']}]\n",
-              "invalid type: string, expected a sequence for \
+              "invalid type: string \"x\", expected a sequence for \
                `hostname_patterns`" );
             ( "[application]\nbogus = 1\n[application.network]\n\
                enabled = 'yes'\n",
@@ -2025,7 +2025,7 @@ let () =
      && invalid_exact
           "[[remote_sandbox_config]]\nhostname_patterns = '*.org'\n\
            allowed_sandbox_modes = ['read-only']\n"
-          "invalid type: string, expected a sequence for `hostname_patterns`");
+          "invalid type: string \"*.org\", expected a sequence for `hostname_patterns`");
 
   check "remote_sandbox_config_first_match_overrides_top_level"
     (let source = Req.Legacy_managed_config_toml_from_mdm in

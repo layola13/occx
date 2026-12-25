@@ -183,7 +183,7 @@ let opt_string raw key =
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a string for key `%s`"
-           (T.type_name v) key)
+           (T.unexpected v) key)
 
 let opt_bool raw key =
   match T.get key raw with
@@ -192,7 +192,7 @@ let opt_bool raw key =
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a boolean for key `%s`"
-           (T.type_name v) key)
+           (T.unexpected v) key)
 
 let opt_string_list raw key =
   match T.get key raw with
@@ -205,13 +205,13 @@ let opt_string_list raw key =
             Error
               (Printf.sprintf
                  "invalid type: %s, expected a string for key `%s`"
-                 (T.type_name v) key)
+                 (T.unexpected v) key)
       in
       go [] xs
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a sequence for key `%s`"
-           (T.type_name v) key)
+           (T.unexpected v) key)
 
 let opt_string_map raw key =
   match T.get key raw with
@@ -224,13 +224,13 @@ let opt_string_map raw key =
             Error
               (Printf.sprintf
                  "invalid type: %s, expected a string for key `%s.%s`"
-                 (T.type_name v) key k)
+                 (T.unexpected v) key k)
       in
       go [] entries
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a map for key `%s`"
-           (T.type_name v) key)
+           (T.unexpected v) key)
 
 let decode_env_vars raw =
   match T.get "env_vars" raw with
@@ -256,13 +256,13 @@ let decode_env_vars raw =
         | v :: _ ->
             Error
               (Printf.sprintf "invalid type: %s, expected enum \
-                               McpServerEnvVar" (T.type_name v))
+                               McpServerEnvVar" (T.unexpected v))
       in
       go [] xs
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a sequence for key \
-                         `env_vars`" (T.type_name v))
+                         `env_vars`" (T.unexpected v))
 
 let decode_oauth raw =
   match T.get "oauth" raw with
@@ -318,7 +318,7 @@ let decode_oauth raw =
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct \
-                         McpServerOAuthConfig" (T.type_name v))
+                         McpServerOAuthConfig" (T.unexpected v))
 
 let decode_tools raw =
   match T.get "tools" raw with
@@ -351,13 +351,13 @@ let decode_tools raw =
               (Printf.sprintf
                  "invalid type: %s, expected struct McpServerToolConfig \
                   for key `tools.%s`"
-                 (T.type_name v) name)
+                 (T.unexpected v) name)
       in
       go [] entries
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected a map for key `tools`"
-           (T.type_name v))
+           (T.unexpected v))
 
 let throw_if_set transport field = function
   | None -> Ok ()
@@ -397,7 +397,7 @@ let decode_mcp_server name raw =
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected enum McpServerAuth"
-                 (T.type_name v))
+                 (T.unexpected v))
       in
       let timeout key =
         match T.get key raw with
@@ -407,7 +407,7 @@ let decode_mcp_server name raw =
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected f64 for key `%s`"
-                 (T.type_name v) key)
+                 (T.unexpected v) key)
       in
       let* startup_timeout_sec = timeout "startup_timeout_sec" in
       let* startup_timeout_ms =
@@ -417,7 +417,7 @@ let decode_mcp_server name raw =
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected u64 for key \
-                               `startup_timeout_ms`" (T.type_name v))
+                               `startup_timeout_ms`" (T.unexpected v))
       in
       let startup_timeout_sec =
         match (startup_timeout_sec, startup_timeout_ms) with
@@ -440,7 +440,7 @@ let decode_mcp_server name raw =
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected enum \
-                               McpStartupReadiness" (T.type_name v))
+                               McpStartupReadiness" (T.unexpected v))
       in
       let* supports_parallel_tool_calls =
         opt_bool raw "supports_parallel_tool_calls"
@@ -466,7 +466,7 @@ let decode_mcp_server name raw =
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected enum \
-                               AppToolApproval" (T.type_name v))
+                               AppToolApproval" (T.unexpected v))
       in
       let* enabled_tools = opt_string_list raw "enabled_tools" in
       let* disabled_tools = opt_string_list raw "disabled_tools" in
@@ -612,7 +612,7 @@ let decode_mcp_server name raw =
   | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct McpServerConfig"
-           (T.type_name v))
+           (T.unexpected v))
 
 (* ---------- EMA (mcp_ema.rs) ---------- *)
 
@@ -669,7 +669,7 @@ let decode_enterprise_managed_auth raw =
                       (Printf.sprintf
                          "invalid type: %s, expected enum \
                           McpEmaTokenEndpointAuthMethod"
-                         (T.type_name v))
+                         (T.unexpected v))
               in
               match (issuer, client_id) with
               | Some issuer, Some client_id ->
@@ -690,7 +690,7 @@ let decode_enterprise_managed_auth raw =
           Error
             (Printf.sprintf
                "invalid type: %s, expected struct McpServerIdpOAuthConfig"
-               (T.type_name v))
+               (T.unexpected v))
       | None -> Error "missing field `idp`")
 
 (* McpEmaCancellation: cooperative cancellation flag *)

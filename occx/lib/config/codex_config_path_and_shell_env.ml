@@ -776,13 +776,17 @@ let validate_shell_environment_policy_filter_config value =
             else
               Error
                 (Printf.sprintf
-                   "invalid type: sequence element, expected a string at \
+                   "invalid type: %s, expected a string at \
                     shell_environment_policy.%s"
+                   (T.unexpected
+                      (List.find
+                         (function T.String _ -> false | _ -> true)
+                         xs))
                    key)
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected a sequence"
-                 (T.type_name v))
+                 (T.unexpected v))
       in
       let ( let* ) = Result.bind in
       let* exclude = string_list "exclude" in
@@ -807,13 +811,13 @@ let validate_shell_environment_policy_filter_config value =
                     (Printf.sprintf
                        "invalid type: %s, expected enum \
                         ShellEnvironmentPolicyFilter"
-                       (T.type_name v))
+                       (T.unexpected v))
             in
             go [] entries
         | Some v ->
             Error
               (Printf.sprintf "invalid type: %s, expected a map"
-                 (T.type_name v))
+                 (T.unexpected v))
       in
       validate_shell_environment_policy_toml
         {
@@ -1303,12 +1307,12 @@ let plan_profile_v2_migration ~codex_home ~profile base_config =
               (Printf.sprintf
                  "invalid type: %s, expected struct ConfigProfile for key \
                   `profiles.%s`"
-                 (T.type_name v) profile))
+                 (T.unexpected v) profile))
     | Some v ->
         Error
           (Printf.sprintf "invalid type: %s, expected a map for key \
                            `profiles`"
-             (T.type_name v))
+             (T.unexpected v))
   in
   let* () =
     match settings with

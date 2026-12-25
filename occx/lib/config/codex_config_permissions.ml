@@ -171,7 +171,7 @@ let decode_profile raw =
   | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct \
-                         PermissionProfileToml" (T.type_name v))
+                         PermissionProfileToml" (T.unexpected v))
 
 let is_credentials_only p =
   p.credentials <> None

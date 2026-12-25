@@ -7239,3 +7239,63 @@ HOME="" is treated as no home; valid/decode_ok boolean helpers
 remain where the exact value is already pinned by sibling
 assertions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 34 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: serde Unexpected value spelling in the remaining TOML
+decoders (round 33's long-tail item).  70 new exact pins in one
+new check (20 model_provider decode_provider, 4 gateway delivery
+direct decode, 18 mcp decode_mcp_server, 7 mcp-ema / ema
+authority, 2 permissions profile, 5 tui keymap, 4 extensions
+hooks/application-network, 5 shell-environment-policy filter
+config, 3 legacy profiles migration, 2 requirements
+hostname_patterns), plus 5 existing pins updated from bare type
+names to the exact spelling (1 config_test gateway_oauth,
+3 requirements-unit hostname_patterns, 1 loader-unit shell-env
+sequence element).
+
+Production fixes from the deepened pins:
+- model_provider (20 sites), mcp (19), permissions (1), tui (4),
+  extensions (3), path/shell-env (5) and ema authority (3)
+  reported the bare type name ("invalid type: integer, expected
+  enum WireApi", "invalid type: string, expected struct
+  McpServerConfig"); serde reports the value.  All 55 sites now
+  use Codex_toml.unexpected; no T.type_name call remains in the
+  config track.
+- Two hardcoded wordings fixed the same way: the requirements
+  validator's hostname_patterns ("invalid type: string, expected
+  a sequence") now spells the string value, and the shell-env
+  filter config's "invalid type: sequence element" now spells
+  the first ill-typed element.
+
+ococ overlap registration (registration only, no linking):
+serde Unexpected spelling has no verified ococ counterpart
+(round 33 registration stands); no reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune build/runtest
+-j 2): config_test 248, upstream 147 (146 consistent / 1 drift /
+0 blocked), requirements 160/160, loader 92/92, misc 135/135,
+cloud 59/59, model-provider 47/47.  Remaining: 0 unregistered,
+0 blocked.  Long tail, honestly: the requirements validator's
+field-level "invalid type for `x`, expected ..." wordings carry
+no Unexpected value; JSON-side decoders (cloud backend
+fragments, plugin archive download, loader ModelsResponse)
+still report "invalid type: expected ..." with no value
+spelling; duplicate keys in a programmatically built raw table
+are not modeled as serde duplicate-field errors; Rust Debug
+grapheme-extend (combining mark) escaping and the datetime
+Unexpected spelling follow the config-decode convention rather
+than a verified toml-crate probe; BTreeMap-valued fields other
+than application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.
