@@ -6442,3 +6442,60 @@ checks, all pass (405 + 3 new).  Remaining core guardian: none;
 next sweep candidates guardian_review.rs + context/guardian_*
 fragments, then ext/guardian-reviewer residual.  No push
 (integrator).
+
+## Completeness deepening round 38: guardian host adapters + context fragments (2026-12-25)
+
+Census at 7f150ae3 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 37 left guardian_review.rs +
+context/guardian_* fragments, then ext/guardian-reviewer residual;
+deepened guardian_review.rs and all ten context fragments, 78
+bodies semantic 1:1 in
+codex_guardian_host_fragment_semantics.ml (851 lines, semantic
+name, <= 2,000): guardian_review.rs 11 (exec_output_matcher over
+the executed-tool-calls registry, record_guardian_usage persist
+single item, guardian_usage_item RawResponseCompleted with
+attribution+usage present and metadata absent, RecordedReviewMode
+root_evidence transcript-only, reviewer_headers provider-selected
+model + x-codex-guardian: reviewer, ShadowVariant label,
+ReviewPreparationError display x5 verbatim, OptionalReviewInputs
+default, review_input_tokens negative-estimate saturates,
+PreparedAssessment shadow_mail default None, SHADOW_MAIL_TOKENS
+10,000-128=9,872; AttachedReviewer/PreparedAssessment/ShadowMail/
+ShadowEvidenceSource trait surfaces as callback records),
+context-fragments fragment.rs shared 4 (render empty-marker
+passthrough + marked InputText wrap + non-text passthrough,
+matches_text, matches_marked_text trim + ASCII case-insensitive,
+into_text), guardian_approved_action.rs 6 (manual-approval kind/
+prefix reused from transcript module, exact-action body verbatim),
+guardian_assistant_context.rs 7 (retained budget gate via
+context-preparation module before original rendering, incomplete
+renders None), guardian_budget_omission.rs 5 (marked omission
+body verbatim), guardian_conversation_history.rs 5 (override >
+reused conversation-history prompt), guardian_followup_review_
+reminder.rs 5 (reused reminder, threshold arm), guardian_node_
+repl_policy.rs 6 (from_messages auto-review policy),
+guardian_policy.rs 6, guardian_retained_instructions.rs 6
+(Tokens(900) byte budget 3,600, at-limit admitted, over-limit
+InvalidRequest wording verbatim), guardian_review_evidence.rs 6
+(PreviousReviews markers <guardian_sync_review>), guardian_sender_
+messages.rs 11 (fragment impl 5, render_elastic via reused elastic
+limits/bytes with empty-stays-empty, sender_text factored {header
+source/scope/storage/empty notices, JSON-escaped vs raw measure +
+framing charge, newest-first user admission with omission/stop
+arms, assistant admission inside remaining + per-exchange
+remainder, oldest-first assembly + incomplete-assistant notice};
+fixed form 3 exchanges / 900 bytes).  Production deviation fixed
+in this round's module before landing: sender exchange order
+(prepending during newest-first selection inverted assembly;
+selftest caught it, now upstream Vec order).  Host effects
+(rollout persistence, provider model selection, token estimation,
+trait implementations) enter as injected callbacks; no platform
+arms, platform_verified = false.  Approximations in module header
+(synchronous async boundary, opaque projections, Weak as option,
+OCaml int for usize, byte-wise serde_json escaped length).  ococ
+overlap registered only: no ococ guardian host/fragment code.
+Build: TMPDIR=~/workspace/.tmp-cache/sandbox38 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r38 selftest exe green;
+selftest 411 checks, all pass (408 + 3 new).  Remaining: ext/
+guardian-reviewer residual next.  No push (integrator).
