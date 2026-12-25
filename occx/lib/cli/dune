@@ -94,5 +94,5 @@
 
 (executable
  (name codex_cli_selftest)
- (modules codex_cli_selftest)
+ (modules codex_cli_selftest codex_cli_sandbox_argument_probes)
  (libraries codex_cli_parse))

@@ -1953,9 +1953,15 @@ let parse root argv =
     in
     let check_value a v =
       (* clap NonEmptyStringValueParser: an empty value is
-         reported as no value supplied (queue --message ''). *)
-      if a.value_parser = Non_empty_string && v = "" then
-        raise_err (err_missing_value a);
+         reported as no value supplied (queue --message '').
+         A ValueEnum (possible_values) arg likewise reports an
+         empty value as none supplied, not as an invalid value
+         (oracle: -s '' / --sandbox= / -a '' all exit 2 with
+         "a value is required ... but none was supplied"). *)
+      if
+        v = ""
+        && (a.value_parser = Non_empty_string || a.possible_values <> [])
+      then raise_err (err_missing_value a);
       let v =
         match a.possible_values with
         | [] -> v
@@ -2014,6 +2020,17 @@ let parse root argv =
       let idx = !seen_positional in
       match List.nth_opt specs idx with
       | Some p when not p.ptrailing_var_arg ->
+          (* Empty ValueEnum positional: none supplied, as for
+             option values (oracle: completion '' ). *)
+          if v = "" && p.ppossible_values <> [] then
+            raise_err
+              (Error
+                 (Printf.sprintf
+                    "error: a value is required for '%s' but none was \
+                     supplied\n  [possible values: %s]\n\nFor more \
+                     information, try '--help'.\n"
+                    (positional_usage p)
+                    (String.concat ", " p.ppossible_values)));
           let v =
             match p.ppossible_values with
             | [] -> v
@@ -2699,6 +2716,28 @@ let parse root argv =
           | Some q -> q.pconflicts_with
           | None -> [])
     in
+    (* Conflicts are level-local in clap: an arg supplied before
+       the subcommand and a conflicting arg supplied after it do
+       not conflict (root --approve-for-me + exec -s read-only
+       parses; the sandbox trio is then resolved by
+       inherit_exec_root_options / apply_subcommand_overrides).
+       Only this level's own occurrences, plus inherited global
+       args (which clap propagates into the child matcher),
+       take part.  Ancestor validation therefore also sees only
+       its own level, so a root-level conflict reports the root
+       usage even when a subcommand follows. *)
+    let conflict_ids =
+      dedup_displays
+        (List.filter
+           (fun id ->
+             List.exists (fun a -> a.id = id) inherited_globals)
+           inherited_ids
+        @ !present_order
+        @
+        if !sub_result = None then
+          List.map (fun o -> o.arg_id) occurrences
+        else [])
+    in
     List.iter
       (fun subject_id ->
         let partners =
@@ -2707,14 +2746,14 @@ let parse root argv =
               other_id <> subject_id
               && (List.mem other_id (conflicts_of subject_id)
                  || List.mem subject_id (conflicts_of other_id)))
-            present_all_ids
+            conflict_ids
         in
         match partners with
         | other_id :: _ ->
             (* Only the earlier of the pair is the subject; the
                iteration reaches it first, so raise here. *)
             let usage_extra =
-              present_all_ids
+              conflict_ids
               |> List.filter (fun id -> id <> other_id)
               |> List.map display_of_present_id
             in
@@ -2724,7 +2763,7 @@ let parse root argv =
                  ~other:(error_display_of_id other_id)
                  ~usage_extra)
         | [] -> ())
-      present_all_ids;
+      conflict_ids;
     (* Clap's required set, in gather order.  Plain required
        args seed the set in declaration order with their
        requires closure (breadth-first) inserted before them

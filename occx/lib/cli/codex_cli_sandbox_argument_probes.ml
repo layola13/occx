@@ -1,0 +1,279 @@
+(* Resident negative/positive probes for the CLI sandbox
+   argument surface (sandbox full-logic scan, cli track):
+   -s/--sandbox three modes, -a/--ask-for-approval two modes,
+   --full-auto removal, --approve-for-me / --not-so-yolo,
+   --dangerously-bypass-approvals-and-sandbox / --yolo,
+   codex sandbox subcommand (--sandbox-state-json,
+   -P/--permission-profile, argv0 helper identity), exec-mode
+   approval rejection (never hangs waiting for a human), and
+   illegal-value error wording / exit code 2.
+
+   Every expectation was oracle-probed against
+   /opt/hatch-image/bin/codex (0.164.0-alpha.9) and cross-checked
+   against upstream shared_options.rs / sandbox_mode_cli_arg.rs /
+   approval_mode_cli_arg.rs / cli/src/lib.rs LinuxSandboxCommand.
+   The exec sandbox-outside-write failure itself is exercised
+   by the sandbox track (bwrap read-only mount); here the cli
+   half is pinned: exec approval requests are rejected
+   immediately with the upstream wording, so a sandboxed write
+   failure returns to the model instead of prompting. *)
+
+open Codex_cli_parse
+
+let contains hay needle =
+  let n = String.length needle and h = String.length hay in
+  let rec go i = i + n <= h && (String.sub hay i n = needle || go (i + 1)) in
+  n = 0 || go 0
+
+let is_error_with argv substr =
+  match parse argv with
+  | Error msg -> exit_code (Error msg) = 2 && contains msg substr
+  | _ -> false
+
+let parsed argv = match parse argv with Parsed m -> Some m | _ -> None
+
+let flag argv id =
+  match parsed argv with
+  | Some m -> Clap.get_flag m id
+  | None -> false
+
+let one argv id =
+  match parsed argv with
+  | Some m -> Clap.get_one m id
+  | None -> None
+
+let invalid_sandbox =
+  "error: invalid value 'bogus' for '--sandbox <SANDBOX_MODE>'\n  \
+   [possible values: read-only, workspace-write, danger-full-access]"
+
+let missing_sandbox =
+  "error: a value is required for '--sandbox <SANDBOX_MODE>' but none \
+   was supplied\n  [possible values: read-only, workspace-write, \
+   danger-full-access]"
+
+let invalid_approval =
+  "error: invalid value 'bogus' for '--ask-for-approval \
+   <APPROVAL_POLICY>'\n  [possible values: on-request, never]"
+
+let probes () =
+  [
+    (* -s three modes, root and exec, attached/equal forms *)
+    ( "sandbox read-only root",
+      one [ "-s"; "read-only"; "hi" ] "sandbox_mode" = Some "read-only" );
+    ( "sandbox workspace-write exec",
+      one [ "exec"; "-s"; "workspace-write"; "hi" ] "sandbox_mode"
+      = Some "workspace-write" );
+    ( "sandbox danger-full-access attached",
+      one [ "-sdanger-full-access"; "hi" ] "sandbox_mode"
+      = Some "danger-full-access" );
+    ( "sandbox equal form",
+      one [ "--sandbox=read-only"; "hi" ] "sandbox_mode" = Some "read-only"
+    );
+    (* illegal -s values: wording + exit 2, case/underscore rejected *)
+    ("sandbox bogus root", is_error_with [ "-s"; "bogus"; "hi" ] invalid_sandbox);
+    ( "sandbox bogus exec",
+      is_error_with [ "exec"; "-s"; "bogus"; "hi" ] invalid_sandbox );
+    ( "sandbox bogus before exec",
+      is_error_with [ "-s"; "bogus"; "exec"; "hi" ] invalid_sandbox );
+    ( "sandbox case sensitive",
+      is_error_with [ "-s"; "READ-ONLY"; "hi" ]
+        "invalid value 'READ-ONLY' for '--sandbox <SANDBOX_MODE>'" );
+    ( "sandbox underscore similar tip",
+      is_error_with [ "-s"; "read_only"; "hi" ]
+        "tip: a similar value exists: 'read-only'" );
+    ("sandbox missing value", is_error_with [ "-s" ] missing_sandbox);
+    ("sandbox empty separate", is_error_with [ "-s"; ""; "hi" ] missing_sandbox);
+    ("sandbox empty equal", is_error_with [ "--sandbox="; "hi" ] missing_sandbox);
+    ( "sandbox duplicate",
+      is_error_with
+        [ "--sandbox"; "read-only"; "--sandbox"; "workspace-write"; "hi" ]
+        "the argument '--sandbox <SANDBOX_MODE>' cannot be used multiple \
+         times" );
+    (* -a two modes only; legacy untrusted/on-failure rejected *)
+    ( "approval on-request",
+      one [ "-a"; "on-request"; "hi" ] "approval_policy"
+      = Some "on-request" );
+    ("approval never", one [ "-anever"; "hi" ] "approval_policy" = Some "never");
+    ("approval bogus", is_error_with [ "-a"; "bogus"; "hi" ] invalid_approval);
+    ( "approval untrusted rejected",
+      is_error_with [ "-a"; "untrusted"; "hi" ]
+        "[possible values: on-request, never]" );
+    ( "approval on-failure rejected",
+      is_error_with [ "-a"; "on-failure"; "hi" ]
+        "[possible values: on-request, never]" );
+    ( "approval empty equal",
+      is_error_with [ "--ask-for-approval="; "hi" ]
+        "a value is required for '--ask-for-approval <APPROVAL_POLICY>'" );
+    ( "approval not an exec flag",
+      is_error_with [ "exec"; "-a"; "never"; "hi" ]
+        "error: unexpected argument '-a' found" );
+    (* --full-auto removed upstream: unexpected argument, both levels *)
+    ( "full-auto removed root",
+      is_error_with [ "--full-auto"; "hi" ]
+        "error: unexpected argument '--full-auto' found" );
+    ( "full-auto removed exec",
+      is_error_with [ "exec"; "--full-auto"; "hi" ]
+        "error: unexpected argument '--full-auto' found" );
+    (* approve-for-me / bypass aliases and same-level conflicts *)
+    ("approve-for-me flag", flag [ "--approve-for-me"; "hi" ] "auto_review");
+    ("not-so-yolo alias", flag [ "--not-so-yolo"; "hi" ] "auto_review");
+    ( "yolo alias",
+      flag [ "--yolo"; "hi" ] "dangerously_bypass_approvals_and_sandbox" );
+    ( "bypass long flag",
+      flag
+        [ "--dangerously-bypass-approvals-and-sandbox"; "hi" ]
+        "dangerously_bypass_approvals_and_sandbox" );
+    ( "conflict sandbox approve root",
+      is_error_with [ "--sandbox"; "read-only"; "--approve-for-me"; "hi" ]
+        "the argument '--sandbox <SANDBOX_MODE>' cannot be used with \
+         '--approve-for-me'" );
+    ( "conflict approve bypass root",
+      is_error_with
+        [ "--approve-for-me"; "--dangerously-bypass-approvals-and-sandbox";
+          "hi" ]
+        "the argument '--approve-for-me' cannot be used with \
+         '--dangerously-bypass-approvals-and-sandbox'" );
+    ( "conflict approval bypass root",
+      is_error_with
+        [ "-a"; "never"; "--dangerously-bypass-approvals-and-sandbox"; "hi" ]
+        "the argument '--ask-for-approval <APPROVAL_POLICY>' cannot be \
+         used with '--dangerously-bypass-approvals-and-sandbox'" );
+    ( "conflict approval approve root",
+      is_error_with [ "-a"; "never"; "--approve-for-me"; "hi" ]
+        "cannot be used with '--approve-for-me'" );
+    ( "conflict sandbox approve exec",
+      is_error_with [ "exec"; "-s"; "read-only"; "--approve-for-me"; "hi" ]
+        "Usage: codex exec [OPTIONS] [PROMPT]" );
+    ( "conflict root pair reports root usage",
+      is_error_with [ "-s"; "read-only"; "--approve-for-me"; "exec"; "hi" ]
+        "Usage: codex [OPTIONS] [PROMPT]" );
+    (* cross-level trio: no clap conflict, resolution by order *)
+    ( "cross approve then exec sandbox parses",
+      parsed [ "--approve-for-me"; "exec"; "-s"; "read-only"; "hi" ] <> None
+    );
+    ( "cross approve then exec sandbox keeps explicit mode",
+      one [ "--approve-for-me"; "exec"; "-s"; "read-only"; "hi" ]
+        "sandbox_mode"
+      = Some "read-only" );
+    ( "cross approve then exec sandbox keeps on-request approval",
+      one [ "--approve-for-me"; "exec"; "-s"; "read-only"; "hi" ]
+        "approval_policy"
+      = Some "on-request" );
+    ( "cross approve then exec sandbox expands auto reviewer",
+      match
+        parsed [ "--approve-for-me"; "exec"; "-s"; "read-only"; "hi" ]
+      with
+      | Some m ->
+          List.mem "approvals_reviewer=\"auto_review\""
+            (Clap.get_all m "raw_overrides")
+          && not (Clap.get_flag m "auto_review")
+      | None -> false );
+    ( "cross sandbox then exec approve keeps auto",
+      flag [ "-s"; "read-only"; "exec"; "--approve-for-me"; "hi" ]
+        "auto_review" );
+    ( "cross bypass then exec approve discards auto",
+      flag [ "--yolo"; "exec"; "--not-so-yolo"; "hi" ]
+        "dangerously_bypass_approvals_and_sandbox"
+      && not (flag [ "--yolo"; "exec"; "--not-so-yolo"; "hi" ] "auto_review")
+    );
+    ( "cross approve then exec bypass discards auto",
+      not (flag [ "--not-so-yolo"; "exec"; "--yolo"; "hi" ] "auto_review") );
+    ( "cross bypass then exec sandbox parses",
+      parsed
+        [ "--dangerously-bypass-approvals-and-sandbox"; "exec"; "-s";
+          "read-only"; "hi" ]
+      <> None );
+    ( "cross approval then exec sandbox",
+      one [ "-a"; "never"; "exec"; "-s"; "read-only"; "hi" ]
+        "approval_policy"
+      = Some "never" );
+    ( "root sandbox inherited by exec",
+      one [ "-s"; "read-only"; "exec"; "hi" ] "sandbox_mode"
+      = Some "read-only" );
+    ( "exec sandbox overrides root sandbox",
+      one [ "-s"; "read-only"; "exec"; "-s"; "workspace-write"; "hi" ]
+        "sandbox_mode"
+      = Some "workspace-write" );
+    (* codex sandbox subcommand surface *)
+    ( "sandbox subcommand command positional",
+      match parsed [ "sandbox"; "--"; "/bin/echo"; "hi" ] with
+      | Some m -> Clap.get_positionals m "command" = [ "/bin/echo"; "hi" ]
+      | None -> false );
+    ( "sandbox subcommand state json",
+      one
+        [ "sandbox"; "--sandbox-state-json"; "{}"; "--"; "/bin/true" ]
+        "sandbox_state_json"
+      = Some "{}" );
+    ( "sandbox subcommand permission profile",
+      one [ "sandbox"; "-P"; ":workspace"; "--"; "/bin/true" ]
+        "permissions_profile"
+      = Some ":workspace" );
+    ( "sandbox state conflicts profile",
+      is_error_with
+        [ "sandbox"; "--sandbox-state-json"; "{}"; "-P"; "foo"; "--";
+          "/bin/true" ]
+        "the argument '--sandbox-state-json <JSON>' cannot be used with \
+         '--permission-profile <NAME>'" );
+    ( "sandbox readable root requires state",
+      is_error_with
+        [ "sandbox"; "--sandbox-state-readable-root"; "/tmp"; "--";
+          "/bin/true" ]
+        "--sandbox-state-json <JSON>" );
+    ( "sandbox disable network requires state",
+      is_error_with
+        [ "sandbox"; "--sandbox-state-disable-network"; "--"; "/bin/true" ]
+        "--sandbox-state-json <JSON>" );
+    ( "sandbox cd requires profile",
+      is_error_with [ "sandbox"; "-C"; "/tmp"; "--"; "/bin/true" ]
+        "--permission-profile <NAME>" );
+    ( "sandbox include managed requires profile",
+      is_error_with
+        [ "sandbox"; "--include-managed-config"; "--"; "/bin/true" ]
+        "--permission-profile <NAME>" );
+    ( "sandbox uninstall subcommand",
+      match parsed [ "sandbox"; "uninstall" ] with
+      | Some m ->
+          m.Clap.command_path = [ "codex"; "sandbox"; "uninstall" ]
+      | None -> false );
+    (* argv0 helper identity *)
+    ( "argv0 linux sandbox helper",
+      Arg0.decide ~argv0:"/x/codex-linux-sandbox" ~args:[]
+      = Arg0.Linux_sandbox );
+    ( "argv0 plain codex is main",
+      Arg0.decide ~argv0:"/x/codex" ~args:[ "sandbox" ] = Arg0.Main );
+    (* exec approval: immediate rejection, never a prompt/hang *)
+    ( "exec command approval rejected",
+      Exec_run_logic.server_request_decision
+        ~method_:"item/commandExecution/requestApproval" ~thread_id:"t1"
+      = Exec_run_logic.Reject_with
+          "command execution approval is not supported in exec mode for \
+           thread `t1`" );
+    ( "exec file change approval rejected",
+      Exec_run_logic.server_request_decision
+        ~method_:"item/fileChange/requestApproval" ~thread_id:"t1"
+      = Exec_run_logic.Reject_with
+          "file change approval is not supported in exec mode for thread \
+           `t1`" );
+    ( "exec permissions approval rejected",
+      Exec_run_logic.server_request_decision
+        ~method_:"item/permissions/requestApproval" ~thread_id:"t1"
+      = Exec_run_logic.Reject_with
+          "permissions approval is not supported in exec mode for thread \
+           `t1`" );
+    ( "exec human approval warning",
+      match
+        Exec_run_logic.human_approval_warning ~policy:"on-request"
+          ~reviewer:"user" ~flags_supported:true
+      with
+      | first :: _ ->
+          contains first "immediately rejects approval requests"
+      | [] -> false );
+    ( "exec never policy no warning",
+      Exec_run_logic.human_approval_warning ~policy:"never" ~reviewer:"user"
+        ~flags_supported:true
+      = [] );
+    ( "exec auto reviewer no warning",
+      Exec_run_logic.human_approval_warning ~policy:"on-request"
+        ~reviewer:"auto-review" ~flags_supported:true
+      = [] );
+  ]

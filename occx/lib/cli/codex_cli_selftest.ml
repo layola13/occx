@@ -3463,5 +3463,8 @@ let () =
         ok)
     (Live_test_helper_bracket_surface
      .live_helper_bracket_goldens_check ());
+  List.iter
+    (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
+    (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

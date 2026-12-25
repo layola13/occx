@@ -2012,6 +2012,46 @@ let () =
              && rewritten.state_profile.launch_profile_json
                 = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/ws/secret\"},\"access\":\"read\"}]},\"network\":\"restricted\"}"
          | Error _ -> false));
+  check "debug sandbox state json serde error positions (cli scan)"
+    (let open Codex_debug_sandbox_command in
+     let err text =
+       match parse_sandbox_state_json text with
+       | Error msg -> msg
+       | Ok _ -> "ok"
+     in
+     let untagged col =
+       Printf.sprintf
+         "invalid --sandbox-state-json value: data did not match any \
+          variant of untagged enum PermissionProfileDe at line 1 column %d"
+         col
+     in
+     (* last object member: closing brace; non-last: value end *)
+     err "{\"permissionProfile\":null}" = untagged 26
+     && err "{\"permissionProfile\":null }" = untagged 27
+     && err "{\"permissionProfile\":123}" = untagged 25
+     && err
+          "{\"permissionProfile\":null,\"sandboxCwd\":\"file:///tmp\"}"
+        = untagged 25
+     && err
+          "{\"sandboxCwd\":\"file:///tmp\",\"permissionProfile\":null}"
+        = untagged 53
+     (* sequence element: next element start / closing bracket;
+        element validation beats the length error *)
+     && err "[null]" = untagged 6
+     && err "[null,\"x\"]" = untagged 6
+     && err "[null, null]" = untagged 7
+     && err "[123,456]" = untagged 5
+     && err "[null,null,\"file:///tmp\"]" = untagged 6
+     (* sixth element: trailing characters at its first byte *)
+     && err
+          "[{\"type\":\"disabled\"},null,\"file:///tmp\",false,false,\"extra\"]"
+        = "invalid --sandbox-state-json value: trailing characters at \
+           line 1 column 53"
+     (* trailing comma in a sequence *)
+     && err
+          "[{\"type\":\"disabled\"},null,\"file:///tmp\",false,false,]"
+        = "invalid --sandbox-state-json value: trailing comma at line 1 \
+           column 53");
   check "pass11 defined profile + launch selection supply"
     (let open Codex_debug_sandbox_command in
      select_sandbox_launch_source ~state_present:true

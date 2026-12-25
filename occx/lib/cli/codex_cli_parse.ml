@@ -194,8 +194,78 @@ let exit_code = Codex_clap.exit_code
    first: reject_remote_mode_for_subcommand(..., "review"). *)
 let top_level_review_marker = "top_level_review"
 
+(* Sandbox-trio resolution across the root/exec boundary
+   (shared_options.rs inherit_exec_root_options +
+   take_auto_review_config_overrides; cli/src/main.rs tests
+   later_exec_sandbox_partially_overrides_approve_for_me and
+   approve_for_me_defaults_propagate_from_root_to_exec,
+   oracle-probed headers):
+   - --dangerously-bypass-approvals-and-sandbox on either side
+     wins outright (approval never, danger-full-access); a
+     cross-level --approve-for-me is discarded.
+   - Root --approve-for-me followed by exec -s MODE partially
+     overrides: the explicit sandbox mode wins, while the
+     auto-review approval preset (approval_policy=on-request,
+     approvals_reviewer=auto_review) survives.  Expand the
+     auto_review occurrence into those two config overrides so
+     downstream session-override resolution (bypass > auto >
+     explicit) yields the upstream result.
+   - Exec --approve-for-me after a root -s keeps auto_review
+     (workspace-write + on-request + auto_review) as-is.
+   Same-level combinations never reach here: clap conflicts
+   reject auto_review with sandbox_mode / bypass. *)
+let normalize_exec_sandbox_trio (m : Codex_clap.matches) =
+  match m.Codex_clap.command_path with
+  | "codex" :: "exec" :: _ ->
+      let occ = m.Codex_clap.occurrences in
+      let index_of id =
+        let rec go i = function
+          | [] -> None
+          | o :: rest ->
+              if o.Codex_clap.arg_id = id then Some i else go (i + 1) rest
+        in
+        go 0 occ
+      in
+      let bypass = index_of "dangerously_bypass_approvals_and_sandbox" in
+      let auto = index_of "auto_review" in
+      let sandbox = index_of "sandbox_mode" in
+      (match (bypass, auto, sandbox) with
+       | Some _, Some _, _ ->
+           {
+             m with
+             Codex_clap.occurrences =
+               List.filter
+                 (fun o -> o.Codex_clap.arg_id <> "auto_review")
+                 occ;
+           }
+       | None, Some auto_i, Some sandbox_i when auto_i < sandbox_i ->
+           {
+             m with
+             Codex_clap.occurrences =
+               List.concat_map
+                 (fun o ->
+                   if o.Codex_clap.arg_id = "auto_review" then
+                     [
+                       {
+                         Codex_clap.arg_id = "approval_policy";
+                         values = [ "on-request" ];
+                       };
+                       {
+                         Codex_clap.arg_id = "raw_overrides";
+                         values =
+                           [ "approvals_reviewer=\"auto_review\"" ];
+                       };
+                     ]
+                   else [ o ])
+                 occ;
+           }
+       | _ -> m)
+  | _ -> m
+
 let parse argv =
   match Codex_clap.parse Codex_cli_spec.root argv with
+  | Parsed m when m.Codex_clap.command_path <> [ "codex"; "review" ] ->
+      Parsed (normalize_exec_sandbox_trio m)
   | Parsed m when m.Codex_clap.command_path = [ "codex"; "review" ] ->
       Parsed
         {

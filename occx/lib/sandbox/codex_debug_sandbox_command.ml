@@ -946,6 +946,11 @@ let parse_state_json text =
             match peek () with
             | Some ',' ->
                 incr pos;
+                skip_ws ();
+                (* serde_json: a ']' right after the comma is a
+                   trailing comma, not an expected value. *)
+                if peek () = Some ']' then
+                  state_error_at text (!pos + 1) "trailing comma";
                 items (value :: acc)
             | Some ']' ->
                 incr pos;
@@ -1451,11 +1456,17 @@ let parse_sandbox_state_json text =
                column %d"
               msg line col))
     in
-    let check_profile index profile =
+    (* Untagged-enum error position (oracle-probed): object
+       member that is not last reports at the value end; the
+       last object member reports at the closing brace
+       (span_end); a sequence element reports at the start of
+       the next element (or the closing bracket).  Callers pass
+       that offset explicitly. *)
+    let check_profile_at offset profile =
       match state_profile_launch profile with
       | Some launch -> launch
       | None ->
-          invalid_at (end_at index)
+          invalid_at offset
             "data did not match any variant of untagged enum \
              PermissionProfileDe"
     in
@@ -1542,7 +1553,12 @@ let parse_sandbox_state_json text =
               seen := key :: !seen;
               match key with
               | "permissionProfile" ->
-                  profile := Some (check_profile index field_value);
+                  let offset =
+                    if index = List.length fields - 1 then span.span_end
+                    else end_at index
+                  in
+                  profile :=
+                    Some (check_profile_at offset field_value);
                   profile_value := field_value
               | "codexLinuxSandboxExe" ->
                   exe := check_exe index field_value
@@ -1563,24 +1579,94 @@ let parse_sandbox_state_json text =
              | Some cwd ->
                  Ok (build profile !profile_value cwd !exe !legacy !mxc)))
     | SArray items ->
+        (* Serde struct-sequence order: elements are validated
+           as consumed, so an invalid element beats the length
+           error ([null] is the untagged-enum error, not
+           invalid length 1), and a sixth element is trailing
+           characters at its first byte after the fifth valid
+           element.  Short sequences report invalid length at
+           the closing bracket only after present elements
+           validate. *)
         let count = List.length items in
-        if count < 3 || count > 5 then
+        let next_token_offset index =
+          let pos = ref (end_at index) in
+          let skip_ws () =
+            while
+              !pos < String.length text
+              && (text.[!pos] = ' ' || text.[!pos] = '\t'
+                 || text.[!pos] = '\n' || text.[!pos] = '\r')
+            do
+              incr pos
+            done
+          in
+          skip_ws ();
+          if !pos < String.length text && text.[!pos] = ',' then begin
+            incr pos;
+            skip_ws ()
+          end;
+          !pos + 1
+        in
+        let nth i = List.nth_opt items i in
+        (* Sequence untagged position: one past the value end,
+           plus any whitespace before the delimiter
+           ([null,"x"] column 6, [null, null] column 7,
+           [null ] column 7; oracle-probed). *)
+        let profile_offset =
+          let pos = ref (end_at 0) in
+          let ws = ref 0 in
+          let skip_ws () =
+            while
+              !pos < String.length text
+              && (text.[!pos] = ' ' || text.[!pos] = '\t'
+                 || text.[!pos] = '\n' || text.[!pos] = '\r')
+            do
+              incr pos;
+              incr ws
+            done
+          in
+          skip_ws ();
+          if !pos < String.length text && text.[!pos] = ',' then begin
+            incr pos;
+            skip_ws ()
+          end;
+          end_at 0 + 1 + !ws
+        in
+        let profile_value, profile =
+          match nth 0 with
+          | None -> (SNull, None)
+          | Some v -> (v, Some (check_profile_at profile_offset v))
+        in
+        let exe =
+          match nth 1 with None -> None | Some v -> check_exe 1 v
+        in
+        let cwd =
+          match nth 2 with
+          | None -> None
+          | Some v -> Some (check_cwd 2 v)
+        in
+        let legacy =
+          match nth 3 with None -> false | Some v -> check_bool 3 v
+        in
+        let mxc =
+          match nth 4 with None -> false | Some v -> check_bool 4 v
+        in
+        if count > 5 then
+          invalid_at (next_token_offset 4) "trailing characters";
+        if count < 3 then
           invalid_at span.span_end
             (Printf.sprintf
                "invalid length %d, expected struct SandboxState \
                 with 5 elements"
                count);
-        let profile_value = List.nth items 0 in
-        let profile = check_profile 0 profile_value in
-        let exe = check_exe 1 (List.nth items 1) in
-        let cwd = check_cwd 2 (List.nth items 2) in
-        let legacy =
-          if count > 3 then check_bool 3 (List.nth items 3) else false
-        in
-        let mxc =
-          if count > 4 then check_bool 4 (List.nth items 4) else false
-        in
-        Ok (build profile profile_value cwd exe legacy mxc)
+        (match (profile, cwd) with
+         | Some profile, Some cwd ->
+             Ok (build profile profile_value cwd exe legacy mxc)
+         | _ ->
+             invalid_at span.span_end
+               (Printf.sprintf
+                  "invalid length %d, expected struct SandboxState \
+                   with 5 elements"
+                  count))
     | other ->
         invalid_at span.span_end
           (Printf.sprintf "invalid type: %s, expected struct SandboxState"
