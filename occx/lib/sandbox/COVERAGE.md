@@ -6262,3 +6262,87 @@ checks, all pass (399 + 3 new).  Remaining core guardian:
 attached_review, recorded_tool_call, review, review_request,
 review_session + context/setup, reviewer_config; next sweep
 candidates those files.  No push (integrator).
+
+## Completeness deepening round 36: core guardian attached/recorded/config (2026-12-25)
+
+Census at 37c220af vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 35 left attached_review,
+recorded_tool_call, review, review_request, the review_session
+family and reviewer_config; deepened the attached/recorded/config
+cluster plus review_session_context, 52 bodies semantic 1:1 in
+codex_guardian_attached_recorded_config_semantics.ml (1,533 lines,
+semantic name, <= 2,000): review_session_context.rs 4
+(host_guardian_context hosted-non-root gate, guardian_root_snapshot
+factored {ambient limits vs config-timeout/history-reset fallback,
+biased cancel/deadline/provider race + root-id/runtime-id/
+request-candidates validation wording, non-host guardian package},
+root_review_version legacy policies read no snapshot),
+attached_review.rs 13 (root_history_version host vs reviewer-root
+arms, AttachedApproval::prepare factored {PersistentShadow +
+encrypted-MCP rejection before reserve, config/reserve
+ReviewerUnavailable collapse, biased cancel/deadline select},
+reserve uses_root_evidence=false, attempt factored {root_error
+Timeout-only TimedOut, prepare stage root-match + first-reservation
+take-once + retry re-reserve + analytics + shadow-mail skip of
+usage baseline/followup reminder/verdict-session prep, actor stage
+ShadowMail capture fall-through vs Actor compose early return with
+transcript cursor, planned-action retry-over-approval reason +
+permissions + pending-action composition, mail verdict missing
+review-id wording + SHADOW_MAIL_TOKENS 9,872 Preserve budget +
+Reusable/0 included, sync verdict transcript-start marker +
+admitted unwrap_or_default, post-verdict cancel/deadline
+recovered-denial/root-move race, finish usage-only-with-baseline +
+failed-review record + non-retryable error forces Discard,
+attempt analytics context_changed/verdict_validated only on
+completed assessment-ok}), recorded_tool_call.rs 21
+(is_permission_request namespace set, review_tool_call factored
+{supported-builtin classify completed-plaintext/nonempty-call-id
+guard verbatim, history request_permissions replay + missing root
+user evidence guards, resolve {new turn + step capture + build/
+registered/exposed lookup wordings, MCP > native > builtin
+preparation classify, environments before pre-tool-use with
+Blocked/Failed/Cancelled mapping, MCP/native arms, exec arm
+unified-exec lifetime + intercepted-patch replacement + cancelled
+interception abort, patch/permissions arms, requirement mapping
+Skip/NeedsApproval/NeedsHumanApproval/Forbidden wordings, approval
+arm from_approval_action, resolve with retry=None}, transcript
+mode resolve+assess before deadline, attached mode reviewer/
+pending-history/preparation before deadline with assessment
+outside it, outer cancel select}, before_deadline RequestTimeout,
+prepare_attached_reviewer reset-version abort + require-guardian/
+synchronous/MainTurn options + preparation decision mapping,
+assess_with_attached_reviewer cached-approval error,
+assessment_error, root_messages scope/incompleteness ordering,
+tool_error), reviewer_config.rs 14
+(build_guardian_review_session_config factored {model fields +
+websocket 5,000 ms get_or_insert, policy template host > managed
+tenant-slot > trusted bundled > model messages, retrieval guidance
+conversation-history feature gates vs extension/shadow prompt,
+output contract shadow tool-assessment vs guardian contract, build
++ Custom provenance + live network only when both live config and
+configured network present}, managed_reviewer factored {live
+first-party gate verbatim incl. enterprise-managed source, policy
+equality, openai provider, no base/catalog URLs, Provider origins,
+codex-backend auth; refreshed-catalog assignment verify + min
+priority last-tie}, resolve_review_model explicit InitializeIfNeeded
+vs inherited missing-default refresh-once gate verbatim + re-resolve,
+resolve_review_model_from_catalog parent fallback,
+guardian_policy_model UseAvailable + provider-auth invariant,
+resolve_explicit_guardian_reviewer advertised-reviewer "none"
+effort fallback, resolve_catalog_review_model overridden alias
+lookup vs reviewer overrides, with_reviewer_config_overrides,
+eligible_review_models backend/supported-in-api + origin retain).
+Host effects (session/history stores, provider reservation,
+catalog, transport, clocks, tracing) enter as injected callbacks
+invoked in upstream order; biased select races enter as explicit
+race outcomes; no platform arms, platform_verified = false.
+Approximations in module header (synchronous async boundary,
+opaque session/config/item projections, foreign Debug strings).
+ococ overlap registered only: no ococ core-guardian
+attached/recorded/config code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox36 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r36 selftest exe green; selftest 405
+checks, all pass (402 + 3 new).  Remaining core guardian: review,
+review_request, review_session + setup; next sweep candidates
+those files.  No push (integrator).

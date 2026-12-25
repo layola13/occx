@@ -91,7 +91,8 @@
   codex_guardian_v2_conversation_observation_sampler_semantics
   codex_guardian_v2_sampler_execution_pool_semantics
   codex_guardian_host_decision_runtime_semantics
-  codex_guardian_prompt_budget_shadow_semantics)
+  codex_guardian_prompt_budget_shadow_semantics
+  codex_guardian_attached_recorded_config_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

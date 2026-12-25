@@ -13664,6 +13664,132 @@ let () =
         > max_int / 2);
 
 
+  check "guardian attached/context round36"
+    (let module A = Codex_guardian_attached_recorded_config_semantics in
+     let session =
+       { A.session_id = "root"; A.thread_id_as_session_id = "root";
+         A.agent_runtime = A.Host_services (Some "host") }
+     in
+     let snapshot =
+       { A.root_thread_id = "root"; A.root_runtime_id = Some "rt";
+         A.request_candidates_present = true;
+         A.authorization_version = "v1"; A.review_context_revision = 7 }
+     in
+     A.host_guardian_context session = None
+     && A.root_review_version A.Legacy ~snapshot:(fun () -> Ok (Some snapshot))
+        = Ok None
+     && A.root_review_version A.Checkpoint_reuse
+          ~snapshot:(fun () -> Ok (Some snapshot))
+        = Ok (Some ("v1", 7))
+     && A.attached_prepare_inner ~retrieval:(A.Persistent_shadow "mail")
+          ~encrypted_mcp_call_present:true
+          ~build_config:(fun _ -> Error "unused")
+          ~reserve:(fun _ -> Error A.Reviewer_unavailable) ~provider_id:"p"
+        = Error A.Reviewer_unavailable
+     && A.attached_prepare A.Race_cancelled = Error A.Preparation_cancelled
+     && A.attached_root_error A.Timeout = A.Session_timed_out
+     && A.attached_root_error (A.Fatal "x") = A.Session_aborted
+     && A.shadow_mail_tokens = 9_872
+     && not A.platform_verified && A.deepened_count = 52);
+
+  check "guardian recorded tool call round36"
+    (let module A = Codex_guardian_attached_recorded_config_semantics in
+     let exec_call =
+       A.Function_call
+         { call_id = "c1"; name = "exec_command"; namespace = None;
+           status = Some "completed"; encrypted_args_absent_or_empty = true }
+     in
+     let evidence =
+       { A.re_messages = [ A.Root_assistant "hi" ];
+         A.re_missing_user_instructions = true;
+         A.re_missing_assistant_context = false }
+     in
+     A.is_permission_request "request_permissions" (Some "permissions")
+     && not (A.is_permission_request "request_permissions" (Some "other"))
+     && A.recorded_classify_supported_builtin exec_call = Ok true
+     && (match
+           A.recorded_classify_supported_builtin
+             (A.Function_call
+                { call_id = " "; name = "exec_command"; namespace = None;
+                  status = None; encrypted_args_absent_or_empty = true })
+         with Error (A.Invalid_request _) -> true | _ -> false)
+     && (match
+           A.recorded_guards ~history_function_calls:[]
+             ~root_evidence:(Some evidence)
+         with
+         | Error (A.Invalid_request "missing root user evidence") -> true
+         | _ -> false)
+     && A.recorded_requirement_approval (Some A.Needs_human_approval)
+        = Error
+            (A.Invalid_request
+               "Managed command policy requires human approval.")
+     && A.root_messages evidence
+        = [ A.Retained_context_scope; A.Incomplete_root_instructions;
+            A.Root_message_assistant "hi" ]
+     && A.assessment_error A.Review_timeout = A.Request_timeout
+     && A.before_deadline A.Race_deadline = Error A.Request_timeout);
+
+  check "guardian reviewer config round36"
+    (let module A = Codex_guardian_attached_recorded_config_semantics in
+     let entry slug priority origin =
+       { A.ce_slug = slug; A.ce_priority = priority; A.ce_origin = origin;
+         A.ce_supported_in_api = false;
+         A.ce_auto_review_model_override = None;
+         A.ce_default_reasoning = None; A.ce_model_id = slug }
+     in
+     let gate =
+       { A.mg_guardian_model_provider_present = false;
+         A.mg_enterprise_managed_source = true;
+         A.mg_managed_policy = Some "pol";
+         A.mg_guardian_policy_config = Some "pol";
+         A.mg_model_provider_id = "openai"; A.mg_provider_is_openai = true;
+         A.mg_first_party_auth_path = true;
+         A.mg_provider_base_url_present = false;
+         A.mg_provider_catalog_url_present = false;
+         A.mg_model_catalog_present = false; A.mg_parent_origin = "Provider";
+         A.mg_selected_origin = "Provider";
+         A.mg_auth_uses_codex_backend = true }
+     in
+     let catalog =
+       [ entry "parent" 1 "Provider"; entry "rev" 5 "Provider";
+         entry "rev" 5 "Provider" ]
+     in
+     let refreshes = ref 0 in
+     let resolves = ref 0 in
+     let missing =
+       { A.rm_model = "parent"; A.rm_reasoning_effort = None;
+         A.rm_default_review_model_id = "codex-auto-review";
+         A.rm_catalog_contains_auto_review = false;
+         A.rm_model_overridden = false; A.rm_model_override = None }
+     in
+     let resolved =
+       A.resolve_review_model
+         { A.rrh_inference = None; A.rrh_refresh_completed = false;
+           A.rrh_resolve_from_catalog =
+             (fun () -> incr resolves; (missing, entry "parent" 1 "Provider"));
+           A.rrh_model_catalog_present = false;
+           A.rrh_provider_catalog_url_present = false;
+           A.rrh_basic_session_source = false;
+           A.rrh_refresh_once = (fun () -> incr refreshes) }
+     in
+     (match
+        A.managed_reviewer gate ~parent_slug:"parent" ~parent_override:None
+          ~selected_slug:"rev" ~preferred_model:"rev"
+          ~refreshed_catalog:(fun () -> Some catalog)
+      with Some found -> found.A.ce_priority = 5 | None -> false)
+     && List.length
+          (A.eligible_review_models catalog ~uses_codex_backend:false
+             ~model_override:None)
+        = 0
+     && List.length
+          (A.eligible_review_models catalog ~uses_codex_backend:true
+             ~model_override:None)
+        = 3
+     && !refreshes = 1 && !resolves = 2
+     && (match resolved with Ok _ -> true | Error _ -> false)
+     && A.reviewer_websocket_connect_timeout_ms = 5_000);
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
