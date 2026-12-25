@@ -782,7 +782,7 @@ let () =
         host with
         approve_exec =
           (fun ~cmd:_ ~cwd:_ ~tty:_ ~sandbox_permissions:_
-               ~additional_permissions:_ ~escalated:_ ~prefix:_ ->
+               ~additional_permissions:_ ~escalated:_ ~retry:_ ~prefix:_ ->
             Error "denied-by-gate");
       }
   in
@@ -792,6 +792,282 @@ let () =
           ~arguments:"{\"cmd\":\"echo x\"}")
      = "denied-by-gate");
   denied.Assembly.close ();
+  (* ---- sandbox wiring probes (orchestrator.rs retry-after-
+     denial, handlers/mod.rs additional-permissions validation,
+     exec_policy.rs banned prefix suggestions, safety.rs patch
+     constraint).  The sandbox is a logging wrapper script; the
+     approval gate is a recorder, so first-attempt wrapping,
+     escalation bypass, and retry approval are observable. ---- *)
+  let write_script name body =
+    let path = Filename.concat dir name in
+    let oc = open_out path in
+    output_string oc body;
+    close_out oc;
+    Unix.chmod path 0o755;
+    path
+  in
+  let read_file path =
+    if Sys.file_exists path then
+      let ic = open_in path in
+      let text = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      text
+    else ""
+  in
+  let wrap_log = Filename.concat dir "wrap.log" in
+  let wrapper =
+    write_script "wrap.sh"
+      (Printf.sprintf "#!/bin/sh\necho wrapped >> %s\nexec \"$@\"\n"
+         wrap_log)
+  in
+  let deny_wrapper =
+    write_script "deny-wrap.sh"
+      (Printf.sprintf
+         "#!/bin/sh\necho wrapped >> %s\necho 'bash: /outside: \
+          Permission denied' >&2\nexit 1\n"
+         wrap_log)
+  in
+  let approvals = ref [] in
+  let retry_verdict = ref (Ok ()) in
+  let recording_approve ~cmd:_ ~cwd:_ ~tty:_ ~sandbox_permissions
+      ~additional_permissions:_ ~escalated ~retry ~prefix =
+    approvals := (sandbox_permissions, escalated, retry, prefix) :: !approvals;
+    if retry then !retry_verdict else Ok ()
+  in
+  let sandbox_host =
+    {
+      host with
+      sandbox_prefix = [ wrapper ];
+      approve_exec = recording_approve;
+    }
+  in
+  let sandboxed = Assembly.build sandbox_host in
+  let exec_call assembly arguments =
+    Assembly.dispatch_model_call assembly
+      (Assembly.model_call ~name:"exec_command" ~arguments)
+  in
+  (* use_default first attempt runs wrapped *)
+  check "sandbox first attempt wrapped"
+    (contains (exec_call sandboxed "{\"cmd\":\"echo first-ok\"}") "first-ok"
+     && contains (read_file wrap_log) "wrapped");
+  check "sandbox first attempt approval shape"
+    (!approvals = [ ("use_default", false, false, [ "echo" ]) ]);
+  (* require_escalated bypasses the wrapper after approval *)
+  approvals := [];
+  Sys.remove wrap_log;
+  check "sandbox require_escalated bypasses wrapper"
+    (contains
+       (exec_call sandboxed
+          "{\"cmd\":\"echo esc-ok\",\"sandbox_permissions\":\
+           \"require_escalated\",\"prefix_rule\":[\"echo\"]}")
+       "esc-ok"
+     && not (Sys.file_exists wrap_log));
+  check "sandbox require_escalated approval shape"
+    (!approvals = [ ("require_escalated", true, false, [ "echo" ]) ]);
+  (* prefix_rule: banned [git] widened, unrelated [rm] ignored *)
+  approvals := [];
+  ignore
+    (exec_call sandboxed
+       "{\"cmd\":\"git status\",\"sandbox_permissions\":\
+        \"require_escalated\",\"prefix_rule\":[\"git\"]}");
+  check "sandbox banned prefix_rule widened to git status"
+    (match !approvals with
+     | [ (_, _, _, [ "git"; "status" ]) ] -> true
+     | _ -> false);
+  approvals := [];
+  ignore
+    (exec_call sandboxed
+       "{\"cmd\":\"echo hi\",\"sandbox_permissions\":\
+        \"require_escalated\",\"prefix_rule\":[\"rm\"]}");
+  check "sandbox unrelated prefix_rule ignored"
+    (match !approvals with
+     | [ (_, _, _, [ "echo" ]) ] -> true
+     | _ -> false);
+  (* additional_permissions: feature off rejects before approval *)
+  approvals := [];
+  check "sandbox additional_permissions feature off rejected"
+    (contains
+       (exec_call sandboxed
+          "{\"cmd\":\"echo x\",\"sandbox_permissions\":\
+           \"with_additional_permissions\",\"additional_permissions\":\
+           {\"network\":{\"enabled\":true}}}")
+       "additional permissions are disabled"
+     && !approvals = []);
+  sandboxed.Assembly.close ();
+  let additional_host =
+    {
+      sandbox_host with
+      exec_options =
+        {
+          Exec.default_exec_command_options with
+          allow_tty = true;
+          exec_permission_approvals_enabled = true;
+        };
+    }
+  in
+  let additional = Assembly.build additional_host in
+  check "sandbox additional_permissions missing rejected"
+    (contains
+       (exec_call additional
+          "{\"cmd\":\"echo x\",\"sandbox_permissions\":\
+           \"with_additional_permissions\"}")
+       "missing `additional_permissions`");
+  check "sandbox additional_permissions empty rejected"
+    (contains
+       (exec_call additional
+          "{\"cmd\":\"echo x\",\"sandbox_permissions\":\
+           \"with_additional_permissions\",\"additional_permissions\":{}}")
+       "must include at least one requested permission");
+  check "sandbox additional_permissions without mode rejected"
+    (contains
+       (exec_call additional
+          "{\"cmd\":\"echo x\",\"additional_permissions\":\
+           {\"network\":{\"enabled\":true}}}")
+       "requires `sandbox_permissions` set to \
+        `with_additional_permissions`");
+  (* valid with_additional_permissions still runs wrapped *)
+  approvals := [];
+  if Sys.file_exists wrap_log then Sys.remove wrap_log;
+  check "sandbox with_additional_permissions stays wrapped"
+    (contains
+       (exec_call additional
+          "{\"cmd\":\"echo add-ok\",\"sandbox_permissions\":\
+           \"with_additional_permissions\",\"additional_permissions\":\
+           {\"network\":{\"enabled\":true}}}")
+       "add-ok"
+     && contains (read_file wrap_log) "wrapped");
+  check "sandbox with_additional_permissions approval escalated"
+    (match !approvals with
+     | [ ("with_additional_permissions", true, false, _) ] -> true
+     | _ -> false);
+  additional.Assembly.close ();
+  (* denial retry: approved retry runs unsandboxed exactly once *)
+  let deny_host = { sandbox_host with sandbox_prefix = [ deny_wrapper ] } in
+  let denying = Assembly.build deny_host in
+  approvals := [];
+  retry_verdict := Ok ();
+  let marker = Filename.concat dir "retry-marker" in
+  check "sandbox denial retry approved runs unsandboxed"
+    (contains
+       (exec_call denying
+          (Printf.sprintf "{\"cmd\":\"echo ran > %s; echo retry-ok\"}"
+             marker))
+       "retry-ok"
+     && Sys.file_exists marker);
+  check "sandbox denial retry approval sequence"
+    (List.rev !approvals
+     = [
+         ("use_default", false, false, [ "echo" ]);
+         ("use_default", true, true, [ "echo" ]);
+       ]);
+  (* denial retry refused: denial output stands, no unsandboxed run *)
+  approvals := [];
+  retry_verdict := Error "no-retry";
+  Sys.remove marker;
+  let refused =
+    exec_call denying
+      (Printf.sprintf "{\"cmd\":\"echo ran > %s; echo retry-ok\"}" marker)
+  in
+  check "sandbox denial retry refused surfaces denial"
+    (contains refused "Permission denied"
+     && (not (contains refused "retry-ok"))
+     && not (Sys.file_exists marker));
+  denying.Assembly.close ();
+  (* ---- apply_patch FS sandbox negative probes ---- *)
+  let patch_approvals = ref [] in
+  let patch_host =
+    {
+      host with
+      apply_patch_enabled = true;
+      patch_write_policy = `Workspace_write;
+      approve_patch =
+        (fun ~patch:_ ~escalated ->
+          patch_approvals := escalated :: !patch_approvals;
+          if escalated then Error "no-escalation" else Ok ());
+    }
+  in
+  let patching = Assembly.build patch_host in
+  let patch_call assembly text =
+    Assembly.dispatch_model_call assembly
+      (Assembly.model_call ~name:"apply_patch" ~arguments:text)
+  in
+  let outside = dir ^ "-outside.txt" in
+  if Sys.file_exists outside then Sys.remove outside;
+  check "patch write outside workspace blocked"
+    (contains
+       (patch_call patching
+          (Printf.sprintf
+             "*** Begin Patch\n*** Add File: %s\n+evil\n*** End Patch\n"
+             outside))
+       "denied by sandbox"
+     && not (Sys.file_exists outside));
+  check "patch outside asked escalated approval"
+    (!patch_approvals = [ true ]);
+  patch_approvals := [];
+  check "patch write into .git blocked"
+    (contains
+       (patch_call patching
+          "*** Begin Patch\n*** Add File: .git/config\n+evil\n*** End \
+           Patch\n")
+       "denied by sandbox"
+     && not (Sys.file_exists (Filename.concat dir ".git/config")));
+  check "patch write into .codex blocked"
+    (contains
+       (patch_call patching
+          "*** Begin Patch\n*** Add File: .codex/config.toml\n+evil\n*** \
+           End Patch\n")
+       "denied by sandbox");
+  check "patch dotdot escape blocked"
+    (contains
+       (patch_call patching
+          "*** Begin Patch\n*** Add File: ../escape.txt\n+evil\n*** End \
+           Patch\n")
+       "denied by sandbox"
+     && not (Sys.file_exists (Filename.concat (Filename.dirname dir) "escape.txt")));
+  (* move destination outside is checked, not just the source *)
+  ignore
+    (patch_call patching
+       "*** Begin Patch\n*** Add File: move-me.txt\n+hi\n*** End Patch\n");
+  check "patch move destination outside blocked"
+    (contains
+       (patch_call patching
+          (Printf.sprintf
+             "*** Begin Patch\n*** Update File: move-me.txt\n*** Move \
+              to: %s\n@@\n-hi\n+bye\n*** End Patch\n"
+             outside))
+       "denied by sandbox"
+     && Sys.file_exists (Filename.concat dir "move-me.txt")
+     && not (Sys.file_exists outside));
+  (* symlinked dir escaping the workspace is not writable *)
+  let outside_dir = dir ^ "-outside-dir" in
+  if not (Sys.file_exists outside_dir) then Unix.mkdir outside_dir 0o755;
+  Unix.symlink outside_dir (Filename.concat dir "link-out");
+  check "patch symlink escape blocked"
+    (contains
+       (patch_call patching
+          "*** Begin Patch\n*** Add File: link-out/evil.txt\n+evil\n*** \
+           End Patch\n")
+       "denied by sandbox"
+     && not (Sys.file_exists (Filename.concat outside_dir "evil.txt")));
+  (* inside write still auto-approved without escalation *)
+  patch_approvals := [];
+  check "patch inside workspace allowed"
+    (contains
+       (patch_call patching
+          "*** Begin Patch\n*** Add File: inside.txt\n+hi\n*** End Patch\n")
+       "A inside.txt"
+     && !patch_approvals = [ false ]);
+  patching.Assembly.close ();
+  let readonly =
+    Assembly.build { patch_host with patch_write_policy = `Read_only }
+  in
+  check "patch read-only blocks inside write"
+    (contains
+       (patch_call readonly
+          "*** Begin Patch\n*** Add File: ro.txt\n+hi\n*** End Patch\n")
+       "denied by sandbox"
+     && not (Sys.file_exists (Filename.concat dir "ro.txt")));
+  readonly.Assembly.close ();
   (* mock MCP server with generic id echo *)
   let script = Filename.concat dir "mock-mcp-assembly.sh" in
   let oc = open_out script in

@@ -203,10 +203,10 @@ let create ctx =
       client_version = Codex_version.occx_version;
       approve_exec =
         (fun ~cmd ~cwd ~tty ~sandbox_permissions ~additional_permissions
-             ~escalated ~prefix ->
-          Permission.gate ?ask:ctx.ask_approval ctx.permission ~approval
-            ~cmd ~cwd ~tty ~sandbox_permissions ~additional_permissions
-            ~escalated ~prefix);
+             ~escalated ~retry ~prefix ->
+          Permission.gate ?ask:ctx.ask_approval ~retry ctx.permission
+            ~approval ~cmd ~cwd ~tty ~sandbox_permissions
+            ~additional_permissions ~escalated ~prefix);
       approve_patch =
         (fun ~patch ~escalated ->
           let ask =
@@ -215,7 +215,7 @@ let create ctx =
                 Some (fun ~cmd:_ ~prefix:_ -> ask_patch ~patch)
             | None -> ctx.ask_approval
           in
-          Permission.gate ?ask ctx.permission ~approval
+          Permission.gate ?ask ~patch:true ctx.permission ~approval
             ~cmd:("apply_patch\n" ^ patch) ~cwd:ctx.cwd ~tty:false
             ~sandbox_permissions:
               (if escalated then "require_escalated" else "use_default")
@@ -257,6 +257,16 @@ let create ctx =
       shell_enabled = feature_enabled ctx.config "shell_tool";
       unified_exec = feature_enabled ctx.config "unified_exec";
       view_image_enabled = feature_enabled ctx.config "view_image";
+      (* spec_plan.rs: with_additional_permissions is supplied
+         only under features.exec_permission_approvals
+         (UnderDevelopment, default off). *)
+      exec_options =
+        {
+          Exec.default_exec_command_options with
+          allow_tty = true;
+          exec_permission_approvals_enabled =
+            feature_enabled ctx.config "exec_permission_approvals";
+        };
       mcp_servers = List.map mcp_server_input ctx.config.mcp_servers;
     }
   in

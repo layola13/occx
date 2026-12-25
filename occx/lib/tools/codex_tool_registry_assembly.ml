@@ -167,6 +167,13 @@ type host = {
     sandbox_permissions:string ->
     additional_permissions:string ->
     escalated:bool ->
+    (* [retry] distinguishes the orchestrator retry-after-denial
+       approval from a model-requested escalation on the first
+       attempt: upstream wants_no_sandbox_approval gates only the
+       retry (OnRequest/Never surface the denial, no prompt),
+       while a first-attempt require_escalated under OnRequest
+       does prompt. *)
+    retry:bool ->
     prefix:string list ->
     (unit, string) result;
   (* argv prefix wrapping the shell in the OS sandbox
@@ -291,7 +298,8 @@ let default_host ~cwd =
     client_version = "0.164.0-alpha.9";
     approve_exec =
       (fun ~cmd:_ ~cwd:_ ~tty:_ ~sandbox_permissions:_
-           ~additional_permissions:_ ~escalated:_ ~prefix:_ -> Ok ());
+           ~additional_permissions:_ ~escalated:_ ~retry:_ ~prefix:_ ->
+        Ok ());
     sandbox_prefix = [];
     approve_patch = (fun ~patch:_ ~escalated:_ -> Ok ());
     patch_write_policy = `Unrestricted;
@@ -361,6 +369,128 @@ let split_words command =
   |> List.map String.trim
   |> List.filter (fun word -> word <> "")
 
+(* BANNED_PREFIX_SUGGESTIONS (exec_policy.rs), copy-style reuse of
+   the sandbox track transcription: a proposed execpolicy
+   amendment prefix on this list is never suggested, because it
+   would approve far more than the command at hand (["git"]
+   approves every git subcommand, ["bash"] every script). *)
+let banned_prefix_suggestions =
+  [ [ "/bin/bash" ]; [ "/bin/bash"; "-c" ]; [ "/bin/bash"; "-lc" ];
+    [ "/bin/sh" ]; [ "/bin/sh"; "-c" ]; [ "/bin/sh"; "-lc" ];
+    [ "/bin/zsh" ]; [ "/bin/zsh"; "-c" ]; [ "/bin/zsh"; "-lc" ];
+    [ "Rscript" ]; [ "bash" ]; [ "bash"; "-c" ]; [ "bash"; "-lc" ];
+    [ "bun" ]; [ "bun"; "-e" ]; [ "bun"; "run" ]; [ "cmd" ]; [ "cmd"; "/c" ];
+    [ "cmd"; "/k" ]; [ "cmd.exe" ]; [ "cmd.exe"; "/c" ]; [ "cmd.exe"; "/k" ];
+    [ "dash" ]; [ "dash"; "-c" ]; [ "deno" ]; [ "deno"; "eval" ]; [ "env" ];
+    [ "fish" ]; [ "fish"; "-c" ]; [ "git" ]; [ "julia" ]; [ "julia"; "-e" ];
+    [ "ksh" ]; [ "ksh"; "-c" ]; [ "lua" ]; [ "lua"; "-e" ]; [ "node" ];
+    [ "node"; "-e" ]; [ "nodejs" ]; [ "nodejs"; "-e" ]; [ "npm"; "run" ];
+    [ "osascript" ]; [ "perl" ]; [ "perl"; "-e" ]; [ "php" ];
+    [ "php"; "-r" ]; [ "pnpm"; "run" ]; [ "powershell" ];
+    [ "powershell"; "-Command" ]; [ "powershell"; "-EncodedCommand" ];
+    [ "powershell"; "-File" ]; [ "powershell"; "-c" ]; [ "powershell.exe" ];
+    [ "powershell.exe"; "-Command" ]; [ "powershell.exe"; "-EncodedCommand" ];
+    [ "powershell.exe"; "-File" ]; [ "powershell.exe"; "-c" ]; [ "pwsh" ];
+    [ "pwsh"; "-Command" ]; [ "pwsh"; "-EncodedCommand" ];
+    [ "pwsh"; "-File" ]; [ "pwsh"; "-c" ]; [ "pwsh"; "-e" ]; [ "pwsh"; "-ec" ];
+    [ "pwsh"; "-f" ]; [ "py" ]; [ "py"; "-3" ]; [ "pypy" ]; [ "pypy3" ];
+    [ "python" ]; [ "python"; "-" ]; [ "python"; "-c" ]; [ "python3" ];
+    [ "python3"; "-" ]; [ "python3"; "-c" ]; [ "pythonw" ]; [ "pyw" ];
+    [ "rm" ]; [ "ruby" ]; [ "ruby"; "-e" ]; [ "sh" ]; [ "sh"; "-c" ];
+    [ "sh"; "-lc" ]; [ "sudo" ]; [ "yarn"; "run" ]; [ "zsh" ];
+    [ "zsh"; "-c" ]; [ "zsh"; "-lc" ] ]
+
+let is_banned_prefix prefix = List.mem prefix banned_prefix_suggestions
+
+let rec is_word_prefix prefix words =
+  match (prefix, words) with
+  | [], _ -> true
+  | p :: ps, w :: ws -> p = w && is_word_prefix ps ws
+  | _ :: _, [] -> false
+
+(* Approval prefix candidate (derive_requested_execpolicy_
+   amendment_from_prefix_rule): honor the model's prefix_rule
+   only when it is non-empty, not banned, and actually a prefix
+   of the command (otherwise an amendment would grant an
+   unrelated command family).  Fallback is the first word,
+   widened past banned suggestions (git status, not git). *)
+let approval_prefix args =
+  let words = split_words args.Exec.cmd in
+  match args.Exec.prefix_rule with
+  | Some rule
+    when rule <> [] && (not (is_banned_prefix rule))
+         && is_word_prefix rule words ->
+      rule
+  | _ -> (
+      let rec widen taken rest =
+        if taken <> [] && not (is_banned_prefix taken) then taken
+        else
+          match rest with
+          | [] -> if taken = [] then [ args.Exec.cmd ] else taken
+          | word :: rest -> widen (taken @ [ word ]) rest
+      in
+      widen [] words)
+
+(* normalize_and_validate_additional_permissions (handlers/mod.rs)
+   minus path normalization and the OnRequest policy check (the
+   approval gate owns the policy): feature gate, missing/empty
+   profile, and additional_permissions without
+   with_additional_permissions are rejected with the upstream
+   wording before any approval prompt or execution. *)
+let validate_additional_permissions host args =
+  let uses_additional =
+    args.Exec.sandbox_permissions = Some Exec.With_additional_permissions
+  in
+  if
+    (not host.exec_options.Exec.exec_permission_approvals_enabled)
+    && (uses_additional || args.Exec.additional_permissions <> None)
+  then
+    Error
+      "additional permissions are disabled; enable \
+       `features.exec_permission_approvals` before using \
+       `with_additional_permissions`"
+  else if uses_additional then
+    match args.Exec.additional_permissions with
+    | None ->
+        Error
+          "missing `additional_permissions`; provide at least one of \
+           `network` or `file_system` when using \
+           `with_additional_permissions`"
+    | Some ap
+      when ap.Exec.network_enabled = None
+           && ap.Exec.file_system_read = None
+           && ap.Exec.file_system_write = None ->
+        Error
+          "`additional_permissions` must include at least one requested \
+           permission in `network` or `file_system`"
+    | Some _ -> Ok ()
+  else if args.Exec.additional_permissions <> None then
+    Error
+      "`additional_permissions` requires `sandbox_permissions` set to \
+       `with_additional_permissions`"
+  else Ok ()
+
+(* SandboxDenial::detect (sandboxing/src/violation.rs): non-zero
+   exit plus a case-insensitive keyword, or seccomp SIGSYS
+   (128+31) with no message. *)
+let sandbox_denial (output : Exec.exec_output) =
+  output.Exec.exit_code = Some 159
+  ||
+  (output.Exec.exit_code <> Some 0
+   &&
+   let hay = String.lowercase_ascii output.Exec.raw_output in
+   List.exists
+     (fun needle ->
+       let n = String.length hay in
+       let m = String.length needle in
+       let rec find i =
+         i + m <= n && (String.sub hay i m = needle || find (i + 1))
+       in
+       find 0)
+     [ "operation not permitted"; "permission denied";
+       "read-only file system"; "seccomp"; "sandbox"; "landlock";
+       "failed to write file" ])
+
 let exec_command_handler host manager : Registry.handler =
   {
     Registry.tool_name = Exec.exec_command_tool_name;
@@ -375,6 +505,9 @@ let exec_command_handler host manager : Registry.handler =
             match Exec.parse_exec_command_args arguments with
             | Error e -> Error e
             | Ok args -> (
+                match validate_additional_permissions host args with
+                | Error e -> Error e
+                | Ok () ->
                 let escalated =
                   match args.Exec.sandbox_permissions with
                   | Some
@@ -383,14 +516,18 @@ let exec_command_handler host manager : Registry.handler =
                       true
                   | _ -> false
                 in
-                let prefix =
-                  match args.Exec.prefix_rule with
-                  | Some rule when rule <> [] -> rule
-                  | _ -> (
-                      match split_words args.Exec.cmd with
-                      | word :: _ -> [ word ]
-                      | [] -> [ args.Exec.cmd ])
+                (* Only require_escalated bypasses the sandbox on
+                   the first attempt (sandbox_override_for_first_
+                   attempt); with_additional_permissions stays
+                   sandboxed under a widened profile upstream --
+                   the fixed sandbox_prefix cannot widen yet, so
+                   it runs under the baseline sandbox (fail
+                   closed, never the unsandboxed over-grant). *)
+                let bypass_sandbox =
+                  args.Exec.sandbox_permissions
+                  = Some Exec.Require_escalated
                 in
+                let prefix = approval_prefix args in
                 let sandbox_permissions_s =
                   match args.Exec.sandbox_permissions with
                   | Some Exec.Use_default -> "use_default"
@@ -415,52 +552,37 @@ let exec_command_handler host manager : Registry.handler =
                            (Option.value ap.Exec.file_system_write
                               ~default:[]))
                 in
-                let approve ~escalated =
+                let approve ~escalated ~retry =
                   host.approve_exec ~cmd:args.Exec.cmd
                     ~cwd:
                       (Option.value args.Exec.workdir ~default:host.cwd)
                     ~tty:args.Exec.tty
                     ~sandbox_permissions:sandbox_permissions_s
                     ~additional_permissions:additional_permissions_s
-                    ~escalated ~prefix
+                    ~escalated ~retry ~prefix
                 in
-                match approve ~escalated with
+                match approve ~escalated ~retry:false with
                 | Error e -> Error e
                 | Ok () -> (
-                    (* First attempt under the sandbox (unless the
-                       model already requested escalation, which the
-                       approval above covered); on a sandbox denial,
-                       ask approval and retry unsandboxed
+                    (* First attempt under the sandbox (unless
+                       require_escalated, which the approval above
+                       covered); on a sandbox denial, ask approval
+                       and retry unsandboxed only when the gate's
+                       wants_no_sandbox_approval allows it --
+                       otherwise the denial output stands
                        (orchestrator.rs retry-after-denial). *)
                     let run prefix_argv =
                       Exec.run_exec_command_with_prefix manager
                         ~cwd:host.cwd ~allow_login_shell:true
                         ~prefix:prefix_argv args
                     in
-                    let denial (output : Exec.exec_output) =
-                      output.Exec.exit_code <> Some 0
-                      && List.exists
-                           (fun needle ->
-                             let hay = output.Exec.raw_output in
-                             let n = String.length hay in
-                             let m = String.length needle in
-                             let rec find i =
-                               i + m <= n
-                               && (String.sub hay i m = needle
-                                   || find (i + 1))
-                             in
-                             find 0)
-                           [ "Read-only file system";
-                             "Operation not permitted";
-                             "Permission denied" ]
-                    in
                     let result =
-                      if escalated || host.sandbox_prefix = [] then
+                      if bypass_sandbox || host.sandbox_prefix = [] then
                         run []
                       else
                         match run host.sandbox_prefix with
-                        | Ok output when denial output -> (
-                            match approve ~escalated:true with
+                        | Ok output when sandbox_denial output -> (
+                            match approve ~escalated:true ~retry:true with
                             | Ok () -> run []
                             | Error _ -> Ok output)
                         | other -> other
@@ -536,13 +658,28 @@ let normalize_path path =
   in
   "/" ^ String.concat "/" (List.rev parts)
 
+(* Resolve symlinks on the longest existing ancestor (the
+   target itself when it exists), keeping the non-existent tail
+   lexical.  Upstream runs sandboxed patch attempts with
+   follow_symlinks=false under a FileSystemSandboxContext, so a
+   symlinked dir or file escaping the workspace -- or pointing
+   into a protected metadata dir -- is a violation, not a
+   writable path. *)
+let resolve_existing_ancestor path =
+  let rec go candidate tail =
+    match Unix.realpath candidate with
+    | resolved ->
+        List.fold_left Filename.concat resolved tail |> normalize_path
+    | exception Unix.Unix_error _ ->
+        let parent = Filename.dirname candidate in
+        if parent = candidate then normalize_path path
+        else go parent (Filename.basename candidate :: tail)
+  in
+  go (normalize_path path) []
+
 (* FileSystemSandboxContext write check (workspace-write):
    target must be under the workspace root and outside
-   protected metadata dirs; read-only denies every write.
-   Symlink resolution is best-effort via the parent chain that
-   exists (upstream follow_symlinks=false on sandboxed
-   attempts; a symlinked dir escaping the workspace is caught
-   when its parent resolves outside). *)
+   protected metadata dirs; read-only denies every write. *)
 let patch_sandbox_violation host patch =
   match host.patch_write_policy with
   | `Unrestricted -> None
@@ -551,12 +688,12 @@ let patch_sandbox_violation host patch =
       | [] -> None
       | path :: _ -> Some path)
   | `Workspace_write ->
-      let root = normalize_path host.cwd in
+      let root = resolve_existing_ancestor host.cwd in
       let protected = [ ".git"; ".agents"; ".codex"; ".aws" ] in
       List.find_opt
         (fun path ->
           let resolved =
-            normalize_path
+            resolve_existing_ancestor
               (if Filename.is_relative path then
                  Filename.concat host.cwd path
                else path)

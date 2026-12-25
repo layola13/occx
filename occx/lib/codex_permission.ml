@@ -164,10 +164,11 @@ let evaluate_command session ~approval ~cmd ~key ~escalated =
   let dangerous =
     Dangerous.is_dangerous_command [ "/bin/sh"; "-c"; cmd ]
   in
+  let explicit_rules =
+    rules_of_execpolicy session.execpolicy @ session.amendments
+  in
   let rules =
-    base_rules ~approval ~escalated ~dangerous
-    @ rules_of_execpolicy session.execpolicy
-    @ session.amendments
+    base_rules ~approval ~escalated ~dangerous @ explicit_rules
   in
   match evaluate rules "exec_command" cmd with
   | Deny -> Deny
@@ -178,7 +179,41 @@ let evaluate_command session ~approval ~cmd ~key ~escalated =
          cwd, tty, or permission shape. *)
       Allow
   | effect ->
-      if dangerous && approval <> Cfg.Never then Ask else effect
+      if dangerous && approval = Cfg.Never then
+        (* render_decision_for_unmatched_command: a dangerous
+           command under Never is Forbidden, not silently
+           allowed; only an explicit execpolicy/amendment allow
+           rule (a matched rule upstream) overrides. *)
+        if evaluate explicit_rules "exec_command" cmd = Allow then Allow
+        else Deny
+      else if dangerous then Ask
+      else effect
+
+(* AskForApproval Debug names as upstream error wording renders
+   them (preparation.rs / handlers/mod.rs). *)
+let approval_debug_name = function
+  | Cfg.Never -> "Never"
+  | Cfg.On_request -> "OnRequest"
+  | Cfg.Unless_trusted -> "UnlessTrusted"
+  | Cfg.Granular _ -> "Granular"
+
+(* prompt_is_rejected_by_policy for a sandbox-approval prompt
+   (not a rules prompt): Never and Granular without
+   sandbox_approval auto-reject instead of asking. *)
+let sandbox_prompt_rejected = function
+  | Cfg.Never -> true
+  | Cfg.Granular g -> not g.sandbox_approval
+  | Cfg.On_request | Cfg.Unless_trusted -> false
+
+(* Approvable::wants_no_sandbox_approval, exec default
+   (sandboxing.rs): a sandbox-denied command retries
+   unsandboxed only under UnlessTrusted or Granular with
+   sandbox_approval; under OnRequest/Never the denial stands
+   with no prompt. *)
+let exec_wants_no_sandbox_approval = function
+  | Cfg.Unless_trusted -> true
+  | Cfg.Granular g -> g.sandbox_approval
+  | Cfg.Never | Cfg.On_request -> false
 
 (* Amendment: append the proposed prefix_rule to
    $CODEX_HOME/rules/default.rules (append_amendment_and_update)
@@ -380,6 +415,42 @@ let gate ?ask session ~approval ~cmd ~cwd ~tty ~sandbox_permissions
     (* A previous cancel aborted this turn: no further gated
        action runs (upstream interrupts the turn outright). *)
     Error abort_feedback
+  else if escalated && patch && sandbox_prompt_rejected approval then
+    (* assess_patch_safety rejects_sandbox_approval: Never /
+       Granular without sandbox_approval reject an out-of-sandbox
+       patch outright instead of asking (or silently allowing). *)
+    Error
+      "writing outside of the project; rejected by user approval \
+       settings"
+  else if escalated && retry && not (exec_wants_no_sandbox_approval approval)
+  then
+    (* orchestrator.rs: no no-sandbox retry under OnRequest/Never;
+       the caller surfaces the original sandbox denial. *)
+    Error "command failed; retry without sandbox?"
+  else if
+    escalated && (not retry) && (not patch)
+    && sandbox_permissions = "with_additional_permissions"
+    && approval <> Cfg.On_request
+  then
+    (* normalize_and_validate_additional_permissions *)
+    Error
+      (Printf.sprintf
+         "approval policy is %s; reject command — you cannot request \
+          additional permissions unless the approval policy is OnRequest"
+         (approval_debug_name approval))
+  else if
+    escalated && (not retry) && (not patch)
+    && sandbox_prompt_rejected approval
+  then
+    (* preparation.rs: an escalated request whose prompt the
+       policy auto-rejects is an error, never a silent
+       unsandboxed run under the Never-allow base rule. *)
+    Error
+      (Printf.sprintf
+         "approval policy is %s; reject command — you cannot ask for \
+          escalated permissions if the approval policy is %s"
+         (approval_debug_name approval)
+         (approval_debug_name approval))
   else
   match evaluate_command session ~approval ~cmd ~key ~escalated with
   | Allow -> Ok ()
@@ -398,8 +469,15 @@ let gate ?ask session ~approval ~cmd ~cwd ~tty ~sandbox_permissions
                 key :: session.approved_for_session;
               Ok ()
           | Amendment returned ->
-              amend session
-                ~prefix:(if returned = [] then prefix else returned);
+              (* A patch approval carries no execpolicy amendment
+                 upstream; an empty prefix would amend to a
+                 match-all rule.  Both skip persistence, the
+                 approved action itself still runs. *)
+              let amendment_prefix =
+                if returned = [] then prefix else returned
+              in
+              if (not patch) && amendment_prefix <> [] then
+                amend session ~prefix:amendment_prefix;
               Ok ()
           | Reject -> Error denied_feedback
           | Abort ->

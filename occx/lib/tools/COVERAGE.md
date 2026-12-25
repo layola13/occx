@@ -6436,3 +6436,42 @@ occx/bin/main.exe builds with the expanded supply
 record (root consumer compile check).  ococ
 overlap: none new; registered only; no
 commit/push/relay this round.
+
+## Sandbox wiring scan (2026-12-25, tools line)
+
+Exec/patch/MCP sandbox wiring vs upstream orchestrator.rs,
+sandboxing.rs, safety.rs, handlers/mod.rs, exec_policy.rs.
+Fixed: with_additional_permissions no longer bypasses the
+sandbox (stays wrapped, fail-closed until the sandbox arm can
+widen a profile) and is validated with upstream wording
+(feature gate, missing/empty profile, mode mismatch);
+require_escalated is the only first-attempt bypass; denial
+detection matches SandboxDenial keywords (case-insensitive,
+plus seccomp/sandbox/landlock/failed-to-write, SIGSYS 159);
+retry-after-denial is distinguished from model-requested
+escalation so the gate can apply wants_no_sandbox_approval
+(OnRequest/Never surface the denial, no prompt, no silent
+unsandboxed retry under Never); escalated requests under
+Never/Granular-without-sandbox_approval and
+with_additional_permissions outside OnRequest are rejected
+with upstream wording; dangerous commands under Never are
+Forbidden unless an explicit allow rule matches; prefix_rule
+honored only when non-empty, unbanned (BANNED_PREFIX_
+SUGGESTIONS incl. [git]) and a word-prefix of the command,
+fallback widened past banned suggestions; apply_patch FS
+check resolves symlinked ancestors (escape into outside or
+protected dirs blocked), move destinations and protected
+.git/.agents/.codex/.aws already checked; root wires
+features.exec_permission_approvals into exec_options.
+MCP: no sandbox wrap upstream or here (approval modes only,
+matrix verified). Registered gaps: approved-hosts model
+exists (codex_approval_policy_objects) but no managed-network
+wiring in the exec path; apply_patch tool supply still
+model-info gated off at the root; write_stdin policy-drift
+approval (stdin_approval.rs) not retained; additional
+permissions cannot widen the fixed sandbox_prefix profile.
+Negative probes resident in codex_tools_selftest (wrapped
+first attempt, escalated bypass, denial retry approved/
+refused, additional validation, banned/unrelated prefix,
+patch outside/.git/.codex/dotdot/move-dest/symlink/read-only
+blocked, inside allowed). Selftest 1761/1761.
