@@ -6933,3 +6933,56 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 8 new deepening49 pins; full appserver selftest
   1094 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/appserver48).
+
+## Deepening round 50 (daemon recovery, remote control, workspace routing)
+
+- New `codex_appserver_daemon_recovery_remote_workspace_semantics.ml`
+  (3 transcribed modules): managed restart resuming loaded
+  threads and goal without a client (invalid recovery file
+  discarded, missing candidate skipped, file removed after
+  consumption, model/tools preserved), graceful shutdown
+  waiting on active turn/admitted resume/blocked rollout
+  writer vs second-request force exit, snapshot eligibility
+  (persistent root only; ephemeral/archived/child/parented
+  skipped, write failure tolerated), child result preserved
+  during drain with new work rejected "Server is draining",
+  interrupted-turn outcome table (completed/canceled/
+  compacting excluded, legacy candidate array readable,
+  continuation prompt/schema/plan mode), remote-control
+  managed-requirements gate on all 7 RPCs, explicit startup
+  InvalidInput failure before socket creation, listen-off
+  persisted-enable matrix, disable/status/enable/pairing/
+  client-management shapes, durable vs ephemeral preference
+  with busy daemon lock, disable waiting on in-flight enable,
+  stdio EOF exit and writer release, workspace-routing
+  discovery-once/cache, no-selected-workspace and api-only
+  preservation, failed/malformed discovery never unrestricted,
+  reused refresh token sign-in-again, login/switch notify
+  after routing ready then logout clears, late discovery
+  discard, requirements failure without startup fallback
+  (-32603), backend-config-change retry.  Live daemon process
+  control, rollout/sqlite persistence, model turns, relay
+  enrollment/pairing, accounts/check discovery and saved-login
+  store stay behind these decisions.  ococ overlap
+  (session/daemon-adjacent handling; no app-server daemon
+  recovery snapshot, remoteControl or workspace-routing
+  dispatch) registered only.
+- Production deviations fixed: `remoteControl/*` ignored
+  requirements.toml `allow_remote_control = false`
+  (status/read still answered disabled, the rest reported
+  unavailable); all 7 RPCs now reject -32600 "remote control
+  is disabled by managed requirements".  `remoteControl/
+  disable` now returns the disabled status shape (non-empty
+  serverName/installationId, environmentId null) instead of
+  the unavailable error; status/read shares the same shape
+  with a persisted installation id.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,628 consistent / 791 blocked -> 2,679 consistent / 740
+  blocked (21 daemon_update_recovery + 18 remote_control + 12
+  workspace_routing entries blocked -> consistent, 0 real
+  differences).
+- Selftest: 8 new deepening50 pins; full appserver selftest
+  1103 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/central49/appserver).

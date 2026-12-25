@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2628 && V.blocked_count = 791
+     (V.consistent_count = 2679 && V.blocked_count = 740
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -24995,6 +24995,182 @@ for line in sys.stdin:
              "save remote plugin share: chatgpt authentication required \
               for remote plugin catalog"
       && error_message bad_checkout = Some "invalid remote plugin id"));
+
+  (* deepening round 50: daemon recovery, remote control,
+     workspace routing *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_daemon_recovery_remote_workspace_semantics
+   in
+   check_eq "deepening50 modules transcribed" "3"
+     (string_of_int (List.length T.transcribed_modules));
+   check "daemon snapshot eligibility and write failure"
+     (T.snapshot_candidate T.Persistent_root
+      && not (T.snapshot_candidate T.Ephemeral_thread)
+      && not (T.snapshot_candidate T.Archived_thread)
+      && not (T.snapshot_candidate T.Child_thread)
+      && not (T.snapshot_candidate T.Parented_thread)
+      && T.snapshot_write_failure_tolerated
+      && List.length T.snapshot_scenarios = 5);
+   check "daemon graceful force shutdown and admitted resume"
+     (T.shutdown_phase ~requests:1 ~active_work:true
+      = T.Graceful_wait
+      && T.shutdown_phase ~requests:2 ~active_work:true
+         = T.Force_exit
+      && T.shutdown_phase ~requests:1 ~active_work:false
+         = T.Force_exit
+      && T.graceful_waits_for_admitted_resume
+      && T.graceful_waits_for_blocked_rollout_writer
+      && not T.admitted_resume_snapshot_before_release
+      && T.admitted_resume_preserved_in_snapshot);
+   check "daemon restart recovery and drain decisions"
+     (T.invalid_recovery_file_discarded_at_startup
+      && T.snapshot_includes_active_and_idle_loaded
+      && T.missing_recovery_candidate_skipped
+      && T.recovery_file_removed_after_consumption
+      && T.restart_resumes_without_client
+      && T.restart_goal_continues_without_client
+      && T.drain_new_work_error = "Server is draining"
+      && T.drain_preserves_child_result);
+   check "daemon interrupted turn outcome table"
+     (List.for_all T.records_interrupted_turn T.interrupted_outcomes
+      && List.for_all
+           (fun o -> not (T.records_interrupted_turn o))
+           T.non_interrupted_outcomes
+      && T.interrupted_service_tier = "default"
+      && T.legacy_snapshot_contains_thread_id
+      && T.recovered_turn_statuses = [ "interrupted"; "inProgress" ]
+      && T.continuation_prompt = "Continue the unfinished work");
+   check "remote control requirements gate and listen off"
+     (List.for_all
+        (T.rpc_rejected_by_requirements
+           ~allow_remote_control:(Some false))
+        T.remote_control_rpcs
+      && not
+           (T.rpc_rejected_by_requirements
+              ~allow_remote_control:(Some true)
+              "remoteControl/enable")
+      && T.allow_remote_control_of_requirements
+           "allow_remote_control = false\n"
+         = Some false
+      && T.allow_remote_control_of_requirements "" = None
+      && T.disabled_by_requirements_error
+         = (-32600, "remote control is disabled by managed requirements")
+      && T.listen_off_outcome ~allow_remote_control:None
+           ~persisted_enable:(Some true)
+         = T.Serve_remote_control
+      && T.listen_off_outcome ~allow_remote_control:None
+           ~persisted_enable:None
+         = T.Exit_without_serving
+      && T.listen_off_outcome ~allow_remote_control:(Some false)
+           ~persisted_enable:(Some true)
+         = T.Exit_without_serving
+      && not T.explicit_startup_creates_socket);
+   check "remote control status pairing client durable decisions"
+     (T.status_wire T.disable_status = "disabled"
+      && T.status_wire T.enable_status_after_enrollment = "connecting"
+      && T.enable_response_waits_for_enrollment
+      && T.disabled_environment_id = None
+      && not T.pairing_result_has_server_id
+      && T.pairing_works_after_ephemeral_enable
+      && T.client_management_works_while_disabled
+      && T.clients_list_path "environment-id"
+         = "/backend-api/wham/remote/control/environments/\
+            environment-id/clients"
+      && T.rpc_updates_durable_preference ~ephemeral:false
+      && not (T.rpc_updates_durable_preference ~ephemeral:true)
+      && not T.busy_daemon_lock_blocks_rpc
+      && T.disable_waits_for_in_flight_enable
+      && T.stdio_eof_releases_thread_writer);
+   check "workspace routing discovery and failure decisions"
+     (T.discovery_runs ~auth_mode:"chatgpt" ~selected_workspace:true
+      && not
+           (T.discovery_runs ~auth_mode:"chatgpt"
+              ~selected_workspace:false)
+      && not (T.discovery_runs ~auth_mode:"apiKey" ~selected_workspace:true)
+      && T.saved_workspace_discovery_calls = 4
+      && not T.saved_workspace_is_default_account
+      && T.discovery_failed_message
+         = "workspace routing discovery failed"
+      && not T.failed_discovery_returns_unrestricted
+      && T.reused_refresh_token_turn_error = "unauthorized"
+      && T.notify_after_routing_ready && T.logout_clears_routing
+      && T.late_discovery_discarded_on_switch
+      && not T.requirements_failure_falls_back_to_startup
+      && T.requirements_failure_error_code = -32603
+      && T.config_changed_retries_with_fresh_config);
+   check "remote control requirements gate in production"
+     (let home50 =
+        Filename.concat (Filename.get_temp_dir_name ())
+          (Printf.sprintf "occx-appserver-selftest50-%d" (Unix.getpid ()))
+      in
+      (try Unix.mkdir home50 0o755 with Unix.Unix_error _ -> ());
+      let oc =
+        open_out_bin (Filename.concat home50 "requirements.toml")
+      in
+      output_string oc "allow_remote_control = false\n";
+      close_out oc;
+      let session50 =
+        S.create_session { test_config with codex_home = home50 }
+      in
+      ignore
+        (feed session50
+           {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest50","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+      ignore (feed session50 {|{"method":"initialized"}|});
+      let ask50 line =
+        List.find_map
+          (fun l ->
+            let json = parse_exn l in
+            if J.find "id" json <> None then Some json else None)
+          (feed session50 line)
+        |> Option.value ~default:J.Null
+      in
+      let error_message json =
+        match J.find "error" json with
+        | Some error -> J.string_field "message" error
+        | None -> None
+      in
+      let gated_status =
+        ask50 {|{"id":2,"method":"remoteControl/status/read","params":{}}|}
+      in
+      let gated_disable =
+        ask50 {|{"id":3,"method":"remoteControl/disable","params":{}}|}
+      in
+      let gated_enable =
+        ask50 {|{"id":4,"method":"remoteControl/enable","params":{}}|}
+      in
+      Sys.remove (Filename.concat home50 "requirements.toml");
+      let session50b =
+        S.create_session { test_config with codex_home = home50 }
+      in
+      ignore
+        (feed session50b
+           {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest50","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+      ignore (feed session50b {|{"method":"initialized"}|});
+      let disable_ok =
+        List.find_map
+          (fun l ->
+            let json = parse_exn l in
+            if J.find "id" json = Some (J.Number "2") then Some json
+            else None)
+          (feed session50b
+             {|{"id":2,"method":"remoteControl/disable","params":{}}|})
+        |> Option.value ~default:J.Null
+      in
+      let result =
+        Option.value (J.find "result" disable_ok) ~default:J.Null
+      in
+      error_message gated_status
+      = Some "remote control is disabled by managed requirements"
+      && error_message gated_disable
+         = Some "remote control is disabled by managed requirements"
+      && error_message gated_enable
+         = Some "remote control is disabled by managed requirements"
+      && J.string_field "status" result = Some "disabled"
+      && J.find "environmentId" result = Some J.Null
+      && (match J.string_field "installationId" result with
+          | Some id -> id <> ""
+          | None -> false)));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

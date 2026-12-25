@@ -4819,24 +4819,17 @@ let dispatch ctx id wire raw_params =
       | None -> ());
       empty id
   | "remoteControl/status/read" ->
-      let installation_id =
-        try
-          let ic =
-            open_in (Filename.concat ctx.codex_home "installation_id")
-          in
-          let text = input_line ic in
-          close_in ic;
-          J.String (String.trim text)
-        with _ -> J.String ""
-      in
-      ok id
-        (J.Object
-           [
-             ("status", J.String "disabled");
-             ("serverName", J.String (String.trim (Unix.gethostname ())));
-             ("installationId", installation_id);
-             ("environmentId", J.Null);
-           ])
+      if
+        Account_marketplace.remote_control_disabled_by_requirements
+          ctx.codex_home
+      then
+        invalid id
+          Codex_appserver_daemon_recovery_remote_workspace_semantics
+          .disabled_by_requirements_message
+      else
+        ok id
+          (Account_marketplace.remote_control_disabled_status_json
+             ctx.codex_home)
   | "mock/experimentalMethod" -> empty id
   | "review/start" ->
       (* Review surface (deep round): target validation verbatim,

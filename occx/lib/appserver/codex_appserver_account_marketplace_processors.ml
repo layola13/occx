@@ -898,6 +898,42 @@ let remote_control_status_json ~status ~server_name ~installation_id
       ("environmentId", J.opt_string environment_id);
     ]
 
+(* Deepening50: requirements.toml allow_remote_control = false
+   rejects every remoteControl RPC with -32600 (see
+   codex_appserver_daemon_recovery_remote_workspace_semantics). *)
+let remote_control_disabled_by_requirements codex_home =
+  match
+    read_file_opt (Filename.concat codex_home "requirements.toml")
+  with
+  | None -> false
+  | Some text ->
+      Codex_appserver_daemon_recovery_remote_workspace_semantics
+      .allow_remote_control_of_requirements text
+      = Some false
+
+let remote_control_requirements_error =
+  invalid
+    Codex_appserver_daemon_recovery_remote_workspace_semantics
+    .disabled_by_requirements_message
+
+let remote_control_installation_id codex_home =
+  let path = Filename.concat codex_home "installation_id" in
+  match read_file_opt path with
+  | Some text when String.trim text <> "" -> String.trim text
+  | _ ->
+      let id = Codex_thread_store.uuid_v7 () in
+      (try
+         mkdir_p codex_home;
+         write_file path id
+       with _ -> ());
+      id
+
+let remote_control_disabled_status_json codex_home =
+  remote_control_status_json ~status:"disabled"
+    ~server_name:(Some (String.trim (Unix.gethostname ())))
+    ~installation_id:(Some (remote_control_installation_id codex_home))
+    ~environment_id:None
+
 (* ---------- codex-mcp small modules ---------- *)
 
 (* server_key.rs: catalog key is name, or name@environment when an
@@ -2175,14 +2211,24 @@ let dispatch env state wire params : dispatch_result =
       state.gateway_login_active <- false;
       no_notify empty
   (* ----- remote control ----- *)
-  | "remoteControl/pairing/status" -> (
-      match validate_pairing_status_params params with
-      | Error _ as e -> no_notify e
-      | Ok () -> no_notify remote_control_unavailable)
-  | "remoteControl/enable" | "remoteControl/disable"
-  | "remoteControl/pairing/start" | "remoteControl/client/list"
-  | "remoteControl/client/revoke" ->
-      no_notify remote_control_unavailable
+  | "remoteControl/pairing/status" ->
+      if remote_control_disabled_by_requirements env.codex_home then
+        no_notify remote_control_requirements_error
+      else (
+        match validate_pairing_status_params params with
+        | Error _ as e -> no_notify e
+        | Ok () -> no_notify remote_control_unavailable)
+  | "remoteControl/disable" ->
+      if remote_control_disabled_by_requirements env.codex_home then
+        no_notify remote_control_requirements_error
+      else
+        no_notify
+          (ok (remote_control_disabled_status_json env.codex_home))
+  | "remoteControl/enable" | "remoteControl/pairing/start"
+  | "remoteControl/client/list" | "remoteControl/client/revoke" ->
+      if remote_control_disabled_by_requirements env.codex_home then
+        no_notify remote_control_requirements_error
+      else no_notify remote_control_unavailable
   (* ----- MCP OAuth ----- *)
   | "mcpServer/oauth/login" -> (
       match str params "name" with
