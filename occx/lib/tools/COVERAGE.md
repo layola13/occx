@@ -1,5 +1,107 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 39 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async
+move] blocks 417 round 35, success-constructor
+returns 463 round 36, empty returns 541 round 37,
+error-constructor returns 619 round 38, 59,549
+remaining); this round bodies the next coherent
+family, the plain-value early returns
+[return <expr>] -- the last partition of the
+abrupt-transfer [return] lens, closing it to zero --
+575 occurrences.  Masked census as in round 30
+(string/comment/char-literal masked for detection,
+original text kept for verbatim excerpts; 636
+files), reproducing round 30's [matches!] 703,
+[while] 117, [loop] 101, [.await] 6,995, [?] 5,795
+and rounds 36-38's [return Ok] 372 (370 plain + 2
+turbofish) / [return Some(] 91 / [return None] 277 /
+bare [return] 264 / [return Err(..)] 619 sub-counts
+exactly as census checks; the recount finds 575
+plain-value returns, one more than the 574 the
+registered lens arithmetic carried (return total
+2,198 recounted vs 2,197 registered), and all 575
+are bodied here so the denominator closes by
+recount, not by the registered figure.  Test-file
+47, production-file 528; 17 of 18 crates carry any:
+rmcp-client 122, core/tools 111, shell-command 81,
+codex-mcp 76, code-mode-protocol 46,
+core/unified_exec 25, code-mode-runtime 23,
+git-utils 20, tools 18, apply-patch 12,
+code-mode-host 11, code-mode 8, file-watcher 8,
+file-search 6, ext/goal 3, file-system 3,
+execpolicy 2; exec-server-protocol none.  Contexts
+(what immediately precedes the return): block head
+after [{] 448, after [;] 65, match/select arm after
+[=>] 41, after [}] 21.  Terminators: [;] 532,
+match-arm [,] 41, enclosing [}] 2 (let-else guards
+in code-mode grpc_session/mod.rs:234 and codex-mcp
+tools.rs:86).  Payload forms: call/method
+expression 241, boolean literal 163 ([false] 116,
+[true] 47 -- the guard-decision half of this
+family), plain identifier 49, path/field 41, struct
+literal 22, tuple/parenthesised 21, macro
+invocation 18, control expression ([if]/[match]) 8,
+integer literal 6 (the apply-patch standalone exit
+codes), string literal 4, other 2 ([*decision],
+[remaining / 2]).  Bodies: 496 single-line, 3
+contain a [?] try operator, 38 contain an [.await]
+suspension inside the payload.  Verbatim full-text
+presence in prior body text: 154 of 575 already
+present inside earlier bodies and re-bodied here so
+the cluster denominator closes.  This round bodies
+all 575 semantic 1:1 (source, line, end_line, kind,
+context, terminator, return text verbatim; shared
+core codex_body_value_return_semantics.ml (424)
+derives [payload], [payload_form], [bool_value],
+[caller_observes] value throughout,
+[has_question_mark] / [has_await]; host effects via
+run's check callback):
+- codex_core_body_value_return_semantics.ml (483):
+  core/tools + core/unified_exec 136.
+- codex_mcp_body_value_return_semantics.ml (697):
+  codex-mcp + rmcp-client 198.
+- codex_tools_body_value_return_semantics.ml
+  (800): remaining crates 241 (shell-command 81,
+  code-mode-protocol 46, code-mode-runtime 23,
+  git-utils 20, tools 18, apply-patch 12,
+  code-mode-host 11, code-mode 8, file-watcher 8,
+  file-search 6, ext/goal 3, file-system 3,
+  execpolicy 2).
+Recount after this round: plain-value [return
+<expr>] absent 0 of 575 and the whole [return] lens
+absent 0 of 2,198 recounted; body primary-lens
+remaining 58,975 of 64,250 registered by lens (let
+21,822, macro 11,181, if 4,867, match 1,502,
+for-loop 1,233, while 117, loop 101, return 0,
+break 0, continue 0, [?] 5,795, [.await] 6,995,
+async block 302, closure approx 5,012, unsafe
+block 48), plus the secondary expression lenses and
+the unpartitioned expression-statement layer from
+round 30.  The remaining figure is the registered
+59,549 less the registered return remainder 574;
+the one extra recounted occurrence was bodied
+without inflating the registered denominator, so
+the lens closes at zero either way.  Note the macro
+remainder still contains the assert-family
+occurrences already bodied as test assertion steps
+in earlier rounds, not subtracted, since this
+census registers occurrences, not renamed-body
+equivalence.  Sampled value-return decisions
+(allows_resource_link let-else false and catalog
+link-id trim, apply-patch standalone exit codes
+1/2, registry reserved-external-name false,
+network-approval deny reason) already match
+production bodies; no production deviation found
+this round.  ococ overlap: ococ is OCaml with no
+Rust [return] keyword surface; registered only, no
+replacement.  Selftest +8 checks added (1,615
+total).
+
 Completeness deepening round 38 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

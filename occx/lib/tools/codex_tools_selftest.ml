@@ -15333,6 +15333,110 @@ let () =
          && not (Body38.is_test_source occ)
      | None -> false)
 
+module Body39 = Codex_tools.Codex_body_value_return_semantics
+module Body39_core =
+  Codex_tools.Codex_core_body_value_return_semantics
+module Body39_mcp =
+  Codex_tools.Codex_mcp_body_value_return_semantics
+module Body39_tools =
+  Codex_tools.Codex_tools_body_value_return_semantics
+
+let body39_all =
+  Body39_core.all_occurrences @ Body39_mcp.all_occurrences
+  @ Body39_tools.all_occurrences
+
+let () =
+  check "body39 value-return bodied occurrences total 575"
+    (Body39_core.bodied_occurrences
+     + Body39_mcp.bodied_occurrences
+     + Body39_tools.bodied_occurrences = 575
+     && List.length body39_all = 575
+     && List.length Body39_core.all_occurrences = 136
+     && List.length Body39_mcp.all_occurrences = 198
+     && List.length Body39_tools.all_occurrences = 241
+     && Body39.count_kind "value" body39_all = 575);
+  check "body39 context terminator totals"
+    (Body39.count_context "block-head" body39_all = 448
+     && Body39.count_context "after-semicolon" body39_all = 65
+     && Body39.count_context "arm" body39_all = 41
+     && Body39.count_context "after-close-brace" body39_all = 21
+     && Body39.count_terminator "semicolon" body39_all = 532
+     && Body39.count_terminator "comma" body39_all = 41
+     && Body39.count_terminator "close-brace" body39_all = 2);
+  check "body39 payload form totals"
+    (Body39.count_payload_form "call" body39_all = 241
+     && Body39.count_payload_form "bool" body39_all = 163
+     && Body39.count_payload_form "ident" body39_all = 49
+     && Body39.count_payload_form "path" body39_all = 41
+     && Body39.count_payload_form "struct" body39_all = 22
+     && Body39.count_payload_form "tuple" body39_all = 21
+     && Body39.count_payload_form "macro" body39_all = 18
+     && Body39.count_payload_form "control" body39_all = 8
+     && Body39.count_payload_form "int" body39_all = 6
+     && Body39.count_payload_form "string" body39_all = 4
+     && Body39.count_payload_form "other" body39_all = 2);
+  check "body39 caller-observes and body scan totals"
+    (Body39.count_caller_observes "value" body39_all = 575
+     && Body39.count_test_source body39_all = 47
+     && Body39.count_single_line body39_all = 496
+     && Body39.count_bool_payload body39_all = 163
+     && Body39.count_with_question_mark body39_all = 3
+     && Body39.count_with_await body39_all = 38
+     && List.for_all Body39.is_value body39_all);
+  check "body39 allows-resource-link let-else false semantics"
+    (match
+       Body39.find ~source:"codex-mcp/src/tools.rs" ~line:86
+         Body39_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "return false"
+         && occ.terminator = "close-brace"
+         && Body39.payload occ = "false"
+         && Body39.bool_value occ = Some false
+         && Body39.payload_form occ = "bool"
+         && not (Body39.is_test_source occ)
+     | None -> false);
+  check "body39 standalone usage exit code semantics"
+    (match
+       Body39.find
+         ~source:"apply-patch/src/standalone_executable.rs"
+         ~line:31 Body39_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "return 2"
+         && occ.context = "after-semicolon"
+         && Body39.payload_form occ = "int"
+         && Body39.caller_observes occ = "value"
+         && Body39.run
+              ~check:(fun o -> Body39.count_kind "value" [ o ] = 1)
+              occ
+     | None -> false);
+  check "body39 session lease let-else result semantics"
+    (match
+       Body39.find ~source:"code-mode/src/grpc_session/mod.rs"
+         ~line:234 Body39_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "return result"
+         && occ.terminator = "close-brace"
+         && Body39.payload_form occ = "ident"
+         && Body39.is_single_line occ
+     | None -> false);
+  check "body39 await payload and macro payload semantics"
+    (match
+       ( Body39.find ~source:"codex-mcp/src/connection_manager.rs"
+           ~line:218 Body39_mcp.all_occurrences,
+         Body39.find ~source:"shell-command/src/parse_command.rs"
+           ~line:1463 Body39_tools.all_occurrences )
+     with
+     | Some await_occ, Some macro_occ ->
+         await_occ.text = "return attempt.await"
+         && Body39.has_await await_occ
+         && Body39.payload_form await_occ = "path"
+         && Body39.payload_form macro_occ = "macro"
+         && Body39.span_lines macro_occ = 5
+     | _ -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
