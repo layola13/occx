@@ -16637,6 +16637,145 @@ let () =
 
 
 
+
+module Body49 = Codex_tools.Codex_body_let_literal_macro_semantics
+module Body49_core =
+  Codex_tools.Codex_core_body_let_literal_macro_semantics
+module Body49_mcp =
+  Codex_tools.Codex_mcp_body_let_literal_macro_semantics
+module Body49_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_literal_macro_semantics
+module Body49_tools =
+  Codex_tools.Codex_tools_body_let_literal_macro_semantics
+
+let body49_all =
+  Body49_core.all_occurrences @ Body49_mcp.all_occurrences
+  @ Body49_rmcp.all_occurrences @ Body49_tools.all_occurrences
+
+let () =
+  check "body49 literal macro let bodied occurrences total 586"
+    (Body49_core.bodied_occurrences + Body49_mcp.bodied_occurrences
+     + Body49_rmcp.bodied_occurrences
+     + Body49_tools.bodied_occurrences = 586
+     && List.length body49_all = 586
+     && List.length Body49_core.all_occurrences = 148
+     && List.length Body49_mcp.all_occurrences = 55
+     && List.length Body49_rmcp.all_occurrences = 176
+     && List.length Body49_tools.all_occurrences = 207
+     && Body49.count_macro_kind "format" body49_all = 258
+     && Body49.count_macro_kind "vec" body49_all = 181
+     && Body49.count_macro_kind "json" body49_all = 142
+     && Body49.count_macro_kind "concat" body49_all = 5
+     && Body49.count_macro_kind_agree body49_all = 586);
+  check "body49 pattern context terminator postfix totals"
+    (Body49.count_pattern_kind "ident" body49_all = 474
+     && Body49.count_pattern_kind "mut-ident" body49_all = 112
+     && Body49.count_mutable body49_all = 112
+     && Body49.count_context "after-semicolon" body49_all = 415
+     && Body49.count_context "block-head" body49_all = 158
+     && Body49.count_context "after-close-brace" body49_all = 13
+     && Body49.count_terminator "semicolon" body49_all = 586
+     && Body49.count_postfix_kind "none" body49_all = 581
+     && Body49.count_postfix_kind "method" body49_all = 5);
+  check "body49 scan totals"
+    (Body49.count_test_source body49_all = 434
+     && Body49.count_single_line body49_all = 309
+     && Body49.count_repeat_vec body49_all = 3
+     && Body49.count_json_value_kind "object" body49_all = 137
+     && Body49.count_json_value_kind "array" body49_all = 5
+     && Body49.count_with_nested_macro body49_all = 49
+     && Body49.count_with_await body49_all = 1
+     && Body49.count_with_question_mark body49_all = 13
+     && Body49.count_with_clone body49_all = 22);
+  check "body49 execpolicy format and vec args semantics"
+    (match
+       ( Body49.find ~source:"execpolicy/src/amend.rs" ~line:78
+           Body49_tools.all_occurrences,
+         Body49.find ~source:"execpolicy/src/amend.rs" ~line:118
+           Body49_tools.all_occurrences )
+     with
+     | Some fmt_occ, Some vec_occ ->
+         fmt_occ.text
+         = "let pattern = format!(\"[{}]\", tokens.join(\", \"));"
+         && Body49.binding_name fmt_occ = "pattern"
+         && Body49.macro_head fmt_occ = "format"
+         && Body49.delimiter fmt_occ = "("
+         && Body49.top_level_commas fmt_occ = 1
+         && Body49.postfix_kind fmt_occ = "none"
+         && not (Body49.is_test_source fmt_occ)
+         && Body49.is_mutable vec_occ
+         && Body49.macro_kind vec_occ = "vec"
+         && Body49.delimiter vec_occ = "["
+         && Body49.top_level_commas vec_occ = 3
+         && Body49.has_nested_macro vec_occ
+         && not (Body49.is_repeat_vec vec_occ)
+     | _ -> false);
+  check "body49 concat helpers and repeat vec semantics"
+    (match
+       ( Body49.find ~source:"code-mode-runtime/src/runtime/globals.rs"
+           ~line:65 Body49_tools.all_occurrences,
+         Body49.find ~source:"shell-command/src/shell_detect.rs" ~line:103
+           Body49_tools.all_occurrences )
+     with
+     | Some concat_occ, Some repeat_occ ->
+         concat_occ.text
+         = "let helpers = concat!(include_str!(\"settled.js\"), \
+            \"\\n\", include_str!(\"content.js\"));"
+         && Body49.macro_kind concat_occ = "concat"
+         && Body49.top_level_commas concat_occ = 2
+         && Body49.has_nested_macro concat_occ
+         && repeat_occ.text = "let mut buffer = vec![0; buffer_len];"
+         && Body49.is_repeat_vec repeat_occ
+         && Body49.argument_text repeat_occ = "0; buffer_len"
+         && Body49.run
+              ~check:(fun o -> Body49.macro_kind o = "vec")
+              repeat_occ
+     | _ -> false);
+  check "body49 json object and qualified head semantics"
+    (match
+       ( Body49.find ~source:"core/src/tools/handlers/config.rs" ~line:397
+           Body49_core.all_occurrences,
+         Body49.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:1953
+           Body49_mcp.all_occurrences )
+     with
+     | Some json_occ, Some qualified_occ ->
+         Body49.is_mutable json_occ
+         && Body49.json_value_kind json_occ = "object"
+         && Body49.macro_head json_occ = "json"
+         && Body49.macro_head qualified_occ = "serde_json::json"
+         && Body49.macro_kind qualified_occ = "json"
+         && Body49.json_value_kind qualified_occ = "object"
+         && Body49.binding_name qualified_occ = "app_ui"
+     | _ -> false);
+  check "body49 captured format and block head semantics"
+    (match
+       ( Body49.find ~source:"rmcp-client/src/oauth.rs" ~line:1309
+           Body49_rmcp.all_occurrences,
+         Body49.find ~source:"git-utils/src/info.rs" ~line:594
+           Body49_tools.all_occurrences )
+     with
+     | Some hex_occ, Some ref_occ ->
+         hex_occ.text = "let hex = format!(\"{digest:X}\");"
+         && Body49.top_level_commas hex_occ = 0
+         && Body49.initializer_text hex_occ
+            = "format!(\"{digest:X}\")"
+         && ref_occ.text
+            = "let remote_ref = \
+               format!(\"refs/remotes/{remote}/{branch}\");"
+         && ref_occ.context = "block-head"
+         && Body49.argument_text ref_occ
+            = "\"refs/remotes/{remote}/{branch}\""
+     | _ -> false);
+  check "body49 span totals"
+    (List.fold_left (fun acc o -> acc + Body49.span_lines o) 0 body49_all
+     = 2166
+     && List.fold_left
+          (fun acc o -> max acc (Body49.span_lines o))
+          0 body49_all
+        = 68)
+
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

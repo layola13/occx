@@ -1,5 +1,109 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 49 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, 54,630 remaining); this round bodies the next coherent
+family, the remaining literal-construction macro let bindings
+[let <pat> = format!(..) / vec![..] / json!(..) / concat!(..);] -- the
+initializer-head partition of the [let] primary lens where the bound
+value is spelled out literally at the binding site by one of the four
+std/serde_json literal macros -- 586 occurrences. Masked census as in
+round 30 (string/comment/char-literal masked for detection, original
+text kept for verbatim excerpts; 636 files, hashless raw strings masked
+as raw strings as corrected in round 42), reproducing round 30's
+[matches!] 703, [while] 117, [loop] 101, [.await] 6,995, [break] 135,
+[continue] 304, unsafe blocks 48 and [if] 4,867 exactly as census
+checks ([let] recounts 21,815, [?] 5,797 and [match] 1,504, each a few
+off the registered figure, so registered figures are kept for the lens
+arithmetic). A literal-macro let occurrence is a [let] statement (not
+an [if let] / [while let] / let-chain head) whose initializer head is
+[format!] / [vec!] / [json!] / [serde_json::json!] / [concat!]: 592 in
+all, of which 6 were already bodied as type-ascribed bindings in round
+43 (the [let args: Vec<String> = vec![..]] form); this round bodies
+the remaining 586 and no occurrence is deducted twice. Macro kinds:
+[format!] 258, [vec!] 181, [json!] 142 (bare [json!] 107, qualified
+[serde_json::json!] 35), [concat!] 5. Patterns: plain identifier 474,
+[mut] identifier 112; no tuple, discard, type-ascribed or let-else form
+remains in the family. Delimiters: [(..)] 405, [[..]] 181 (every
+[vec!]). [format!] explicit-argument top-level commas: none 126
+(captured identifiers only), one 108, two 17, three 5, four 1, five 1.
+[vec!] bodies: element lists 178, repeat form [vec![value; count]] 3,
+empty none. [json!] bodies: object literals 137, array literals 5.
+Postfix after the macro invocation: none 581, method chain 5
+([.to_string()] 3, [.into_bytes()] 1, [.as_bytes().to_vec()] 1).
+Initializers: 49 contain a nested macro invocation, 22 a [.clone()],
+13 a [?] try operator, 1 an [.await] suspension. Binding names led by
+[command] 42, [metadata] 20, [schema] 19, [expected] 16, [tools] 14.
+Test-file 434, production-file 152; 17 of 18 crates carry any:
+rmcp-client 176, core/tools 142, codex-mcp 55, shell-command 54,
+apply-patch 26, code-mode-runtime 25, tools 20, code-mode-protocol 19,
+execpolicy 15, code-mode-host 12, git-utils 12, exec-server-protocol
+10, core/unified_exec 6, code-mode 5, ext/goal 4, file-search 4,
+file-watcher 1; file-system none. Contexts: after [;] 415, block head
+after [{] 158, after [}] 13. Terminator [;] throughout. Bodies: 309
+single-line, spans total 2,166 lines, longest 68. Verbatim full-text
+presence in prior body text (OCaml-escaped, whitespace-normalised): 1
+of 586 already present inside earlier bodies and re-bodied here so the
+cluster denominator closes. This round bodies all 586 semantic 1:1
+(source, line, end_line, pattern_kind, macro_kind, context, terminator,
+binding text verbatim with whitespace outside string literals
+collapsed and comments dropped, since collapsing would let a line
+comment swallow the following code; shared core
+codex_body_let_literal_macro_semantics.ml (580) derives [pattern] /
+[binding_name], [initializer_text], [macro_head] / [macro_kind]
+(agreeing with every registry [macro_kind]), [delimiter] /
+[argument_text] / [postfix_text] / [postfix_kind], [top_level_commas],
+[is_repeat_vec] / [json_value_kind], [has_nested_macro] / [has_await] /
+[has_question_mark] / [has_clone] on the masked initializer; host
+effects via run's check callback):
+- codex_core_body_let_literal_macro_semantics.ml (904): core 148
+  (test-file 104; core/tools 142, core/unified_exec 6).
+- codex_mcp_body_let_literal_macro_semantics.ml (329): codex-mcp 55
+  (test-file 39).
+- codex_rmcp_client_body_let_literal_macro_semantics.ml (954):
+  rmcp-client 176 (test-file 156).
+- codex_tools_body_let_literal_macro_semantics.ml (1,209): remaining
+  crates 207 (test-file 135; shell-command 54, apply-patch 26,
+  code-mode-runtime 25, tools 20, code-mode-protocol 19, execpolicy
+  15, code-mode-host 12, git-utils 12, exec-server-protocol 10,
+  code-mode 5, ext/goal 4, file-search 4, file-watcher 1).
+Recount after this round: remaining literal-macro
+[let <pat> = format!/vec!/json!/concat!(..)] absent 0 of 586; body
+primary-lens remaining 54,044 of 64,250 registered by lens (let 16,891,
+macro 11,181, if 4,867, match 1,502, for-loop 1,233, while 117, loop
+101, return 0, break 0, continue 0, [?] 5,795, [.await] 6,995, async
+block 302, closure approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned expression-statement layer from
+round 30. Note the macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps in earlier rounds,
+not subtracted, since this census registers occurrences, not
+renamed-body equivalence; likewise the inner [let]/[match]/[.await]/[?]
+and other occurrences inside these 586 binding texts stay in their own
+lens remainders. Sampled literal-macro decisions (execpolicy
+[format!("[{}]", tokens.join(", "))] prefix-rule pattern and
+[vec![format!("host={host}"), ..]] network-rule args, code-mode-runtime
+[concat!(include_str!("settled.js"), "\n", include_str!("content.js"))]
+helpers, git-utils [format!("refs/remotes/{remote}/{branch}")] remote
+ref, core [format!("Wall time: {wall_time_seconds:.4} seconds\nOutput:")]
+header) match the bodied texts and the corresponding production
+surfaces; no production deviation found this round. ococ overlap:
+OCaml spells these values with [Printf.sprintf], list literals, its
+own JSON constructors and [^] concatenation; no Rust literal-macro
+surface to reuse, registered only, no replacement. Selftest +8 checks
+added (1,695 total).
+
+
 Completeness deepening round 48 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
