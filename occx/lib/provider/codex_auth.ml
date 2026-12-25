@@ -421,10 +421,32 @@ let terminal_user_agent_token () =
 let sanitize_user_agent candidate fallback =
   if header_value_valid candidate then candidate
   else
+    (* upstream maps chars, not bytes: one underscore per
+       Unicode scalar outside ' '..='~' *)
     let sanitized =
-      String.map
-        (fun c -> if c >= ' ' && c <= '~' then c else '_')
-        candidate
+      let buf = Buffer.create (String.length candidate) in
+      let rec go i =
+        if i < String.length candidate then begin
+          let c = candidate.[i] in
+          let code = Char.code c in
+          if code < 128 then begin
+            Buffer.add_char buf (if c >= ' ' && c <= '~' then c else '_');
+            go (i + 1)
+          end
+          else begin
+            Buffer.add_char buf '_';
+            let step =
+              if code >= 0xf0 then 4
+              else if code >= 0xe0 then 3
+              else if code >= 0xc0 then 2
+              else 1
+            in
+            go (min (String.length candidate) (i + step))
+          end
+        end
+      in
+      go 0;
+      Buffer.contents buf
     in
     if sanitized <> "" && header_value_valid sanitized then sanitized
     else if header_value_valid fallback then fallback
@@ -722,45 +744,67 @@ let empty_id_token_info raw_jwt =
   }
 
 let decode_jwt_payload jwt =
+  (* upstream takes the first three dot segments and ignores
+     any extras; URL_SAFE_NO_PAD rejects '=' padding *)
   match String.split_on_char '.' jwt with
-  | [ h; p; s ] when h <> "" && p <> "" && s <> "" -> (
-      match U.base64url_decode p with
-      | Error e -> Error e
-      | Ok bytes -> J.of_string bytes)
+  | h :: p :: s :: _ when h <> "" && p <> "" && s <> "" ->
+      if String.contains p '=' then Error "invalid base64url padding"
+      else (
+        match U.base64url_decode p with
+        | Error e -> Error e
+        | Ok bytes -> J.of_string bytes)
   | _ -> Error "invalid ID token format"
 
 let parse_chatgpt_jwt_claims jwt =
+  (* serde-typed claims: a present field with the wrong type
+     is a decode error, not an absent field *)
+  let opt_string obj name =
+    match J.get name obj with
+    | None | Some J.Null -> Ok None
+    | Some (J.Str v) -> Ok (Some v)
+    | Some _ -> Error (Printf.sprintf "invalid type for field `%s`" name)
+  in
+  let ( let* ) = Result.bind in
   match decode_jwt_payload jwt with
   | Error e -> Error e
   | Ok claims ->
+      let* email_top = opt_string claims "email" in
+      let* profile_email =
+        match J.get "https://api.openai.com/profile" claims with
+        | None | Some J.Null -> Ok None
+        | Some ((J.Obj _) as profile) -> opt_string profile "email"
+        | Some _ -> Error "invalid type for field `profile`"
+      in
       let email =
-        match J.get_string "email" claims with
-        | Some _ as e -> e
-        | None -> (
-            match J.get "https://api.openai.com/profile" claims with
-            | Some profile -> J.get_string "email" profile
-            | None -> None)
+        match email_top with Some _ as e -> e | None -> profile_email
       in
       (match J.get "https://api.openai.com/auth" claims with
-      | Some auth ->
+      | None | Some J.Null -> Ok { (empty_id_token_info jwt) with email }
+      | Some ((J.Obj _) as auth) ->
+          let* plan = opt_string auth "chatgpt_plan_type" in
+          let* user_id = opt_string auth "chatgpt_user_id" in
+          let* legacy_user_id = opt_string auth "user_id" in
+          let* account_id = opt_string auth "chatgpt_account_id" in
+          let* fedramp =
+            match J.get "chatgpt_account_is_fedramp" auth with
+            | None -> Ok false
+            | Some (J.Bool b) -> Ok b
+            | Some _ ->
+                Error "invalid type for field `chatgpt_account_is_fedramp`"
+          in
           Ok
             {
               email;
               raw_jwt = jwt;
-              chatgpt_plan_type =
-                Option.map plan_type_of_raw
-                  (J.get_string "chatgpt_plan_type" auth);
+              chatgpt_plan_type = Option.map plan_type_of_raw plan;
               chatgpt_user_id =
-                (match J.get_string "chatgpt_user_id" auth with
+                (match user_id with
                 | Some _ as u -> u
-                | None -> J.get_string "user_id" auth);
-              chatgpt_account_id = J.get_string "chatgpt_account_id" auth;
-              chatgpt_account_is_fedramp =
-                Option.value
-                  (J.get_bool "chatgpt_account_is_fedramp" auth)
-                  ~default:false;
+                | None -> legacy_user_id);
+              chatgpt_account_id = account_id;
+              chatgpt_account_is_fedramp = fedramp;
             }
-      | None -> Ok { (empty_id_token_info jwt) with email })
+      | Some _ -> Error "invalid type for field `auth`")
 
 let parse_jwt_expiration jwt =
   match decode_jwt_payload jwt with
@@ -866,6 +910,24 @@ let token_data_to_json t =
   J.obj fields
 
 let token_data_of_json j =
+  (* serde: account_id is a required field (null allowed);
+     oauth_provenance/login_owner_id are typed when present *)
+  let strict_ok =
+    J.get "account_id" j <> None
+    && (match J.get "account_id" j with
+       | Some (J.Str _) | Some J.Null -> true
+       | _ -> false)
+    && (match J.get "login_owner_id" j with
+       | None | Some (J.Str _) | Some J.Null -> true
+       | _ -> false)
+    && (match J.get "oauth_provenance" j with
+       | None | Some J.Null -> true
+       | Some p ->
+           J.get_string "issuer" p <> None
+           && J.get_string "client_id" p <> None)
+  in
+  if not strict_ok then Error "auth.json tokens have invalid field types"
+  else
   match
     ( J.get_string "id_token" j,
       J.get_string "access_token" j,

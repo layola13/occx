@@ -6890,3 +6890,90 @@ Overlap registered only: event/metadata/safety shaping from
 Codex_sse, classification from Codex_api_error, retry/rate-
 limit shaping from Codex_retry; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 36: model-provider-info + login client/token/revoke execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_model_provider_info_execution_semantics 694,
+codex_provider_login_client_token_execution_semantics 549)
+transcribe the executing layer earlier rounds left as
+validation/shaping helpers over supplied state —
+model-provider-info lib.rs whole (residency RwLock poison
+recovery, WireApi chat-removed/unknown-variant serde arms,
+ModelProviderInfo strict field types with unknown fields
+ignored and include_internal_metadata skipped, credential-
+export/aws-refresh validation + NonZeroU64 timeout defaults,
+validate bedrock/gcp/aws/auth ladders in upstream order,
+build_header_map configured-then-env insert-or-skip,
+to_api_provider auth-mode base + residency override + retry
+config, api_key EnvVarError, retry/timeout caps, four
+built-in + OSS constructors, cyber/backend/actor predicates,
+built_in_model_providers, merge openai-catalog/bedrock/gcp/
+custom arms), capabilities.rs + oauth_session.rs whole
+(skipped tool_search_fallback/credentials_store, snake_case
+and lowercase arms, non-exhaustive Debug), gateway_oauth.rs
+whole (untagged arms + expecting wording, delivery encode,
+reserved/secondary header gates, validate ladder);
+login default_client.rs whole (originator once-cell + env
+override + invalid fallback, set_default_originator arms,
+add_originator_header, first-party sets, user-agent
+composition + sanitize ladder, create_client/cookies/
+no-logging/route/transport builder-plan ladders with
+managed/sensitive/sandboxed/ReqwestDefault arms, single
+build permit, raw/default auth clients, default_headers
+residency arm, is_sandboxed), outbound_proxy.rs whole
+(AuthRouteConfig bootstrap/endpoint restriction),
+auth_env_telemetry.rs whole (NotUnicode present, provider
+env-key bucketed "configured"), token_data.rs whole
+(managed_session_id, plan display/raw/workspace/fedramp,
+strict claims with profile/user_id fallbacks, JWT segment
+arms, exp range, account-user-id gates), revoke.rs whole
+(kind hint/client_id, revocable ladder, distinct logout
+grants, request JSON, send success/error wording, endpoint
+override/derive ladder).  56+54 registry entries.
+Production deviations fixed: build_header_map in
+codex_provider_info now skips invalid header values (was
+name-only) and gateway_delivery_header there rejects an
+invalid token header value with the upstream wording;
+create_oss_provider there parses CODEX_OSS_PORT as an
+untrimmed u16 (padded/out-of-range falls back, was trimmed
+unbounded int); merge there strips the catalog URL port
+before the ChatGPT-host allowlist and bedrock/gcp header
+merges replace same-name headers (HashMap extend, was
+append-duplicates); decode_jwt_payload in codex_auth takes
+the first three segments ignoring extras and rejects '='
+padding (URL_SAFE_NO_PAD), parse_chatgpt_jwt_claims there
+is serde-strict on typed claim fields, token_data_of_json
+there requires account_id and typed provenance/login-owner,
+and sanitize_user_agent there underscores per Unicode
+scalar not per byte; derive_revoke_token_endpoint in
+codex_auth_modes lowercases scheme/host and drops a default
+port (Url::parse normalization); revoke_auth_tokens in
+codex_login_flow sends default-client headers and reports
+non-2xx as "failed to revoke {kind}: {status} {text}:
+{message}".  Missing remains 0: no registry entry was
+removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r36
+(provider selftest target) passes; codex_provider_selftest
+641 ok lines, all self-checks passed (3 new: provider-info
+serde/caps/header-skip/oss-port/catalog-port merge/header
+extend/gateway token; originator set/env-cache, UA suffix +
+per-char sanitize, route/transport plans, env telemetry
+bucket; strict JWT claims, extra-segment JWT, account-user
+gates, exp range, revoke derive normalization + send
+wording/headers/timeout).  Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; env/HTTP/clock are host callbacks with the same
+ordering, client construction is a builder plan over the
+round-32 pool/transport本体, and OS/terminal discovery stays
+with Codex_auth.  Overlap registered only: provider
+record/validation from Codex_provider_info, endpoint
+validation from Codex_http_client, originator/UA/JWT from
+Codex_auth, revocable/endpoint shaping from
+Codex_auth_modes; nothing replaced.  ococ overlap unchanged.

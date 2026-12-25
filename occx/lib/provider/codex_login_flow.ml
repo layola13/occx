@@ -602,15 +602,44 @@ let classify_code_exchange_error = function
   | Exchange_transport msg -> msg
   | Exchange_invalid_response -> "OAuth token response is invalid"
 
-(* Revoke (revoke.rs): best-effort, JSON body. *)
+(* Revoke (revoke.rs): best-effort, JSON body through the
+   default auth client (default headers); a non-success
+   status reports "failed to revoke {kind}: {status}:
+   {message}" with try_parse_error_message. *)
 let revoke_auth_tokens auth =
   match Codex_auth_modes.revocable_token auth with
   | None -> Ok ()
   | Some (token, kind) ->
       let endpoint = Codex_auth_modes.revoke_token_endpoint () in
       let body = Codex_auth_modes.revoke_request_json ~token ~kind in
-      (match post_json endpoint body with
-      | Ok _ -> Ok ()
+      (match
+         send_http
+           {
+             T.meth = "POST";
+             url = endpoint;
+             headers =
+               ("content-type", "application/json")
+               :: A.default_headers ();
+             body = Some (J.to_string body);
+           }
+       with
+      | Ok resp when resp.T.status >= 200 && resp.T.status < 300 -> Ok ()
+      | Ok resp ->
+          Error
+            (Printf.sprintf "failed to revoke %s: %d %s: %s"
+               (Codex_auth_modes.revoke_token_kind_hint kind)
+               resp.T.status
+               (match resp.T.status with
+               | 400 -> "Bad Request"
+               | 401 -> "Unauthorized"
+               | 403 -> "Forbidden"
+               | 404 -> "Not Found"
+               | 429 -> "Too Many Requests"
+               | 500 -> "Internal Server Error"
+               | 502 -> "Bad Gateway"
+               | 503 -> "Service Unavailable"
+               | _ -> "")
+               (Codex_auth_modes.try_parse_error_message resp.T.body))
       | Error msg -> Error msg)
 
 (* persist_tokens: Chatgpt mode, tokens + obtained api key,

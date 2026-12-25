@@ -287,6 +287,15 @@ let is_token value =
 
 let is_valid_header_name name = is_token name
 
+(* http crate HeaderValue::from_str: HTAB, visible ASCII, or
+   obs-text bytes; DEL and other controls are invalid. *)
+let is_valid_header_value value =
+  String.for_all
+    (fun c ->
+      let code = Char.code c in
+      code = 9 || (code >= 32 && code <= 126) || code >= 128)
+    value
+
 let custom_header name =
   if not (is_valid_header_name name) then
     Error "needs a valid HTTP header name, such as X-Gateway-Auth"
@@ -310,10 +319,15 @@ let gateway_delivery_header delivery token =
   else
     match delivery with
     | Header { name; scheme } ->
-        if is_valid_header_name name then
+        if not (is_valid_header_name name) then
+          Error "invalid gateway header"
+        else if is_valid_header_value (scheme ^ " " ^ token) then
           Ok (String.lowercase_ascii name, scheme ^ " " ^ token)
-        else Error "invalid gateway header"
-    | Cookie { name } -> Ok ("cookie", name ^ "=" ^ token)
+        else Error "invalid gateway OAuth token header"
+    | Cookie { name } ->
+        if is_valid_header_value (name ^ "=" ^ token) then
+          Ok ("cookie", name ^ "=" ^ token)
+        else Error "invalid gateway OAuth token header"
 
 let gateway_delivery_is_authorization_bearer = function
   | Header { name; scheme } ->
@@ -471,7 +485,7 @@ let websocket_connect_timeout_ms p =
 let build_header_map p =
   let acc = ref [] in
   let insert k v =
-    if is_valid_header_name k then
+    if is_valid_header_name k && is_valid_header_value v then
       acc :=
         (String.lowercase_ascii k, v)
         :: List.remove_assoc (String.lowercase_ascii k) !acc
@@ -876,10 +890,21 @@ let create_oss_provider_with_base_url base_url =
 
 let create_oss_provider default_provider_port =
   let port =
+    (* upstream parses the untrimmed value as u16: padding,
+       signs, and out-of-range values fall back *)
     match Sys.getenv_opt "CODEX_OSS_PORT" with
     | Some v when String.trim v <> "" ->
-        Option.value (int_of_string_opt (String.trim v))
-          ~default:default_provider_port
+        let parsed =
+          if
+            v <> ""
+            && String.for_all (fun c -> c >= '0' && c <= '9') v
+          then
+            match int_of_string_opt v with
+            | Some n when n <= 65535 -> Some n
+            | _ -> None
+          else None
+        in
+        Option.value parsed ~default:default_provider_port
     | _ -> default_provider_port
   in
   let base_url =
@@ -905,6 +930,17 @@ let built_in_model_providers ~version openai_base_url =
 (* Allowed ChatGPT hosts check is http-client's
    is_allowed_chatgpt_host; the exact host list is transcribed in
    Codex_http_client and injected here to avoid a cycle. *)
+(* HashMap::extend: later entries replace same-name (header
+   names compare case-insensitively) entries. *)
+let extend_headers base extra =
+  List.fold_left
+    (fun acc (k, v) ->
+      List.filter
+        (fun (k2, _) -> String.lowercase_ascii k2 <> String.lowercase_ascii k)
+        acc
+      @ [ (k, v) ])
+    base extra
+
 let merge_configured_model_providers ~is_allowed_chatgpt_host built_ins
     configured =
   let providers = ref built_ins in
@@ -928,7 +964,14 @@ let merge_configured_model_providers ~is_allowed_chatgpt_host built_ins
               let allowed =
                 match host with
                 | Some h ->
-                    is_allowed_chatgpt_host h
+                    (* http::Uri host() excludes the port;
+                       authority '@' (userinfo) rejects *)
+                    let bare_host =
+                      match String.rindex_opt h ':' with
+                      | Some i -> String.sub h 0 i
+                      | None -> h
+                    in
+                    is_allowed_chatgpt_host bare_host
                     && not (String.contains h '@')
                 | None -> false
               in
@@ -962,8 +1005,10 @@ let merge_configured_model_providers ~is_allowed_chatgpt_host built_ins
                     http_headers =
                       (match provider.http_headers with
                       | Some extra ->
-                          Some
-                            (Option.value b.http_headers ~default:[] @ extra)
+                        Some
+                          (extend_headers
+                             (Option.value b.http_headers ~default:[])
+                             extra)
                       | None -> b.http_headers);
                   });
               go rest
@@ -1016,8 +1061,9 @@ let merge_configured_model_providers ~is_allowed_chatgpt_host built_ins
                         (match provider.http_headers with
                         | Some extra ->
                             Some
-                              (Option.value b.http_headers ~default:[]
-                              @ extra)
+                              (extend_headers
+                                 (Option.value b.http_headers ~default:[])
+                                 extra)
                         | None -> b.http_headers);
                     });
                 go rest

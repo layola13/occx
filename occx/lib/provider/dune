@@ -190,7 +190,9 @@
   codex_provider_analytics_client_execution_semantics
   codex_provider_analytics_events_execution_semantics
   codex_provider_responses_stream_execution_semantics
-  codex_provider_client_retry_rate_limit_execution_semantics))
+  codex_provider_client_retry_rate_limit_execution_semantics
+  codex_provider_model_provider_info_execution_semantics
+  codex_provider_login_client_token_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

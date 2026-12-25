@@ -15630,6 +15630,270 @@ let () =
      && malformed_ok && audio_ok && matrix_ok);
 
 
+
+  check "r36 provider-info serde/merge/oss/gateway execution"
+    (let module PI =
+       P.Codex_provider_model_provider_info_execution_semantics
+     in
+     let module I = P.Codex_provider_info in
+     let decoded =
+       PI.provider_of_json
+         (J.obj
+            [ ("name", J.str "Custom");
+              ("base_url", J.str "https://gw.example.com/v1");
+              ("wire_api", J.str "responses");
+              ("unknown_field", J.int 1);
+              ("include_internal_metadata", J.bool true);
+              ( "capabilities",
+                J.obj
+                  [ ("cyber_access_programs", J.bool true);
+                    ("tool_search_fallback", J.bool true) ] );
+              ("request_max_retries", J.int 500) ])
+     in
+     let decode_ok =
+       match decoded with
+       | Ok p ->
+           (not p.I.include_internal_metadata)
+           && I.request_max_retries p = 100L
+           && (match p.I.capabilities with
+              | Some c ->
+                  c.I.cyber_access_programs = Some true
+                  && not c.I.tool_search_fallback
+              | None -> false)
+           && I.supports_cyber_access_programs p ~provider_id:"custom"
+       | Error _ -> false
+     in
+     let chat_err =
+       match PI.wire_api_of_json (J.str "chat") with
+       | Error e -> e = I.chat_wire_api_removed_error
+       | Ok _ -> false
+     in
+     let header_ok =
+       let p =
+         {
+           I.default with
+           I.http_headers =
+             Some [ ("X-Ok", "v"); ("X-Bad", "a\n b"); ("bad name", "v") ];
+           env_http_headers = Some [ ("X-Env", "R36_ENV") ];
+         }
+       in
+       PI.build_header_map_with_env
+         ~getenv:(fun _ -> Some " env-v ") p
+       = [ ("x-ok", "v"); ("x-env", " env-v ") ]
+       && I.build_header_map p = [ ("x-ok", "v") ]
+     in
+     let oss_ok =
+       let env name =
+         match name with
+         | "CODEX_OSS_PORT" -> Some " 9999 "
+         | _ -> None
+       in
+       (PI.create_oss_provider_with_env ~getenv:env 11434).I.base_url
+       = Some "http://localhost:11434/v1"
+       && (PI.create_oss_provider_with_env
+             ~getenv:(fun name ->
+               if name = "CODEX_OSS_PORT" then Some "70000" else None)
+             11434)
+            .I.base_url
+          = Some "http://localhost:11434/v1"
+     in
+     let merge_ok =
+       let built_ins = I.built_in_model_providers ~version:"0" None in
+       let catalog =
+         {
+           I.default with
+           I.model_catalog_url =
+             Some "https://chatgpt.com:443/backend-api/codex"
+         }
+       in
+       (match PI.merge_configured built_ins [ ("openai", catalog) ] with
+       | Ok merged ->
+           (List.assoc "openai" merged).I.model_catalog_url
+           = catalog.I.model_catalog_url
+       | Error _ -> false)
+       &&
+       let bedrock =
+         {
+           I.default with
+           I.http_headers =
+             Some [ ("X-Amzn-Mantle-Client-Agent", "custom") ]
+         }
+       in
+       match
+         PI.merge_configured built_ins [ ("amazon-bedrock", bedrock) ]
+       with
+       | Ok merged ->
+           (List.assoc "amazon-bedrock" merged).I.http_headers
+           = Some [ ("X-Amzn-Mantle-Client-Agent", "custom") ]
+       | Error _ -> false
+     in
+     let gateway_ok =
+       match
+         I.gateway_delivery_header I.default_gateway_delivery "tok\n en"
+       with
+       | Error e -> e = "invalid gateway OAuth token header"
+       | Ok _ -> false
+     in
+     decode_ok && chat_err && header_ok && oss_ok && merge_ok && gateway_ok
+     && PI.registry_count = 56);
+
+  check "r36 login client originator/ua/route-plan execution"
+    (let module LC =
+       P.Codex_provider_login_client_token_execution_semantics
+     in
+     let state = LC.client_state_create () in
+     let no_env _ = None in
+     let set_ok =
+       LC.set_default_originator state ~getenv:no_env "codex-tui" = Ok ()
+       && LC.set_default_originator state ~getenv:no_env "other"
+          = Error LC.Already_initialized
+       && LC.originator state ~getenv:no_env = "codex-tui"
+     in
+     let env_state = LC.client_state_create () in
+     let env name =
+       if name = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE" then Some "env-orig"
+       else None
+     in
+     let env_ok =
+       LC.originator env_state ~getenv:env = "env-orig"
+       && env_state.LC.originator_cell = Some "env-orig"
+     in
+     let ua_ok =
+       let st = LC.client_state_create () in
+       st.LC.suffix_cell <- Some "  mcp; 1.0  ";
+       let ua =
+         LC.get_codex_user_agent st ~getenv:no_env ~os_type:"Ubuntu"
+           ~os_version:"24.4.0" ~arch:"x86_64" ~terminal_token:"unknown"
+       in
+       P.Codex_encoding_utilities.contains_substring ua
+         "(Ubuntu 24.4.0; x86_64) unknown (mcp; 1.0)"
+       && LC.sanitize_user_agent st ~getenv:no_env "a\xc3\xa9\x01b" "fb"
+          = "a__b"
+     in
+     let plan_ok =
+       (match
+          LC.create_client_for_route_plan ~managed:false
+            ~protects_sensitive_headers:false ~sandboxed:false
+            ~reqwest_default:false ~route_class:"api"
+            ~redirect_policy:LC.Default_redirect
+        with
+       | LC.Respecting_proxy _ -> true
+       | _ -> false)
+       &&
+       match
+         LC.create_transport_plan ~managed:false
+           ~protects_sensitive_headers:false ~sandboxed:true
+           ~reqwest_default:false ~route_class:"api"
+           ~redirect_policy:LC.Reject_redirect
+       with
+       | LC.Pool { sandboxed_arm; _ } -> sandboxed_arm = "direct_proxy"
+       | _ -> false
+     in
+     let telemetry_ok =
+       let provider =
+         {
+           P.Codex_provider_info.default with
+           P.Codex_provider_info.env_key = Some "MY_KEY"
+         }
+       in
+       let t =
+         LC.collect_auth_env_telemetry
+           ~probe:(fun name ->
+             if name = "MY_KEY" then LC.Not_unicode else LC.Not_present)
+           provider ~codex_api_key_env_enabled:false
+       in
+       t.LC.provider_env_key_name = Some "configured"
+       && t.LC.provider_env_key_present = Some true
+     in
+     set_ok && env_ok && ua_ok && plan_ok && telemetry_ok
+     && LC.registry_count = 54);
+
+  check "r36 token-data strict/revoke execution"
+    (let module LC =
+       P.Codex_provider_login_client_token_execution_semantics
+     in
+     let module A = P.Codex_auth in
+     let b64 s =
+       (* url-safe no-pad via production encoder if present *)
+       s
+     in
+     ignore b64;
+     let jwt_of payload =
+       let enc =
+         P.Codex_encoding_utilities.base64url_encode payload
+       in
+       "h." ^ enc ^ ".s"
+     in
+     let claims_ok =
+       match
+         A.parse_chatgpt_jwt_claims
+           (jwt_of
+              {|{"email":123,"https://api.openai.com/auth":{"chatgpt_user_id":"u1"}}|})
+       with
+       | Error _ -> true
+       | Ok _ -> false
+     in
+     let extra_segment_ok =
+       match
+         A.parse_chatgpt_jwt_claims
+           (jwt_of
+              {|{"https://api.openai.com/auth":{"chatgpt_user_id":"u1","chatgpt_account_id":"a1"}}|}
+           ^ ".extra")
+       with
+       | Ok info -> info.A.chatgpt_user_id = Some "u1"
+       | Error _ -> false
+     in
+     let account_user_ok =
+       let jwt =
+         jwt_of
+           {|{"https://api.openai.com/auth":{"chatgpt_account_user_id":"au1","chatgpt_account_id":"a1"}}|}
+       in
+       LC.parse_chatgpt_account_user_id jwt "a1" = Ok (Some "au1")
+       && LC.parse_chatgpt_account_user_id jwt " a1" = Ok None
+       && LC.parse_chatgpt_account_user_id (jwt ^ ".x") "a1"
+          = Error "invalid ID token format"
+     in
+     let exp_ok =
+       LC.parse_jwt_expiration (jwt_of {|{"exp":99999999999999}|})
+       = Ok None
+       && (match LC.parse_jwt_expiration (jwt_of {|{"exp":1.5}|}) with
+          | Error _ -> true
+          | Ok _ -> false)
+     in
+     let revoke_ok =
+       LC.derive_revoke_token_endpoint
+         "HTTPS://Auth.Example.com:443/oauth/token?x=1#frag"
+       = Some "https://auth.example.com/oauth/revoke#frag"
+       &&
+       let sent = ref None in
+       let result =
+         LC.revoke_oauth_token
+           ~send:(fun ~endpoint ~headers ~body ~timeout_seconds ->
+             sent := Some (endpoint, headers, body, timeout_seconds);
+             Ok
+               {
+                 LC.status = 403;
+                 status_text = "Forbidden";
+                 body = {|{"error":{"message":"nope"}}|}
+               })
+           ~headers:[ ("originator", "codex_cli_rs") ]
+           ~endpoint:"https://auth.openai.com/oauth/revoke"
+           ~token:"tok" ~kind:P.Codex_auth_modes.Refresh_token
+       in
+       result
+       = Error "failed to revoke refresh_token: 403 Forbidden: nope"
+       &&
+       match !sent with
+       | Some (_, headers, body, timeout) ->
+           timeout = 10
+           && List.mem_assoc "originator" headers
+           && P.Codex_encoding_utilities.contains_substring body
+                "client_id"
+       | None -> false
+     in
+     claims_ok && extra_segment_ok && account_user_ok && exp_ok
+     && revoke_ok);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

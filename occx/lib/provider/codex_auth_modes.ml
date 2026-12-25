@@ -703,9 +703,55 @@ let derive_revoke_token_endpoint refresh_endpoint =
             | Some i -> String.sub suffix i (String.length suffix - i)
             | None -> ""
           in
-          Some
-            (String.sub refresh_endpoint 0 (colon + 1)
-            ^ "//" ^ authority ^ "/oauth/revoke" ^ fragment)
+          (* Url::parse normalization: scheme and host are
+             lowercased and a default port is dropped *)
+          let scheme =
+            String.lowercase_ascii (String.sub refresh_endpoint 0 colon)
+          in
+          let authority =
+            let userinfo, hostport =
+              match String.rindex_opt authority '@' with
+              | Some i ->
+                  ( String.sub authority 0 (i + 1),
+                    String.sub authority (i + 1)
+                      (String.length authority - i - 1) )
+              | None -> ("", authority)
+            in
+            let host, port =
+              if String.length hostport > 0 && hostport.[0] = '[' then
+                match String.index_opt hostport ']' with
+                | Some j ->
+                    let rest =
+                      String.sub hostport (j + 1)
+                        (String.length hostport - j - 1)
+                    in
+                    ( String.sub hostport 0 (j + 1),
+                      if
+                        String.length rest > 1 && rest.[0] = ':'
+                      then
+                        Some
+                          (String.sub rest 1 (String.length rest - 1))
+                      else None )
+                | None -> (hostport, None)
+              else
+                match String.rindex_opt hostport ':' with
+                | Some j ->
+                    ( String.sub hostport 0 j,
+                      Some
+                        (String.sub hostport (j + 1)
+                           (String.length hostport - j - 1)) )
+                | None -> (hostport, None)
+            in
+            let default_port =
+              match scheme with "http" -> Some "80" | "https" -> Some "443" | _ -> None
+            in
+            userinfo ^ String.lowercase_ascii host
+            ^
+            match port with
+            | Some p when Some p <> default_port -> ":" ^ p
+            | _ -> ""
+          in
+          Some (scheme ^ "://" ^ authority ^ "/oauth/revoke" ^ fragment)
 
 let revoke_token_endpoint () =
   match Sys.getenv_opt A.revoke_token_url_override_env_var with
