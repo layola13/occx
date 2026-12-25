@@ -117,7 +117,8 @@
   codex_dangerous_command_boundary_semantics
   codex_approval_request_boundary_semantics
   codex_domain_policy_boundary_semantics
-  codex_execpolicy_bwrap_guardian_evaluation_semantics)
+  codex_execpolicy_bwrap_guardian_evaluation_semantics
+  codex_linux_helper_boundary_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

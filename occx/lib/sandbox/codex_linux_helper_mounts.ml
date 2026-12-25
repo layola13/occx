@@ -204,6 +204,24 @@ let take_attachment descriptor =
       Ok descriptor
     with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
 
+(* Rust str::parse::<i32> for the descriptor: an optional sign
+   then ASCII digits only, range-checked to i32.  OCaml
+   int_of_string_opt also accepts 0x/0o/0b prefixes, underscores
+   and 63-bit magnitudes, none of which upstream accepts. *)
+let parse_mount_descriptor text =
+  let len = String.length text in
+  let start =
+    if len > 0 && (text.[0] = '+' || text.[0] = '-') then 1 else 0
+  in
+  let rec digits i =
+    i >= len || (text.[i] >= '0' && text.[i] <= '9' && digits (i + 1))
+  in
+  if start >= len || not (digits start) then None
+  else
+    match int_of_string_opt text with
+    | Some n when n >= -2147483648 && n <= 2147483647 -> Some n
+    | _ -> None
+
 (* verify_fd_mounts: authenticate descriptor-backed mounts before
    sandboxed code can inherit them. Error wording verbatim;
    closing immediately prevents a writable host directory
@@ -223,7 +241,7 @@ let verify_fd_mounts mounts =
             let destination =
               String.sub mount (i + 1) (String.length mount - i - 1)
             in
-            match int_of_string_opt descriptor_text with
+            match parse_mount_descriptor descriptor_text with
             | None ->
                 Error
                   (Printf.sprintf
@@ -285,7 +303,14 @@ let mount_identity mountinfo path =
     String.split_on_char '\n' mountinfo
     |> List.filter_map (fun line ->
            match
-             List.filter (fun s -> s <> "") (String.split_on_char ' ' line)
+             (* split_ascii_whitespace: space, tab, CR, LF, FF *)
+             line
+             |> String.map (fun c ->
+                    match c with
+                    | '\t' | '\r' | '\x0c' -> ' '
+                    | c -> c)
+             |> String.split_on_char ' '
+             |> List.filter (fun s -> s <> "")
            with
            | _id :: _parent :: device :: root :: mountpoint :: _
              when mountpoint = path ->
@@ -394,6 +419,12 @@ let bazel_resolve_runfile logical_path ~cwd env =
           try
             read_file_string manifest
             |> String.split_on_char '\n'
+            |> List.map (fun line ->
+                   (* BufRead::lines strips a trailing CR *)
+                   let n = String.length line in
+                   if n > 0 && line.[n - 1] = '\r' then
+                     String.sub line 0 (n - 1)
+                   else line)
             |> List.find_map (fun line ->
                    match String.index_opt line ' ' with
                    | None -> None
@@ -451,6 +482,13 @@ let inner_exe_pin_args ~proc_access ~fd ~fd_path_identity ~exe_identity args =
                 | _ -> false)
           in
           if not use_fd then Ok (args, false)
+          else if separator + 1 >= List.length args then
+            (* args[separator + 1] = fd_path panics upstream when
+               the separator has no inner command after it. *)
+            Error
+              (Printf.sprintf
+                 "index out of bounds: the len is %d but the index is %d"
+                 (List.length args) (separator + 1))
           else
             let fd_path = Printf.sprintf "/proc/self/fd/%d" fd in
             let inner_flag = Printf.sprintf "--inner-exe-fd=%d" fd in
@@ -1096,9 +1134,16 @@ let parse_sha256_hex raw =
       if i >= 32 then Ok raw
       else
         let pair = String.sub raw (2 * i) 2 in
-        match int_of_string_opt ("0x" ^ pair) with
-        | Some _ -> go (i + 1)
-        | None ->
+        let is_hex c =
+          (c >= '0' && c <= '9')
+          || (c >= 'a' && c <= 'f')
+          || (c >= 'A' && c <= 'F')
+        in
+        (* u8::from_str_radix rejects signs, spaces and the
+           underscores OCaml int_of_string would accept. *)
+        match is_hex pair.[0] && is_hex pair.[1] with
+        | true -> go (i + 1)
+        | false ->
             Error
               (Printf.sprintf
                  "invalid hex byte at offset %d: invalid digit found in string"
@@ -1138,15 +1183,11 @@ let is_executable_file path =
   with _ -> false
 
 let legacy_bundled_candidates exe bazel_candidate =
-  let exe_dir = Filename.dirname exe in
-  if exe_dir = exe then []
-  else
-    [ join (join exe_dir "codex-resources") "bwrap" ]
-    @ (let parent = Filename.dirname exe_dir in
-       if parent = exe_dir then []
-       else [ join (join parent "codex-resources") "bwrap" ])
-    @ [ join exe_dir "bwrap" ]
-    @ (match bazel_candidate with Some path -> [ path ] | None -> [])
+  (* Rust Path::parent semantics (bare exe name joins stay
+     relative, no duplicate candidate under /): the verified
+     Codex_bwrap body, plus the bazel candidate last. *)
+  Codex_bwrap.bundled_bwrap_candidates ~exe
+  @ (match bazel_candidate with Some path -> [ path ] | None -> [])
 
 let find_legacy_bundled_bwrap exe bazel_candidate =
   List.find_opt is_executable_file
@@ -1194,7 +1235,17 @@ let seal_bundled_bwrap ~source_fd ~path ~expected =
                  (Printf.sprintf "/proc/self/fd/%d" source_fd)
                  [ Unix.O_RDONLY ] 0)
           in
-          let contents = really_input_string ic size in
+          (* Bounded read: a source that shrank after the size
+             check yields short contents and a digest mismatch,
+             not an End_of_file escape (io::copy upstream). *)
+          let buf = Bytes.create size in
+          let rec fill off =
+            if off >= size then off
+            else
+              let n = input ic buf off (size - off) in
+              if n = 0 then off else fill (off + n)
+          in
+          let contents = Bytes.sub_string buf 0 (fill 0) in
           close_in ic;
           match verify_bundled_digest ~expected:(Some expected) ~path contents with
           | Error e -> Error e

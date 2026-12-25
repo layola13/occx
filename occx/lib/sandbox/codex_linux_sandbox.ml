@@ -1230,21 +1230,15 @@ let parse_verify_fd_mount marker =
       let dest =
         String.sub marker (i + 1) (String.length marker - i - 1)
       in
-      (match int_of_string_opt fd_s with
+      (match Codex_linux_helper_mounts.parse_mount_descriptor fd_s with
        | Some fd when fd >= first_non_stdio_fd -> Ok (fd, dest)
        | _ -> Error "invalid --verify-fd-mount marker")
 
+(* The full fd_mount.rs authentication (descriptor claim-once,
+   stdio rejection, absolute destination, dev+ino identity match,
+   close after verify), not merely an open-descriptor check. *)
 let verify_fd_mounts markers =
-  let rec go = function
-    | [] -> Ok ()
-    | m :: rest -> (
-        match parse_verify_fd_mount m with
-        | Error e -> Error e
-        | Ok (fd, _dest) ->
-            if Codex_bwrap.fd_is_open fd then go rest
-            else Error (Printf.sprintf "fd mount %d is not open" fd))
-  in
-  go markers
+  Codex_linux_helper_mounts.verify_fd_mounts markers
 
 (* exec_util.rs make_files_inheritable *)
 let make_files_inheritable fds = List.iter Codex_bwrap.clear_cloexec fds
@@ -2200,10 +2194,8 @@ let resolver_denied_message =
   "transparent TCP requires readable /etc/resolv.conf"
 
 (* wslg.rs: duplicate distro root must be hidden/rejected *)
+(* wslg.rs ensure_supported_path verbatim, including the
+   canonicalized-path arm (a symlink into the alias is rejected
+   too); the helper-mounts body is the verified transcription. *)
 let wslg_ensure_supported_path path =
-  if path_starts_with path Codex_bwrap.wslg_distro_root then
-    Error
-      (Printf.sprintf
-         "path %s is under the WSLg duplicate distro root %s" path
-         Codex_bwrap.wslg_distro_root)
-  else Ok ()
+  Codex_linux_helper_mounts.wslg_ensure_supported_path path

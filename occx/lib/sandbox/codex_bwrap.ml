@@ -64,17 +64,28 @@ let at op dest = { dest; op }
 (* PathBuf Ord is component-wise, not string order:
    /a/b sorts before /a-b (BTreeMap/BTreeSet<PathBuf>). *)
 let compare_path a b =
+  (* Component Ord is the derived enum order Prefix < RootDir <
+     CurDir < ParentDir < Normal, not byte order: ".." sorts
+     before "-x", a leading "./" is a CurDir component, and the
+     root sorts before any relative component. *)
   let comps p =
-    String.split_on_char '/' p |> List.filter (fun c -> c <> "" && c <> ".")
+    let absolute, parts = path_components p in
+    (if absolute then [ (1, "") ] else [])
+    @ List.map
+        (fun c ->
+          if c = "." then (2, c) else if c = ".." then (3, c) else (4, c))
+        parts
   in
   let rec go xs ys =
     match (xs, ys) with
     | [], [] -> 0
     | [], _ :: _ -> -1
     | _ :: _, [] -> 1
-    | x :: xs, y :: ys ->
-        let c = String.compare x y in
-        if c <> 0 then c else go xs ys
+    | (rx, x) :: xs, (ry, y) :: ys ->
+        if rx <> ry then compare rx ry
+        else
+          let c = String.compare x y in
+          if c <> 0 then c else go xs ys
   in
   go (comps a) (comps b)
 
@@ -153,7 +164,9 @@ let render_mounts_preserved ~fd_binds mounts =
            | Symlink link -> push [ "--symlink"; link ]
            | Dev -> push [ "--dev" ]
            | Proc -> push [ "--proc" ]);
-          push [ dest ]
+          (* render_argv returns Err at the failing mount; its
+             destination is never appended. *)
+          if !error = None then push [ dest ]
         end
       end)
     mounts;

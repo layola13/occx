@@ -16,10 +16,14 @@
 
 let is_absolute path = String.length path > 0 && path.[0] = '/'
 
+(* Rust Path::join: an absolute [name] replaces [root] entirely,
+   and joining onto the empty path yields [name] unchanged (no
+   leading slash is invented). *)
 let join root name =
-  if root = "/" then "/" ^ name
-  else if String.length root > 0 && root.[String.length root - 1] = '/'
-  then root ^ name
+  if is_absolute name then name
+  else if root = "" then name
+  else if root = "/" then "/" ^ name
+  else if root.[String.length root - 1] = '/' then root ^ name
   else root ^ "/" ^ name
 
 (* Rust Path::components normalization: repeated separators are

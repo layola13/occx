@@ -7967,3 +7967,85 @@ selftest 490 checks, all pass (485 + 5 new round-59 checks),
 interception probes 143/143 blocked.  Remaining absent-by-name
 0, guardian absent-by-name 0, plan-only 0.  No push
 (integrator).
+
+## Completeness deepening round 60: linux helper boundary (2026-12-26)
+
+Census at 8a96b77b vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+linux-sandbox helper boundaries round 44 left shallow
+(seccomp/mounts/fd_mount/exec_util/wslg/bazel_bwrap/inner_exe/
+lib/main) under upstream names in
+codex_linux_helper_boundary_semantics.ml (semantic name, 1374
+lines): 55 bodies -- seccomp 14 (should_install fail-closed
+under managed network, mode selection incl. VmSocketRestricted
+fallback, no_new_privs-before-filter, deny/add x32 expansion
+with the seven separate numbers, three mode rule tables,
+socket-family matrix, filter actions, target-arch panic, BPF
+arch gate/nr dispatch/Dword conditions, recvfrom allowance),
+mounts 10 (Op::mode/at, render_argv per-op argv, --perms,
+bind-fd vs verify-marker forms, relative-dest/stdio-fd errors,
+preserved order, --die-with-parent splice, error
+short-circuit), fd_mount 7 (marker split, descriptor parse,
+stdio rejection, claim-once, take_attachment cloexec, absolute
+dest, dev+ino match + close), exec_util 4, wslg 6
+(mount_identity, ambiguity, duplicate-root three arms,
+ensure_supported_path), bazel_bwrap 6 (release/package/runfiles
+gates, resolve order, manifest), inner_exe 4, lib/main 4.
+48 negative/constraint probes, all pass, each cross-checking
+production where a production body exists, including a
+classic-BPF evaluator executing the production compile_bpf
+bytes against synthetic seccomp_data (arch mismatch returns
+EPERM, x32 spellings denied, unknown syscall allowed);
+platform_verified = false.  Upstream allowances kept exactly,
+never tightened: recvfrom stays allowed in Restricted,
+VmSocketRestricted denies AF_VSOCK only (request_key allowed),
+a missing WSLg path is not a duplicate, and bazel candidate is
+None outside debug runfiles.
+
+Production deviations fixed: (1) Path::join invented a leading
+slash for an empty root and never replaced on an absolute name;
+now Rust join semantics.  (2) compare_path used byte order, so
+".." sorted after "-x" and a leading "./" vanished; now
+component enum order RootDir < CurDir < ParentDir < Normal.
+(3) render_mounts appended the destination of a mount that had
+just failed; render_argv returns Err before appending.
+(4) fd-mount descriptor parsing accepted 0x/underscore/63-bit
+spellings Rust i32 parse rejects; strict sign+digits+i32 range
+in both verify paths.  (5) The inner-stage verify_fd_mounts
+only checked descriptors were open; now the full fd_mount.rs
+authentication (claim-once, stdio, absolute dest, dev+ino,
+close).  (6) mount_identity split on spaces only, missing
+tab-separated mountinfo; split_ascii_whitespace now.
+(7) Bazel manifest values kept a trailing CR BufRead::lines
+strips.  (8) inner_exe pin with a trailing separator silently
+appended the flag; upstream index panic wording now.
+(9) parse_sha256_hex accepted underscore hex pairs.  (10)
+legacy_bundled_candidates used Filename.dirname, prefixing ./
+for bare/relative exe names and duplicating under /; delegates
+to the verified Rust-parent body.  (11) seal_bundled_bwrap
+crashed End_of_file on a source that shrank after the size
+check; bounded read yields the digest mismatch.  (12) The
+linux_sandbox wslg_ensure_supported_path had invented wording
+and no canonicalized arm; delegates to the verbatim body.
+
+Negative interception probes expanded 143 to 159 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): python
+chmod/utime against the .aws/.git carve-outs, install/symlink/
+mkdir/makedirs/dd/cp/tee/sed/rename/hardlink/truncate against
+the carve-outs and host territory, creation under /var,
+read-only python append, and unix-socket bind inside .aws, on
+top of the round-49/50/52/53/54/55/56/57/58/59 one hundred
+forty-three.  All 159 blocked in this VM under the labelled
+proc-omitted variant (nested VM refuses the /proc mount);
+environment-unavailable stays an explicit skip, never a pass,
+and platform_verified stays false.  ococ overlap registered
+only: no ococ seccomp/mount/fd-mount code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox60 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r60 selftest exe green;
+selftest 495 checks, all pass (490 + 5 new round-60 checks),
+interception probes 159/159 blocked.  Remaining absent-by-name
+0, guardian absent-by-name 0, plan-only 0.  No push
+(integrator).
