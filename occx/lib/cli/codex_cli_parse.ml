@@ -149,6 +149,8 @@ module Live_test_helper_call_surface =
   Codex_cli_live_test_helper_call_surface
 module Live_test_helper_constructor_surface =
   Codex_cli_live_test_helper_constructor_surface
+module Live_test_helper_borrow_surface =
+  Codex_cli_live_test_helper_borrow_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

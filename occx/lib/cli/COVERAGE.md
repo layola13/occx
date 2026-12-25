@@ -7056,3 +7056,101 @@ surface); helper constructor data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Constructor names, qualifiers
 and counts only, no argument or fixture values.
+
+## Completeness deepening round 45: live-test helper-body borrow/reference surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-44 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call and constructor/variant surfaces, but
+no round extracted the borrows the 141 helper fns
+themselves spell -- the &output/&source/&bytes
+argument spine, the &[..] argv slices and the &mut
+line buffers, each previously counted only outside
+another round's taxonomy (round 40 registered the
+388 single-& spellings outside its value-operator
+taxonomy).  Independently re-extracted from upstream
+52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row -- the nested StopDaemon drop signature's &mut
+self stays in the parent row -- closure bodies
+included, attribute spans excluded; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers,
+the row set and order equal the round-20 Helper_fn
+set and the round-44 rows with async agreement):
+388 entries in 76 helpers, 65 borrowing nothing
+in-body.  Async-led: 40 of 55 async helpers carry
+entries (296) against 36 of 86 sync (92).  Domains
+integration 312/50, exec 36/15, support 21/7, doctor
+19/4; 28 of 39 helper files carry entries; max 129
+in worktree_start_and_fork, then daemon_startup 57
+-- the two hold 186 of the 388.  Shared_borrow 333
+in 68 (arg 315, assign 9, array-elem 8, closure-tail
+1; ident 220 with output 21/source 19/bytes 17 and
+5 borrowed &None, field chains 70 with
+field:stderr 24, path-call 17 with
+String::from_utf8_lossy 8, call 7 all
+&configured_local_marketplace, macro 6 + path-macro
+2, index 7, deref &* 2, string literal 2),
+Slice_borrow 27 in 10 (array 21, elems:3 nine;
+empty &[] 6, sparse_paths field 2), Mutable_borrow
+15 in 12 (arg 12, iterable/assign/receiver 1 each;
+line/self/array 2 each; 16 &mut spellings with the
+dyn type), Reference_type 12 in 6
+(wiremock::Request 4 all closure-param, str 4,
+[u8] 3, &mut dyn 1; no lifetime spelled anywhere),
+Reference_pattern 1 (for &byte in feed, the sole
+pattern borrow).  124 distinct subjects, 69
+singletons, 9 subjects >= 10 hold 145; 60 distinct
+details, form:ident/ctx:arg 220 the mode; ctx arg
+352, assign 10 (let-bind 4, if-let scrutinee 5,
+select arm 1), array-elem 8; depth 0 holds 188,
+depth >= 4 holds 47, max 9; kinds per helper 61
+one, 11 two, 2 three, 2 four; doctor shared-only
+19, support 20+1, exec shared 32 of 36 with the dyn
+type, integration 11 of 12 types and 25 of 27
+slices.  Outside the taxonomy, counted: && 54 all
+logical (no double borrow), &=/&raw/lifetime 0, and
+196 & spellings in the helper signatures (104
+helpers, round-20 definition surface).  Deepened in
+codex_cli_live_test_helper_borrow_surface (1,243
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,672 + 21 = 1,693 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli45).  Goldens pin every aggregate, the
+exact round-20/round-44 row-set and order equality
+and async agreement, per-domain splits,
+subject/detail shapes and depths.
+
+Recheck of rounds 35/38/40/44 against this extractor
+(registered, earlier rounds not rewritten): round
+40's 388 single-& spellings reproduce exactly as
+the 388 entries and its 54 && as the outside count,
+its Deref context:borrow 2 as the 2 &* deref forms;
+the literal round's operand:& 5 borrowed Nones
+reproduce as subject None 5, distinct from round
+44's 42 constructed None; round 35's as_ref/as_mut
+methods spell no &.  The漏登记 is the borrow layer
+itself: 388 borrows, slice literals, reference
+types and the one pattern no round registered as a
+surface, in particular the 315 shared argument
+borrows and 27 argv slices.  No production deviation
+found this round (test-only surface, no production
+cli code touched).  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper borrow data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Operand heads, shapes and
+counts only, no string or fixture values.
