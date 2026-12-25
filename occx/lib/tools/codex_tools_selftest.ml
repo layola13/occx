@@ -19570,6 +19570,219 @@ let () =
          | Ok _ -> false))
 
 
+
+module Body63 = Codex_tools.Codex_body_let_await_receiver_semantics
+module Body63_core =
+  Codex_tools.Codex_core_body_let_await_receiver_semantics
+module Body63_mcp =
+  Codex_tools.Codex_mcp_body_let_await_receiver_semantics
+module Body63_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_await_receiver_semantics
+module Body63_rmcp_tests =
+  Codex_tools.Codex_rmcp_tests_body_let_await_receiver_semantics
+module Body63_tools =
+  Codex_tools.Codex_tools_body_let_await_receiver_semantics
+
+let body63_all =
+  Body63_core.all_occurrences @ Body63_mcp.all_occurrences
+  @ Body63_rmcp.all_occurrences @ Body63_rmcp_tests.all_occurrences
+  @ Body63_tools.all_occurrences
+
+let () =
+  check "body63 await receiver let bodied occurrences total 757"
+    (Body63_core.bodied_occurrences + Body63_mcp.bodied_occurrences
+     + Body63_rmcp.bodied_occurrences
+     + Body63_rmcp_tests.bodied_occurrences
+     + Body63_tools.bodied_occurrences = 757
+     && List.length body63_all = 757
+     && List.length Body63_core.all_occurrences = 125
+     && List.length Body63_mcp.all_occurrences = 119
+     && List.length Body63_rmcp.all_occurrences = 200
+     && List.length Body63_rmcp_tests.all_occurrences = 183
+     && List.length Body63_tools.all_occurrences = 130
+     && Body63.count_pattern_kind "ident" body63_all = 757
+     && Body63.count_pattern_kind_agree body63_all = 757
+     && Body63.count_await_kind_agree body63_all = 757
+     && Body63.count_await_receiver body63_all = 757);
+  check "body63 await kind totals"
+    (Body63.count_await_kind "method-call" body63_all = 384
+     && Body63.count_await_kind "path-call" body63_all = 335
+     && Body63.count_await_kind "place" body63_all = 37
+     && Body63.count_await_kind "paren-callee" body63_all = 1
+     && Body63.count_method_call body63_all = 384
+     && Body63.count_path_call body63_all = 335
+     && Body63.count_place body63_all = 37
+     && Body63.count_paren_callee body63_all = 1
+     && Body63.count_plain_call body63_all = 0);
+  check "body63 context terminator fallible totals"
+    (Body63.count_context "after-semicolon" body63_all = 498
+     && Body63.count_context "block-head" body63_all = 227
+     && Body63.count_context "after-close-brace" body63_all = 32
+     && Body63.count_terminator "semicolon" body63_all = 757
+     && Body63.count_fallible body63_all = 335
+     && Body63.count_where
+          (fun o -> Body63.try_suffix_count o = 2)
+          body63_all
+        = 11
+     && Body63.count_mutable body63_all = 0);
+  check "body63 scan totals"
+    (Body63.count_test_source body63_all = 562
+     && Body63.count_single_line body63_all = 426
+     && Body63.count_receiver_leaf "start" body63_all = 176
+     && Body63.count_receiver_leaf "new" body63_all = 32
+     && Body63.count_receiver_leaf "timeout" body63_all = 20
+     && Body63.count_receiver_leaf "read" body63_all = 17
+     && Body63.count_harness_start body63_all = 176
+     && Body63.count_async_block_place body63_all = 16
+     && Body63.count_closure_argument body63_all = 63);
+  check "body63 argument count totals"
+    (Body63.count_argument_count 0 body63_all = 370
+     && Body63.count_argument_count 1 body63_all = 120
+     && Body63.count_argument_count 2 body63_all = 124
+     && Body63.count_argument_count 3 body63_all = 48
+     && Body63.count_where
+          (fun o -> Body63.argument_count o >= 4)
+          body63_all
+        = 95);
+  check "body63 approval and sandbox lock method semantics"
+    ((match
+        Body63.find ~source:"core/src/tools/orchestrator.rs" ~line:180
+          Body63_core.all_occurrences
+      with
+      | Some occ ->
+          occ.text
+          = "let approval = tool_ctx .session \
+             .request_approval(action, context, \
+             tool.command_approval()) .await;"
+          && Body63.binding_name occ = "approval"
+          && Body63.is_method_call occ
+          && Body63.receiver_leaf occ = "request_approval"
+          && Body63.argument_count occ = 3
+          && not (Body63.is_fallible occ)
+          && not (Body63.is_test_source occ)
+          && Body63.run ~check:Body63.is_await_receiver occ
+      | None -> false)
+     && (match
+           Body63.find ~source:"core/src/tools/sandboxing.rs"
+             ~line:98 Body63_core.all_occurrences
+         with
+         | Some occ ->
+             occ.text
+             = "let store = services.tool_approvals.lock().await;"
+             && Body63.receiver_leaf occ = "lock"
+             && Body63.argument_count occ = 0
+         | None -> false));
+  check "body63 path place and paren semantics"
+    ((match
+        Body63.find
+          ~source:"rmcp-client/tests/streamable_http_oauth_tool_call.rs"
+          ~line:101 Body63_rmcp_tests.all_occurrences
+      with
+      | Some occ ->
+          occ.text = "let mcp = MockServer::start().await;"
+          && Body63.is_path_call occ
+          && Body63.is_harness_start occ
+      | None -> false)
+     && (match
+           Body63.find ~source:"core/src/tools/parallel.rs"
+             ~line:164 Body63_core.all_occurrences
+         with
+         | Some occ ->
+             occ.text = "let result = future.await;"
+             && Body63.is_place occ
+             && Body63.receiver_leaf occ = "future"
+         | None -> false)
+     && (match
+           Body63.find
+             ~source:"codex-mcp/src/connection_manager_tests.rs"
+             ~line:2996 Body63_mcp.all_occurrences
+         with
+         | Some occ ->
+             Body63.is_place occ && Body63.try_suffix_count occ = 2
+         | None -> false)
+     && (match
+           Body63.find ~source:"codex-mcp/src/rmcp_client.rs"
+             ~line:217 Body63_mcp.all_occurrences
+         with
+         | Some occ ->
+             occ.text = "let result = (reconnect.factory)().await;"
+             && Body63.is_paren_callee occ
+             && Body63.receiver_leaf occ = "factory"
+         | None -> false));
+  check "body63 span totals"
+    (List.fold_left (fun acc o -> acc + Body63.span_lines o) 0 body63_all
+     = 4065
+     && List.fold_left
+          (fun acc o -> max acc (Body63.span_lines o))
+          0 body63_all
+        = 108);
+  (* Negative probes: the receiver-expression await shape must
+     actually constrain -- a plain-call receiver (round 62), a
+     tuple/[mut] await pattern (round 61), a synchronous method
+     call, an await buried inside the initializer and a let-else
+     await form are not this family; a parenthesised message
+     inside the awaited call must not move the receiver boundary,
+     and a trailing comma must not mint an extra argument. *)
+  check "body63 negative probe shape rejected"
+    (let probe text =
+       { Body63.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; await_kind = "method-call";
+         context = "block-head"; terminator = "semicolon"; text }
+     in
+     not
+       (Body63.is_await_receiver
+          (probe "let client = create_client(&server).await?;"))
+     && not
+          (Body63.is_await_receiver
+             (probe "let (session, turn) = ctx.make().await;"))
+     && not
+          (Body63.is_await_receiver
+             (probe "let mut guard = state.lock().await;"))
+     && not
+          (Body63.is_await_receiver
+             (probe "let tools = client.list_tools(params);"))
+     && not
+          (Body63.is_await_receiver
+             (probe
+                "let tools = client.list_tools(params).await.expect(\"t\");"))
+     && not
+          (Body63.is_await_receiver
+             (probe "let Some(tools) = client.next().await else { return };"))
+     && Body63.is_await_receiver
+          (probe "let tools = client.list_tools(params).await?;")
+     && Body63.is_await_receiver
+          (probe "let server = MockServer::start().await;")
+     && Body63.is_await_receiver (probe "let result = future.await;")
+     && Body63.await_kind
+          (probe "let x = client.fetch(\"a ) b\").await?;")
+        = "method-call"
+     && Body63.receiver_leaf
+          (probe "let x = client.fetch(\"a ) b\").await?;")
+        = "fetch"
+     && Body63.argument_count
+          (probe "let x = client.fetch(\"a, b\", c,).await;")
+        = 2);
+  (* Sandbox/approval constraint probe (standing): the approval
+     decision and the tool-approvals lock above bind only after
+     their awaited checks complete; likewise the production
+     directory check yields its value only on success, and a
+     missing directory is an error before any name is bound --
+     a forbidden path must not slip through as a value. *)
+  check "body63 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body63-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
