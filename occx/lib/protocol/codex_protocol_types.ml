@@ -725,30 +725,56 @@ let sub_agent_source_to_json = function
                  ]) );
         ]
 
+(* Round 64 strict serde forms (protocol.rs SessionSource /
+   SubAgentSource, externally tagged): a known variant with
+   malformed content is an error, never the vscode default or
+   a fabricated thread_spawn parent/depth; an unknown variant
+   name still degrades to Unknown via serde(other), and the
+   legacy occx sub_agent spelling is such an unknown name. *)
 let sub_agent_source_of_json = function
   | J.String "review" -> Ok Sub_review
   | J.String "compact" -> Ok Sub_compact
   | J.String "memory_consolidation" -> Ok Sub_memory_consolidation
-  | J.Object _ as j -> (
-      match J.find "thread_spawn" j with
-      | Some inner ->
-          Ok
-            (Sub_thread_spawn
-               {
-                 parent_thread_id =
-                   Option.value (J.opt_string inner "parent_thread_id") ~default:"";
-                 depth = Int64.to_int (J.int64_or inner "depth" 0L);
-                 agent_path = J.opt_string inner "agent_path";
-                 agent_nickname = J.opt_string inner "agent_nickname";
-                 agent_role =
-                   (match J.opt_string inner "agent_role" with
-                    | Some _ as v -> v
-                    | None -> J.opt_string inner "agent_type");
-               })
-      | None -> (
-          match J.opt_string j "other" with
-          | Some s -> Ok (Sub_other s)
-          | None -> Error "sub_agent_source: unknown shape"))
+  | J.Object [ ("thread_spawn", (J.Object _ as inner)) ] ->
+      let ctx = "sub_agent_source.thread_spawn" in
+      let* () =
+        no_duplicate_fields_r ctx inner
+          [ "parent_thread_id"; "depth"; "agent_path"; "agent_nickname";
+            "agent_role"; "agent_type" ]
+      in
+      if J.find "agent_role" inner <> None
+         && J.find "agent_type" inner <> None
+      then Error (ctx ^ ": duplicate field `agent_role`")
+      else
+        let* parent_thread_id =
+          req_string_field_r ctx inner "parent_thread_id"
+        in
+        let* depth =
+          match J.find "depth" inner with
+          | None -> Error (ctx ^ ": missing field `depth`")
+          | Some v -> (
+              match J.as_int64 v with
+              | Some d when d >= -2147483648L && d <= 2147483647L ->
+                  Ok (Int64.to_int d)
+              | _ -> Error (ctx ^ ".depth: expected i32"))
+        in
+        let* agent_path = default_opt_string_field_r ctx inner "agent_path" in
+        let* agent_nickname =
+          default_opt_string_field_r ctx inner "agent_nickname"
+        in
+        let* agent_role =
+          match J.find "agent_role" inner with
+          | Some _ -> default_opt_string_field_r ctx inner "agent_role"
+          | None -> default_opt_string_field_r ctx inner "agent_type"
+        in
+        Ok
+          (Sub_thread_spawn
+             { parent_thread_id; depth; agent_path; agent_nickname;
+               agent_role })
+  | J.Object [ ("other", J.String s) ] -> Ok (Sub_other s)
+  | J.Object [ ("other", _) ] ->
+      Error "sub_agent_source.other: expected string"
+  | J.Object _ -> Error "sub_agent_source: unknown variant"
   | _ -> Error "sub_agent_source: expected string or object"
 
 let session_source_to_json = function
@@ -770,26 +796,21 @@ let session_source_of_json = function
   | J.String "exec" -> Ok Source_exec
   | J.String "mcp" -> Ok Source_mcp
   | J.String _ -> Ok Source_unknown (* serde(other) *)
-  | J.Object _ as j -> (
-      match J.opt_string j "custom" with
-      | Some s -> Ok (Source_custom s)
-      | None -> (
-          match J.opt_string j "internal" with
-          | Some "memory_consolidation" -> Ok (Source_internal Internal_memory_consolidation)
-          | Some "guardian" -> Ok (Source_internal Internal_guardian)
-          | Some _ -> Ok Source_unknown
-          | None -> (
-              match
-                match J.find "subagent" j with
-                | Some _ as v -> v
-                | None -> J.find "sub_agent" j (* legacy occx spelling *)
-              with
-              | Some sub -> (
-                  match sub_agent_source_of_json sub with
-                  | Ok s -> Ok (Source_sub_agent s)
-                  | Error e -> Error e)
-              | None -> Ok Source_unknown)))
-  | _ -> Ok Source_unknown
+  | J.Object [ ("custom", J.String s) ] -> Ok (Source_custom s)
+  | J.Object [ ("custom", _) ] -> Error "session_source.custom: expected string"
+  | J.Object [ ("internal", J.String "memory_consolidation") ] ->
+      Ok (Source_internal Internal_memory_consolidation)
+  | J.Object [ ("internal", J.String "guardian") ] ->
+      Ok (Source_internal Internal_guardian)
+  | J.Object [ ("internal", _) ] ->
+      Error "session_source.internal: unknown variant"
+  | J.Object [ ("subagent", sub) ] -> (
+      match sub_agent_source_of_json sub with
+      | Ok s -> Ok (Source_sub_agent s)
+      | Error e -> Error e)
+  | J.Object [ _ ] -> Ok Source_unknown (* serde(other) *)
+  | J.Object _ -> Error "session_source: expected single variant"
+  | _ -> Error "session_source: expected string or object"
 
 (* upstream Display for SessionSource *)
 let session_source_to_string = function
@@ -1172,6 +1193,25 @@ let git_info_of_json j =
     repository_url = sanitize_git_url_opt (J.opt_string j "repository_url");
   }
 
+(* Round 64 strict serde form (protocol.rs GitInfo): wrong-typed
+   commit_hash / branch / repository_url are errors; only a
+   malformed repository_url string degrades to None under the
+   sanitized-url deserialize_with. *)
+let git_info_of_json_result j =
+  let ctx = "git_info" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "commit_hash"; "branch"; "repository_url" ]
+  in
+  let* commit_hash = default_opt_string_field_r ctx j "commit_hash" in
+  let* branch = default_opt_string_field_r ctx j "branch" in
+  let* repository_url =
+    match J.find "repository_url" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String v) -> Ok (sanitize_git_url_opt (Some v))
+    | Some _ -> Error "git_info.repository_url: expected string"
+  in
+  Ok { commit_hash; branch; repository_url }
+
 (* DynamicToolSpec (dynamic_tools.rs, tag="type", camelCase) *)
 type dynamic_tool_function_spec = {
   name : string;
@@ -1540,104 +1580,256 @@ let session_meta_fields m =
 
 let session_meta_to_json m = J.obj (session_meta_fields m)
 
-let session_meta_of_json j =
-  (* upstream: missing session_id falls back to id *)
-  let id = J.opt_string j "id" in
-  let session_id =
-    match J.opt_string j "session_id" with Some s -> Some s | None -> id
+(* Round 64 strict serde form (protocol.rs SessionMeta /
+   SessionMetaLine): required scalars are never fabricated
+   empty, malformed provenance / roots / history position /
+   context window / dynamic tools are errors instead of being
+   cleared or filtered, duplicate known fields (including the
+   agent_type alias) are errors on the direct derive path.
+   Option and serde(default) fields keep their upstream
+   absent-or-null defaults. The line path first collapses the
+   wire through serde_json::Value semantics (duplicate keys,
+   last spelling wins, recursively) and inserts session_id
+   from id when absent, exactly as upstream. *)
+let default_bool_field_r ctx j key =
+  match J.find key j with
+  | None -> Ok false
+  | Some (J.Bool b) -> Ok b
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let opt_string_list_field_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.Array xs) ->
+      if List.for_all (function J.String _ -> true | _ -> false) xs then
+        Ok (Some (List.filter_map J.as_string xs))
+      else Error (Printf.sprintf "%s.%s: expected string array" ctx key)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let dynamic_tools_strict_r ctx values =
+  let function_strict j =
+    let* () =
+      no_duplicate_fields_r ctx j
+        [ "type"; "name"; "description"; "inputSchema"; "outputSchema";
+          "deferLoading"; "namespace"; "exposeToContext" ]
+    in
+    let* _ = req_string_field_r ctx j "name" in
+    let* _ = req_string_field_r ctx j "description" in
+    let* () =
+      match J.find "inputSchema" j with
+      | None -> Error (ctx ^ ": missing field `inputSchema`")
+      | Some _ -> Ok ()
+    in
+    let* _ = default_opt_string_field_r ctx j "namespace" in
+    let* () =
+      List.fold_left
+        (fun acc key ->
+          let* () = acc in
+          match J.find key j with
+          | None | Some J.Null -> Ok ()
+          | Some (J.Bool _) -> Ok ()
+          | Some _ ->
+              Error (Printf.sprintf "%s.%s: expected bool" ctx key))
+        (Ok ()) [ "deferLoading"; "exposeToContext" ]
+    in
+    Ok ()
   in
-  match (id, session_id) with
-  | Some id, Some session_id ->
-      let base_instructions =
-        match J.find "base_instructions" j with
-        | None | Some J.Null -> None
-        | Some bi -> (
-            match Models.base_instructions_of_json bi with
-            | Ok v -> Some v
-            | Error _ -> None)
-      in
-      let dynamic_tools_result =
-        match J.opt_array j "dynamic_tools" with
-        | None -> Ok None
-        | Some xs -> (
-            match normalize_dynamic_tool_specs xs with
-            | Ok specs -> Ok (Some specs)
-            | Error e -> Error e)
-      in
-      let history_mode_result =
-        match J.opt_string j "history_mode" with
-        | Some s -> thread_history_mode_of_string s
-        | None -> Ok History_legacy
-      in
-      (match (dynamic_tools_result, history_mode_result) with
-       | Error e, _ | _, Error e -> Error e
-       | Ok dynamic_tools, Ok history_mode ->
-      Ok
-        {
-          account_scoped = J.bool_or j "account_scoped" false;
-          creator_user_id = J.opt_string j "creator_user_id";
-          creator_account_id = J.opt_string j "creator_account_id";
-          session_id;
-          id;
-          forked_from_id = J.opt_string j "forked_from_id";
-          attached_thread = J.bool_or j "attached_thread" false;
-          forked_from_ordinal_exclusive = J.opt_int64 j "forked_from_ordinal_exclusive";
-          parent_thread_id = J.opt_string j "parent_thread_id";
-          timestamp = Option.value (J.opt_string j "timestamp") ~default:"";
-          cwd = Option.value (J.opt_string j "cwd") ~default:"";
-          runtime_workspace_roots =
-            (match J.opt_array j "runtime_workspace_roots" with
-             | None -> None
-             | Some xs -> Some (List.filter_map J.as_string xs));
-          originator = Option.value (J.opt_string j "originator") ~default:"";
-          cli_version = Option.value (J.opt_string j "cli_version") ~default:"";
-          source =
-            (match J.find "source" j with
-             | Some s -> (
-                 match session_source_of_json s with Ok v -> v | Error _ -> Source_vscode)
-             | None -> Source_vscode);
-          thread_source =
-            (match J.opt_string j "thread_source" with
-             | Some s -> Some (thread_source_of_string s)
-             | None -> None);
-          agent_nickname = J.opt_string j "agent_nickname";
-          agent_role =
-            (match J.opt_string j "agent_role" with
-             | Some _ as v -> v
-             | None -> J.opt_string j "agent_type");
-          agent_path = J.opt_string j "agent_path";
-          model_provider = J.opt_string j "model_provider";
-          base_instructions;
-          dynamic_tools;
-          selected_capability_roots =
-            List.filter_map
-              (fun x ->
+  List.fold_left
+    (fun acc value ->
+      let* () = acc in
+      match value with
+      | J.Object _ -> (
+          match J.find "type" value with
+          | Some (J.String "function") -> function_strict value
+          | Some (J.String "namespace") ->
+              let* () =
+                no_duplicate_fields_r ctx value
+                  [ "type"; "name"; "description"; "tools" ]
+              in
+              let* _ = req_string_field_r ctx value "name" in
+              let* _ = req_string_field_r ctx value "description" in
+              req_list_field_r ctx value "tools" (fun tool ->
+                  match J.find "type" tool with
+                  | Some (J.String "function") -> function_strict tool
+                  | _ -> Error (ctx ^ ".tools: expected function spec"))
+          | Some (J.String other) ->
+              Error (ctx ^ ": unknown variant `" ^ other ^ "`")
+          | Some _ -> Error (ctx ^ ".type: expected string")
+          | None -> function_strict value)
+      | _ -> Error (ctx ^ ": expected object"))
+    (Ok ()) values
+
+let session_meta_known_fields =
+  [ "account_scoped"; "creator_user_id"; "creator_account_id"; "session_id";
+    "id"; "forked_from_id"; "attached_thread";
+    "forked_from_ordinal_exclusive"; "parent_thread_id"; "timestamp"; "cwd";
+    "runtime_workspace_roots"; "originator"; "cli_version"; "source";
+    "thread_source"; "agent_nickname"; "agent_role"; "agent_type";
+    "agent_path"; "model_provider"; "base_instructions"; "dynamic_tools";
+    "selected_capability_roots"; "memory_mode"; "history_mode";
+    "history_base"; "subagent_history_start_ordinal"; "multi_agent_version";
+    "context_window" ]
+
+let session_meta_of_json j =
+  let ctx = "session_meta" in
+  let* () = no_duplicate_fields_r ctx j session_meta_known_fields in
+  if J.find "agent_role" j <> None && J.find "agent_type" j <> None then
+    Error "session_meta: duplicate field `agent_role`"
+  else
+    let* account_scoped = default_bool_field_r ctx j "account_scoped" in
+    let* creator_user_id =
+      default_opt_string_field_r ctx j "creator_user_id"
+    in
+    let* creator_account_id =
+      default_opt_string_field_r ctx j "creator_account_id"
+    in
+    let* session_id = req_string_field_r ctx j "session_id" in
+    let* id = req_string_field_r ctx j "id" in
+    let* forked_from_id = default_opt_string_field_r ctx j "forked_from_id" in
+    let* attached_thread = default_bool_field_r ctx j "attached_thread" in
+    let* forked_from_ordinal_exclusive =
+      default_opt_u64_field_r ctx j "forked_from_ordinal_exclusive"
+    in
+    let* parent_thread_id =
+      default_opt_string_field_r ctx j "parent_thread_id"
+    in
+    let* timestamp = req_string_field_r ctx j "timestamp" in
+    let* cwd = req_string_field_r ctx j "cwd" in
+    let* runtime_workspace_roots =
+      opt_string_list_field_r ctx j "runtime_workspace_roots"
+    in
+    let* originator = req_string_field_r ctx j "originator" in
+    let* cli_version = req_string_field_r ctx j "cli_version" in
+    let* source =
+      match J.find "source" j with
+      | None -> Ok Source_vscode
+      | Some v -> session_source_of_json v
+    in
+    let* thread_source =
+      let* raw = default_opt_string_field_r ctx j "thread_source" in
+      Ok (Option.map thread_source_of_string raw)
+    in
+    let* agent_nickname = default_opt_string_field_r ctx j "agent_nickname" in
+    let* agent_role =
+      match J.find "agent_role" j with
+      | Some _ -> default_opt_string_field_r ctx j "agent_role"
+      | None -> default_opt_string_field_r ctx j "agent_type"
+    in
+    let* agent_path = default_opt_string_field_r ctx j "agent_path" in
+    let* model_provider = default_opt_string_field_r ctx j "model_provider" in
+    let* base_instructions =
+      match J.find "base_instructions" j with
+      | None | Some J.Null -> Ok None
+      | Some bi -> (
+          match Models.base_instructions_of_json bi with
+          | Ok v -> Ok (Some v)
+          | Error e -> Error e)
+    in
+    let* dynamic_tools =
+      match J.find "dynamic_tools" j with
+      | None | Some J.Null -> Ok None
+      | Some (J.Array xs) ->
+          let* () = dynamic_tools_strict_r "dynamic_tools" xs in
+          (match normalize_dynamic_tool_specs xs with
+           | Ok specs -> Ok (Some specs)
+           | Error e -> Error e)
+      | Some _ -> Error "session_meta.dynamic_tools: expected array"
+    in
+    let* selected_capability_roots =
+      match J.find "selected_capability_roots" j with
+      | None -> Ok []
+      | Some (J.Array xs) ->
+          let rec go acc = function
+            | [] -> Ok (List.rev acc)
+            | x :: rest -> (
+                let* () =
+                  no_duplicate_fields_r "selected_capability_root" x
+                    [ "id"; "location" ]
+                in
                 match selected_capability_root_of_json x with
-                | Ok v -> Some v | Error _ -> None)
-              (J.array_or j "selected_capability_roots");
-          memory_mode = J.opt_string j "memory_mode";
-          history_mode;
-          history_base =
-            (match J.find "history_base" j with
-             | Some (J.Object _ as h) ->
-                 Some
-                   {
-                     thread_id = Option.value (J.opt_string h "thread_id") ~default:"";
-                     end_ordinal_exclusive = J.int64_or h "end_ordinal_exclusive" 0L;
-                     end_byte_offset = J.int64_or h "end_byte_offset" 0L;
-                   }
-             | _ -> None);
-          subagent_history_start_ordinal = J.opt_int64 j "subagent_history_start_ordinal";
-          multi_agent_version =
-            (match J.opt_string j "multi_agent_version" with
-             | Some s -> multi_agent_version_of_string s
-             | None -> None);
-          context_window =
-            (match J.find "context_window" j with
-             | Some cw -> P.session_context_window_of_json cw
-             | None -> None);
-        })
-  | _ -> Error "session_meta: missing field `id`"
+                | Ok v -> go (v :: acc) rest
+                | Error e -> Error e)
+          in
+          go [] xs
+      | Some _ ->
+          Error "session_meta.selected_capability_roots: expected array"
+    in
+    let* memory_mode = default_opt_string_field_r ctx j "memory_mode" in
+    let* history_mode =
+      match J.find "history_mode" j with
+      | None -> Ok History_legacy
+      | Some (J.String s) -> thread_history_mode_of_string s
+      | Some _ -> Error "session_meta.history_mode: expected string"
+    in
+    let* history_base =
+      match J.find "history_base" j with
+      | None | Some J.Null -> Ok None
+      | Some (J.Object _ as h) ->
+          let hctx = "session_meta.history_base" in
+          let* () =
+            no_duplicate_fields_r hctx h
+              [ "thread_id"; "end_ordinal_exclusive"; "end_byte_offset" ]
+          in
+          let* thread_id = req_string_field_r hctx h "thread_id" in
+          let req_u64 key =
+            match J.find key h with
+            | None ->
+                Error (Printf.sprintf "%s: missing field `%s`" hctx key)
+            | Some v -> (
+                match J.as_int64 v with
+                | Some i when i >= 0L -> Ok i
+                | _ ->
+                    Error (Printf.sprintf "%s.%s: expected u64" hctx key))
+          in
+          let* end_ordinal_exclusive = req_u64 "end_ordinal_exclusive" in
+          let* end_byte_offset = req_u64 "end_byte_offset" in
+          Ok (Some { thread_id; end_ordinal_exclusive; end_byte_offset })
+      | Some _ -> Error "session_meta.history_base: expected object"
+    in
+    let* subagent_history_start_ordinal =
+      default_opt_u64_field_r ctx j "subagent_history_start_ordinal"
+    in
+    let* multi_agent_version =
+      match J.find "multi_agent_version" j with
+      | None | Some J.Null -> Ok None
+      | Some (J.String s) -> (
+          match multi_agent_version_of_string s with
+          | Some v -> Ok (Some v)
+          | None ->
+              Error
+                ("session_meta.multi_agent_version: unknown variant `" ^ s
+               ^ "`"))
+      | Some _ -> Error "session_meta.multi_agent_version: expected string"
+    in
+    let* context_window =
+      match J.find "context_window" j with
+      | None | Some J.Null -> Ok None
+      | Some (J.Object _ as cw) -> (
+          let* () =
+            no_duplicate_fields_r "session_meta.context_window" cw
+              [ "window_id" ]
+          in
+          match J.find "window_id" cw with
+          | None ->
+              Error "session_meta.context_window: missing field `window_id`"
+          | Some _ -> (
+              match P.session_context_window_of_json cw with
+              | Some v -> Ok (Some v)
+              | None ->
+                  Error
+                    "session_meta.context_window.window_id: invalid \
+                     context window id"))
+      | Some _ -> Error "session_meta.context_window: expected object"
+    in
+    Ok
+      { account_scoped; creator_user_id; creator_account_id; session_id; id;
+        forked_from_id; attached_thread; forked_from_ordinal_exclusive;
+        parent_thread_id; timestamp; cwd; runtime_workspace_roots;
+        originator; cli_version; source; thread_source; agent_nickname;
+        agent_role; agent_path; model_provider; base_instructions;
+        dynamic_tools; selected_capability_roots; memory_mode; history_mode;
+        history_base; subagent_history_start_ordinal; multi_agent_version;
+        context_window }
 
 (* SessionMetaLine: meta flattened + optional git *)
 type session_meta_line = { meta : session_meta; git : git_info option }
@@ -1647,16 +1839,43 @@ let session_meta_line_to_json l =
     (session_meta_fields l.meta
      @ [ ("git", J.opt git_info_to_json l.git) ])
 
+(* serde_json::Value collapse: duplicate object keys keep the
+   last spelling, recursively. *)
+let rec value_collapse_duplicates = function
+  | J.Object fields ->
+      let rec keep_last = function
+        | [] -> []
+        | (k, v) :: rest ->
+            if List.exists (fun (k', _) -> k' = k) rest then keep_last rest
+            else (k, value_collapse_duplicates v) :: keep_last rest
+      in
+      J.Object (keep_last fields)
+  | J.Array xs -> J.Array (List.map value_collapse_duplicates xs)
+  | v -> v
+
 let session_meta_line_of_json j =
-  match session_meta_of_json j with
-  | Error e -> Error e
-  | Ok meta ->
-      let git =
-        match J.find "git" j with
-        | None | Some J.Null -> None
-        | Some g -> Some (git_info_of_json g)
+  match value_collapse_duplicates j with
+  | J.Object fields as value ->
+      let* value =
+        match J.find "session_id" value with
+        | Some _ -> Ok value
+        | None -> (
+            match J.find "id" value with
+            | Some id -> Ok (J.Object (fields @ [ ("session_id", id) ]))
+            | None -> Error "session_meta: missing field `id`")
+      in
+      let* meta = session_meta_of_json value in
+      let* git =
+        match J.find "git" value with
+        | None | Some J.Null -> Ok None
+        | Some (J.Object _ as g) -> (
+            match git_info_of_json_result g with
+            | Ok v -> Ok (Some v)
+            | Error e -> Error e)
+        | Some _ -> Error "session_meta.git: expected object"
       in
       Ok { meta; git }
+  | _ -> Error "session metadata must be an object"
 
 (* WorldStateItem (protocol.rs) *)
 type world_state_item = { full : bool; state : (string * J.t) list }
@@ -1836,28 +2055,75 @@ let turn_context_item_to_json t =
         J.opt (fun s -> J.String (Cfg.reasoning_summary_to_string s)) t.summary );
     ]
 
+(* Round 64 strict serde form (protocol.rs TurnContextItem
+   Wire): cwd / approval_policy / model are required and never
+   fabricated or downgraded, every Option field rejects a
+   wrong-typed or unknown-variant spelling instead of being
+   cleared, list elements are never filtered, duplicate known
+   fields are errors, and the sibling policy fields are all
+   decoded strictly even when a valid permission_profile wins
+   (a malformed profile never falls back to legacy sandbox
+   grants). The one upstream degradation kept: a split
+   file_system_sandbox_policy whose raw shape decodes but
+   whose paths fail conversion falls back to a restricted
+   empty policy on the legacy path. *)
 let turn_context_item_of_json j =
-  let approval_policy =
+  let ctx = "turn_context" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "turn_id"; "root_turn_id"; "direct_only_tool_namespaces";
+        "disabled_plugin_ids"; "cwd"; "approval_policy";
+        "approvals_reviewer"; "sandbox_policy"; "permission_profile";
+        "active_permission_profile"; "file_system_sandbox_policy"; "model";
+        "comp_hash"; "collaboration_mode"; "multi_agent_version";
+        "realtime_active"; "cyber_access_program"; "effort"; "summary" ]
+  in
+  let* turn_id = default_opt_string_field_r ctx j "turn_id" in
+  let* root_turn_id = default_opt_string_field_r ctx j "root_turn_id" in
+  let* direct_only_tool_namespaces =
+    opt_string_list_field_r ctx j "direct_only_tool_namespaces"
+  in
+  let* disabled_plugin_ids =
+    opt_string_list_field_r ctx j "disabled_plugin_ids"
+  in
+  let* cwd = req_string_field_r ctx j "cwd" in
+  let* approval_policy =
     match J.find "approval_policy" j with
-    | Some v -> (
-        match Cfg.ask_for_approval_of_json v with Ok a -> a | Error _ -> Cfg.On_request)
-    | None -> Cfg.On_request
+    | None -> Error "turn_context: missing field `approval_policy`"
+    | Some v -> Cfg.ask_for_approval_of_json v
   in
-  let permission_profile =
+  let* approvals_reviewer =
+    match J.find "approvals_reviewer" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match Cfg.approvals_reviewer_of_json v with
+        | Ok r -> Ok (Some r)
+        | Error e -> Error e)
+  in
+  let* sandbox_policy =
+    match J.find "sandbox_policy" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match Cfg.sandbox_policy_of_json v with
+        | Ok p -> Ok (Some p)
+        | Error e -> Error e)
+  in
+  let* wire_permission_profile =
     match J.find "permission_profile" j with
-    | None | Some J.Null -> None
+    | None | Some J.Null -> Ok None
     | Some v -> (
-        match Models.permission_profile_of_json v with Ok p -> Some p | Error _ -> None)
+        match Models.permission_profile_of_json v with
+        | Ok p -> Ok (Some p)
+        | Error e -> Error e)
   in
-  (* protocol.rs TurnContextItem Deserialize: a present
-     permission_profile wins outright; otherwise sandbox_policy is
-     required and the split file_system_sandbox_policy (when
-     present) supplies the filesystem policy under the legacy
-     policy's enforcement + network. A malformed split policy
-     (e.g. a path that is not a valid PathUri / absolute path)
-     falls back to a restricted empty policy so historical split
-     rules never regain legacy grants. *)
-  let cwd = Option.value (J.opt_string j "cwd") ~default:"" in
+  let* active_permission_profile =
+    match J.find "active_permission_profile" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match Models.active_permission_profile_of_json v with
+        | Ok a -> Ok (Some a)
+        | Error e -> Error e)
+  in
   let raw_path_valid path =
     (* path_uri_from_raw: absolute native path, else PathUri *)
     (String.length path > 0 && path.[0] = '/')
@@ -1869,120 +2135,154 @@ let turn_context_item_of_json j =
             && path.[i + 3] <> '/'
         | None -> false)
   in
-  let split_file_system_policy =
+  (* RawFileSystemSandboxPolicy shape (permissions.rs): the
+     Wire decode rejects a malformed raw shape outright, but a
+     raw-valid policy whose paths fail TryInto conversion is
+     the restricted-fallback case below. fs_policy_of_json
+     conflates the two, so classify its errors by raw shape. *)
+  let raw_fs_policy_shape_ok v =
+    let entry_ok e =
+      match e with
+      | J.Object _ -> (
+          match (J.find "path" e, J.opt_string e "access") with
+          | Some (J.Object _ as pj), Some access
+            when List.mem access [ "read"; "write"; "deny"; "none" ] -> (
+              match J.opt_string pj "type" with
+              | Some "path" -> J.opt_string pj "path" <> None
+              | Some "glob_pattern" -> J.opt_string pj "pattern" <> None
+              | Some "special" -> J.find "value" pj <> None
+              | _ -> false)
+          | _ -> false)
+      | _ -> false
+    in
+    match v with
+    | J.Object _ ->
+        (match J.opt_string v "kind" with
+         | Some ("restricted" | "unrestricted" | "external-sandbox") -> true
+         | _ -> false)
+        && (match J.find "entries" v with
+            | None -> true
+            | Some (J.Array xs) -> List.for_all entry_ok xs
+            | Some _ -> false)
+        && (match J.find "glob_scan_max_depth" v with
+            | None | Some J.Null -> true
+            | Some d -> (
+                match J.as_int64 d with Some n -> n >= 0L | None -> false))
+    | _ -> false
+  in
+  let* split_file_system_policy =
     match J.find "file_system_sandbox_policy" j with
-    | None | Some J.Null -> None
+    | None | Some J.Null -> Ok None
     | Some v -> (
         match Models.fs_policy_of_json v with
-        | Ok policy
-          when List.for_all
-                 (fun (e : Models.file_system_sandbox_entry) ->
-                   match e.entry_path with
-                   | Models.Fs_path path -> raw_path_valid path
-                   | Models.Fs_glob_pattern _ | Models.Fs_special _ -> true)
-                 policy.fs_entries ->
-            Some (Ok policy)
-        | Ok _ | Error _ -> Some (Error "malformed split policy"))
+        | Ok policy ->
+            if
+              List.for_all
+                (fun (e : Models.file_system_sandbox_entry) ->
+                  match e.entry_path with
+                  | Models.Fs_path path -> raw_path_valid path
+                  | Models.Fs_glob_pattern _ | Models.Fs_special _ -> true)
+                policy.fs_entries
+            then Ok (Some (Ok policy))
+            else Ok (Some (Error "malformed split policy"))
+        | Error e ->
+            if raw_fs_policy_shape_ok v then
+              Ok (Some (Error "malformed split policy"))
+            else Error e)
   in
-  let permission_profile =
-    match (permission_profile, J.find "sandbox_policy" j) with
-    | None, Some v -> (
-        match Cfg.sandbox_policy_of_json v with
-        | Ok legacy -> (
-            match split_file_system_policy with
-            | None ->
-                Some
-                  (permission_profile_of_legacy_sandbox_policy ~cwd legacy)
-            | Some split ->
-                let file_system =
-                  match split with
-                  | Ok policy -> policy
-                  | Error _ -> Models.fs_policy_restricted []
-                in
-                let enforcement =
-                  match legacy with
-                  | Cfg.Danger_full_access -> Models.Enforce_disabled
-                  | Cfg.External_sandbox _ -> Models.Enforce_external
-                  | Cfg.Read_only _ | Cfg.Workspace_write _ ->
-                      Models.Enforce_managed
-                in
-                let network =
-                  if Cfg.sandbox_policy_has_full_network_access legacy then
-                    Models.Network_enabled
-                  else Models.Network_restricted
-                in
-                Some
-                  (Models.permission_profile_from_runtime_permissions_with_enforcement
-                     enforcement file_system network))
-        | Error _ -> None)
-    | profile, _ -> profile
+  let* model = req_string_field_r ctx j "model" in
+  let* comp_hash = default_opt_string_field_r ctx j "comp_hash" in
+  let* collaboration_mode =
+    match J.find "collaboration_mode" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match Cfg.collaboration_mode_of_json v with
+        | Ok c -> Ok (Some c)
+        | Error e -> Error e)
   in
-  let legacy_sandbox_policy =
-    match (permission_profile, J.find "sandbox_policy" j) with
-    | None, Some v -> (
-        match Cfg.sandbox_policy_of_json v with Ok p -> Some p | Error _ -> None)
-    | _ -> None
+  let* multi_agent_version =
+    match J.find "multi_agent_version" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String s) -> (
+        match multi_agent_version_of_string s with
+        | Some v -> Ok (Some v)
+        | None ->
+            Error
+              ("turn_context.multi_agent_version: unknown variant `" ^ s
+             ^ "`"))
+    | Some _ -> Error "turn_context.multi_agent_version: expected string"
   in
-  if permission_profile = None && legacy_sandbox_policy = None then
-    Error "turn_context: missing field `permission_profile`"
-  else
-    Ok
-      {
-        turn_id = J.opt_string j "turn_id";
-        root_turn_id = J.opt_string j "root_turn_id";
-        direct_only_tool_namespaces =
-          (match J.opt_array j "direct_only_tool_namespaces" with
-           | None -> None
-           | Some xs -> Some (List.filter_map J.as_string xs));
-        disabled_plugin_ids =
-          (match J.opt_array j "disabled_plugin_ids" with
-           | None -> None
-           | Some xs -> Some (List.filter_map J.as_string xs));
-        cwd = Option.value (J.opt_string j "cwd") ~default:"";
-        approval_policy;
-        approvals_reviewer =
-          (match J.find "approvals_reviewer" j with
-           | Some v -> (
-               match Cfg.approvals_reviewer_of_json v with Ok r -> Some r | Error _ -> None)
-           | None -> None);
-        permission_profile;
-        legacy_sandbox_policy;
-        active_permission_profile =
-          (match J.find "active_permission_profile" j with
-           | Some v -> (
-               match Models.active_permission_profile_of_json v with
-               | Ok a -> Some a
-               | Error _ -> None)
-           | None -> None);
-        model = Option.value (J.opt_string j "model") ~default:"";
-        comp_hash = J.opt_string j "comp_hash";
-        collaboration_mode =
-          (match J.find "collaboration_mode" j with
-           | Some v -> (
-               match Cfg.collaboration_mode_of_json v with Ok c -> Some c | Error _ -> None)
-           | None -> None);
-        multi_agent_version =
-          (match J.opt_string j "multi_agent_version" with
-           | Some s -> multi_agent_version_of_string s
-           | None -> None);
-        realtime_active = J.opt_bool j "realtime_active";
-        cyber_access_program =
-          (match J.opt_string j "cyber_access_program" with
-           | Some v ->
-               (match cyber_access_program_of_string v with
-                | Ok c -> Some c | Error _ -> None)
-           | None -> None);
-        effort =
-          (match J.find "effort" j with
-           | Some v -> (
-               match Cfg.reasoning_effort_of_json v with Ok e -> Some e | Error _ -> None)
-           | None -> None);
-        summary =
-          (match J.opt_string j "summary" with
-           | Some s -> (
-               match Cfg.reasoning_summary_of_string s with Ok v -> Some v | Error _ -> None)
-           | None -> None);
-      }
+  let* realtime_active =
+    match J.find "realtime_active" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Bool b) -> Ok (Some b)
+    | Some _ -> Error "turn_context.realtime_active: expected bool"
+  in
+  let* cyber_access_program =
+    match J.find "cyber_access_program" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String s) -> (
+        match cyber_access_program_of_string s with
+        | Ok c -> Ok (Some c)
+        | Error e -> Error e)
+    | Some _ -> Error "turn_context.cyber_access_program: expected string"
+  in
+  let* effort =
+    match J.find "effort" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match Cfg.reasoning_effort_of_json v with
+        | Ok e -> Ok (Some e)
+        | Error e -> Error e)
+  in
+  let* summary =
+    match J.find "summary" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String s) -> (
+        match Cfg.reasoning_summary_of_string s with
+        | Ok v -> Ok (Some v)
+        | Error e -> Error e)
+    | Some _ -> Error "turn_context.summary: expected string"
+  in
+  let* permission_profile =
+    match (wire_permission_profile, sandbox_policy) with
+    | Some profile, _ -> Ok (Some profile)
+    | None, Some legacy -> (
+        match split_file_system_policy with
+        | None ->
+            Ok (Some (permission_profile_of_legacy_sandbox_policy ~cwd legacy))
+        | Some split ->
+            let file_system =
+              match split with
+              | Ok policy -> policy
+              | Error _ -> Models.fs_policy_restricted []
+            in
+            let enforcement =
+              match legacy with
+              | Cfg.Danger_full_access -> Models.Enforce_disabled
+              | Cfg.External_sandbox _ -> Models.Enforce_external
+              | Cfg.Read_only _ | Cfg.Workspace_write _ ->
+                  Models.Enforce_managed
+            in
+            let network =
+              if Cfg.sandbox_policy_has_full_network_access legacy then
+                Models.Network_enabled
+              else Models.Network_restricted
+            in
+            Ok
+              (Some
+                 (Models
+                  .permission_profile_from_runtime_permissions_with_enforcement
+                    enforcement file_system network)))
+    | None, None -> Error "turn_context: missing field `permission_profile`"
+  in
+  Ok
+    { turn_id; root_turn_id; direct_only_tool_namespaces;
+      disabled_plugin_ids; cwd; approval_policy; approvals_reviewer;
+      permission_profile; legacy_sandbox_policy = None;
+      active_permission_profile; model; comp_hash; collaboration_mode;
+      multi_agent_version; realtime_active; cyber_access_program; effort;
+      summary }
 
 (* InterAgentCommunication (protocol.rs) *)
 type inter_agent_communication = {

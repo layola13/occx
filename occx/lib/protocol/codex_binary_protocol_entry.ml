@@ -2116,3 +2116,11 @@ let rollout_item_gate_entry =
 (* Response item constraint gate (round 63 wiring). *)
 let response_item_gate_entry =
   Codex_response_item_negative_probes.response_item_gate
+
+(* Session meta / turn context constraint gates (round 64
+   wiring). *)
+let session_meta_gate_entry =
+  Codex_session_turn_context_negative_probes.session_meta_gate
+
+let turn_context_gate_entry =
+  Codex_session_turn_context_negative_probes.turn_context_gate

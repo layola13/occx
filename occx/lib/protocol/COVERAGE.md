@@ -10107,3 +10107,85 @@ gate; first pre-fix run 2,999 ok / 20 FAIL, exactly the
 deviations above; runs CPU-starved by concurrent tracks and
 /tmp tmpfs pressure required TMPDIR under the workspace
 cache). Remaining primary body occurrences 0 (unchanged).
+
+Round 64 (session meta / turn context negative probes;
+primary occurrence already 0, unchanged): 26 new adversarial
+probes in the new sibling file
+codex_session_turn_context_negative_probes.ml over the
+SessionMeta / SessionMetaLine / TurnContextItem interiors
+registered lenient in round 62 (protocol.rs; SessionSource /
+SubAgentSource, BaseInstructions provenance, dynamic tools,
+selected capability roots, HistoryPosition,
+SessionContextWindow, GitInfo, AskForApproval / granular,
+PermissionProfile vs legacy SandboxPolicy vs split
+RawFileSystemSandboxPolicy, approvals reviewer, active
+profile, collaboration mode, cyber access program), each
+triggered valid and adversarial through the rollout-replay
+main path (session_meta_line_of_json /
+turn_context_item_of_json, session_meta_of_json direct) plus
+session_meta_gate / turn_context_gate sub-paths re-exported
+from the binary protocol entry; wiring registry 8 points,
+every registered point has a caller. First run: 3,022 ok /
+26 FAIL (24 probes + 2 binary-entry gates; the 2 controls
+and count pin passed), all real deviations verified against
+upstream protocol.rs / dynamic_tools.rs / permissions.rs /
+sanitized_git_url.rs: (1) required session scalars
+(id / timestamp / cwd / originator / cli_version, direct
+session_id) and turn scalars (cwd / approval_policy / model)
+fabricated empty or downgraded (bogus approval to
+on-request); (2) malformed provenance cleared to None
+(creator / fork / parent / agent / memory fields, flags and
+u64 ordinals wrong-typed or negative, thread_source /
+history_mode / multi_agent_version, model_provider,
+base_instructions and its provenance, history_base
+fabricated zeros, context_window, git interior); (3) list
+elements filtered instead of rejected (runtime workspace
+roots, selected capability roots, direct-only namespaces,
+disabled plugins) and dynamic_tools wrong shape cleared,
+canonical function specs fabricated; (4) session source bad
+content defaulted to vscode, thread_spawn parent/depth
+fabricated, legacy sub_agent spelling honoured as subagent
+instead of serde(other) Unknown; (5) turn constraint fields
+cleared (reviewer, active profile, collaboration,
+multi-agent, cyber program, effort, summary, turn ids,
+realtime flag); (6) a malformed permission_profile fell
+back to legacy sandbox grants, and malformed sibling
+sandbox / split policies were ignored when a valid profile
+won; (7) duplicate known fields let the first spelling win
+on the direct meta and turn wires (including the agent_type
+alias), while the line wire kept the first spelling where
+upstream Value flatten keeps the last. All now strict
+serde-form errors in codex_protocol_types.ml (rewritten
+session_meta_of_json / session_meta_line_of_json with
+recursive Value duplicate collapse and session_id insertion
+/ turn_context_item_of_json, strict session_source_of_json /
+sub_agent_source_of_json, git_info_of_json_result) plus
+base_instructions duplicate check in codex_models.ml; the
+split-policy raw-shape vs path-conversion distinction keeps
+the upstream restricted fallback (first fixed run 3,046 ok /
+2 FAIL showed fs_policy_of_json conflating the two, fixed by
+raw-shape classification). Controls pin upstream defaults
+and degradations: Option/default fields absent, line
+session_id fallback and duplicate last-spelling-wins,
+serde(other) unknown source, ThreadSource feature label,
+agent_type alias alone, sanitized repository_url malformed
+string to None, relative session cwd, on-failure approval
+alias, custom reasoning effort, summary absent, malformed
+split path restricted fallback, unknown extra and duplicate
+unknown fields ignored. Registered divergences, not probed:
+thread ids are UUIDs upstream but the occx wire carries
+plain strings, and a relative turn cwd may resolve against
+the AbsolutePathBuf guard base upstream. ococ overlap
+registered only; nothing reused.
+
+Selftest round 64: TMPDIR=~/workspace/.tmp-cache/protocol64
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol64/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,048 ok, 0 FAIL, "all self-checks passed" (+29 over the
+3,019 pre-round total: 26 probes + count pin + 2
+binary-entry gates; first pre-fix run 3,022 ok / 26 FAIL,
+exactly the deviations above; runs CPU-starved by
+concurrent tracks and /tmp tmpfs pressure required TMPDIR
+under the workspace cache for the run as well). Remaining
+primary body occurrences 0 (unchanged).

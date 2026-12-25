@@ -597,6 +597,7 @@ let base_instructions_to_json bi =
     ]
 
 let base_instructions_of_json j =
+  check_no_duplicate_fields j [ "text"; "provenance" ] >>= fun () ->
   req_string_r j "text" >>= fun text ->
   (match J.find "provenance" j with
    | None | Some J.Null -> Ok None

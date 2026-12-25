@@ -3753,6 +3753,41 @@ let () =
     Codex_protocol.Codex_response_item_negative_probes.checks;
   check "response item negative probe count"
     (Codex_protocol.Codex_response_item_negative_probes.check_count = 26);
+  List.iter
+    (fun (name, ok) ->
+      check ("session turn context negative probe: " ^ name) ok)
+    Codex_protocol.Codex_session_turn_context_negative_probes.checks;
+  check "session turn context negative probe count"
+    (Codex_protocol.Codex_session_turn_context_negative_probes.check_count
+     = 26);
+  check "binary entry session meta gate intercepts forged source"
+    (match
+       Entry.session_meta_gate_entry
+         (J.Object
+            [
+              ("id", J.String "t");
+              ("timestamp", J.String "2026-01-01T00:00:00Z");
+              ("cwd", J.String "/tmp");
+              ("originator", J.String "codex");
+              ("cli_version", J.String "0.0.0");
+              ("source", J.Number "1");
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "binary entry turn context gate intercepts bogus approval"
+    (match
+       Entry.turn_context_gate_entry
+         (J.Object
+            [
+              ("cwd", J.String "/tmp");
+              ("approval_policy", J.String "bogus");
+              ("sandbox_policy", J.Object [ ("type", J.String "read-only") ]);
+              ("model", J.String "gpt-5");
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry response item gate intercepts missing reasoning encrypted content"
     (match
        Entry.response_item_gate_entry
