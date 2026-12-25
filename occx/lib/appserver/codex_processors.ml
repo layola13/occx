@@ -1907,6 +1907,320 @@ let scan_skills roots =
 
 module Native_wiring = Codex_appserver_native_arm_wiring_semantics
 
+(* ---- thread-attachment wiring layer (deepening round 68) ----
+   thread/attachment/{add,list,remove} + attachmentOwner/list
+   run the thread_attachments.rs validation order and store
+   semantics (codex_appserver_thread_attachment_production_
+   wiring_semantics) instead of appending/clearing raw JSON
+   and answering empty successes.  Attachments persist on the
+   thread record in wire shape {id, attachmentType,
+   identityKey, payload, createdAt}. *)
+
+module Attachment_wiring =
+  Codex_appserver_thread_attachment_production_wiring_semantics
+
+let attachment_identity params =
+  ( Option.value (str_field params "attachmentType") ~default:"",
+    Option.value (str_field params "identityKey") ~default:"" )
+
+let attachment_matches attachment_type identity_key attachment =
+  str_field attachment "attachmentType" = Some attachment_type
+  && str_field attachment "identityKey" = Some identity_key
+
+let attachment_created_at attachment =
+  Option.value (int_field attachment "createdAt") ~default:0
+
+let attachment_id_of attachment =
+  Option.value (str_field attachment "id") ~default:""
+
+let attachment_updated_notification ctx ~thread_id ~attachment_type
+    ~identity_key ~attachment_id ~operation =
+  ctx.notify "thread/attachment/updated"
+    (J.Object
+       [
+         ("threadId", J.String thread_id);
+         ("attachmentType", J.String attachment_type);
+         ("identityKey", J.String identity_key);
+         ("attachmentId", J.String attachment_id);
+         ("operation", J.String operation);
+       ])
+
+(* add: identity, payload cap, thread-id parse, thread
+   exists, existing row wins unchanged, 100 cap, response
+   before the created broadcast *)
+let thread_attachment_add ctx id params =
+  let attachment_type, identity_key = attachment_identity params in
+  match
+    Attachment_wiring.validate_identity ~attachment_type ~identity_key
+  with
+  | Error message -> invalid_params id message
+  | Ok () -> (
+      let payload =
+        Option.value (J.find "payload" params) ~default:J.Null
+      in
+      match
+        Attachment_wiring.validate_payload_bytes
+          (String.length (J.to_string payload))
+      with
+      | Error message -> invalid_params id message
+      | Ok () -> (
+          let thread_id =
+            Option.value (str_field params "threadId") ~default:""
+          in
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid_params id message
+          | None -> (
+              match Store.find ctx.store thread_id with
+              | None ->
+                  invalid_params id
+                    (Attachment_wiring.thread_not_found_error thread_id)
+              | Some thread -> (
+                  let existing =
+                    List.find_opt
+                      (attachment_matches attachment_type identity_key)
+                      thread.Store.attachments
+                  in
+                  match
+                    Attachment_wiring.add_decision
+                      ~already_present:(existing <> None)
+                      ~count:(List.length thread.Store.attachments)
+                  with
+                  | Attachment_wiring.Cap_exceeded ->
+                      invalid_params id Attachment_wiring.cap_error
+                  | Attachment_wiring.Existing ->
+                      ok id
+                        (J.Object
+                           [
+                             ("outcome", J.String "existing");
+                             ( "attachment",
+                               Option.value existing ~default:J.Null );
+                           ])
+                  | Attachment_wiring.Create ->
+                      let attachment =
+                        J.Object
+                          [
+                            ( "id",
+                              J.String
+                                (Store.fresh_id ctx.store "attachment")
+                            );
+                            ("attachmentType", J.String attachment_type);
+                            ("identityKey", J.String identity_key);
+                            ("payload", payload);
+                            ("createdAt", J.int (Store.now_seconds ()));
+                          ]
+                      in
+                      thread.Store.attachments <-
+                        thread.Store.attachments @ [ attachment ];
+                      ok id
+                        (J.Object
+                           [
+                             ("outcome", J.String "created");
+                             ("attachment", attachment);
+                           ])
+                      @ attachment_updated_notification ctx ~thread_id
+                          ~attachment_type ~identity_key
+                          ~attachment_id:(attachment_id_of attachment)
+                          ~operation:"created"))))
+
+(* list: thread-id parse, limit clamp, keyset cursor; the
+   thread need not exist (empty page upstream) *)
+let thread_attachment_list ctx id params =
+  let thread_id =
+    Option.value (str_field params "threadId") ~default:""
+  in
+  match thread_id_parse_error thread_id with
+  | Some message -> invalid_params id message
+  | None -> (
+      let limit =
+        Attachment_wiring.clamp_limit (int_field params "limit")
+      in
+      let anchor =
+        match str_field params "cursor" with
+        | None -> Ok None
+        | Some cursor ->
+            Result.map Option.some
+              (Attachment_wiring.parse_list_cursor ~thread_id cursor)
+      in
+      match anchor with
+      | Error message -> invalid_params id message
+      | Ok anchor ->
+          let rows =
+            match Store.find ctx.store thread_id with
+            | None -> []
+            | Some thread ->
+                thread.Store.attachments
+                |> List.map (fun attachment ->
+                       ( attachment_created_at attachment,
+                         attachment_id_of attachment,
+                         attachment ))
+                |> List.sort (fun (c1, i1, _) (c2, i2, _) ->
+                       compare (c1, i1) (c2, i2))
+          in
+          let page_rows, has_more =
+            Attachment_wiring.page_after ~limit ~anchor rows
+          in
+          let next_cursor =
+            if has_more then
+              match List.rev page_rows with
+              | (created_at, attachment_id, _) :: _ ->
+                  J.String
+                    (Attachment_wiring.list_cursor ~thread_id
+                       ~created_at ~attachment_id)
+              | [] -> J.Null
+            else J.Null
+          in
+          ok id
+            (J.Object
+               [
+                 ( "data",
+                   J.Array
+                     (List.map (fun (_, _, a) -> a) page_rows) );
+                 ("nextCursor", next_cursor);
+               ]))
+
+(* owner/list: identity, archived tri-state, threadId order,
+   JSON cursor binding type/key/filter/anchor *)
+let thread_attachment_owner_list ctx id params =
+  let attachment_type, identity_key = attachment_identity params in
+  match
+    Attachment_wiring.validate_identity ~attachment_type ~identity_key
+  with
+  | Error message -> invalid_params id message
+  | Ok () -> (
+      let archived_filter =
+        match J.find "archived" params with
+        | Some (J.Bool archived) -> Some archived
+        | _ -> None
+      in
+      let limit =
+        Attachment_wiring.clamp_limit (int_field params "limit")
+      in
+      let anchor =
+        match str_field params "cursor" with
+        | None -> Ok None
+        | Some cursor -> (
+            match J.parse cursor with
+            | Ok (J.Object _ as json)
+              when str_field json "attachment_type"
+                   = Some attachment_type
+                   && str_field json "identity_key"
+                      = Some identity_key
+                   && (match J.find "archived" json with
+                      | Some (J.Bool archived) ->
+                          archived_filter = Some archived
+                      | Some J.Null -> archived_filter = None
+                      | _ -> false) -> (
+                match str_field json "thread_id" with
+                | Some thread_id
+                  when thread_id_parse_error thread_id = None ->
+                    Ok (Some thread_id)
+                | _ -> Error Attachment_wiring.invalid_cursor_error)
+            | _ -> Error Attachment_wiring.invalid_cursor_error)
+      in
+      match anchor with
+      | Error message -> invalid_params id message
+      | Ok anchor ->
+          let owners =
+            ctx.store.Store.order
+            |> List.filter_map (Store.find ctx.store)
+            |> List.filter (fun thread ->
+                   Attachment_wiring.owner_matches ~archived_filter
+                     ~thread_archived:thread.Store.archived
+                   && List.exists
+                        (attachment_matches attachment_type identity_key)
+                        thread.Store.attachments)
+            |> List.sort (fun a b ->
+                   String.compare a.Store.id b.Store.id)
+            |> List.filter (fun thread ->
+                   match anchor with
+                   | None -> true
+                   | Some anchor -> thread.Store.id > anchor)
+          in
+          let rec take n = function
+            | [] -> []
+            | _ :: _ when n <= 0 -> []
+            | row :: rest -> row :: take (n - 1) rest
+          in
+          let page_rows = take limit owners in
+          let next_cursor =
+            if List.length owners > limit then
+              match List.rev page_rows with
+              | last :: _ ->
+                  J.String
+                    (J.to_string
+                       (J.Object
+                          [
+                            ( "attachment_type",
+                              J.String attachment_type );
+                            ("identity_key", J.String identity_key);
+                            ( "archived",
+                              match archived_filter with
+                              | Some archived -> J.Bool archived
+                              | None -> J.Null );
+                            ("thread_id", J.String last.Store.id);
+                          ]))
+              | [] -> J.Null
+            else J.Null
+          in
+          ok id
+            (J.Object
+               [
+                 ( "data",
+                   J.Array
+                     (List.map
+                        (fun thread ->
+                          J.Object
+                            [
+                              ("threadId", J.String thread.Store.id);
+                              ( "archived",
+                                J.Bool thread.Store.archived );
+                            ])
+                        page_rows) );
+                 ("nextCursor", next_cursor);
+               ]))
+
+(* remove: identity, thread-id parse, thread exists, exact
+   row only, idempotent when absent, response before the
+   deleted broadcast *)
+let thread_attachment_remove ctx id params =
+  let attachment_type, identity_key = attachment_identity params in
+  match
+    Attachment_wiring.validate_identity ~attachment_type ~identity_key
+  with
+  | Error message -> invalid_params id message
+  | Ok () -> (
+      let thread_id =
+        Option.value (str_field params "threadId") ~default:""
+      in
+      match thread_id_parse_error thread_id with
+      | Some message -> invalid_params id message
+      | None -> (
+          match Store.find ctx.store thread_id with
+          | None ->
+              invalid_params id
+                (Attachment_wiring.thread_not_found_error thread_id)
+          | Some thread ->
+              let removed =
+                List.find_opt
+                  (attachment_matches attachment_type identity_key)
+                  thread.Store.attachments
+              in
+              thread.Store.attachments <-
+                List.filter
+                  (fun attachment ->
+                    not
+                      (attachment_matches attachment_type identity_key
+                         attachment))
+                  thread.Store.attachments;
+              empty id
+              @ (match removed with
+                | None -> []
+                | Some attachment ->
+                    attachment_updated_notification ctx ~thread_id
+                      ~attachment_type ~identity_key
+                      ~attachment_id:(attachment_id_of attachment)
+                      ~operation:"deleted")))
+
 let config_write_error id code message =
   [
     respond_error id
@@ -3741,28 +4055,11 @@ let dispatch ctx id wire raw_params =
                  ])
       in
       ok id (J.Object [ ("data", J.Array items); ("nextCursor", J.Null) ])
-  | "thread/attachment/add" ->
-      with_thread ctx id params (fun thread ->
-          let attachment =
-            Option.value (J.find "attachment" params) ~default:params
-          in
-          thread.Store.attachments <- thread.Store.attachments @ [ attachment ];
-          empty id)
-  | "thread/attachment/list" ->
-      with_thread ctx id params (fun thread ->
-          ok id
-            (J.Object
-               [
-                 ("data", J.Array thread.Store.attachments);
-                 ("nextCursor", J.Null);
-               ]))
+  | "thread/attachment/add" -> thread_attachment_add ctx id params
+  | "thread/attachment/list" -> thread_attachment_list ctx id params
   | "thread/attachmentOwner/list" ->
-      ok id
-        (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ])
-  | "thread/attachment/remove" ->
-      with_thread ctx id params (fun thread ->
-          thread.Store.attachments <- [];
-          empty id)
+      thread_attachment_owner_list ctx id params
+  | "thread/attachment/remove" -> thread_attachment_remove ctx id params
   | "thread/section/move" -> (
       (* thread_section_move validation order: id parse,
          sectionId empty, beforeThreadId requires section,
@@ -5489,17 +5786,25 @@ let dispatch ctx id wire raw_params =
                         ])
                     cwds) );
            ])
-  | "skills/extraRoots/set" ->
-      (match J.find "extraRoots" params with
-      | Some (J.Array roots) ->
-          ctx.extra_skill_roots <-
+  | "skills/extraRoots/set" -> (
+      (* extraRoots is Vec<AbsolutePathBuf>: a relative/tilde
+         root rejects -32600 before registration or the
+         skills/changed broadcast (deepening68) *)
+      let roots =
+        match J.find "extraRoots" params with
+        | Some (J.Array roots) ->
             List.filter_map
               (function J.String s -> Some s | _ -> None)
               roots
-      | _ -> ());
-      (* upstream skills_extra_roots_set_response emits
-         skills/changed on every set (catalog_processor.rs) *)
-      ctx.notify "skills/changed" (J.Object []) @ empty id
+        | _ -> []
+      in
+      match Attachment_wiring.extra_roots_decision roots with
+      | Error message -> invalid id message
+      | Ok roots ->
+          ctx.extra_skill_roots <- roots;
+          (* upstream skills_extra_roots_set_response emits
+             skills/changed on every set (catalog_processor.rs) *)
+          ctx.notify "skills/changed" (J.Object []) @ empty id)
   | "skills/config/write" -> skills_config_write ctx id params
   | "hooks/list" ->
       (* one entry per requested cwd (hooks_processor list) *)

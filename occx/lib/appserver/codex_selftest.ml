@@ -30895,6 +30895,290 @@ for line in sys.stdin:
    check "fs/unwatch unknown id stays idempotent"
      (List.exists (contains67 {|"result":{}|}) unwatch_unknown));
 
+  (* deepening round 68 (dispatch round 67): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS);
+     thread/attachment/* + skills/extraRoots/set production
+     arms wired fail-closed with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_thread_attachment_production_wiring_semantics
+   in
+   let contains68 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   check "deepening68 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 5);
+   check "attachment wiring decisions fail closed"
+     ((match M.validate_identity ~attachment_type:"  " ~identity_key:"k" with
+       | Error "attachmentType must not be empty" -> true
+       | _ -> false)
+      && (match
+            M.validate_identity ~attachment_type:"t"
+              ~identity_key:(String.make 257 'k')
+          with
+         | Error _ -> true
+         | Ok () -> false)
+      && M.validate_payload_bytes (64 * 1024) = Ok ()
+      && (match M.validate_payload_bytes ((64 * 1024) + 1) with
+         | Error _ -> true
+         | Ok () -> false)
+      && M.clamp_limit None = 25 && M.clamp_limit (Some 0) = 1
+      && M.clamp_limit (Some 500) = 100
+      && M.add_decision ~already_present:true ~count:100 = M.Existing
+      && M.add_decision ~already_present:false ~count:100
+         = M.Cap_exceeded
+      && M.add_decision ~already_present:false ~count:99 = M.Create
+      && (match
+            M.parse_list_cursor
+              ~thread_id:"11111111-1111-7111-8111-111111111111"
+              "22222222-2222-7222-8222-222222222222|1|33333333-3333-7333-8333-333333333333"
+          with
+         | Error "invalid pagination cursor" -> true
+         | _ -> false)
+      && (match M.extra_roots_decision [ "/tmp"; "relative" ] with
+         | Error _ -> true
+         | Ok _ -> false)
+      && M.extra_roots_decision [ "/tmp" ] = Ok [ "/tmp" ]);
+   let home68 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest68-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home68 0o755 with Unix.Unix_error _ -> ());
+   let config68 = { S.default_config with codex_home = home68 } in
+   let session = S.create_session config68 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest68","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc68 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let started =
+     rpc68 2 "thread/start" (Printf.sprintf {|{"cwd":"%s"}|} home68)
+   in
+   let thread_id =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started
+   in
+   let tid = Option.value thread_id ~default:"" in
+   let add68 id key payload =
+     rpc68 id "thread/attachment/add"
+       (Printf.sprintf
+          {|{"threadId":"%s","attachmentType":"note","identityKey":"%s","payload":%s}|}
+          tid key payload)
+   in
+   let created = add68 3 "k1" {|{"v":1}|} in
+   check "attachment/add created, response before updated broadcast"
+     (thread_id <> None
+      && (match created with
+         | first :: second :: _ ->
+             contains68 {|"outcome":"created"|} first
+             && contains68 {|"attachmentType":"note"|} first
+             && contains68 "thread/attachment/updated" second
+             && contains68 {|"operation":"created"|} second
+         | _ -> false));
+   let existing = add68 4 "k1" {|{"v":2}|} in
+   check "attachment/add existing keeps original payload, no broadcast"
+     (List.exists
+        (fun line ->
+          contains68 {|"outcome":"existing"|} line
+          && contains68 {|"v":1|} line)
+        existing
+      && not
+           (List.exists (contains68 "thread/attachment/updated") existing));
+   let empty_type =
+     rpc68 5 "thread/attachment/add"
+       (Printf.sprintf
+          {|{"threadId":"%s","attachmentType":"  ","identityKey":"k","payload":null}|}
+          tid)
+   in
+   check "attachment/add rejects empty attachmentType -32602"
+     (List.exists
+        (fun line ->
+          contains68 {|"code":-32602|} line
+          && contains68 "attachmentType must not be empty" line)
+        empty_type);
+   let big_payload = add68 6 "big" (Printf.sprintf {|"%s"|} (String.make 65540 'x')) in
+   check "attachment/add rejects payload over 64KiB"
+     (List.exists
+        (contains68 "attachment payload must not exceed 65536 bytes")
+        big_payload);
+   let unknown_thread =
+     rpc68 7 "thread/attachment/add"
+       {|{"threadId":"11111111-1111-7111-8111-111111111111","attachmentType":"note","identityKey":"k","payload":null}|}
+   in
+   check "attachment/add rejects unknown thread -32602"
+     (List.exists
+        (fun line ->
+          contains68 {|"code":-32602|} line
+          && contains68 "thread not found:" line)
+        unknown_thread);
+   let bad_id =
+     rpc68 8 "thread/attachment/list" {|{"threadId":"not-a-uuid"}|}
+   in
+   check "attachment/list rejects malformed thread id"
+     (List.exists (contains68 "invalid thread id:") bad_id);
+   ignore (add68 9 "k2" {|{"v":3}|});
+   let page1 =
+     rpc68 10 "thread/attachment/list"
+       (Printf.sprintf {|{"threadId":"%s","limit":1}|} tid)
+   in
+   let cursor68 =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> J.string_field "nextCursor" result
+                 | None -> None)
+             | Error _ -> None))
+       None page1
+   in
+   let page2 =
+     match cursor68 with
+     | None -> []
+     | Some cursor ->
+         rpc68 11 "thread/attachment/list"
+           (Printf.sprintf {|{"threadId":"%s","limit":1,"cursor":"%s"}|}
+              tid cursor)
+   in
+   check "attachment/list keyset pagination walks both rows"
+     (cursor68 <> None
+      && List.exists (contains68 {|"identityKey":"k1"|}) page1
+      && List.exists (contains68 {|"identityKey":"k2"|}) page2
+      && List.exists (contains68 {|"nextCursor":null|}) page2);
+   let foreign_cursor =
+     rpc68 12 "thread/attachment/list"
+       (Printf.sprintf
+          {|{"threadId":"%s","cursor":"11111111-1111-7111-8111-111111111111|1|22222222-2222-7222-8222-222222222222"}|}
+          tid)
+   in
+   check "attachment/list rejects foreign-thread cursor"
+     (List.exists (contains68 "invalid pagination cursor") foreign_cursor);
+   let unknown_list =
+     rpc68 13 "thread/attachment/list"
+       {|{"threadId":"11111111-1111-7111-8111-111111111111"}|}
+   in
+   check "attachment/list unknown thread is an empty page"
+     (List.exists
+        (fun line ->
+          contains68 {|"data":[]|} line
+          && contains68 {|"nextCursor":null|} line)
+        unknown_list);
+   let owners =
+     rpc68 14 "thread/attachmentOwner/list"
+       {|{"attachmentType":"note","identityKey":"k1","archived":false}|}
+   in
+   check "attachmentOwner/list finds owning thread"
+     (List.exists
+        (fun line ->
+          contains68 tid line && contains68 {|"archived":false|} line)
+        owners);
+   let owners_archived =
+     rpc68 15 "thread/attachmentOwner/list"
+       {|{"attachmentType":"note","identityKey":"k1","archived":true}|}
+   in
+   check "attachmentOwner/list archived filter excludes live thread"
+     (List.exists (contains68 {|"data":[]|}) owners_archived);
+   let owners_bad =
+     rpc68 16 "thread/attachmentOwner/list"
+       {|{"attachmentType":"","identityKey":"k1"}|}
+   in
+   check "attachmentOwner/list rejects empty attachmentType"
+     (List.exists
+        (contains68 "attachmentType must not be empty")
+        owners_bad);
+   let removed =
+     rpc68 17 "thread/attachment/remove"
+       (Printf.sprintf
+          {|{"threadId":"%s","attachmentType":"note","identityKey":"k1"}|}
+          tid)
+   in
+   let after_remove =
+     rpc68 18 "thread/attachment/list"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid)
+   in
+   check "attachment/remove deletes exact row only, broadcasts deleted"
+     (List.exists
+        (fun line ->
+          contains68 "thread/attachment/updated" line
+          && contains68 {|"operation":"deleted"|} line)
+        removed
+      && List.exists (contains68 {|"identityKey":"k2"|}) after_remove
+      && not (List.exists (contains68 {|"identityKey":"k1"|}) after_remove));
+   let removed_again =
+     rpc68 19 "thread/attachment/remove"
+       (Printf.sprintf
+          {|{"threadId":"%s","attachmentType":"note","identityKey":"k1"}|}
+          tid)
+   in
+   check "attachment/remove missing row idempotent, no broadcast"
+     (List.exists (contains68 {|"result":{}|}) removed_again
+      && not
+           (List.exists (contains68 "thread/attachment/updated")
+              removed_again));
+   let remove_unknown =
+     rpc68 20 "thread/attachment/remove"
+       {|{"threadId":"11111111-1111-7111-8111-111111111111","attachmentType":"note","identityKey":"k1"}|}
+   in
+   check "attachment/remove rejects unknown thread"
+     (List.exists (contains68 "thread not found:") remove_unknown);
+   (* cap: fill to 100 (k2 plus 99), the 101st new identity
+      is rejected while an existing identity still resolves *)
+   for i = 1 to 99 do
+     ignore (add68 (100 + i) (Printf.sprintf "cap%d" i) "null")
+   done;
+   let over_cap = add68 300 "cap-overflow" "null" in
+   let existing_at_cap = add68 301 "k2" {|{"v":9}|} in
+   check "attachment/add 100 cap rejects new, existing still resolves"
+     (List.exists
+        (contains68 "thread attachment identity count exceeds 100")
+        over_cap
+      && List.exists (contains68 {|"outcome":"existing"|}) existing_at_cap);
+   let relative_roots =
+     rpc68 302 "skills/extraRoots/set" {|{"extraRoots":["relative/skills"]}|}
+   in
+   check "skills/extraRoots/set rejects relative root -32600, no broadcast"
+     (List.exists
+        (fun line ->
+          contains68 {|"code":-32600|} line
+          && contains68 "AbsolutePathBuf deserialized without a base path"
+               line)
+        relative_roots
+      && not (List.exists (contains68 "skills/changed") relative_roots));
+   let absolute_roots =
+     rpc68 303 "skills/extraRoots/set"
+       (Printf.sprintf {|{"extraRoots":["%s"]}|} home68)
+   in
+   check "skills/extraRoots/set absolute root broadcasts skills/changed"
+     (List.exists (contains68 "skills/changed") absolute_roots
+      && List.exists (contains68 {|"result":{}|}) absolute_roots));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

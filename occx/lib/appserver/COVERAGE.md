@@ -7869,3 +7869,60 @@ one unrelated sigterm check flaked once and passed on rerun);
   rejection, watch/unwatch id rules); full appserver
   selftest 1425 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver66).
+
+## Deepening round 68 (appserver round67 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+67+68).
+- Production wiring layer in
+  `codex_appserver_thread_attachment_production_wiring_semantics.ml`:
+  the thread/attachment/* arms answered fail-open while
+  their decision cores sat unwired.  Fixed in
+  codex_processors.ml: add validates identity (trim-empty /
+  256-byte caps, -32602), caps serialized payload at
+  64KiB, parses the thread id, requires the thread, returns
+  the existing row unchanged on a repeated
+  (attachmentType, identityKey) with outcome "existing" and
+  no broadcast, caps a thread at 100 attachments, and on
+  creation answers {outcome:"created", attachment} before
+  thread/attachment/updated; list parses the id, clamps
+  limit (default 25, 1..=100), pages in (createdAt, id)
+  keyset order with the "{threadId}|{createdAt}|{id}"
+  cursor (malformed/foreign cursor rejected, unknown thread
+  is an empty page); attachmentOwner/list validates
+  identity, matches owners across threads with the archived
+  tri-state filter, orders by threadId and pages with the
+  JSON cursor binding type/key/filter/anchor; remove
+  deletes only the exact row (was: cleared all), stays
+  idempotent when absent, requires the thread, broadcasts
+  operation "deleted" after the response only when a row
+  was removed.  skills/extraRoots/set now rejects
+  relative/tilde roots -32600 (Vec<AbsolutePathBuf>) before
+  registration or the skills/changed broadcast.  Live
+  SQLite persistence and fork-time attachment copying stay
+  behind these decisions.  ococ overlap (no app-server
+  thread-attachment / extra-roots surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 20 new deepening68 checks incl. production and
+  negative probes (created/existing outcomes and broadcast
+  order, empty type, oversized payload, unknown thread,
+  malformed id, keyset pagination, foreign cursor, empty
+  unknown-thread page, owner archived filter, exact-row
+  remove, idempotent re-remove, 100 cap with existing at
+  cap, relative extraRoots rejection); full appserver
+  selftest 1445 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver67).

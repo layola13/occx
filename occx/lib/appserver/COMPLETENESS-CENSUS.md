@@ -1328,3 +1328,25 @@ modules stay Partial, census verdicts unchanged 3,405
 consistent / 14 blocked (0 conversions, 0 real
 differences).  Live fs/changed watcher delivery and native
 windows/macOS arms stay behind these decisions.
+Deepening round 68 (blocked-arm re-audit + thread-attachment
+production wiring; appserver round67 dispatch): re-audited
+the 14 blocked entries per arm against upstream cfg
+provenance; all stay blocked (13 windows / 1 macOS), none
+fake-converted, rescan criteria unchanged in the verdict
+registry (basis deepening66+67+68).  Next wiring layer: the
+thread/attachment/* production arms in
+`codex_appserver_thread_attachment_production_wiring_semantics.ml`
+-- identity/payload validation order, existing-row outcome
+without broadcast, 100-per-thread cap, (createdAt, id)
+keyset list pagination with foreign-cursor rejection and
+empty unknown-thread page, owner listing with archived
+tri-state filter and bound JSON cursor, exact-row remove
+with deleted broadcast after the response; plus
+skills/extraRoots/set relative-root rejection -32600.
+Wired fail-closed in codex_processors.ml with resident
+negative probes.  Generic-note modules stay 0, all 300
+inventory modules stay Partial, census verdicts unchanged
+3,405 consistent / 14 blocked (0 conversions, 0 real
+differences).  Live SQLite persistence, fork-time
+attachment copying and native windows/macOS arms stay
+behind these decisions.

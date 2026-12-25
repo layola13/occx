@@ -136,6 +136,7 @@
   codex_appserver_platform_arm_decision_semantics
   codex_appserver_native_arm_wiring_semantics
   codex_appserver_fs_production_wiring_semantics
+  codex_appserver_thread_attachment_production_wiring_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 
