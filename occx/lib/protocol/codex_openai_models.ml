@@ -1730,7 +1730,390 @@ let model_info_to_json m =
      ]
      @ List.map (fun (k, v) -> (k, J.some v)) m.extra)
 
+(* Round 66 strict catalog validators (openai_models.rs): the
+   total decoders below fill fields only after these pass, so a
+   forged / corrupted catalog entry is a deserialize Error
+   instead of fabricated identity, capability or limits.
+   Tolerant interiors stay tolerant where upstream is: guardian
+   future modes, access-program future entries, model_messages
+   defaults, unknown tool_mode / multi_agent_version selectors
+   and unparseable retirement_at degrade exactly as upstream. *)
+let catalog_all_r checks =
+  List.fold_left
+    (fun acc check ->
+      match acc with Error _ -> acc | Ok () -> check)
+    (Ok ()) checks
+
+let catalog_default_bool_r ctx j key =
+  match J.find key j with
+  | None | Some (J.Bool _) -> Ok ()
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let catalog_opt_object_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null | Some (J.Object _) -> Ok ()
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected object" ctx key)
+
+let catalog_selector_r ctx j key =
+  (* deserialize_optional_model_selector: Option<String> on the
+     wire, unknown strings degrade to None, other types error *)
+  match J.find key j with
+  | None | Some J.Null | Some (J.String _) -> Ok ()
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let catalog_effort_r ctx j key ~required =
+  match J.find key j with
+  | None when not required -> Ok ()
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some J.Null when not required -> Ok ()
+  | Some v -> (
+      match Cfg.reasoning_effort_of_json v with
+      | Ok _ -> Ok ()
+      | Error e -> Error (Printf.sprintf "%s.%s: %s" ctx key e))
+
+let catalog_modalities_r ctx j =
+  match J.find "input_modalities" j with
+  | None -> Ok ()
+  | Some (J.Array xs) ->
+      if
+        List.for_all
+          (function
+            | J.String s -> input_modality_of_string s <> None | _ -> false)
+          xs
+      then Ok ()
+      else
+        Error (Printf.sprintf "%s.input_modalities: unknown variant" ctx)
+  | Some _ -> Error (Printf.sprintf "%s.input_modalities: expected array" ctx)
+
+let catalog_level_r j =
+  catalog_all_r
+    [
+      Proto.no_duplicate_fields_r "reasoning_effort_preset" j
+        [ "effort"; "description" ];
+      catalog_effort_r "reasoning_effort_preset" j "effort" ~required:true;
+      (match
+         Proto.req_string_field_r "reasoning_effort_preset" j "description"
+       with
+       | Ok _ -> Ok ()
+       | Error e -> Error e);
+    ]
+
+let catalog_tier_r j =
+  catalog_all_r
+    (Proto.no_duplicate_fields_r "model_service_tier" j
+       [ "id"; "name"; "description" ]
+     :: List.map
+          (fun key ->
+            match Proto.req_string_field_r "model_service_tier" j key with
+            | Ok _ -> Ok ()
+            | Error e -> Error e)
+          [ "id"; "name"; "description" ])
+
+let catalog_nux_r ctx j =
+  match J.find "availability_nux" j with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Object _ as nux) ->
+      catalog_all_r
+        [
+          Proto.no_duplicate_fields_r "model_availability_nux" nux
+            [ "message" ];
+          (match
+             Proto.req_string_field_r "model_availability_nux" nux "message"
+           with
+           | Ok _ -> Ok ()
+           | Error e -> Error e);
+        ]
+  | Some _ ->
+      Error (Printf.sprintf "%s.availability_nux: expected object" ctx)
+
+let catalog_truncation_r j =
+  match J.find "truncation_policy" j with
+  | None -> Error "model_info: missing field `truncation_policy`"
+  | Some (J.Object _ as t) ->
+      catalog_all_r
+        [
+          Proto.no_duplicate_fields_r "truncation_policy" t
+            [ "mode"; "limit" ];
+          (match
+             Proto.req_enum_field_r "truncation_policy" t "mode" (function
+               | "bytes" -> Some Truncation_bytes
+               | "tokens" -> Some Truncation_tokens
+               | _ -> None)
+           with
+           | Ok _ -> Ok ()
+           | Error e -> Error e);
+          (match Proto.req_int64_field_r "truncation_policy" t "limit" with
+           | Ok _ -> Ok ()
+           | Error e -> Error e);
+        ]
+  | Some _ -> Error "model_info.truncation_policy: expected object"
+
+let catalog_info_upgrade_r j =
+  match J.find "upgrade" j with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Object _ as u) ->
+      catalog_all_r
+        (Proto.no_duplicate_fields_r "model_info_upgrade" u
+           [ "model"; "migration_markdown"; "retirement_at" ]
+         :: List.map
+              (fun key ->
+                match Proto.req_string_field_r "model_info_upgrade" u key with
+                | Ok _ -> Ok ()
+                | Error e -> Error e)
+              [ "model"; "migration_markdown" ])
+  | Some _ -> Error "model_info.upgrade: expected object"
+
+let catalog_preset_upgrade_r j =
+  match J.find "upgrade" j with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Object _ as u) ->
+      catalog_all_r
+        (Proto.no_duplicate_fields_r "model_upgrade" u
+           [
+             "id";
+             "migration_config_key";
+             "model_link";
+             "upgrade_copy";
+             "migration_markdown";
+             "retirement_at";
+           ]
+         :: List.map
+              (fun key ->
+                match Proto.req_string_field_r "model_upgrade" u key with
+                | Ok _ -> Ok ()
+                | Error e -> Error e)
+              [ "id"; "migration_config_key" ]
+         @ List.map
+             (fun key ->
+               match
+                 Proto.default_opt_string_field_r "model_upgrade" u key
+               with
+               | Ok _ -> Ok ()
+               | Error e -> Error e)
+             [ "model_link"; "upgrade_copy"; "migration_markdown" ])
+  | Some _ -> Error "model_preset.upgrade: expected object"
+
+let catalog_string_list_default_r ctx j key =
+  match J.find key j with
+  | None -> Ok ()
+  | Some _ -> (
+      match Proto.req_string_list_field_r ctx j key with
+      | Ok _ -> Ok ()
+      | Error e -> Error e)
+
+let catalog_opt_string_list_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok ()
+  | Some _ -> (
+      match Proto.req_string_list_field_r ctx j key with
+      | Ok _ -> Ok ()
+      | Error e -> Error e)
+
+let unit_of_r = function Ok _ -> Ok () | Error e -> Error e
+
+let model_info_validate_r j =
+  match j with
+  | J.Object _ ->
+      catalog_all_r
+        [
+          Proto.no_duplicate_fields_r "model_info" j
+            (List.filter
+               (fun k -> k <> "base_instructions")
+               model_info_known_fields);
+          unit_of_r (Proto.req_string_field_r "model_info" j "slug");
+          unit_of_r (Proto.req_string_field_r "model_info" j "display_name");
+          unit_of_r
+            (Proto.default_opt_string_field_r "model_info" j "description");
+          catalog_effort_r "model_info" j "default_reasoning_level"
+            ~required:false;
+          Proto.req_list_field_r "model_info" j "supported_reasoning_levels"
+            catalog_level_r;
+          unit_of_r
+            (Proto.req_enum_field_r "model_info" j "shell_type" (function
+              | "unified_exec" | "default" | "local" | "shell_command" ->
+                  Some Shell_unified_exec
+              | "disabled" -> Some Shell_disabled
+              | _ -> None));
+          unit_of_r
+            (Proto.req_enum_field_r "model_info" j "visibility" (function
+              | "list" -> Some Visibility_list
+              | "hide" -> Some Visibility_hide
+              | "none" -> Some Visibility_none
+              | _ -> None));
+          unit_of_r (Proto.req_bool_field_r "model_info" j "supported_in_api");
+          (match Proto.req_int64_field_r "model_info" j "priority" with
+           | Ok i when i >= -2147483648L && i <= 2147483647L -> Ok ()
+           | Ok _ -> Error "model_info.priority: expected i32"
+           | Error e -> Error e);
+          catalog_string_list_default_r "model_info" j
+            "additional_speed_tiers";
+          Proto.default_list_field_r "model_info" j "service_tiers"
+            catalog_tier_r;
+          unit_of_r
+            (Proto.default_opt_string_field_r "model_info" j
+               "default_service_tier");
+          catalog_opt_object_r "model_info" j "available_access_programs";
+          catalog_nux_r "model_info" j;
+          catalog_info_upgrade_r j;
+          catalog_opt_object_r "model_info" j "model_messages";
+          unit_of_r
+            (Proto.default_opt_enum_field_r "model_info" j
+               "skill_catalog_layout" (function
+               | "legacy" | "descriptions" | "descriptions_and_names" as s ->
+                   Some s
+               | _ -> None));
+          catalog_default_bool_r "model_info" j
+            "include_skills_usage_instructions";
+          catalog_default_bool_r "model_info" j
+            "include_plugin_usage_instructions";
+          catalog_default_bool_r "model_info" j
+            "include_apps_usage_instructions";
+          catalog_default_bool_r "model_info" j
+            "supports_reasoning_summary_parameter";
+          Proto.default_enum_field_r "model_info" j
+            "default_reasoning_summary" (function
+            | "auto" | "concise" | "detailed" | "none" as s -> Some s
+            | _ -> None);
+          unit_of_r
+            (Proto.req_bool_field_r "model_info" j "support_verbosity");
+          unit_of_r
+            (Proto.default_opt_enum_field_r "model_info" j "default_verbosity"
+               (function
+               | "low" | "medium" | "high" as s -> Some s | _ -> None));
+          unit_of_r
+            (Proto.default_opt_enum_field_r "model_info" j
+               "apply_patch_tool_type" (function
+               | "freeform" as s -> Some s | _ -> None));
+          Proto.default_enum_field_r "model_info" j "web_search_tool_type"
+            (function
+            | "text" | "text_and_image" as s -> Some s | _ -> None);
+          catalog_truncation_r j;
+          catalog_default_bool_r "model_info" j
+            "supports_image_detail_original";
+          unit_of_r
+            (Proto.default_opt_int64_field_r "model_info" j "context_window");
+          unit_of_r
+            (Proto.default_opt_int64_field_r "model_info" j
+               "max_context_window");
+          unit_of_r
+            (Proto.default_opt_int64_field_r "model_info" j
+               "auto_compact_token_limit");
+          unit_of_r
+            (Proto.default_opt_string_field_r "model_info" j "comp_hash");
+          (match J.find "effective_context_window_percent" j with
+           | None -> Ok ()
+           | Some _ ->
+               unit_of_r
+                 (Proto.req_int64_field_r "model_info" j
+                    "effective_context_window_percent"));
+          unit_of_r
+            (Proto.req_string_list_field_r "model_info" j
+               "experimental_supported_tools");
+          catalog_modalities_r "model_info" j;
+          catalog_default_bool_r "model_info" j "supports_search_tool";
+          catalog_default_bool_r "model_info" j "deferred_message_user_tools";
+          catalog_default_bool_r "model_info" j "defer_environment_context";
+          catalog_default_bool_r "model_info" j
+            "supports_experimental_context";
+          catalog_default_bool_r "model_info" j "use_responses_lite";
+          catalog_default_bool_r "model_info" j
+            "supports_reasoning_effort_updates";
+          catalog_default_bool_r "model_info" j
+            "node_repl_auto_review_required";
+          catalog_default_bool_r "model_info" j "node_repl_disabled";
+          unit_of_r
+            (Proto.default_opt_string_field_r "model_info" j
+               "auto_review_model_override");
+          unit_of_r
+            (Proto.default_opt_string_field_r "model_info" j "model_specialty");
+          catalog_selector_r "model_info" j "tool_mode";
+          catalog_selector_r "model_info" j "multi_agent_version";
+          catalog_effort_r "model_info" j "multi_agent_reasoning_effort"
+            ~required:false;
+          unit_of_r
+            (Proto.default_opt_bool_field_r "model_info" j "defer_skill_tools");
+          unit_of_r
+            (Proto.default_opt_bool_field_r "model_info" j
+               "short_skill_tool_descriptions");
+          unit_of_r
+            (Proto.default_opt_bool_field_r "model_info" j
+               "multi_agent_tools_in_code_mode");
+          unit_of_r
+            (Proto.default_opt_bool_field_r "model_info" j
+               "code_mode_all_tools_schema");
+          unit_of_r
+            (Proto.default_opt_bool_field_r "model_info" j
+               "compress_skill_paths");
+          unit_of_r
+            (Proto.default_opt_string_field_r "model_info" j "model_etag");
+          unit_of_r
+            (Proto.default_opt_bool_field_r "model_info" j "pathless_host_skills");
+          catalog_opt_string_list_r "model_info" j
+            "injected_additional_context_keys";
+          catalog_opt_object_r "model_info" j "guardian";
+        ]
+  | _ -> Error "model_info: expected object"
+
+let model_preset_validate_r j =
+  match j with
+  | J.Object _ ->
+      catalog_all_r
+        [
+          Proto.no_duplicate_fields_r "model_preset" j
+            [
+              "id";
+              "model";
+              "display_name";
+              "description";
+              "model_specialty";
+              "default_reasoning_effort";
+              "supported_reasoning_efforts";
+              "supports_personality";
+              "additional_speed_tiers";
+              "service_tiers";
+              "default_service_tier";
+              "available_access_programs";
+              "is_default";
+              "upgrade";
+              "show_in_picker";
+              "availability_nux";
+              "supported_in_api";
+              "input_modalities";
+            ];
+          unit_of_r (Proto.req_string_field_r "model_preset" j "id");
+          unit_of_r (Proto.req_string_field_r "model_preset" j "model");
+          unit_of_r (Proto.req_string_field_r "model_preset" j "display_name");
+          unit_of_r (Proto.req_string_field_r "model_preset" j "description");
+          unit_of_r
+            (Proto.default_opt_string_field_r "model_preset" j
+               "model_specialty");
+          catalog_effort_r "model_preset" j "default_reasoning_effort"
+            ~required:true;
+          Proto.req_list_field_r "model_preset" j
+            "supported_reasoning_efforts" catalog_level_r;
+          catalog_default_bool_r "model_preset" j "supports_personality";
+          catalog_string_list_default_r "model_preset" j
+            "additional_speed_tiers";
+          Proto.default_list_field_r "model_preset" j "service_tiers"
+            catalog_tier_r;
+          unit_of_r
+            (Proto.default_opt_string_field_r "model_preset" j
+               "default_service_tier");
+          catalog_opt_object_r "model_preset" j "available_access_programs";
+          unit_of_r (Proto.req_bool_field_r "model_preset" j "is_default");
+          catalog_preset_upgrade_r j;
+          unit_of_r (Proto.req_bool_field_r "model_preset" j "show_in_picker");
+          catalog_nux_r "model_preset" j;
+          unit_of_r
+            (Proto.req_bool_field_r "model_preset" j "supported_in_api");
+          catalog_modalities_r "model_preset" j;
+        ]
+  | _ -> Error "model_preset: expected object"
+
 let model_info_of_json j =
+  match model_info_validate_r j with
+  | Error _ as err -> err
+  | Ok () ->
   Ok
     {
       slug = Option.value (J.opt_string j "slug") ~default:"";
@@ -1958,6 +2341,9 @@ let model_preset_to_json p =
      @ List.map (fun (k, v) -> (k, J.some v)) p.extra)
 
 let model_preset_of_json j =
+  match model_preset_validate_r j with
+  | Error _ as err -> err
+  | Ok () ->
   Ok
     {
       id = Option.value (J.opt_string j "id") ~default:"";

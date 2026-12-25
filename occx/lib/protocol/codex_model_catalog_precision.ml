@@ -257,13 +257,18 @@ let deserialize_model_infos_with_legacy_base entries =
 let deserialize_model_infos_with_legacy_base_json json =
   match json with
   | J.Array entries ->
-      deserialize_model_infos_with_legacy_base
-        (List.filter_map
-           (fun entry ->
-             match model_info_of_json entry with
-             | Ok info -> Some (J.opt_string entry "base_instructions", info)
-             | Error _ -> None)
-           entries)
+      (* Vec<ModelInfoWithLegacyBaseInstructions> upstream: one
+         malformed entry fails the whole catalog, never dropped
+         (round 66). *)
+      let rec go acc = function
+        | [] -> deserialize_model_infos_with_legacy_base (List.rev acc)
+        | entry :: rest -> (
+            match model_info_of_json entry with
+            | Ok info ->
+                go ((J.opt_string entry "base_instructions", info) :: acc) rest
+            | Error _ as err -> err)
+      in
+      go [] entries
   | _ -> Error "model infos must be a JSON array"
 
 (* ============================================================

@@ -10239,3 +10239,64 @@ exactly the deviations above; runs CPU-starved by
 concurrent tracks and /tmp tmpfs pressure required TMPDIR
 under the workspace cache for the run as well). Remaining
 primary body occurrences 0 (unchanged).
+
+Round 66 (model catalog negative probes; primary occurrence
+already 0, unchanged): 26 new adversarial probes in the new
+sibling file codex_model_catalog_negative_probes.ml over the
+ModelInfo / ModelPreset catalog wire (protocol/src/
+openai_models.rs), each triggered valid and adversarial
+through the main path (Openai.model_info_of_json /
+model_preset_of_json, catalog array via
+deserialize_model_infos_with_legacy_base_json) plus the
+model_catalog_gate sub-path re-exported from the binary
+protocol entry; wiring registry 6 points, every registered
+point has a caller. First run: 3,077 ok / 27 FAIL (25 probes
++ count pin + 1 binary-entry gate; the defaults control
+passed), all real deviations verified against upstream
+openai_models.rs: model_info_of_json and model_preset_of_json
+were total decoders that always returned Ok -- duplicate
+known fields let the first spelling win (slug / shell_type /
+visibility / priority / truncation / context_window and the
+preset identity), required identity / capability / limit
+fields were fabricated from defaults, unknown shell /
+visibility / summary / verbosity / layout / patch / web-search
+/ truncation-mode / modality variants degraded to
+capability-bearing defaults or were filtered from lists,
+malformed reasoning levels / service tiers / availability
+nux / upgrade interiors were cleared or defaulted, wrong-typed
+Option and default fields were silently cleared, an i32
+priority outside its bounds was accepted, and one malformed
+catalog entry was dropped by filter_map instead of failing
+the ModelsResponse array. All now strict serde-form errors:
+model_info_validate_r / model_preset_validate_r in
+codex_openai_models.ml (duplicate, required, type, enum,
+i32/i64 and nested-interior checks reusing the round 52-54
+validators) run before the total decoders fill fields, and
+deserialize_model_infos_with_legacy_base_json propagates the
+first entry error. One pre-existing selfcheck model/list
+fixture was completed with the upstream-required fields it
+had omitted. Controls pin upstream defaults and
+degradations: Option / serde-default fields absent or null,
+shell-type aliases, custom reasoning efforts, unknown
+tool_mode / multi_agent_version selectors degrading to None
+(deserialize_optional_model_selector) while wrong-typed
+selectors error, unparseable upgrade retirement_at degrading
+to None, guardian future modes, unknown extra / duplicate
+unknown fields ignored, empty slug and negative i64 windows
+accepted. Registered divergence, not probed as
+upstream-accept: guardian / access-program / model_messages
+interiors keep their upstream-tolerant total decoders (only
+the object-or-null shape is strict). ococ overlap registered
+only; nothing reused.
+
+Selftest round 66: TMPDIR=~/workspace/.tmp-cache/protocol66
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol66/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,104 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,076 pre-round total: 26 probes + count pin + 1
+binary-entry gate; first pre-fix run 3,077 ok / 27 FAIL,
+exactly the deviations above plus the count pin; runs
+CPU-starved by concurrent tracks and /tmp tmpfs pressure
+required TMPDIR under the workspace cache for the run as
+well). Remaining primary body occurrences 0 (unchanged).

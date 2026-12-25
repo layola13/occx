@@ -453,6 +453,10 @@ let () =
                 \"supported_reasoning_levels\":[{\"effort\":\"medium\",\
                 \"description\":\"m\"}],\"visibility\":%S,\
                 \"supported_in_api\":true,\"priority\":%d,\
+                \"shell_type\":\"unified_exec\",\
+                \"support_verbosity\":false,\
+                \"truncation_policy\":{\"mode\":\"bytes\",\"limit\":10000},\
+                \"experimental_supported_tools\":[],\
                 \"multi_agent_version\":\"v2\"}"
                slug slug visibility priority))
      with
@@ -3765,6 +3769,22 @@ let () =
     Codex_protocol.Codex_user_input_negative_probes.checks;
   check "user input negative probe count"
     (Codex_protocol.Codex_user_input_negative_probes.check_count = 26);
+  List.iter
+    (fun (name, ok) -> check ("model catalog negative probe: " ^ name) ok)
+    Codex_protocol.Codex_model_catalog_negative_probes.checks;
+  check "model catalog negative probe count"
+    (Codex_protocol.Codex_model_catalog_negative_probes.check_count = 26);
+  check "binary entry model catalog gate intercepts duplicate slug"
+    (match
+       Entry.model_catalog_gate_entry
+         (J.Object
+            [
+              ("slug", J.String "test-model");
+              ("slug", J.String "forged-model");
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry user input gate intercepts duplicate skill path"
     (match
        Entry.user_input_gate_entry
