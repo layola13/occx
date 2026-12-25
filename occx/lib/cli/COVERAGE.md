@@ -6467,3 +6467,92 @@ surface); helper literal data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Spellings, contexts and values
 only, no string or fixture contents.
+
+## Completeness deepening round 39: live-test helper-body binding surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-38 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation and scalar-literal
+surfaces, but no round extracted the bindings the 141
+helper fns themselves spell -- the let statements
+that name every command, server, home and output the
+scenario builders drive, each previously counted only
+as the argument of its own round's taxonomy (round 36
+registered the bare census, let 588 in 113, outside
+its taxonomy).  Independently re-extracted from
+upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers, the
+row set and order equal the round-20 Helper_fn set
+and the round-38 rows with async agreement): 588
+entries in 113 helpers, 28 binding nothing in-body.
+Async-led: 47 of 55 async helpers carry entries (415)
+against 66 of 86 sync (173).  Domains integration
+452/77, exec 93/22, support 29/9, doctor 14/5; 39
+files define helpers, 38 carry entries; max 111 in
+worktree_start_and_fork, then daemon_startup 92 --
+the two hold 203 of the 588.  Plain_binding 419 and
+Mut_binding 98, every one a statement,
+Wildcard_binding 18, Tuple_binding 16, Struct_binding
+1 (SpawnedProcess), Array_binding 1 (the let-else
+[before, after]); Variant_binding 35 (Some 27, Ok 8)
+is the only refutable form and never a statement:
+if_let 15, let_else 13, let_chain 4, while_let 3,
+contexts reconciling stmt 552 / if_let 15 / let_else
+14 / let_chain 4 / while_let 3.  No ref, @,
+or-pattern or literal pattern; mut tokens 105 (98
+mut-ident, 7 inside destructuring); 590 names bound,
+54 shadowings (output 29 modal, cmd 16, server 13).
+Initializer heads path: 225 (path:new 88),
+method_chain 192, free: 41, macro: 37 (format 20),
+value 27, if_expr 15, match_expr 12, literal 11, ref
+9; flags +try 259, +await 95, both 69; type
+ascription 34 (Value 15).  309 distinct subjects,
+143 distinct details, stmt:method_chain 103 the mode.
+Outside the taxonomy, counted: for headers 26 (25
+loops plus the impl Drop for header), match 15, =>
+54, pipe tokens 251 (closure parameters belong to
+round 20 fn-parameter surface, not spelled here).
+Deepened in codex_cli_live_test_helper_binding_surface
+(1,065 lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,547 + 21 = 1,568 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli39).  Goldens pin every aggregate, the
+exact round-20/round-38 row-set and order equality
+and async agreement, per-domain splits, subject/
+detail shapes, shadowing and overlaps.
+
+Recheck of rounds 20/26/31/36/37 against this
+extractor (registered, earlier rounds not rewritten):
+round 36's outside-taxonomy census reproduces
+exactly -- let 588 in 113, if-let 15, while-let 3,
+let-else 14 (Some 9, Ok 4, one array pattern), For
+25 plus the impl-for header, match 15, => 54; round
+37 format! 70 in helpers reproduces as 20 format!
+initializers (50 are arguments or statements), vec!
+21 as 5, json! 39 as 3; round 26 timeout shapes as
+path:timeout 11 and free:timeout 4 initializers with
++await 95.  The漏登记 is the binding layer itself:
+588 lets no round registered as a surface, in
+particular the 4 let-chain bindings round 36's if-let
+count did not separate, the 54 shadowings, 34 type
+ascriptions and 18 wildcard discards.  No production
+deviation found this round (test-only surface, no
+production cli code touched).  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper binding data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Bound names, forms and counts
+only, no initializer or fixture values.
