@@ -3868,7 +3868,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2027 && V.blocked_count = 1392
+     (V.consistent_count = 2076 && V.blocked_count = 1343
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -22183,6 +22183,340 @@ for line in sys.stdin:
            ~kind:(Some "delegation") = ([ "user" ], false)
       && T.steer_metadata_record ~client_id:"steer"
          = ("steer", 0, "steer")));
+
+
+
+  (* deepening round 38: external import/sync, thread delete,
+     projects core *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_external_import_thread_delete_project_semantics
+   in
+   check_eq "deepening38 modules transcribed" "8"
+     (string_of_int (List.length T.transcribed_modules));
+   check "external migration source drives, source attribution only"
+     (T.effective_migration_source ~migration_source:(Some "cursor")
+        ~source:(Some "other") = Some "cursor"
+      && T.effective_migration_source ~migration_source:None
+           ~source:(Some "cursor") = None
+      && T.analytics_source ~source:None = ""
+      && T.item_type_wire `Memory = "MEMORY"
+      && T.item_type_wire `Mcp_server_config = "MCP_SERVER_CONFIG"
+      && T.secondary_import_item_types = [ `Sessions; `Plugins ]);
+   check "external redirect skip and config reload detect"
+     (T.repository_import_outcome ~redirected_after_detection:true
+      = T.Skipped_redirect
+      && T.type_result_counts T.Skipped_redirect = (0, 0)
+      && T.detect_item_types ~config_reload_ok:false
+           [ `Agents_md; `Memory ] = [ `Agents_md ]
+      && T.detect_item_types ~config_reload_ok:true [ `Memory ]
+         = [ `Memory ]);
+   check "memory gates legacy matrix and partition"
+     (T.memory_import_gate ~include_memory:false ~selected:[]
+      = Error "external agent memory import is disabled"
+      && T.memory_import_gate ~include_memory:true ~selected:[]
+         = Error "memory import requires at least one selected memory"
+      && T.memory_import_gate ~include_memory:true
+           ~selected:[ "project-a" ] = Ok ()
+      && T.memory_expect_legacy ~legacy_workspace:false
+           ~configured_version:(Some T.V2) = false
+      && T.memory_expect_legacy ~legacy_workspace:true
+           ~configured_version:(Some T.V2)
+      && T.memory_expect_legacy ~legacy_workspace:false
+           ~configured_version:(Some T.V1)
+      && T.memory_expect_legacy ~legacy_workspace:false
+           ~configured_version:None
+      && T.memory_import_partition
+           [ "project-a"; "missing-project"; "unscoped-project" ]
+           [ { T.name = "project-a"; cwd = Some "/w/project-a" };
+             { T.name = "unscoped-project"; cwd = None } ]
+         = ( [ "project-a" ],
+             [ ("missing-project", "memory_import");
+               ("unscoped-project", "memory_import") ] )
+      && T.memory_import_targets ~expect_legacy:false = [ T.V2 ]
+      && T.memory_import_targets ~expect_legacy:true = [ T.V2; T.V1 ]
+      && T.memory_phase2_watermark_positive ~expect_legacy:false T.V2
+      && not (T.memory_phase2_watermark_positive ~expect_legacy:false T.V1)
+      && T.memory_directory T.V2 = "memories_v2"
+      && List.length (T.memory_cleanup_files "project-a") = 3
+      && not (T.memory_redetected ~already_imported:true
+                ~source_present:true)
+      && T.memory_redetected ~already_imported:true
+           ~source_present:false);
+   check "external analytics failure classification no raw errors"
+     (T.session_missing_failure.T.sub_error_type
+      = Some "session_not_detected"
+      && T.session_config_failure.T.failure_stage = "session_persist"
+      && T.session_config_failure.T.sub_error_type
+         = Some "failed_to_load_session_config_invalid_data"
+      && (let fields =
+            T.analytics_failure_fields ~import_id:"i1"
+              ~source:"test_import" ~provider_id:"test-provider-42"
+              ~item_type:`Sessions T.session_missing_failure
+          in
+          List.mem ("type", "SESSIONS") fields
+          && List.mem ("failure_stage", "session_missing") fields
+          && not (List.mem_assoc "raw_errors" fields)
+          && not (List.mem_assoc "message" fields))
+      && List.mem ("success_count", "0")
+           (T.analytics_complete_event |> ignore;
+            T.analytics_event_fields ~import_id:"i1"
+              ~source:"test_import" ~provider_id:"p"
+              ~item_type:`Sessions ~success_count:0 ~failed_count:1));
+   check "plugin reinstall known marketplace identity"
+     (T.plugin_import_outcome ~known_marketplaces:[ "debug" ]
+        "sample@debug" = Ok "sample@debug"
+      && (match
+            T.plugin_import_outcome ~known_marketplaces:[ "debug" ]
+              "missing@other"
+          with
+          | Error f -> f.T.error_type = "plugin_not_found"
+          | Ok _ -> false)
+      && T.plugin_analytics_identity "missing@debug"
+         = ("missing@debug", "missing", "debug")
+      && T.completion_ready ~pending_plugins:0
+      && not (T.completion_ready ~pending_plugins:1));
+   check "imported session projection mcp restart skip compact"
+     (let s =
+        T.imported_session_projection ~title:"Fix auth flow"
+          ~destination_provider:"destination"
+          ~originator:"codex_work_desktop" ~created_at:10
+          ~updated_at:20
+      in
+      s.T.preview = "Fix auth flow" && s.T.name = Some "Fix auth flow"
+      && s.T.model_provider = "destination"
+      && s.T.recency_at = Some 20 && s.T.turn_item_counts = [ 1; 3 ]
+      && not T.import_initializes_required_mcp
+      && T.session_import_decision ~already_imported_version:true
+           ~detected_in_this_process:false = `Skip_already_imported
+      && T.session_import_decision ~already_imported_version:false
+           ~detected_in_this_process:false = `Import
+      && T.follow_up_requests ~over_compact_limit:true
+           ~compact_prompt:"Summarize the conversation."
+           ~summary:"LOCAL_SUMMARY" ~follow_up:"follow up"
+         = [ [ "Summarize the conversation." ];
+             [ "LOCAL_SUMMARY"; "follow up" ] ]);
+   check "import sync decisions defer without checkpoint"
+     (T.sync_decision T.Backgrounded_continuation
+      = T.Import_continuation_only
+      && T.sync_decision T.Cold_exact_prefix
+         = T.Append_suffix_and_checkpoint
+      && List.for_all
+           (fun target ->
+             T.sync_decision target = T.Defer_without_checkpoint
+             && not (T.sync_checkpoints (T.sync_decision target))
+             && T.sync_still_detected (T.sync_decision target))
+           [ T.Active_target; T.Cold_diverged;
+             T.Hash_changed_equal_transcript;
+             T.Ambiguous_legacy_targets ]
+      && T.marker_count
+           (T.projected_history
+              [ ("user", "first"); ("assistant", T.import_marker) ]
+              [ ("assistant", "late") ]) = 1);
+   check "thread delete preflight order and live thread"
+     (let base : T.delete_preflight =
+        { ephemeral = false;
+          paginated_writer_owned_elsewhere = false;
+          external_fork_reference = false;
+          image_preflight_ok = true }
+      in
+      T.delete_preflight ~thread_id:"t1" base = Ok ()
+      && T.delete_preflight ~thread_id:"t1"
+           { base with ephemeral = true;
+             paginated_writer_owned_elsewhere = true }
+         = Error
+             (-32600,
+              "thread is not persisted and cannot be deleted: t1")
+      && T.delete_preflight ~thread_id:"t1"
+           { base with paginated_writer_owned_elsewhere = true }
+         = Error (-32600, "thread t1 already has an active writer")
+      && T.delete_preflight ~thread_id:"t1"
+           { base with external_fork_reference = true;
+             image_preflight_ok = false }
+         = Error
+             (-32600,
+              "cannot delete thread t1: forked history still \
+               references it")
+      && (match
+            T.delete_preflight ~thread_id:"t1"
+              { base with image_preflight_ok = false }
+          with Error (-32603, _) -> true | _ -> false)
+      && T.live_thread_deletable ~ephemeral:false ~rollout_exists:false
+      && not (T.live_thread_deletable ~ephemeral:true
+                ~rollout_exists:false));
+   check "thread delete receipts eligibility deadline order"
+     (T.delete_outcome ~receipts_enabled:false ~acknowledged:false
+      = Ok ()
+      && T.delete_outcome ~receipts_enabled:true ~acknowledged:true
+         = Ok ()
+      && (match
+            T.delete_outcome ~receipts_enabled:true
+              ~acknowledged:false
+          with
+          | Error (-32603, msg) -> msg = T.receipt_error_message
+          | _ -> false)
+      && T.receipt_eligible ~deleting_user:"u1"
+           [ ("b", "u1"); ("a", "u1"); ("c", "other") ] = [ "a"; "b" ]
+      && T.receipt_batches ~attempts:2 [ "a"; "b" ]
+         = [ [ "a"; "b" ]; [ "a"; "b" ] ]
+      && T.receipt_deadline_shared
+      && T.delete_order
+           [ ("parent", "child"); ("child", "grandchild") ] "parent"
+         = [ "grandchild"; "child"; "parent" ]
+      && T.delete_order
+           [ ("parent", "a"); ("parent", "b") ] "parent"
+         = [ "b"; "a"; "parent" ]);
+   check "thread delete boards side chat cleanup"
+     (T.board_removed ~board_owner:"t1" ~deleted_ids:[ "t1" ]
+        ~guardian_board:false ~guardian_enabled:false
+      && not (T.board_removed ~board_owner:"t1"
+                ~deleted_ids:[ "t1" ] ~guardian_board:true
+                ~guardian_enabled:false)
+      && T.board_removed ~board_owner:"t1" ~deleted_ids:[ "t1" ]
+           ~guardian_board:true ~guardian_enabled:true
+      && not (T.board_removed ~board_owner:"parent"
+                ~deleted_ids:[ "child" ] ~guardian_board:false
+                ~guardian_enabled:true)
+      && T.board_delete_outcome T.Board_corrupt
+         = `Recovered_with_backup
+      && T.board_delete_outcome T.Board_open_failure = `Error (-32603)
+      && T.board_cleanup_order = [ "agent_message_board"; "guardian" ]
+      && T.side_chat_cleanup ~parent_id:"p"
+           ~attached_parent_id:(Some "p")
+           ~rollout_fork_parent_id:None = Ok ()
+      && (match
+            T.side_chat_cleanup ~parent_id:"p"
+              ~attached_parent_id:(Some "p")
+              ~rollout_fork_parent_id:(Some "other")
+          with
+          | Error msg ->
+              String.length msg > 0
+          | Ok () -> false)
+      && T.side_chat_retry_valid ~attachment_present:true);
+   check "project sort recency pagination validation"
+     (T.project_list_sort ~sort_key:None
+        ~sort_direction:(Some T.Desc)
+      = Error (-32602, "sortDirection requires sortKey")
+      && T.project_list_sort ~sort_key:None ~sort_direction:None
+         = Ok (T.Position, T.Asc)
+      && T.project_list_sort ~sort_key:(Some T.Recency_at)
+           ~sort_direction:None = Ok (T.Recency_at, T.Desc)
+      && T.project_recency [ Some 3; None; Some 7 ] = Some 7
+      && T.project_recency [ None; None ] = None
+      && (let mk id position recency : T.project =
+            { id; name = id; roots = []; metadata = [];
+              created_at = 0; updated_at = 0; recency_at = recency;
+              position }
+          in
+          let projects =
+            [ mk "first" 0 (Some 10); mk "second" 1 (Some 20);
+              mk "empty" 2 None ]
+          in
+          List.map (fun (p : T.project) -> p.id)
+            (T.sort_projects ~sort_key:T.Recency_at
+               ~direction:T.Desc projects)
+          = [ "second"; "first"; "empty" ]
+          && List.map (fun (p : T.project) -> p.id)
+               (T.sort_projects ~sort_key:T.Recency_at
+                  ~direction:T.Asc projects)
+             = [ "first"; "second"; "empty" ]
+          && (match
+                T.project_page ~sort_key:T.Position projects
+                  ~cursor:None ~limit:1
+              with
+              | Ok ([ p ], Some (T.Position, 1)) -> p.id = "first"
+              | _ -> false)
+          && (match
+                T.project_page ~sort_key:T.Recency_at projects
+                  ~cursor:(Some (T.Position, 0)) ~limit:1
+              with Error (-32602, _) -> true | _ -> false))
+      && T.project_not_found "x" = (-32602, "project not found: x")
+      && T.validate_project_name "  Work  " = Ok "Work"
+      && (match T.validate_project_name "   " with
+          | Error (-32602, _) -> true | _ -> false)
+      && (match T.validate_idempotency_key "" with
+          | Error (-32602, _) -> true | _ -> false)
+      && (match T.validate_project_roots [ "/a"; "/a" ] with
+          | Error (-32602, _) -> true | _ -> false));
+   check "project import atomic notify assignment inheritance"
+     (T.create_outcome ~existing_key:(Some "k") ~key:"k" = `Replayed
+      && T.create_outcome ~existing_key:None ~key:"k" = `Created
+      && T.import_notifications ~project_id:"p1"
+           ~thread_ids:[ "t1"; "t2" ]
+         = [ ("project/changed", "p1", "created");
+             ("thread/project/updated", "t1", "p1");
+             ("thread/project/updated", "t2", "p1") ]
+      && (match
+            T.validate_import_threads [ ("t1", false); ("t1", false) ]
+          with Error (-32602, _) -> true | _ -> false)
+      && (match T.validate_import_threads [ ("t1", true) ] with
+          | Error (-32602, _) -> true | _ -> false)
+      && T.fork_project_id (Some "p1") = Some "p1"
+      && T.persisted_project_id
+           ~project_deleted_before_persistence:true (Some "p1") = None
+      && T.delete_notifications ~project_id:"p1"
+           ~affected_thread_ids:[ "t1" ]
+         = [ ("project/changed", "p1", "deleted");
+             ("thread/project/updated", "t1", "null") ]
+      && not (T.update_notifies ~changed:false)
+      && T.project_store_error ~operation:"project/list"
+         = (-32601, "project/list is unavailable without sqlite state")
+      && T.sqlite_less_assignment (Some "p1") = None));
+  (* deepening38 production feed: project shape/validation and
+     external MEMORY empty-selection gate *)
+  (let session38 = S.create_session test_config in
+   ignore
+     (feed session38
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest","title":null,"version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session38 {|{"method":"initialized"}|});
+   let created =
+     feed session38
+       {|{"id":2,"method":"project/create","params":{"name":" Work ","roots":[{"path":"/w"}],"metadata":{"k":"v"},"idempotencyKey":"key-1"}}|}
+   in
+   let replay =
+     feed session38
+       {|{"id":3,"method":"project/create","params":{"name":"Work","roots":[{"path":"/w"}],"idempotencyKey":"key-1"}}|}
+   in
+   let bad_sort =
+     feed session38
+       {|{"id":4,"method":"project/list","params":{"sortDirection":"desc"}}|}
+   in
+   let missing =
+     feed session38
+       {|{"id":5,"method":"project/read","params":{"projectId":"nope"}}|}
+   in
+   let memory_empty =
+     feed session38
+       {|{"id":6,"method":"externalAgentConfig/import","params":{"migrationItems":[{"itemType":"MEMORY","description":"Import memory","cwd":null,"details":{"memory":[]}}]}}|}
+   in
+   let contains needle lines =
+     List.exists
+       (fun line ->
+         let rec go i =
+           i + String.length needle <= String.length line
+           && (String.sub line i (String.length needle) = needle
+               || go (i + 1))
+         in
+         go 0)
+       lines
+   in
+   check "project create shape notify idempotency replay"
+     (contains {|"method":"project/changed"|} created
+      && contains {|"changeType":"created"|} created
+      && contains {|"roots":[{"path":"/w"}]|} created
+      && contains {|"metadata":{"k":"v"}|} created
+      && contains {|"recencyAt":null|} created
+      && contains {|"name":"Work"|} created
+      && not (contains {|"method":"project/changed"|} replay));
+   check "project list sort gate and read not found codes"
+     (contains {|"code":-32602|} bad_sort
+      && contains "sortDirection requires sortKey" bad_sort
+      && contains {|"code":-32602|} missing
+      && contains "project not found: nope" missing);
+   check "external MEMORY empty selection rejected verbatim"
+     (contains
+        "memory import requires at least one selected memory"
+        memory_empty));
 
 
   (* completeness census: every remaining upstream test/file/module

@@ -168,7 +168,10 @@ type section = { section_id : string; mutable section_name : string }
 type project = {
   project_id : string;
   mutable project_name : string;
-  mutable root : string option;
+  mutable roots : string list;
+  mutable metadata : (string * string) list;
+  idempotency_key : string;
+  mutable project_position : int;
   created_at : int;
   mutable updated_at : int;
 }

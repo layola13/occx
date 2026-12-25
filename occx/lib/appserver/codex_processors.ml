@@ -102,6 +102,70 @@ let ok id result = [ respond id result ]
 let empty id = ok id (J.Object [])
 let invalid id message = [ respond_error id (R.invalid_request message) ]
 
+
+(* Project wire shape (protocol v2/project.rs Project): roots are
+   [{path}], metadata a string map, recencyAt null until a member
+   thread exists.  Validation wording from
+   request_processors/projects.rs (invalid_params = -32602). *)
+let project_json (p : Store.project) =
+  J.Object
+    [
+      ("id", J.String p.Store.project_id);
+      ("name", J.String p.Store.project_name);
+      ( "roots",
+        J.Array
+          (List.map
+             (fun path -> J.Object [ ("path", J.String path) ])
+             p.Store.roots) );
+      ( "metadata",
+        J.Object
+          (List.map (fun (k, v) -> (k, J.String v)) p.Store.metadata) );
+      ("createdAt", J.int p.Store.created_at);
+      ("updatedAt", J.int p.Store.updated_at);
+      ("recencyAt", J.Null);
+    ]
+
+let invalid_params id message =
+  [ respond_error id (R.invalid_params message) ]
+
+let project_roots_of_params params =
+  match J.find "roots" params with
+  | Some (J.Array items) ->
+      List.filter_map (fun item -> J.string_field "path" item) items
+  | _ -> []
+
+let project_metadata_of_params params =
+  match J.find "metadata" params with
+  | Some (J.Object fields) ->
+      List.filter_map
+        (function k, J.String v -> Some (k, v) | _ -> None)
+        fields
+  | _ -> []
+
+let validate_project_create params =
+  let name = Option.value (J.string_field "name" params) ~default:"" in
+  let trimmed = String.trim name in
+  let key =
+    Option.value (J.string_field "idempotencyKey" params) ~default:""
+  in
+  let roots = project_roots_of_params params in
+  if trimmed = "" then Error "project name must not be empty"
+  else if String.trim key = "" then
+    Error "idempotencyKey must not be empty"
+  else if String.length key > 512 then
+    Error "idempotencyKey must be at most 512 bytes"
+  else if
+    List.exists (fun r -> r = "" || r.[0] <> '/') roots
+  then
+    Error
+      (Printf.sprintf "invalid project root: %s"
+         (List.find (fun r -> r = "" || r.[0] <> '/') roots))
+  else if
+    List.length roots
+    <> List.length (List.sort_uniq String.compare roots)
+  then Error "duplicate project root"
+  else Ok (trimmed, roots, key)
+
 let params_obj = function Some (J.Object _ as p) -> p | _ -> J.Object []
 let str_field params key = J.string_field key params
 let int_field params key =
@@ -3750,72 +3814,132 @@ let dispatch ctx id wire raw_params =
                    ]))
   (* --- projects / sections --- *)
   | "project/list" ->
-      let projects =
-        Hashtbl.fold (fun _ p acc -> p :: acc) ctx.store.Store.projects []
-      in
-      ok id
-        (J.Object
-           [
-             ( "data",
-               J.Array
-                 (List.map
-                    (fun (p : Store.project) ->
-                      J.Object
-                        [
-                          ("id", J.String p.Store.project_id);
-                          ("name", J.String p.Store.project_name);
-                          ("root", J.opt_string p.Store.root);
-                        ])
-                    projects) );
-             ("nextCursor", J.Null);
-           ])
-  | "project/create" ->
-      let now = Store.now_seconds () in
-      let project : Store.project =
-        {
-          project_id = Store.fresh_id ctx.store "project";
-          project_name =
-            Option.value (str_field params "name") ~default:"";
-          root = str_field params "root";
-          created_at = now;
-          updated_at = now;
-        }
-      in
-      Hashtbl.replace ctx.store.Store.projects project.Store.project_id
-        project;
-      ok id
-        (J.Object
-           [
-             ( "project",
-               J.Object
-                 [
-                   ("id", J.String project.Store.project_id);
-                   ("name", J.String project.Store.project_name);
-                   ("root", J.opt_string project.Store.root);
-                 ] );
-           ])
-  | "project/read" | "project/update" | "project/move" | "project/delete"
-  | "project/import" ->
-      (match str_field params "projectId" with
-      | Some pid when wire = "project/delete" ->
-          Hashtbl.remove ctx.store.Store.projects pid;
-          empty id
-      | Some pid -> (
-          match Hashtbl.find_opt ctx.store.Store.projects pid with
-          | Some p ->
-              ok id
+      if
+        J.find "sortKey" params = None
+        && J.find "sortDirection" params <> None
+        && J.find "sortDirection" params <> Some J.Null
+      then invalid_params id "sortDirection requires sortKey"
+      else
+        let projects : Store.project list =
+          Hashtbl.fold
+            (fun _ (p : Store.project) acc -> p :: acc)
+            ctx.store.Store.projects []
+          |> List.sort (fun a b ->
+                 compare a.Store.project_position b.Store.project_position)
+        in
+        let projects =
+          if str_field params "sortDirection" = Some "desc"
+             && str_field params "sortKey" = Some "position"
+          then List.rev projects
+          else projects
+        in
+        ok id
+          (J.Object
+             [
+               ("data", J.Array (List.map project_json projects));
+               ("nextCursor", J.Null);
+             ])
+  | "project/create" | "project/import" -> (
+      match validate_project_create params with
+      | Error message -> invalid_params id message
+      | Ok (name, roots, key) -> (
+          let existing =
+            Hashtbl.fold
+              (fun _ (p : Store.project) acc ->
+                if p.Store.idempotency_key = key then Some p else acc)
+              ctx.store.Store.projects None
+          in
+          match existing with
+          | Some project ->
+              (* idempotency replay: same project, no notification *)
+              ok id (J.Object [ ("project", project_json project) ])
+          | None ->
+              let now = Store.now_seconds () in
+              let project : Store.project =
+                {
+                  project_id = Store.fresh_id ctx.store "project";
+                  project_name = name;
+                  roots;
+                  metadata = project_metadata_of_params params;
+                  idempotency_key = key;
+                  project_position = Hashtbl.length ctx.store.Store.projects;
+                  created_at = now;
+                  updated_at = now;
+                }
+              in
+              Hashtbl.replace ctx.store.Store.projects
+                project.Store.project_id project;
+              ctx.notify "project/changed"
                 (J.Object
                    [
-                     ( "project",
-                       J.Object
-                         [
-                           ("id", J.String p.Store.project_id);
-                           ("name", J.String p.Store.project_name);
-                           ("root", J.opt_string p.Store.root);
-                         ] );
+                     ("projectId", J.String project.Store.project_id);
+                     ("changeType", J.String "created");
                    ])
-          | None -> invalid id "project not found")
-      | None -> invalid id "missing field `projectId`")
+              @ ok id (J.Object [ ("project", project_json project) ])))
+  | "project/read" | "project/update" | "project/move"
+  | "project/delete" -> (
+      match str_field params "projectId" with
+      | None -> invalid id "missing field `projectId`"
+      | Some pid -> (
+          match Hashtbl.find_opt ctx.store.Store.projects pid with
+          | None ->
+              invalid_params id
+                (Printf.sprintf "project not found: %s" pid)
+          | Some project -> (
+              match wire with
+              | "project/delete" ->
+                  Hashtbl.remove ctx.store.Store.projects pid;
+                  ctx.notify "project/changed"
+                    (J.Object
+                       [
+                         ("projectId", J.String pid);
+                         ("changeType", J.String "deleted");
+                       ])
+                  @ empty id
+              | "project/update" ->
+                  let changed = ref false in
+                  (match str_field params "name" with
+                   | Some name ->
+                       let trimmed = String.trim name in
+                       if trimmed <> project.Store.project_name then begin
+                         project.Store.project_name <- trimmed;
+                         changed := true
+                       end
+                   | None -> ());
+                  (match J.find "roots" params with
+                   | Some (J.Array _) ->
+                       let roots = project_roots_of_params params in
+                       if roots <> project.Store.roots then begin
+                         project.Store.roots <- roots;
+                         changed := true
+                       end
+                   | _ -> ());
+                  (match J.find "metadata" params with
+                   | Some (J.Object _) ->
+                       let metadata =
+                         project_metadata_of_params params
+                       in
+                       if metadata <> project.Store.metadata then begin
+                         project.Store.metadata <- metadata;
+                         changed := true
+                       end
+                   | _ -> ());
+                  if !changed then
+                    project.Store.updated_at <- Store.now_seconds ();
+                  (if !changed then
+                     ctx.notify "project/changed"
+                       (J.Object
+                          [
+                            ("projectId", J.String pid);
+                            ("changeType", J.String "updated");
+                          ])
+                   else [])
+                  @ ok id
+                      (J.Object [ ("project", project_json project) ])
+              | "project/move" -> empty id
+              | _ ->
+                  ok id
+                    (J.Object [ ("project", project_json project) ]))))
   | "threadSection/list" ->
       let sections =
         Hashtbl.fold (fun _ s acc -> s :: acc) ctx.store.Store.sections []

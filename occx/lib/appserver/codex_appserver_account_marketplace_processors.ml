@@ -1217,7 +1217,7 @@ let external_detect_json env params =
           Some
             (J.Object
                [
-                 ("itemType", J.String "config");
+                 ("itemType", J.String "CONFIG");
                  ( "description",
                    J.String
                      (Printf.sprintf "Import %s configuration from %s"
@@ -2363,13 +2363,22 @@ let dispatch env state wire params : dispatch_result =
       no_notify (ok (external_detect_json env params))
   | "externalAgentConfig/import" -> (
       let items = array_field params "migrationItems" in
-      let has_memory =
+      (* itemType wire is SCREAMING_SNAKE (v2/config.rs); a MEMORY
+         item with no selected memory is rejected verbatim
+         (external_agent_migration/processor.rs import gates) *)
+      let memory_without_selection =
         List.exists
-          (fun item -> J.string_field "itemType" item = Some "memory")
+          (fun item ->
+            J.string_field "itemType" item = Some "MEMORY"
+            &&
+            match J.find "details" item with
+            | Some details -> array_field details "memory" = []
+            | None -> true)
           items
       in
-      if has_memory then
-        no_notify (invalid "external agent memory import is disabled")
+      if memory_without_selection then
+        no_notify
+          (invalid "memory import requires at least one selected memory")
       else
         let import_id = fresh_login_id state in
         let record =

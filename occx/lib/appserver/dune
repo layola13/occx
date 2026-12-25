@@ -106,6 +106,7 @@
   codex_appserver_turn_input_client_metadata_semantics
   codex_appserver_thread_sample_prediction_semantics
   codex_appserver_thread_turn_settings_metadata_semantics
+  codex_appserver_external_import_thread_delete_project_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

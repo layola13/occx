@@ -6252,3 +6252,83 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 15 new deepening37 pins; full appserver selftest
   960 checks, 0 failures (dune -j 2, unique build dir and TMPDIR
   under ~/workspace/.tmp-cache/appserver36).
+
+### Completeness deepening round 38 (external import/sync, thread delete, projects; appserver round37 dispatch)
+
+- New `codex_appserver_external_import_thread_delete_project_semantics.ml`:
+  executable decision core for 49 blocked entries across
+  `external_agent_config.rs` (20 of 22), `external_agent_import_sync.rs`
+  (6 of 7), `thread_delete.rs` (all 17) and `projects.rs` (all 6):
+  migrationSource driving detect/import vs source attribution-only,
+  SCREAMING_SNAKE itemType wire, repository-redirect silent skip,
+  config-reload-failure suppressing only the memory item, memory
+  disabled/empty-selection gate order, legacy dual-write matrix
+  (legacy workspace or non-v2/default), scoped-only memory partition
+  with per-project `memory_import` failures, v2-always/legacy-conditional
+  resource targets, phase-2 watermark rule, redetect/cleanup diff;
+  analytics complete/failure classification (session_missing/
+  session_not_detected, session_persist config subtype,
+  plugin_import/plugin_not_found) with no raw_errors/message;
+  known-marketplace plugin reinstall + `@` identity split, completion
+  only after pending plugins, imported-session projection (destination
+  provider, originator, title/preview/name, timestamps/recency,
+  control+imported turns), no required-MCP initialization, restart
+  payload acceptance, already-imported-version skip, huge-session
+  compact-before-follow-up request shapes; sync decisions
+  (backgrounded continuation only, cold exact-prefix append+checkpoint,
+  active/diverged/hash-changed-equal/ambiguous defer without checkpoint,
+  ledger unchanged, still detected, marker exactly once); thread/delete
+  preflight order (ephemeral, paginated active writer, external fork
+  reference winning over receipt error, image preflight preserving the
+  loaded thread), live unmaterialized deletable, backend acknowledgment
+  only when enabled with verbatim receipt error and nothing deleted on
+  failure, receipt eligibility (owner-only, sorted, same batch per
+  attempt, one shared deadline), descendant post-order / sibling
+  reverse-id deletion order, board removal matrix (agent board even
+  with feature disabled, guardian only when enabled, child delete
+  sparing the parent board, disabled guardian path untouched),
+  corrupt-board backup recovery vs ordinary open failure -32603 with
+  agent-first cleanup order, saved-side-chat parent-only cleanup with
+  moved-fork override and retry validity; projects sort defaults
+  (position asc / recencyAt desc, sortDirection requires sortKey
+  -32602), recency from newest non-archived member with empty last,
+  cursor pagination + cross-sort cursor rejection, name/idempotencyKey/
+  roots validation verbatim, create/import idempotency replay without
+  notification, update/move notify-on-change, delete notification
+  order, atomic import notify-after-commit order with duplicate/
+  ephemeral thread rejection, fork project inheritance, deleted-before-
+  persistence drop, sqlite-less -32601 surface.  The 3 entries whose
+  core assertion is live concurrency stay blocked: detect not blocking
+  configuration reads, import returning before the background session
+  import finishes, and concurrent changed sessions checkpointing
+  without a lost update.  Live filesystem migration, model turns,
+  sqlite stores, backend receipts and message boards stay behind these
+  decisions.  ococ overlap (JSON framing) registered only.
+- Production deviations fixed: `externalAgentConfig/detect` emitted
+  itemType `"config"` and import matched `"memory"`, but the wire is
+  SCREAMING_SNAKE (`CONFIG`/`MEMORY`, v2/config.rs), so the memory
+  gate never fired; now detect emits `CONFIG` and a `MEMORY` item with
+  no selected memory is rejected with verbatim
+  `memory import requires at least one selected memory`
+  (`codex_appserver_account_marketplace_processors.ml`, pinned by
+  production feed).  Project arms returned `{id,name,root}` and
+  accepted anything; now the upstream `Project` shape
+  (`roots:[{path}]`, `metadata`, `createdAt`/`updatedAt`/`recencyAt`),
+  name trim/empty, idempotencyKey empty/512-byte, absolute/duplicate
+  root validation, idempotency replay, `sortDirection requires
+  sortKey` and `project not found: {id}` at -32602, update applying
+  name/roots/metadata with notify-on-change, delete of an unknown
+  project erroring, and `project/changed` created/updated/deleted
+  notifications (`codex_processors.ml`, store project record extended
+  with roots/metadata/idempotency key/position in
+  `codex_thread_store.ml`, pinned by production feed).
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,027 consistent / 1,392 blocked -> 2,076 consistent / 1,343
+  blocked (20 external_agent_config + 6 external_agent_import_sync +
+  17 thread_delete + 6 projects entries blocked -> consistent;
+  3 live-concurrency entries remain blocked, 0 real differences).
+- Selftest: 16 new deepening38 pins (13 semantic + 3 production
+  feed); full appserver selftest 976 checks, 0 failures (dune -j 2,
+  unique build dir and TMPDIR under ~/workspace/.tmp-cache/appserver37).
