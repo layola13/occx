@@ -295,3 +295,355 @@ type responses_connection_key = {
 }
 
 (* Workspace routing/runtime auth/shared state: Codex_runtime_auth. *)
+
+(* ---------- round45 production fixes: provider.rs trait
+   defaults, configured provider, workspace routing, combined
+   auth, usage endpoint, request preparation, models identity -- *)
+
+let url_scheme_host url =
+  match String.index_opt url ':' with
+  | None -> None
+  | Some i ->
+      let scheme = String.sub url 0 i in
+      let rest =
+        if i + 2 < String.length url && String.sub url (i + 1) 2 = "//"
+        then String.sub url (i + 3) (String.length url - i - 3)
+        else ""
+      in
+      let hostport =
+        match String.index_opt rest '/' with
+        | Some j -> String.sub rest 0 j
+        | None -> rest
+      in
+      let hostport =
+        match String.rindex_opt hostport '@' with
+        | Some j ->
+            String.sub hostport (j + 1) (String.length hostport - j - 1)
+        | None -> hostport
+      in
+      let host =
+        if String.length hostport > 0 && hostport.[0] = '[' then
+          match String.index_opt hostport ']' with
+          | Some j -> String.sub hostport 1 (j - 1)
+          | None -> hostport
+        else
+          match String.index_opt hostport ':' with
+          | Some j -> String.sub hostport 0 j
+          | None -> hostport
+      in
+      if host = "" then None else Some (scheme, host)
+
+(* trait default: configured flag, or https api.openai.com /
+   allowed chatgpt host of the resolved provider base_url *)
+let include_internal_metadata (info : Info.t) ~provider_base_url =
+  info.include_internal_metadata
+  ||
+  match url_scheme_host provider_base_url with
+  | Some ("https", host) ->
+      host = "api.openai.com"
+      || Codex_http_client.is_allowed_chatgpt_host host
+  | _ -> false
+
+(* configured is_recoverable_auth_error: only Http 401, and a
+   runtime denial vetoes recovery when runtime auth is present *)
+let configured_is_recoverable_auth_error ~status ~has_runtime_auth
+    ~is_runtime_denial =
+  status = Some 401 && ((not has_runtime_auth) || not is_runtime_denial)
+
+let default_is_recoverable_auth_error ~status = status = Some 401
+
+(* configured map_api_error: gateway openai_delivery + Build
+   transport error becomes InvalidRequest (no retry) *)
+let configured_map_api_error_kind ~has_openai_delivery ~error_kind =
+  if has_openai_delivery && error_kind = "build" then "invalid_request"
+  else "mapped"
+
+(* account_state ladder: requires_openai_auth gate, refresh
+   failure and Headers auth hide the account, bedrock arms error,
+   chatgpt-like arms need a plan type *)
+type account_auth_kind =
+  | Acct_api_key
+  | Acct_bedrock
+  | Acct_chatgpt_like
+  | Acct_headers
+
+let account_state_decision ~requires_openai_auth ~has_cached_auth
+    ~refresh_failed ~kind ~email ~plan_type =
+  if not requires_openai_auth then
+    Ok { account = None; requires_openai_auth }
+  else if (not has_cached_auth) || refresh_failed || kind = Acct_headers
+  then Ok { account = None; requires_openai_auth }
+  else
+    match kind with
+    | Acct_api_key ->
+        Ok
+          {
+            account =
+              Some { email = None; plan_type = None; account_id = None };
+            requires_openai_auth;
+          }
+    | Acct_bedrock -> Error Unsupported_bedrock_api_key_auth
+    | Acct_headers -> Ok { account = None; requires_openai_auth }
+    | Acct_chatgpt_like -> (
+        match plan_type with
+        | None -> Error Missing_chatgpt_account_details
+        | Some plan ->
+            Ok
+              {
+                account =
+                  Some
+                    { email; plan_type = Some plan; account_id = None };
+                requires_openai_auth;
+              })
+
+(* runtime_for_destination: None destination keeps runtime;
+   Supported keeps, Other drops, Unsupported drops only for a
+   valid gateway https endpoint on 443 with dotted nonempty host *)
+let runtime_kept_for_destination ~destination ~gateway_ok =
+  match destination with
+  | None -> true
+  | Some dest -> (
+      match Codex_http_client.classify_openai_api_url dest with
+      | Codex_http_client.Supported -> true
+      | Codex_http_client.Other -> false
+      | Codex_http_client.Unsupported ->
+          not
+            (gateway_ok
+            &&
+            match
+              Codex_http_client.validate_https_endpoint_url dest
+                "model provider destination"
+            with
+            | Error _ -> false
+            | Ok url ->
+                let port_ok =
+                  match url_scheme_host dest with
+                  | Some (_, _) ->
+                      (* explicit non-443 port disqualifies *)
+                      let after_scheme =
+                        match String.index_opt dest ':' with
+                        | Some i ->
+                            String.sub dest (i + 3)
+                              (String.length dest - i - 3)
+                        | None -> dest
+                      in
+                      let hostport =
+                        match String.index_opt after_scheme '/' with
+                        | Some j -> String.sub after_scheme 0 j
+                        | None -> after_scheme
+                      in
+                      (match String.rindex_opt hostport ':' with
+                      | None -> true
+                      | Some j ->
+                          String.sub hostport (j + 1)
+                            (String.length hostport - j - 1)
+                          = "443")
+                  | None -> false
+                in
+                port_ok
+                &&
+                match url.Codex_http_client.host with
+                | Some host ->
+                    List.for_all
+                      (fun label -> label <> "")
+                      (String.split_on_char '.' host)
+                | None -> false))
+
+(* workspace_routing apply: backend origin must be bare https
+   origin; override NO_CONSTRAINT removes header, us/us_cr set
+   it, anything else errors; only scheme/host/port change *)
+let apply_workspace_routing ~base_url ~headers ~backend_origin
+    ~account_routing_override =
+  let parse_origin s =
+    match url_scheme_host s with
+    | None -> None
+    | Some (scheme, host) ->
+        let rest =
+          match String.index_opt s ':' with
+          | Some i -> String.sub s (i + 3) (String.length s - i - 3)
+          | None -> s
+        in
+        let path_query_fragment =
+          match String.index_opt rest '/' with
+          | Some j -> String.sub rest j (String.length rest - j)
+          | None -> ""
+        in
+        let userinfo =
+          let hostport =
+            match String.index_opt rest '/' with
+            | Some j -> String.sub rest 0 j
+            | None -> rest
+          in
+          String.contains hostport '@'
+        in
+        let port =
+          let hostport =
+            match String.index_opt rest '/' with
+            | Some j -> String.sub rest 0 j
+            | None -> rest
+          in
+          match String.rindex_opt hostport ':' with
+          | Some j when not (String.contains hostport ']') ->
+              Some
+                (String.sub hostport (j + 1)
+                   (String.length hostport - j - 1))
+          | _ -> None
+        in
+        Some (scheme, host, port, path_query_fragment, userinfo)
+  in
+  match parse_origin backend_origin with
+  | Some ("https", host, port, ("" | "/"), false) -> (
+      let header_value =
+        match account_routing_override with
+        | "NO_CONSTRAINT" -> Ok None
+        | ("us" | "us_cr") as v -> Ok (Some v)
+        | _ -> Error "invalid workspace routing override"
+      in
+      match header_value with
+      | Error e -> Error e
+      | Ok header_value -> (
+          match parse_origin base_url with
+          | None -> Error "relative URL without a base"
+          | Some (_, _, _, suffix, _) ->
+              let authority =
+                host
+                ^ match port with Some p -> ":" ^ p | None -> ""
+              in
+              let new_url = "https://" ^ authority ^ suffix in
+              let headers =
+                List.filter
+                  (fun (k, _) ->
+                    String.lowercase_ascii k <> account_routing_header)
+                  headers
+              in
+              let headers =
+                match header_value with
+                | None -> headers
+                | Some v -> headers @ [ (account_routing_header, v) ]
+              in
+              Ok (new_url, headers)))
+  | _ -> Error "invalid workspace backend origin"
+
+(* combined_auth insert_gateway_headers: openai_delivery moves
+   Authorization to the delivery header (sensitive), caller or
+   primary preset delivery header errors, missing Authorization
+   errors, gateway headers conflict-check in order *)
+let combined_insert_gateway_headers ~headers ~openai_header
+    ~gateway_headers =
+  let has name =
+    List.exists
+      (fun (k, _) -> String.lowercase_ascii k = String.lowercase_ascii name)
+      headers
+  in
+  let step1 =
+    match openai_header with
+    | None -> Ok headers
+    | Some name ->
+        if has name then
+          Error
+            (Printf.sprintf "Primary auth already sets the %s header." name)
+        else
+          match
+            List.find_opt
+              (fun (k, _) -> String.lowercase_ascii k = "authorization")
+              headers
+          with
+          | None ->
+              Error
+                "No OpenAI credential is available for \
+                 gateway_oauth.openai_delivery."
+          | Some (_, credential) ->
+              let rest =
+                List.filter
+                  (fun (k, _) ->
+                    String.lowercase_ascii k <> "authorization")
+                  headers
+              in
+              Ok (rest @ [ (name, credential) ])
+  in
+  match step1 with
+  | Error e -> Error e
+  | Ok headers ->
+      let rec go acc = function
+        | [] -> Ok acc
+        | (name, value) :: rest ->
+            if
+              List.exists
+                (fun (k, _) ->
+                  String.lowercase_ascii k = String.lowercase_ascii name)
+                acc
+            then
+              Error
+                (Printf.sprintf
+                   "The request already sets the %s header. Choose a \
+                    different header or cookie in \
+                    gateway_oauth.delivery for the gateway token."
+                   name)
+            else go (acc @ [ (name, value) ]) rest
+      in
+      go headers gateway_headers
+
+let combined_check_openai_headers ~headers ~openai_header =
+  match openai_header with
+  | None -> Ok ()
+  | Some name ->
+      if
+        List.exists
+          (fun (k, _) ->
+            let l = String.lowercase_ascii k in
+            l = String.lowercase_ascii name || l = "authorization")
+          headers
+      then
+        Error
+          (Printf.sprintf
+             "The request already sets Authorization or %s, which \
+              gateway_oauth.openai_delivery needs."
+             name)
+      else Ok ()
+
+(* usage_endpoint verdicts and wording *)
+let usage_missing_url_error = "missing usage_url"
+let usage_timeout_error = "Gateway usage request timed out"
+
+let usage_response_verdict = function
+  | `Ok spend -> Ok (Some spend)
+  | `Http 404 -> Ok None
+  | `Http status ->
+      Error (Printf.sprintf "Gateway usage request failed (HTTP %d)" status)
+  | `Invalid_request ->
+      Error "Invalid monthly usage response from the gateway"
+  | `Other -> Error "Could not fetch gateway usage"
+
+(* request_preparation loop decision *)
+type prepare_change = Prepare_unchanged | Prepare_credentials_changed
+  | Prepare_owner_changed
+
+let prepare_decision ~check_auth ~before_present ~after_present ~compare =
+  if not check_auth then `Return
+  else
+    let change =
+      match (before_present, after_present) with
+      | true, true -> compare
+      | false, false -> Prepare_unchanged
+      | _ -> Prepare_owner_changed
+    in
+    match change with
+    | Prepare_unchanged -> `Return
+    | Prepare_credentials_changed -> `Repeat
+    | Prepare_owner_changed ->
+        `Fail "account changed while preparing model request"
+
+(* models_identity: stable-account and header-inclusion gates *)
+let models_identity_has_stable_account ~has_account_id ~is_headers
+    ~has_command_auth ~is_chatgpt_like ~has_user_id ~has_email =
+  has_account_id
+  &&
+  if is_headers then not has_command_auth
+  else is_chatgpt_like && (has_user_id || has_email)
+
+let models_identity_include_auth_headers ~has_stable_account
+    ~explicit_bearer =
+  (not has_stable_account) || explicit_bearer
+
+let models_identity_auth_suppressed (info : Info.t) =
+  info.env_key <> None || info.experimental_bearer_token <> None

@@ -208,7 +208,9 @@
   codex_provider_api_memories_search_safety_execution_semantics
   codex_provider_api_error_telemetry_client_execution_semantics
   codex_provider_backend_types_usage_wire_semantics
-  codex_provider_chatgpt_local_wire_semantics))
+  codex_provider_chatgpt_local_wire_semantics
+  codex_provider_model_provider_execution_semantics
+  codex_provider_backend_client_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

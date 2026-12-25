@@ -7557,3 +7557,76 @@ callbacks with the same ordering.  Overlap registered only:
 URL shaping from Codex_backend, local shaping from
 Codex_local_providers_websocket; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 45: model-provider + backend client execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_model_provider_execution_semantics 525,
+codex_provider_backend_client_execution_semantics 493) transcribe
+the executing layer earlier rounds left as surface shaping over
+supplied state — provider.rs whole (trait defaults incl.
+include_internal_metadata https/host gate, workspace-routing
+gate and Reject/previously-routed transition, configured
+provider eager gateway capture, destination-aware runtime
+filtering for inference and catalog, account-state ladder,
+models-manager static/endpoint/provider-catalog selection,
+version header on openai urls), capabilities.rs whole
+(remove_persistent_effort), chatgpt_base_url.rs,
+bearer_auth_provider.rs, catalog_factory.rs, local_auth.rs
+(config-change eviction, first-party reload, runtime base
+fallback), models_identity.rs whole (length-prefixed digest
+field sequence, stable-account and explicit-bearer header
+gates, env/bearer auth suppression), usage_endpoint.rs whole
+(validate/usage_url/5s timeout order, credential error wording,
+404-none verdict), workspace_routing.rs whole (bare https
+origin, NO_CONSTRAINT/us/us_cr override, origin-only rewrite),
+request_preparation.rs whole (repeat on credential change,
+owner-change failure), combined_auth.rs whole (compose ladder,
+openai-delivery Authorization move, gateway conflict wording);
+backend-client client.rs + lib.rs whole (RequestError/
+DeleteRequestError ladders and Display/source arms, path style,
+Debug redaction, pool variants, with_http chatgpt host
+normalization, runtime/bearer/user-agent builders, headers_with
+ordering and validation, exec/detailed/bootstrap/decode
+wording with 5s system-proxy retry, transcribe multipart and
+64KiB bound, delete-events 204-only verdict, voice query/patch,
+share-feedback gate and forwarded headers, accounts/profile/
+nudge/config/user-settings/workspace-messages calls with
+cache-control arms, rate-limit snapshot mapping incl. window
+ceil minutes, plan/reached/individual-unit arms, preferred
+codex snapshot).  62+61 registry entries.  Production
+deviations fixed: codex_provider_runtime gains
+include_internal_metadata, configured recoverable/map-error
+arms, account_state_decision, runtime_kept_for_destination,
+apply_workspace_routing, combined-auth check/insert ladders,
+usage verdicts, prepare_decision and models-identity gates
+(was surface shaping only); codex_backend gains
+normalize_backend_base_url (chatgpt/chat.openai hosts gain
+/backend-api), config_bundle_url_for custom config server
+(single-slash strip, /codex/config/bundle), backend_headers
+ordering with codex-cli default UA, exec/decode failure
+wording, bootstrap retry decision, transcribe/delete/voice/
+share-feedback/bearer/user-agent decisions and rate-limit
+mapping helpers (window minutes, reached kind, individual
+unit, plan type, preferred snapshot).  DEMO web_search CLI
+coverage wiring and sandbox/approval bridge untouched.
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/prov45 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r45
+(provider selftest target) passes; codex_provider_selftest
+662 ok lines, all self-checks passed (2 new: first-party/scope
+branch + approval model + account ladder + persistent effort +
+local-auth eviction + identity digest + combined delivery move;
+chatgpt normalization + accounts/config urls + unauthorized
+denial + bootstrap retry + transcribe/voice/share-feedback +
+snapshot mapping).  Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum field
+types remain Codex_json.t at the JSON boundary; transport/
+clock/JWT/pool primitives are host callbacks with the same
+ordering.  Overlap registered only: shaping from
+Codex_provider_runtime and Codex_backend, runtime shaping from
+Codex_runtime_auth; nothing replaced.  ococ overlap unchanged.

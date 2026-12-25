@@ -562,3 +562,245 @@ type chatgpt_connector = {
 }
 
 (* ChatGPT connectors listing: Codex_connectors. *)
+
+(* ---------- round45 production fixes: backend-client client.rs
+   construction, headers, exec, endpoints, rate-limit mapping -- *)
+
+(* with_http: trim trailing slashes, then chatgpt/chat.openai
+   hosts without /backend-api gain it (prefix match, upstream) *)
+let normalize_backend_base_url base_url =
+  let base = Codex_retry.trim_end_slashes base_url in
+  let starts prefix =
+    String.length base >= String.length prefix
+    && String.sub base 0 (String.length prefix) = prefix
+  in
+  let contains sub =
+    let n = String.length base and m = String.length sub in
+    let rec go i = i + m <= n && (String.sub base i m = sub || go (i + 1)) in
+    go 0
+  in
+  if
+    (starts "https://chatgpt.com" || starts "https://chat.openai.com")
+    && not (contains "/backend-api")
+  then base ^ "/backend-api"
+  else base
+
+(* config_bundle_url: custom config server strips ONE trailing
+   slash and uses /codex/config/bundle beneath its base *)
+let config_bundle_url_for ~config_server_base_url ~base_url ~style =
+  match config_server_base_url with
+  | Some base ->
+      let base =
+        let n = String.length base in
+        if n > 0 && base.[n - 1] = '/' then String.sub base 0 (n - 1)
+        else base
+      in
+      base ^ "/codex/config/bundle"
+  | None -> config_bundle_url base_url style
+
+let backend_default_user_agent = "codex-cli"
+let user_settings_cache_control = "no-cache, no-store"
+let workspace_messages_cache_control = "no-store"
+
+(* headers_with: UA first (default codex-cli), auth applied,
+   then account id (invalid skipped), fedramp, then validate *)
+let backend_headers ~initial ~user_agent ~auth_headers ~account_id
+    ~fedramp =
+  let valid v =
+    String.for_all
+      (fun c ->
+        let code = Char.code c in
+        code = 9 || (code >= 32 && code <> 127))
+      v
+  in
+  let set headers name value =
+    List.filter
+      (fun (k, _) -> String.lowercase_ascii k <> String.lowercase_ascii name)
+      headers
+    @ [ (name, value) ]
+  in
+  let h =
+    set initial "user-agent"
+      (match user_agent with Some ua -> ua | None -> backend_default_user_agent)
+  in
+  let h =
+    List.fold_left (fun acc (k, v) -> set acc k v) h auth_headers
+  in
+  let h =
+    match account_id with
+    | Some acc when valid acc ->
+        set h Codex_http_client.chatgpt_account_id_header acc
+    | _ -> h
+  in
+  if fedramp then set h "X-OpenAI-Fedramp" "true" else h
+
+(* exec_request / detailed failure wording; status Display is
+   "404 Not Found" style via http_status_display when known *)
+let exec_failure_message ~meth ~url ~status ~content_type ~body =
+  Printf.sprintf "%s %s failed: %s; content-type=%s; body=%s" meth url
+    (http_status_display status) content_type body
+
+let decode_failure_message ~url ~error ~content_type ~body =
+  Printf.sprintf "Decode error for %s: %s; content-type=%s; body=%s" url
+    error content_type body
+
+let accounts_check_invalid_message = "Invalid accounts response."
+
+(* bootstrap GET: only connect/timeout/request Other errors or
+   the 5s timeout retry once via system proxy; policy/status
+   responses return as-is *)
+let bootstrap_retry_decision ~allows_system_proxy_fallback ~outcome =
+  if not allows_system_proxy_fallback then `Return
+  else
+    match outcome with
+    | `Timeout -> `Retry_system_proxy
+    | `Other_route_error kind
+      when kind = "connect" || kind = "timeout" || kind = "request" ->
+        `Retry_system_proxy
+    | _ -> `Return
+
+let bootstrap_timeout_seconds = 5
+
+(* transcribe_audio *)
+let transcribe_extension = function
+  | "audio/wav" -> Ok "wav"
+  | "audio/mpeg" -> Ok "mp3"
+  | "audio/mp4" -> Ok "m4a"
+  | "audio/webm" -> Ok "webm"
+  | "audio/ogg" -> Ok "ogg"
+  | _ -> Error "unsupported audio format"
+
+let transcribe_max_response_bytes = 64 * 1024
+let transcribe_failure_message = "transcription failed"
+
+let transcribe_multipart_body ~boundary ~extension ~mime ~bytes =
+  "--" ^ boundary
+  ^ "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio."
+  ^ extension ^ "\"\r\nContent-Type: " ^ mime ^ "\r\n\r\n" ^ bytes
+  ^ "\r\n--" ^ boundary ^ "--\r\n"
+
+(* record_local_thread_delete_requests *)
+let delete_events_body ~thread_ids ~user_id ~account_id =
+  J.obj
+    [
+      ( "events",
+        J.arr
+          (List.map
+             (fun thread_id ->
+               J.obj
+                 [
+                   ("event_type", J.str "codex_local_thread_delete_event");
+                   ( "event_params",
+                     J.obj
+                       [
+                         ("thread_id", J.str thread_id);
+                         ("user_id", J.str user_id);
+                         ("account_id", J.str account_id);
+                       ] );
+                 ])
+             thread_ids) );
+    ]
+
+let delete_verdict = function
+  | `Auth_error -> Error "auth"
+  | `Send_timeout -> Error "timeout"
+  | `Send_other -> Error "transport"
+  | `Status 204 -> Ok ()
+  | `Status status -> Error (Printf.sprintf "unexpected_status:%d" status)
+
+(* voice settings *)
+let voice_settings_query spoken_language =
+  ("voice_mode", "wingman")
+  ::
+  (match spoken_language with
+  | Some language -> [ ("spoken_language", language) ]
+  | None -> [])
+
+let set_voice_query voice = [ ("feature", "voice_name"); ("value", voice) ]
+
+let voice_settings_verdict ~status =
+  if status >= 200 && status < 300 then Ok ()
+  else Error (Printf.sprintf "HTTP %s" (http_status_display status))
+
+(* share_feedback gate: Reject policy, openai api url, path ends
+   /backend-api/codex, no query/fragment; join wham/feedback/share *)
+let share_feedback_url ~redirect_reject ~base_url =
+  let trimmed = Codex_retry.trim_end_slashes base_url in
+  let has_query_or_fragment =
+    String.contains trimmed '?' || String.contains trimmed '#'
+  in
+  let ends suffix =
+    let n = String.length trimmed and m = String.length suffix in
+    n >= m && String.sub trimmed (n - m) m = suffix
+  in
+  if
+    redirect_reject
+    && Codex_http_client.is_openai_api_url trimmed
+    && ends "/backend-api/codex" && not has_query_or_fragment
+  then
+    (* Url::join replaces the last path segment *)
+    let parent =
+      match String.rindex_opt trimmed '/' with
+      | Some i -> String.sub trimmed 0 (i + 1)
+      | None -> trimmed ^ "/"
+    in
+    Ok (parent ^ "wham/feedback/share")
+  else Error "share_feedback gate"
+
+(* with_bearer_token: config-server tokens skip claim parsing;
+   data-shaped JWT claim errors bail, opaque tokens pass,
+   fedramp claim ORs into the flag *)
+let bearer_fedramp_decision ~has_config_server ~already_fedramp
+    ~claims =
+  if has_config_server then Ok already_fedramp
+  else
+    match claims with
+    | `Claims_fedramp flag -> Ok (already_fedramp || flag)
+    | `Json_data_error -> Error "Invalid ChatGPT access token claims"
+    | `Other_error -> Ok already_fedramp
+
+(* with_user_agent: invalid header value is silently ignored *)
+let with_user_agent_decision ~current ~candidate =
+  let valid =
+    String.for_all
+      (fun c ->
+        let code = Char.code c in
+        code = 9 || (code >= 32 && code <> 127))
+      candidate
+  in
+  if valid then Some candidate else current
+
+(* rate-limit mapping *)
+let window_minutes_from_seconds seconds =
+  if seconds <= 0 then None else Some ((seconds + 59) / 60)
+
+let map_rate_limit_reached_kind = function
+  | "rate_limit_reached" -> Some "rate_limit_reached"
+  | "workspace_owner_credits_depleted" ->
+      Some "workspace_owner_credits_depleted"
+  | "workspace_member_credits_depleted" ->
+      Some "workspace_member_credits_depleted"
+  | "workspace_owner_usage_limit_reached" ->
+      Some "workspace_owner_usage_limit_reached"
+  | "workspace_member_usage_limit_reached" ->
+      Some "workspace_member_usage_limit_reached"
+  | _ -> None
+
+let map_individual_limit_unit = function
+  | None | Some "credit" -> Some "credit"
+  | Some "usd" -> Some "usd"
+  | Some _ -> None
+
+let map_backend_plan_type = function
+  | "edu" | "education" -> "edu"
+  | ("guest" | "free_workspace" | "quorum" | "k12" | "unknown") -> "unknown"
+  | other -> other
+
+(* get_rate_limits prefers limit_id codex, else first snapshot *)
+let preferred_rate_limit_snapshot snapshots =
+  match List.find_opt (fun (id, _) -> id = Some "codex") snapshots with
+  | Some found -> Some found
+  | None -> ( match snapshots with [] -> None | first :: _ -> Some first)
+
+let add_credits_nudge_body credit_type =
+  J.obj [ ("credit_type", J.str credit_type) ]

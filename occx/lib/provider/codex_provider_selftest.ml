@@ -17766,6 +17766,126 @@ let () =
      chatgpt_ok && connectors_ok && local_ok && X.production_agrees ()
      && X.registry_count = 49);
 
+
+  check "r45 model provider execution"
+    (let module X = P.Codex_provider_model_provider_execution_semantics in
+     let module Info = P.Codex_provider_info in
+     let info =
+       { Info.default with name = "OpenAI"; requires_openai_auth = true }
+     in
+     X.provider_uses_first_party_auth_path info
+     && X.api_auth_for_scope_branch info = `Scoped
+     && X.api_auth_for_scope_branch { info with env_key = Some "K" }
+        = `Plain_wrapped
+     && X.configured_approval_review_preferred_model
+          ~cached_is_api_key:true
+        = "gpt-5.6-luna"
+     && X.configured_approval_review_preferred_model
+          ~cached_is_api_key:false
+        = "codex-auto-review"
+     && (match
+           X.account_state_decision ~requires_openai_auth:true
+             ~has_cached_auth:true ~refresh_failed:false
+             ~kind:P.Codex_provider_runtime.Acct_bedrock ~email:None
+             ~plan_type:None
+         with
+        | Error P.Codex_provider_runtime.Unsupported_bedrock_api_key_auth ->
+            true
+        | _ -> false)
+     && (match
+           X.account_state_decision ~requires_openai_auth:true
+             ~has_cached_auth:true ~refresh_failed:true
+             ~kind:P.Codex_provider_runtime.Acct_chatgpt_like
+             ~email:(Some "a@b.c") ~plan_type:(Some "plus")
+         with
+        | Ok state -> state.P.Codex_provider_runtime.account = None
+        | Error _ -> false)
+     && X.remove_persistent_effort
+          ~levels:[ "low"; "persistent"; "high" ]
+          ~default_level:(Some "persistent")
+        = ([ "low"; "high" ], None)
+     && X.local_auth_cache_decision ~cached_config:(Some "a") ~config:"b"
+        = `Evict_and_create
+     && X.models_identity_digest [ "models-cache-v1"; "OpenAI" ]
+        = X.models_identity_digest [ "models-cache-v1"; "OpenAI" ]
+     && String.length (X.models_identity_digest [ "x" ]) = 64
+     && (match
+           X.combined_insert_gateway_headers
+             ~headers:[ ("authorization", "Bearer <redacted>") ]
+             ~openai_header:(Some "x-openai-credential")
+             ~gateway_headers:[ ("x-gateway", "g") ]
+         with
+        | Ok headers ->
+            headers
+            = [ ("x-openai-credential", "Bearer <redacted>");
+                ("x-gateway", "g") ]
+        | Error _ -> false)
+     && (match
+           X.combined_insert_gateway_headers ~headers:[]
+             ~openai_header:(Some "x-openai-credential")
+             ~gateway_headers:[]
+         with
+        | Error msg ->
+            msg
+            = "No OpenAI credential is available for \
+               gateway_oauth.openai_delivery."
+        | Ok _ -> false)
+     && X.production_agrees () && X.registry_count = 62);
+
+  check "r45 backend client execution"
+    (let module X = P.Codex_provider_backend_client_execution_semantics in
+     let module B = P.Codex_backend in
+     let client = X.client_new "https://chatgpt.com/" in
+     client.X.base_url = "https://chatgpt.com/backend-api"
+     && client.X.path_style = B.Chatgpt_api
+     && X.accounts_check_url client
+        = "https://chatgpt.com/backend-api/wham/accounts/check"
+     && X.config_bundle_url
+          (X.client_for_config_endpoint "https://cfg.example//")
+        = "https://cfg.example//codex/config/bundle"
+     && X.request_error_is_unauthorized ~is_runtime_denial:false
+          (X.Request_unexpected_status
+             { meth = "GET"; url = "u"; status = 401;
+               content_type = ""; body = ""; identity_error_code = None })
+     && not
+          (X.request_error_is_unauthorized ~is_runtime_denial:true
+             (X.Request_unexpected_status
+                { meth = "GET"; url = "u"; status = 401;
+                  content_type = ""; body = "";
+                  identity_error_code = None }))
+     && X.bootstrap_retry_decision ~allows_system_proxy_fallback:true
+          ~outcome:`Timeout
+        = `Retry_system_proxy
+     && X.bootstrap_retry_decision ~allows_system_proxy_fallback:true
+          ~outcome:(`Other_route_error "dns")
+        = `Return
+     && X.transcribe_extension "audio/mpeg" = Ok "mp3"
+     && X.transcribe_extension "audio/flac"
+        = Error "unsupported audio format"
+     && X.voice_settings_query (Some "en")
+        = [ ("voice_mode", "wingman"); ("spoken_language", "en") ]
+     && (match
+           X.share_feedback_url ~redirect_reject:true
+             ~base_url:"https://chatgpt.com/backend-api/codex"
+         with
+        | Ok url -> url = "https://chatgpt.com/backend-api/wham/feedback/share"
+        | Error _ -> false)
+     && (match
+           X.snapshots_from_payload ~plan_type:"education" ~primary:None
+             ~secondary:None ~credits:None ~individual_limit:None
+             ~spend_control_reached:(Some true)
+             ~reached_kind:(Some "unknown")
+             ~additional:[ ("other", "Other", None, None) ]
+         with
+        | [ head; extra ] ->
+            head.X.limit_id = Some "codex"
+            && head.X.plan_type = Some "edu"
+            && head.X.rate_limit_reached_type = None
+            && extra.X.limit_name = Some "Other"
+            && extra.X.spend_control_reached = None
+        | _ -> false)
+     && X.production_agrees () && X.registry_count = 61);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
