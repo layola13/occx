@@ -416,26 +416,32 @@ let emit_socks_block_decision_audit_event host =
   emit_block_decision_audit_event host
 
 (* ---- credential broker environment/registry/matching ---- *)
-let push_unique_key keys key =
-  if List.mem key keys then keys else keys @ [ key ]
+(* Round 53: the environment key-listing bodies were shallow
+   suffix-inventing stubs here (key ^ "_DUMMY" / "_MARKER");
+   they now delegate to the embodied environment.rs semantics
+   in Codex_credential_broker_environment_semantics. *)
+module Broker_env = Codex_credential_broker_environment_semantics
 
-let brokered_credential_binding_env_keys bindings =
-  List.map (fun b -> b.credential_key) bindings
+let push_unique_key ?(on_windows = false) keys key =
+  Broker_env.push_unique_key ~on_windows keys key
 
-let brokered_credential_dummy_env_keys bindings =
-  List.map (fun b -> b.credential_key ^ "_DUMMY") bindings
+let brokered_credential_binding_env_keys ?(on_windows = false) env =
+  Broker_env.brokered_credential_binding_env_keys ~on_windows env
 
-let brokered_credential_marker_env_keys bindings =
-  List.map (fun b -> b.credential_key ^ "_MARKER") bindings
+let brokered_credential_dummy_env_keys ?(on_windows = false) env =
+  Broker_env.brokered_credential_dummy_env_keys ~on_windows env
 
-let marked_credential_dummy_env_keys bindings =
-  brokered_credential_dummy_env_keys bindings
+let brokered_credential_marker_env_keys ?(on_windows = false) env =
+  Broker_env.brokered_credential_marker_env_keys ~on_windows env
 
-let credential_broker_provider_context_env_keys provider =
-  [ provider ^ "_API_KEY"; provider ^ "_BASE_URL" ]
+let marked_credential_dummy_env_keys ?(on_windows = false) env =
+  Broker_env.marked_credential_dummy_env_keys ~on_windows env
 
-let is_credential_broker_provider_env_key key =
-  contains key "_API_KEY" || contains key "_TOKEN"
+let credential_broker_provider_context_env_keys =
+  Broker_env.credential_broker_provider_context_env_keys
+
+let is_credential_broker_provider_env_key ?(on_windows = false) key =
+  Broker_env.is_credential_broker_provider_env_key ~on_windows key
 
 let credential_broker_provider_sources_allowed ~provider sources =
   List.filter (fun s -> contains s provider) sources

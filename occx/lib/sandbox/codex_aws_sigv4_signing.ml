@@ -410,31 +410,40 @@ let validate_guest_placeholders signers =
   else Error "AWS guest placeholders overlap a real credential"
 
 (* env_value / set_env_value / remove_env_value (credential
-   broker): exact key wins, else the case-insensitive spelling;
-   set removes other spellings first. *)
-let env_value env name =
-  match List.assoc_opt name env with
-  | Some _ as found -> found
-  | None ->
-      List.find_map
-        (fun (key, value) ->
-          if lower key = lower name then Some value else None)
-        env
+   broker): env_key_matches is exact off Windows and
+   case-insensitive only under cfg!(windows) upstream; the
+   earlier always-case-insensitive form let a lowercase
+   aws_secret_access_key trigger the snapshot on Linux, which
+   upstream does not.  Round 53 fix. *)
+let env_key_matches ~on_windows candidate expected =
+  if on_windows then lower candidate = lower expected
+  else candidate = expected
 
-let remove_env_value env name =
-  List.filter (fun (key, _) -> lower key <> lower name) env
+let env_value ?(on_windows = false) env name =
+  List.find_map
+    (fun (key, value) ->
+      if env_key_matches ~on_windows key name then Some value
+      else None)
+    env
 
-let set_env_value env name value =
-  remove_env_value env name @ [ (name, value) ]
+let remove_env_value ?(on_windows = false) env name =
+  List.filter
+    (fun (key, _) -> not (env_key_matches ~on_windows key name))
+    env
+
+let set_env_value ?(on_windows = false) env name value =
+  remove_env_value ~on_windows env name @ [ (name, value) ]
 
 (* snapshot_env_keys: the five AWS keys join the snapshot only
    when the secret already holds the dummy or AWS_CA_BUNDLE
    points at the managed MITM CA bundle. The path predicate is
    certs::is_managed_mitm_ca_trust_bundle_path, injected. *)
-let snapshot_env_keys env ~is_managed_ca_bundle_path =
+let snapshot_env_keys ?(on_windows = false) env
+    ~is_managed_ca_bundle_path =
   if
-    env_value env "AWS_SECRET_ACCESS_KEY" = Some dummy_secret
-    || (match env_value env aws_ca_bundle with
+    env_value ~on_windows env "AWS_SECRET_ACCESS_KEY"
+    = Some dummy_secret
+    || (match env_value ~on_windows env aws_ca_bundle with
         | Some path -> is_managed_ca_bundle_path path
         | None -> false)
   then
@@ -522,7 +531,7 @@ let mask_local_aws_env signers env ~ca_path =
       List.map (fun (key, value) -> (key, mask_local_aws_text signers value)) env
     in
     if ambiguous_access then
-      List.fold_left remove_env_value env
+      List.fold_left (fun env key -> remove_env_value env key) env
         [ "AWS_ACCESS_KEY_ID"; "AWS_SECRET_ACCESS_KEY";
           "AWS_SESSION_TOKEN"; "AWS_SECURITY_TOKEN" ]
     else

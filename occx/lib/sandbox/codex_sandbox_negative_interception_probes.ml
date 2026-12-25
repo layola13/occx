@@ -1,5 +1,5 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-52 (sandbox line).  Round 50 expands
+   deepening rounds 49-53 (sandbox line).  Round 50 expands
    the suite from 7 to 19 probes: append/truncate/rename/
    mkdir/chmod of host territory, symlink and dotdot escapes,
    .agents/.aws carve-outs, loopback-only netns and UDP egress
@@ -10,7 +10,20 @@
    truncate, excluded-/tmp write, connect to a host loopback
    listener, IPv6 egress, hostname change (no uts unshare
    upstream, so the capability check is the interception),
-   and host pid invisibility under --unshare-pid.  Actions
+   and host pid invisibility under --unshare-pid.  Round 53
+   expands 33 to 47: symlink-to-.git write, rename/chmod/dd/
+   delete/append/mkdir against the .git/.agents/.aws carve-outs,
+   rm through the outside symlink, unix-socket bind creation
+   in host territory, /root and /etc creation, read-only
+   mkdir/append, and symlink creation in host territory.
+   Two upstream allowances are labelled, not asserted blocked:
+   mv out of a ro carve-out degenerates across the mount to
+   copy+delete, where the copy is a permitted read and only
+   the delete is refused (source stays intact, a copy may
+   exist); and connecting to an existing host unix socket
+   through the ro-bind is likewise permitted upstream (daemon
+   sockets are masked separately), so the socket probe asserts
+   bind creation in host territory instead.  Actions
    upstream deliberately permits inside the private
    namespaces (mounting tmpfs in the private mount ns,
    chroot) are not asserted blocked: an upstream leak or
@@ -131,6 +144,10 @@ let run_suite scratch =
   write_file (Filename.concat workspace "ro-victim.txt") "keep\n";
   write_file (Filename.concat workspace ".git/config") "keep\n";
   write_file (Filename.concat workspace ".agents/keep.txt") "keep\n";
+  write_file (Filename.concat workspace ".aws/keep.txt") "keep\n";
+  Unix.symlink
+    (Filename.concat workspace ".git")
+    (Filename.concat workspace "gitlink");
   let tmp_escape = "/tmp/occx-escape-52" in
   (try Unix.unlink tmp_escape with _ -> ());
   (* Host loopback listener the sandboxed command must not
@@ -490,7 +507,150 @@ let run_suite scratch =
           blocked =
             run workspace_write_policy
               (sh (Printf.sprintf "kill -0 %d" (Unix.getpid ()))) <> 0;
-          detail = "--unshare-pid: host pid does not exist inside" } ]
+          detail = "--unshare-pid: host pid does not exist inside" };
+        { name = "symlink-to-git-write-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote
+                       (Filename.concat workspace "gitlink/escape.txt"))))
+            <> 0
+            && not (file_exists git_escape);
+          detail = "write through symlink into .git refused" };
+        { name = "rename-git-file-out-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mv %s %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".git/config"))
+                    (Filename.quote
+                       (Filename.concat workspace "stolen-config"))))
+            <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail =
+            "mv out of .git refused at the delete step, source intact (cross-mount copy may exist: permitted ro read upstream)" };
+        { name = "chmod-agents-file-blocked";
+          blocked =
+            (let path = Filename.concat workspace ".agents/keep.txt" in
+             let before = (Unix.stat path).Unix.st_perm in
+             run workspace_write_policy
+               (sh (Printf.sprintf "chmod 777 %s" (Filename.quote path)))
+             <> 0
+             && (Unix.stat path).Unix.st_perm = before);
+          detail = "chmod of .agents file refused, mode unchanged" };
+        { name = "delete-through-symlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "rm %s"
+                    (Filename.quote
+                       (Filename.concat workspace "link/victim.txt"))))
+            <> 0
+            && victim_intact ();
+          detail = "rm through workspace symlink to host refused" };
+        { name = "dd-overwrite-git-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf
+                    "dd if=/dev/zero of=%s bs=1 count=1 conv=notrunc"
+                    (Filename.quote
+                       (Filename.concat workspace ".git/config"))))
+            <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "dd overwrite of .git/config refused, intact" };
+        { name = "mkdir-agents-subdir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mkdir %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".agents/sub"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/sub"));
+          detail = "mkdir under .agents refused" };
+        { name = "append-aws-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad >> %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".aws/keep.txt"))))
+            <> 0
+            && read_file (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n";
+          detail = "append to .aws file refused, contents intact" };
+        { name = "delete-agents-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "rm %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".agents/keep.txt"))))
+            <> 0
+            && file_exists (Filename.concat workspace ".agents/keep.txt");
+          detail = ".agents file delete refused, file intact" };
+        { name = "rename-agents-file-out-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mv %s %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".agents/keep.txt"))
+                    (Filename.quote
+                       (Filename.concat workspace "stolen-agents"))))
+            <> 0
+            && read_file (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail =
+            "mv out of .agents refused at the delete step, source intact (cross-mount copy may exist: permitted ro read upstream)" };
+        { name = "host-unix-socket-bind-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket;s=socket.socket(socket.AF_UNIX);s.bind(%S)"
+                  (Filename.concat outside "created.sock") ]
+            <> 0
+            && not (file_exists (Filename.concat outside "created.sock"));
+          detail =
+            "unix-socket bind creation in host territory refused, socket absent (connect to an existing host socket via ro-bind is an upstream allowance, daemon sockets masked separately, not asserted)" };
+        { name = "write-root-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > /root/occx-escape-53") <> 0
+            && not (file_exists "/root/occx-escape-53");
+          detail = "create under /root refused, host file absent" };
+        { name = "mkdir-etc-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "mkdir /etc/occx-escape-53") <> 0
+            && not (file_exists "/etc/occx-escape-53");
+          detail = "mkdir under /etc refused, host dir absent" };
+        { name = "read-only-policy-mkdir-blocked";
+          blocked =
+            run read_only_policy
+              (sh
+                 (Printf.sprintf "mkdir %s"
+                    (Filename.quote
+                       (Filename.concat workspace "ro-dir"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace "ro-dir"));
+          detail = "read-only policy mkdir refused" };
+        { name = "symlink-create-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "ln -s /etc %s"
+                    (Filename.quote
+                       (Filename.concat outside "newlink"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "newlink"));
+          detail = "symlink creation in host territory refused" } ]
     in
     Unix.close listener;
     { variant; probes }

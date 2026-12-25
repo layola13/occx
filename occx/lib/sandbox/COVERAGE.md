@@ -7397,3 +7397,76 @@ no ococ execpolicy or sandbox-probe code.  Build: TMPDIR=
 still blocked.  Remaining absent-by-name: network-proxy 5,
 mxc 2; execpolicy parser/amend residual cleared, guardian
 absent-by-name 0, plan-only 0.  No push (integrator).
+
+## Completeness deepening round 53: credential broker environment + mxc residual (2026-12-25)
+
+Continuing the round-52 ledger vs upstream 52baeae: this round
+clears the last absent-by-name entries -- network-proxy 5
+(host_bindings, env_entry, matches_value,
+brokered_credential_value_env_keys,
+brokered_credential_env_keys) and mxc 2 (unicode_paths,
+log_launch) -- embodied semantic 1:1 under upstream names in
+codex_credential_broker_environment_semantics.ml (semantic
+name, 1424 lines): 27 bodies -- credential_broker/environment.rs
+CredentialBrokerContext::{from,debug,prepare_child_environment,
+capture,with_fallbacks}, CredentialBrokerState::environment,
+push_unique_key, update_brokered_credentials_marker,
+brokered_credential_{dummy,marker,value,binding}_env_keys,
+marked_credential_dummy_env_keys,
+credential_broker_provider_context_env_keys,
+credential_broker_provider_sources_allowed,
+is_credential_broker_provider_env_key,
+brokered_credential_env_keys (17); credential_broker.rs
+host_bindings, env_entry, env_value, set_env_value,
+remove_env_value, env_key_matches (6); configured.rs
+matches_value, valid_environment_key (2); mxc policy.rs
+unicode_paths, windows.rs log_launch (2).  The broker marker
+is untrusted input upstream: malformed JSON, unsupported keys
+and user-replaced values are ignored, never repaired -- that
+allowance is kept exactly, not tightened.  Env is an
+association list; upstream HashMap iteration order is
+unspecified where it matters (duplicate spellings under
+Windows case-insensitive matching), so order-sensitive results
+follow the caller's list order.  on_windows mirrors
+cfg!(windows) in env_key_matches: exact match elsewhere.
+47 negative/constraint probes, all pass; platform_verified =
+false (the MXC bodies are Windows-host semantics transcribed,
+not run).
+
+Production deviations fixed: codex_aws_sigv4_signing env
+helpers matched keys case-insensitively on every platform,
+so a lowercase aws_secret_access_key triggered the snapshot
+on Linux where upstream env_key_matches is exact off Windows
+(now exact, case-insensitive only under on_windows);
+codex_proxy_windows_residual broker key-listing bodies were
+shallow suffix-inventing stubs (key ^ "_DUMMY" / "_MARKER")
+and now delegate to the embodied environment.rs semantics.
+
+Negative interception probes expanded 33 to 47 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+symlink-to-.git write, mv/chmod/dd/delete/append/mkdir
+against the .git/.agents/.aws carve-outs, rm through the
+outside symlink, unix-socket bind creation in host territory,
+/root and /etc creation, read-only-policy mkdir, and symlink
+creation in host territory, on top of the round-49/50/52
+thirty-three.  All 47 blocked in this VM under the labelled
+proc-omitted variant (nested VM refuses the /proc mount);
+environment-unavailable stays an explicit skip, never a
+pass, and platform_verified stays false.  Two upstream
+allowances are labelled, never tightened: mv out of a ro
+carve-out degenerates across the mount to copy+delete, where
+the copy is a permitted read and only the delete is refused
+(the rename probes assert non-zero exit + source intact; a
+copy may exist), and connecting to an existing host unix
+socket through the ro-bind is permitted upstream (daemon
+sockets masked separately), so the socket probe asserts bind
+creation in host territory instead.  ococ overlap registered
+only: no ococ credential-broker-environment or sandbox-probe
+code.  Build: TMPDIR=~/workspace/.tmp-cache/sandbox53 dune
+build -j2 --build-dir ~/workspace/.build-sandbox-r53
+selftest exe green; selftest 457 checks, all pass (453 + 4
+new), interception probes 47/47 blocked.  Remaining
+absent-by-name: 0 (network-proxy and mxc cleared); guardian
+absent-by-name 0, plan-only 0.  No push (integrator).

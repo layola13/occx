@@ -16265,7 +16265,7 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
   check "interception probes not platform verified round49"
     (not Codex_sandbox_negative_interception_probes.platform_verified
-     && List.length suite49.probes = 33
+     && List.length suite49.probes = 47
         || suite49.variant
            = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16288,7 +16288,7 @@ let () =
      && not Sc.platform_verified);
   check "sandbox negative interception probes expanded round50"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 33
+     && List.length suite49.probes = 47
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16337,7 +16337,45 @@ let () =
      && not Pa.platform_verified);
   check "sandbox negative interception probes expanded round52"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 33
+     && List.length suite49.probes = 47
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+
+  (* --- round53 credential broker environment + mxc residual --- *)
+  let module Be = Codex_credential_broker_environment_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Be.probe_passed then
+        Printf.printf "  broker environment probe FAILED: %s\n"
+          probe.Be.probe_name)
+    Be.negative_probes;
+  check "credential broker environment negative probes round53"
+    (List.for_all
+       (fun probe -> probe.Be.probe_passed)
+       Be.negative_probes
+     && Be.negative_probes_pass);
+  check "credential broker environment counts round53"
+    (Be.deepened_count = 27
+     && List.length Be.negative_probes = 47
+     && not Be.platform_verified);
+  check "aws env helpers exact off windows round53"
+    (Codex_aws_sigv4_signing.env_value
+       [ ("aws_secret_access_key",
+          Codex_aws_sigv4_signing.dummy_secret) ]
+       "AWS_SECRET_ACCESS_KEY"
+     = None
+     && Codex_aws_sigv4_signing.snapshot_env_keys
+          ~is_managed_ca_bundle_path:(fun _ -> false)
+          [ ("aws_secret_access_key",
+             Codex_aws_sigv4_signing.dummy_secret) ]
+        = None
+     && Codex_aws_sigv4_signing.env_value ~on_windows:true
+          [ ("aws_secret_access_key", "v") ]
+          "AWS_SECRET_ACCESS_KEY"
+        = Some "v");
+  check "sandbox negative interception probes expanded round53"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     && List.length suite49.probes = 47
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
