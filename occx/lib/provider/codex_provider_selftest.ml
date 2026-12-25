@@ -18738,6 +18738,28 @@ let () =
         = Error A.Invalid_header
      && X.production_agrees () && X.registry_count = 139);
 
+  check "r68 model catalog strictness execution"
+    (let module X =
+       P.Codex_provider_model_catalog_strictness_execution_semantics
+     in
+     let module M = P.Codex_models in
+     let module J = P.Codex_json in
+     Result.is_error
+       (M.models_response_of_json
+          (J.obj
+             [
+               ( "models",
+                 J.arr
+                   [
+                     J.obj
+                       [
+                         ("slug", J.str "probe");
+                         ("display_name", J.str "Probe");
+                       ];
+                   ] );
+             ]))
+     && X.production_agrees () && X.registry_count = 140);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

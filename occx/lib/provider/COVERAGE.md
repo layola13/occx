@@ -9003,3 +9003,46 @@ No_matching_keys as upstream's passphrase identity does
 (registered, not silently claimed). Overlap registered
 only: shaping from Codex_age and Codex_secrets_local;
 nothing replaced. ococ overlap unchanged.
+
+## Completeness deepening round 68: model catalog strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_model_catalog_strictness_execution_semantics
+400) executes the model-catalog serde strictness surface
+earlier rounds left as shaping — ModelInfo required vs
+Option vs defaulted fields, enum spellings, i32/i64 integer
+grammar, duplicated known fields, nested preset/tier/nux/
+upgrade/truncation structs, the legacy base_instructions
+promotion with its missing-template error, the
+tool_mode/multi_agent_version selector leniency, the
+retirement_at timestamp leniency, the ModelsCacheEntry
+envelope, and context-window arithmetic. 140 registry
+entries. Production deviations fixed: the catalog decoder
+was fail-open — missing required fields defaulted,
+wrong-typed values and unknown enum spellings were
+silently dropped or defaulted, duplicated known fields
+kept the last value, selector fields kept unknown
+spellings, a catalog entry with neither base_instructions
+nor model_messages.instructions_template was accepted, the
+cache envelope accepted a garbage fetched_at and
+wrong-typed etag/identity, and usable_context_window
+wrapped instead of saturating. DEMO web_search/default
+tool supply and the permissions bridge untouched. Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider68
+dune build -j2 --build-dir
+~/workspace/.tmp-cache/build-provider-r68 (provider
+selftest target) passes; codex_provider_selftest 710 ok
+lines, all self-checks passed (1 new: model catalog
+strictness required/option/default/enum/duplicate/legacy
+base/cache envelope). Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; nested guardian / available_access_programs /
+model_messages payloads stay raw JSON with only the
+top-level object shape enforced, and a fractional
+retirement_at keeps its raw spelling instead of chrono's
+UTC rendering (registered, not silently claimed). Overlap
+registered only: shaping from Codex_models; nothing
+replaced. ococ overlap unchanged.

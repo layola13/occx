@@ -298,224 +298,514 @@ let known_fields =
     "injected_additional_context_keys"; "base_instructions";
   ]
 
-let strings_of_json j =
-  match j with
-  | Some (J.Arr xs) -> List.filter_map J.as_string xs
-  | _ -> []
+(* Strict serde-shaped decoding (round 68): required fields
+   must be present with the right type, Option fields accept
+   missing/null but not a wrong type, defaulted fields accept
+   missing only, unknown enum spellings error (except the
+   tool_mode/multi_agent_version selectors, whose upstream
+   deserialize_optional_model_selector maps an unknown string
+   to None but still errors on a non-string), duplicated known
+   fields error, and unknown fields are ignored (preserved in
+   [extra]).  Nested guardian / available_access_programs /
+   model_messages payloads stay raw JSON; only their top-level
+   object shape is enforced here (registered shallow surface). *)
+
+let ( let* ) = Result.bind
+
+let field_error name message = Error (name ^ ": " ^ message)
+
+let check_no_duplicates ~known fields =
+  let rec go seen = function
+    | [] -> Ok ()
+    | (k, _) :: rest ->
+        if List.mem k known && List.mem k seen then
+          field_error k "duplicate field"
+        else go (k :: seen) rest
+  in
+  go [] fields
+
+let lookup fields name = List.assoc_opt name fields
+
+let as_obj name = function
+  | J.Obj fields -> Ok fields
+  | _ -> field_error name "expected object"
+
+let req_string fields name =
+  match lookup fields name with
+  | Some (J.Str s) -> Ok s
+  | Some _ -> field_error name "expected string"
+  | None -> field_error name "missing field"
+
+let opt_string fields name =
+  match lookup fields name with
+  | None | Some J.Null -> Ok None
+  | Some (J.Str s) -> Ok (Some s)
+  | Some _ -> field_error name "expected string or null"
+
+let req_bool fields name =
+  match lookup fields name with
+  | Some (J.Bool b) -> Ok b
+  | Some _ -> field_error name "expected boolean"
+  | None -> field_error name "missing field"
+
+let default_bool fields name default =
+  match lookup fields name with
+  | None -> Ok default
+  | Some (J.Bool b) -> Ok b
+  | Some _ -> field_error name "expected boolean"
+
+let opt_bool fields name =
+  match lookup fields name with
+  | None | Some J.Null -> Ok None
+  | Some (J.Bool b) -> Ok (Some b)
+  | Some _ -> field_error name "expected boolean or null"
+
+(* serde_json integer grammar for i32/i64: no fraction or
+   exponent part, range-checked. *)
+let int64_of_num name = function
+  | J.Num text ->
+      let digits =
+        if String.length text > 0 && text.[0] = '-' then
+          String.sub text 1 (String.length text - 1)
+        else text
+      in
+      let all_digits =
+        digits <> ""
+        && String.for_all (fun c -> c >= '0' && c <= '9') digits
+      in
+      if not all_digits then field_error name "expected integer"
+      else (
+        match Int64.of_string_opt text with
+        | Some v -> Ok v
+        | None -> field_error name "integer out of range")
+  | _ -> field_error name "expected integer"
+
+let req_i32 fields name =
+  match lookup fields name with
+  | None -> field_error name "missing field"
+  | Some v ->
+      let* n = int64_of_num name v in
+      if n < -2147483648L || n > 2147483647L then
+        field_error name "integer out of range"
+      else Ok (Int64.to_int n)
+
+let default_i64 fields name default =
+  match lookup fields name with
+  | None -> Ok default
+  | Some v -> int64_of_num name v
+
+let opt_i64 fields name =
+  match lookup fields name with
+  | None | Some J.Null -> Ok None
+  | Some v ->
+      let* n = int64_of_num name v in
+      Ok (Some n)
+
+let strings_of_value name = function
+  | J.Arr xs ->
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | J.Str s :: rest -> go (s :: acc) rest
+        | _ :: _ -> field_error name "expected string element"
+      in
+      go [] xs
+  | _ -> field_error name "expected array"
+
+let req_strings fields name =
+  match lookup fields name with
+  | None -> field_error name "missing field"
+  | Some v -> strings_of_value name v
+
+let default_strings fields name =
+  match lookup fields name with
+  | None -> Ok []
+  | Some v -> strings_of_value name v
+
+let opt_strings fields name =
+  match lookup fields name with
+  | None | Some J.Null -> Ok None
+  | Some v ->
+      let* xs = strings_of_value name v in
+      Ok (Some xs)
+
+let req_enum fields name of_string =
+  let* s = req_string fields name in
+  match of_string s with
+  | Some v -> Ok v
+  | None -> field_error name ("unknown variant " ^ s)
+
+let default_enum fields name default of_string =
+  match lookup fields name with
+  | None -> Ok default
+  | Some _ -> req_enum fields name of_string
+
+let opt_enum fields name of_string =
+  match lookup fields name with
+  | None | Some J.Null -> Ok None
+  | Some (J.Str s) -> (
+      match of_string s with
+      | Some v -> Ok (Some v)
+      | None -> field_error name ("unknown variant " ^ s))
+  | Some _ -> field_error name "expected string or null"
+
+let opt_effort fields name =
+  match lookup fields name with
+  | None | Some J.Null -> Ok None
+  | Some (J.Str s) -> (
+      match reasoning_effort_of_string s with
+      | Ok e -> Ok (Some e)
+      | Error message -> field_error name message)
+  | Some _ -> field_error name "expected string or null"
+
+(* deserialize_optional_model_selector: unknown string -> None,
+   non-string non-null still errors. *)
+let opt_selector fields name valid =
+  match lookup fields name with
+  | None | Some J.Null -> Ok None
+  | Some (J.Str s) -> Ok (if List.mem s valid then Some s else None)
+  | Some _ -> field_error name "expected string or null"
+
+let opt_raw_obj fields name =
+  match lookup fields name with
+  | None | Some J.Null -> Ok None
+  | Some (J.Obj _ as v) -> Ok (Some v)
+  | Some _ -> field_error name "expected object or null"
+
+let decode_presets fields =
+  match lookup fields "supported_reasoning_levels" with
+  | None -> field_error "supported_reasoning_levels" "missing field"
+  | Some (J.Arr xs) ->
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | x :: rest ->
+            let* inner = as_obj "supported_reasoning_levels" x in
+            let* () =
+              check_no_duplicates ~known:[ "effort"; "description" ] inner
+            in
+            let* effort_s = req_string inner "effort" in
+            let* effort =
+              match reasoning_effort_of_string effort_s with
+              | Ok e -> Ok e
+              | Error message -> field_error "effort" message
+            in
+            let* description = req_string inner "description" in
+            go ({ effort; description } :: acc) rest
+      in
+      go [] xs
+  | Some _ -> field_error "supported_reasoning_levels" "expected array"
+
+let decode_service_tiers fields =
+  match lookup fields "service_tiers" with
+  | None -> Ok []
+  | Some (J.Arr xs) ->
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | x :: rest ->
+            let* inner = as_obj "service_tiers" x in
+            let* () =
+              check_no_duplicates ~known:[ "id"; "name"; "description" ]
+                inner
+            in
+            let* id = req_string inner "id" in
+            let* name = req_string inner "name" in
+            let* description = req_string inner "description" in
+            go ({ id; name; description } :: acc) rest
+      in
+      go [] xs
+  | Some _ -> field_error "service_tiers" "expected array"
+
+let decode_availability_nux fields =
+  match lookup fields "availability_nux" with
+  | None | Some J.Null -> Ok None
+  | Some v ->
+      let* inner = as_obj "availability_nux" v in
+      let* () = check_no_duplicates ~known:[ "message" ] inner in
+      let* message = req_string inner "message" in
+      Ok (Some { message })
+
+(* deserialize_optional_rfc3339_timestamp: any value that is
+   not a parseable RFC 3339 string becomes None; a parseable
+   offset form is normalized to UTC. *)
+let normalize_retirement_at = function
+  | Some (J.Str s) -> (
+      match U.epoch_of_rfc3339 s with
+      | None -> None
+      | Some epoch ->
+          if String.contains s '.' then Some s
+          else Some (U.rfc3339_of_epoch epoch))
+  | _ -> None
+
+let decode_upgrade fields =
+  match lookup fields "upgrade" with
+  | None | Some J.Null -> Ok None
+  | Some v ->
+      let* inner = as_obj "upgrade" v in
+      let* () =
+        check_no_duplicates
+          ~known:[ "model"; "migration_markdown"; "retirement_at" ] inner
+      in
+      let* model = req_string inner "model" in
+      let* migration_markdown = req_string inner "migration_markdown" in
+      Ok
+        (Some
+           {
+             model;
+             migration_markdown;
+             retirement_at = normalize_retirement_at (lookup inner "retirement_at");
+           })
+
+let decode_truncation_policy fields =
+  match lookup fields "truncation_policy" with
+  | None -> field_error "truncation_policy" "missing field"
+  | Some v ->
+      let* inner = as_obj "truncation_policy" v in
+      let* () = check_no_duplicates ~known:[ "mode"; "limit" ] inner in
+      let* mode = req_enum inner "mode" truncation_mode_of_string in
+      let* limit =
+        match lookup inner "limit" with
+        | None -> field_error "limit" "missing field"
+        | Some value -> int64_of_num "limit" value
+      in
+      Ok { mode; limit }
+
+let decode_input_modalities fields =
+  match lookup fields "input_modalities" with
+  | None -> Ok default_input_modalities
+  | Some (J.Arr xs) ->
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | J.Str s :: rest -> (
+            match input_modality_of_string s with
+            | Some m -> go (m :: acc) rest
+            | None ->
+                field_error "input_modalities" ("unknown variant " ^ s))
+        | _ :: _ -> field_error "input_modalities" "expected string element"
+      in
+      go [] xs
+  | Some _ -> field_error "input_modalities" "expected array"
 
 let model_info_of_json j =
-  let str_opt k = J.get_string k j in
-  let bool_or k default = Option.value (J.get_bool k j) ~default in
-  match (J.get_string "slug" j, J.get_string "display_name" j) with
-  | None, _ -> Error "model entry missing slug"
-  | _, None -> Error "model entry missing display_name"
-  | Some slug, Some display_name ->
-      let model_messages =
-        match J.get "model_messages" j with
-        | Some J.Null -> None
-        | other -> other
+  let* fields = as_obj "model" j in
+  let* () = check_no_duplicates ~known:known_fields fields in
+  let* guardian = opt_raw_obj fields "guardian" in
+  let* slug = req_string fields "slug" in
+  let* display_name = req_string fields "display_name" in
+  let* description = opt_string fields "description" in
+  let* default_reasoning_level = opt_effort fields "default_reasoning_level" in
+  let* supported_reasoning_levels = decode_presets fields in
+  let* shell_type = req_enum fields "shell_type" shell_tool_type_of_string in
+  let* visibility = req_enum fields "visibility" model_visibility_of_string in
+  let* supported_in_api = req_bool fields "supported_in_api" in
+  let* priority = req_i32 fields "priority" in
+  let* additional_speed_tiers = default_strings fields "additional_speed_tiers" in
+  let* service_tiers = decode_service_tiers fields in
+  let* default_service_tier = opt_string fields "default_service_tier" in
+  let* available_access_programs =
+    opt_raw_obj fields "available_access_programs"
+  in
+  let* availability_nux = decode_availability_nux fields in
+  let* upgrade = decode_upgrade fields in
+  let* model_messages = opt_raw_obj fields "model_messages" in
+  let* skill_catalog_layout =
+    opt_enum fields "skill_catalog_layout" skill_catalog_layout_of_string
+  in
+  let* defer_skill_tools = opt_bool fields "defer_skill_tools" in
+  let* short_skill_tool_descriptions =
+    opt_bool fields "short_skill_tool_descriptions"
+  in
+  let* include_skills_usage_instructions =
+    default_bool fields "include_skills_usage_instructions" false
+  in
+  let* include_plugin_usage_instructions =
+    default_bool fields "include_plugin_usage_instructions" false
+  in
+  let* include_apps_usage_instructions =
+    default_bool fields "include_apps_usage_instructions" true
+  in
+  let* supports_reasoning_summary_parameter =
+    default_bool fields "supports_reasoning_summary_parameter" true
+  in
+  let* default_reasoning_summary =
+    default_enum fields "default_reasoning_summary" Summary_auto
+      reasoning_summary_of_string
+  in
+  let* support_verbosity = req_bool fields "support_verbosity" in
+  let* default_verbosity =
+    opt_enum fields "default_verbosity" verbosity_of_string
+  in
+  let* apply_patch_tool_type =
+    opt_enum fields "apply_patch_tool_type" apply_patch_tool_type_of_string
+  in
+  let* web_search_tool_type =
+    default_enum fields "web_search_tool_type" Web_search_text
+      web_search_tool_type_of_string
+  in
+  let* truncation_policy = decode_truncation_policy fields in
+  let* supports_image_detail_original =
+    default_bool fields "supports_image_detail_original" false
+  in
+  let* context_window = opt_i64 fields "context_window" in
+  let* max_context_window = opt_i64 fields "max_context_window" in
+  let* auto_compact_token_limit = opt_i64 fields "auto_compact_token_limit" in
+  let* comp_hash = opt_string fields "comp_hash" in
+  let* effective_context_window_percent =
+    default_i64 fields "effective_context_window_percent" 95L
+  in
+  let* experimental_supported_tools =
+    req_strings fields "experimental_supported_tools"
+  in
+  let* input_modalities = decode_input_modalities fields in
+  let* supports_search_tool = default_bool fields "supports_search_tool" false in
+  let* deferred_message_user_tools =
+    default_bool fields "deferred_message_user_tools" false
+  in
+  let* defer_environment_context =
+    default_bool fields "defer_environment_context" false
+  in
+  let* supports_experimental_context =
+    default_bool fields "supports_experimental_context" false
+  in
+  let* use_responses_lite = default_bool fields "use_responses_lite" false in
+  let* supports_reasoning_effort_updates =
+    default_bool fields "supports_reasoning_effort_updates" false
+  in
+  let* node_repl_auto_review_required =
+    default_bool fields "node_repl_auto_review_required" false
+  in
+  let* node_repl_disabled = default_bool fields "node_repl_disabled" false in
+  let* auto_review_model_override =
+    opt_string fields "auto_review_model_override"
+  in
+  let* model_specialty = opt_string fields "model_specialty" in
+  let* tool_mode_s =
+    opt_selector fields "tool_mode"
+      [ "direct"; "code_mode"; "code_mode_only" ]
+  in
+  let tool_mode = Option.bind tool_mode_s tool_mode_of_string in
+  let* multi_agent_version =
+    opt_selector fields "multi_agent_version"
+      [ "disabled"; "v1"; "v2"; "v3" ]
+  in
+  let* multi_agent_reasoning_effort =
+    opt_effort fields "multi_agent_reasoning_effort"
+  in
+  let* multi_agent_tools_in_code_mode =
+    opt_bool fields "multi_agent_tools_in_code_mode"
+  in
+  let* code_mode_all_tools_schema =
+    opt_bool fields "code_mode_all_tools_schema"
+  in
+  let* compress_skill_paths = opt_bool fields "compress_skill_paths" in
+  let* model_etag = opt_string fields "model_etag" in
+  let* pathless_host_skills = opt_bool fields "pathless_host_skills" in
+  let* injected_additional_context_keys =
+    opt_strings fields "injected_additional_context_keys"
+  in
+  Ok
+    {
+      guardian;
+      slug;
+      display_name;
+      description;
+      default_reasoning_level;
+      supported_reasoning_levels;
+      shell_type;
+      visibility;
+      supported_in_api;
+      priority;
+      additional_speed_tiers;
+      service_tiers;
+      default_service_tier;
+      available_access_programs;
+      availability_nux;
+      upgrade;
+      model_messages;
+      skill_catalog_layout;
+      defer_skill_tools;
+      short_skill_tool_descriptions;
+      include_skills_usage_instructions;
+      include_plugin_usage_instructions;
+      include_apps_usage_instructions;
+      supports_reasoning_summary_parameter;
+      default_reasoning_summary;
+      support_verbosity;
+      default_verbosity;
+      apply_patch_tool_type;
+      web_search_tool_type;
+      truncation_policy;
+      supports_image_detail_original;
+      context_window;
+      max_context_window;
+      auto_compact_token_limit;
+      comp_hash;
+      effective_context_window_percent;
+      experimental_supported_tools;
+      input_modalities;
+      supports_search_tool;
+      deferred_message_user_tools;
+      defer_environment_context;
+      supports_experimental_context;
+      use_responses_lite;
+      supports_reasoning_effort_updates;
+      node_repl_auto_review_required;
+      node_repl_disabled;
+      auto_review_model_override;
+      model_specialty;
+      tool_mode;
+      multi_agent_version;
+      multi_agent_reasoning_effort;
+      multi_agent_tools_in_code_mode;
+      code_mode_all_tools_schema;
+      compress_skill_paths;
+      model_etag;
+      pathless_host_skills;
+      injected_additional_context_keys;
+      extra =
+        List.filter (fun (k, _) -> not (List.mem k known_fields)) fields;
+    }
+
+(* deserialize_model_infos_with_legacy_base entry: the legacy
+   top-level base_instructions (Option<String>, duplicated or
+   wrong-typed errors) is promoted into
+   model_messages.instructions_template when absent, and an
+   entry with neither is an error. *)
+let model_info_of_legacy_json j =
+  let* fields = as_obj "model" j in
+  let* () =
+    check_no_duplicates ~known:("base_instructions" :: known_fields) fields
+  in
+  let* base_instructions = opt_string fields "base_instructions" in
+  let* model = model_info_of_json j in
+  let* template =
+    match model.model_messages with
+    | Some messages -> (
+        match J.get "instructions_template" messages with
+        | None | Some J.Null -> Ok None
+        | Some (J.Str text) -> Ok (Some text)
+        | Some _ ->
+            field_error "instructions_template" "expected string or null")
+    | None -> Ok None
+  in
+  match (template, base_instructions) with
+  | Some _, _ -> Ok model
+  | None, Some base ->
+      let messages =
+        match model.model_messages with
+        | Some (J.Obj inner) ->
+            J.Obj
+              (List.filter
+                 (fun (k, _) -> k <> "instructions_template")
+                 inner
+              @ [ ("instructions_template", J.str base) ])
+        | _ -> J.obj [ ("instructions_template", J.str base) ]
       in
-      (* legacy base_instructions promotion
-         (deserialize_model_infos_with_legacy_base) *)
-      let model_messages =
-        match (model_messages, J.get_string "base_instructions" j) with
-        | Some (J.Obj fields), Some base
-          when not (List.mem_assoc "instructions_template" fields) ->
-            Some (J.Obj (fields @ [ ("instructions_template", J.str base) ]))
-        | None, Some base ->
-            Some (J.obj [ ("instructions_template", J.str base) ])
-        | other, _ -> other
-      in
-      Ok
-        {
-          guardian =
-            (match J.get "guardian" j with
-            | Some J.Null -> None
-            | other -> other);
-          slug;
-          display_name;
-          description = str_opt "description";
-          default_reasoning_level =
-            Option.bind (str_opt "default_reasoning_level") (fun s ->
-                match reasoning_effort_of_string s with
-                | Ok e -> Some e
-                | Error _ -> None);
-          supported_reasoning_levels =
-            (match J.get_list "supported_reasoning_levels" j with
-            | Some xs ->
-                List.filter_map
-                  (fun x ->
-                    match
-                      ( J.get_string "effort" x,
-                        J.get_string "description" x )
-                    with
-                    | Some e, Some d -> (
-                        match reasoning_effort_of_string e with
-                        | Ok effort -> Some { effort; description = d }
-                        | Error _ -> None)
-                    | _ -> None)
-                  xs
-            | None -> []);
-          shell_type =
-            Option.value
-              (Option.bind (str_opt "shell_type") shell_tool_type_of_string)
-              ~default:Unified_exec;
-          visibility =
-            Option.value
-              (Option.bind (str_opt "visibility") model_visibility_of_string)
-              ~default:List;
-          supported_in_api = bool_or "supported_in_api" false;
-          priority = Option.value (J.get_int "priority" j) ~default:0;
-          additional_speed_tiers =
-            strings_of_json (J.get "additional_speed_tiers" j);
-          service_tiers =
-            (match J.get_list "service_tiers" j with
-            | Some xs ->
-                List.filter_map
-                  (fun x ->
-                    match
-                      ( J.get_string "id" x,
-                        J.get_string "name" x,
-                        J.get_string "description" x )
-                    with
-                    | Some id, Some name, Some description ->
-                        Some { id; name; description }
-                    | _ -> None)
-                  xs
-            | None -> []);
-          default_service_tier = str_opt "default_service_tier";
-          available_access_programs =
-            (match J.get "available_access_programs" j with
-            | Some J.Null -> None
-            | other -> other);
-          availability_nux =
-            Option.map
-              (fun message -> { message })
-              (match J.get "availability_nux" j with
-              | Some n -> J.get_string "message" n
-              | None -> None);
-          upgrade =
-            (match J.get "upgrade" j with
-            | Some u -> (
-                match J.get_string "model" u with
-                | Some model ->
-                    Some
-                      {
-                        model;
-                        migration_markdown =
-                          Option.value
-                            (J.get_string "migration_markdown" u)
-                            ~default:"";
-                        retirement_at = J.get_string "retirement_at" u;
-                      }
-                | None -> None)
-            | None -> None);
-          model_messages;
-          skill_catalog_layout =
-            Option.bind (str_opt "skill_catalog_layout")
-              skill_catalog_layout_of_string;
-          defer_skill_tools = J.get_bool "defer_skill_tools" j;
-          short_skill_tool_descriptions =
-            J.get_bool "short_skill_tool_descriptions" j;
-          include_skills_usage_instructions =
-            bool_or "include_skills_usage_instructions" false;
-          include_plugin_usage_instructions =
-            bool_or "include_plugin_usage_instructions" false;
-          include_apps_usage_instructions =
-            bool_or "include_apps_usage_instructions" true;
-          supports_reasoning_summary_parameter =
-            bool_or "supports_reasoning_summary_parameter" true;
-          default_reasoning_summary =
-            Option.value
-              (Option.bind (str_opt "default_reasoning_summary")
-                 reasoning_summary_of_string)
-              ~default:Summary_auto;
-          support_verbosity = bool_or "support_verbosity" false;
-          default_verbosity =
-            Option.bind (str_opt "default_verbosity") verbosity_of_string;
-          apply_patch_tool_type =
-            Option.bind (str_opt "apply_patch_tool_type")
-              apply_patch_tool_type_of_string;
-          web_search_tool_type =
-            Option.value
-              (Option.bind (str_opt "web_search_tool_type")
-                 web_search_tool_type_of_string)
-              ~default:Web_search_text;
-          truncation_policy =
-            (match J.get "truncation_policy" j with
-            | Some t ->
-                {
-                  mode =
-                    Option.value
-                      (Option.bind (J.get_string "mode" t)
-                         truncation_mode_of_string)
-                      ~default:Bytes;
-                  limit =
-                    Option.value (J.get_int64 "limit" t) ~default:10000L;
-                }
-            | None -> { mode = Bytes; limit = 10000L });
-          supports_image_detail_original =
-            bool_or "supports_image_detail_original" false;
-          context_window = J.get_int64 "context_window" j;
-          max_context_window = J.get_int64 "max_context_window" j;
-          auto_compact_token_limit = J.get_int64 "auto_compact_token_limit" j;
-          comp_hash = str_opt "comp_hash";
-          effective_context_window_percent =
-            Option.value
-              (J.get_int64 "effective_context_window_percent" j)
-              ~default:95L;
-          experimental_supported_tools =
-            strings_of_json (J.get "experimental_supported_tools" j);
-          input_modalities =
-            (match J.get_list "input_modalities" j with
-            | Some xs ->
-                List.filter_map
-                  (fun x ->
-                    Option.bind (J.as_string x) input_modality_of_string)
-                  xs
-            | None -> default_input_modalities);
-          supports_search_tool = bool_or "supports_search_tool" false;
-          deferred_message_user_tools =
-            bool_or "deferred_message_user_tools" false;
-          defer_environment_context =
-            bool_or "defer_environment_context" false;
-          supports_experimental_context =
-            bool_or "supports_experimental_context" false;
-          use_responses_lite = bool_or "use_responses_lite" false;
-          supports_reasoning_effort_updates =
-            bool_or "supports_reasoning_effort_updates" false;
-          node_repl_auto_review_required =
-            bool_or "node_repl_auto_review_required" false;
-          node_repl_disabled = bool_or "node_repl_disabled" false;
-          auto_review_model_override = str_opt "auto_review_model_override";
-          model_specialty = str_opt "model_specialty";
-          tool_mode =
-            Option.bind (str_opt "tool_mode") tool_mode_of_string;
-          multi_agent_version = str_opt "multi_agent_version";
-          multi_agent_reasoning_effort =
-            Option.bind (str_opt "multi_agent_reasoning_effort") (fun s ->
-                match reasoning_effort_of_string s with
-                | Ok e -> Some e
-                | Error _ -> None);
-          multi_agent_tools_in_code_mode =
-            J.get_bool "multi_agent_tools_in_code_mode" j;
-          code_mode_all_tools_schema =
-            J.get_bool "code_mode_all_tools_schema" j;
-          compress_skill_paths = J.get_bool "compress_skill_paths" j;
-          model_etag = str_opt "model_etag";
-          pathless_host_skills = J.get_bool "pathless_host_skills" j;
-          injected_additional_context_keys =
-            (match J.get "injected_additional_context_keys" j with
-            | Some (J.Arr _) as v -> Some (strings_of_json v)
-            | _ -> None);
-          extra =
-            (match j with
-            | J.Obj fields ->
-                List.filter
-                  (fun (k, _) -> not (List.mem k known_fields))
-                  fields
-            | _ -> []);
-        }
+      Ok { model with model_messages = Some messages }
+  | None, None ->
+      Error
+        (Printf.sprintf
+           "model `%s` is missing both `base_instructions` and \
+            `model_messages.instructions_template`"
+           model.slug)
 
 let opt_field name value fields =
   match value with Some v -> fields @ [ (name, v) ] | None -> fields
@@ -768,8 +1058,22 @@ let resolved_context_window m =
   match m.context_window with Some _ as w -> w | None -> m.max_context_window
 
 let usable_context_window m =
+  (* upstream: saturating_mul before the division *)
+  let saturating_mul a b =
+    if a = 0L || b = 0L then 0L
+    else if a = Int64.min_int && b = -1L then Int64.max_int
+    else if b = Int64.min_int && a = -1L then Int64.max_int
+    else
+      let product = Int64.mul a b in
+      if Int64.div product a <> b then
+        if (a < 0L) <> (b < 0L) then Int64.min_int else Int64.max_int
+      else product
+  in
   Option.map
-    (fun w -> Int64.div (Int64.mul w m.effective_context_window_percent) 100L)
+    (fun w ->
+      Int64.div
+        (saturating_mul w m.effective_context_window_percent)
+        100L)
     (resolved_context_window m)
 
 let auto_compact_token_limit m =
@@ -793,17 +1097,20 @@ let instructions_template m =
 (* ---------- ModelsResponse / bundled catalog ---------- *)
 
 let models_response_of_json j =
-  match J.get_list "models" j with
-  | None -> Error "models response missing models array"
-  | Some xs ->
+  let* fields = as_obj "models response" j in
+  let* () = check_no_duplicates ~known:[ "models" ] fields in
+  match lookup fields "models" with
+  | None -> field_error "models" "missing field"
+  | Some (J.Arr xs) ->
       let rec go acc = function
         | [] -> Ok (List.rev acc)
         | x :: rest -> (
-            match model_info_of_json x with
+            match model_info_of_legacy_json x with
             | Ok m -> go (m :: acc) rest
             | Error e -> Error e)
       in
       go [] xs
+  | Some _ -> field_error "models" "expected array"
 
 let models_response_to_json models =
   (* serialize_model_infos_with_legacy_base: each entry also carries
@@ -915,22 +1222,27 @@ let cache_entry_to_json entry =
       ])
 
 let cache_entry_of_json j =
-  match
-    Option.bind (J.get_string "fetched_at" j) U.epoch_of_rfc3339
-  with
-  | None -> Error "models cache entry missing fetched_at"
-  | Some fetched_at -> (
-      match models_response_of_json j with
-      | Error e -> Error e
-      | Ok models ->
-          Ok
-            {
-              fetched_at;
-              etag = J.get_string "etag" j;
-              client_version = J.get_string "client_version" j;
-              identity = J.get_string "identity" j;
-              models;
-            })
+  let* fields = as_obj "models cache entry" j in
+  let* () =
+    check_no_duplicates
+      ~known:
+        [ "fetched_at"; "etag"; "client_version"; "identity"; "models" ]
+      fields
+  in
+  let* fetched_at =
+    match lookup fields "fetched_at" with
+    | Some (J.Str text) -> (
+        match U.epoch_of_rfc3339 text with
+        | Some epoch -> Ok epoch
+        | None -> field_error "fetched_at" "expected RFC 3339 timestamp")
+    | Some _ -> field_error "fetched_at" "expected string"
+    | None -> field_error "fetched_at" "missing field"
+  in
+  let* etag = opt_string fields "etag" in
+  let* client_version = opt_string fields "client_version" in
+  let* identity = opt_string fields "identity" in
+  let* models = models_response_of_json j in
+  Ok { fetched_at; etag; client_version; identity; models }
 
 let cache_path codex_home = Filename.concat codex_home model_cache_file
 
