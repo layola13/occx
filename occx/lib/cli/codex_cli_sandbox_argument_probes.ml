@@ -1114,4 +1114,177 @@ let probes () =
       && one [ "--"; "-s" ] "sandbox_mode" = None
       && one [ "-s"; "read-only"; "--"; "hi" ] "sandbox_mode"
          = Some "read-only" );
+    (* round 70: image/remote/tui/exec-output neighbours
+       differential -- changing each value must change the
+       binding; oracle-probed 0.164.0-alpha.9 with --help
+       tail, no inference *)
+    (* images is num_args 1.. with comma delimiter
+       (shared_options.rs), so a separate-form -i greedily
+       takes following positionals as images too *)
+    ( "image binds root and changes",
+      all [ "-i"; "a.png" ] "images" = [ "a.png" ]
+      && all [ "-i"; "b.png" ] "images"
+         <> all [ "-i"; "a.png" ] "images"
+      && all [ "--image=a.png" ] "images" = [ "a.png" ]
+      && all [ "-i"; "a.png"; "hi" ] "images"
+         = [ "a.png"; "hi" ] );
+    ( "image repeated accumulates in order",
+      all [ "-i"; "a.png"; "-i"; "b.png" ] "images"
+      = [ "a.png"; "b.png" ]
+      && all [ "-i"; "b.png"; "-i"; "a.png" ] "images"
+         <> all [ "-i"; "a.png"; "-i"; "b.png" ] "images" );
+    ( "image comma delimiter splits root and exec",
+      all [ "-i"; "a.png,b.png" ] "images" = [ "a.png"; "b.png" ]
+      && all [ "exec"; "-i"; "a.png,b.png" ] "images"
+         = [ "a.png"; "b.png" ] );
+    ( "image missing value wording",
+      is_error_with [ "-i" ]
+        "error: a value is required for '--image <FILE>...' \
+         but none was supplied" );
+    ( "remote binds and changes, duplicate rejected",
+      one [ "--remote"; "ws://127.0.0.1:9"; "hi" ] "remote"
+      = Some "ws://127.0.0.1:9"
+      && one [ "--remote"; "unix://"; "hi" ] "remote"
+         <> one [ "--remote"; "ws://127.0.0.1:9"; "hi" ] "remote"
+      && is_error_with
+           [ "--remote"; "ws://a"; "--remote"; "ws://b"; "hi" ]
+           "error: the argument '--remote <ADDR>' cannot be \
+            used multiple times" );
+    ( "remote missing value wording",
+      is_error_with [ "--remote" ]
+        "error: a value is required for '--remote <ADDR>' \
+         but none was supplied" );
+    ( "remote auth token env binds without remote",
+      one [ "--remote-auth-token-env"; "MYTOK"; "hi" ]
+        "remote_auth_token_env"
+      = Some "MYTOK"
+      && one [ "--remote-auth-token-env"; "OTHER"; "hi" ]
+           "remote_auth_token_env"
+         <> one [ "--remote-auth-token-env"; "MYTOK"; "hi" ]
+              "remote_auth_token_env"
+      && one [ "hi" ] "remote_auth_token_env" = None );
+    ( "no alt screen root only, exec rejects",
+      flag [ "--no-alt-screen"; "hi" ] "no_alt_screen"
+      && not (flag [ "hi" ] "no_alt_screen")
+      && is_error_with [ "exec"; "--no-alt-screen"; "hi" ]
+           "error: unexpected argument '--no-alt-screen' found" );
+    ( "no daemon root only, exec rejects",
+      flag [ "--no-daemon"; "hi" ] "no_daemon"
+      && not (flag [ "hi" ] "no_daemon")
+      && is_error_with [ "exec"; "--no-daemon"; "hi" ]
+           "error: unexpected argument '--no-daemon' found" );
+    ( "worktree flag root and exec toggles",
+      flag [ "--worktree"; "hi" ] "worktree"
+      && flag [ "exec"; "--worktree"; "hi" ] "worktree"
+      && not (flag [ "hi" ] "worktree") );
+    ( "bypass hook trust root and exec toggles",
+      flag [ "--dangerously-bypass-hook-trust"; "hi" ]
+        "bypass_hook_trust"
+      && flag
+           [ "exec"; "--dangerously-bypass-hook-trust"; "hi" ]
+           "bypass_hook_trust"
+      && not (flag [ "hi" ] "bypass_hook_trust") );
+    ( "exec json and experimental alias, root rejects",
+      flag [ "exec"; "--json"; "hi" ] "json"
+      && flag [ "exec"; "--experimental-json"; "hi" ] "json"
+      && not (flag [ "exec"; "hi" ] "json")
+      && is_error_with [ "--json"; "hi" ]
+           "error: unexpected argument '--json' found" );
+    ( "exec color binds and changes",
+      one [ "exec"; "--color"; "always"; "hi" ] "color"
+      = Some "always"
+      && one [ "exec"; "--color"; "never"; "hi" ] "color"
+         <> one [ "exec"; "--color"; "always"; "hi" ] "color" );
+    (* clap default auto is applied by the consumer
+       (codex_cli_parse exec_options), not materialised
+       in occurrences *)
+    ( "exec color absent at clap, explicit auto binds",
+      one [ "exec"; "hi" ] "color" = None
+      && one [ "exec"; "--color"; "auto"; "hi" ] "color"
+         = Some "auto" );
+    ( "exec color bogus duplicate and missing wording",
+      is_error_with [ "exec"; "--color"; "bogus"; "hi" ]
+        "error: invalid value 'bogus' for '--color <COLOR>'"
+      && is_error_with
+           [ "exec"; "--color"; "always"; "--color"; "never";
+             "hi" ]
+           "error: the argument '--color <COLOR>' cannot be \
+            used multiple times"
+      && is_error_with [ "exec"; "--color" ]
+           "error: a value is required for '--color <COLOR>' \
+            but none was supplied" );
+    ( "exec output last message binds and duplicate",
+      one [ "exec"; "-o"; "out.txt"; "hi" ] "last_message_file"
+      = Some "out.txt"
+      && one [ "exec"; "--output-last-message=other.txt"; "hi" ]
+           "last_message_file"
+         <> one [ "exec"; "-o"; "out.txt"; "hi" ]
+              "last_message_file"
+      && is_error_with [ "exec"; "-o"; "a"; "-o"; "b"; "hi" ]
+           "error: the argument '--output-last-message <FILE>' \
+            cannot be used multiple times" );
+    ( "exec output schema binds and changes",
+      one [ "exec"; "--output-schema"; "s.json"; "hi" ]
+        "output_schema"
+      = Some "s.json"
+      && one [ "exec"; "--output-schema"; "t.json"; "hi" ]
+           "output_schema"
+         <> one [ "exec"; "--output-schema"; "s.json"; "hi" ]
+              "output_schema" );
+    ( "exec session flags toggle, root ephemeral rejects",
+      flag [ "exec"; "--skip-git-repo-check"; "hi" ]
+        "skip_git_repo_check"
+      && flag [ "exec"; "--ephemeral"; "hi" ] "ephemeral"
+      && flag [ "exec"; "--ignore-user-config"; "hi" ]
+           "ignore_user_config"
+      && flag [ "exec"; "--ignore-rules"; "hi" ] "ignore_rules"
+      && not (flag [ "exec"; "hi" ] "ephemeral")
+      && is_error_with [ "--ephemeral"; "hi" ]
+           "error: unexpected argument '--ephemeral' found" );
+    ( "exec thread source free value binds and changes",
+      one [ "exec"; "--thread-source"; "foo"; "hi" ]
+        "thread_source"
+      = Some "foo"
+      && one [ "exec"; "--thread-source"; "bar"; "hi" ]
+           "thread_source"
+         <> one [ "exec"; "--thread-source"; "foo"; "hi" ]
+              "thread_source" );
+    ( "exec cyber access program binds, bogus wording",
+      one
+        [ "exec"; "--cyber-access-program"; "standard"; "hi" ]
+        "cyber_access_program"
+      = Some "standard"
+      && one
+           [ "exec"; "--cyber-access-program"; "daybreak_red";
+             "hi" ]
+           "cyber_access_program"
+         <> one
+              [ "exec"; "--cyber-access-program"; "standard";
+                "hi" ]
+              "cyber_access_program"
+      && is_error_with
+           [ "exec"; "--cyber-access-program"; "bogus"; "hi" ]
+           "error: invalid value 'bogus' for \
+            '--cyber-access-program <PROGRAM>'" );
+    (* source exec --remote (exec_remote, global) is newer
+       than oracle 0.164.0-alpha.9, which rejects it as
+       unexpected -- version drift registered, not a
+       defect, so this pins the source binding *)
+    ( "exec remote source binding, oracle drift",
+      one [ "exec"; "--remote"; "ws://127.0.0.1:9"; "hi" ]
+        "exec_remote"
+      = Some "ws://127.0.0.1:9"
+      && one [ "exec"; "--remote"; "unix://"; "hi" ]
+           "exec_remote"
+         <> one [ "exec"; "--remote"; "ws://127.0.0.1:9"; "hi" ]
+              "exec_remote" );
+    ( "image attached short form binds",
+      all [ "-ia.png"; "hi" ] "images" = [ "a.png" ]
+      && all [ "-ib.png"; "hi" ] "images"
+         <> all [ "-ia.png"; "hi" ] "images" );
+    ( "remote equal form binds same as separate",
+      one [ "--remote=ws://127.0.0.1:9"; "hi" ] "remote"
+      = one [ "--remote"; "ws://127.0.0.1:9"; "hi" ] "remote"
+      && one [ "--remote=ws://127.0.0.1:9"; "hi" ] "remote"
+         = Some "ws://127.0.0.1:9" );
   ]

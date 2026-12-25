@@ -9843,3 +9843,119 @@ live-test surface); helper dot data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 70: live-test helper-body comma surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-69 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand,
+exclamation, angle-bracket, sigil, underscore,
+self/Self, mut, path-separator and dot surfaces, but
+no round registered every comma the 141 helper fns
+themselves spell in-body -- round 56 entered only the
+251 trailing commas and counted the other 1,380
+separators outside its taxonomy.  This round
+transcribes that surface 1:1 per helper, in body
+order, over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included, attribute spans and
+signature commas excluded; fn census reconciles
+exactly 565 = 424 cases + 141 helpers, row set and
+order equal the round-20 Helper_fn set and the
+round-69 rows with async agreement; extractor
+validated against known totals :: 1,206, ? 580, @ 1,
+79 standalone underscores, 57 self, 10 Self, 123 mut,
+588 let, 191 await, 1,245 semicolons and 2,540 single
+dots): 1,631 entries in 127 helpers, the other 14
+spelling no comma in-body.  Async-led: 52 of 55 async
+helpers carry 1,188 entries against 75 of 86 sync
+carrying 443.  Domains integration 1,233/85, exec
+266/29, doctor 79/5, support 53/8; 39 files define
+helpers, 37 carry entries; max 358 in
+worktree_start_and_fork, then daemon_startup 245 --
+the two hold 603 of the 1,631.  Deepened in
+codex_cli_live_test_helper_comma_surface (1,745 lines,
+typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,418 checks incl. 19 new goldens and 23 new
+parameter differential probes, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli70/tmp).  Goldens pin every kind,
+subject and shape, the exact round-20/round-69
+row-set and order equality and async agreement,
+per-domain splits and depths.  Paren_separator 862
+in 119, Paren_trailing 150 in 63, Bracket_separator
+275 in 38, Bracket_trailing 39 in 22, Brace_separator
+220 in 31, Brace_trailing 62 in 27, Angle_separator
+23 in 11 -- no bare comma and no angle trailing comma
+anywhere, every comma inside a delimiter; the one
+closure-parameter comma (|key, _| in daemon_startup
+env.retain) sits in Brace_separator by its enclosing
+delimiter.  Subjects string 550, close-paren 478,
+close-bracket 60, try 43; next forms string 623,
+ampersand 92, close-paren 150, open-paren 36.  175
+distinct subjects, 241 distinct details.  Brace depth
+0/1/2/3/4/5/6/7/8/9 as 767/405/282/91/20/51/3/3/6/3.
+Kinds per helper: 42 one, 38 two, 18 three, 17 four,
+4 five, 5 six, 3 seven, 14 none.  Recheck of rounds
+56/69 against this extractor (registered, earlier
+rounds not rewritten): trailing 251 (paren 150,
+bracket 39, brace 62) and separators 1,380 reproduce
+round 56 term for term; row set, order and async
+flags reproduce round 69 exactly.  The comma layer is
+the unregistered surface: 1,631 commas no round
+registered as a surface, in particular the 862 paren
+separators and the 23 angle separators (subjects
+underscore 18, next anyhow 11 -- the Result<_, _>
+generic spine; the 66 generic angle opens close as
+42 single > plus 12 >>, the one remaining < the
+now() < deadline comparison).
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes, oracle-probed
+against 0.164.0-alpha.9 (help-tail parse checks, no
+inference): -i/--image binds root and exec with value
+change changing the result, repeated accumulates in
+order, comma delimiter splits, num_args 1.. greedily
+takes following positionals as images, attached short
+form binds, missing-value wording; --remote binds and
+changes with duplicate and missing-value wording,
+--remote-auth-token-env binds without --remote,
+equal form equals separate; --no-alt-screen and
+--no-daemon root-only with exec rejection, --worktree
+and --dangerously-bypass-hook-trust toggle root and
+exec; exec --json with --experimental-json alias and
+root rejection, exec --color binds/changes with
+bogus/duplicate/missing wording and the clap default
+auto applied by the consumer not materialised in
+occurrences, -o/--output-last-message and
+--output-schema bind and change with duplicate
+wording, exec --skip-git-repo-check/--ephemeral/
+--ignore-user-config/--ignore-rules toggle with root
+--ephemeral rejection, --thread-source free value,
+--cyber-access-program binds with bogus wording.
+Version drift registered, not a defect: source exec
+--remote (exec_remote, global) is newer than oracle
+0.164.0-alpha.9, which rejects it as unexpected; the
+probe pins the source binding.  No other production
+deviation found this round.  Remaining untranscribed
+cli surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper comma data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.
