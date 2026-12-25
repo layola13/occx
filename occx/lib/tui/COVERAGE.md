@@ -6867,3 +6867,80 @@ struct 1, enum 19, mod 4, type 3, static 0, trait 0
 registered only (mini/tui_input/tui_dialog/tui_notty
 shapes named in module headers); no replacement.
 Only occx/lib/tui/ files changed; not pushed.
+
+### Body-implementation round thirty-eight (tui line, 2026-12-25)
+
+Completeness deepening round thirty-seven: 350 more
+registered declarations moved to semantic 1:1 bodies --
+app declarations 229-578 of the realtime registry
+(app/tests open_agent_picker loaded threads..key_chords
+show_passive_sidebar), transcribed as ordered
+setup/act/check/snapshot step scenarios over the
+already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow
+upstream), plus executable semantic pins for the
+pure-logic assertions (guardian label/memory edits,
+closed-agent return target guard order, active-turn
+interrupt race extraction, paste line-ending
+normalization, side block wording, sparkle frame
+cycle); registry entries removed, residual
+1,094 -> 744 of 25,710 (12,060 name-present before +
+12,906 body + 744 residual), still entirely
+inline-test declarations.  New modules (semantic names,
+each <= 2000 lines, 3,932 lines total):
+
+- codex_agent_picker_memory_guardian_approval_checks
+  (381; app/tests agent picker/side/memory/guardian/
+  inactive approval 39 incl. 10 consts + enum;
+  28 scenarios).
+- codex_inactive_approval_side_fork_discard_checks
+  (457; app/tests inactive approval/side fork/discard/
+  closed-agent return 39; 39 scenarios).
+- codex_goal_reflow_feedback_turn_race_checks (438;
+  app/tests goal/reflow/feedback/turn race 39;
+  39 scenarios).
+- codex_backtrack_resume_cyber_reconnect_checks (437;
+  app/tests backtrack/resume/cyber/clear 37 + 2 mods;
+  37 scenarios).
+- codex_reconnect_navigation_backend_banner_checks
+  (456; active_reconnect/advanced_reasoning/agents
+  navigation/archived/backend banner fallback 38 +
+  enum; 38 scenarios).
+- codex_banner_recovery_backend_ownership_exit_checks
+  (464; banner recovery/backend event/ownership/
+  sessions/background exit 39; 39 scenarios).
+- codex_background_exit_task_defaults_buffered_replay_checks
+  (464; background exit/reconnect/task defaults/
+  browsing/buffered replay 39; 39 scenarios).
+- codex_cloud_rows_config_connector_width_disconnect_checks
+  (417; cloud feedback/rows/command-auth/config
+  toggles/connector policy/conversation width/copy/
+  disconnect 37 + enum + mod; 37 scenarios).
+- codex_disconnect_fork_sparkle_history_hydration_checks
+  (418; disconnect/dynamic tool/external writer fork/
+  fork roots/fresh sparkle/history hydration/home
+  cleanup/key chords 35 + 3 consts; 35 scenarios).
+
+The realtime registry keeps its tail (120 entries,
+key_chords RUSSIAN_CTRL_C..navigation_reconnect_tests);
+the app_new_session registry (624) is untouched.
+Production deviations fixed: closed_agent_return_target
+in codex_app_peer_orchestration_dispatch was a bare
+parent/root fallback -- it now follows upstream exactly
+(only ThreadClosed, active and root both present,
+pending shutdown exit for the same active thread
+suppresses the return, primary-thread shutdown returns
+None, otherwise Some (active, root)); side_fork_config
+in codex_side_thread_surface trimmed the parent model
+with OCaml String.trim (ASCII only) -- it now uses Rust
+Unicode White_Space trim, so a model name wrapped in
+NBSP/ideographic space is treated as empty exactly as
+upstream.  Host effects are explicit ordered steps;
+guard order, wording, constants and asserted outcomes
+follow upstream.  selftest +9 body checks (558 total).
+Remaining residual by kind: fn 692, const 31, struct 1,
+enum 16, mod 1, type 3, static 0, trait 0 -- all
+inline-test declarations.  ococ overlap registered
+only (mini/tui_input/tui_dialog/tui_notty shapes named
+in module headers); no replacement.  Only
+occx/lib/tui/ files changed; not committed, not pushed.

@@ -4586,6 +4586,47 @@ let () =
      List.length M.all_scenarios = 34
      && M.app_replay_agent_picker_pin
      && M.notifyondrop_decl <> "");
+  check "body agent picker memory guardian approval checks"
+    (let module M = Codex_agent_picker_memory_guardian_approval_checks in
+     List.length M.all_scenarios = 28
+     && M.agent_picker_memory_guardian_approval_pin
+     && M.duringopen_decl <> "");
+  check "body inactive approval side fork discard checks"
+    (let module M = Codex_inactive_approval_side_fork_discard_checks in
+     List.length M.all_scenarios = 39
+     && M.inactive_approval_side_fork_discard_pin);
+  check "body goal reflow feedback turn race checks"
+    (let module M = Codex_goal_reflow_feedback_turn_race_checks in
+     List.length M.all_scenarios = 39
+     && M.goal_reflow_feedback_turn_race_pin);
+  check "body backtrack resume cyber reconnect checks"
+    (let module M = Codex_backtrack_resume_cyber_reconnect_checks in
+     List.length M.all_scenarios = 37
+     && M.backtrack_resume_cyber_reconnect_pin
+     && M.active_reconnect_decl <> "");
+  check "body reconnect navigation backend banner checks"
+    (let module M = Codex_reconnect_navigation_backend_banner_checks in
+     List.length M.all_scenarios = 38
+     && M.reconnect_navigation_backend_banner_pin
+     && M.delivery_decl <> "");
+  check "body banner recovery backend ownership exit checks"
+    (let module M = Codex_banner_recovery_backend_ownership_exit_checks in
+     List.length M.all_scenarios = 39
+     && M.banner_recovery_backend_ownership_exit_pin);
+  check "body background exit task defaults buffered replay checks"
+    (let module M = Codex_background_exit_task_defaults_buffered_replay_checks in
+     List.length M.all_scenarios = 39
+     && M.background_exit_task_defaults_buffered_replay_pin);
+  check "body cloud rows config connector width disconnect checks"
+    (let module M = Codex_cloud_rows_config_connector_width_disconnect_checks in
+     List.length M.all_scenarios = 37
+     && M.cloud_rows_config_connector_width_disconnect_pin
+     && M.cloudnavigation_decl <> "");
+  check "body disconnect fork sparkle history hydration checks"
+    (let module M = Codex_disconnect_fork_sparkle_history_hydration_checks in
+     List.length M.all_scenarios = 35
+     && M.disconnect_fork_sparkle_history_hydration_pin
+     && M.stack_size_decl <> "");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

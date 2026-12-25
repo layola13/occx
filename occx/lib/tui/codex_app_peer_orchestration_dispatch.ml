@@ -243,8 +243,21 @@ let should_stop_waiting ~session_arrived ~thread_closed
 let should_prompt_paused_goal ~startup_resume ~goal_paused =
   startup_resume && goal_paused
 
-let closed_agent_return_target ~parent ~root =
-  match parent with Some _ -> parent | None -> root
+(* Upstream closed_agent_return_target: only a
+   ThreadClosed notification for a non-root active
+   thread returns (active, root); a pending shutdown
+   exit for that same active thread suppresses the
+   return (the user-requested shutdown must exit). *)
+let closed_agent_return_target ~is_thread_closed ~active
+    ~root ~pending_shutdown_exit =
+  if not is_thread_closed then None
+  else
+    match (active, root) with
+    | Some active_id, Some root_id
+      when pending_shutdown_exit <> Some active_id
+           && active_id <> root_id ->
+        Some (active_id, root_id)
+    | _ -> None
 
 (* ---- input.rs: key routing order ---- *)
 (* Overlay owns input first; then key chords (pending

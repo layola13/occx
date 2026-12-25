@@ -927,22 +927,39 @@
    codex_test_support_app_replay_checks,
    codex_app_replay_agent_picker_checks.
    Residual is 1,094.
+   Body round thirty-eight (completeness deepening
+   round thirty-seven): 350 more (app/tests
+   open_agent_picker loaded threads..key_chords
+   show_passive_sidebar) moved to semantic 1:1
+   bodies; production fixes in
+   closed_agent_return_target guard order and
+   side_fork_config Unicode trim.  Modules
+   codex_agent_picker_memory_guardian_approval_checks,
+   codex_inactive_approval_side_fork_discard_checks,
+   codex_goal_reflow_feedback_turn_race_checks,
+   codex_backtrack_resume_cyber_reconnect_checks,
+   codex_reconnect_navigation_backend_banner_checks,
+   codex_banner_recovery_backend_ownership_exit_checks,
+   codex_background_exit_task_defaults_buffered_replay_checks,
+   codex_cloud_rows_config_connector_width_disconnect_checks,
+   codex_disconnect_fork_sparkle_history_hydration_checks.
+   Residual is 744.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 12556
-let declarations_registered_residual = 1094
+let declarations_body_implemented_after_registry = 12906
+let declarations_registered_residual = 744
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (12556 implemented):
-   fn 1023, const 44, struct 1, enum 19, mod 4, type 3,
+(* Residual by kind after body rounds (12906 implemented):
+   fn 692, const 31, struct 1, enum 16, mod 1, type 3,
    static 0, trait 0. *)
 let residual_kinds =
-  [ ("fn", 1023); ("const", 44); ("struct", 1);
-    ("enum", 19); ("mod", 4); ("type", 3);
+  [ ("fn", 692); ("const", 31); ("struct", 1);
+    ("enum", 16); ("mod", 1); ("type", 3);
     ("static", 0); ("trait", 0) ]
 
 let residual_modules =
@@ -955,7 +972,7 @@ let residual_modules =
     ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 0);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 0);
     ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 0);
-    ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 470);
+    ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 120);
     ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 624);
     ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 0);
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 0);

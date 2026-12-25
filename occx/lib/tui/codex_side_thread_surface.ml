@@ -548,7 +548,7 @@ type fork_config = {
 
 let side_fork_config config ~parent_model ~reasoning_effort ~service_tier =
   { model =
-      (if String.trim parent_model = "" then config.model
+      (if Codex_markdown_table_render.trim_whitespace parent_model = "" then config.model
        else Some parent_model);
     reasoning_effort; service_tier; daybreak_enabled = false }
 
