@@ -643,25 +643,30 @@ let find_system_bwrap_in_path ?path_env () =
     ~program:system_bwrap_program ~cwd:"/"
     ~writable_roots:(Some []) ~full_disk_write:false ()
 
-(* bundled_bwrap.rs::legacy_candidates_for_exe *)
+(* bundled_bwrap.rs::legacy_candidates_for_exe.  Rust Path::parent
+   semantics: parent of "/" is None (no duplicate candidate for an
+   exe directly under /), parent of a bare name is Some("") and
+   joins stay relative without a ./ prefix. *)
 let bundled_bwrap_candidates ~exe =
-  let exe_dir =
-    match String.rindex_opt exe '/' with
-    | Some 0 -> "/"
-    | Some i -> String.sub exe 0 i
-    | None -> "."
+  let path_parent path =
+    if path = "" || path = "/" then None
+    else
+      match String.rindex_opt path '/' with
+      | None -> Some ""
+      | Some 0 -> Some "/"
+      | Some i -> Some (String.sub path 0 i)
   in
-  let parent =
-    match String.rindex_opt exe_dir '/' with
-    | Some 0 -> Some "/"
-    | Some i -> Some (String.sub exe_dir 0 i)
-    | None -> None
+  let path_join dir name =
+    if dir = "" then name else join dir name
   in
-  [ join (join exe_dir "codex-resources") "bwrap" ]
-  @ (match parent with
-     | Some p -> [ join (join p "codex-resources") "bwrap" ]
-     | None -> [])
-  @ [ join exe_dir "bwrap" ]
+  match path_parent exe with
+  | None -> []
+  | Some exe_dir ->
+      [ path_join (path_join exe_dir "codex-resources") "bwrap" ]
+      @ (match path_parent exe_dir with
+         | Some p -> [ path_join (path_join p "codex-resources") "bwrap" ]
+         | None -> [])
+      @ [ path_join exe_dir "bwrap" ]
 
 let find_bundled_bwrap_for_exe ~exe =
   List.find_opt is_executable_file (bundled_bwrap_candidates ~exe)
@@ -711,18 +716,26 @@ let capabilities_of_help_text text =
 
 let probe_system_bwrap_capabilities program =
   (* Probe-binary capture without a shell; PATH-search shape follows
-     ococ lib/platform.ml [which] (util/which.ts transcription). *)
+     ococ lib/platform.ml [which] (util/which.ts transcription).
+     launcher.rs checks stdout OR stderr for every capability flag,
+     so both streams are captured merged: a bwrap printing --help
+     to stderr is not unsupported. *)
   try
-    let ic =
-      Unix.open_process_args_in program [| program; "--help" |]
+    let read_fd, write_fd = Unix.pipe () in
+    let pid =
+      Unix.create_process program [| program; "--help" |] Unix.stdin
+        write_fd write_fd
     in
+    Unix.close write_fd;
+    let ic = Unix.in_channel_of_descr read_fd in
     let buf = Buffer.create 4096 in
     (try
        while true do
          Buffer.add_channel buf ic 4096
        done
      with End_of_file -> ());
-    ignore (Unix.close_process_in ic);
+    close_in ic;
+    ignore (Unix.waitpid [] pid);
     capabilities_of_help_text (Buffer.contents buf)
   with _ -> None
 

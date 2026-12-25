@@ -15391,6 +15391,284 @@ let () =
         = None
      && A.guardian_review_count_metric = "codex.guardian.review");
 
+  check "linux bwrap bundled digest negative probes round44"
+    (let module A = Codex_linux_bwrap_launcher_constraint_semantics in
+     let metadata path =
+       if path = "/opt/codex/codex-resources/bwrap" then Some (true, 0o755)
+       else if path = "/opt/codex/bwrap" then Some (true, 0o644)
+       else None
+     in
+     (* Legacy candidate order; non-executable bundle skipped. *)
+     A.legacy_candidates_for_exe "/opt/codex/bin/codex" (Some "/bazel/bwrap")
+     = [ "/opt/codex/bin/codex-resources/bwrap";
+         "/opt/codex/codex-resources/bwrap"; "/opt/codex/bin/bwrap";
+         "/bazel/bwrap" ]
+     (* Deviation fix: no duplicate under /, no ./ for bare name. *)
+     && Codex_bwrap.bundled_bwrap_candidates ~exe:"/codex"
+        = [ "/codex-resources/bwrap"; "/bwrap" ]
+     && Codex_bwrap.bundled_bwrap_candidates ~exe:"codex"
+        = [ "codex-resources/bwrap"; "bwrap" ]
+     && A.find_legacy_for_exe ~metadata "/opt/codex/bin/codex" None
+        = Some "/opt/codex/codex-resources/bwrap"
+     (* Install-context candidate wins only when executable. *)
+     && A.find_program ~metadata
+          ~bundled_resource:(Some "/opt/codex/bwrap")
+          ~exe:"/opt/codex/bin/codex" ~bazel_candidate:None
+        = Some "/opt/codex/codex-resources/bwrap"
+     (* Hex/digest: mismatch and malformed are rejected verbatim. *)
+     && A.parse_sha256_hex (String.make 64 'a')
+        = Ok (String.make 32 '\170')
+     && (match A.parse_sha256_hex "abc" with
+         | Error "expected 64 hex characters, got 3" -> true
+         | _ -> false)
+     && (match
+           A.verify_digest
+             ~read_chunk:(let sent = ref false in
+                          fun () ->
+                            if !sent then Ok ""
+                            else begin sent := true; Ok "bytes" end)
+             ~sha256:(fun _ -> String.make 32 '\001')
+             (Some (String.make 32 '\002')) "/x/bwrap"
+         with
+         | Error msg ->
+             Codex_bwrap.contains msg "digest mismatch for /x/bwrap"
+         | Ok () -> false)
+     (* No expected digest: Ok without reading (negative: reader
+        must not be consulted). *)
+     && A.verify_digest
+          ~read_chunk:(fun () -> Error "must not read")
+          ~sha256:(fun _ -> String.make 32 '\000') None "/x/bwrap"
+        = Ok ()
+     (* Seal gates: oversized and digest-less bundles refused. *)
+     && (match
+           A.seal_bundled_bwrap ~expected:(Some (String.make 32 '\001'))
+             ~size:(A.bundled_bwrap_max_bytes + 1)
+             ~access_exec:(fun () -> Ok ()) ~rlimit_fsize:(fun () -> Ok max_int)
+             ~verify_bounded:(fun _ _ -> Ok 0)
+             ~memfd_create:(fun ~exec:_ -> Ok 9)
+             ~copy_and_seal:(fun _ -> Ok ())
+             ~verify_image:(fun _ _ -> Ok ()) ~reopen:(fun fd -> Ok fd)
+             ~move_fd_above_stdio:(fun fd -> Ok fd) ~path:"/x/bwrap"
+         with
+         | A.Seal_error { A.message = "bundled bwrap exceeds 8 MiB"; _ } ->
+             true
+         | _ -> false)
+     (* Launcher exec: digest mismatch exits 8, never execs. *)
+     && (match
+           A.bundled_launcher_exec
+             ~open_file:(fun _ -> Ok 9)
+             ~verify:(fun _ _ _ -> Error "mismatch")
+             ~expected:None ~program:"/x/bwrap" ~argv:[ "bwrap" ]
+             ~preserved_files:[]
+         with
+         | A.Bundled_exec_exit (8, "mismatch") -> true
+         | _ -> false)
+     (* Capabilities may arrive on stderr alone. *)
+     && (match
+           A.system_bwrap_capabilities ~stdout:""
+             ~stderr:"--as-pid-1 --perms --bind-fd"
+         with
+         | Some caps ->
+             caps.Codex_bwrap.supports_perms
+             && not caps.Codex_bwrap.supports_fd_binds
+         | None -> false));
+
+  check "linux bwrap launcher constraint negative probes round44"
+    (let module A = Codex_linux_bwrap_launcher_constraint_semantics in
+     let module B = Codex_bwrap in
+     (* Mount verification refused without the trusted inner stage;
+        user command flags after -- do not count. *)
+     A.insert_mount_verification
+       [ "bwrap"; "--"; "codex"; "--"; "--apply-seccomp-then-exec" ]
+       [ "--verify-fd-mount"; "9:/x" ]
+     = Error "descriptor-backed mounts require the trusted inner sandbox stage"
+     && A.insert_mount_verification
+          [ "bwrap"; "--"; "codex"; "--apply-seccomp-then-exec"; "--"; "sh" ]
+          [ "--verify-fd-mount"; "9:/x" ]
+        = Ok
+            [ "bwrap"; "--"; "codex"; "--verify-fd-mount"; "9:/x";
+              "--apply-seccomp-then-exec"; "--"; "sh" ]
+     (* Relative mount destination and stdio fd rejected at render. *)
+     && (match
+           A.render_argv ~fd_binds:true
+             ~mounts:[ B.at (B.Read (B.Path "/etc")) "relative" ]
+             ~args:[ "bwrap"; "--die-with-parent" ]
+             ~insert_verification:A.insert_mount_verification
+         with
+         | Error { A.message = "relative sandbox mount destination"; _ } ->
+             true
+         | _ -> false)
+     (* Hidden proc access never pins; inherited identity mismatch
+        does not pin; fresh pins after the separator. *)
+     && A.pin_if_visible ~proc_access:A.Proc_hidden ~fd:9
+          ~fd_identity:(Some (1, 2)) ~exe_identity:(Some (1, 2))
+          [ "bwrap"; "--"; "codex" ]
+        = Ok (false, [ "bwrap"; "--"; "codex" ])
+     && A.pin_if_visible ~proc_access:A.Proc_inherited ~fd:9
+          ~fd_identity:(Some (1, 2)) ~exe_identity:(Some (1, 3))
+          [ "bwrap"; "--"; "codex" ]
+        = Ok (false, [ "bwrap"; "--"; "codex" ])
+     && A.pin_if_visible ~proc_access:A.Proc_fresh ~fd:9
+          ~fd_identity:None ~exe_identity:None [ "bwrap"; "--"; "codex"; "x" ]
+        = Ok
+            ( true,
+              [ "bwrap"; "--"; "/proc/self/fd/9"; "--inner-exe-fd=9"; "x" ] )
+     (* Launcher gates: require_system and native-fd panics, sealed
+        rejection exits 8; none fall back to unavailable. *)
+     && (match
+           A.initialize_bwrap_launcher_decision ~system_candidate:None
+             ~require_system:true ~bundled_sealed:None
+             ~require_sealed_bundle:false ~bundled_bwrap_rejected:false
+             ~fd_mounts:A.Allow_legacy ~bundled_program:(Some "/x/bwrap")
+         with
+         | A.Initialize_panic _ -> true
+         | _ -> false)
+     && (match
+           A.initialize_bwrap_launcher_decision ~system_candidate:None
+             ~require_system:false ~bundled_sealed:None
+             ~require_sealed_bundle:true ~bundled_bwrap_rejected:true
+             ~fd_mounts:A.Allow_legacy ~bundled_program:None
+         with
+         | A.Initialize_exit (8, _) -> true
+         | _ -> false)
+     && (match
+           A.initialize_bwrap_launcher_decision ~system_candidate:None
+             ~require_system:false ~bundled_sealed:None
+             ~require_sealed_bundle:false ~bundled_bwrap_rejected:false
+             ~fd_mounts:A.Require_native ~bundled_program:None
+         with
+         | A.Initialize_panic _ -> true
+         | _ -> false)
+     (* System bwrap without fd binds is skipped under Require_native
+        but accepted under Allow_legacy. *)
+     && (let system =
+           { A.program = "/usr/bin/bwrap"; supports_argv0 = true;
+             supports_fd_binds = false }
+         in
+         match
+           ( A.initialize_bwrap_launcher_decision
+               ~system_candidate:(Some (system, "/usr/bin/bwrap"))
+               ~require_system:false ~bundled_sealed:None
+               ~require_sealed_bundle:false ~bundled_bwrap_rejected:false
+               ~fd_mounts:A.Require_native
+               ~bundled_program:(Some "/x/bwrap"),
+             A.initialize_bwrap_launcher_decision
+               ~system_candidate:(Some (system, "/usr/bin/bwrap"))
+               ~require_system:false ~bundled_sealed:None
+               ~require_sealed_bundle:false ~bundled_bwrap_rejected:false
+               ~fd_mounts:A.Allow_legacy ~bundled_program:None )
+         with
+         | A.Initialize_launcher (A.Launcher_bundled "/x/bwrap"),
+           A.Initialize_launcher (A.Launcher_system _) -> true
+         | _ -> false)
+     (* exec_bwrap: --as-pid-1 only for pre-separator --unshare-pid;
+        unavailable panics verbatim. *)
+     && (match
+           A.exec_bwrap ~launcher:A.Launcher_unavailable
+             ~transparent_tcp:false
+             ~render:(fun _ -> Ok [ "bwrap"; "--unshare-pid"; "--"; "sh" ])
+         with
+         | A.Exec_unavailable_panic msg ->
+             msg = B.bubblewrap_unavailable_message
+         | _ -> false)
+     && (match
+           A.exec_bwrap
+             ~launcher:(A.Launcher_bundled "/x/bwrap")
+             ~transparent_tcp:false
+             ~render:(fun native ->
+               if native then
+                 Ok [ "bwrap"; "--unshare-pid"; "--"; "sh"; "--unshare-pid" ]
+               else Error "fd binds must stay native for bundled")
+         with
+         | A.Exec_bundled
+             ( "/x/bwrap",
+               [ "bwrap"; "--as-pid-1"; "--unshare-pid"; "--"; "sh";
+                 "--unshare-pid" ] ) -> true
+         | _ -> false));
+
+  check "linux seccomp and candidate negative probes round44"
+    (let module A = Codex_linux_bwrap_launcher_constraint_semantics in
+     let module S = Codex_seccomp in
+     (* Restricted: connect/ptrace/io_uring denied, AF_INET socket
+        denied, AF_UNIX socket allowed (system interception). *)
+     A.seccomp_denies A.Restricted ~nr:S.sys_connect ~args:[]
+     && A.seccomp_denies A.Restricted ~nr:S.sys_ptrace ~args:[]
+     && A.seccomp_denies A.Restricted ~nr:S.sys_io_uring_setup ~args:[]
+     && A.seccomp_denies A.Restricted ~nr:S.sys_socket
+          ~args:[ Int64.of_int S.af_inet ]
+     && not
+          (A.seccomp_denies A.Restricted ~nr:S.sys_socket
+             ~args:[ Int64.of_int S.af_unix ])
+     (* VmSocketRestricted: AF_VSOCK denied, AF_INET and connect
+        allowed, io_uring still denied. *)
+     && A.seccomp_denies A.Vm_socket_restricted ~nr:S.sys_socket
+          ~args:[ Int64.of_int S.af_vsock ]
+     && not
+          (A.seccomp_denies A.Vm_socket_restricted ~nr:S.sys_socket
+             ~args:[ Int64.of_int S.af_inet ])
+     && not (A.seccomp_denies A.Vm_socket_restricted ~nr:S.sys_connect ~args:[])
+     && A.seccomp_denies A.Vm_socket_restricted ~nr:S.sys_io_uring_enter
+          ~args:[]
+     (* Managed network stays fail-closed under full network. *)
+     && A.should_install_network_seccomp ~network_enabled:true
+          ~allow_network_for_proxy:true
+     && not
+          (A.should_install_network_seccomp ~network_enabled:true
+             ~allow_network_for_proxy:false)
+     (* Candidate rejection: writable, under-cwd, checkout and
+        replaceable hits skipped; clean hit accepted; failed policy
+        resolution disqualifies everything. *)
+     && (let clean =
+           { A.facts_candidate =
+               { A.lookup = "/usr/bin/bwrap";
+                 resolved_alias = "/usr/bin/bwrap";
+                 program = "/usr/bin/bwrap" };
+             lookup_replaceable = false; alias_under_cwd = false;
+             alias_writable = false; alias_replaceable = false;
+             program_under_cwd = false; program_writable = false;
+             program_replaceable = false; program_host_modifiable = false;
+             checkout_ancestor = false }
+         in
+         let writable =
+           { clean with
+             A.facts_candidate =
+               { A.lookup = "/home/u/bin/bwrap";
+                 resolved_alias = "/home/u/bin/bwrap";
+                 program = "/home/u/bin/bwrap" };
+             program_writable = true }
+         in
+         let checkout =
+           { clean with
+             A.program_host_modifiable = true; checkout_ancestor = true }
+         in
+         A.find_system_bwrap_in_path ~cwd_is_root:false
+           ~policy_resolution_failed:false [ writable; checkout; clean ]
+         = Some "/usr/bin/bwrap"
+         && A.find_system_bwrap_in_path ~cwd_is_root:false
+              ~policy_resolution_failed:true [ clean ]
+            = None
+         && A.find_system_bwrap_in_path ~cwd_is_root:false
+              ~policy_resolution_failed:false [ writable; checkout ]
+            = None)
+     (* Warnings: WSL1 beats missing; namespace failure warns;
+        spawn/timeout probe outcomes do not. *)
+     && A.proc_version_indicates_wsl1 "Linux version 5.15 Microsoft"
+     && not
+          (A.proc_version_indicates_wsl1
+             "Linux version 5.15 microsoft-standard-WSL2")
+     && A.system_bwrap_warning_for_path ~wsl1:true
+          ~has_user_namespace_access:(fun _ -> true) None
+        = Some A.wsl1_bwrap_warning
+     && not
+          (A.system_bwrap_has_user_namespace_access A.Probe_timeout)
+        = false
+     && A.system_bwrap_has_user_namespace_access
+          (A.Probe_exited
+             { success = false;
+               stderr = "setting up uid map: Permission denied" })
+        = false
+     && A.system_bwrap_has_user_namespace_access A.Probe_spawn_error);
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

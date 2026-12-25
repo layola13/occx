@@ -6836,3 +6836,73 @@ guardian 0, guardian-context 0, network-proxy 5,
 linux-sandbox 9, sandboxing 5, execpolicy-rules 6, bwrap
 build 2, mxc 2; next sweep linux-sandbox + sandboxing
 cluster.  No push (integrator).
+
+## Completeness deepening round 44: linux bwrap launcher constraint (2026-12-25)
+
+Census at ad54aa69 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Rounds 22-43 deepened every guardian
+production surface; round 43 left linux-sandbox + sandboxing as
+the next sweep.  A no-definition sweep (upstream non-test fn
+names with no same-name let in occx/lib/sandbox) concentrated in
+linux-sandbox/{bundled_bwrap,launcher,inner_exe,mounts,seccomp}
+and sandboxing/bwrap.rs; deepened that constraint cluster, 57
+bodies semantic 1:1 in
+codex_linux_bwrap_launcher_constraint_semantics.ml (1,097 lines,
+semantic name, <= 2,000): bundled_bwrap 16 (prepare/seal with
+8 MiB cap, same-inode exec check, bounded reads, RLIMIT_FSIZE
+authenticate-then-Unsupported, memfd EXEC/INVAL retry and
+NOSYS/ACCESS/PERM Unsupported mapping, seal flags, verify,
+reopen; launcher/running/find_program/find_for_install_context/
+find_legacy/legacy_candidates/is_executable_file;
+expected_sha256 null-digest and malformed-panic rules;
+verify_digest read/mismatch wording; parse_sha256_hex/
+bytes_to_hex; launcher exec exit 8 on mismatch; exec_file fd
+path), inner_exe pin_if_visible (Hidden never, Inherited
+dev+ino identity), mounts Op::mode/at + render_argv splice after
+--die-with-parent, launcher 10 (exec_bwrap native-fd-binds and
+--as-pid-1 insertion, insert_mount_verification trusted-stage
+gate, initialize selection order with require_system /
+sealed-bundle exit 8 / Require_native panics and OnceLock
+single-run, preferred panics pre-init, capabilities stdout-or-
+stderr with --perms required, exec_system_bwrap), seccomp 7
+(apply mode incl. VmSocketRestricted fallback and
+no_new_privs-before-filter, should_install fail-closed under
+managed network, deny/add_syscall_rules x32 expansion over the
+verified Codex_seccomp table), sandboxing/bwrap 20 (warning
+selection WSL1 > missing > user-namespace, proc_version WSL1
+marker parsing, probe outcome decision, candidate
+host_modifiable/host_writable/host_can_replace_entry,
+find_candidate rejection core: relative/replaceable/under-cwd/
+writable/checkout hits skipped, failed policy resolution
+disqualifies the whole lookup, sticky/owner/faccessat2 rules).
+Constraint-type surface: selftest carries negative probes
+(system-interception assertions) -- digest mismatch/oversized/
+non-executable bundle rejected, relative mount destination
+rejected, verification flags refused without the trusted stage,
+Hidden proc never pins, launcher gates panic/exit 8 instead of
+falling back, seccomp Restricted denies connect/ptrace/io_uring
+and AF_INET socket while allowing AF_UNIX, VmSocketRestricted
+denies AF_VSOCK only, agent-modifiable/checkout candidates
+skipped.  Production deviations fixed in codex_bwrap.ml:
+bundled_bwrap_candidates duplicated /codex-resources/bwrap for
+an exe under / and prefixed ./ for a bare exe name (Rust
+Path::parent semantics now), and probe_system_bwrap_capabilities
+read only stdout where launcher.rs checks stdout OR stderr, so
+help-on-stderr bwrap was rejected as unsupported (both streams
+now captured merged).  Host effects (open/metadata, memfd
+sealing, execv, spawn/probe, statx, faccessat2, policy
+resolution, SHA-256, prctl/seccomp install) enter as injected
+fields/callbacks; no platform arms, platform_verified = false.
+Approximations in module header (string paths with Rust
+parent/join shapes, io error kind/message pairs, OCaml int).
+ococ overlap registered only: platform.ml which-shape already
+noted in codex_bwrap.ml, no ococ bwrap launcher code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox44 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r44 selftest exe green;
+selftest 429 checks, all pass (426 + 3 new).  Remaining
+absent-by-name: network-proxy 5, linux-sandbox bwrap.rs
+filesystem-arg helpers + linux_run_main supervisors, sandboxing
+manager/policy_transforms/seatbelt residual, execpolicy-rules
+6, mxc 2; next sweep linux_run_main + sandboxing manager
+cluster.  No push (integrator).
