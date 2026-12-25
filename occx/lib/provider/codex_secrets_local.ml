@@ -48,15 +48,32 @@ let secrets_file_to_json f =
     [ ("version", J.int f.version);
       ("secrets", J.obj (List.map (fun (k, v) -> (k, J.str v)) sorted)) ]
 
+(* Strict SecretsFile decode: version is a u8, secrets a
+   string map; missing/mistyped fields fail, duplicate map
+   keys keep the last value. *)
 let secrets_file_of_json j =
-  match (J.get_int "version" j, J.get "secrets" j) with
-  | Some version, Some (J.Obj fields) ->
-      let secrets =
-        List.filter_map
-          (fun (k, v) -> match v with J.Str s -> Some (k, s) | _ -> None)
-          fields
+  match j with
+  | J.Obj fields -> (
+      let version =
+        match List.assoc_opt "version" fields with
+        | Some (J.Num raw)
+          when raw <> ""
+               && String.for_all (fun c -> c >= '0' && c <= '9') raw -> (
+            match int_of_string_opt raw with
+            | Some value when value <= 255 -> Some value
+            | _ -> None)
+        | _ -> None
       in
-      Some { version; secrets }
+      match (version, List.assoc_opt "secrets" fields) with
+      | Some version, Some (J.Obj entries) ->
+          let rec collect acc = function
+            | [] -> Some (List.rev acc)
+            | (k, J.Str s) :: rest ->
+                collect ((k, s) :: List.remove_assoc k acc) rest
+            | _ -> None
+          in
+          Option.map (fun secrets -> { version; secrets }) (collect [] entries)
+      | _ -> None)
   | _ -> None
 
 (* lib.rs compute_keyring_account / environment_id_from_cwd *)

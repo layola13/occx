@@ -84,18 +84,27 @@ let load_cache codex_home =
           | Error e -> Error e)
     with Sys_error e -> Error e
 
+(* save_file (cache.rs): create_dir_all(parent), pretty JSON
+   written directly to the cache path, no trailing newline. *)
 let store_cache codex_home entry =
+  let rec mkdir_all path =
+    if path = "" || path = "." || path = "/" || Sys.file_exists path then ()
+    else begin
+      mkdir_all (Filename.dirname path);
+      try Unix.mkdir path 0o777
+      with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+    end
+  in
   try
-    if not (Sys.file_exists codex_home) then Unix.mkdir codex_home 0o700;
     let path = M.cache_path codex_home in
-    let tmp = path ^ ".tmp" in
-    let oc = open_out_bin tmp in
+    mkdir_all (Filename.dirname path);
+    let oc = open_out_bin path in
     output_string oc (J.to_string_pretty (M.cache_entry_to_json entry));
-    output_string oc "\n";
     close_out oc;
-    Unix.rename tmp path;
     Ok ()
-  with Sys_error e -> Error e
+  with
+  | Sys_error e -> Error e
+  | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
 
 (* ---------- endpoint fetch (codex-api endpoint/models.rs) ----
    GET {base}/models?client_version={whole}; the response ETag
@@ -301,10 +310,9 @@ let snapshot_models manager =
     | _ -> fallback_models manager
 
 (* current/fresh_provider_catalog: identity must still match,
-   discovery must be enabled, freshness is age <= TTL (a
-   future fetched_at is fresh upstream: to_std fails only
-   when now < fetched_at, which yields None there; here the
-   age check mirrors (now - fetched_at) > TTL). *)
+   discovery must be enabled, freshness is a non-negative age
+   within TTL (upstream (now - fetched_at).to_std() fails for
+   a future fetched_at, yielding None). *)
 let current_provider_catalog manager =
   match manager.catalog_updates with
   | None -> None
@@ -319,9 +327,8 @@ let fresh_provider_catalog manager =
   match current_provider_catalog manager with
   | None -> None
   | Some catalog ->
-      if
-        Unix.gettimeofday () -. catalog.refreshed_fetched_at
-        > float_of_int M.default_model_cache_ttl_seconds
+      let age = Unix.gettimeofday () -. catalog.refreshed_fetched_at in
+      if age < 0.0 || age > float_of_int M.default_model_cache_ttl_seconds
       then None
       else Some catalog
 

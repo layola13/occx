@@ -6669,3 +6669,80 @@ points.  Overlap registered only: route/env resolution from
 Codex_http_client/Codex_platform_proxy, redirect shaping and
 zstd from Codex_http_engine, URL/host policy from
 Codex_http_client; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 33: models-manager + responses-proxy/secrets execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_models_manager_execution_semantics 1,394,
+codex_provider_proxy_secrets_execution_semantics 1,369)
+transcribe the executing layer earlier rounds left as shaping
+helpers over supplied state — models-manager whole
+(lib/config/etag/originator/model_presets/catalog state and
+origins, lookup Resolution selected ladder + outcome record,
+cache trait defaults + FileModelsCache load/store/refresh_ttl
+over the real filesystem incl. originator extension partition
+and half-TTL renewal, model_info overrides/personality strip/
+fallback descriptor, collaboration presets, manager.rs whole:
+endpoint-client defaults, settings disk/clone/live discovery,
+OpenAiModelsManager construction with bundled seed identity,
+needs/ensure initialization, catalog updates subscription,
+refreshed/fresh provider catalog, access-program confirmation,
+originator managers + refresh, discovery toggle, auth-change
+refresh deadline, snapshot/try reads, get_model_info bundled
+recovery + synthetic default + tool-search fallback, etag
+hint match/mismatch/no-baseline + model-row ladder,
+load_catalog/fetch_and_update with provider-catalog
+invalidation persistence and implicit-gateway fallback,
+apply_remote_models bundled merge + generation, try_load_cache
+identity/version/invalidated gates), StaticModelsManager whole,
+candidate prefix/namespaced lookup, construct_model_info, and
+test_support offline helpers; responses-api-proxy whole
+(Args/clap relations, auth-plan ordering, run_main ladder with
+federated initial exchange before server info, bind/write
+server info, forward POST-only gate/header filtering/auth
+failure/401 invalidation/response filtering, federated
+exchange cache/backoff/strict decode/expiry skew, GitHub OIDC
+audience replacement + subject token, dump request/tee
+write-once redaction, bounded stdin credential reader + mlock
+range) and secrets whole (name/scope/canonical key, manager
+constructors/forwarding, environment id git-root/hash arms,
+keyring account namespaces, local backend snapshot/decrypt
+cache/version/save atomic publish, passphrase load-or-create,
+list parse/filter, local_error stage/reason labels, sanitizer
+redact passes).  56+54 registry entries.  Production
+deviations fixed: fresh_provider_catalog in
+codex_models_refresh now rejects a future fetched_at (upstream
+to_std failure) and store_cache create_dir_all's the parent
+and writes pretty JSON directly without a trailing newline;
+bearer_header in codex_responses_proxy no longer strips
+line terminators from the exchanged token (exact alphabet
+only); secrets_file_of_json in codex_secrets_local is
+serde-strict (u8 version, string map, duplicate keys keep
+last).  Missing remains 0: no registry entry was removed or
+renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider33 dune
+build -j 2 --build-dir ~/workspace/.tmp-cache/build-provider-r33
+(provider selftest target) passes; codex_provider_selftest
+632 ok lines, all self-checks passed (3 new: models manager
+initialize/origin/etag match+mismatch/namespaced info/future
+not-fresh/file cache TTL renewal + originator partition/static
+fallback; proxy federated exchange/strict float expiry/bearer
+newline rejection/401 forward filtering/403 gate/audience
+replacement; secrets manager roundtrip/strict file decode/
+environment id root arms/redaction).  Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; endpoint/cache/auth/keyring/age-cipher are host
+records where upstream holds trait objects, async locks
+collapse to synchronous execution with the same ordering, and
+the proxy loopback server runs through the production seam.
+Overlap registered only: ModelInfo/preset shaping from
+Codex_models/Codex_models_refresh, candidate lookup/overrides
+from Codex_gateway_discovery, transport/age/redaction/URL
+seams from Codex_transport/Codex_age/Codex_backend/
+Codex_provider_shallow_semantics/Codex_http_client; nothing
+replaced.  ococ overlap unchanged.

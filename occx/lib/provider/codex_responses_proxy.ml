@@ -320,10 +320,21 @@ let validate_federated_upstream upstream =
     Error "workload identity requires the default OpenAI Responses endpoint"
   else Ok ()
 
+(* bearer_header (auth.rs): exact token bytes, no line-
+   terminator stripping (that is only the stdin credential
+   validator); empty/oversized/non-alphabet rejected. *)
 let bearer_header token =
-  match validate_bearer_token token with
-  | Ok token -> Ok (auth_header_prefix ^ token)
-  | Error e -> Error e
+  if
+    token = "" || String.length token > max_token_bytes
+    || not
+         (String.for_all
+            (fun c ->
+              (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+              || (c >= '0' && c <= '9')
+              || String.contains "-._~+/=" c)
+            token)
+  then Error "invalid workload identity bearer <redacted>"
+  else Ok (auth_header_prefix ^ token)
 
 let federated_exchange ~send ~subject_token state =
   match subject_token () with

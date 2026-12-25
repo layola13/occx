@@ -184,7 +184,9 @@
   codex_provider_bedrock_gcp_execution_semantics
   codex_provider_models_endpoint_execution_semantics
   codex_provider_http_pool_execution_semantics
-  codex_provider_http_transport_execution_semantics))
+  codex_provider_http_transport_execution_semantics
+  codex_provider_models_manager_execution_semantics
+  codex_provider_proxy_secrets_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

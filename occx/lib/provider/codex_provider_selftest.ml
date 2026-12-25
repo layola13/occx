@@ -14827,6 +14827,258 @@ let () =
      in
      too_large_ok && http_error_ok && bounded_diag_ok);
 
+  check "r33 models manager initialize/etag/origins/file-cache"
+    (let module MM = P.Codex_provider_models_manager_execution_semantics in
+     let module M = P.Codex_models in
+     let now = ref 1000.0 in
+     let fetches = ref 0 in
+     let base =
+       match M.bundled_models () with Ok (m :: _) -> m | _ -> assert false
+     in
+     let prov =
+       {
+         base with
+         M.slug = "prov-model";
+         display_name = "Prov";
+         visibility = M.List;
+         priority = 1;
+         model_etag = Some "m-etag";
+       }
+     in
+     let endpoint =
+       MM.make_endpoint_client ~identity:(fun () -> Some "id-1")
+         ~has_command_auth:false ~uses_codex_backend:(fun () -> true)
+         ~list_models:(fun _version ->
+           incr fetches;
+           Ok
+             {
+               MM.response_models = [ prov ];
+               response_etag = Some "cat-etag";
+               response_identity = "id-1";
+             })
+         ()
+     in
+     let manager =
+       MM.manager_new_without_cache ~now:(fun () -> !now)
+         ~client_version:"1.2.3-alpha.4" endpoint ()
+     in
+     MM.ensure_initialized manager;
+     let catalog = MM.model_catalog_with_origins manager MM.In_memory in
+     let origin_ok =
+       List.exists
+         (fun entry ->
+           entry.MM.model.M.slug = "prov-model"
+           && entry.MM.origin = MM.Provider_origin)
+         catalog
+       && !fetches = 1
+       && MM.refreshed_model_catalog manager = Some [ prov ]
+     in
+     MM.refresh_if_new_etag manager (MM.Catalog_etag "cat-etag");
+     let etag_match_ok =
+       !fetches = 1 && !(manager.MM.etag_hint_metrics) = [ "match" ]
+     in
+     MM.refresh_if_new_etag manager
+       (MM.Model_etag { slug = "prov-model"; etag = "other" });
+     let etag_mismatch_ok = !fetches = 2 in
+     let info =
+       MM.get_model_info manager "custom/prov-model-extra"
+         MM.default_models_manager_config
+     in
+     let info_ok =
+       info.MM.model.M.slug = "custom/prov-model-extra"
+       && info.MM.origin = MM.Provider_origin
+     in
+     now := 500.0;
+     let future_not_fresh = MM.fresh_provider_models manager = None in
+     now := 1000.0;
+     let dir = Printf.sprintf "/tmp/occx-r33-models-%d" (Unix.getpid ()) in
+     let cache =
+       MM.file_models_cache ~now:(fun () -> !now)
+         ~cache_path:(Filename.concat dir "models_cache.json")
+         ~cache_ttl_seconds:300.0
+     in
+     let entry =
+       {
+         M.fetched_at = 800.0;
+         etag = Some "e1";
+         client_version = Some "1.2.3";
+         identity = Some "id-1";
+         models = [ prov ];
+       }
+     in
+     let cache_ok =
+       cache.MM.cache_store entry = Ok ()
+       && (match cache.MM.cache_load "1.2.3" with
+          | Ok (Some loaded) -> loaded.M.etag = Some "e1"
+          | _ -> false)
+       && cache.MM.cache_refresh_ttl ~client_version:"1.2.3"
+            ~identity:"id-1" ~etag:"e1"
+          = Ok ()
+       && (match MM.load_cache_file (Filename.concat dir "models_cache.json") with
+          | Ok (Some loaded) -> loaded.M.fetched_at = 1000.0
+          | _ -> false)
+       && (match cache.MM.cache_for_originator P.Codex_models_refresh.Work with
+          | Some partitioned ->
+              partitioned.MM.cache_store entry = Ok ()
+              && Sys.file_exists
+                   (Filename.concat dir "models_cache.codex_work_cca.json")
+          | None -> false)
+     in
+     let static =
+       MM.static_new [ prov ] MM.Explicit_config_origin
+     in
+     let static_ok =
+       MM.static_get_default_model static (Some "missing") true = "prov-model"
+       && MM.static_get_default_model static (Some "missing") false = "missing"
+       && not (MM.static_needs_initialization static)
+     in
+     origin_ok && etag_match_ok && etag_mismatch_ok && info_ok
+     && future_not_fresh && cache_ok && static_ok && MM.registry_count = 56);
+
+  check "r33 proxy federated strict/bearer/forward/dump"
+    (let module PS = P.Codex_provider_proxy_secrets_execution_semantics in
+     let module T = P.Codex_transport in
+     let now = ref 10000.0 in
+     let send_ok _request =
+       Ok
+         {
+           T.status = 200;
+           headers = [];
+           body =
+             "{\"access_token\":\"tok.en-1\",\"token_type\":\"Bearer\",\"issued_token_type\":\"urn:ietf:params:oauth:token-type:access_token\",\"expires_in\":600,\"expires_at\":10600}";
+         }
+     in
+     let auth =
+       PS.federated_new ~provider:"prov" ~service_account:"svc"
+     in
+     let header_ok =
+       match
+         PS.auth_header_of ~now:(fun () -> !now) ~send:send_ok
+           ~subject_token:(fun () -> Ok "subject.jwt") auth
+       with
+       | Ok header -> header.PS.header_value = "Bearer tok.en-1"
+       | Error _ -> false
+     in
+     let bearer_ok =
+       PS.bearer_header "tok\n" |> Result.is_error
+       && P.Codex_responses_proxy.bearer_header "tok\n" |> Result.is_error
+       && PS.bearer_header "tok.en" = Ok "Bearer tok.en"
+     in
+     let strict_ok =
+       let send_float _request =
+         Ok
+           {
+             T.status = 200;
+             headers = [];
+             body =
+               "{\"access_token\":\"tok\",\"token_type\":\"bearer\",\"issued_token_type\":\"urn:ietf:params:oauth:token-type:access_token\",\"expires_in\":600.0,\"expires_at\":10600}";
+           }
+       in
+       let auth2 = PS.federated_new ~provider:"p" ~service_account:"s" in
+       PS.auth_header_of ~now:(fun () -> !now) ~send:send_float
+         ~subject_token:(fun () -> Ok "subject") auth2
+       |> Result.is_error
+     in
+     let forward_ok =
+       let send_401 _request =
+         Ok { T.status = 401; headers = [ ("x-keep", "1"); ("connection", "close") ]; body = "no" }
+       in
+       match
+         PS.forward_request ~now:(fun () -> !now) ~send:send_401
+           ~subject_token:(fun () -> Ok "subject") ~auth
+           ~upstream_url:PS.openai_responses_url
+           ~host_header:"api.openai.com" ~dumper:None ~meth:"POST"
+           ~path:"/v1/responses"
+           ~headers:[ ("authorization", "Bearer old"); ("x-a", "b") ]
+           ~body:"{}"
+       with
+       | PS.Forward_respond { status = 401; headers; _ } ->
+           headers = [ ("x-keep", "1") ]
+       | _ -> false
+     in
+     let gate_ok =
+       match
+         PS.forward_request ~now:(fun () -> !now) ~send:send_ok
+           ~subject_token:(fun () -> Ok "s") ~auth
+           ~upstream_url:PS.openai_responses_url ~host_header:"h"
+           ~dumper:None ~meth:"GET" ~path:"/v1/responses" ~headers:[]
+           ~body:""
+       with
+       | PS.Forward_respond { status = 403; _ } -> true
+       | _ -> false
+     in
+     let audience_ok =
+       match
+         PS.github_oidc_request_url_with_audience
+           "https://example.invalid/token?audience=old&x=1" "aud"
+       with
+       | Ok url -> url = "https://example.invalid/token?x=1&audience=aud"
+       | Error _ -> false
+     in
+     header_ok && bearer_ok && strict_ok && forward_ok && gate_ok
+     && audience_ok && PS.registry_count = 54);
+
+  check "r33 secrets manager roundtrip/strict/env/redact"
+    (let module PS = P.Codex_provider_proxy_secrets_execution_semantics in
+     let store = Hashtbl.create 4 in
+     let keyring =
+       {
+         PS.keyring_load =
+           (fun ~service ~account ->
+             Ok (Hashtbl.find_opt store (service, account)));
+         keyring_save =
+           (fun ~service ~account ~value ->
+             Hashtbl.replace store (service, account) value;
+             Ok ());
+       }
+     in
+     let home = Printf.sprintf "/tmp/occx-r33-secrets-%d" (Unix.getpid ()) in
+     let manager =
+       PS.secrets_manager_new ~codex_home:home
+         ~backend_kind:PS.Local_backend_kind ~keyring
+     in
+     let name =
+       match PS.secret_name_new " GITHUB_TOKEN " with
+       | Ok name -> name
+       | Error _ -> assert false
+     in
+     let roundtrip_ok =
+       PS.manager_set manager PS.Global name "value-1" = Ok ()
+       && PS.manager_get manager PS.Global name = Ok (Some "value-1")
+       && (match PS.manager_list manager None with
+          | Ok [ entry ] -> entry.PS.entry_name = "GITHUB_TOKEN"
+          | _ -> false)
+       && PS.manager_delete manager PS.Global name = Ok true
+       && PS.manager_get manager PS.Global name = Ok None
+     in
+     let strict_ok =
+       PS.secrets_file_of_json
+         (J.obj [ ("version", J.int 1); ("secrets", J.obj [ ("A", J.int 1) ]) ])
+       = None
+       && PS.secrets_file_of_json
+            (J.obj [ ("version", J.int 256); ("secrets", J.obj []) ])
+          = None
+       && P.Codex_secrets_local.secrets_file_of_json
+            (J.obj
+               [ ("version", J.int 1); ("secrets", J.obj [ ("A", J.int 1) ]) ])
+          = None
+     in
+     let env_ok =
+       let from_root =
+         PS.environment_id_from_cwd ~cwd:"/tmp" ~git_repo_root:(Some "/")
+       in
+       String.length from_root > 4
+       && String.sub from_root 0 4 = "cwd-"
+       && PS.environment_id_from_cwd ~cwd:"/tmp"
+            ~git_repo_root:(Some "/home/user/myrepo/")
+          = "myrepo"
+     in
+     let redact_ok =
+       PS.redact_secrets "Bearer abcdefghijklmnop" = "Bearer [REDACTED_SECRET]"
+       && PS.redact_command_history "ls -la" = "ls -la"
+     in
+     roundtrip_ok && strict_ok && env_ok && redact_ok);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
