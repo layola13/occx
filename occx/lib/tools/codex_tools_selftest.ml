@@ -21103,6 +21103,242 @@ let () =
          | Error _ -> true
          | Ok _ -> false))
 
+module Body70 =
+  Codex_tools.Codex_body_let_chained_receiver_method_call_semantics
+module Body70_core =
+  Codex_tools.Codex_core_body_let_chained_receiver_method_call_semantics
+module Body70_mcp =
+  Codex_tools.Codex_mcp_body_let_chained_receiver_method_call_semantics
+module Body70_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_let_chained_receiver_method_call_semantics
+module Body70_tools =
+  Codex_tools.Codex_tools_body_let_chained_receiver_method_call_semantics
+
+let body70_all =
+  Body70_core.all_occurrences @ Body70_mcp.all_occurrences
+  @ Body70_rmcp.all_occurrences @ Body70_tools.all_occurrences
+
+let () =
+  check "body70 chained receiver method call let bodied total 527"
+    (Body70_core.bodied_occurrences + Body70_mcp.bodied_occurrences
+     + Body70_rmcp.bodied_occurrences
+     + Body70_tools.bodied_occurrences = 527
+     && List.length body70_all = 527
+     && List.length Body70_core.all_occurrences = 144
+     && List.length Body70_mcp.all_occurrences = 54
+     && List.length Body70_rmcp.all_occurrences = 116
+     && List.length Body70_tools.all_occurrences = 213
+     && Body70.count_pattern_kind_agree body70_all = 527
+     && Body70.count_chained_receiver_method_call body70_all = 527);
+  check "body70 pattern kind totals"
+    (Body70.count_pattern_kind "ident" body70_all = 509
+     && Body70.count_pattern_kind "mut-ident" body70_all = 18
+     && Body70.count_pattern_kind "tuple" body70_all = 0
+     && Body70.count_mutable body70_all = 18);
+  check "body70 context terminator totals"
+    (Body70.count_context "after-semicolon" body70_all = 423
+     && Body70.count_context "block-head" body70_all = 72
+     && Body70.count_context "after-close-brace" body70_all = 31
+     && Body70.count_context "after-close-bracket" body70_all = 1
+     && Body70.count_terminator "semicolon" body70_all = 527);
+  check "body70 scan totals"
+    (Body70.count_test_source body70_all = 263
+     && Body70.count_single_line body70_all = 289
+     && Body70.count_binding_name "path" body70_all = 30
+     && Body70.count_binding_name "snapshot_path" body70_all = 26
+     && Body70.count_binding_name "app" body70_all = 12
+     && Body70.count_method_leaf "join" body70_all = 247
+     && Body70.count_method_leaf "is_some_and" body70_all = 36
+     && Body70.count_method_leaf "filter" body70_all = 22
+     && Body70.count_method_leaf "any" body70_all = 21
+     && Body70.count_inner_call_leaf "path" body70_all = 217
+     && Body70.count_inner_call_leaf "as_ref" body70_all = 35
+     && Body70.count_inner_call_leaf "new" body70_all = 27
+     && Body70.count_argument_count 0 body70_all = 0
+     && Body70.count_argument_count 1 body70_all = 489
+     && Body70.count_argument_count 2 body70_all = 37
+     && Body70.count_argument_count 3 body70_all = 1
+     && Body70.count_closure_argument body70_all = 179
+     && List.fold_left
+          (fun acc o -> acc + Body70.question_count o)
+          0 body70_all
+        = 19
+     && List.fold_left
+          (fun acc o -> acc + Body70.await_count o)
+          0 body70_all
+        = 10);
+  check "body70 orchestrator writable root semantics"
+    (match
+       Body70.find ~source:"core/src/tools/orchestrator.rs" ~line:227
+         Body70_core.all_occurrences
+     with
+     | Some occ ->
+         Body70.pattern_kind occ = "ident"
+         && Body70.binding_name occ = "writable_root_metadata"
+         && Body70.method_leaf occ = "is_some_and"
+         && Body70.inner_call_leaf occ = "file_system_root"
+         && Body70.argument_count occ = 1
+         && not (Body70.is_test_source occ)
+         && Body70.run
+              ~check:Body70.is_chained_receiver_method_call occ
+     | None -> false);
+  check "body70 network approval profile semantics"
+    (match
+       Body70.find ~source:"core/src/tools/network_approval.rs"
+         ~line:849 Body70_core.all_occurrences
+     with
+     | Some occ ->
+         Body70.binding_name occ = "permission_profile"
+         && Body70.method_leaf occ = "or_else"
+         && Body70.inner_call_leaf occ = "map"
+         && Body70.argument_count occ = 1
+     | None -> false);
+  check "body70 plugin install confirmation semantics"
+    (match
+       Body70.find
+         ~source:"core/src/tools/handlers/request_plugin_install.rs"
+         ~line:267 Body70_core.all_occurrences
+     with
+     | Some occ ->
+         Body70.binding_name occ = "user_confirmed"
+         && Body70.method_leaf occ = "is_some_and"
+         && Body70.inner_call_leaf occ = "as_ref"
+         && Body70.argument_count occ = 1
+     | None -> false);
+  check "body70 span totals"
+    (List.fold_left (fun acc o -> acc + Body70.span_lines o) 0 body70_all
+     = 2060
+     && List.fold_left
+          (fun acc o -> max acc (Body70.span_lines o))
+          0 body70_all
+        = 63);
+  (* Negative probes: the chained-receiver shape must
+     actually constrain -- a bare-identifier receiver
+     (rounds 68/69), a field receiver, a parenthesized
+     receiver, a macro receiver, a zero-argument outer
+     call, a tuple pattern, a plain call, a path call,
+     a fallible [?] tail, an in-chain [?], an [.await]
+     tail, an in-chain [.await], a top-level operator
+     around the chain, a let-else form and a string
+     merely mentioning a chained call are not this
+     family; the plain chained shape and a turbofish
+     inner call are.  A forbidden shape slipping
+     through as a value is the fail-open this probe
+     guards. *)
+  check "body70 negative probe shape rejected"
+    (let probe text =
+       { Body70.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body70.is_chained_receiver_method_call
+          (probe "let path = root.join(name);"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let path = session.cwd.join(name);"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let value = (!items.is_empty()).then_some(1);"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe
+                "let value = matches!(mode, Mode::On).then_some(1);"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let path = dir.path().canonicalize();"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let (path, owner) = dir.path().join(name);"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let parsed = parse_arguments(input);"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let parsed = Url::parse(input);"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let path = dir.path().join(name)?;"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let path = home_dir()?.join(name);"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let path = dir.path().join(name).await;"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let path = fetch_dir().await.join(name);"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe
+                "let allowed = ready && response.as_ref().is_some_and(|r| r.ok);"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe
+                "let Some(path) = dir.path().join(name) else { return };"))
+     && not
+          (Body70.is_chained_receiver_method_call
+             (probe "let msg = fetch(\"dir.path().join(name)\");"))
+     && Body70.is_chained_receiver_method_call
+          (probe "let path = dir.path().join(name);")
+     && Body70.is_chained_receiver_method_call
+          (probe
+             "let joined = parts.iter().collect::<Vec<_>>().join(\", \");")
+     && Body70.argument_count
+          (probe "let path = dir.path().join(name);")
+        = 1
+     && Body70.method_leaf
+          (probe "let path = dir.path().join(name);")
+        = "join"
+     && Body70.inner_call_leaf
+          (probe "let path = dir.path().join(name);")
+        = "path");
+  (* Sandbox/approval constraint probe (standing, tied
+     to this family's [is_some_and] writable-root and
+     confirmation leaves): a forbidden prefix rule must
+     deny the destructive command even when the
+     heuristic callback allows everything -- the
+     evaluation binds [Forbidden], never an allow the
+     heuristic tried to grant; likewise the production
+     directory check yields its value only on success,
+     and a missing directory is an error before any
+     name is bound.  A forbidden command or path
+     slipping through as a value is the fail-open this
+     probe guards. *)
+  check "body70 negative probe forbidden policy check denies"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body70 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body70-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
