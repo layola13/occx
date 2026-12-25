@@ -1273,3 +1273,36 @@ census verdicts advance 3,397 consistent / 22 blocked ->
 real differences).  Production deviation fixed:
 windowsSandbox/setupStart accepted relative/tilde cwd
 instead of rejecting -32600 before acknowledgement.
+Deepening round 66 (blocked-arm re-audit + wiring layer;
+appserver round65 dispatch): re-audited the 14 blocked
+entries against upstream cfg provenance, including transitive
+module inclusion (daemon windows backend and prepare-install
+windows are gated only through their parent cfg(windows)
+modules; the publish-retry test carries no cfg of its own;
+the macOS managed-preferences layer is inert off macOS in the
+loader).  All 14 stay blocked (13 windows / 1 macOS), none
+fake-converted; per-arm cfg gate and rescan criteria are
+registered in
+`codex_appserver_native_arm_wiring_semantics.ml` and the
+verdict-registry basis strings corrected per arm (the
+prepare-install pair previously carried daemon job/handle
+wording).  Next layer (wiring reachability / negative
+probes): five production arms answered an unconditional empty
+success while their decision cores sat unwired --
+skills/config/write, modelProvider/config/write,
+modelProvider/default/set, account/logout and
+thread/approveGuardianDeniedAction.  All five now run
+fail-closed in codex_processors.ml (exactly-one skill
+selector with -32602/-32600 split and [[skills.config]]
+upsert/remove persistence; provider patch validation,
+custom-id allocation, requirements gate and summary shapes;
+unknown-provider default rejection; logout credential
+removal, external-auth clear, bedrock-default clear,
+host-owned workload-identity refusal and account/updated
+after the response; guardian event decode before thread
+load).  Resident negative probes in codex_selftest.ml.
+Generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts unchanged 3,405 consistent / 14
+blocked (0 conversions, 0 real differences).  Live model
+turns, sockets, keyring/enterprise grants and native
+windows/macOS arms stay behind these decisions.

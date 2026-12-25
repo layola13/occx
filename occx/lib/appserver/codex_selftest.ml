@@ -30428,6 +30428,275 @@ for line in sys.stdin:
    check "windowsSandbox setupStart accepts absolute cwd"
      (List.exists (contains65 {|"started":true|}) absolute_cwd));
 
+  (* deepening round 66 (dispatch round 65): 14 blocked arms
+     re-audited per cfg provenance (13 windows / 1 macOS, none
+     convertible here); five unconditional-empty production
+     arms wired fail-closed with resident negative probes *)
+  (let module M =
+     Codex_appserver.Codex_appserver_native_arm_wiring_semantics
+   in
+   let contains66 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   check "deepening66 blocked registry audited 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && List.length M.transcribed_modules = 11
+      && List.for_all
+           (fun (arm : M.blocked_arm) ->
+             arm.M.cfg_gate <> "" && arm.M.rescan <> "")
+           M.blocked_arms);
+   check "skills selector decisions fail closed"
+     (M.skill_selector ~path:(Some "/tmp/SKILL.md") ~name:None
+      = Ok (M.Skill_path "/tmp/SKILL.md")
+      && M.skill_selector ~path:None ~name:(Some "  demo ")
+         = Ok (M.Skill_name "demo")
+      && (match M.skill_selector ~path:(Some "/tmp/x") ~name:(Some "y") with
+         | Error (-32602, _) -> true
+         | _ -> false)
+      && (match M.skill_selector ~path:None ~name:(Some "  ") with
+         | Error (-32602, _) -> true
+         | _ -> false)
+      && (match M.skill_selector ~path:(Some "relative") ~name:None with
+         | Error (-32600, _) -> true
+         | _ -> false)
+      && M.skill_entries_after_write [ ("name", "demo") ]
+           (M.Skill_name "demo") ~enabled:true
+         = []
+      && M.skill_entries_after_write [] (M.Skill_name "demo")
+           ~enabled:false
+         = [ ("name", "demo") ]);
+   check "provider write decisions fail closed"
+     (M.valid_endpoint "https://example.com/v1"
+      && not (M.valid_endpoint "https://user@example.com/v1")
+      && not (M.valid_endpoint "https://example.com/v1?x=1")
+      && not (M.valid_endpoint "ftp://example.com")
+      && M.valid_env_key "MY_KEY_1"
+      && not (M.valid_env_key "1KEY")
+      && not (M.valid_env_key "MY-KEY")
+      && M.allocate_custom_id "My Gateway"
+           ~is_taken:(fun id -> id = "my-gateway")
+         = "my-gateway-2"
+      && M.provider_requirements_refusal ~allowed:(Some [])
+           ~pinned:None ~provider_id:"openai"
+         <> None
+      && M.provider_requirements_refusal
+           ~allowed:(Some [ "openai" ]) ~pinned:None
+           ~provider_id:"gcp"
+         <> None
+      && M.provider_requirements_refusal
+           ~allowed:(Some [ "openai" ]) ~pinned:None
+           ~provider_id:"openai"
+         = None
+      && List.length M.workload_identity_marker_env_vars = 5
+      && M.logout_clears_bedrock_default "amazon-bedrock"
+      && not (M.logout_clears_bedrock_default "openai"));
+   (* production probes in an isolated home *)
+   let home66 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest66-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home66 0o755 with Unix.Unix_error _ -> ());
+   let config66 = { S.default_config with codex_home = home66 } in
+   let session = S.create_session config66 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest66","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let read66 name =
+     match open_in_bin (Filename.concat home66 name) with
+     | exception Sys_error _ -> ""
+     | channel ->
+         let text =
+           really_input_string channel (in_channel_length channel)
+         in
+         close_in channel;
+         text
+   in
+   let both =
+     feed session
+       {|{"id":2,"method":"skills/config/write","params":{"path":"/tmp/SKILL.md","name":"demo","enabled":false}}|}
+   in
+   check "skills/config/write rejects both selectors -32602"
+     (List.exists
+        (fun line ->
+          contains66 {|"code":-32602|} line
+          && contains66 "requires exactly one of path or name" line)
+        both);
+   let blank =
+     feed session
+       {|{"id":3,"method":"skills/config/write","params":{"name":"  ","enabled":false}}|}
+   in
+   check "skills/config/write rejects blank name"
+     (List.exists (contains66 {|"code":-32602|}) blank);
+   let relative =
+     feed session
+       {|{"id":4,"method":"skills/config/write","params":{"path":"relative/SKILL.md","enabled":false}}|}
+   in
+   check "skills/config/write rejects relative path -32600"
+     (List.exists (contains66 {|"code":-32600|}) relative);
+   let disable =
+     feed session
+       {|{"id":5,"method":"skills/config/write","params":{"name":"demo-skill","enabled":false}}|}
+   in
+   check "skills/config/write disable persists entry"
+     (List.exists (contains66 {|"effectiveEnabled":false|}) disable
+      && contains66 "demo-skill" (read66 "config.toml"));
+   let enable =
+     feed session
+       {|{"id":6,"method":"skills/config/write","params":{"name":"demo-skill","enabled":true}}|}
+   in
+   check "skills/config/write enable removes entry"
+     (List.exists (contains66 {|"effectiveEnabled":true|}) enable
+      && not (contains66 "demo-skill" (read66 "config.toml")));
+   let unknown_default =
+     feed session
+       {|{"id":7,"method":"modelProvider/default/set","params":{"providerId":"nope"}}|}
+   in
+   check "modelProvider/default/set rejects unknown provider"
+     (List.exists
+        (fun line ->
+          contains66 "configValidationError" line
+          && contains66 "is not configured" line)
+        unknown_default);
+   let create =
+     feed session
+       {|{"id":8,"method":"modelProvider/config/write","params":{"settings":{"type":"customGateway","name":"My Gateway","baseUrl":"https://example.com/v1","envKey":"MY_KEY"}}}|}
+   in
+   check "modelProvider/config/write creates custom gateway"
+     (List.exists
+        (fun line ->
+          contains66 {|"id":"my-gateway"|} line
+          && contains66 {|"mode":"environmentVariable"|} line)
+        create
+      && contains66 "my-gateway" (read66 "config.toml"));
+   let builtin_claim =
+     feed session
+       {|{"id":9,"method":"modelProvider/config/write","params":{"settings":{"type":"customGateway","providerId":"openai","name":"Mine","baseUrl":"https://example.com/v1"}}}|}
+   in
+   check "modelProvider/config/write rejects built-in id claim"
+     (List.exists
+        (contains66 "cannot use a built-in provider ID")
+        builtin_claim);
+   let unknown_id =
+     feed session
+       {|{"id":10,"method":"modelProvider/config/write","params":{"settings":{"type":"customGateway","providerId":"ghost","name":"Ghost"}}}|}
+   in
+   check "modelProvider/config/write rejects unknown id"
+     (List.exists
+        (fun line ->
+          contains66 "configPathNotFound" line
+          && contains66 "Unknown provider ID" line)
+        unknown_id);
+   let bad_url =
+     feed session
+       {|{"id":11,"method":"modelProvider/config/write","params":{"settings":{"type":"customGateway","name":"Bad","baseUrl":"https://user@example.com/v1"}}}|}
+   in
+   check "modelProvider/config/write rejects credentialed base URL"
+     (List.exists (contains66 "without credentials") bad_url);
+   let reserved =
+     feed session
+       {|{"id":12,"method":"modelProvider/config/write","params":{"settings":{"type":"customGateway","name":"OpenAI","baseUrl":"https://example.com/v1"}}}|}
+   in
+   check "modelProvider/config/write rejects reserved name"
+     (List.exists (contains66 "reserved for a built-in") reserved);
+   let bedrock =
+     feed session
+       {|{"id":13,"method":"modelProvider/config/write","params":{"settings":{"type":"bedrock","providerId":"amazon-bedrock","profile":"dev","region":"us-east-1"}}}|}
+   in
+   check "modelProvider/config/write bedrock summary"
+     (List.exists
+        (fun line ->
+          contains66 {|"type":"bedrock"|} line
+          && contains66 {|"profile":"dev"|} line)
+        bedrock);
+   let set_default =
+     feed session
+       {|{"id":14,"method":"modelProvider/default/set","params":{"providerId":"my-gateway"}}|}
+   in
+   check "modelProvider/default/set persists configured provider"
+     (List.exists (contains66 {|"status":"ok"|}) set_default
+      && contains66 "my-gateway" (read66 "config.toml"));
+   (* logout clears stored credentials and notifies *)
+   let auth_channel =
+     open_out_bin (Filename.concat home66 "auth.json")
+   in
+   output_string auth_channel {|{"OPENAI_API_KEY":"sk-test"}|};
+   close_out auth_channel;
+   let logout =
+     feed session {|{"id":15,"method":"account/logout","params":null}|}
+   in
+   check "account/logout clears auth.json and notifies account/updated"
+     (not (Sys.file_exists (Filename.concat home66 "auth.json"))
+      && List.exists
+           (fun line ->
+             contains66 "account/updated" line
+             && contains66 {|"authMode":null|} line)
+           logout);
+   let status =
+     feed session
+       {|{"id":16,"method":"getAuthStatus","params":{"includeToken":true}}|}
+   in
+   check "getAuthStatus null after logout"
+     (List.exists (contains66 {|"authMethod":null|}) status);
+   (* guardian approval: event decode before thread load *)
+   let bad_event =
+     feed session
+       {|{"id":17,"method":"thread/approveGuardianDeniedAction","params":{"threadId":"missing","event":{"type":"guardian"}}}|}
+   in
+   check "approveGuardianDeniedAction rejects malformed event"
+     (List.exists
+        (contains66 "invalid Guardian denial event")
+        bad_event);
+   let valid_event =
+     {|{"id":"g1","status":"denied","action":{"type":"command","source":"shell","command":"rm -rf /","cwd":"/tmp"}}|}
+   in
+   let unknown_thread =
+     feed session
+       (Printf.sprintf
+          {|{"id":18,"method":"thread/approveGuardianDeniedAction","params":{"threadId":"missing-thread","event":%s}}|}
+          valid_event)
+   in
+   check "approveGuardianDeniedAction rejects unknown thread"
+     (List.exists (contains66 "thread not found") unknown_thread);
+   let started =
+     feed session
+       {|{"id":19,"method":"thread/start","params":{"cwd":"/tmp"}}|}
+   in
+   let thread_id =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started
+   in
+   let approved =
+     match thread_id with
+     | None -> []
+     | Some thread_id ->
+         feed session
+           (Printf.sprintf
+              {|{"id":20,"method":"thread/approveGuardianDeniedAction","params":{"threadId":"%s","event":%s}}|}
+              thread_id valid_event)
+   in
+   check "approveGuardianDeniedAction accepts valid event on thread"
+     (thread_id <> None
+      && List.exists (contains66 {|"result":{}|}) approved));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

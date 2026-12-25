@@ -1792,6 +1792,618 @@ let scan_skills roots =
    codex_feedback_archive (feedback/src/archive.rs semantics);
    the arm is in dispatch below. *)
 
+(* ---- native-arm wiring layer (deepening round 66) ----
+   Five arms that answered an unconditional empty success now
+   run their fail-closed decisions
+   (codex_appserver_native_arm_wiring_semantics): skills
+   config write, provider config write / default set, account
+   logout and guardian-denied approval. *)
+
+module Native_wiring = Codex_appserver_native_arm_wiring_semantics
+
+let config_write_error id code message =
+  [
+    respond_error id
+      {
+        (R.invalid_request message) with
+        R.data =
+          Some
+            (J.Object [ ("config_write_error_code", J.String code) ]);
+      };
+  ]
+
+let ensure_codex_home ctx =
+  try Unix.mkdir ctx.codex_home 0o755 with Unix.Unix_error _ -> ()
+
+let apply_config_edits ctx edits =
+  ensure_codex_home ctx;
+  Config_origins.apply_edits ~codex_home:ctx.codex_home ~file_path:None
+    ~expected_version:None edits
+
+let config_edit key_path value =
+  { Config_origins.key_path; value; merge_strategy = "replace" }
+
+let requirements_provider_refusal ctx provider_id =
+  let requirements =
+    match
+      Account_access.read_file_opt
+        (Filename.concat ctx.codex_home "requirements.toml")
+    with
+    | None -> J.Object []
+    | Some text -> (
+        match Config_origins.parse_toml text with
+        | Ok value -> value
+        | Error _ -> J.Object [])
+  in
+  let allowed =
+    match J.find "allowed_model_providers" requirements with
+    | Some (J.Array items) ->
+        Some
+          (List.filter_map
+             (function J.String s -> Some s | _ -> None)
+             items)
+    | _ -> None
+  in
+  Native_wiring.provider_requirements_refusal ~allowed
+    ~pinned:(J.string_field "model_provider" requirements)
+    ~provider_id
+
+let configured_providers ctx =
+  match J.find "model_providers" (user_config_json ctx) with
+  | Some (J.Object fields) -> fields
+  | _ -> []
+
+(* Double-option patch field: absent preserves, null clears,
+   a string sets (trimmed upstream). *)
+type patch_field = Patch_absent | Patch_clear | Patch_value of string
+
+let patch_field params key =
+  match J.find key params with
+  | None -> Patch_absent
+  | Some J.Null -> Patch_clear
+  | Some (J.String value) -> Patch_value (String.trim value)
+  | Some _ -> Patch_absent
+
+let patch_edits provider_id fields =
+  List.filter_map
+    (fun (field, value) ->
+      let key_path =
+        Printf.sprintf "model_providers.\"%s\".%s" provider_id field
+      in
+      match value with
+      | Patch_absent -> None
+      | Patch_clear -> Some (config_edit key_path J.Null)
+      | Patch_value value -> Some (config_edit key_path (J.String value)))
+    fields
+
+let patch_has_empty_value fields =
+  List.exists
+    (fun (_, value) -> value = Patch_value "")
+    fields
+
+let provider_summary_json ctx provider_id =
+  let config = user_config_json ctx in
+  let configured = List.assoc_opt provider_id (configured_providers ctx) in
+  let field key =
+    match configured with
+    | Some table -> J.string_field key table
+    | None -> None
+  in
+  let name =
+    if List.mem provider_id Native_wiring.builtin_provider_ids then
+      Native_wiring.provider_display_name provider_id
+    else Option.value (field "name") ~default:provider_id
+  in
+  let base_url =
+    match field "base_url" with
+    | Some url when Native_wiring.valid_endpoint url -> J.String url
+    | _ -> J.Null
+  in
+  let settings =
+    match provider_id with
+    | "openai" -> J.Object [ ("type", J.String "openai") ]
+    | "amazon-bedrock" | "amazon-bedrock-runtime" ->
+        let aws =
+          match configured with
+          | Some table -> J.find "aws" table
+          | None -> None
+        in
+        let aws_field key =
+          match aws with
+          | Some table -> J.opt_string (J.string_field key table)
+          | None -> J.Null
+        in
+        J.Object
+          [
+            ("type", J.String "bedrock");
+            ("profile", aws_field "profile");
+            ("region", aws_field "region");
+          ]
+    | "gcp" ->
+        J.Object
+          [
+            ("type", J.String "gcp");
+            ("projectId", J.opt_string (field "project_id"));
+            ("location", J.opt_string (field "location"));
+            ("credentialFile", J.opt_string (field "credential_file"));
+          ]
+    | _ ->
+        let external_auth =
+          match configured with
+          | Some (J.Object fields) ->
+              List.exists
+                (fun key -> List.mem_assoc key fields)
+                [ "auth"; "gateway_oauth"; "aws";
+                  "experimental_bearer_token" ]
+              || List.assoc_opt "requires_openai_auth" fields
+                 = Some (J.Bool true)
+          | _ -> false
+        in
+        let auth =
+          if external_auth then
+            J.Object
+              [
+                ("mode", J.String "externallyConfigured");
+                ("envKey", J.opt_string (field "env_key"));
+              ]
+          else
+            match field "env_key" with
+            | Some env_key ->
+                J.Object
+                  [
+                    ("mode", J.String "environmentVariable");
+                    ("envKey", J.String env_key);
+                  ]
+            | None -> J.Object [ ("mode", J.String "none") ]
+        in
+        J.Object
+          [ ("type", J.String "customGateway"); ("auth", auth) ]
+  in
+  ignore config;
+  J.Object
+    [
+      ("id", J.String provider_id);
+      ("name", J.String name);
+      ("canEdit", J.Bool true);
+      ("baseUrl", base_url);
+      ("settings", settings);
+    ]
+
+let skills_config_write ctx id params =
+  let enabled = bool_field params "enabled" = Some true in
+  match
+    Native_wiring.skill_selector ~path:(str_field params "path")
+      ~name:(str_field params "name")
+  with
+  | Error (-32602, message) -> invalid_params id message
+  | Error (_, message) -> invalid id message
+  | Ok selector ->
+      let config = user_config_json ctx in
+      let skills_fields =
+        match J.find "skills" config with
+        | Some (J.Object fields) -> fields
+        | _ -> []
+      in
+      let entries =
+        match List.assoc_opt "config" skills_fields with
+        | Some (J.Array items) ->
+            List.filter_map
+              (fun item ->
+                match J.string_field "path" item with
+                | Some path -> Some ("path", path)
+                | None -> (
+                    match J.string_field "name" item with
+                    | Some name -> Some ("name", name)
+                    | None -> None))
+              items
+        | _ -> []
+      in
+      let next_entries =
+        Native_wiring.skill_entries_after_write entries selector ~enabled
+      in
+      let edits =
+        if next_entries = [] then
+          if
+            List.exists
+              (fun (key, _) -> key <> "config")
+              skills_fields
+          then [ config_edit "skills.config" J.Null ]
+          else [ config_edit "skills" J.Null ]
+        else
+          [
+            config_edit "skills.config"
+              (J.Array
+                 (List.map
+                    (fun (key, value) ->
+                      J.Object
+                        [
+                          (key, J.String value);
+                          ("enabled", J.Bool false);
+                        ])
+                    next_entries));
+          ]
+      in
+      (match apply_config_edits ctx edits with
+      | Ok _ ->
+          ok id
+            (J.Object [ ("effectiveEnabled", J.Bool enabled) ])
+      | Error err ->
+          [
+            respond_error id
+              (R.internal_error
+                 ("failed to update skill settings: "
+                 ^ err.Config_origins.message));
+          ])
+
+let model_provider_default_set ctx id params =
+  let provider_id =
+    Option.value (str_field params "providerId") ~default:""
+  in
+  match requirements_provider_refusal ctx provider_id with
+  | Some message ->
+      config_write_error id "configRequirementReadonly" message
+  | None ->
+      let known =
+        List.mem provider_id Native_wiring.builtin_provider_ids
+        || List.mem_assoc provider_id (configured_providers ctx)
+      in
+      if not known then
+        config_write_error id "configValidationError"
+          (Printf.sprintf "Model provider `%s` is not configured."
+             provider_id)
+      else
+        (match
+           apply_config_edits ctx
+             [ config_edit "model_provider" (J.String provider_id) ]
+         with
+        | Ok response -> ok id response
+        | Error err ->
+            config_write_error id err.Config_origins.code
+              err.Config_origins.message)
+
+let model_provider_config_write ctx id params =
+  let settings =
+    match J.find "settings" params with
+    | Some (J.Object _ as value) -> value
+    | _ -> J.Object []
+  in
+  let validation_error message =
+    config_write_error id "configValidationError" message
+  in
+  let finish provider_id fields extra_edits =
+    if patch_has_empty_value fields then
+      validation_error
+        "Configuration values must not be empty; use null to clear a \
+         field."
+    else
+      match requirements_provider_refusal ctx provider_id with
+      | Some _ when fields <> [] ->
+          config_write_error id "configLayerReadonly"
+            "This configuration field is read-only."
+      | _ -> (
+          match
+            apply_config_edits ctx
+              (patch_edits provider_id fields @ extra_edits)
+          with
+          | Ok _ ->
+              ok id
+                (J.Object
+                   [
+                     ( "provider",
+                       provider_summary_json ctx provider_id );
+                   ])
+          | Error err ->
+              config_write_error id err.Config_origins.code
+                err.Config_origins.message)
+  in
+  match str_field settings "type" with
+  | Some "customGateway" -> (
+      let target = str_field settings "providerId" in
+      let configured = configured_providers ctx in
+      let existing =
+        Option.bind target (fun provider_id ->
+            List.assoc_opt provider_id configured)
+      in
+      let existing_name =
+        Option.bind existing (fun table -> J.string_field "name" table)
+      in
+      if
+        match target with
+        | Some provider_id ->
+            List.mem provider_id Native_wiring.builtin_provider_ids
+            || provider_id
+               = Native_wiring.legacy_ollama_chat_provider_id
+        | None -> false
+      then
+        validation_error
+          "A custom provider or gateway cannot use a built-in provider \
+           ID."
+      else if target <> None && existing = None then
+        config_write_error id "configPathNotFound" "Unknown provider ID."
+      else
+        let base_url = patch_field settings "baseUrl" in
+        let env_key = patch_field settings "envKey" in
+        let name =
+          match str_field settings "name" with
+          | Some name -> Some (String.trim name)
+          | None -> existing_name
+        in
+        if
+          match base_url with
+          | Patch_value url -> not (Native_wiring.valid_endpoint url)
+          | _ -> false
+        then
+          validation_error
+            "Enter an HTTP(S) base URL without credentials, a query, \
+             or a fragment."
+        else if
+          match env_key with
+          | Patch_value key -> not (Native_wiring.valid_env_key key)
+          | _ -> false
+        then
+          validation_error
+            "Invalid API key environment variable name."
+        else if
+          env_key <> Patch_absent
+          && (match existing with
+             | Some (J.Object fields) ->
+                 List.exists
+                   (fun key -> List.mem_assoc key fields)
+                   [ "auth"; "gateway_oauth"; "aws";
+                     "experimental_bearer_token" ]
+                 || List.assoc_opt "requires_openai_auth" fields
+                    = Some (J.Bool true)
+             | _ -> false)
+        then
+          validation_error
+            "Authentication is configured externally. Omit envKey to \
+             preserve it."
+        else
+          match name with
+          | None | Some "" -> validation_error "Enter a provider name."
+          | Some name
+            when List.mem name Native_wiring.reserved_provider_names ->
+              validation_error
+                "This name is reserved for a built-in provider. Enter \
+                 a different custom provider name."
+          | Some name -> (
+              match target with
+              | None
+                when (match base_url with
+                     | Patch_value _ -> false
+                     | _ -> true) ->
+                  validation_error
+                    "A base URL is required to create a custom provider."
+              | _ ->
+                  let provider_id =
+                    match target with
+                    | Some provider_id -> provider_id
+                    | None ->
+                        Native_wiring.allocate_custom_id name
+                          ~is_taken:(fun candidate ->
+                            List.mem candidate
+                              Native_wiring.builtin_provider_ids
+                            || List.mem_assoc candidate configured
+                            || J.string_field "model_provider"
+                                 (user_config_json ctx)
+                               = Some candidate)
+                  in
+                  let fields =
+                    [ ("base_url", base_url); ("env_key", env_key) ]
+                    |> List.filter (fun (_, v) -> v <> Patch_absent)
+                  in
+                  let extra =
+                    (if str_field settings "name" <> None then
+                       [
+                         config_edit
+                           (Printf.sprintf
+                              "model_providers.\"%s\".name" provider_id)
+                           (J.String name);
+                       ]
+                     else if existing <> None && fields <> [] then
+                       [
+                         config_edit
+                           (Printf.sprintf
+                              "model_providers.\"%s\".name" provider_id)
+                           (J.String name);
+                       ]
+                     else [])
+                    @
+                    if existing = None then
+                      [
+                        config_edit
+                          (Printf.sprintf
+                             "model_providers.\"%s\".wire_api"
+                             provider_id)
+                          (J.String "responses");
+                      ]
+                    else []
+                  in
+                  finish provider_id fields extra))
+  | Some "bedrock" ->
+      let provider_id =
+        Option.value (str_field settings "providerId")
+          ~default:"amazon-bedrock"
+      in
+      if
+        provider_id <> "amazon-bedrock"
+        && provider_id <> "amazon-bedrock-runtime"
+      then validation_error "Unknown provider ID."
+      else
+        let fields =
+          [
+            ("aws.profile", patch_field settings "profile");
+            ("aws.region", patch_field settings "region");
+          ]
+          |> List.filter (fun (_, v) -> v <> Patch_absent)
+        in
+        let configured_table =
+          List.assoc_opt provider_id (configured_providers ctx)
+        in
+        let has_auth =
+          match configured_table with
+          | Some (J.Object fields) -> List.mem_assoc "auth" fields
+          | _ -> false
+        in
+        let has_credential_export =
+          match configured_table with
+          | Some table -> (
+              match J.find "aws" table with
+              | Some (J.Object fields) ->
+                  List.mem_assoc "credential_export" fields
+              | _ -> false)
+          | None -> false
+        in
+        if has_auth && fields <> [] then
+          validation_error
+            "A supplied field is not editable for this provider."
+        else if
+          has_credential_export
+          && List.mem_assoc "aws.profile" fields
+        then
+          validation_error
+            "A supplied field is not editable for this provider."
+        else finish provider_id fields []
+  | Some "gcp" ->
+      let fields =
+        [
+          ("project_id", patch_field settings "projectId");
+          ("location", patch_field settings "location");
+          ("credential_file", patch_field settings "credentialFile");
+        ]
+        |> List.filter (fun (_, v) -> v <> Patch_absent)
+      in
+      finish "gcp" fields []
+  | _ -> validation_error "Unknown provider settings type."
+
+let account_logout ctx id =
+  let marker_present =
+    List.exists
+      (fun name -> Sys.getenv_opt name <> None)
+      Native_wiring.workload_identity_marker_env_vars
+  in
+  if Native_wiring.logout_refused ~marker_present then
+    invalid id Native_wiring.logout_host_owned_error
+  else begin
+    ctx.backend_state.Account_marketplace.external_auth_active <- false;
+    (try Unix.unlink (Filename.concat ctx.codex_home "auth.json")
+     with Unix.Unix_error _ -> ());
+    (match
+       J.string_field "model_provider" (user_config_json ctx)
+     with
+    | Some provider_id
+      when Native_wiring.logout_clears_bedrock_default provider_id ->
+        ignore
+          (apply_config_edits ctx
+             [ config_edit "model_provider" J.Null ])
+    | _ -> ());
+    let mode, _token = stored_auth ctx in
+    let auth_mode =
+      Option.map Account_mcp_runtime.auth_mode_wire mode
+    in
+    empty id
+    @ ctx.notify "account/updated"
+        (J.Object
+           [
+             ("reason", J.Null);
+             ("authMode", J.opt_string auth_mode);
+             ("planType", J.Null);
+           ])
+  end
+
+(* GuardianAssessmentEvent decode (protocol approvals.rs):
+   required id/status/action, snake_case status, action tagged
+   by type with per-variant required fields. *)
+let guardian_event_error event =
+  let string_field_of table key =
+    match table with
+    | J.Object _ -> J.string_field key table
+    | _ -> None
+  in
+  match event with
+  | J.Object _ -> (
+      match string_field_of event "id" with
+      | None -> Some "missing field `id`"
+      | Some _ -> (
+          match string_field_of event "status" with
+          | None -> Some "missing field `status`"
+          | Some status
+            when not (List.mem status Native_wiring.guardian_statuses) ->
+              Some ("unknown variant `" ^ status ^ "`")
+          | Some _ -> (
+              match J.find "action" event with
+              | None -> Some "missing field `action`"
+              | Some (J.Object _ as action) -> (
+                  let require_string key =
+                    string_field_of action key = None
+                  in
+                  match string_field_of action "type" with
+                  | None -> Some "missing field `type`"
+                  | Some kind
+                    when not
+                           (List.mem kind
+                              Native_wiring.guardian_action_types) ->
+                      Some ("unknown variant `" ^ kind ^ "`")
+                  | Some ("command" | "execve") ->
+                      if
+                        match string_field_of action "source" with
+                        | Some source ->
+                            not
+                              (List.mem source
+                                 Native_wiring.guardian_command_sources)
+                        | None -> true
+                      then Some "missing or invalid field `source`"
+                      else if
+                        require_string
+                          (if string_field_of action "type"
+                              = Some "command"
+                           then "command"
+                           else "program")
+                      then Some "missing field in guardian action"
+                      else if require_string "cwd" then
+                        Some "missing field `cwd`"
+                      else None
+                  | Some "write_stdin" ->
+                      if
+                        require_string "approval_id"
+                        || require_string "process_id"
+                        || require_string "stdin"
+                        || require_string "cwd"
+                      then Some "missing field in guardian action"
+                      else None
+                  | Some "apply_patch" ->
+                      if
+                        require_string "cwd"
+                        || (match J.find "files" action with
+                           | Some (J.Array _) -> false
+                           | _ -> true)
+                      then Some "missing field in guardian action"
+                      else None
+                  | Some "network_access" ->
+                      if
+                        require_string "target"
+                        || require_string "host"
+                        || (match J.find "port" action with
+                           | Some (J.Number _) -> false
+                           | _ -> true)
+                      then Some "missing field in guardian action"
+                      else None
+                  | Some "mcp_tool_call" ->
+                      if
+                        require_string "server"
+                        || require_string "tool_name"
+                      then Some "missing field in guardian action"
+                      else None
+                  | Some _ ->
+                      if
+                        match J.find "permissions" action with
+                        | Some (J.Object _) -> false
+                        | _ -> true
+                      then Some "missing field `permissions`"
+                      else None)
+              | Some _ -> Some "invalid type for `action`")))
+  | _ -> Some "invalid type: expected struct GuardianAssessmentEvent"
+
 let stub_reason _wire =
   (* No stub-registered methods remain: account/login/start and
      feedback/upload landed in codex_appserver_account_marketplace_processors (local variants real,
@@ -4316,7 +4928,33 @@ let dispatch ctx id wire raw_params =
               ignore (run_capture [ "/bin/sh"; "-c"; command ] (Some ctx.cwd))
           | None -> ());
           empty id)
-  | "thread/approveGuardianDeniedAction" -> empty id
+  | "thread/approveGuardianDeniedAction" -> (
+      (* thread_approve_guardian_denied_action_inner: decode the
+         GuardianAssessmentEvent first, then load the thread,
+         then the direct-input gate (deepening66 wiring). *)
+      let event =
+        Option.value (J.find "event" params) ~default:J.Null
+      in
+      match guardian_event_error event with
+      | Some message ->
+          invalid id ("invalid Guardian denial event: " ^ message)
+      | None ->
+          with_thread ctx id params (fun thread ->
+              let subagent_spawn =
+                match thread.Store.source with
+                | J.Object fields -> (
+                    match
+                      List.assoc_opt "subAgent" fields
+                    with
+                    | Some (J.Object inner) ->
+                        List.mem_assoc "thread_spawn" inner
+                        || List.mem_assoc "threadSpawn" inner
+                    | _ -> false)
+                | _ -> false
+              in
+              if subagent_spawn then
+                invalid id Native_wiring.direct_input_subagent_error
+              else empty id))
   | "thread/backgroundTerminals/list" ->
       (* thread_background_terminals_list_inner: load_thread
          first (missing -> "thread not found: {id}"), paginated
@@ -4756,7 +5394,7 @@ let dispatch ctx id wire raw_params =
       (* upstream skills_extra_roots_set_response emits
          skills/changed on every set (catalog_processor.rs) *)
       ctx.notify "skills/changed" (J.Object []) @ empty id
-  | "skills/config/write" -> empty id
+  | "skills/config/write" -> skills_config_write ctx id params
   | "hooks/list" ->
       (* one entry per requested cwd (hooks_processor list) *)
       let cwds =
@@ -5057,7 +5695,10 @@ let dispatch ctx id wire raw_params =
              ("imageGeneration", J.Bool true);
              ("webSearch", J.Bool true);
            ])
-  | "modelProvider/config/write" | "modelProvider/default/set" -> empty id
+  | "modelProvider/config/write" ->
+      model_provider_config_write ctx id params
+  | "modelProvider/default/set" ->
+      model_provider_default_set ctx id params
   (* --- config writes (config_manager_service apply_edits:
      persist to the user config.toml, version is the TOML
      fingerprint; errors carry data.config_write_error_code,
@@ -5611,7 +6252,7 @@ let dispatch ctx id wire raw_params =
                J.Bool (ctx.default_model_provider = "openai") );
              ("workspaceRouting", J.Null);
            ])
-  | "account/logout" -> empty id
+  | "account/logout" -> account_logout ctx id
   | "getAuthStatus" ->
       (* account_processor.rs get_auth_status_response
          (deepening62): stored mode/token, includeToken gate,
