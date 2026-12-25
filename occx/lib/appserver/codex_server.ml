@@ -2997,6 +2997,7 @@ let run_entry ?ic ?oc (options : entry_options) : (unit, string) result =
       | Ok session -> (
           match (transport, ic, oc) with
           | Stdio, Some ic, Some oc ->
+              Transport.install_stdio_shutdown_handlers ();
               run_stdio session ic oc;
               Ok ()
           | _ -> run_transport session transport)))

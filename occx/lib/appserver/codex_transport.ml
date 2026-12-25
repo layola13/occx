@@ -178,8 +178,18 @@ let run_ndjson handler ic oc =
   in
   loop ()
 
+(* Stdio shutdown (connection_handling_stdio_tests.rs): SIGTERM
+   (and SIGINT) are handled so the stdio server exits cleanly
+   with success even while both pipes stay open, instead of
+   dying by the signal before cleanup can run. *)
+let install_stdio_shutdown_handlers () =
+  let shutdown _ = exit 0 in
+  Sys.set_signal Sys.sigterm (Sys.Signal_handle shutdown);
+  Sys.set_signal Sys.sigint (Sys.Signal_handle shutdown)
+
 let run_stdio handler =
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  install_stdio_shutdown_handlers ();
   run_ndjson handler stdin stdout
 
 (* run_unix_socket is defined after run_websocket_connection
@@ -454,7 +464,19 @@ let header_value headers name =
       | _ -> None)
     headers
 
-let run_websocket_connection handler ic oc =
+(* Control-socket upgrade advertises the effective incoming cap
+   for single-frame messages (unix_socket.rs
+   MAX_UNFRAGMENTED_MESSAGE_BYTES_HEADER): the smaller of the
+   tungstenite default frame (16MiB) and message (64MiB) limits,
+   so clients can reject oversized requests before the socket
+   closes.  The TCP websocket listener does not send it. *)
+let max_unfragmented_message_bytes_header =
+  "x-codex-websocket-max-unfragmented-message-bytes"
+
+let max_unfragmented_message_bytes = min (16 lsl 20) (64 lsl 20)
+
+let run_websocket_connection ?(advertise_max_unfragmented = false) handler
+    ic oc =
   let headers = read_http_headers ic in
   match headers with
   | [] -> ()
@@ -480,7 +502,12 @@ let run_websocket_connection handler ic oc =
             output_string oc
               ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: \
                 websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
-              ^ accept_key key ^ "\r\n\r\n");
+              ^ accept_key key
+              ^ (if advertise_max_unfragmented then
+                   "\r\n" ^ max_unfragmented_message_bytes_header ^ ": "
+                   ^ string_of_int max_unfragmented_message_bytes
+                 else "")
+              ^ "\r\n\r\n");
             flush oc;
             let parser = make_parser () in
             let buf = Bytes.create 16384 in
@@ -996,7 +1023,9 @@ let run_unix_socket_with_factory make_handler path : unit =
     | client, _ ->
         let ic = Unix.in_channel_of_descr client in
         let oc = Unix.out_channel_of_descr client in
-        (try run_websocket_connection (make_handler ()) ic oc
+        (try
+           run_websocket_connection ~advertise_max_unfragmented:true
+             (make_handler ()) ic oc
          with _ -> ());
         (try close_out oc with _ -> ());
         accept_loop ()

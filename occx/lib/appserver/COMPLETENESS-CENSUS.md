@@ -758,3 +758,28 @@ modelProviderNotConfigured data; gatewayOAuth/login without a
 configured gateway now rejects instead of a null prompt.  Live
 OAuth, credential stores, catalog endpoints, model turns,
 analytics backends and TLS search stay behind these decisions.
+Deepening round 52 (connection handling, transport, in-process,
+logging; appserver round51 dispatch): executable decision core
+for all 11 blocked connection_handling_websocket.rs, all 9
+blocked connection_handling_websocket_unix.rs, all 8 blocked
+connection_handling_stdio_tests.rs, all 7 blocked
+unix_socket_tests.rs, all 10 blocked in_process.rs and all 10
+blocked logging.rs entries in
+`codex_appserver_connection_transport_logging_semantics.ml`
+(per-connection routing, configWarning to requester,
+capability/signed-bearer auth, disconnect guardian release,
+idle unload cases, signal drain admission and automatic-turn
+stop, stdio shutdown bounds and owned-process termination,
+control-socket upgrade/locks/privacy/cleanup, in-process
+capacity/router/flush/process-queue/shutdown decisions,
+submission metadata, credential log exclusion, OTel helper
+directories, SQLite log-metric quiescence, tool-call timing);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 2,730 consistent / 689 blocked
+-> 2,785 consistent / 634 blocked (55 blocked -> consistent, 0
+real differences).  Production deviations fixed: control
+socket 101 upgrade now advertises the unfragmented-message cap
+header; stdio SIGTERM/SIGINT now exits cleanly instead of
+dying by the signal.  Live listeners, signal delivery, process
+trees, SQLite log store, OTel collectors and model turns stay
+behind these decisions.

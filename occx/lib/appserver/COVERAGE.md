@@ -7041,3 +7041,66 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 9 new deepening51 pins; full appserver selftest
   1112 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/appserver50).
+
+## Deepening round 52 (connection handling, transport, in-process, logging)
+
+- New `codex_appserver_connection_transport_logging_semantics.ml`
+  (6 transcribed modules): per-connection initialize gate and
+  response routing (same id independent, initialize response not
+  leaked), exec-policy configWarning to the requester only,
+  capability-token trim/accept table, signed-bearer claims gate
+  (exp/nbf/iss/aud/signature/malformed under clock skew) and
+  32-byte signing-secret startup refusal, guardian-review
+  cancellation and thread release on owner disconnect before
+  the 30s drain timeout, last-subscribed thread loaded until
+  the unload delay, idle-child unload cases (release child /
+  release parent only / elicitation pause) beside observer and
+  message-board connections, signal drain table (first
+  SIGINT/SIGTERM/SIGHUP drains, second SIGINT/SIGTERM forces
+  success exit, repeated SIGHUP keeps waiting), drain admission
+  (12 methods reject -32600 serverShuttingDown, thread/read and
+  turn/interrupt served, automatic queue/goal turns stopped),
+  stdio shutdown (SIGTERM clean exit with open pipes, owned
+  command/child termination on EOF/SIGTERM, stalled-teardown
+  exit 1 after 45s grace within 55s, 30s RPC drain), unix
+  control socket (long paths to distinct daemons, 101 upgrade
+  with unfragmented cap min(16MiB, 64MiB), ping/pong and
+  same-id events, startup-lock serialization, removable-lock
+  WouldBlock/dangling-symlink NotFound, 0o600 socket file and
+  cleanup/replacement rules, Windows directory pinning),
+  in-process client (typed v2 response, cli/exec session
+  source, capacity clamp, project/changed before import reply,
+  outbound-router shutdown without retained sender, analytics
+  flush budget, process output/exit/kill under a full queue,
+  shutdown with full request and event queues), and logging
+  (submission metadata fields per operation independent of
+  RUST_LOG, credentials used on the wire but absent from
+  persisted/feedback logs, standalone JSON shutdown event,
+  OTel helper working directories and header override, five
+  SQLite log metrics with dimensions/bounds/one sample per
+  write and HTTP/gRPC quiescence, tool-call timing fields and
+  total accounting).  Live websocket listeners, signal
+  delivery, process trees, the SQLite log store, OTel
+  collectors and model turns stay behind these decisions.
+  ococ overlap (websocket/auth handling; no app-server
+  connection routing, drain admission, in-process client or
+  log-metric surface) registered only.
+- Production deviations fixed: the unix control socket 101
+  upgrade did not advertise
+  `x-codex-websocket-max-unfragmented-message-bytes: 16777216`;
+  it now does (TCP websocket listener unchanged).  The stdio
+  transport had no SIGTERM/SIGINT handler, so a signalled
+  stdio server died by the signal; it now exits cleanly with
+  success (entry-point stdio channels included).
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,730 consistent / 689 blocked -> 2,785 consistent / 634
+  blocked (11 connection_handling_websocket + 9
+  connection_handling_websocket_unix + 8
+  connection_handling_stdio_tests + 7 unix_socket_tests + 10
+  in_process + 10 logging entries blocked -> consistent, 0 real
+  differences).
+- Selftest: 11 new deepening52 pins; full appserver selftest
+  1123 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/app51).

@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2730 && V.blocked_count = 689
+     (V.consistent_count = 2785 && V.blocked_count = 634
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -25392,6 +25392,250 @@ for line in sys.stdin:
       && J.find "result" known_provider <> None
       && J.find "result" gateway_login <> None
       && J.find "result" configured_provider <> None));
+
+  (* deepening round 52: connection handling, transport,
+     in-process, logging *)
+  (let module C =
+     Codex_appserver.Codex_appserver_connection_transport_logging_semantics
+   in
+   check_eq "deepening52 modules transcribed" "6"
+     (string_of_int (List.length C.transcribed_modules));
+   check "websocket per-connection routing and warning"
+     (C.request_gate { C.initialized = false }
+      = Error (-32600, "Not initialized")
+      && C.request_gate { C.initialized = true } = Ok ()
+      && C.response_recipients ~requester:1 ~connections:[ 1; 2 ] = [ 1 ]
+      && C.same_id_routes_independently
+      && not C.initialize_response_leaks_to_other_connection
+      && C.exec_policy_warning_summary
+         = "Error parsing rules; custom rules not applied."
+      && C.exec_policy_warning_path_file_name = "broken.rules"
+      && not C.exec_policy_warning_leaks_to_other_connection);
+   check "websocket capability and signed bearer auth"
+     (C.capability_token_accepted ~configured:"super-secret-token\n"
+        ~presented:(Some "super-secret-token")
+      && not
+           (C.capability_token_accepted ~configured:"super-secret-token\n"
+              ~presented:(Some "wrong-token"))
+      && not
+           (C.capability_token_accepted ~configured:"super-secret-token\n"
+              ~presented:None)
+      && (let claims exp nbf iss aud signature_valid malformed =
+            {
+              C.exp;
+              nbf;
+              iss;
+              aud;
+              signature_valid;
+              malformed;
+            }
+          in
+          let accepted claims =
+            C.signed_bearer_accepted ~now:1000 ~max_clock_skew_seconds:1
+              ~issuer:"codex-enroller" ~audience:"codex-app-server" claims
+          in
+          accepted
+            (claims 1060 None "codex-enroller" "codex-app-server" true false)
+          && not
+               (accepted
+                  (claims 970 None "codex-enroller" "codex-app-server" true
+                     false))
+          && not
+               (accepted
+                  (claims 1060 (Some 1030) "codex-enroller"
+                     "codex-app-server" true false))
+          && not
+               (accepted
+                  (claims 1060 None "someone-else" "codex-app-server" true
+                     false))
+          && not
+               (accepted
+                  (claims 1060 None "codex-enroller" "wrong-audience" true
+                     false))
+          && not
+               (accepted
+                  (claims 1060 None "codex-enroller" "codex-app-server" false
+                     false))
+          && not
+               (accepted
+                  (claims 1060 None "codex-enroller" "codex-app-server" true
+                     true)))
+      && not (C.signed_bearer_secret_accepted "too-short\n")
+      && C.signed_bearer_secret_accepted
+           "0123456789abcdef0123456789abcdef\n"
+      && C.short_secret_stderr_fragment = "must be at least 32 bytes");
+   check "disconnect guardian release and idle unload"
+     (C.guardian_review_canceled_on_owner_disconnect
+      && C.thread_released_before_drain_timeout
+      && C.connection_drain_timeout_seconds = 30
+      && C.inject_items_after_release_result = "{}"
+      && C.thread_loaded_after_owner_disconnect ~elapsed_seconds:1
+           ~unload_delay_seconds:2
+      && not
+           (C.thread_loaded_after_owner_disconnect ~elapsed_seconds:2
+              ~unload_delay_seconds:2)
+      && C.idle_child_expected_loaded C.Release_child = [ "parent" ]
+      && C.idle_child_expected_loaded C.Release_parent_only = []
+      && C.idle_child_expected_loaded C.Client_pause = [ "parent" ]
+      && C.elicitation_pause_reply ~count:1 = (1, true)
+      && C.elicitation_pause_reply ~count:0 = (0, false)
+      && C.pause_holds_child_across_idle_retry
+      && C.held_resource_read_response_before_thread_closed
+      && C.observer_and_board_stay_connected);
+   check "signal drain admission and automatic turns"
+     (C.drain_action ~signal:C.Sigint ~already_draining:false
+      = C.Begin_drain_wait_for_turns
+      && C.drain_action ~signal:C.Sigint ~already_draining:true
+         = C.Force_exit
+      && C.drain_action ~signal:C.Sigterm ~already_draining:true
+         = C.Force_exit
+      && C.drain_action ~signal:C.Sighup ~already_draining:true
+         = C.Keep_waiting_for_turns
+      && C.drain_exit_status_success
+      && List.length C.drain_rejected_methods = 12
+      && List.for_all
+           (fun method_ ->
+             C.drain_admission method_ = Error (-32600, "serverShuttingDown"))
+           C.drain_rejected_methods
+      && C.drain_admission "thread/read" = Ok ()
+      && C.drain_admission "turn/interrupt" = Ok ()
+      && not (C.automatic_turn_starts_during_drain C.Persisted_queue)
+      && not (C.automatic_turn_starts_during_drain C.Goal_continuation)
+      && C.drain_automatic_turn_model_requests = 2);
+   check "stdio shutdown decisions"
+     (C.stdio_sigterm_exit_success
+      && C.stdio_shutdown_terminates_owned_processes C.Eof
+      && C.stdio_shutdown_terminates_owned_processes C.Sigterm_shutdown
+      && C.process_state_running "S"
+      && not (C.process_state_running "Z")
+      && C.stdio_stalled_shutdown_outcome ~elapsed_seconds:50 = Some 1
+      && C.stdio_stalled_shutdown_outcome ~elapsed_seconds:10 = None
+      && C.stdio_rpc_drain_seconds = 30
+      && C.blocked_stderr_invalid_input_bytes = 1024 * 1024);
+   check "unix control socket decisions"
+     (C.long_control_paths_distinct_targets
+      && C.control_socket_upgrade_status = 101
+      && C.advertised_max_unfragmented
+           ~max_frame_size:(Some C.websocket_default_max_frame_bytes)
+           ~max_message_size:(Some C.websocket_default_max_message_bytes)
+         = Some 16777216
+      && C.ping_reply_payload "check" = "check"
+      && C.control_socket_events_share_connection_id
+      && C.control_socket_path_removed_on_shutdown
+      && C.startup_lock_waiter_blocks_until_release
+      && C.removable_lock_attempt ~held:true ~dangling_symlink:false
+         = C.Would_block
+      && C.removable_lock_attempt ~held:false ~dangling_symlink:true
+         = C.Not_found
+      && C.removable_lock_attempt ~held:false ~dangling_symlink:false
+         = C.Acquired
+      && C.control_socket_mode = 0o600
+      && C.verified_daemon_socket_for_forwarded_bind = None
+      && C.concurrent_restart_loser_error = "AddrInUse"
+      && C.cleanup_preserves_replacement
+      && C.control_socket_directory_pinned_until_shutdown);
+   check "in-process client decisions"
+     (C.in_process_effective_capacity 0 = 1
+      && C.in_process_effective_capacity 1 = 1
+      && not C.immediate_request_competes_with_initialize
+      && C.typed_v2_response_is_object
+      && C.session_source_wire `Cli = "cli"
+      && C.session_source_wire `Exec = "exec"
+      && C.project_changed_before_import_reply
+      && not C.outbound_router_waits_for_retained_sender
+      && C.retained_sender_closed_after_router_shutdown
+      && C.analytics_flush_sleep_seconds = 34
+      && C.shutdown_waits_for_analytics_flush
+      && C.process_payload_bytes = 524288
+      && C.process_exit_code_after_full_queue = 0
+      && C.process_kill_after_exit_error "download"
+         = "process \"download\" is no longer running"
+      && C.kill_completes_while_output_stalled
+      && C.shutdown_full_queue_attachment_mutations = 131
+      && C.attachment_reply_ready_before_update
+      && C.shutdown_full_queue_deadline_seconds = 41);
+   check "logging decisions"
+     (List.length (C.submission_log_fields "exec_approval") = 4
+      && List.length
+           (C.submission_log_fields "approve_guardian_denied_action")
+         = 4
+      && List.length (C.submission_log_fields "turn_input") = 3
+      && C.submission_logs_independent_of_stderr_level
+      && not C.credentials_in_persisted_or_feedback_logs
+      && C.attestation_header "tok" = {|{"v":1,"s":0,"t":"tok"}|}
+      && List.assoc "exit_reason" C.standalone_shutdown_event
+         = "stdio_connection_closed"
+      && C.otel_helper_working_directory C.User_helper = "codex_home"
+      && C.otel_helper_working_directory C.Managed_helper
+         = "install_directory"
+      && C.otel_helper_refresh_interval_ms = 100
+      && not C.otel_decoy_helper_runs
+      && List.length C.sqlite_log_metrics = 5
+      && C.sqlite_log_byte_histogram_bounds = (128.0, 16_777_216.0)
+      && C.sqlite_log_samples_per_write = 1
+      && C.sqlite_log_exports_quiesce 200
+      && C.sqlite_log_exports_quiesce 500
+      && not C.grpc_ping_ack_creates_log_cycle
+      && C.tool_call_timing_consistent ~dispatch_ms:3 ~handler_ms:4
+           ~total_ms:8
+      && not
+           (C.tool_call_timing_consistent ~dispatch_ms:3 ~handler_ms:4
+              ~total_ms:20));
+   check "control socket upgrade advertises unfragmented cap in production"
+     (let parent_fd, child_fd =
+        Unix.socketpair Unix.PF_UNIX Unix.SOCK_STREAM 0
+      in
+      match Unix.fork () with
+      | 0 ->
+          Unix.close parent_fd;
+          let ic = Unix.in_channel_of_descr child_fd in
+          let oc = Unix.out_channel_of_descr child_fd in
+          Transport.run_websocket_connection
+            ~advertise_max_unfragmented:true
+            (fun _ -> [])
+            ic oc;
+          exit 0
+      | pid ->
+          Unix.close child_fd;
+          let oc = Unix.out_channel_of_descr parent_fd in
+          let ic = Unix.in_channel_of_descr parent_fd in
+          output_string oc
+            "GET /rpc HTTP/1.1\r\nHost: localhost\r\nUpgrade: \
+             websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: \
+             dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+          flush oc;
+          let rec collect acc =
+            let line = input_line ic in
+            if line = "\r" || line = "" then List.rev acc
+            else collect (line :: acc)
+          in
+          let headers = collect [] in
+          Unix.shutdown parent_fd Unix.SHUTDOWN_ALL;
+          let _, status = Unix.waitpid [] pid in
+          List.exists
+            (fun line ->
+              line
+              = "x-codex-websocket-max-unfragmented-message-bytes: \
+                 16777216\r")
+            headers
+          && status = Unix.WEXITED 0);
+   check "stdio sigterm exits cleanly in production"
+     (let read_fd, write_fd = Unix.pipe () in
+      match Unix.fork () with
+      | 0 ->
+          Unix.close write_fd;
+          ignore (Unix.alarm 5);
+          Transport.install_stdio_shutdown_handlers ();
+          let ic = Unix.in_channel_of_descr read_fd in
+          Transport.run_ndjson (fun _ -> []) ic stdout;
+          exit 2
+      | pid ->
+          Unix.close read_fd;
+          Unix.sleepf 0.3;
+          Unix.kill pid Sys.sigterm;
+          let _, status = Unix.waitpid [] pid in
+          Unix.close write_fd;
+          status = Unix.WEXITED 0));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
