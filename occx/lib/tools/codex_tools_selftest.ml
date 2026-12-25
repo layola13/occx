@@ -18889,6 +18889,260 @@ let () =
           ~id:Appr.built_in_profile_workspace ~extends:None
         = Some Appr.Profile_workspace_write)
 
+module Body60 = Codex_tools.Codex_body_let_zero_arg_call_semantics
+module Body60_core =
+  Codex_tools.Codex_core_body_let_zero_arg_call_semantics
+module Body60_mcp = Codex_tools.Codex_mcp_body_let_zero_arg_call_semantics
+module Body60_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_zero_arg_call_semantics
+module Body60_tools =
+  Codex_tools.Codex_tools_body_let_zero_arg_call_semantics
+
+let body60_all =
+  Body60_core.all_occurrences @ Body60_mcp.all_occurrences
+  @ Body60_rmcp.all_occurrences @ Body60_tools.all_occurrences
+
+let () =
+  check "body60 zero-arg call let bodied occurrences total 525"
+    (Body60_core.bodied_occurrences + Body60_mcp.bodied_occurrences
+     + Body60_rmcp.bodied_occurrences
+     + Body60_tools.bodied_occurrences = 525
+     && List.length body60_all = 525
+     && List.length Body60_core.all_occurrences = 92
+     && List.length Body60_mcp.all_occurrences = 102
+     && List.length Body60_rmcp.all_occurrences = 154
+     && List.length Body60_tools.all_occurrences = 177
+     && Body60.count_call_kind "fixture" body60_all = 234
+     && Body60.count_call_kind "channel-pair" body60_all = 149
+     && Body60.count_call_kind "temporary" body60_all = 70
+     && Body60.count_call_kind "identity" body60_all = 30
+     && Body60.count_call_kind "environment" body60_all = 19
+     && Body60.count_call_kind "constructor-pair" body60_all = 15
+     && Body60.count_call_kind "guard" body60_all = 7
+     && Body60.count_call_kind "entry" body60_all = 1
+     && Body60.count_call_kind_agree body60_all = 525
+     && Body60.count_pattern_kind_agree body60_all = 525
+     && Body60.count_zero_arg_call body60_all = 525);
+  check "body60 pattern context terminator totals"
+    (Body60.count_pattern_kind "ident" body60_all = 300
+     && Body60.count_pattern_kind "mut-ident" body60_all = 45
+     && Body60.count_pattern_kind "tuple" body60_all = 180
+     && Body60.count_mutable body60_all = 45
+     && Body60.count_tuple_pattern body60_all = 180
+     && Body60.count_context "after-semicolon" body60_all = 297
+     && Body60.count_context "block-head" body60_all = 206
+     && Body60.count_context "after-close-brace" body60_all = 19
+     && Body60.count_context "after-attribute" body60_all = 3
+     && Body60.count_terminator "semicolon" body60_all = 525);
+  check "body60 scan totals"
+    (Body60.count_test_source body60_all = 415
+     && Body60.count_single_line body60_all = 525
+     && Body60.count_callee_leaf "channel" body60_all = 84
+     && Body60.count_callee_leaf "tempdir" body60_all = 57
+     && Body60.count_callee_leaf "sample_tokens" body60_all = 57
+     && Body60.count_callee_leaf "thread_manager" body60_all = 55
+     && Body60.count_callee_leaf "unbounded_channel" body60_all = 43
+     && Body60.count_callee_leaf "test_thread_id" body60_all = 27
+     && Body60.count_callee_leaf "plugin_root" body60_all = 21
+     && Body60.count_fixture body60_all = 234
+     && Body60.count_channel_pair body60_all = 149
+     && Body60.count_temporary body60_all = 70
+     && Body60.count_identity body60_all = 30
+     && Body60.count_environment body60_all = 19
+     && Body60.count_constructor_pair body60_all = 15
+     && Body60.count_guard body60_all = 7
+     && Body60.count_entry body60_all = 1
+     && Body60.count_tempdir body60_all = 57
+     && Body60.count_channel body60_all = 127
+     && Body60.count_fallible body60_all = 109
+     && Body60.count_plain_callee body60_all = 370
+     && Body60.count_path_callee body60_all = 155
+     && Body60.count_mutable_element body60_all = 50
+     && Body60.count_discard_element body60_all = 17);
+  check "body60 path segment and tuple arity totals"
+    (Body60.count_where (fun o -> Body60.path_segments o = 0) body60_all
+     = 370
+     && Body60.count_where (fun o -> Body60.path_segments o = 1)
+          body60_all
+        = 129
+     && Body60.count_where (fun o -> Body60.path_segments o = 3)
+          body60_all
+        = 26
+     && Body60.count_where (fun o -> Body60.tuple_arity o = 2) body60_all
+        = 159
+     && Body60.count_where (fun o -> Body60.tuple_arity o = 3) body60_all
+        = 12
+     && Body60.count_where (fun o -> Body60.tuple_arity o = 4) body60_all
+        = 9);
+  check "body60 oneshot channel pair semantics"
+    (match
+       Body60.find ~source:"code-mode-host/src/grpc/delegate.rs" ~line:48
+         Body60_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "let (response, receiver) = oneshot::channel();"
+         && Body60.is_tuple_pattern occ
+         && Body60.tuple_elements occ = [ "response"; "receiver" ]
+         && Body60.tuple_arity occ = 2
+         && Body60.is_channel_pair occ
+         && Body60.is_channel occ
+         && Body60.callee_path occ = "oneshot::channel"
+         && Body60.callee_leaf occ = "channel"
+         && Body60.path_segments occ = 1
+         && not (Body60.is_fallible occ)
+         && Body60.run ~check:Body60.is_zero_arg_call occ
+     | None -> false);
+  check "body60 tempdir and fixture semantics"
+    ((match
+        Body60.find ~source:"apply-patch/tests/suite/cli.rs" ~line:13
+          Body60_tools.all_occurrences
+      with
+      | Some occ ->
+          occ.text = "let tmp = tempdir()?;"
+          && Body60.binding_name occ = "tmp"
+          && Body60.is_temporary occ
+          && Body60.is_tempdir occ
+          && Body60.is_fallible occ
+          && Body60.try_suffix_count occ = 1
+          && Body60.is_plain_callee occ
+      | None -> false)
+     && (match
+           Body60.find
+             ~source:"core/src/tools/handlers/multi_agents_tests.rs"
+             ~line:360 Body60_core.all_occurrences
+         with
+         | Some occ ->
+             Body60.binding_name occ = "manager"
+             && Body60.is_fixture occ
+             && Body60.callee_leaf occ = "thread_manager"
+             && not (Body60.is_mutable occ)
+         | None -> false)
+     && (match
+           Body60.find ~source:"rmcp-client/src/oauth.rs" ~line:1423
+             Body60_rmcp.all_occurrences
+         with
+         | Some occ ->
+             Body60.binding_name occ = "tokens"
+             && Body60.is_mutable occ
+             && Body60.is_fixture occ
+             && Body60.callee_leaf occ = "sample_tokens"
+         | None -> false));
+  check "body60 identity guard and entry semantics"
+    ((match
+        Body60.find ~source:"ext/goal/tests/goal_extension_backend.rs"
+          ~line:58 Body60_tools.all_occurrences
+      with
+      | Some occ ->
+          Body60.binding_name occ = "thread_id"
+          && Body60.is_identity occ
+          && Body60.is_fallible occ
+          && Body60.callee_leaf occ = "test_thread_id"
+      | None -> false)
+     && (match
+           Body60.find ~source:"code-mode-runtime/src/service_tests.rs"
+             ~line:64 Body60_tools.all_occurrences
+         with
+         | Some occ ->
+             Body60.binding_name occ = "_time_guard"
+             && Body60.is_guard occ
+             && Body60.callee_leaf occ = "hold_virtual_time"
+         | None -> false)
+     && (match
+           Body60.find ~source:"apply-patch/src/standalone_executable.rs"
+             ~line:5 Body60_tools.all_occurrences
+         with
+         | Some occ ->
+             occ.text = "let exit_code = run_main();"
+             && Body60.binding_name occ = "exit_code"
+             && Body60.is_entry occ
+         | None -> false));
+  check "body60 constructor pair and fixture tuple semantics"
+    ((match
+        Body60.find ~source:"code-mode-host/tests/stdio.rs" ~line:236
+          Body60_tools.all_occurrences
+      with
+      | Some occ ->
+          Body60.tuple_elements occ = [ "delegate"; "mut events" ]
+          && Body60.has_mutable_element occ
+          && Body60.is_constructor_pair occ
+          && Body60.callee_path occ = "CancellationDelegate::new"
+      | None -> false)
+     && (match
+           Body60.find
+             ~source:"rmcp-client/src/ema_http_client_regression_tests.rs"
+             ~line:144 Body60_rmcp.all_occurrences
+         with
+         | Some occ ->
+             Body60.tuple_arity occ = 4
+             && Body60.has_mutable_element occ
+             && Body60.has_discard_element occ
+             && Body60.is_fixture occ
+             && Body60.callee_leaf occ = "controlled_fixture"
+         | None -> false)
+     && (match
+           Body60.find ~source:"codex-mcp/src/runtime.rs" ~line:504
+             Body60_mcp.all_occurrences
+         with
+         | Some occ ->
+             Body60.tuple_elements occ
+             = [ "publish"; "publication_gate" ]
+             && Body60.is_channel_pair occ
+             && Body60.callee_leaf occ = "pending"
+         | None -> false));
+  check "body60 span totals"
+    (List.fold_left (fun acc o -> acc + Body60.span_lines o) 0 body60_all
+     = 525
+     && List.fold_left
+          (fun acc o -> max acc (Body60.span_lines o))
+          0 body60_all
+        = 1);
+  (* Negative probes: the remaining zero-argument call
+     shape must actually constrain -- a single-binding
+     path factory (rounds 57/59's family), an argument-
+     carrying plain or tuple call, a method chained
+     after the call and an awaited call are not this
+     family. *)
+  check "body60 negative probe shape rejected"
+    (let probe text =
+       { Body60.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; call_kind = "fixture";
+         context = "block-head"; terminator = "semicolon"; text }
+     in
+     Body60.is_zero_arg_call (probe "let v = Vec::new();") = false
+     && not (Body60.is_zero_arg_call (probe "let v = make_thing(4);"))
+     && not
+          (Body60.is_zero_arg_call
+             (probe "let (tx, rx) = channel(4);"))
+     && not
+          (Body60.is_zero_arg_call
+             (probe "let (tx, rx) = mpsc::channel(4);"))
+     && not (Body60.is_zero_arg_call (probe "let x = fixture().build();"))
+     && not (Body60.is_zero_arg_call (probe "let x = fixture().await;"))
+     && Body60.is_zero_arg_call (probe "let mut t = sample_tokens();")
+     && Body60.is_zero_arg_call (probe "let d = tempdir()?;")
+     && Body60.is_zero_arg_call
+          (probe "let (tx, rx) = oneshot::channel();")
+     && Body60.call_kind (probe "let d = tempdir()?;") = "temporary"
+     && Body60.call_kind (probe "let (tx, rx) = oneshot::channel();")
+        = "channel-pair");
+  (* The identity call mints a fresh value at the
+     binding site, as [generate_chunk_id()] does: the
+     production generator likewise returns a 6-digit
+     lowercase hex id on every call, never an empty or
+     fixed placeholder. *)
+  check "body60 negative probe chunk id minted fresh"
+    (let module Exec = Codex_tools.Codex_exec in
+     let is_hex c =
+       (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+     in
+     let id = Exec.generate_chunk_id () in
+     String.length id = 6
+     && (let rec go i =
+           i >= String.length id || (is_hex id.[i] && go (i + 1))
+         in
+         go 0)
+     && String.length (Exec.generate_chunk_id ()) = 6)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

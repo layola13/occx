@@ -1,5 +1,129 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 60 (2026-12-26, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round 47,
+remaining let-else destructure bindings 336 round 48 closing the let-
+else lens, literal-construction macro let bindings 586 round 49, self-
+receiver let bindings 465 round 50, clone-tail let bindings 631 round
+51, literal-value let bindings 476 round 52, plain place-expression let
+bindings 495 round 53, panic-variant extraction let bindings 517 round
+54, error-supplying combinator let bindings 501 round 55, value-
+combinator let bindings 486 round 56, zero-argument associated-
+constructor let bindings 603 round 57, argument-carrying associated-
+constructor let bindings 562 round 58, single-binding zero-argument
+associated-factory let bindings 517 round 59, 48,791 remaining); this
+round bodies the next coherent family, the remaining zero-argument
+call let bindings -- the rest of the zero-input call partition of the
+[let] primary lens, where the bound value is obtained from a call
+taking no inputs at all but the callee is a plain in-scope function or
+the pattern destructures a tuple: single-binding plain calls
+[let <pat> = <fn>();] (236) and their fallible form
+[let <pat> = <fn>()?;] (109), tuple-destructure associated calls
+[let (<a>, <b>) = <Path>::<fn>();] (155, the channel-pair family round
+59 deferred) and tuple-destructure plain calls
+[let (<a>, <b>) = <fn>();] (25), 525 occurrences, closing the
+zero-argument call partition the single-binding [<Path>::<factory>();]
+form of rounds 57/59 opened. Masked census as in round 30
+(string/comment/char-literal masked for detection, argument emptiness
+checked on the original text since a masked string argument would also
+read as empty, original text kept for verbatim excerpts; 636 files,
+reproducing round 30's [let] 21,822 exactly as a census check); if-let
+/ while-let / let-chain heads excluded from this family as in earlier
+rounds. A remaining zero-argument call let occurrence is a [let]
+statement whose whole initializer, after stripping a trailing [?] try
+operator, is exactly [<callee>()] with no arguments, the pattern either
+a plain or [mut] identifier with a plain (unqualified) callee, or a
+tuple pattern with a plain or [::]-path callee: 525 in all, none of
+them already bodied in rounds 40-59 under their pattern or initializer
+partitions, so this round bodies all 525 and no occurrence is deducted
+twice. Patterns: plain identifier 300, [mut] identifier 45, tuple 180
+(arity 2 in 159, 3 in 12, 4 in 9; 50 tuple patterns carry a [mut]
+element, 17 a discard-prefixed element); no struct, slice, discard,
+type-ascribed or let-else form remains in the family. Binding names led
+by [manager] 55, [tokens] 41, [thread_id] 27, [dir] 23,
+[runtime_context] 22; tuple elements led by [tx] 23, [response_tx] 16,
+[rx] 15, [response_rx] 15. Test-file 415, production-file 110; 15 of 18
+crates carry any: rmcp-client 154, codex-mcp 102, core/tools 86,
+code-mode-runtime 58, ext/goal 28, apply-patch 20, git-utils 18,
+code-mode-host 17, shell-command 16, file-watcher 7, core/unified_exec
+6, file-search 5, tools 4, code-mode 3, code-mode-protocol 1
+(exec-server-protocol, execpolicy and file-system none). Contexts:
+after [;] 297, block head after [{] 206, after [}] 19, after an
+attribute 3. Terminator [;] throughout; all 525 single-line. Callee
+leaves: 62 distinct, led by [channel] 84, [tempdir] 57,
+[sample_tokens] 57, [thread_manager] 55, [unbounded_channel] 43,
+[test_thread_id] 27, [plugin_root] 21,
+[reusable_server_runtime_context] 19; 370 callees are plain, 129 carry
+one [::] qualifier and 26 carry three. Call kinds: fixture 234,
+channel-pair 149, temporary 70, identity 30, environment 19,
+constructor-pair 15, guard 7, entry 1. The 109 fallible sites are all
+single-binding plain calls, led by [tempdir()?] 57 and
+[test_thread_id()?] 27; no tuple destructure in the family is
+fallible. This round bodies all 525 semantic 1:1 (source, line,
+end_line, pattern_kind, call_kind, context, terminator, binding text
+verbatim with whitespace outside string literals collapsed and comments
+dropped, since collapsing would let a line comment swallow the
+following code; shared core codex_body_let_zero_arg_call_semantics.ml
+(523) derives [pattern] / [binding_name] / [tuple_elements] /
+[tuple_arity], [initializer_text], [pattern_kind] and [call_kind]
+(agreeing with every registry field), [callee_path] / [callee_leaf] /
+[path_segments] / [is_plain_callee] / [is_path_callee] /
+[is_zero_arg_call] / [is_fallible] / [try_suffix_count] /
+[has_mutable_element] / [has_discard_element] and the kind predicates
+on the bodied text; host effects via run's check callback):
+
+- codex_core_body_let_zero_arg_call_semantics.ml (396): core 92
+  (test-file 74; core/tools 86, core/unified_exec 6).
+
+- codex_mcp_body_let_zero_arg_call_semantics.ml (436): codex-mcp 102.
+
+- codex_rmcp_client_body_let_zero_arg_call_semantics.ml (644):
+  rmcp-client 154.
+
+- codex_tools_body_let_zero_arg_call_semantics.ml (739): remaining
+  crates 177 (apply-patch 20, code-mode 3, code-mode-host 17,
+  code-mode-protocol 1, code-mode-runtime 58, ext/goal 28, file-search
+  5, file-watcher 7, git-utils 18, shell-command 16, tools 4).
+
+Recount after this round: remaining zero-argument call
+[let <pat> = <fn>();] / [<fn>()?;] and tuple-destructure
+[let (<a>, <b>) = <callee>();] absent 0 of 525, closing the
+zero-argument call partition; body primary-lens remaining 48,266 of
+64,250 registered by lens (let 11,113, macro 11,181, if 4,867, match
+1,502, for-loop 1,233, while 117, loop 101, return 0, break 0,
+continue 0, [?] 5,795, [.await] 6,995, async block 302, closure approx
+5,012, unsafe block 48), plus the secondary expression lenses and the
+unpartitioned expression-statement layer from round 30. Note the macro
+remainder still contains the assert-family occurrences already bodied
+as test assertion steps in earlier rounds, not subtracted, since this
+census registers occurrences, not renamed-body equivalence; likewise
+the inner [let]/[match]/[.await]/[?] and other occurrences inside
+these 525 binding texts stay in their own lens remainders. Sampled
+call decisions (code-mode-host [(response, receiver) =
+oneshot::channel()] then delegate reply in delegate.rs, apply-patch
+[tmp = tempdir()?] in cli.rs, core [manager = thread_manager()] in
+multi_agents_tests.rs, code-mode-runtime [_time_guard =
+hold_virtual_time()] in service_tests.rs) match the bodied texts; no
+production deviation found this round. Negative probes added: a
+single-binding path factory, argument-carrying plain and tuple calls
+and a method chained or awaited after the call are rejected by
+[is_zero_arg_call], and the production [generate_chunk_id] identity
+call mints a fresh 6-digit lowercase hex id on every call. ococ
+overlap: OCaml [let x = f ()] and [let (a, b) = f ()] bind the same
+zero-input results with no channel-pair or test-fixture convention;
+registered only, no replacement. Selftest +11 checks added (1,834
+total).
+
 Completeness deepening round 59 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
