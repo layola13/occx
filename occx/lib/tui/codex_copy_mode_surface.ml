@@ -65,7 +65,9 @@ let block_targets ~cell_index text =
               | [] -> ""
               | _ -> String.concat "\n" lines ^ "\n"
             in
-            if String.trim payload = "" then (ordinal + 1, acc)
+            if Codex_markdown_table_render.trim_whitespace payload
+               = ""
+            then (ordinal + 1, acc)
             else
               ( ordinal + 1,
                 { label = "blockquote";
@@ -85,7 +87,9 @@ let targets_of_cells cells =
     |> List.concat_map (fun (i, cell) ->
            match cell with
            | Codex_history_cell.User { message; _ } ->
-               if String.trim message = "" then []
+               if Codex_markdown_table_render.trim_whitespace message
+               = ""
+            then []
                else
                  { label = "user message";
                    payload = message;
@@ -105,7 +109,8 @@ let targets_of_cells cells =
            match cell with
            | Codex_history_cell.Agent_message { text }
            | Codex_history_cell.Proposed_plan { text } ->
-               if String.trim text = "" then acc
+               if Codex_markdown_table_render.trim_whitespace text = ""
+               then acc
                else
                  Some
                    { label = "whole response";

@@ -5089,6 +5089,9 @@ let () =
   check "attribute startup draft copy mode surface"
     Codex_attribute_startup_draft_to_copy_mode_surface
     .attribute_startup_draft_copy_mode_pin;
+  check "attribute copy mode ui tree surface"
+    Codex_attribute_copy_mode_to_ui_tree_surface
+    .attribute_copy_mode_ui_tree_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

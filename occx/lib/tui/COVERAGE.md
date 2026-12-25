@@ -7846,3 +7846,52 @@ removed exactly as upstream.  selftest +1 check
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Attribute-occurrence round eighteen (tui line, 2026-12-25)
+
+Completeness deepening round fifty-six.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+fifty-five's transcript_view/copy_mode_tests.rs:27
+#[test] (transcript_view/copy_mode_tests.rs:130 #[test]
+.. ui_tree_tests.rs:1 #![cfg(test)]; test 432,
+tokio::test 64, cfg 88, path 45, cfg_attr 40, derive 15,
+should_panic 6, ignore 5, serde 5) in
+codex_attribute_copy_mode_to_ui_tree_surface (1,008
+lines), entries moved verbatim out of the
+codex_attribute_residual_* registry (the
+table_detect_to_ui_tree_tests module goes 758 -> 58).
+It pins the 496 harness fn names
+(copy_reveals_offscreen_block_with_context ..
+styled_clamp_preserves_whole_graphemes_and_marker_style),
+the 36 tokio runtime arguments (22 current_thread, ten
+current_thread with start_paused, four plain
+start_paused), the cfg census (71 cfg(test) of which 12
+inner #![cfg(test)], plus unix 6, not(windows) 4,
+all(test, unix) 3 and the macos / not-windows / windows
+test gates), the 45 path redirects (the transcript-view,
+tui and ui_tree test-module tables, ending at the
+ui_tree visual-fixture tests), the 40 cfg_attr gates
+(all test-gated ts_rs TypeScript export directives on
+the ui_tree types), the 15 derive trait lists, the six
+should_panic expectations, the five ignore gates and
+the five serde directives on the visual-fixture
+CellStyle.  Attribute residual 1,027 -> 327 of 11,877
+(11,550 embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+0/0/0/0/0/0/58/269; the residual cfg_attr, serde and
+should_panic heads are exhausted).
+
+Production deviation fixed:
+Codex_copy_mode_surface.targets_of_cells and
+block_targets decided copy-target emptiness with OCaml
+String.trim (ASCII whitespace only) -- they now follow
+transcript_view/copy_mode.rs, where Rust str::trim
+(Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+emptiness, so an NBSP-only user message or response
+yields no copy target and an NBSP-only blockquote
+payload is skipped exactly as upstream.  selftest +1
+check (attribute copy mode ui tree surface; 616 checks
+ok).  ococ overlap registered only; no replacement.
+Only occx/lib/tui/ files changed; not pushed.
