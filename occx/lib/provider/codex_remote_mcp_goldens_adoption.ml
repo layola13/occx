@@ -105,8 +105,12 @@ let precision_r20_checks =
       && not (mbmcp_http_authorized ~token:"t" ~authorization_header:None) );
     ( "mcp caller metadata",
       mbmcp_parse_caller
-        (J.obj [ ("threadId", J.str "th"); ("sessionId", J.str "se") ])
-      = Ok ("th", "se")
+        (J.obj
+           [ ("threadId", J.str "018f0000-0000-7000-8000-000000000001");
+             ("sessionId", J.str "018f0000-0000-7000-8000-000000000002") ])
+      = Ok
+          ( "018f0000-0000-7000-8000-000000000001",
+            "018f0000-0000-7000-8000-000000000002" )
       && (match mbmcp_parse_caller (J.obj [ ("threadId", J.str "th") ]) with
           | Error e -> e.mbmcp_message = mbmcp_caller_metadata_message
           | Ok _ -> false) );

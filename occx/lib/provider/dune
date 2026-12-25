@@ -222,7 +222,9 @@
   codex_provider_statsig_evaluations_execution_semantics
   codex_provider_tcp_tunnel_execution_semantics
   codex_provider_realtime_webrtc_execution_semantics
-  codex_provider_agent_message_board_client_execution_semantics))
+  codex_provider_agent_message_board_client_execution_semantics
+  codex_provider_message_board_mcp_execution_semantics
+  codex_provider_board_host_trace_websocket_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

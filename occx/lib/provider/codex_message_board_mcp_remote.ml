@@ -77,6 +77,196 @@ let parse_ipv4 s =
       | _ -> None)
   | _ -> None
 
+let ipv4_is_loopback (a, _, _, _) = a = 127
+
+(* url-crate IPv4 parser: 1-4 numeric parts, decimal / octal
+   (leading 0) / hex (0x) radices, optional trailing dot;
+   non-last parts <= 255, last part fills the remaining
+   bytes.  127.1, 0x7f000001 and 2130706433 are 127.0.0.1. *)
+let parse_url_ipv4 host =
+  let parts = String.split_on_char '.' host in
+  let parts =
+    match List.rev parts with
+    | "" :: rest when rest <> [] -> List.rev rest
+    | _ -> parts
+  in
+  let count = List.length parts in
+  if count < 1 || count > 4 then None
+  else
+    let parse_part part =
+      if part = "" then None
+      else
+        let radix, digits =
+          if
+            String.length part >= 2
+            && part.[0] = '0'
+            && (part.[1] = 'x' || part.[1] = 'X')
+          then (16, String.sub part 2 (String.length part - 2))
+          else if String.length part >= 2 && part.[0] = '0' then
+            (8, String.sub part 1 (String.length part - 1))
+          else (10, part)
+        in
+        if digits = "" then Some 0L
+        else
+          let digit_value c =
+            if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+            else if c >= 'a' && c <= 'f' then
+              Char.code c - Char.code 'a' + 10
+            else if c >= 'A' && c <= 'F' then
+              Char.code c - Char.code 'A' + 10
+            else -1
+          in
+          let rec go i acc =
+            if i = String.length digits then Some acc
+            else
+              let v = digit_value digits.[i] in
+              if v < 0 || v >= radix then None
+              else
+                let acc =
+                  Int64.add
+                    (Int64.mul acc (Int64.of_int radix))
+                    (Int64.of_int v)
+                in
+                if acc > 4294967295L then None else go (i + 1) acc
+          in
+          go 0 0L
+    in
+    let values = List.map parse_part parts in
+    if List.exists (fun v -> v = None) values then None
+    else
+      let values = List.map Option.get values in
+      let rec split_last = function
+        | [ last ] -> ([], last)
+        | head :: rest ->
+            let heads, last = split_last rest in
+            (head :: heads, last)
+        | [] -> ([], 0L)
+      in
+      let heads, last = split_last values in
+      let last_limit =
+        Int64.shift_left 1L (8 * (5 - count))
+      in
+      if
+        List.exists (fun v -> v > 255L) heads || last >= last_limit
+      then None
+      else
+        let addr =
+          List.fold_left
+            (fun acc v -> Int64.add (Int64.shift_left acc 8) v)
+            0L heads
+        in
+        let addr =
+          Int64.add
+            (Int64.shift_left addr (8 * (4 - List.length heads)))
+            last
+        in
+        let byte shift =
+          Int64.to_int
+            (Int64.logand (Int64.shift_right_logical addr shift) 255L)
+        in
+        Some (byte 24, byte 16, byte 8, byte 0)
+
+(* IPv6 group expansion for the loopback test: any spelling
+   of ::1 (compressed or full, zero-padded groups) counts;
+   v4-mapped forms do not. *)
+let ipv6_groups s =
+  let hex_group g =
+    if g = "" || String.length g > 4 then None
+    else
+      let rec go i acc =
+        if i = String.length g then Some acc
+        else
+          let c = g.[i] in
+          let v =
+            if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+            else if c >= 'a' && c <= 'f' then
+              Char.code c - Char.code 'a' + 10
+            else if c >= 'A' && c <= 'F' then
+              Char.code c - Char.code 'A' + 10
+            else -1
+          in
+          if v < 0 then None else go (i + 1) ((acc * 16) + v)
+      in
+      go 0 0
+  in
+  let parse_side side =
+    if side = "" then Some []
+    else
+      let groups = String.split_on_char ':' side in
+      let rec go acc = function
+        | [] -> Some (List.rev acc)
+        | [ last ] when String.contains last '.' -> (
+            match parse_ipv4 last with
+            | Some (a, b, c, d) ->
+                Some (List.rev (((a * 256) + b) :: ((c * 256) + d) :: acc))
+            | None -> None)
+        | g :: rest -> (
+            match hex_group g with
+            | Some v -> go (v :: acc) rest
+            | None -> None)
+      in
+      go [] groups
+  in
+  match split_once s "::" with
+  | Some (left, right) -> (
+      (* a second "::" is invalid *)
+      if U.contains_substring right "::" then None
+      else
+        match (parse_side left, parse_side right) with
+        | Some l, Some r ->
+            let total = List.length l + List.length r in
+            if total > 7 then None
+            else
+              Some
+                (l @ List.init (8 - total) (fun _ -> 0) @ r)
+        | _ -> None)
+  | None -> (
+      match parse_side s with
+      | Some groups when List.length groups = 8 -> Some groups
+      | _ -> None)
+
+let ipv6_is_loopback s =
+  ipv6_groups s = Some [ 0; 0; 0; 0; 0; 0; 0; 1 ]
+
+(* uuid crate parse_str: hyphenated, simple, braced and
+   urn:uuid: forms; normalized to lowercase hyphenated. *)
+let uuid_normalize s =
+  let lower = String.lowercase_ascii s in
+  let body =
+    if String.length lower >= 9 && String.sub lower 0 9 = "urn:uuid:"
+    then String.sub s 9 (String.length s - 9)
+    else if
+      String.length s >= 2 && s.[0] = '{'
+      && s.[String.length s - 1] = '}'
+    then String.sub s 1 (String.length s - 2)
+    else s
+  in
+  let hex c =
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+    || (c >= 'A' && c <= 'F')
+  in
+  let digits =
+    if String.length body = 36 then
+      if List.for_all (fun i -> body.[i] = '-') [ 8; 13; 18; 23 ]
+      then
+        Some
+          (String.concat ""
+             (List.map
+                (fun (a, b) -> String.sub body a b)
+                [ (0, 8); (9, 4); (14, 4); (19, 4); (24, 12) ]))
+      else None
+    else if String.length body = 32 then Some body
+    else None
+  in
+  match digits with
+  | Some d when String.for_all hex d ->
+      let d = String.lowercase_ascii d in
+      Some
+        (String.concat "-"
+           [ String.sub d 0 8; String.sub d 8 4; String.sub d 12 4;
+             String.sub d 16 4; String.sub d 20 12 ])
+  | _ -> None
+
 (* url::Url::parse subset: scheme "://" authority path [?query]
    [#fragment]; authority is [userinfo@]host[:port] with bracketed
    IPv6. The url crate lowercases scheme and domain host. *)
@@ -154,7 +344,7 @@ let parse_url s =
                        (String.length hostport - i - 1))
                 in
                 let host =
-                  match parse_ipv4 h with
+                  match parse_url_ipv4 h with
                   | Some (a, b, c, d) -> Host_ipv4 (a, b, c, d)
                   | None ->
                       if h = "" then Host_none
@@ -163,7 +353,7 @@ let parse_url s =
                 (host, p)
             | None ->
                 let host =
-                  match parse_ipv4 hostport with
+                  match parse_url_ipv4 hostport with
                   | Some (a, b, c, d) -> Host_ipv4 (a, b, c, d)
                   | None ->
                       if hostport = "" then Host_none
@@ -180,9 +370,6 @@ let parse_url s =
             pu_path = path;
             pu_query = query;
             pu_fragment = fragment }
-
-let ipv4_is_loopback (a, _, _, _) = a = 127
-let ipv6_is_loopback s = s = "::1" || s = "0:0:0:0:0:0:0:1"
 
 (* ================================================================== *)
 (* 1. message-board-mcp lib.rs: caller-bound MCP adapter.            *)
@@ -334,7 +521,16 @@ let mbmcp_unknown_session_message = "Unknown board session"
 let mbmcp_authorization_value token = "Bearer " ^ token
 
 let mbmcp_serve_admission token =
-  if token = "" then Error mbmcp_empty_token_message else Ok ()
+  if token = "" then Error mbmcp_empty_token_message
+  else if
+    not
+      (String.for_all
+         (fun c ->
+           let code = Char.code c in
+           code = 9 || (code >= 32 && code <= 126) || code >= 128)
+         (mbmcp_authorization_value token))
+  then Error "failed to parse header value"
+  else Ok ()
 
 let mbmcp_http_authorized ~token ~authorization_header =
   match authorization_header with
@@ -347,7 +543,10 @@ let mbmcp_http_authorized ~token ~authorization_header =
    metadata keys are ignored (no deny-unknown-fields). *)
 let mbmcp_parse_caller meta =
   match (J.get_string "threadId" meta, J.get_string "sessionId" meta) with
-  | Some thread_id, Some session_id -> Ok (thread_id, session_id)
+  | Some thread_id, Some session_id -> (
+      match (uuid_normalize thread_id, uuid_normalize session_id) with
+      | Some thread_id, Some session_id -> Ok (thread_id, session_id)
+      | _ -> Error (mbmcp_invalid_params mbmcp_caller_metadata_message))
   | _ -> Error (mbmcp_invalid_params mbmcp_caller_metadata_message)
 
 (* Per-call binding: cancellation wins the biased select before
@@ -619,6 +818,53 @@ type mbmcp_persisted_verdict =
   | Mbmcp_persisted_invalid of string
   | Mbmcp_persisted_io of string
 
+(* AgentPath::from_string validation, upstream wordings. *)
+let mbmcp_agent_name_error name =
+  if name = "" then Some "agent_name must not be empty"
+  else if name = "root" then Some "agent_name `root` is reserved"
+  else if name = "." || name = ".." then
+    Some (Printf.sprintf "agent_name `%s` is reserved" name)
+  else if String.contains name '/' then
+    Some "agent_name must not contain `/`"
+  else if
+    not
+      (String.for_all
+         (fun c ->
+           (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '_')
+         name)
+  then
+    Some
+      "agent_name must use only lowercase letters, digits, and \
+       underscores"
+  else None
+
+let mbmcp_agent_path_validate path =
+  if path = "/morpheus" then Ok path
+  else if path = "" || path.[0] <> '/' then
+    Error "absolute agent paths must start with `/root` or be `/morpheus`"
+  else
+    let stripped = String.sub path 1 (String.length path - 1) in
+    match String.split_on_char '/' stripped with
+    | [] -> Error "absolute agent path must not be empty"
+    | root :: segments ->
+        if root <> "root" then
+          Error
+            "absolute agent paths must start with `/root` or be \
+             `/morpheus`"
+        else if
+          String.length stripped > 0
+          && stripped.[String.length stripped - 1] = '/'
+        then Error "absolute agent path must not end with `/`"
+        else
+          let rec check = function
+            | [] -> Ok path
+            | segment :: rest -> (
+                match mbmcp_agent_name_error segment with
+                | Some message -> Error message
+                | None -> check rest)
+          in
+          check segments
+
 let mbmcp_persisted_agent_path ~caller ~root ~stored ~resolved_owner =
   match stored with
   | Error storage -> Mbmcp_persisted_io storage
@@ -629,12 +875,13 @@ let mbmcp_persisted_agent_path ~caller ~root ~stored ~resolved_owner =
       else if resolved_owner <> Some caller then
         Mbmcp_persisted_invalid mbmcp_not_in_board_message
       else Mbmcp_persisted_ok mbmcp_root_path
-  | Ok (Some (Some path)) ->
-      if path = "" || path.[0] <> '/' then
-        Mbmcp_persisted_invalid ("invalid agent path: " ^ path)
-      else if resolved_owner <> Some caller then
-        Mbmcp_persisted_invalid mbmcp_not_in_board_message
-      else Mbmcp_persisted_ok path
+  | Ok (Some (Some path)) -> (
+      match mbmcp_agent_path_validate path with
+      | Error message -> Mbmcp_persisted_invalid message
+      | Ok _ ->
+          if resolved_owner <> Some caller then
+            Mbmcp_persisted_invalid mbmcp_not_in_board_message
+          else Mbmcp_persisted_ok path)
 
 (* resolve_agent: exactly one row wins; zero or two (LIMIT 2)
    rows are the fixed unknown/ambiguous message; a malformed

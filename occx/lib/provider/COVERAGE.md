@@ -8017,3 +8017,67 @@ are host callbacks with the same ordering.  Overlap registered
 only: wire/shaping from Codex_webrtc_signaling, board shaping
 from Codex_agent_registration_verification and
 Codex_message_board; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 52: message-board-mcp + board-host/trace-websocket execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_message_board_mcp_execution_semantics 674,
+codex_provider_board_host_trace_websocket_execution_semantics
+516) transcribe the executing layer earlier rounds left as
+shaping over supplied state — message-board-mcp/src whole
+(lib caller-bound adapter: per-session UUIDv7 scope, no
+namespace/empty description, list-tools cursor/function/schema
+gates, call lookup/id-serialization/arguments/Direct/Bytes-max
+truncation, structured vs legacy-text result, error-kind
+ladder; http serve admission, 401 pre-routing, per-session
+scope, Caller UUID metadata, biased cancellation before bind,
+scope rewrite, shutdown drain/close/tracker/result order;
+local LocalHost delegation + membership system clock,
+add_board/bind_agent registry claims with shared-state open
+before the tree-host check, caller-then-tree lookup, launch/
+drop/shutdown; app_server loopback URL gate, 10s timeouts,
+1024-byte budget pre-connection, slot replacement/coalescing/
+drop-guard disarm only on matched reply, no replay, event
+drain break; persisted row ladder + recursive-tree LIMIT 2;
+main args/startup/binding order/Ctrl-C) plus
+agent-message-board-host/src whole (remote-notification clone,
+install gate/backend precedence/route, delete wrap, actor/
+registered-path/resolve/current-time/notify ladders with the
+remote 1024-byte budget and injection-vs-native route) plus
+otel-trace-websocket/src whole (ws SocketAddr parse, dual bind
+order, Origin 403, receive 200 {}, 4MiB caps, broadcast ring
+with no-receiver drop/subscribe cursor/lag accounting, stream
+loop, wait-for-failure contexts, drop aborts without drain).
+74+58 registry entries.  Production deviations fixed: Caller
+threadId/sessionId must deserialize as UUIDs (were any string,
+normalized now), serve_http token must form a valid Bearer
+HeaderValue after the empty check (was admitted verbatim),
+persisted stored agent_path uses real AgentPath validation
+with upstream wordings (was slash-prefix only with an invented
+message), app-server loopback gate accepts url-crate IPv4
+shorthand/octal/hex and full IPv6 loopback spellings (were
+rejected), connected-board resolve requires a real UUID after
+/root/ (was any non-empty suffix), and trace listen-URL parse
+is overflow-safe with real IPv6 validation (huge port/octet
+digit strings crashed int_of_string; any colon-bearing host
+was accepted).  DEMO web_search/default tool supply wiring
+untouched.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider52 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r52
+(provider selftest target) passes; codex_provider_selftest
+676 ok lines, all self-checks passed (2 new: caller UUID +
+header-value admission + loopback shorthand; connected UUID +
+trace overflow/IPv6).  Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum field
+types remain Codex_json.t at the JSON boundary;
+rmcp/axum/tokio/SQLite/socket/clock primitives are host
+callbacks with the same ordering.  Overlap registered only:
+shaping from Codex_message_board_mcp_remote, host verdicts
+from Codex_message_board, trace shaping from
+Codex_cloud_wire_tcp_tunnel; nothing replaced.  ococ overlap
+unchanged.

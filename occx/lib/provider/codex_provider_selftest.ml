@@ -18113,6 +18113,48 @@ let () =
         = Ok "/prefix/v1/boards/board-1"
      && X.production_agrees () && X.registry_count = 82);
 
+  check "r52 message board mcp execution"
+    (let module X =
+       P.Codex_provider_message_board_mcp_execution_semantics
+     in
+     let module M = P.Codex_message_board_mcp_remote in
+     (match
+        M.mbmcp_parse_caller
+          (P.Codex_json.obj
+             [ ("threadId", P.Codex_json.str "th");
+               ("sessionId", P.Codex_json.str "se") ])
+      with
+      | Error e -> e.M.mbmcp_message = M.mbmcp_caller_metadata_message
+      | Ok _ -> false)
+     && M.mbmcp_serve_admission "a\nb"
+        = Error "failed to parse header value"
+     && M.mbmcp_app_server_url_ok "ws://127.1/rpc"
+     && M.mbmcp_app_server_url_ok "ws://[0:0:0:0:0:0:0:01]/rpc"
+     && not (M.mbmcp_app_server_url_ok "ws://[::ffff:127.0.0.1]/rpc")
+     && X.production_agrees () && X.registry_count = 74);
+
+  check "r52 board host trace websocket execution"
+    (let module X =
+       P.Codex_provider_board_host_trace_websocket_execution_semantics
+     in
+     let module B = P.Codex_message_board in
+     let module W = P.Codex_cloud_wire_tcp_tunnel in
+     (match B.mb_connected_resolve_id "/root/not-a-uuid" with
+      | Error "invalid connected board agent path" -> true
+      | _ -> false)
+     && (match
+           W.trace_ws_parse_listen_url
+             "ws://127.0.0.1:99999999999999999999"
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && (match W.trace_ws_parse_listen_url "ws://[zzz:zzz]:4318" with
+         | Error _ -> true
+         | Ok _ -> false)
+     && W.trace_ws_parse_listen_url "ws://[::ffff:127.0.0.1]:4318"
+        = Ok ("::ffff:127.0.0.1", 4318)
+     && X.production_agrees () && X.registry_count = 58);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

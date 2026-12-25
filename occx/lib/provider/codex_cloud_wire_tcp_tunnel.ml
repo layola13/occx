@@ -1807,12 +1807,70 @@ let trace_ws_parse_listen_url url =
         (Printf.sprintf
            "invalid --otel-trace-listen URL '%s'; expected 'ws://IP:PORT'" url)
     in
-    (* SocketAddr: IPv4 a.b.c.d:port or [v6]:port. *)
+    (* SocketAddr: IPv4 a.b.c.d:port or [v6]:port.  Port
+       and octet parses are overflow-safe: an over-long
+       digit string is the invalid wording, not a crash. *)
     let parse_port s =
       if s <> "" && all_chars s is_digit then
-        let p = int_of_string s in
-        if p >= 0 && p <= 65_535 then Some p else None
+        match int_of_string_opt s with
+        | Some p when p <= 65_535 -> Some p
+        | _ -> None
       else None
+    in
+    (* Ipv6Addr: hex groups with at most one "::", exactly
+       8 groups uncompressed, optional embedded IPv4 tail
+       counting as two groups, optional zone is rejected
+       by SocketAddr parsing. *)
+    let ipv6_ok host =
+      let hex_group g =
+        g <> "" && String.length g <= 4
+        && all_chars g (fun c ->
+               is_digit c
+               || (c >= 'a' && c <= 'f')
+               || (c >= 'A' && c <= 'F'))
+      in
+      let ipv4_tail_ok g =
+        let octets = String.split_on_char '.' g in
+        List.length octets = 4
+        && List.for_all
+             (fun o ->
+               o <> "" && all_chars o is_digit
+               && (String.length o = 1 || o.[0] <> '0')
+               && (match int_of_string_opt o with
+                   | Some v -> v <= 255
+                   | None -> false))
+             octets
+      in
+      let side_groups side =
+        if side = "" then Some 0
+        else
+          let groups = String.split_on_char ':' side in
+          let rec go count = function
+            | [] -> Some count
+            | [ last ] when String.contains last '.' ->
+                if ipv4_tail_ok last then Some (count + 2) else None
+            | g :: rest ->
+                if hex_group g then go (count + 1) rest else None
+          in
+          go 0 groups
+      in
+      let rec find_double i =
+        if i + 1 >= String.length host then None
+        else if host.[i] = ':' && host.[i + 1] = ':' then Some i
+        else find_double (i + 1)
+      in
+      match find_double 0 with
+      | Some i ->
+          let left = String.sub host 0 i in
+          let right =
+            String.sub host (i + 2) (String.length host - i - 2)
+          in
+          if contains_sub right "::" then false
+          else
+            (match (side_groups left, side_groups right) with
+             | Some l, Some r -> l + r <= 7
+             | _ -> false)
+      | None -> side_groups host = Some 8
     in
     if starts_with rest "[" then
       match String.index_opt rest ']' with
@@ -1823,7 +1881,7 @@ let trace_ws_parse_listen_url url =
             String.sub rest (close + 2) (String.length rest - close - 2)
           in
           match parse_port port_s with
-          | Some port when contains_sub host ":" -> Ok (host, port)
+          | Some port when ipv6_ok host -> Ok (host, port)
           | _ -> invalid)
       | _ -> invalid
     else
@@ -1841,7 +1899,9 @@ let trace_ws_parse_listen_url url =
                  (fun o ->
                    o <> "" && all_chars o is_digit
                    && (String.length o = 1 || o.[0] <> '0')
-                   && int_of_string o <= 255)
+                   && (match int_of_string_opt o with
+                       | Some v -> v <= 255
+                       | None -> false))
                  octets
           in
           match parse_port port_s with

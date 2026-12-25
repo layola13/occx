@@ -1682,6 +1682,46 @@ let mb_registered_path_verdict ~is_connected ~session_path
         else Error "agent does not own its tree path"
 (* resolve_agent on connected boards: path must be
    /root/{thread-id}; anything else is verbatim invalid. *)
+(* ThreadId::from_string is uuid parse_str: hyphenated,
+   simple, braced and urn:uuid: forms, normalized to the
+   lowercase hyphenated Display spelling. *)
+let mb_uuid_normalize s =
+  let lower = String.lowercase_ascii s in
+  let body =
+    if String.length lower >= 9 && String.sub lower 0 9 = "urn:uuid:"
+    then String.sub s 9 (String.length s - 9)
+    else if
+      String.length s >= 2 && s.[0] = '{'
+      && s.[String.length s - 1] = '}'
+    then String.sub s 1 (String.length s - 2)
+    else s
+  in
+  let hex c =
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+    || (c >= 'A' && c <= 'F')
+  in
+  let digits =
+    if String.length body = 36 then
+      if List.for_all (fun i -> body.[i] = '-') [ 8; 13; 18; 23 ]
+      then
+        Some
+          (String.concat ""
+             (List.map
+                (fun (a, b) -> String.sub body a b)
+                [ (0, 8); (9, 4); (14, 4); (19, 4); (24, 12) ]))
+      else None
+    else if String.length body = 32 then Some body
+    else None
+  in
+  match digits with
+  | Some d when String.for_all hex d ->
+      let d = String.lowercase_ascii d in
+      Some
+        (String.concat "-"
+           [ String.sub d 0 8; String.sub d 8 4; String.sub d 12 4;
+             String.sub d 16 4; String.sub d 20 12 ])
+  | _ -> None
+
 let mb_connected_resolve_id path =
   let prefix = "/root/" in
   if U.starts_with ~prefix path then
@@ -1689,9 +1729,9 @@ let mb_connected_resolve_id path =
       String.sub path (String.length prefix)
         (String.length path - String.length prefix)
     in
-    if rest = "" then
-      Error "invalid connected board agent path"
-    else Ok rest
+    match mb_uuid_normalize rest with
+    | Some id -> Ok id
+    | None -> Error "invalid connected board agent path"
   else Error "invalid connected board agent path"
 (* notify(): ThreadNotFound recipient is SkippedInactive,
    other errors propagate; remote notices over the 1024-byte
