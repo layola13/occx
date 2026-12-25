@@ -5121,6 +5121,9 @@ let () =
   check "key code review mode keymap chords surface"
     Codex_key_code_review_mode_to_keymap_chords_surface
     .key_code_review_mode_keymap_chords_pin;
+  check "key code keymap chords oss selection surface"
+    Codex_key_code_keymap_chords_to_oss_selection_surface
+    .key_code_keymap_chords_oss_selection_pin;
   check "key code census registry pins"
     Codex_key_code_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

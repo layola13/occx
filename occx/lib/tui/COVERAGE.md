@@ -8288,3 +8288,49 @@ selftest +1 check (key code review mode keymap chords
 surface; 626 checks ok).  ococ overlap registered only;
 no replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Key-code occurrence round nine (tui line, 2026-12-26)
+
+Completeness deepening round sixty-six.  Next chunk
+embodied: occurrences 5,601..6,300 of the key-event
+branch census in path-component order
+(src/keymap/chords_tests.rs:541 KeyCode::Char('x') ..
+src/oss_selection.rs:86 KeyCode::Left; Char 374, F 52,
+Enter 49, Esc 41, Down 34, Up 24, Right 23, Left 21,
+Backspace 17, Home 11, Tab 11, PageUp 9, PageDown 9,
+BackTab 8, End 8, Delete 8, Insert 1) across 29 files
+in codex_key_code_keymap_chords_to_oss_selection_surface
+(865 lines), each entry carrying source, line, variant,
+parenthesised argument and trimmed source line, reusing
+the round fifty-eight semantic category classifier and
+Codex_key.code mapping.  Census registry pins updated:
+embodied 6,300, residual 1,116 of 7,416 (336 embodied
+files; next occurrence src/oss_selection.rs:87
+KeyCode::Char('h')); no cross-track sums; key-code
+sequence kept separate from the cleared attribute
+sequence.
+
+Production deviations fixed, all in
+Codex_git_goal_status_format_surface against
+git_action_directives.rs (Rust Unicode White_Space
+trim / trim_start / trim_end via
+Codex_markdown_table_render trim helpers):
+rewrite_code_comment_line trimmed title / body / file
+with OCaml String.trim (ASCII whitespace only), so an
+NBSP-only title was kept instead of rejecting the
+directive and Unicode padding survived; directive_
+integer ASCII-trimmed, stripped only one leading P/p
+where upstream trim_start_matches(['P', 'p']) strips
+them all, and parsed via int_of_string_opt, accepting
+0x.. and underscores that Rust i64::from_str rejects;
+title_has_priority skipped only space/tab where
+upstream trim_start is Unicode; parse_assistant_
+markdown trim_end and trailing-blank test were
+ASCII-only.  Negative probes pin each, including an
+unchanged line keeping its trailing NBSP exactly as
+upstream.  Working spinner, approval overlay and
+bottom-pane semantics untouched.  selftest +1 check
+(key code keymap chords oss selection surface; 627
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.

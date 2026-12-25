@@ -36,6 +36,19 @@ type assistant_directive = {
 
 let attr directive name = List.assoc_opt name directive.attributes
 
+(* Rust str::trim / trim_start / trim_end are Unicode
+   White_Space; OCaml String.trim is ASCII only. *)
+let trim_unicode = Codex_markdown_table_render.trim_whitespace
+
+let trim_start_unicode text =
+  let lo, _ =
+    Codex_markdown_table_render.trim_whitespace_bounds text
+  in
+  String.sub text lo (String.length text - lo)
+
+let trim_end_unicode =
+  Codex_markdown_table_render.trim_end_whitespace
+
 let parse_git_action directive =
   match attr directive "cwd" with
   | None -> None
@@ -62,25 +75,38 @@ let directive_integer directive name =
   match attr directive name with
   | None -> None
   | Some value ->
-      let value = String.trim value in
-      let value =
-        if String.length value > 0
-           && (value.[0] = 'P' || value.[0] = 'p')
-        then String.sub value 1 (String.length value - 1)
-        else value
+      let value = trim_unicode value in
+      let rec strip_p i =
+        if i < String.length value
+           && (value.[i] = 'P' || value.[i] = 'p')
+        then strip_p (i + 1)
+        else i
       in
-      int_of_string_opt value
+      let i = strip_p 0 in
+      let digits =
+        String.sub value i (String.length value - i)
+      in
+      (* Rust i64::from_str: optional sign then ASCII digits
+         only; OCaml int_of_string_opt would also accept
+         0x.. / underscores. *)
+      let body =
+        if String.length digits > 0
+           && (digits.[0] = '+' || digits.[0] = '-')
+        then String.sub digits 1 (String.length digits - 1)
+        else digits
+      in
+      if
+        body = ""
+        || not
+             (String.for_all
+                (fun ch -> ch >= '0' && ch <= '9')
+                body)
+      then None
+      else
+        Option.map Int64.to_int (Int64.of_string_opt digits)
 
 let title_has_priority title =
-  let title =
-    let rec drop i =
-      if i < String.length title
-         && (title.[i] = ' ' || title.[i] = '\t')
-      then drop (i + 1) else i
-    in
-    let i = drop 0 in
-    String.sub title i (String.length title - i)
-  in
+  let title = trim_start_unicode title in
   String.length title >= 4 && title.[0] = '['
   && (title.[1] = 'P' || title.[1] = 'p')
   && title.[2] >= '0' && title.[2] <= '9' && title.[3] = ']'
@@ -160,9 +186,9 @@ let rewrite_code_comment_line ~parse_directive ~parse_suffix ~cwd line =
         match (attr directive "title", attr directive "body",
                attr directive "file") with
         | Some title, Some body, Some file ->
-            let title = String.trim title in
-            let body = String.trim body in
-            let file = String.trim file in
+            let title = trim_unicode title in
+            let body = trim_unicode body in
+            let file = trim_unicode file in
             if title = "" || body = "" || file = "" then None
             else
               let start =
@@ -209,12 +235,7 @@ let rewrite_code_comment_line ~parse_directive ~parse_suffix ~cwd line =
                   actions )
         | _ -> None
 
-let trim_end s =
-  let rec go i =
-    if i > 0 && (s.[i - 1] = ' ' || s.[i - 1] = '\t' || s.[i - 1] = '\r')
-    then go (i - 1) else i
-  in
-  String.sub s 0 (go (String.length s))
+let trim_end s = trim_end_unicode s
 
 (* parse_assistant_markdown *)
 let parse_assistant_markdown ~rewrite_line ~strip_line markdown =
@@ -243,7 +264,7 @@ let parse_assistant_markdown ~rewrite_line ~strip_line markdown =
     | [] -> []
     | lines ->
         (match List.rev lines with
-         | last :: rest when String.trim last = "" ->
+         | last :: rest when trim_unicode last = "" ->
              drop_trailing_blank (List.rev rest)
          | _ -> lines)
   in
