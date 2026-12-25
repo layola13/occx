@@ -203,18 +203,24 @@ let outcome_tag = function
    . _ - / survive, everything else becomes '_', trim '_', empty or
    no-alnum becomes "unspecified", cap 256 bytes.  Char-wise upstream;
    non-ASCII chars collapse to one '_' each, reproduced byte-wise
-   only for ASCII inputs (registered approximation). *)
+   round 47 char-wise. *)
 let sanitize_metric_tag_value value =
+  (* Round 47: Rust maps chars, so a multi-byte char collapses
+     to one '_', not one per UTF-8 byte. *)
   let sanitized =
-    String.map
+    let buf = Buffer.create (String.length value) in
+    String.iter
       (fun c ->
-        if (c >= 'a' && c <= 'z')
-           || (c >= 'A' && c <= 'Z')
-           || (c >= '0' && c <= '9')
-           || c = '.' || c = '_' || c = '-' || c = '/'
-        then c
-        else '_')
-      value
+        let code = Char.code c in
+        if code >= 0x80 && code < 0xC0 then ()
+        else if (c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || c = '.' || c = '_' || c = '-' || c = '/'
+        then Buffer.add_char buf c
+        else Buffer.add_char buf '_')
+      value;
+    Buffer.contents buf
   in
   let len = String.length sanitized in
   let lo = ref 0 and hi = ref len in
@@ -367,17 +373,47 @@ type guardian_elicitation_review =
   | Approval_request of guardian_approval_request * string option
 
 let metadata_str meta key =
-  match List.assoc_opt key meta with
+  match
+    List.fold_left
+      (fun acc (k, v) -> if k = key then Some v else acc)
+      None meta
+  with
   | Some (Json_string value) -> Some value
   | _ -> None
 
+(* Rust str::trim is Unicode White_Space; round 47 fixes the
+   earlier ASCII-only trim.  Multi-byte whitespace sequences are
+   matched whole at both ends. *)
 let trim value =
-  let len = String.length value in
-  let lo = ref 0 and hi = ref len in
-  let is_space c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
-  while !lo < !hi && is_space value.[!lo] do incr lo done;
-  while !hi > !lo && is_space value.[!hi - 1] do decr hi done;
-  String.sub value !lo (!hi - !lo)
+  let ws =
+    [ "\t"; "\n"; "\x0b"; "\x0c"; "\r"; " ";
+      "\xc2\x85"; "\xc2\xa0"; "\xe1\x9a\x80";
+      "\xe2\x80\x80"; "\xe2\x80\x81"; "\xe2\x80\x82";
+      "\xe2\x80\x83"; "\xe2\x80\x84"; "\xe2\x80\x85";
+      "\xe2\x80\x86"; "\xe2\x80\x87"; "\xe2\x80\x88";
+      "\xe2\x80\x89"; "\xe2\x80\x8a"; "\xe2\x80\xa8";
+      "\xe2\x80\xa9"; "\xe2\x80\xaf"; "\xe2\x81\x9f";
+      "\xe3\x80\x80" ]
+  in
+  let starts s p =
+    String.length s >= String.length p
+    && String.sub s 0 (String.length p) = p
+  in
+  let ends s p =
+    String.length s >= String.length p
+    && String.sub s (String.length s - String.length p) (String.length p) = p
+  in
+  let rec strip_front s =
+    match List.find_opt (starts s) ws with
+    | Some p -> strip_front (String.sub s (String.length p) (String.length s - String.length p))
+    | None -> s
+  in
+  let rec strip_back s =
+    match List.find_opt (ends s) ws with
+    | Some p -> strip_back (String.sub s 0 (String.length s - String.length p))
+    | None -> s
+  in
+  strip_back (strip_front value)
 
 let metadata_owned_string meta key =
   match metadata_str meta key with
@@ -430,7 +466,13 @@ let guardian_elicitation_review_request request originating_call_id =
                    non-empty tool_name"
             | Some tool_name -> (
                 let arguments =
-                  match List.assoc_opt mcp_elicitation_tool_params_key meta with
+                  match
+                  List.fold_left
+                    (fun acc (k, v) ->
+                      if k = mcp_elicitation_tool_params_key then Some v
+                      else acc)
+                    None meta
+                with
                   | Some (Json_object _ as value) -> Ok (Some value)
                   | Some _ ->
                       Error

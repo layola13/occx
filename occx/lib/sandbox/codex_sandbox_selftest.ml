@@ -16126,6 +16126,99 @@ let () =
          = [ [ "cargo" ]; [ "git"; "[status|diff]" ] ]));
 
 
+  (* --- round47 guardian reviewer observability/state --- *)
+  check "guardian metrics sanitize unicode round47"
+    (let module O = Codex_guardian_reviewer_observability_state_semantics in
+     O.sanitize_metric_tag_value "gpt-5.4" = "gpt-5.4"
+     && O.sanitize_metric_tag_value "///" = "unspecified"
+     && O.sanitize_metric_tag_value "a\xe4\xb8\xad\xe6\x96\x87b" = "a__b"
+     && O.rust_trim "\xe3\x80\x80 tool \xc2\xa0" = "tool"
+     && O.metadata_owned_string
+          [ ("tool_name", Codex_guardian_reviewer_metrics_elicitation_semantics.Json_string " first ");
+            ("tool_name", Codex_guardian_reviewer_metrics_elicitation_semantics.Json_string " second ") ]
+          "tool_name"
+        = Some "second"
+     && O.turn_input_submission_debug
+          (O.Not_submitted { reason = O.Server_draining })
+        = "NotSubmitted { reason: ServerDraining }");
+  check "guardian elicitation validation order round47"
+    (let module O = Codex_guardian_reviewer_observability_state_semantics in
+     let module M = Codex_guardian_reviewer_metrics_elicitation_semantics in
+     let req meta schema =
+       { M.server_name = "srv"; request_id = "7";
+         elicitation = M.Mcp_form (Some meta, schema) }
+     in
+     let base =
+       [ ("codex_request_type", M.Json_string "approval_request");
+         ("codex_approval_kind", M.Json_string "mcp_tool_call");
+         ("tool_name", M.Json_string "\xe3\x80\x80run\xe3\x80\x80") ]
+     in
+     (match O.guardian_elicitation_review_request (req base false) None with
+      | M.Approval_request (r, None) ->
+          r.request_id_field = "mcp_elicitation:srv:7"
+          && r.request_tool_name = "run"
+          && r.request_arguments = Some (M.Json_object [])
+      | _ -> false)
+     && (match O.guardian_elicitation_review_request (req base true) None with
+         | M.Decline _ -> true | _ -> false)
+     && (match
+           O.guardian_elicitation_review_request
+             (req (base @ [ ("tool_params", M.Json_string "x") ]) false) None
+         with M.Decline _ -> true | _ -> false));
+  check "guardian execution conversation state round47"
+    (let module O = Codex_guardian_reviewer_observability_state_semantics in
+     let module E = Codex_guardian_reviewer_execution_state_semantics in
+     let events =
+       ref
+         [ { E.id = "other"; msg = E.Turn_complete
+               { turn_id = "other"; last_agent_message = Some "x";
+                 time_to_first_token_ms = Some 1 } };
+           { E.id = "t1"; msg = E.Error_msg
+               { message = "boom"; codex_error_info = Some "info" } };
+           { E.id = "t1"; msg = E.Turn_complete
+               { turn_id = "t1"; last_agent_message = None;
+                 time_to_first_token_ms = Some (-5) } } ]
+     in
+     let admitted = ref 0 in
+     let runtime =
+       { O.submit_turn = (fun _ -> Ok O.Accepted);
+         next_event =
+           (fun () ->
+             match !events with
+             | e :: rest -> events := rest; Ok e
+             | [] -> Error "eof");
+         admit_context = (fun _ -> incr admitted);
+         interrupt = (fun () -> Ok ());
+         retry_at = (fun _ -> Some 42) }
+     in
+     let analytics = { E.time_to_first_token_ms = Some 9 } in
+     let result =
+       O.wait_for_guardian_review runtime ~expected_turn_id:"t1"
+         ~timeout_fired:(fun () -> false) ~cancel_fired:(fun () -> false)
+         ~drain_timed_out:(fun () -> false) ~analytics_result:analytics
+         ~deny_threshold_basis_points:None
+     in
+     (match result.outcome with
+      | E.Session_failed { error = "boom"; retry_at = Some 42; _ } -> true
+      | _ -> false)
+     && result.disposition = E.Reusable && result.turn_completed
+     && analytics.time_to_first_token_ms = None && !admitted = 0
+     && (match O.start_review_turn runtime ~request:"r"
+               ~deadline_elapsed:false ~cancelled:false with
+         | Error (E.Session_failed { error; _ }) ->
+             error = "guardian review input was not started: Accepted"
+         | _ -> false)
+     && (let state = O.Conversation.default () in
+         O.Conversation.complete_review state
+           { E.parent_history_version = 1; transcript_entry_count = 2 };
+         O.Conversation.commit_snapshot state "hist";
+         O.Conversation.reset_transcript state;
+         O.Conversation.cursor state = None
+         && O.Conversation.completed_review_count state = 1
+         && O.Conversation.take_history state = Some "hist"
+         && O.Conversation.take_history state = None));
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

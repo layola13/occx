@@ -7043,3 +7043,53 @@ checks, all pass (432 + 3 new).  Remaining absent-by-name:
 network-proxy 5, execpolicy parser/amend residual, mxc 2,
 linux bwrap.rs filesystem-arg helpers; next sweep linux bwrap
 filesystem-arg + network-proxy residual.  No push (integrator).
+
+## Completeness deepening round 47: guardian reviewer observability/state (2026-12-25)
+
+Census at cf5ff860 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Guardian absent-by-name is 0 since round 43,
+so this round deepened the thinnest guardian cluster body-by-body,
+52 bodies semantic 1:1 in
+codex_guardian_reviewer_observability_state_semantics.ml
+(semantic name, <= 2,000): metrics 16 (token_usage_delta,
+cached_input, non_cached_input, blended_total,
+sanitize_metric_tag_value char-wise, emit_guardian_review_metrics
+factored counter/duration/attempt/retry/ttft/token arms,
+emit_guardian_token_usage_histograms, guardian_review_metric_tags,
+decision/terminal_status/failure_reason/approval_request_source/
+reviewed_action/session_kind/optional_bool/bool/risk_level/
+user_authorization/outcome tags), elicitation 8
+(guardian_elicitation_review_request validation order,
+meta_requests_approval_request, metadata_str,
+metadata_owned_string, response-from-decision, decline with/
+without message, auto meta), execution 9 (runtime record
+submit/next/admit/interrupt/retry_at, start_review_turn,
+wait_for_guardian_review, event_matches_turn,
+interrupt_and_drain_turn), conversation 11 (checkpoint history,
+state default/from/cursor/count/reset/admit/complete/commit/
+checkpoint_with/snapshot/take_history), review_state 8
+(transcript_mode, record_transcript, for_session, commit_snapshot,
+fork_snapshot, fork_history, admit_node_repl_evidence, selection/
+source shapes).  Production deviations fixed in the round-22
+module: metadata_owned_string trimmed ASCII only where Rust
+str::trim is Unicode White_Space; sanitize_metric_tag_value
+mapped UTF-8 bytes where Rust maps chars (one underscore per
+non-ASCII char); metadata lookup took the first assoc entry
+where a serde_json Map keeps the last value; NotSubmitted Debug
+rendered a raw reason string where upstream renders the
+NotSubmittedReason variant (new module carries the enum).
+Constraint probes in selftest: Unicode sanitize/trim, last-wins
+metadata, elicitation schema/tool_params declines and synthetic
+id, wait-loop error retention with negative TTFT clearing,
+not-started wording, conversation reset/take_history.  Host
+effects (telemetry, runtime futures, deadline/cancel races)
+enter as injected fields/callbacks; no platform arms,
+platform_verified = false.  ococ overlap registered only: no
+ococ guardian reviewer code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sand47 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r47 selftest exe green; selftest 438
+checks, all pass (435 + 3 new).  Remaining absent-by-name:
+network-proxy 5, execpolicy parser/amend residual, mxc 2, linux
+bwrap.rs filesystem-arg helpers; guardian absent-by-name 0,
+plan-only 0.  No push (integrator).

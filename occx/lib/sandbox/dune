@@ -102,7 +102,8 @@
   codex_guardian_protocol_prompts_residual_semantics
   codex_linux_bwrap_launcher_constraint_semantics
   codex_linux_run_manager_transform_semantics
-  codex_seatbelt_terminal_semantics codex_execpolicy_rules_semantics)
+  codex_seatbelt_terminal_semantics codex_execpolicy_rules_semantics
+  codex_guardian_reviewer_observability_state_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
