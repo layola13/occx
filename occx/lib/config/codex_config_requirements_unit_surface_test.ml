@@ -651,9 +651,9 @@ let () =
               "invalid type for `gateway.requires_openai_auth`, expected \
                a boolean" );
             ( "[gateway]\nauth = 1\n",
-              "invalid type: integer, expected struct GatewayAuth" );
+              "invalid type: integer `1`, expected struct GatewayAuth" );
             ( "[config_server]\noauth = 1\n",
-              "invalid type: integer, expected OAuth settings with both \
+              "invalid type: integer `1`, expected OAuth settings with both \
                authorization_url and token_url (and client_id), or \
                neither endpoint for discovery" );
             ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
@@ -994,7 +994,7 @@ let () =
               "invalid type for `gateway.requires_openai_auth`, expected a \
                boolean" );
             ( "[gateway]\nbase_url = 1\nname = 2\n",
-              "invalid type: integer, expected a string for key `base_url`" );
+              "invalid type: integer `1`, expected a string for key `base_url`" );
             ( "[gateway]\nname = 2\nbase_url = 1\n",
               "invalid type for `gateway.name`, expected a string" );
             ( "[[hooks.PreToolUse]]\nmatcher = 1\n[hooks]\n\
@@ -2678,9 +2678,9 @@ let () =
           (fun (src, message) -> invalid_exact src message)
           [
             ( "mcp_servers = 7\n",
-              "invalid type: integer, expected a map" );
+              "invalid type: integer `7`, expected a map" );
             ( "[mcp_servers]\ndocs = 7\n",
-              "invalid type: integer, expected struct RawMcpServerRequirement" );
+              "invalid type: integer `7`, expected struct RawMcpServerRequirement" );
             ( "[mcp_servers.docs]\ndescription = 'x'\n",
               "missing field `identity`" );
             ( "[mcp_servers.docs]\nidentity = 7\n",
@@ -2707,9 +2707,9 @@ let () =
             ( "[mcp_servers.docs.identity]\n\
                url = {match = 'exact', value = 'x', bogus = 1}\n",
               "data did not match any variant of untagged enum RawMcpServerIdentity" );
-            ("plugins = 7\n", "invalid type: integer, expected a map");
+            ("plugins = 7\n", "invalid type: integer `7`, expected a map");
             ( "[plugins]\n'sample@test' = 7\n",
-              "invalid type: integer, expected struct PluginMcpRequirements" );
+              "invalid type: integer `7`, expected struct PluginMcpRequirements" );
             ( "[plugins.'sample@test'.mcp_servers.sample]\n",
               "missing field `identity`" );
           ]
@@ -5497,7 +5497,7 @@ let () =
             decision = 'bogus'}]\n",
            "unknown variant `bogus` for `rules.prefix_rules.decision`, \
             expected `allow`, `prompt`, `prompt-user`, `forbidden`" );
-         ("plugins = 7\n", "invalid type: integer, expected a map");
+         ("plugins = 7\n", "invalid type: integer `7`, expected a map");
          ( "permissions = 7\n",
            "invalid type for `permissions`, expected a table" );
        ]
@@ -5947,12 +5947,12 @@ let () =
           (fun (src, message) -> invalid_exact src message)
           [
             ( "gateway = 7\n",
-              "invalid type: integer, expected struct \
+              "invalid type: integer `7`, expected struct \
                GatewayRequirementsToml" );
             ( "[gateway]\nname = 'Gateway'\n",
               "missing field `base_url` in gateway" );
             ( "[gateway]\nbase_url = 7\n",
-              "invalid type: integer, expected a string for key `base_url`" );
+              "invalid type: integer `7`, expected a string for key `base_url`" );
             ( "[gateway]\nbase_url = 'https://gateway.example'\n\
                bogus = 1\n",
               "unknown field `bogus`, expected `name`, `base_url`, \
@@ -5964,12 +5964,12 @@ let () =
             ( "[gateway]\nbase_url = 'https://gateway.example'\nname = 7\n",
               "invalid type for `gateway.name`, expected a string" );
             ( "[gateway]\nbase_url = 'https://gateway.example'\nauth = 7\n",
-              "invalid type: integer, expected struct GatewayAuth" );
+              "invalid type: integer `7`, expected struct GatewayAuth" );
             ( "[gateway]\nbase_url = 'http://gateway.example'\n",
               "gateway must use HTTPS (or loopback HTTP), without userinfo \
                or a fragment" );
             ( "config_server = 7\n",
-              "invalid type: integer, expected struct ConfigServer" );
+              "invalid type: integer `7`, expected struct ConfigServer" );
             ("[config_server]\n", "missing field `base_url`");
             ( "[config_server]\nbase_url = 'https://cfg.example'\n\
                bogus = 1\n",

@@ -113,7 +113,7 @@ let tools_web_search_config raw =
         (Printf.sprintf
            "invalid type: %s, expected a boolean or struct \
             WebSearchToolConfig"
-           (T.type_name v))
+           (T.unexpected v))
 
 (* ToolsToml typed view (config_toml.rs ToolsToml +
    ExperimentalRequestUserInput/UpdatePlanToolConfig/
@@ -511,26 +511,10 @@ let unknown_variant path value expected =
             "one of "
             ^ String.concat ", " (List.map (Printf.sprintf "`%s`") many)))
 
-(* serde::de::Unexpected Display, as toml's deserializer reports it:
-   integer `123`, string "yes", boolean `true`, floating point
-   `1.5`, sequence, map. *)
-let unexpected = function
-  | T.String s -> Printf.sprintf "string %S" s
-  | T.Integer i -> Printf.sprintf "integer `%Ld`" i
-  | T.Float f ->
-      let text =
-        if Float.is_nan f then "NaN"
-        else if f = Float.infinity then "inf"
-        else if f = Float.neg_infinity then "-inf"
-        else
-          let raw = Printf.sprintf "%.15g" f in
-          raw
-      in
-      Printf.sprintf "floating point `%s`" text
-  | T.Boolean b -> Printf.sprintf "boolean `%b`" b
-  | T.Datetime (s, _) -> Printf.sprintf "string %S" s
-  | T.Array _ -> "sequence"
-  | T.Table _ -> "map"
+(* serde::de::Unexpected Display (Codex_toml.unexpected): integer
+   `123`, string "yes", boolean `true`, floating point `1.5` in Rust
+   f64 Display spelling, sequence, map. *)
+let unexpected = T.unexpected
 
 let invalid_type path value expected =
   err path

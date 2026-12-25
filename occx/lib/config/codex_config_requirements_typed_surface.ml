@@ -904,7 +904,7 @@ let decode_mcp_identity _server_name value =
           | _ -> Error no_identity_variant))
   | other ->
       err "invalid type: %s, expected struct RawMcpServerRequirement"
-        (T.type_name other)
+        (T.unexpected other)
 
 let mcp_identity_matches identity ~command ~args ~url =
   match identity with
@@ -962,7 +962,7 @@ let validate_mcp_requirements ~source raw =
             Ok ((name, identity) :: decoded))
           (Ok []) entries
         |> Result.map List.rev
-    | other -> err "invalid type: %s, expected a map" (T.type_name other)
+    | other -> err "invalid type: %s, expected a map" (T.unexpected other)
   in
   let decode_plugins = function
     | T.Table plugins ->
@@ -978,10 +978,10 @@ let validate_mcp_requirements ~source raw =
                     Ok ((plugin_id, servers) :: decoded))
             | other ->
                 err "invalid type: %s, expected struct PluginMcpRequirements"
-                  (T.type_name other))
+                  (T.unexpected other))
           (Ok []) plugins
         |> Result.map List.rev
-    | other -> err "invalid type: %s, expected a map" (T.type_name other)
+    | other -> err "invalid type: %s, expected a map" (T.unexpected other)
   in
   let* top, plugins =
     match raw with
@@ -1000,7 +1000,7 @@ let validate_mcp_requirements ~source raw =
           (Ok ([], [])) entries
     | other ->
         err "invalid type: %s, expected struct ConfigRequirementsToml"
-          (T.type_name other)
+          (T.unexpected other)
   in
   let check_sorted prefix servers =
     List.fold_left

@@ -7170,3 +7170,72 @@ HOME="" is treated as no home; valid/decode_ok boolean
 helpers remain where the exact value is already pinned by
 sibling assertions; async transport / OAuth session manager
 / production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 33 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: serde Unexpected value spelling (round 32's long-tail
+item; serde::de::Unexpected Display as toml's deserializer
+reports it, cf. upstream strict_config_tests "invalid type:
+string \"wide\", expected i64" and cloud_config_layers_tests
+"invalid type: integer `1`").  74 new exact pins in one new
+check (32 unexpected-spelling matrix: integer bounds, Rust
+Debug string escaping incl. control/Unicode, Rust f64 Display
+incl. -0, 0.30000000000000004, 1e20 expanded, 1e-7, inf/NaN;
+32 requirements-validator surfaces: gateway/config_server
+struct, base_url, gateway auth, config_server oauth, mcp
+containers, document, network, web_search; 6 config.toml
+decoder; 4 typed loader), plus 51 existing pins updated from
+bare type names to the exact spelling (37 config_test round
+30-32, 12 requirements-unit, 2 upstream-unit).
+
+Production fixes from the deepened pins:
+- Requirements validator, typed mcp loader, gateway /
+  config_server / network decoders and the web_search untagged
+  decoder reported the bare type name ("invalid type: integer,
+  expected struct RawMcpServerRequirement", "invalid type:
+  float, expected a map"); serde reports the value.  All 25
+  sites now use the new Codex_toml.unexpected: integer `7`,
+  string "x", boolean `true`, floating point `1.5`, sequence,
+  map (datetime keeps the config-decode convention of its
+  string spelling).
+- The config.toml decoder's unexpected used OCaml %S (non-ASCII
+  escaped as \ddd) and %.15g floats (1e+20, 1e-07, truncated
+  0.30000000000000004).  Codex_toml.unexpected implements Rust
+  Debug string escaping (printable Unicode verbatim, \n \r \t
+  \0 named, other controls \u{..}) and Rust f64 Display
+  (shortest round-trip digits, never exponent notation, no
+  trailing .0, -0/inf/-inf/NaN named); toml_types delegates.
+
+ococ overlap registration (registration only, no linking):
+serde Unexpected / Rust float-Display spelling has no verified
+ococ counterpart (ococ lib/json.ml float rendering is a
+different surface); no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 247, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: other decoders (model_provider, mcp, permissions,
+tui, extensions, path/shell-env, ema) still report bare type
+names in their "invalid type: %s, expected ..." wordings, and
+the requirements validator's field-level "invalid type for
+`x`, expected ..." wordings carry no Unexpected value;
+duplicate keys in a programmatically built raw table are not
+modeled as serde duplicate-field errors; Rust Debug
+grapheme-extend (combining mark) escaping and the datetime
+Unexpected spelling follow the config-decode convention rather
+than a verified toml-crate probe; BTreeMap-valued fields other
+than application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

@@ -61,6 +61,109 @@ let type_name = function
   | Array _ -> "array"
   | Table _ -> "table"
 
+(* Rust `{:?}` for a string, as serde::de::Unexpected::Str reports it
+   ("string \"yes\""): quotes and backslash escaped, \n \r \t \0 named,
+   other control codepoints as \u{..}, printable Unicode kept verbatim.
+   Combining-mark (grapheme-extend) escaping is not modeled. *)
+let rust_debug_string s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  let len = String.length s in
+  let i = ref 0 in
+  while !i < len do
+    let b0 = Char.code s.[!i] in
+    let width, cp =
+      if b0 < 0x80 then (1, b0)
+      else if b0 >= 0xc2 && b0 < 0xe0 && !i + 1 < len then
+        (2, ((b0 land 0x1f) lsl 6) lor (Char.code s.[!i + 1] land 0x3f))
+      else if b0 >= 0xe0 && b0 < 0xf0 && !i + 2 < len then
+        ( 3,
+          ((b0 land 0x0f) lsl 12)
+          lor ((Char.code s.[!i + 1] land 0x3f) lsl 6)
+          lor (Char.code s.[!i + 2] land 0x3f) )
+      else if b0 >= 0xf0 && b0 < 0xf5 && !i + 3 < len then
+        ( 4,
+          ((b0 land 0x07) lsl 18)
+          lor ((Char.code s.[!i + 1] land 0x3f) lsl 12)
+          lor ((Char.code s.[!i + 2] land 0x3f) lsl 6)
+          lor (Char.code s.[!i + 3] land 0x3f) )
+      else (1, b0)
+    in
+    (match cp with
+    | 0x22 -> Buffer.add_string buf "\\\""
+    | 0x5c -> Buffer.add_string buf "\\\\"
+    | 0x0a -> Buffer.add_string buf "\\n"
+    | 0x0d -> Buffer.add_string buf "\\r"
+    | 0x09 -> Buffer.add_string buf "\\t"
+    | 0x00 -> Buffer.add_string buf "\\0"
+    | _ when cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) ->
+        Buffer.add_string buf (Printf.sprintf "\\u{%x}" cp)
+    | _ -> Buffer.add_substring buf s !i width);
+    i := !i + width
+  done;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+(* Rust f64 Display, as Unexpected::Float reports it ("floating point
+   `1.5`"): shortest decimal that round-trips, never exponent notation,
+   no trailing ".0" (1.0 -> "1", 1e20 -> "100000000000000000000",
+   1e-7 -> "0.0000001", -0.0 -> "-0", inf / -inf / NaN named). *)
+let rust_float_display f =
+  if Float.is_nan f then "NaN"
+  else if f = Float.infinity then "inf"
+  else if f = Float.neg_infinity then "-inf"
+  else if f = 0.0 then if Float.sign_bit f then "-0" else "0"
+  else
+    let sign = if f < 0.0 then "-" else "" in
+    let a = Float.abs f in
+    let rec shortest p =
+      let text = Printf.sprintf "%.*e" (p - 1) a in
+      if p >= 17 || Float.of_string text = a then text
+      else shortest (p + 1)
+    in
+    let text = shortest 1 in
+    let epos = String.index text 'e' in
+    let mantissa = String.sub text 0 epos in
+    let exp =
+      int_of_string (String.sub text (epos + 1) (String.length text - epos - 1))
+    in
+    let digits =
+      String.concat "" (String.split_on_char '.' mantissa)
+    in
+    let digits =
+      let rec strip d =
+        if String.length d > 1 && d.[String.length d - 1] = '0' then
+          strip (String.sub d 0 (String.length d - 1))
+        else d
+      in
+      strip digits
+    in
+    let ndigits = String.length digits in
+    let body =
+      if exp >= ndigits - 1 then
+        digits ^ String.make (exp - (ndigits - 1)) '0'
+      else if exp >= 0 then
+        String.sub digits 0 (exp + 1)
+        ^ "."
+        ^ String.sub digits (exp + 1) (ndigits - exp - 1)
+      else "0." ^ String.make (-exp - 1) '0' ^ digits
+    in
+    sign ^ body
+
+(* serde::de::Unexpected Display, as toml's deserializer reports it in
+   "invalid type: <unexpected>, expected ...": integer `123`, string
+   "yes", boolean `true`, floating point `1.5`, sequence, map.  A
+   datetime is presented to visitors as its string spelling (the
+   config-decode convention: a Datetime satisfies a String field). *)
+let unexpected = function
+  | String s -> "string " ^ rust_debug_string s
+  | Integer i -> Printf.sprintf "integer `%Ld`" i
+  | Float f -> Printf.sprintf "floating point `%s`" (rust_float_display f)
+  | Boolean b -> Printf.sprintf "boolean `%b`" b
+  | Datetime (s, _) -> "string " ^ rust_debug_string s
+  | Array _ -> "sequence"
+  | Table _ -> "map"
+
 let rec equal a b =
   match (a, b) with
   | String x, String y -> x = y

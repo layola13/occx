@@ -539,7 +539,7 @@ let decode_requirements ~source raw =
   | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct \
-                         ConfigRequirementsToml" (T.type_name v))
+                         ConfigRequirementsToml" (T.unexpected v))
 
 let requirements_is_empty req =
   match req.raw with T.Table [] -> true | _ -> false
@@ -1534,7 +1534,7 @@ let decode_network_requirements table =
       Error
         (Printf.sprintf "invalid type: %s, expected struct \
                          NetworkRequirementsToml"
-           (T.type_name value))
+           (T.unexpected value))
 
 let network_requirements_to_toml network =
   let entries = ref [] in
@@ -2776,7 +2776,7 @@ let parse_config_server_table table =
     | v ->
         Error
           (Printf.sprintf "invalid type: %s, expected struct ConfigServer"
-             (T.type_name v))
+             (T.unexpected v))
   in
   let* () =
     match
@@ -2797,7 +2797,7 @@ let parse_config_server_table table =
         Error
           (Printf.sprintf
              "invalid type: %s, expected a string for key `base_url`"
-             (T.type_name v))
+             (T.unexpected v))
     | None -> Ok None
   in
   let* oauth =
@@ -2808,7 +2808,7 @@ let parse_config_server_table table =
           (parse_configured_oauth ~extra_keys:[] oauth_table)
     | Some v ->
         Error
-          (Printf.sprintf "invalid type: %s, expected %s" (T.type_name v)
+          (Printf.sprintf "invalid type: %s, expected %s" (T.unexpected v)
              config_server_oauth_expecting)
   in
   let* base_url =
@@ -4241,7 +4241,7 @@ let validate_gateway_requirements value =
     | T.Table entries -> Ok entries
     | v ->
         err "invalid type: %s, expected struct GatewayRequirementsToml"
-          (T.type_name v)
+          (T.unexpected v)
   in
   let _ = entries in
   let oauth = ref None in
@@ -4262,7 +4262,7 @@ let validate_gateway_requirements value =
             | Some (T.String _) -> Ok ()
             | Some v ->
                 err "invalid type: %s, expected a string for key `base_url`"
-                  (T.type_name v)
+                  (T.unexpected v)
             | None -> Ok () );
         ("name", fun () -> validate_string_field "gateway" value "name");
         ( "requires_openai_auth",
@@ -4286,7 +4286,7 @@ let validate_gateway_requirements value =
                 | Error message -> err "gateway.auth: %s" message)
             | Some v ->
                 err "invalid type: %s, expected struct GatewayAuth"
-                  (T.type_name v) );
+                  (T.unexpected v) );
       ]
   in
   let* base_url =
@@ -4556,7 +4556,7 @@ let validate_mcp_server_requirement _context = function
           else err "%s" no_mcp_identity_variant)
   | other ->
       err "invalid type: %s, expected struct RawMcpServerRequirement"
-        (T.type_name other)
+        (T.unexpected other)
 
 let validate_mcp_servers_map context = function
   | T.Table entries ->
@@ -4564,7 +4564,7 @@ let validate_mcp_servers_map context = function
         (fun (name, requirement) ->
           validate_mcp_server_requirement (context ^ "." ^ name) requirement)
         entries
-  | other -> err "invalid type: %s, expected a map" (T.type_name other)
+  | other -> err "invalid type: %s, expected a map" (T.unexpected other)
 
 (* PluginRequirementsToml = PluginMcpRequirements: only
    mcp_servers is typed; other plugin keys are ignored. *)
@@ -4582,9 +4582,9 @@ let validate_plugins_requirements = function
                     servers)
           | other ->
               err "invalid type: %s, expected struct PluginMcpRequirements"
-                (T.type_name other))
+                (T.unexpected other))
         plugins
-  | other -> err "invalid type: %s, expected a map" (T.type_name other)
+  | other -> err "invalid type: %s, expected a map" (T.unexpected other)
 
 (* RequirementsExecPolicyToml: prefix_rules is required (no serde
    default); each rule's pattern is required, canonical_matching
@@ -6049,7 +6049,7 @@ let validate_requirements_toml raw =
         (Ok ()) entries
   | v ->
       err "invalid type: %s, expected struct ConfigRequirementsToml"
-        (T.type_name v)
+        (T.unexpected v)
 
 (* parse_layer_requirements (layer.rs): each layer is deserialized
    as ConfigRequirementsToml before composition, with
@@ -6194,7 +6194,7 @@ let prepare_requirements_layer ?hostname layer value =
                         (Printf.sprintf
                            "model_providers.%s.auth.cwd: invalid type: %s, \
                             expected a string"
-                           id (T.type_name v))
+                           id (T.unexpected v))
                   | None -> Ok (acc @ [ (id, provider) ])))
             (Ok []) providers
       | _ -> Ok []
@@ -6368,7 +6368,7 @@ let gateway_into_requirements ?resolution gateway =
         Error
           (Printf.sprintf "invalid type: %s, expected struct \
                            GatewayRequirementsToml"
-             (T.type_name v))
+             (T.unexpected v))
   in
   let* () =
     match
@@ -6394,7 +6394,7 @@ let gateway_into_requirements ?resolution gateway =
         Error
           (Printf.sprintf "invalid type: %s, expected a string for key \
                            `base_url`"
-             (T.type_name v))
+             (T.unexpected v))
     | None -> Error "missing field `base_url`"
   in
   let* name =
@@ -6405,7 +6405,7 @@ let gateway_into_requirements ?resolution gateway =
         Error
           (Printf.sprintf
              "invalid type: %s, expected a string for key `name`"
-             (T.type_name v))
+             (T.unexpected v))
   in
   let* requires_openai_auth =
     match T.get "requires_openai_auth" gateway with
@@ -6416,7 +6416,7 @@ let gateway_into_requirements ?resolution gateway =
           (Printf.sprintf
              "invalid type: %s, expected a boolean for key \
               `requires_openai_auth`"
-             (T.type_name v))
+             (T.unexpected v))
   in
   (* auth: delivery (GatewayOAuthDelivery, default header
      Authorization/Bearer) + flattened ConfigServerOAuth *)
@@ -6434,7 +6434,7 @@ let gateway_into_requirements ?resolution gateway =
     | Some v ->
         Error
           (Printf.sprintf "invalid type: %s, expected struct GatewayAuth"
-             (T.type_name v))
+             (T.unexpected v))
   in
   (* ConfigServer::validated_base_url, errors renamed to gateway;
      the enrolled server keeps the normalized, slash-trimmed root *)

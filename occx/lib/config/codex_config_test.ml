@@ -5191,7 +5191,7 @@ all "inv" (fun src -> err src = gateway_err)
                unknown = 'v'\ncommand = { executable = 'e', args = [] }\n",
               "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers]\ndocs = 7\n",
-              "invalid type: integer, expected struct RawMcpServerRequirement" );
+              "invalid type: integer `7`, expected struct RawMcpServerRequirement" );
           ]);
 
 
@@ -5428,22 +5428,22 @@ all "inv" (fun src -> err src = gateway_err)
             Typed.decode_mcp_identity "s" value = Error message)
           [
             ( T.Integer 7L,
-              "invalid type: integer, expected struct \
+              "invalid type: integer `7`, expected struct \
                RawMcpServerRequirement" );
             ( T.String "x",
-              "invalid type: string, expected struct \
+              "invalid type: string \"x\", expected struct \
                RawMcpServerRequirement" );
             ( T.Boolean true,
-              "invalid type: boolean, expected struct \
+              "invalid type: boolean `true`, expected struct \
                RawMcpServerRequirement" );
             ( T.Float 1.5,
-              "invalid type: float, expected struct \
+              "invalid type: floating point `1.5`, expected struct \
                RawMcpServerRequirement" );
             ( T.Array [],
-              "invalid type: array, expected struct \
+              "invalid type: sequence, expected struct \
                RawMcpServerRequirement" );
             ( T.Datetime ("1979-05-27", T.Local_date),
-              "invalid type: datetime, expected struct \
+              "invalid type: string \"1979-05-27\", expected struct \
                RawMcpServerRequirement" );
           ]);
 
@@ -5502,23 +5502,23 @@ all "inv" (fun src -> err src = gateway_err)
      List.for_all
        (fun (src, message) -> req src = Error message)
        [
-         ("mcp_servers = 'x'\n", map_err "string");
-         ("mcp_servers = true\n", map_err "boolean");
-         ("mcp_servers = 1.5\n", map_err "float");
-         ("mcp_servers = []\n", map_err "array");
-         ("mcp_servers = 1979-05-27\n", map_err "datetime");
-         ("plugins = 'x'\n", map_err "string");
-         ("plugins = []\n", map_err "array");
-         ("[plugins]\np = 'x'\n", plugin_err "string");
-         ("[plugins]\np = true\n", plugin_err "boolean");
-         ("[plugins]\np = []\n", plugin_err "array");
-         ("[plugins.'p@test']\nmcp_servers = 7\n", map_err "integer");
-         ("[plugins.'p@test']\nmcp_servers = 'x'\n", map_err "string");
-         ("[mcp_servers]\ndocs = 'x'\n", requirement_err "string");
-         ("[mcp_servers]\ndocs = true\n", requirement_err "boolean");
-         ("[mcp_servers]\ndocs = 1.5\n", requirement_err "float");
-         ("[mcp_servers]\ndocs = []\n", requirement_err "array");
-         ("[mcp_servers]\ndocs = 1979-05-27\n", requirement_err "datetime");
+         ("mcp_servers = 'x'\n", map_err "string \"x\"");
+         ("mcp_servers = true\n", map_err "boolean `true`");
+         ("mcp_servers = 1.5\n", map_err "floating point `1.5`");
+         ("mcp_servers = []\n", map_err "sequence");
+         ("mcp_servers = 1979-05-27\n", map_err "string \"1979-05-27\"");
+         ("plugins = 'x'\n", map_err "string \"x\"");
+         ("plugins = []\n", map_err "sequence");
+         ("[plugins]\np = 'x'\n", plugin_err "string \"x\"");
+         ("[plugins]\np = true\n", plugin_err "boolean `true`");
+         ("[plugins]\np = []\n", plugin_err "sequence");
+         ("[plugins.'p@test']\nmcp_servers = 7\n", map_err "integer `7`");
+         ("[plugins.'p@test']\nmcp_servers = 'x'\n", map_err "string \"x\"");
+         ("[mcp_servers]\ndocs = 'x'\n", requirement_err "string \"x\"");
+         ("[mcp_servers]\ndocs = true\n", requirement_err "boolean `true`");
+         ("[mcp_servers]\ndocs = 1.5\n", requirement_err "floating point `1.5`");
+         ("[mcp_servers]\ndocs = []\n", requirement_err "sequence");
+         ("[mcp_servers]\ndocs = 1979-05-27\n", requirement_err "string \"1979-05-27\"");
          ("[plugins.'p@test'.mcp_servers.sample]\ndescription = 'x'\n", missing);
          ("[mcp_servers.docs]\ndescription = 'x'\nextra = 1\n", missing);
          ("[mcp_servers.docs]\nidentity = 'x'\n", no_variant);
@@ -5538,12 +5538,12 @@ all "inv" (fun src -> err src = gateway_err)
                [mcp_servers.zeta]\ndescription = 'x'\n",
               no_variant );
             ( "[plugins]\np = 7\n[mcp_servers.docs]\ndescription = 'x'\n",
-              plugin_err "integer" );
+              plugin_err "integer `7`" );
             ( "[mcp_servers.docs]\ndescription = 'x'\n[plugins]\np = 7\n",
               missing );
             ( "[mcp_servers]\nzeta = 7\n[mcp_servers.alpha]\n\
                description = 'x'\n",
-              requirement_err "integer" );
+              requirement_err "integer `7`" );
             ( "[mcp_servers.alpha]\ndescription = 'x'\n[mcp_servers]\n\
                zeta = 7\n",
               missing );
@@ -5563,22 +5563,22 @@ all "inv" (fun src -> err src = gateway_err)
               missing );
             ("[mcp_servers.docs.identity]\n", no_variant);
             ("[plugins.'p@test'.mcp_servers.sample.identity]\n", no_variant);
-            ("[mcp_servers]\ndocs = 7\n", requirement_err "integer");
+            ("[mcp_servers]\ndocs = 7\n", requirement_err "integer `7`");
             ( "[plugins.'p@test'.mcp_servers]\nsample = 'x'\n",
-              requirement_err "string" );
-            ("mcp_servers = 7\n", map_err "integer");
-            ("plugins = 'x'\n", map_err "string");
-            ("[plugins]\np = 7\n", plugin_err "integer");
-            ("[plugins.'p@test']\nmcp_servers = []\n", map_err "array");
+              requirement_err "string \"x\"" );
+            ("mcp_servers = 7\n", map_err "integer `7`");
+            ("plugins = 'x'\n", map_err "string \"x\"");
+            ("[plugins]\np = 7\n", plugin_err "integer `7`");
+            ("[plugins.'p@test']\nmcp_servers = []\n", map_err "sequence");
           ]
      && Typed.validate_mcp_requirements ~source:Req.Unknown (T.Integer 7L)
         = Error
-            "invalid type: integer, expected struct ConfigRequirementsToml"
+            "invalid type: integer `7`, expected struct ConfigRequirementsToml"
      && Typed.validate_mcp_requirements ~source:Req.Unknown (T.String "x")
         = Error
-            "invalid type: string, expected struct ConfigRequirementsToml"
+            "invalid type: string \"x\", expected struct ConfigRequirementsToml"
      && Typed.validate_mcp_requirements ~source:Req.Unknown (T.Array [])
-        = Error "invalid type: array, expected struct ConfigRequirementsToml"
+        = Error "invalid type: sequence, expected struct ConfigRequirementsToml"
      (* loader: whole document deserializes before any regex
         validation, however the document orders them (10) *)
      && List.for_all
@@ -5603,8 +5603,8 @@ all "inv" (fun src -> err src = gateway_err)
             ( "mcp_servers = 7\n\
                [plugins.'p@test'.mcp_servers.s.identity]\n\
                url = { match = 'regex', expression = '[' }\n",
-              map_err "integer" );
-            ("plugins = 7\n" ^ broken "docs", map_err "integer");
+              map_err "integer `7`" );
+            ("plugins = 7\n" ^ broken "docs", map_err "integer `7`");
             ( "[mcp_servers.zeta]\ndescription = 'x'\n\
                [mcp_servers.alpha.identity]\n",
               missing );
@@ -5651,6 +5651,220 @@ all "inv" (fun src -> err src = gateway_err)
             "future_field = { nested = 1 }\n\
              [mcp_servers.docs.identity]\nurl = 'https://u'\n";
           ]);
+
+
+  (* round 33: serde Unexpected value spelling (round 32's long-tail
+     item).  Invalid-type errors carry the value, not just its type:
+     integer `7`, string "x" (Rust Debug escaping), boolean `true`,
+     floating point `1.5` (Rust f64 Display: shortest round-trip,
+     never exponent notation), sequence, map.  Requirements
+     validator / typed loader / gateway / config_server / network /
+     web_search surfaces now share Codex_toml.unexpected with the
+     config.toml decoder instead of reporting the bare type name. *)
+  check "round33 serde unexpected value spelling"
+    (let module Typed =
+       Codex_config.Codex_config_requirements_typed_surface
+     in
+     let req src =
+       match T.parse src with
+       | Ok v -> Req.validate_requirements_toml v
+       | Error e -> Error ("parse: " ^ e.T.message)
+     in
+     let oauth_expecting =
+       "OAuth settings with both authorization_url and token_url (and \
+        client_id), or neither endpoint for discovery"
+     in
+     (* unexpected spelling matrix (32) *)
+     List.for_all
+       (fun (value, spelling) -> T.unexpected value = spelling)
+       [
+         (T.Integer 0L, "integer `0`");
+         (T.Integer (-1L), "integer `-1`");
+         (T.Integer Int64.max_int, "integer `9223372036854775807`");
+         (T.Integer Int64.min_int, "integer `-9223372036854775808`");
+         (T.String "", "string \"\"");
+         (T.String "a'b", "string \"a'b\"");
+         (T.String "a\"b", "string \"a\\\"b\"");
+         (T.String "a\\b", "string \"a\\\\b\"");
+         (T.String "a\nb\tc\rd\000e", "string \"a\\nb\\tc\\rd\\0e\"");
+         (T.String "\001\031\127", "string \"\\u{1}\\u{1f}\\u{7f}\"");
+         (T.String "caf\xc3\xa9 \xe4\xb8\xad\xe6\x96\x87",
+          "string \"caf\xc3\xa9 \xe4\xb8\xad\xe6\x96\x87\"");
+         (T.String "\xf0\x9f\xa6\xa1", "string \"\xf0\x9f\xa6\xa1\"");
+         (T.Float 0.0, "floating point `0`");
+         (T.Float (-0.0), "floating point `-0`");
+         (T.Float 1.0, "floating point `1`");
+         (T.Float (-1.5), "floating point `-1.5`");
+         (T.Float 0.1, "floating point `0.1`");
+         (T.Float 0.30000000000000004, "floating point `0.30000000000000004`");
+         (T.Float 1e20, "floating point `100000000000000000000`");
+         (T.Float 1e-7, "floating point `0.0000001`");
+         (T.Float 1.23e-10, "floating point `0.000000000123`");
+         ( T.Float 123456789.123456789,
+           "floating point `123456789.12345679`" );
+         (T.Float Float.infinity, "floating point `inf`");
+         (T.Float Float.neg_infinity, "floating point `-inf`");
+         (T.Float Float.nan, "floating point `NaN`");
+         (T.Float 2.5e15, "floating point `2500000000000000`");
+         (T.Float 1e-6, "floating point `0.000001`");
+         (T.Boolean true, "boolean `true`");
+         (T.Boolean false, "boolean `false`");
+         (T.Array [ T.Integer 1L ], "sequence");
+         (T.Table [ ("a", T.Integer 1L) ], "map");
+         ( T.Datetime ("1979-05-27T07:32:00Z", T.Offset_datetime),
+           "string \"1979-05-27T07:32:00Z\"" );
+       ]
+     (* requirements validator surfaces (32) *)
+     && List.for_all
+          (fun (src, message) -> req src = Error message)
+          [
+            ( "gateway = 'x'\n",
+              "invalid type: string \"x\", expected struct \
+               GatewayRequirementsToml" );
+            ( "gateway = true\n",
+              "invalid type: boolean `true`, expected struct \
+               GatewayRequirementsToml" );
+            ( "gateway = 1.5\n",
+              "invalid type: floating point `1.5`, expected struct \
+               GatewayRequirementsToml" );
+            ( "gateway = []\n",
+              "invalid type: sequence, expected struct \
+               GatewayRequirementsToml" );
+            ( "gateway = 1979-05-27\n",
+              "invalid type: string \"1979-05-27\", expected struct \
+               GatewayRequirementsToml" );
+            ( "config_server = 'x'\n",
+              "invalid type: string \"x\", expected struct ConfigServer" );
+            ( "config_server = 1.5\n",
+              "invalid type: floating point `1.5`, expected struct \
+               ConfigServer" );
+            ( "config_server = []\n",
+              "invalid type: sequence, expected struct ConfigServer" );
+            ( "[gateway]\nbase_url = true\n",
+              "invalid type: boolean `true`, expected a string for key \
+               `base_url`" );
+            ( "[gateway]\nbase_url = 1.5\n",
+              "invalid type: floating point `1.5`, expected a string for \
+               key `base_url`" );
+            ( "[gateway]\nbase_url = []\n",
+              "invalid type: sequence, expected a string for key \
+               `base_url`" );
+            ( "[gateway]\nbase_url = {}\n",
+              "invalid type: map, expected a string for key `base_url`" );
+            ( "[gateway]\nauth = 'x'\n",
+              "invalid type: string \"x\", expected struct GatewayAuth" );
+            ( "[gateway]\nauth = true\n",
+              "invalid type: boolean `true`, expected struct GatewayAuth" );
+            ( "[gateway]\nauth = []\n",
+              "invalid type: sequence, expected struct GatewayAuth" );
+            ( "[config_server]\noauth = 'x'\n",
+              "invalid type: string \"x\", expected " ^ oauth_expecting );
+            ( "[config_server]\noauth = true\n",
+              "invalid type: boolean `true`, expected " ^ oauth_expecting );
+            ( "[config_server]\noauth = []\n",
+              "invalid type: sequence, expected " ^ oauth_expecting );
+            ( "[config_server]\nbase_url = true\n",
+              "invalid type: boolean `true`, expected a string for key \
+               `base_url`" );
+            ( "[config_server]\nbase_url = []\n",
+              "invalid type: sequence, expected a string for key \
+               `base_url`" );
+            ("mcp_servers = -3\n", "invalid type: integer `-3`, expected a map");
+            ( "mcp_servers = 2.5\n",
+              "invalid type: floating point `2.5`, expected a map" );
+            ( "mcp_servers = 'a\"b'\n",
+              "invalid type: string \"a\\\"b\", expected a map" );
+            ( "[plugins]\np = 2.5\n",
+              "invalid type: floating point `2.5`, expected struct \
+               PluginMcpRequirements" );
+            ( "[plugins]\np = false\n",
+              "invalid type: boolean `false`, expected struct \
+               PluginMcpRequirements" );
+          ]
+     && Req.validate_requirements_toml (T.Float 2.5)
+        = Error
+            "invalid type: floating point `2.5`, expected struct \
+             ConfigRequirementsToml"
+     && Req.validate_requirements_toml (T.Boolean false)
+        = Error
+            "invalid type: boolean `false`, expected struct \
+             ConfigRequirementsToml"
+     && (match Req.decode_requirements ~source:Req.Unknown (T.String "x") with
+         | Error message ->
+             message
+             = "invalid type: string \"x\", expected struct \
+                ConfigRequirementsToml"
+         | Ok _ -> false)
+     && Req.decode_network_requirements (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct \
+             NetworkRequirementsToml"
+     && Req.decode_network_requirements (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             NetworkRequirementsToml"
+     && (match T.parse "[tools]\nweb_search = 1.5\n" with
+         | Ok v ->
+             Ty.tools_web_search_config v
+             = Error
+                 "invalid type: floating point `1.5`, expected a boolean \
+                  or struct WebSearchToolConfig"
+         | Error _ -> false)
+     && (match T.parse "[tools]\nweb_search = []\n" with
+         | Ok v ->
+             Ty.tools_web_search_config v
+             = Error
+                 "invalid type: sequence, expected a boolean or struct \
+                  WebSearchToolConfig"
+         | Error _ -> false)
+     (* config.toml decoder spelling (6) *)
+     && List.for_all
+          (fun (src, path, message) ->
+            match T.parse src with
+            | Ok v -> (
+                match Ty.decode v with
+                | Error e -> e.Ty.path = path && e.Ty.message = message
+                | Ok _ -> false)
+            | Error _ -> false)
+          [
+            ( "model = 1e20\n",
+              [ "model" ],
+              "invalid type: floating point `100000000000000000000`, \
+               expected a string" );
+            ( "model = 0.1\n",
+              [ "model" ],
+              "invalid type: floating point `0.1`, expected a string" );
+            ( "daybreak = \"a\\nb\"\n",
+              [ "daybreak" ],
+              "invalid type: string \"a\\nb\", expected a boolean" );
+            ( "model = true\n",
+              [ "model" ],
+              "invalid type: boolean `true`, expected a string" );
+            ( "model = []\n",
+              [ "model" ],
+              "invalid type: sequence, expected a string" );
+            ( "model = {}\n",
+              [ "model" ],
+              "invalid type: map, expected a string" );
+          ]
+     (* typed loader surfaces (4) *)
+     && Typed.validate_mcp_requirements ~source:Req.Unknown (T.Float 2.5)
+        = Error
+            "invalid type: floating point `2.5`, expected struct \
+             ConfigRequirementsToml"
+     && Typed.validate_mcp_requirements ~source:Req.Unknown (T.Boolean true)
+        = Error
+            "invalid type: boolean `true`, expected struct \
+             ConfigRequirementsToml"
+     && Typed.validate_mcp_requirements ~source:Req.Unknown
+          (T.Datetime ("1979-05-27", T.Local_date))
+        = Error
+            "invalid type: string \"1979-05-27\", expected struct \
+             ConfigRequirementsToml"
+     && Typed.decode_mcp_identity "s" (T.Float (-0.0))
+        = Error
+            "invalid type: floating point `-0`, expected struct \
+             RawMcpServerRequirement");
 
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
