@@ -1858,9 +1858,11 @@ for line in sys.stdin:
   let result10 line = Option.value (J.find "result" (ask10 line)) ~default:J.Null in
   let error10 line = Option.value (J.find "error" (ask10 line)) ~default:J.Null in
   check "memory/status v2 shape"
+    (* fresh profile without a v1 workspace is v2-ready
+       (memory_status.rs, deepening63) *)
     (let r = result10 {|{"id":2,"method":"memory/status","params":{}}|} in
      J.find "v2ConsolidatedThreads" r = Some (J.Number "0")
-     && J.find "v2Ready" r = Some (J.Bool false));
+     && J.find "v2Ready" r = Some (J.Bool true));
   check "server/diagnostics shape"
     (let r = result10 {|{"id":3,"method":"server/diagnostics","params":{}}|} in
      match (J.find "process" r, J.find "gauges" r) with
@@ -3872,7 +3874,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 3295 && V.blocked_count = 124
+     (V.consistent_count = 3347 && V.blocked_count = 72
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -29384,6 +29386,453 @@ for line in sys.stdin:
            (List.exists
               (fun line -> contains "reserved" line)
               caller_meta_allowed))));
+
+  (* deepening round 63: live thread/client runtime decision core *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_live_thread_client_runtime_decision_semantics
+   in
+   check_eq "deepening63 modules transcribed" "32"
+     (string_of_int (List.length M.transcribed_modules));
+   check "memory reset and status decisions"
+     (M.memory_directory M.V1 = "memories"
+      && M.memory_directory M.V2 = "memories_v2"
+      && not (M.memory_reset_creates_root ~root_exists:false)
+      && M.memory_reset_preserves_threads
+      && M.memory_status_minimum None = 20
+      && M.memory_status_minimum (Some 2) = 2
+      && M.memory_status_minimum_error 0
+         = Some "minConsolidatedThreads must be between 1 and 4096"
+      && M.memory_status_minimum_error 4096 = None
+      && M.memory_status_minimum_error 4097 <> None
+      && M.memory_v2_ready ~has_v1_workspace:false ~consolidated:0
+           ~minimum:2 ~summary:None
+      && not
+           (M.memory_v2_ready ~has_v1_workspace:true ~consolidated:0
+              ~minimum:2 ~summary:None)
+      && not
+           (M.memory_v2_ready ~has_v1_workspace:true ~consolidated:2
+              ~minimum:2 ~summary:None)
+      && M.memory_v2_ready ~has_v1_workspace:true ~consolidated:2
+           ~minimum:2
+           ~summary:
+             (Some
+                "v1\n## User Profile\nTest user\n## User \
+                 preferences\nTest preference\n## General Tips\nTest \
+                 tip\n## What's in Memory\nTest source\n")
+      && not (M.is_valid_v2_summary "v1\nstale memory\n")
+      && not M.phase2_wrong_owner_completes);
+   check "withdrawn prompt and thread status decisions"
+     (M.withdrawn_prompt_pending_after ~withdrawn:true = []
+      && M.withdrawn_prompt_finish ~withdrawn:true ~acknowledged:false
+         = M.Resolved_none
+      && M.status_sequence_for_turn = [ M.Active_running; M.Idle ]
+      && M.thread_status_wire M.System_error = "systemError"
+      && M.status_delivered ~opt_out_methods:[]
+      && not
+           (M.status_delivered
+              ~opt_out_methods:[ "thread/status/changed" ]));
+   check "skills and hooks refresh decisions"
+     (not M.config_reads_blocked_by_skills_list
+      && M.skills_list_entries_per_cwd = 1
+      && M.requirements_supports_independent_speed_modes
+      && not (M.remote_skill_visible ~installed_cache_refreshed:false)
+      && M.remote_skill_visible ~installed_cache_refreshed:true
+      && M.remote_skill_plugin_id = "linear@openai-curated-remote"
+      && M.plugin_list_scope_limit = 200
+      && M.hook_cache_root ~version:"2" = "plugins/cache/test/demo/2"
+      && M.hook_log_after_upgrade = "1\n3\n"
+      && not M.upgraded_hook_enabled_before_retrust
+      && M.hooks_list_warms_plugin_mcp
+      && M.external_hook_trust_sequence
+         = [
+             ("1.0.0", M.Trusted);
+             ("2.0.0", M.Modified);
+             ("2.0.0", M.Trusted);
+             ("0.9.0", M.Modified);
+             ("0.9.0", M.Trusted);
+           ]
+      && M.hook_content_hash "decl/content" = "content");
+   check "config reload and feature sync decisions"
+     (not
+        (M.enterprise_mcp_enabled_after_reload
+           ~allowlist_promoted_denial:true)
+      && M.enterprise_mcp_enabled_after_reload
+           ~allowlist_promoted_denial:false
+      && M.reload_applies_user_edits
+      && M.user_layer_published ~already_published:false
+           ~scope:M.Unapplied
+      && not
+           (M.user_layer_published ~already_published:true
+              ~scope:M.Unapplied)
+      && not M.duplicate_sync_rereads_user_layer
+      && M.failed_local_retry_publishes_managed_policy
+      && M.policy_failure_keeps_revision
+      && M.account_refresh_consumes_policy_retry
+      && M.runtime_feature_key = "mcp_2026_07_28");
+   check "replay mcp status and resource decisions"
+     (not M.resume_blocked_by_stalled_replay
+      && M.replay_advances_on_lost_receipt
+      && M.replay_request_order_preserved
+      && not M.status_list_uses_cached_tools_while_initializing
+      && M.startup_durations_independent ~fast_ms:5 ~slow_ms:250
+           ~delay_ms:200
+      && not
+           (M.startup_durations_independent ~fast_ms:300 ~slow_ms:250
+              ~delay_ms:200)
+      && not M.metadata_blocked_by_unrelated_resume
+      && not M.mcp_read_blocked_by_unrelated_resume);
+   check "steer originator summary and name decisions"
+     (M.steer_context_shape M.Named_context
+      = "function_call_output:agent/browser"
+      && M.steer_context_precedes_user_input
+      && M.steer_analytics_result = "accepted"
+      && M.steer_response_turn_id ~active_turn_id:"t1"
+           ~expected_turn_id:"t1"
+         = Some "t1"
+      && M.steer_response_turn_id ~active_turn_id:"t1"
+           ~expected_turn_id:"t2"
+         = None
+      && List.mem "resume" M.originator_preserved_in
+      && M.resolve_rollout_path ~codex_home:"/home"
+           ~rollout_path:"sessions/x.jsonl"
+         = "/home/sessions/x.jsonl"
+      && M.resolve_rollout_path ~codex_home:"/home"
+           ~rollout_path:"/abs/x.jsonl"
+         = "/abs/x.jsonl"
+      && M.pathless_summary_path = "" && M.pathless_summary_cwd = ""
+      && M.memory_mode_set_applies ~loaded:true ~mode:M.Disabled
+         = "disabled"
+      && M.memory_mode_set_applies ~loaded:false ~mode:M.Enabled
+         = "enabled"
+      && M.named_empty_thread_resumes
+      && M.name_broadcast_recipients ~loaded:true = 2
+      && M.name_broadcast_recipients ~loaded:false = 2
+      && M.name_broadcast_duplicates = 0);
+   check "thread search streaming decisions"
+     (M.search_experimental_error "thread/search/stream"
+      = "thread/search/stream requires experimentalApi capability"
+      && M.search_term_error ~streaming:false "  needle " = None
+      && M.search_term_error ~streaming:false "  "
+         = Some (-32600, "thread/search requires a non-empty searchTerm")
+      && (match
+            M.search_term_error ~streaming:true
+              (String.make 65_537 's')
+          with
+         | Some (-32602, message) ->
+             message
+             = "thread/search/stream searchTerm exceeds 65536 UTF-8 \
+                bytes"
+         | _ -> false)
+      && M.search_partial_accepted ~emitted:[ "a" ]
+           ~batch:[ "a"; "b"; "b"; "c" ] ~page_size:2
+         = [ "b" ]
+      && not M.plain_search_emits_partials && M.streamed_matches_plain
+      && M.search_cancel_stops ~owner:true ~method_matches:true
+      && not (M.search_cancel_stops ~owner:false ~method_matches:true)
+      && not (M.search_cancel_stops ~owner:true ~method_matches:false)
+      && M.search_disconnect_reaps_child);
+   check "cloud bundle and initialized analytics decisions"
+     (M.cloud_bundle_reason = "cloudConfigBundle"
+      && M.cloud_bundle_action = "relogin"
+      && M.cloud_bundle_status_code = 401
+      && M.cloud_bundle_surfaces_on = [ "model/list"; "thread/start" ]
+      && M.thread_initialized_events = 1
+      && M.thread_initialized_transport = "stdio"
+      && M.thread_initialized_mode = "new"
+      && not M.thread_initialized_ephemeral);
+   check "client submission shutdown and reply decisions"
+     (M.cloud_submission_admissions = 1
+      && M.cloud_lost_receipt_code = -32000
+      && M.cloud_preflight_code = -32602
+      && M.cloud_queued_image_message
+         = "Prepare local images before sending them to Cloud."
+      && List.for_all M.submission_guard_rejects_before_admission
+           [
+             M.Foreign_thread;
+             M.Empty_input;
+             M.Missing_client_id;
+             M.Service_tier_override;
+             M.Queued_local_image;
+             M.Invalid_image;
+             M.Disconnected_stream;
+           ]
+      && M.shutdown_budget_seconds = 1
+      && M.shutdown_fallback_seconds = 5
+      && not M.shutdown_waits_for_fallback
+      && M.reply_handle_debug = "AppServerReplyHandle([redacted])"
+      && M.reply_stale_error = "BrokenPipe"
+      && M.reply_after_shutdown_error = "InvalidInput"
+      && M.reply_delivered_to ~handle_worker:1 ~target_worker:1
+           ~handle_id:"r" ~target_id:"r"
+      && not
+           (M.reply_delivered_to ~handle_worker:1 ~target_worker:2
+              ~handle_id:"r" ~target_id:"r"));
+   check "progress coalescing and compression decisions"
+     (let key thread turn item = { M.thread; turn; item } in
+      M.coalesce_progress
+        [
+          (key "a" "turn" "query", "Queued");
+          (key "b" "turn" "query", "Other thread");
+          (key "a" "other" "query", "Other turn");
+          (key "a" "turn" "scan", "Other item");
+          (key "a" "turn" "query", "Page 1000");
+          (key "a" "turn" "new", "At capacity");
+        ]
+      = [
+          (key "a" "turn" "query", "Page 1000");
+          (key "b" "turn" "query", "Other thread");
+          (key "a" "other" "query", "Other turn");
+          (key "a" "turn" "scan", "Other item");
+        ]
+      && not M.remote_progress_blocks_replies
+      && M.progress_coalesces_across_initialize
+      && M.compression_methods = [ "initialize"; "initialized"; "echo" ]
+      && M.uncompressed_disconnect_contains
+         = "expected compressed binary");
+   check "mcp task auth policy and refresh decisions"
+     (M.task_progress_item_stable
+      && M.task_progress_statuses = [ "Queued"; "Scanning" ]
+      && M.auth_notification_requires_opt_in
+      && M.auth_notification_requires_receiver
+      && M.auth_notification_params ~generation:3 ~owner_generation:2
+         = "{\"_meta\": {}, \"generation\": 3, \"ownerGeneration\": 2}"
+      && M.auth_watcher_drop_closes_channel
+      && M.assertion_header M.Dual_header = "x-openai-agent-assertion"
+      && M.assertion_header M.Assertion_only = "authorization"
+      && not M.deferred_registers_before_resolve
+      && M.unsupported_destination_error = "UnsupportedOperation"
+      && M.assertion_rotates_with_source
+      && M.policy_meta_included ~negotiated:true
+           ~provider_available:true
+      && not
+           (M.policy_meta_included ~negotiated:false
+              ~provider_available:true)
+      && M.policy_authority_consumptions ~negotiated_calls:2 = 2
+      && not M.stale_refresh_publishes
+      && M.invalidation_revokes_hook_admission
+      && M.logout_revokes_hook_admission
+      && not M.stale_tools_reach_cache
+      && M.forced_refresh_replaces_pending
+      && not M.forced_refresh_interrupts_other_chats);
+   check "feedback mock config and clock tool decisions"
+     (M.feedback_sqlite_logs_present M.Healthy
+      && not (M.feedback_sqlite_logs_present M.Write_failure)
+      && M.feedback_flush_error_lines M.Healthy = 0
+      && M.feedback_flush_error_lines M.Corruption = 1
+      && M.feedback_query_error_present M.Corruption
+      && not (M.feedback_query_error_present M.Write_failure)
+      && M.feedback_legacy_logs = None
+      && M.hook_log_included ~reported_thread:"t" ~log_thread:"t"
+      && not (M.hook_log_included ~reported_thread:"t" ~log_thread:"u")
+      && List.mem "fast_mode = true" M.mock_config_lines
+      && List.mem
+           "openai_base_url = \"http://127.0.0.1:1234/v1\""
+           M.legacy_mock_config_lines
+      && M.clock_tool_calls
+         = [
+             ("clock.curr_time", "completed");
+             ("clock.sleep", "completed");
+             ("clock.sleep", "completed");
+             ("clock.sleep", "interrupted");
+           ]
+      && not M.control_event_leaks_private_content
+      && M.clock_tools_dynamic_count = 0);
+   (* production probes: memory status/reset, thread/search
+      term validation, conversation summary variants, incl.
+      negative probes *)
+   (let contains needle line =
+      let rec find i =
+        i + String.length needle <= String.length line
+        && (String.sub line i (String.length needle) = needle
+            || find (i + 1))
+      in
+      find 0
+    in
+    let home63 =
+      Filename.concat (Filename.get_temp_dir_name ())
+        (Printf.sprintf "occx-appserver-selftest63-%d" (Unix.getpid ()))
+    in
+    (try Unix.mkdir home63 0o755 with Unix.Unix_error _ -> ());
+    let write63 path text =
+      let oc = open_out_bin path in
+      output_string oc text;
+      close_out oc
+    in
+    let session =
+      S.create_session { test_config with codex_home = home63 }
+    in
+    ignore
+      (feed session
+         {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest63","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+    ignore (feed session {|{"method":"initialized"}|});
+    let fresh_status =
+      feed session
+        {|{"id":2,"method":"memory/status","params":{"minConsolidatedThreads":2}}|}
+    in
+    check "fresh profile memory status is v2 ready"
+      (List.exists (contains {|"v2Ready":true|}) fresh_status);
+    let bad_minimum =
+      feed session
+        {|{"id":3,"method":"memory/status","params":{"minConsolidatedThreads":0}}|}
+    in
+    check "memory status rejects minimum below range"
+      (List.exists
+         (fun line ->
+           contains "-32602" line
+           && contains "minConsolidatedThreads must be between 1 and 4096"
+                line)
+         bad_minimum);
+    Unix.mkdir (Filename.concat home63 "memories") 0o755;
+    Unix.mkdir (Filename.concat home63 "memories_v2") 0o755;
+    Unix.mkdir
+      (Filename.concat
+         (Filename.concat home63 "memories")
+         "rollout_summaries")
+      0o755;
+    write63
+      (Filename.concat
+         (Filename.concat home63 "memories")
+         "memory_summary.md")
+      "v1\nstale memory\n";
+    write63
+      (Filename.concat
+         (Filename.concat
+            (Filename.concat home63 "memories")
+            "rollout_summaries")
+         "stale.md")
+      "stale rollout summary\n";
+    write63
+      (Filename.concat
+         (Filename.concat home63 "memories_v2")
+         "memory_summary.md")
+      "v1\nstale memory\n";
+    let stale_status =
+      feed session
+        {|{"id":4,"method":"memory/status","params":{"minConsolidatedThreads":2}}|}
+    in
+    check "v1 workspace without consolidation is not v2 ready"
+      (List.exists (contains {|"v2Ready":false|}) stale_status);
+    ignore (feed session {|{"id":5,"method":"memory/reset"}|});
+    check "memory reset clears both roots contents"
+      (Sys.readdir (Filename.concat home63 "memories") = [||]
+      && Sys.readdir (Filename.concat home63 "memories_v2") = [||]);
+    let after_reset =
+      feed session
+        {|{"id":6,"method":"memory/status","params":{"minConsolidatedThreads":2}}|}
+    in
+    check "memory status after reset is not v2 ready"
+      (List.exists
+         (fun line ->
+           contains {|"v2ConsolidatedThreads":0|} line
+           && contains {|"v2Ready":false|} line)
+         after_reset);
+    let started =
+      feed session
+        {|{"id":7,"method":"thread/start","params":{"cwd":"/tmp"}}|}
+    in
+    let thread63 =
+      match
+        List.find_map
+          (fun line -> J.find "result" (parse_exn line))
+          started
+      with
+      | Some result -> (
+          match J.find "thread" result with
+          | Some thread ->
+              Option.value (J.string_field "id" thread) ~default:""
+          | None -> "")
+      | None -> ""
+    in
+    check "deepening63 thread started" (thread63 <> "");
+    ignore
+      (feed session
+         (Printf.sprintf
+            {|{"id":8,"method":"thread/name/set","params":{"threadId":"%s","name":"needle thread"}}|}
+            thread63));
+    let search =
+      feed session
+        {|{"id":9,"method":"thread/search","params":{"searchTerm":" needle ","sortDirection":"asc","limit":2}}|}
+    in
+    check "thread search matches searchTerm"
+      (List.exists (contains thread63) search);
+    let query_only =
+      feed session
+        {|{"id":10,"method":"thread/search","params":{"query":"needle"}}|}
+    in
+    check "thread search rejects missing searchTerm"
+      (List.exists (contains "missing field `searchTerm`") query_only);
+    let oversized =
+      feed session
+        (Printf.sprintf
+           {|{"id":11,"method":"thread/search/stream","params":{"searchTerm":"%s"}}|}
+           (String.make 65_537 's'))
+    in
+    check "streaming search rejects oversized term"
+      (List.exists
+         (fun line ->
+           contains "-32602" line
+           && contains "exceeds 65536 UTF-8 bytes" line)
+         oversized);
+    let summary =
+      feed session
+        (Printf.sprintf
+           {|{"id":12,"method":"getConversationSummary","params":{"conversationId":"%s"}}|}
+           thread63)
+    in
+    check "conversation summary by conversationId"
+      (List.exists
+         (fun line ->
+           contains
+             (Printf.sprintf {|"conversationId":"%s"|} thread63)
+             line
+           && contains {|"timestamp":"|} line
+           && contains "T" line)
+         summary);
+    let summary_path =
+      match
+        List.find_map
+          (fun line -> J.find "result" (parse_exn line))
+          summary
+      with
+      | Some result -> (
+          match J.find "summary" result with
+          | Some summary ->
+              Option.value (J.string_field "path" summary) ~default:""
+          | None -> "")
+      | None -> ""
+    in
+    let by_path =
+      if summary_path = "" then []
+      else
+        feed session
+          (Printf.sprintf
+             {|{"id":13,"method":"getConversationSummary","params":{"rolloutPath":%s}}|}
+             (J.to_string (J.String summary_path)))
+    in
+    check "conversation summary by rolloutPath"
+      (summary_path = ""
+      || List.exists
+           (contains
+              (Printf.sprintf {|"conversationId":"%s"|} thread63))
+           by_path);
+    let thread_id_only =
+      feed session
+        (Printf.sprintf
+           {|{"id":14,"method":"getConversationSummary","params":{"threadId":"%s"}}|}
+           thread63)
+    in
+    check "conversation summary rejects threadId field"
+      (List.exists
+         (contains
+            "data did not match any variant of untagged enum GetConversationSummaryParams")
+         thread_id_only);
+    let unknown =
+      feed session
+        {|{"id":15,"method":"getConversationSummary","params":{"conversationId":"00000000-0000-4000-8000-000000000000"}}|}
+    in
+    check "conversation summary unknown thread"
+      (List.exists (contains "thread not found") unknown)));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

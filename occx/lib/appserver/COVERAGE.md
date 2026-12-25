@@ -7629,3 +7629,58 @@ one unrelated sigterm check flaked once and passed on rerun);
   forwarded on stdio servers); full appserver selftest
   1323 checks, 0 failures (dune -j 2, TMPDIR/build-dir
   under ~/workspace/.tmp-cache/appserver61).
+
+## Deepening round 63 (appserver round62 dispatch)
+
+- Live thread/client runtime decision core in
+  `codex_appserver_live_thread_client_runtime_decision_semantics.ml`:
+  memory reset/status readiness, withdrawn-prompt replay,
+  thread/status/changed opt-out, skills/hooks refresh and
+  hook trust sequence, config reload allowlist denial and
+  feature-sync scopes, stalled replay replacement, MCP
+  status waiting/independent startup durations, unrelated
+  resume non-blocking, steer context modes and analytics,
+  originator preservation, conversation summary variants,
+  memory-mode/name persistence and broadcast, streaming
+  search dedup/cancel ownership, cloud config bundle
+  relogin error, thread-initialized analytics, cloud
+  submission one-admission preflight guards, prompt client
+  shutdown, reply-handle worker binding, progress
+  coalescing, remote compression negotiation, MCP task
+  progress, auth-change notifications, deferred runtime
+  auth, network-policy meta authority, stale apps refresh,
+  forced shared-connection refresh, feedback flush/query
+  failures, mock responses config composition and clock
+  control-tool analytics.  Live model turns, sockets,
+  sqlite stores, filesystem watchers and cloud fetches stay
+  behind these decisions.  ococ overlap (no app-server
+  thread-status broadcast, skills/hooks list, MCP runtime
+  or app-server-client facade surface) registered only.
+- Production deviations fixed: `memory/reset` was a no-op
+  and `memory/status` always answered 0/false instead of
+  clearing both memory roots without creating them and
+  reporting fresh profiles v2-ready (minimum default 20,
+  range 1..4096, -32602 outside); `thread/search` read a
+  `query` field instead of the required `searchTerm`, never
+  trimmed/validated it (streaming 65,536-byte cap) and
+  ignored archived/limit/sortDirection;
+  `getConversationSummary` read `threadId` instead of
+  `conversationId`, had no `rolloutPath` variant (relative
+  paths resolve from codex home) and answered integer
+  timestamps with an empty path instead of RFC3339 strings
+  and the rollout path.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  3,295 consistent / 124 blocked -> 3,347 consistent / 72
+  blocked (52 entries across 32 files blocked -> consistent,
+  0 real differences; windows/macOS platform entries stay
+  blocked).
+- Selftest: 26 new deepening63 checks incl. production and
+  negative probes (fresh/stale/reset memory status, minimum
+  range rejection, both-roots clearing, searchTerm match,
+  missing-searchTerm and oversized-stream rejection,
+  summary by conversationId/rolloutPath, threadId-field and
+  unknown-thread rejection); full appserver selftest 1349
+  checks, 0 failures (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver62).

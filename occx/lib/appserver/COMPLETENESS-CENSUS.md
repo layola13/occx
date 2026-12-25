@@ -1155,3 +1155,60 @@ non-object _meta.  Live model turns, sockets, sqlite
 stores, credential commands and cloud fetches stay behind
 these decisions; windows/macOS platform entries stay
 blocked.
+Deepening round 63 (memory, thread status/name/search,
+skills/hooks, config reload, replay, MCP status/resource/
+runtime, steer, originator, summary, client facade,
+feedback logs, mock config, clock tools; appserver round62
+dispatch): executable decision core for both blocked
+memory_reset.rs, the blocked thread_state.rs, both blocked
+thread_status.rs, all 3 blocked skills_list.rs, all 4
+blocked hooks_list.rs, all 3 blocked config_processor.rs,
+the blocked thread_replay_tests.rs, both blocked
+mcp_server_status.rs, the blocked mcp_resource.rs, both
+blocked turn_steer.rs, the blocked thread_list.rs, all 3
+blocked conversation_summary.rs, both blocked
+thread_memory_mode_set.rs, the blocked
+thread_name_persistence.rs, both blocked
+thread_name_websocket.rs, both blocked
+thread_search_streaming_tests.rs, all 3 blocked
+thread_start.rs, the blocked submission_tests.rs, the
+blocked lib.rs, the blocked server_request_tests.rs, both
+blocked progress_tests.rs, the blocked reply_tests.rs, the
+blocked remote_compression.rs, the blocked task_progress.rs,
+the blocked auth_changes_tests.rs, the blocked
+auth_tests.rs, the blocked network_policy_tests.rs, the
+blocked apps_tool_refresh_tests.rs, the blocked
+runtime_shared_connection_tests.rs, the blocked
+feedback_log_snapshot_tests.rs, both blocked config_tests.rs
+and the blocked sleep.rs entries in
+`codex_appserver_live_thread_client_runtime_decision_semantics.ml`
+(memory reset/status readiness, withdrawn prompt replay,
+status opt-out, skills/hooks refresh and trust, config
+reload denial and feature-sync scopes, stalled replay
+replacement, MCP status waiting and startup durations,
+unrelated-resume non-blocking, steer context/analytics,
+originator preservation, summary variants, memory-mode and
+name persistence/broadcast, streaming search dedup/cancel
+ownership, cloud bundle relogin error, initialized
+analytics, cloud submission preflight, prompt shutdown,
+reply/progress coalescing, compression negotiation, task
+progress item stability, auth notifications, deferred
+runtime auth, network-policy meta, stale apps refresh,
+forced shared-connection refresh, feedback flush/query
+failures, mock config composition, clock control-tool
+analytics); generic-note modules stay 0, all 300 inventory
+modules stay Partial, census verdicts advance 3,295
+consistent / 124 blocked -> 3,347 consistent / 72 blocked
+(52 blocked -> consistent, 0 real differences).  Production
+deviations fixed: memory/reset was a no-op and
+memory/status always answered 0/false instead of clearing
+both memory roots (without creating them) and reporting
+fresh profiles v2-ready with the 1..4096 minimum gate;
+thread/search read a query field instead of the required
+searchTerm, never trimmed/validated it and ignored
+archived/limit/sortDirection; getConversationSummary read
+threadId instead of conversationId, had no rolloutPath
+variant and answered integer timestamps with an empty
+path.  Live model turns, sockets, sqlite stores, filesystem
+watchers and cloud fetches stay behind these decisions;
+windows/macOS platform entries stay blocked.

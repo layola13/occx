@@ -28,6 +28,8 @@ module Account_access =
   Codex_appserver_account_enterprise_access_semantics
 module Capability_policy =
   Codex_appserver_capability_feature_policy_semantics
+module Live_runtime =
+  Codex_appserver_live_thread_client_runtime_decision_semantics
 
 
 type command_session = {
@@ -140,6 +142,34 @@ let project_json (p : Store.project) =
 
 let invalid_params id message =
   [ respond_error id (R.invalid_params message) ]
+
+(* memory/reset (thread_processor memory_reset_response_inner,
+   deepening63): clear the contents of both memory roots
+   without creating a missing root and without following
+   symlinks; threads and their memory mode are untouched. *)
+let rec clear_directory_contents path =
+  match Sys.readdir path with
+  | exception Sys_error _ -> ()
+  | entries ->
+      Array.iter
+        (fun entry ->
+          let child = Filename.concat path entry in
+          match (Unix.lstat child).Unix.st_kind with
+          | Unix.S_DIR ->
+              clear_directory_contents child;
+              (try Unix.rmdir child with Unix.Unix_error _ -> ())
+          | _ -> (try Unix.unlink child with Unix.Unix_error _ -> ())
+          | exception Unix.Unix_error _ -> ())
+        entries
+
+let read_file_opt path =
+  match open_in_bin path with
+  | exception Sys_error _ -> None
+  | channel ->
+      let length = in_channel_length channel in
+      let text = really_input_string channel length in
+      close_in channel;
+      Some text
 
 let project_roots_of_params params =
   match J.find "roots" params with
@@ -3253,17 +3283,53 @@ let dispatch ctx id wire raw_params =
                  ("mode", J.String thread.Store.memory_mode);
                  ("memories", J.Array []);
                ]))
-  | "memory/status" ->
-      (* MemoryStatusResponse (protocol/v2/memory.rs): v2
-         consolidation counters; zero/false until the memory
-         pipeline (core) supplies consolidated threads. *)
-      ok id
-        (J.Object
-           [
-             ("v2ConsolidatedThreads", J.int 0);
-             ("v2Ready", J.Bool false);
-           ])
-  | "memory/reset" -> empty id
+  | "memory/status" -> (
+      (* memory_status.rs (deepening63): minimum defaults to
+         20 and must be 1..=4096 (invalid_params); fresh
+         profiles without a v1 workspace are v2-ready,
+         otherwise readiness needs the consolidated count at
+         the threshold plus a valid v2 summary artifact.  The
+         sqlite consolidated count stays behind the decision
+         core (0 locally). *)
+      let minimum =
+        Live_runtime.memory_status_minimum
+          (int_field params "minConsolidatedThreads")
+      in
+      match Live_runtime.memory_status_minimum_error minimum with
+      | Some message -> invalid_params id message
+      | None ->
+          let has_v1_workspace =
+            Sys.file_exists
+              (Filename.concat ctx.codex_home
+                 (Live_runtime.memory_directory Live_runtime.V1))
+          in
+          let summary =
+            read_file_opt
+              (Filename.concat
+                 (Filename.concat ctx.codex_home
+                    (Live_runtime.memory_directory Live_runtime.V2))
+                 "memory_summary.md")
+          in
+          let ready =
+            Live_runtime.memory_v2_ready ~has_v1_workspace
+              ~consolidated:0 ~minimum ~summary
+          in
+          ok id
+            (J.Object
+               [
+                 ("v2ConsolidatedThreads", J.int 0);
+                 ("v2Ready", J.Bool ready);
+               ]))
+  | "memory/reset" ->
+      List.iter
+        (fun version ->
+          let root =
+            Filename.concat ctx.codex_home
+              (Live_runtime.memory_directory version)
+          in
+          if Sys.file_exists root then clear_directory_contents root)
+        [ Live_runtime.V1; Live_runtime.V2 ];
+      empty id
   | "thread/environment/attach" ->
       with_thread ctx id params (fun thread ->
           (match str_field params "environmentId" with
@@ -3905,59 +3971,97 @@ let dispatch ctx id wire raw_params =
   | "thread/images/read" ->
       with_thread ctx id params (fun _ ->
           ok id (J.Object [ ("images", J.Array []) ]))
-  | "thread/search" | "thread/search/stream" ->
-      let query =
-        String.lowercase_ascii
-          (Option.value (str_field params "query") ~default:"")
-      in
-      let matches =
-        Store.list_threads ctx.store ~archived:false
-        |> List.filter (fun thread ->
-               let hay =
-                 String.lowercase_ascii
-                   (thread.Store.preview
-                   ^ " "
-                   ^ Option.value thread.Store.name ~default:"")
-               in
-               query = ""
-               || (let rec contains i =
+  | "thread/search" | "thread/search/stream" -> (
+      (* thread_search_response_inner (deepening63): required
+         searchTerm, trimmed and non-empty; streaming caps it
+         at 65_536 UTF-8 bytes (invalid_params); archived
+         defaults false, limit clamps to the page, sort
+         direction defaults desc.  Partial delivery and the
+         ripgrep child stay behind the decision core. *)
+      let streaming = wire = "thread/search/stream" in
+      let raw_term = Option.value (str_field params "searchTerm") ~default:"" in
+      match Live_runtime.search_term_error ~streaming raw_term with
+      | Some (-32602, message) -> invalid_params id message
+      | Some (_, message) -> invalid id message
+      | None ->
+          let query =
+            String.lowercase_ascii (String.trim raw_term)
+          in
+          let archived =
+            Option.value (bool_field params "archived") ~default:false
+          in
+          let sorted : Store.thread list =
+            Store.list_threads ctx.store ~archived
+            |> List.filter (fun thread ->
+                   let hay =
+                     String.lowercase_ascii
+                       (thread.Store.preview
+                       ^ " "
+                       ^ Option.value thread.Store.name ~default:"")
+                   in
+                   let rec contains i =
                      i + String.length query <= String.length hay
                      && (String.sub hay i (String.length query) = query
                         || contains (i + 1))
                    in
-                   contains 0))
-      in
-      (* ThreadSearchResult { thread, snippet } rows *)
-      ok id
-        (J.Object
-           [
-             ( "data",
-               J.Array
-                 (List.map
-                    (fun thread ->
-                      J.Object
-                        [
-                          ( "thread",
-                            Store.thread_json
-                              ~cli_version:ctx.cli_version
-                              ~include_turns:false thread );
-                          ("snippet", J.String thread.Store.preview);
-                        ])
-                    matches) );
-             ("nextCursor", J.Null);
-             ( "backwardsCursor",
-               match matches with
-               | [] -> J.Null
-               | first :: _ ->
-                   let ms = (first.Store.recency_at * 1000) - 1 in
-                   let y, mo, d, hh, mm, ss =
-                     Store.civil_of_epoch (ms / 1000)
+                   contains 0)
+            |> List.sort (fun (a : Store.thread) (b : Store.thread) ->
+                   let by_created =
+                     compare a.Store.created_at b.Store.created_at
                    in
-                   J.String
-                     (Printf.sprintf
-                        "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ" y mo d
-                        hh mm ss (ms mod 1000)) );
-           ])
+                   if str_field params "sortDirection" = Some "asc"
+                   then by_created
+                   else -by_created)
+          in
+          let limit =
+            match int_field params "limit" with
+            | Some value -> max 1 value
+            | None -> List.length sorted
+          in
+          let rec take n = function
+            | [] -> []
+            | _ when n <= 0 -> []
+            | x :: xs -> x :: take (n - 1) xs
+          in
+          let matches = take limit sorted in
+          let next_cursor =
+            if List.length sorted > List.length matches then
+              match List.rev matches with
+              | last :: _ -> J.String last.Store.id
+              | [] -> J.Null
+            else J.Null
+          in
+          (* ThreadSearchResult { thread, snippet } rows *)
+          ok id
+            (J.Object
+               [
+                 ( "data",
+                   J.Array
+                     (List.map
+                        (fun thread ->
+                          J.Object
+                            [
+                              ( "thread",
+                                Store.thread_json
+                                  ~cli_version:ctx.cli_version
+                                  ~include_turns:false thread );
+                              ("snippet", J.String thread.Store.preview);
+                            ])
+                        matches) );
+                 ("nextCursor", next_cursor);
+                 ( "backwardsCursor",
+                   match matches with
+                   | [] -> J.Null
+                   | first :: _ ->
+                       let ms = (first.Store.recency_at * 1000) - 1 in
+                       let y, mo, d, hh, mm, ss =
+                         Store.civil_of_epoch (ms / 1000)
+                       in
+                       J.String
+                         (Printf.sprintf
+                            "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ" y mo d
+                            hh mm ss (ms mod 1000)) );
+               ]))
   | "thread/search/cancel" | "thread/search/stream/cancel" -> empty id
   | "thread/searchOccurrences" ->
       ok id (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ])
@@ -5324,30 +5428,79 @@ let dispatch ctx id wire raw_params =
              ("requiresOpenaiAuth", J.Bool status.requires_openai_auth);
            ])
   | "getConversationSummary" -> (
-      match str_field params "threadId" with
-      | Some thread_id -> (
-          match Store.find ctx.store thread_id with
-          | Some thread ->
-              ok id
-                (J.Object
+      (* GetConversationSummaryParams (protocol v1,
+         deepening63): untagged conversationId | rolloutPath;
+         a relative rollout path resolves from codex home.
+         ConversationSummary timestamps are RFC3339 strings
+         and path is the rollout path (empty for pathless
+         store threads). *)
+      let rfc3339 epoch =
+        let y, mo, d, hh, mm, ss = Store.civil_of_epoch epoch in
+        Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.000Z" y mo d hh
+          mm ss
+      in
+      let summary_json thread path =
+        ok id
+          (J.Object
+             [
+               ( "summary",
+                 J.Object
                    [
-                     ( "summary",
-                       J.Object
-                         [
-                           ("conversationId", J.String thread.Store.id);
-                           ("path", J.String "");
-                           ("preview", J.String thread.Store.preview);
-                           ("timestamp", J.int thread.Store.created_at);
-                           ("updatedAt", J.int thread.Store.updated_at);
-                           ("modelProvider", J.String thread.Store.model_provider);
-                           ("cwd", J.String thread.Store.cwd);
-                           ("cliVersion", J.String ctx.cli_version);
-                           ("source", J.String "vscode");
-                           ("gitInfo", J.Null);
-                         ] );
-                   ])
+                     ("conversationId", J.String thread.Store.id);
+                     ("path", J.String path);
+                     ("preview", J.String thread.Store.preview);
+                     ( "timestamp",
+                       J.String (rfc3339 thread.Store.created_at) );
+                     ( "updatedAt",
+                       J.String (rfc3339 thread.Store.updated_at) );
+                     ( "modelProvider",
+                       J.String thread.Store.model_provider );
+                     ("cwd", J.String thread.Store.cwd);
+                     ("cliVersion", J.String ctx.cli_version);
+                     ( "source",
+                       match thread.Store.source with
+                       | J.String source -> J.String source
+                       | _ -> J.String "vscode" );
+                     ("gitInfo", thread.Store.git_info);
+                   ] );
+             ])
+      in
+      match
+        (str_field params "conversationId", str_field params "rolloutPath")
+      with
+      | Some conversation_id, _ -> (
+          match Store.find ctx.store conversation_id with
+          | Some thread ->
+              summary_json thread
+                (Option.value thread.Store.rollout_path ~default:"")
           | None -> invalid id "thread not found")
-      | None -> invalid id "missing field `threadId`")
+      | None, Some rollout_path ->
+          let resolved =
+            Live_runtime.resolve_rollout_path ~codex_home:ctx.codex_home
+              ~rollout_path
+          in
+          let contains hay needle =
+            let rec go i =
+              i + String.length needle <= String.length hay
+              && (String.sub hay i (String.length needle) = needle
+                 || go (i + 1))
+            in
+            needle <> "" && go 0
+          in
+          let candidates =
+            Store.list_threads ctx.store ~archived:false
+            @ Store.list_threads ctx.store ~archived:true
+          in
+          (match
+             List.find_opt
+               (fun thread ->
+                 thread.Store.rollout_path = Some resolved
+                 || contains resolved thread.Store.id)
+               candidates
+           with
+          | Some thread -> summary_json thread resolved
+          | None -> invalid id "thread not found")
+      | None, None -> invalid id "missing field `conversationId`")
   | "gitDiffToRemote" ->
       let cwd = Option.value (str_field params "cwd") ~default:ctx.cwd in
       let _, sha, _ = run_capture [ "git"; "-C"; cwd; "rev-parse"; "HEAD" ] None in
