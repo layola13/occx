@@ -172,8 +172,40 @@ let parse_attribute_args inner =
         let part = trim part in
         if part = "" then None
         else
-          match String.index_opt part '=' with
-          | Some eq ->
+          (* Round 35 fix: a nested form concrete(Rows = Rows) /
+             range(min = 1, ...) has its '(' before any '=', and
+             must not be split at the nested '=' (that mangled the
+             key to "concrete(Rows" and lost the substitution). *)
+          match
+            ( String.index_opt part '=',
+              String.index_opt part '(' )
+          with
+          | Some eq, Some paren when paren < eq ->
+              let key = trim (String.sub part 0 paren) in
+              let nested_inner =
+                String.sub part (paren + 1)
+                  (String.length part - paren - 2)
+              in
+              let nested =
+                List.filter_map
+                  (fun p ->
+                    match String.index_opt p '=' with
+                    | Some eq ->
+                        let value_text =
+                          trim
+                            (String.sub p (eq + 1)
+                               (String.length p - eq - 1))
+                        in
+                        Some
+                          ( trim (String.sub p 0 eq),
+                            match unquote_attr_value value_text with
+                            | Some s -> Attr_string s
+                            | None -> Attr_ident value_text )
+                    | None -> Some (trim p, Attr_flag))
+                  (RC.split_top "," nested_inner)
+              in
+              Some (key, Attr_nested nested)
+          | Some eq, _ ->
               let key = trim (String.sub part 0 eq) in
               let value_text =
                 trim
@@ -186,7 +218,7 @@ let parse_attribute_args inner =
                 | None -> Attr_ident value_text
               in
               Some (key, value)
-          | None -> (
+          | None, _ -> (
               match String.index_opt part '(' with
               | Some paren
                 when part.[String.length part - 1] = ')' ->
@@ -478,6 +510,19 @@ type field_fate = {
   ff_schema_with_type : Generator_facade.rust_type option;
   ff_aliases : string list;
   ff_flatten : bool;
+  (* Round 35 (generator attribute layer): ts(flatten) inlines
+     the field's type into the TS object only (SiteReceipt.
+     publication), distinct from serde(flatten);
+     schemars(required) forces the field into the schema
+     required list despite Option (Account.email);
+     schemars(schema_with = "...") reroutes the fragment
+     through a named function; schemars(range(...)) records
+     its bounds (the one occurrence, on Option<usize>, has no
+     minimum/maximum effect in the upstream golden schema). *)
+  ff_ts_flatten : bool;
+  ff_schema_required : bool;
+  ff_schema_with_fn : string option;
+  ff_schema_range : (string option * string option) option;
   ff_codec_route : string option;
     (* with/deserialize_with/try_from/into/from target *)
 }
@@ -509,6 +554,23 @@ let field_fate_of_attributes attrs =
     ff_aliases =
       (match str serde "alias" with Some a -> [ a ] | None -> []);
     ff_flatten = flag serde "flatten";
+    ff_ts_flatten = flag ts "flatten";
+    ff_schema_required = flag schemars "required";
+    ff_schema_with_fn = str schemars "schema_with";
+    ff_schema_range =
+      (match schemars with
+       | Some a -> (
+           match List.assoc_opt "range" a.at_args with
+           | Some (Attr_nested pairs) ->
+               let bound key =
+                 match List.assoc_opt key pairs with
+                 | Some (Attr_string s) -> Some s
+                 | Some (Attr_ident s) -> Some s
+                 | _ -> None
+               in
+               Some (bound "min", bound "max")
+           | _ -> None)
+       | None -> None);
     ff_codec_route =
       (match
          ( str serde "with", str serde "deserialize_with",
@@ -576,7 +638,27 @@ let schema_field_with_attrs attrs (f : Generator_facade.field_descriptor) =
           | None -> f.fd_wire_name)
       | None -> f.fd_wire_name
     in
-    Some (name, Generator_facade.schemars_schema_of_type schema_type)
+    (* Round 35: schemars(schema_with = ...) fragments.  The two
+       functions that occur upstream: nullable_string_schema =
+       subschema_for::<Option<String>>(), and
+       dynamic_tool_error_success_schema = boolean const false
+       (the golden schema carries "const": false; the plain
+       bool fragment dropped it). *)
+    let fragment =
+      match fate.ff_schema_with_fn with
+      | Some fn
+        when Filename.basename fn = "nullable_string_schema"
+             || fn = "crate::protocol::serde_helpers::nullable_string_schema"
+        ->
+          Generator_facade.schemars_schema_of_type
+            (Generator_facade.RT_option Generator_facade.RT_string)
+      | Some "dynamic_tool_error_success_schema" ->
+          J.Object
+            [ ("type", J.String "boolean");
+              ("const", J.Bool false) ]
+      | _ -> Generator_facade.schemars_schema_of_type schema_type
+    in
+    Some (name, fragment)
 
 (* Per-type attributes: export_to (file layout), concrete
    (generic parameter substitution), optional_fields (every

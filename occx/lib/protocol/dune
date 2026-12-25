@@ -216,7 +216,11 @@
   codex_serde_attr_registry_core
   codex_serde_attr_registry_app_server
   codex_serde_attr_surface
-  codex_serde_attr_census))
+  codex_serde_attr_census
+  codex_generator_attr_registry_core
+  codex_generator_attr_registry_app_server
+  codex_generator_attr_surface
+  codex_generator_attr_census))
 
 (executable
  (name codex_protocol_selfcheck)

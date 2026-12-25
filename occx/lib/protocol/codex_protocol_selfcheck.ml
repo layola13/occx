@@ -3452,6 +3452,16 @@ let () =
     Codex_protocol.Codex_serde_attr_census.checks;
   check "serde attr census pin count"
     (Codex_protocol.Codex_serde_attr_census.check_count = 8);
+  List.iter
+    (fun (name, ok) -> check ("generator attr surface: " ^ name) ok)
+    Codex_protocol.Codex_generator_attr_surface.checks;
+  check "generator attr surface pin count"
+    (Codex_protocol.Codex_generator_attr_surface.check_count = 16);
+  List.iter
+    (fun (name, ok) -> check ("generator attr census: " ^ name) ok)
+    Codex_protocol.Codex_generator_attr_census.checks;
+  check "generator attr census pin count"
+    (Codex_protocol.Codex_generator_attr_census.check_count = 9);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

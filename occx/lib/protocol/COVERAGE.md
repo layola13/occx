@@ -7789,3 +7789,110 @@ protocol selfcheck run (not a subset): 1,975 ok, 0 FAIL,
 first run had 2 FAIL (distinct-key count pinned as 23,
 actual 24; registry and key census were right), fixed and
 rerun green.
+
+## Round 35 — generator attribute layer (2026-12-25)
+
+New census layer (the ts/schemars/strum attribute tables named
+at the end of round 34; shallow pins and absent
+pub/private/variant/field-name/field-type/derive-set/cfg-arm/
+serde-attribute surfaces were already 0).  Method as before:
+upstream codex 52baeae, owned crates protocol / history /
+rollout / state / app-server-protocol / prompts + the named
+utils subcrates; non-test .rs, #[cfg(test)] items stripped
+with line numbers preserved, comments and string literals
+masked so doc mentions are not counted.
+
+Census: 2,493 attribute occurrences = 2,295 #[ts(...)] + 140
+#[schemars(...)] + 51 #[strum(...)] + 7
+#[strum_discriminants(...)]; 2,772 key occurrences (ts 2,560
+over 14 keys: export_to 944, optional 806, rename_all 222,
+type 200, rename 183, as 71, tag 61, skip 34, untagged 13,
+optional_fields 10, concrete 6, rename_all_fields 5, inline
+4, flatten 1; schemars 154 over 10 keys: with 49, skip 35,
+rename 23, rename_all 15, skip_serializing_if 9, schema_with
+7, deny_unknown_fields 7, required 6, title 2, range 1;
+strum 51 over serialize_all 34 / serialize 17;
+strum_discriminants 7 over strum/serde 2 each, name/derive/
+doc 1 each); 281 distinct normalized inner forms; 4 macro
+templates ($wire in app-server common.rs).  By crate:
+app-server-protocol 1,872, protocol 610, utils/path-uri 7,
+history 3, state 1; prompts, rollout and the other named
+utils subcrates have none.  Reconciliation with the round-34
+lexical counts: ts 2,296 = 2,295 real + 1 doc-comment mention
+(common.rs), schemars 141 = 140 + 1 string literal
+(export.rs), strum 51 real with the 7 strum_discriminants
+counted as their own family.  Validating the extractor
+against the round-34 serde registry also showed that
+registry's 2,869 includes 7 doc-comment mentions of
+#[serde(default)] (real attributes 2,862); registered here,
+not changed this round.  Every occurrence is registered with
+crate/file/line/family/inner text
+(`codex_generator_attr_registry_core.ml` 642 lines / 621
+entries, `codex_generator_attr_registry_app_server.ml` 1,893
+/ 1,872), counts and registry agreement in
+`codex_generator_attr_census.ml` (212 lines, 9 pins),
+semantics in `codex_generator_attr_surface.ml` (766 lines,
+16 pins): attribute parser (nested concrete(...)/range(...)
+forms, raw-string values, $wire templates), ts field decision
+and rendering (optional drops one null layer and adds '?',
+optional = nullable keeps every null layer, optional_fields
+acts as optional, double Option renders "T | null | null" as
+in ThreadStartParams.serviceTier, type override verbatim,
+skip/flatten omit the field line), ts type decision
+(export_to layout v2/ 940 + protocol/ 4, tag values
+type/kind/mode/handlerType/state, untagged, concrete
+substitutions, rename_all/rename_all_fields), schemars field
+decision (with type, schema_with classification and fragments
+-- nullable_string_schema anyOf string/null,
+dynamic_tool_error_success_schema boolean const false --,
+required forcing the required list despite Option as in
+Account.email, range bounds with MAX_MCP_HOOK_CONTEXT_TOKENS
+resolved to 10000, skip/rename/skip_serializing_if),
+schemars type decision (rename/rename_all/deny_unknown_fields/
+title), strum variant-name decision (explicit serialize wins,
+then serialize_all rule, then verbatim -- AuthMode.ApiKey
+displays "ApiKey"), and the strum_discriminants forwarding
+decision (CodexErrKind name/derives/doc plus forwarded
+strum/serde attribute text).
+
+Production deviations found by auditing the rare keys
+(flatten/concrete/range/schema_with/required) against the
+round-15 generator module and fixed in place
+(`codex_pydantic_smart_union_generator.ml`): (1) the attribute
+parser split concrete(Rows = Rows) and range(min = 1, ...)
+at the nested '=', mangling the key and losing every concrete
+substitution -- nested forms now parse as nested; (2)
+ts(flatten) (SiteReceipt.publication) was ignored by
+field_fate -- now ff_ts_flatten, distinct from serde(flatten);
+(3) schemars(required) and schemars(schema_with = ...) were
+ignored -- field_fate now records ff_schema_required /
+ff_schema_with_fn / ff_schema_range, and
+schema_field_with_attrs emits the schema_with fragments,
+including the boolean const false the plain bool fragment
+dropped.  Registered but not changed: the one
+schemars(range(...)) (MCP hook additional_context_limit,
+Option<usize>) has no minimum/maximum effect in the upstream
+golden schema (minimum stays 0.0 from usize, no maximum), so
+its bounds are recorded in the decision, not merged into the
+fragment.
+
+ococ overlap registered only; nothing reused.
+
+Remaining: absent generator-attribute surface 0 (2,493/2,493
+occurrences registered, 2,772/2,772 key occurrences
+classified, semantics homed); absent
+pub/private/variant/field-name/field-type/derive-set/cfg-arm/
+serde-attribute 0; shallow pins 0.  Next layer not yet
+censused: manual impl bodies.
+
+Selftest round 35: `TMPDIR=~/workspace/.tmp-cache/protocol35/run
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/protocol35/build
+occx/lib/protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run (not a subset): 2,002 ok, 0 FAIL,
+"all self-checks passed" (+27 over round 34's 1,975).  The
+first build had 3 compile errors in the new code (a comment
+whose quoted text swallowed its terminator, a match branch
+missing its second component, key_value returning one option
+layer too few), fixed and rerun green; the selfcheck run
+itself was slow under multi-line build contention (sqlite
+child processes) but completed green.
