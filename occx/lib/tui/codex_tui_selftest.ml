@@ -4712,6 +4712,9 @@ let () =
   check "attribute questions clipboard worker surface"
     Codex_attribute_questions_to_clipboard_worker_surface
     .attribute_questions_clipboard_worker_pin;
+  check "attribute clipboard worker ide context surface"
+    Codex_attribute_clipboard_worker_to_ide_context_surface
+    .attribute_clipboard_worker_ide_context_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

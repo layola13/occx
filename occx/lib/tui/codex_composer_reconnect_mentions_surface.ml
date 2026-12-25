@@ -690,7 +690,13 @@ let skill_candidate ~display_name ~description ~name ~path =
     mention_type = Skill; insert_text = "$" ^ name; path = Some path }
 
 let optional_skill_description description =
-  let description = String.trim description in
+  (* Rust str::trim (Unicode White_Space), not OCaml
+     String.trim (ASCII only), matching
+     mentions_v2/search_catalog.rs
+     optional_skill_description. *)
+  let description =
+    Codex_markdown_table_render.trim_whitespace description
+  in
   if description = "" then None else Some description
 
 let split_plugin_name_segments plugin_name =

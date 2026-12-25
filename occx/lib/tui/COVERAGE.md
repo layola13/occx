@@ -7649,3 +7649,51 @@ upstream.  selftest +1 check (attribute questions
 clipboard worker surface; 583 checks ok).  ococ
 overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Attribute-occurrence round fourteen (tui line, 2026-12-25)
+
+Completeness deepening round fifty-two.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+fifty-one's clipboard_copy/worker.rs:580 #[cfg(test)]
+(clipboard_copy/worker.rs:581 #[path] ..
+ide_context/ipc.rs:1081 #[test]; test 473, cfg 114,
+tokio::test 66, path 45, cfg_attr 2) in
+codex_attribute_clipboard_worker_to_ide_context_surface
+(909 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  The chunk
+exhausts the copy_export_picker_tests_to_daybreak
+residual module (185 -> 0, kept empty so the census
+table keeps its shape) and takes the first 515 entries
+of the daybreak_to_markdown_render module (1,106 ->
+591).  It pins the 539 harness fn names
+(test_tuis_paste_their_own_clipboard_and_primary_selections
+.. fetch_ide_context_does_not_fall_back_after_primary_timeout),
+the 7 tokio runtime arguments (five start_paused, two
+multi_thread with two worker threads), the cfg census
+(91 cfg(test) of which 13 inner #![cfg(test)], plus
+unix 13, windows 4, all(test, unix) 2 and the android /
+linux-gnu / linux-macos platform gates), the 45 path
+redirects (the clipboard, dot, exec-cell,
+external-agent-config and history-cell test-module
+tables) and the 2 cfg_attr gates (the test-gated ts_rs
+TypeScript export for the history render mode and the
+windows-ignore session-header snapshot).  Attribute
+residual 3,827 -> 3,127 of 11,877 (8,750 embodied).
+Census registry pins updated (embodied/residual by
+head, residual module counts 0/0/0/0/591/1148/1119/269).
+
+Production deviation fixed:
+Codex_composer_reconnect_mentions_surface
+.optional_skill_description trimmed with OCaml
+String.trim (ASCII whitespace only) -- it now follows
+mentions_v2/search_catalog.rs
+optional_skill_description, where Rust str::trim
+(Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+emptiness, so an NBSP-only skill description returns
+None and NBSP / ideographic-space padding is removed
+exactly as upstream.  selftest +1 check (attribute
+clipboard worker ide context surface; 584 checks ok).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
