@@ -16502,6 +16502,141 @@ let () =
      | _ -> false)
 
 
+
+module Body48 = Codex_tools.Codex_body_let_else_destructure_semantics
+module Body48_core =
+  Codex_tools.Codex_core_body_let_else_destructure_semantics
+module Body48_mcp =
+  Codex_tools.Codex_mcp_body_let_else_destructure_semantics
+module Body48_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_else_destructure_semantics
+module Body48_tools =
+  Codex_tools.Codex_tools_body_let_else_destructure_semantics
+
+let body48_all =
+  Body48_core.all_occurrences @ Body48_mcp.all_occurrences
+  @ Body48_rmcp.all_occurrences @ Body48_tools.all_occurrences
+
+let () =
+  check "body48 let else destructure bodied occurrences total 336"
+    (Body48_core.bodied_occurrences + Body48_mcp.bodied_occurrences
+     + Body48_rmcp.bodied_occurrences
+     + Body48_tools.bodied_occurrences = 336
+     && List.length body48_all = 336
+     && List.length Body48_core.all_occurrences = 145
+     && List.length Body48_mcp.all_occurrences = 66
+     && List.length Body48_rmcp.all_occurrences = 37
+     && List.length Body48_tools.all_occurrences = 88
+     && Body48.count_pattern_kind "ctor" body48_all = 187
+     && Body48.count_pattern_kind "struct" body48_all = 113
+     && Body48.count_pattern_kind "slice" body48_all = 27
+     && Body48.count_pattern_kind "tuple" body48_all = 9);
+  check "body48 divergence kind totals and derivation agreement"
+    (Body48.count_divergence_kind "panic" body48_all = 216
+     && Body48.count_divergence_kind "return" body48_all = 74
+     && Body48.count_divergence_kind "bail" body48_all = 19
+     && Body48.count_divergence_kind "unreachable" body48_all = 17
+     && Body48.count_divergence_kind "continue" body48_all = 8
+     && Body48.count_divergence_kind "other" body48_all = 2
+     && Body48.count_pattern_kind_agree body48_all = 336
+     && Body48.count_divergence_kind_agree body48_all = 336);
+  check "body48 context terminator scan totals"
+    (Body48.count_context "after-semicolon" body48_all = 226
+     && Body48.count_context "block-head" body48_all = 91
+     && Body48.count_context "after-close-brace" body48_all = 19
+     && Body48.count_terminator "semicolon" body48_all = 336
+     && Body48.count_test_source body48_all = 220
+     && Body48.count_single_line body48_all = 0
+     && Body48.count_with_rest body48_all = 106
+     && Body48.count_with_mut body48_all = 3
+     && Body48.count_reference_scrutinee body48_all = 69
+     && Body48.count_with_await body48_all = 16
+     && Body48.count_with_question_mark body48_all = 8
+     && Body48.count_with_macro body48_all = 1
+     && Body48.count_with_clone body48_all = 6);
+  check "body48 function payload struct return semantics"
+    (match
+       Body48.find ~source:"core/src/tools/handlers/config.rs" ~line:256
+         Body48_core.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let ToolPayload::Function { arguments } = \
+            &invocation.payload else { return \
+            Err(RespondToModel(\"Expected function \
+            arguments.\".into())); };"
+         && occ.pattern_kind = "struct"
+         && Body48.pattern_head occ = "ToolPayload::Function"
+         && Body48.pattern occ = "ToolPayload::Function { arguments }"
+         && Body48.scrutinee occ = "&invocation.payload"
+         && Body48.is_reference_scrutinee occ
+         && Body48.divergence_kind occ = "return"
+         && not (Body48.is_test_source occ)
+     | None -> false);
+  check "body48 mcp stdio nested some rest semantics"
+    (match
+       Body48.find ~source:"codex-mcp/src/parent_socket.rs" ~line:64
+         Body48_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let McpServerTransportConfig::Stdio { env: Some(env), .. } \
+            = &config.transport else { return None; };"
+         && Body48.pattern_head occ = "McpServerTransportConfig::Stdio"
+         && Body48.has_rest occ
+         && Body48.else_block occ = "{ return None; }"
+         && Body48.divergence_kind occ = "return"
+     | None -> false);
+  check "body48 slice arity and tuple constructor semantics"
+    (match
+       ( Body48.find ~source:"git-utils/src/info.rs" ~line:237
+           Body48_tools.all_occurrences,
+         Body48.find ~source:"codex-mcp/src/connection_manager_tests.rs"
+           ~line:1831 Body48_mcp.all_occurrences )
+     with
+     | Some slice_occ, Some tuple_occ ->
+         slice_occ.text
+         = "let [owner, repo, ..] = components.as_slice() else { \
+            return None; };"
+         && slice_occ.pattern_kind = "slice"
+         && Body48.pattern_head slice_occ = ""
+         && Body48.has_rest slice_occ
+         && tuple_occ.pattern_kind = "tuple"
+         && tuple_occ.divergence_kind = "panic"
+         && Body48.is_test_source tuple_occ
+     | _ -> false);
+  check "body48 bare some residual and await scrutinee semantics"
+    (match
+       ( Body48.find ~source:"apply-patch/src/invocation.rs" ~line:423
+           Body48_tools.all_occurrences,
+         Body48.find ~source:"code-mode-host/tests/settled.rs" ~line:111
+           Body48_tools.all_occurrences )
+     with
+     | Some some_occ, Some await_occ ->
+         some_occ.text
+         = "let Some(m) = matches.next() else { return \
+            Err(ExtractHeredocError::CommandDidNotStartWithApplyPatch); \
+            };"
+         && Body48.pattern_head some_occ = "Some"
+         && await_occ.pattern_kind = "ctor"
+         && Body48.pattern_head await_occ = "WaitOutcome::LiveCell"
+         && Body48.has_await await_occ
+         && Body48.has_clone await_occ
+         && await_occ.divergence_kind = "panic"
+         && Body48.run
+              ~check:(fun o -> Body48.pattern_kind o = "ctor")
+              await_occ
+     | _ -> false);
+  check "body48 span totals"
+    (List.fold_left (fun acc o -> acc + Body48.span_lines o) 0 body48_all
+     = 1514
+     && List.fold_left
+          (fun acc o -> max acc (Body48.span_lines o))
+          0 body48_all
+        = 18)
+
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
