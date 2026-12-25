@@ -175,6 +175,8 @@ module Live_test_helper_trailing_comma_surface =
   Codex_cli_live_test_helper_trailing_comma_surface
 module Live_test_helper_semicolon_surface =
   Codex_cli_live_test_helper_semicolon_surface
+module Live_test_helper_colon_surface =
+  Codex_cli_live_test_helper_colon_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

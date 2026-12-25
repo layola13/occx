@@ -8434,3 +8434,107 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Statement heads, tail heads and counts only, no
 argument values.
+
+## Completeness deepening round 58: live-test helper-body colon surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-57 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma
+and semicolon surfaces, but no round registered the
+single colons the 141 helper fns themselves spell --
+the json! keys that build every RPC fixture, the
+struct-literal fields that spell out the protocol
+events, and the type ascriptions round 48 counted
+only from the type side.  Independently re-extracted
+from upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers, the
+row set and order equal the round-20 Helper_fn set
+and the round-57 rows with async agreement): 302
+entries in 33 helpers, the other 108 spelling none.
+Async-led: 21 of 55 async helpers carry 226 entries
+against 12 of 86 sync carrying 76.  Domains
+integration 211/23, exec 75/8, support 16/2, doctor
+0/0; 39 files define helpers, 18 carry entries; max
+30 in respond_to_queue_request, then
+configured_daybreak_exec 29 and the two scenario
+helpers 27 each.  Json_key_colon 194 in 16 (193
+string keys plus the one computed (flag) key; 102
+distinct keys, id 14, name 12, source 9; value heads
+string 87, object 29, array 23, name 22, bool 10,
+macro 8, number 6, chain 5, call and null 2 each;
+never depth 0), Field_colon 68 in 10 (58 distinct
+owner.field over 14 owners, AgentMessage/Turn/
+ExecParams 9 each, TerminalSize.rows/.cols 4 each;
+value heads name 24 with None 20, number 9,
+string-chain 7, path-call 7; the only sync-led kind,
+37 against 31; no struct-pattern field colon
+anywhere), Let_type_colon 34 in 17 (Value 11 plus
+serde_json::Value 4, BTreeMap<_, _> 4, Vec<_> 3),
+Closure_param_colon 5 in 4 (&wiremock::Request 4,
+contents &str 1), Const_type_colon 1 (MODEL_LABEL).
+186 distinct subjects, 138 singletons; 68 distinct
+details, string 90 in all the mode.  Brace depth 0
+holds 24 (every one a type ascription), 1 holds 126,
+2 holds 80, 3 holds 31, 4 holds 16, 5 holds 22, 6
+none, 7 holds 2, 8 the deepest 1.  Deepened in
+codex_cli_live_test_helper_colon_surface (1,297
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,020 checks incl. 19 new, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli58).  Goldens pin every kind, subject
+and value-head shape, the exact round-20/round-57
+row-set and order equality and async agreement,
+per-domain splits and depths.
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 2,714 colon characters in all -- these 302
+single colons plus 2,412 inside the 1,206 path
+separators ::; signature parameter and bound colons
+stay outside the body with round 48.  Recheck of
+rounds 28/39/48/51/57 against this extractor
+(registered, earlier rounds not rewritten): the row
+set, order and async flags reproduce round 57
+exactly; the 40 type colons (34 let + 5 closure + 1
+const) reproduce round 48's in-body ascription layer
+spelling for spelling and round 39's 34 ascribed
+bindings; the 194 json! keys sit inside round 28's
+39 Json_macro sites; round 51's struct pattern
+contributes no field colon.  Extractor deviations
+found and fixed this round: the computed (flag)
+json! key first read as an odd predecessor, the two
+let Ok(item) : Result ascriptions first lost their
+subject to the closing paren, and field colons
+inside let-bound struct literals first read as type
+ascriptions until the intervening = was required to
+be absent; two golden counters also needed
+kind-scoped details (field string values join the
+json string mode, name:paths contains path).  The
+漏登记 is the colon layer itself: 302 separators no
+round registered as a surface, in particular the 194
+json! keys and the 68 spelled-out protocol fields.
+No production deviation found this round (test-only
+surface, no production cli code touched).  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper colon data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Keys, field names, type spellings and counts only,
+no fixture values.
