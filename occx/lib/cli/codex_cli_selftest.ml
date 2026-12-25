@@ -3548,6 +3548,13 @@ let () =
     (Live_test_helper_underscore_surface
      .live_helper_underscore_goldens_check ());
   List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper self surface: " ^ name)
+        ok)
+    (Live_test_helper_self_surface
+     .live_helper_self_goldens_check ());
+  List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;

@@ -9323,3 +9323,122 @@ live-test surface); helper underscore data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 66: live-test helper-body self/Self surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds 20/22/24/26-65
+transcribed the helper definitions, imports, attributes
+and helper-body async/time, filesystem, JSON, network,
+environment/configuration, process-launch, assertion/
+failure, text, collection/iterator, conversion/
+ownership, control-flow, macro-invocation, scalar-
+literal, binding, value-operator, projection, method-
+call, free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type, postfix-
+operator, named-entry, pattern, brace-block, bracket-
+group, string-escape, comment, trailing-comma, semicolon,
+colon, equals, pipe, ampersand, exclamation, angle-
+bracket, sigil and underscore surfaces, but no round
+registered the self and Self tokens the 141 helper fns
+spell in-body.  This round transcribes that surface 1:1
+per helper, in body order, over all 67 live-test .rs
+files (string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own row,
+closure bodies included, receiver signatures outside the
+body never counted; fn census reconciles exactly 565 =
+424 cases + 141 helpers, row set and order equal the
+round-20 Helper_fn set and the round-65 rows with async
+agreement; extractor validated against known totals
+? 580, ! 464, | 317, < 68, > 127, # 32, @ 1, & 495 and
+79 standalone plus 3 prefixed underscores before use):
+67 entries in 29 helpers, the other 112 spelling neither
+token in-body.  Sync-led, the only such surface so far:
+16 of 86 sync helpers carry 40 entries against 13 of 55
+async carrying 27.  Domains integration 43/19, support
+12/7, doctor 9/2, exec 3/1; 39 files define helpers, 9
+carry entries; max 8 in worktree feed and the doctor
+path-safety command.  Deepened in
+codex_cli_live_test_helper_self_surface (914 lines, typed
+kind/domain variants, wired into codex_cli_parse +
+codex_cli_selftest; selftest total 2,247 checks
+incl. 22 new goldens and 19 new parameter differential
+probes, 0 failures; dune build -j 2, isolated build dir
++ TMPDIR=~/workspace/.tmp-cache/cli66/tmp).  Goldens pin
+every kind, subject and shape, the exact round-20/
+round-65 row-set and order equality and async agreement,
+per-domain splits and depths.  Self_field 41 in 14
+(home 11, server 7, codex_home/issuer 3 each; plain 29
+with 15 chaining into path(), borrow 11 every one
+terminal, mut-borrow 1 the transcript; no field assigned
+through self), Self_tuple_field 10 in 3 (every one
+self.0, feed queue 8), Self_method 5 in 4 (command 2,
+lifecycle/pid/run 1 each, none recursive),
+Self_struct_literal 6 in 6 (Ok 3, Ok(Some)/Ok(tuple)/let
+1 each; fields 3/6/4 as 3/2/1), Self_path_call 2 (both
+delegating constructors chaining into await),
+Self_variant_pattern 2 plus the lone Self_value sharing
+the exec server_error_exit match self dispatch.  31
+distinct subjects, home 11 the mode; 22 distinct
+details, plain+chain:path 15 the mode, borrow+terminal
+13, plain+terminal 9.  Brace depth 0/1/2/3 as
+49/13/4/1, none deeper.  Kinds per helper: 27 carry one
+kind, 2 carry two, none three.
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes, oracle-probed against
+0.164.0-alpha.9: short clusters bind the rest as the
+value (-as invalid 's' for approval, -sa invalid 'a'
+for sandbox with the read-only tip), attached
+-sread-only/-anever both parse with value change
+changing the result, duplicate -a and same-value
+duplicate --sandbox both cannot-be-used-multiple-times,
+invalid -s before --help/-V is the error while
+--help/-V/--version first wins (root and exec), a lone
+dash is an invalid value for -s/--sandbox/-a (approval
+with the on-request tip), --sandbox=read-only=extra
+keeps the inner equals in the invalid value with tip,
+-c quoted value kept verbatim, -c lone dash and empty
+-c=/--config=/exec -c= and empty separate -c/--config
+values pass clap as overrides, -a=never=extra keeps
+the inner equals with the never tip, exec -a=never
+rejected with the separator tip, excess
+positional after valid -s/-a is unrecognized
+subcommand, and exec separator excess plain word is
+unrecognized subcommand.
+No production deviation found this round: every
+probe matched the oracle wording on first run, so the
+only production-adjacent change is the added probes
+pinning existing behaviour (test-only surface
+otherwise).
+Outside the taxonomy, counted here: the 141 bodies spell
+57 self and 10 Self tokens outside strings and comments
+and every one is entered -- 41 fields, 10 tuple fields,
+5 methods, 1 bare value, 6 struct literals, 2 path
+calls, 2 variant patterns; receiver signatures and
+return-type Self sit outside the body and are excluded.
+Recheck of rounds 41/43/57/65 against this extractor
+(registered, earlier rounds not rewritten): the 57 self
+entries reproduce round 41's 57 receiver:self projections
+exactly; the 6 struct literals reproduce round 43's
+Self 6 with field counts 3/4/6/6/3/3 in body order and
+the 2 variant patterns its qual:Self pair; the 14
+borrow-form entries sit inside round 57's borrow census
+as its self subjects, all terminal.  The self layer is
+the unregistered surface: 67 tokens no round registered
+as a surface, in particular the borrow-terminal
+discipline and the sync-led split.  Version drift
+registered, not a defect: oracle -c with a lone dash or
+empty value passes clap and fails later with Error
+parsing -c overrides: Invalid override (missing '='),
+the same post-parse validation registered in round 65,
+so the probes pin only the clap-level acceptance; the
+round-64 -c help-text drift still stands.  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper self data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.

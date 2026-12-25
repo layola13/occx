@@ -504,4 +504,122 @@ let probes () =
       | Some m ->
           Clap.get_all m "raw_overrides" = [ "a=1"; "b=2" ]
       | None -> false );
+    (* round 66 parameter differential probes, oracle-probed
+       against 0.164.0-alpha.9: short clusters bind the rest
+       as the value, duplicates reject even when equal,
+       help/version win only when they come first, a lone
+       dash is a value, and empty -c values pass clap to
+       the post-parse override validation *)
+    ( "approval cluster binds rest as value",
+      is_error_with [ "-as"; "hi" ]
+        "error: invalid value 's' for '--ask-for-approval \
+         <APPROVAL_POLICY>'" );
+    ( "sandbox cluster binds rest as value",
+      is_error_with [ "-sa"; "hi" ]
+        "error: invalid value 'a' for '--sandbox \
+         <SANDBOX_MODE>'"
+      && is_error_with [ "-sa"; "hi" ]
+           "tip: a similar value exists: 'read-only'" );
+    ( "attached sandbox and approval both parse",
+      one [ "-sread-only"; "-anever"; "hi" ] "sandbox_mode"
+      = Some "read-only"
+      && one [ "-sread-only"; "-anever"; "hi" ]
+           "approval_policy"
+         = Some "never"
+      && one [ "-sworkspace-write"; "-anever"; "hi" ]
+           "sandbox_mode"
+         <> one [ "-sread-only"; "-anever"; "hi" ]
+              "sandbox_mode" );
+    ( "approval duplicate rejected",
+      is_error_with [ "-a"; "never"; "-a"; "on-request"; "hi" ]
+        "the argument '--ask-for-approval \
+         <APPROVAL_POLICY>' cannot be used multiple times" );
+    ( "sandbox duplicate same value rejected",
+      is_error_with
+        [ "--sandbox"; "read-only"; "--sandbox"; "read-only";
+          "hi" ]
+        "the argument '--sandbox <SANDBOX_MODE>' cannot be \
+         used multiple times" );
+    ( "invalid sandbox before help is error",
+      is_error_with [ "-s"; "bogus"; "--help" ] invalid_sandbox
+      && help_contains [ "--help"; "-s"; "bogus" ]
+           "Usage: codex [OPTIONS] [PROMPT]" );
+    ( "version before invalid sandbox wins",
+      (match parse [ "-V"; "-s"; "bogus" ] with
+       | Version -> true
+       | _ -> false)
+      && is_error_with [ "-s"; "bogus"; "-V" ] invalid_sandbox
+      && (match parse [ "--version"; "-s"; "bogus" ] with
+          | Version -> true
+          | _ -> false) );
+    ( "exec invalid sandbox before help is error",
+      is_error_with [ "exec"; "-s"; "bogus"; "--help" ]
+        invalid_sandbox
+      && help_contains [ "exec"; "--help"; "-s"; "bogus" ]
+           "Usage: codex exec [OPTIONS] [PROMPT]" );
+    ( "sandbox lone dash is invalid value",
+      is_error_with [ "-s"; "-"; "hi" ]
+        "error: invalid value '-' for '--sandbox \
+         <SANDBOX_MODE>'"
+      && is_error_with [ "--sandbox"; "-"; "hi" ]
+           "error: invalid value '-' for '--sandbox \
+            <SANDBOX_MODE>'" );
+    ( "approval lone dash is invalid value with tip",
+      is_error_with [ "-a"; "-"; "hi" ]
+        "error: invalid value '-' for '--ask-for-approval \
+         <APPROVAL_POLICY>'"
+      && is_error_with [ "-a"; "-"; "hi" ]
+           "tip: a similar value exists: 'on-request'" );
+    ( "sandbox equal value keeps inner equals",
+      is_error_with [ "--sandbox=read-only=extra"; "hi" ]
+        "error: invalid value 'read-only=extra' for \
+         '--sandbox <SANDBOX_MODE>'"
+      && is_error_with [ "--sandbox=read-only=extra"; "hi" ]
+           "tip: a similar value exists: 'read-only'" );
+    ( "config quoted value kept verbatim",
+      match parsed [ "-c"; "a = \"b c\""; "hi" ] with
+      | Some m ->
+          Clap.get_all m "raw_overrides" = [ "a = \"b c\"" ]
+      | None -> false );
+    ( "config lone dash passes clap as override",
+      match parsed [ "-c"; "-"; "hi" ] with
+      | Some m -> Clap.get_all m "raw_overrides" = [ "-" ]
+      | None -> false );
+    ( "config empty equal passes clap as override",
+      (match parsed [ "-c="; "hi" ] with
+       | Some m -> Clap.get_all m "raw_overrides" = [ "" ]
+       | None -> false)
+      && (match parsed [ "--config="; "hi" ] with
+          | Some m -> Clap.get_all m "raw_overrides" = [ "" ]
+          | None -> false)
+      && (match parsed [ "exec"; "-c="; "hi" ] with
+          | Some m -> Clap.get_all m "raw_overrides" = [ "" ]
+          | None -> false) );
+    ( "excess positional after sandbox approval",
+      is_error_with
+        [ "--sandbox=read-only"; "--ask-for-approval=never";
+          "extra1"; "extra2" ]
+        "error: unrecognized subcommand 'extra2'" );
+    ( "exec separator excess plain word is subcommand",
+      is_error_with [ "exec"; "-s"; "read-only"; "--"; "-a";
+                      "never" ]
+        "error: unrecognized subcommand 'never'" );
+    ( "config empty separate value passes clap",
+      (match parsed [ "-c"; ""; "hi" ] with
+       | Some m -> Clap.get_all m "raw_overrides" = [ "" ]
+       | None -> false)
+      && (match parsed [ "--config"; ""; "hi" ] with
+          | Some m -> Clap.get_all m "raw_overrides" = [ "" ]
+          | None -> false) );
+    ( "approval equal value keeps inner equals",
+      is_error_with [ "-a=never=extra"; "hi" ]
+        "error: invalid value 'never=extra' for \
+         '--ask-for-approval <APPROVAL_POLICY>'"
+      && is_error_with [ "-a=never=extra"; "hi" ]
+           "tip: a similar value exists: 'never'" );
+    ( "exec approval equal form rejected with tip",
+      is_error_with [ "exec"; "-a=never"; "hi" ]
+        "error: unexpected argument '-a' found"
+      && is_error_with [ "exec"; "-a=never"; "hi" ]
+           "tip: to pass '-a' as a value, use '-- -a'" );
   ]

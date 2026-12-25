@@ -191,6 +191,8 @@ module Live_test_helper_sigil_surface =
   Codex_cli_live_test_helper_sigil_surface
 module Live_test_helper_underscore_surface =
   Codex_cli_live_test_helper_underscore_surface
+module Live_test_helper_self_surface =
+  Codex_cli_live_test_helper_self_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches
