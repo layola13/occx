@@ -242,7 +242,10 @@
   codex_inherent_body_effect_census
   codex_inherent_body_match_registry
   codex_inherent_body_match_surface
-  codex_inherent_body_match_census))
+  codex_inherent_body_match_census
+  codex_inherent_body_question_registry
+  codex_inherent_body_question_surface
+  codex_inherent_body_question_census))
 
 (executable
  (name codex_protocol_selfcheck)

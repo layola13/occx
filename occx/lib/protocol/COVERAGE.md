@@ -8554,3 +8554,112 @@ scanner, fixed); full protocol selfcheck run (not a
 subset): 2,223 ok, 0 FAIL, "all self-checks passed"
 (+36 over round 40's 2,187: 22 surface pins + 12
 census pins + 2 pin-count checks).
+
+## Round 42 — inherent-body question (state) cluster (2026-12-25)
+
+Fifth bodied cluster of the round-38 body occurrence
+layer: the question lens bodied in part -- its state
+cluster, 642 of 961 occurrences in 168 of state's 294
+inherent bodies, 31 files (runtime/memories.rs 92,
+runtime/projects.rs 68, runtime/threads.rs 61,
+nfs_migration.rs 47, nfs_migration/replacement.rs 41,
+model/thread_metadata.rs 39,
+runtime/thread_attachments.rs 38,
+sqlite/rollout_images.rs 30, runtime/logs.rs 24,
+runtime/goals.rs 19, runtime/queued_items.rs 18,
+runtime/thread_section_order.rs 17,
+runtime/external_agent_config_imports.rs 16,
+sqlite.rs 14, sqlite/private.rs 14, runtime.rs 11,
+runtime/remote_control.rs 11, runtime/backfill.rs 10,
+runtime/guardian_feedback.rs 10,
+model/thread_goal.rs 9, runtime/memory_versions.rs 9,
+runtime/thread_sections.rs 8,
+model/rollout_migration_state.rs 6,
+runtime/model_ids.rs 6, runtime/thread_read_state.rs
+6, model/backfill_state.rs 5,
+runtime/rollout_migration.rs 5, model/queued_item.rs
+4, runtime/memory_readiness.rs 2,
+runtime/thread_metadata.rs 1, sqlite/validation.rs 1).
+Every occurrence is registered verbatim as the operand
+expression plus its `?` (whitespace outside string
+literals collapsed, comments removed) in
+`codex_inherent_body_question_registry.ml` (712 lines /
+642 entries) with per-method agreement against the
+round-38 body registry question counts for state
+bodies and zero entries outside state; semantics in
+`codex_inherent_body_question_surface.ml` (22 pins),
+counts in `codex_inherent_body_question_census.ml`
+(12 pins).  The keyword records the enclosing method's
+error family: question_anyhow 597 in 155 bodies
+returning anyhow::Result (the model files' bare
+`Result` included), question_io 45 in 13 bodies
+returning io::Result; no state body propagates an
+Option.
+
+Corpus shape, audited occurrence by occurrence:
+operand await 339 (`.await?` is over half the cluster
+-- async database work), method call 199, plain/path
+call 94, bare identifier 10; no field, index, block or
+double-`??` operand in state (the lens's 2 double
+propagations sit outside it).  Continuation:
+semicolon 426, comma 89 (struct field or argument),
+chain 47, close_paren 39, open_brace 22 (if/while
+condition), close_brace 9 (tail), else 4 (let-else,
+the `?` runs before the divergence test), logic 2,
+assign 2, operator 2.  Commonest callee try_get 108
+(sqlx row column reads; 38 in ThreadRow::try_from_row,
+the busiest body), then regular_file_exists 18,
+try_from 17, context 16, map_err 15, transpose 9;
+context and map_err are the error-shaping wrappers
+immediately before propagation (anyhow layer versus
+conversion into the io family), transpose turns
+Option<Result> into Result<Option> so `?` propagates
+the inner error.  154 operands are sqlx:: query
+chains.  Semantics bodied: operand/continuation
+classification, turbofish-aware callee naming, and
+the evaluation model (evaluate once; Ok continues at
+the continuation, Err returns at once with
+Err(From::from(e)) and the rest of the statement and
+body never runs; anyhow From preserves the source
+chain, io propagates only io::Error so other errors
+are converted first; the Option form is modelled but
+does not occur in this cluster).
+
+No production deviation found this round; the
+extraction discrepancies were audit-tool bugs fixed
+before registration (path `::` and turbofish `::<...>`
+truncating operands, a preceding if/for block being
+absorbed into the next statement's operand, and block
+comments surviving into two texts) -- the registry
+counts agreed with the round-38 lens counts
+throughout.  ococ overlap registered only; nothing
+reused.
+
+Remaining: primary body occurrences 2,897 of 5,457
+(macro 324, loop/transfer 659, effect 569, match 366
+and state question 642 bodied; let 1,738, if 840,
+question 319 remain, registered by lens), a raw
+occurrence sum across lenses including already-bodied
+assert occurrences with no equivalent deduction, plus
+the secondary overlapping lenses; absent
+pub/private/variant/field-name/field-type/derive-set/
+cfg-arm/serde-attribute/generator-attribute/
+manual-impl/method-signature 0; shallow pins 0.
+Next cluster: the let/if binding and branch lenses, or
+the remaining 319 question occurrences outside state.
+
+Selftest round 42: `TMPDIR=~/workspace/.tmp-cache/
+protocol42 dune build -j 2 --build-dir
+~/workspace/.tmp-cache/protocol42/build occx/lib/
+protocol/codex_protocol_selfcheck.exe` clean (the
+toolchain had disappeared again and the dpkg lock was
+held by a system apt run for over ten minutes, so the
+build used the cached debs extracted to a local prefix
+-- same OCaml 4.14.1 / dune 3.14.0 -- while waiting;
+the system toolchain was restored during the run);
+full protocol selfcheck run (not a subset): 2,259 ok,
+0 FAIL, "all self-checks passed" (+36 over round 41's
+2,223: 22 surface pins + 12 census pins + 2 pin-count
+checks; one census pin initially carried the
+pre-turbofish-fix try_get count 96 for the audited
+108, corrected in census, surface and this ledger).
