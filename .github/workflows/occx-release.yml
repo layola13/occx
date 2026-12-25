@@ -58,16 +58,19 @@ jobs:
           Set the API key in the environment variable named by `env_key`,
           then run `./codex` or `./codex exec "hi"`.
           EOF
-          tar czf occx-demo-linux-x64.tar.gz occx-demo-linux-x64
-          ls -la occx-demo-linux-x64.tar.gz
+          TAG="${{ inputs.tag || github.ref_name }}"
+          ASSET="occx-${TAG#v}-linux-x64.tar.gz"
+          tar czf "$ASSET" occx-demo-linux-x64
+          echo "ASSET=$ASSET" >> "$GITHUB_ENV"
+          ls -la "$ASSET"
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release create "$TAG" occx-demo-linux-x64.tar.gz \
+          gh release create "$TAG" "$ASSET" \
             --repo "$GITHUB_REPOSITORY" \
             --title "occx $TAG" \
-            --notes "occx DEMO linux-x64: codex + sqrequest. See README inside the tarball for config." \
-          || gh release upload "$TAG" occx-demo-linux-x64.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
+            --notes "occx $TAG linux-x64: codex + sqrequest. See README inside the tarball for config." \
+          || gh release upload "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
