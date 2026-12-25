@@ -737,9 +737,11 @@ let raw_tips =
     "Press {key:chat.increase_reasoning_effort} to increase reasoning effort or {key:chat.decrease_reasoning_effort} to decrease it.";
     "Use {key:chat.open_presets} to open presets." ]
 
+(* tooltips.rs TOOLTIPS maps str::trim (Unicode
+   White_Space), not OCaml String.trim (ASCII only). *)
 let parse_raw_tips text =
   String.split_on_char '\n' text
-  |> List.map String.trim
+  |> List.map Codex_markdown_table_render.trim_whitespace
   |> List.filter (fun l -> l <> "" && l.[0] <> '#')
 
 (* Linux app tip requires graphical native session:
@@ -846,7 +848,11 @@ let announcement_from_raw ~content ~dates_ok ~regex_ok
     ~plans_have_unknown ~oses_have_unknown ~target_app
     ~from_date ~to_date ~version_matches ~target_plan_types
     ~target_oses =
-  let content = String.trim content in
+  (* AnnouncementTip::from_raw trims with Rust str::trim
+     (Unicode White_Space), not OCaml String.trim. *)
+  let content =
+    Codex_markdown_table_render.trim_whitespace content
+  in
   if content = "" || not dates_ok || not regex_ok
      || plans_have_unknown || oses_have_unknown
   then None

@@ -8379,3 +8379,45 @@ semantics untouched.  selftest +1 check (key code oss
 selection transcript select mode surface; 628 checks
 ok).  ococ overlap registered only; no replacement.
 Only occx/lib/tui/ files changed; not pushed.
+
+### Key-code occurrence round eleven, census closed (tui line, 2026-12-26)
+
+Completeness deepening round sixty-eight.  Final chunk
+embodied: occurrences 7,001..7,416 of the key-event
+branch census in path-component order
+(src/transcript_view/select_mode_tests.rs:482
+KeyCode::Char('y') .. src/update_prompt.rs:372
+KeyCode::Esc; Char 175, Enter 58, Esc 33, Down 30,
+Right 26, Up 22, Tab 19, Left 17, BackTab 11, F 11,
+End 4, PageDown 4, Home 3, PageUp 3) across 19 files in
+codex_key_code_transcript_select_mode_to_update_prompt_
+surface (544 lines), each entry carrying source, line,
+variant, parenthesised argument and trimmed source line,
+reusing the round fifty-eight semantic category
+classifier and Codex_key.code mapping.  Census registry
+pins updated: embodied 7,416, residual 0 of 7,416 (399
+embodied files; every one of the 24 variant heads
+exhausted); the key-code census sequence is closed and
+kept separate from the cleared attribute sequence; no
+cross-track sums.  Any later census opens as a new
+caliber with its own sequence, not as residual of this
+one.
+
+Production deviations fixed, both in
+Codex_sleep_blossom_tooltip against tooltips.rs:
+parse_raw_tips trimmed each raw tip line with OCaml
+String.trim (ASCII whitespace only) where the TOOLTIPS
+lazy static (line 32) maps Rust str::trim (Unicode
+White_Space, via Codex_markdown_table_render
+.trim_whitespace) before dropping empty and comment
+lines, so an NBSP-only line survived as a tip and an
+NBSP-prefixed comment was kept; announcement_from_raw
+likewise ASCII-trimmed content where AnnouncementTip::
+from_raw (line 311) uses str::trim, so an NBSP-only
+announcement was accepted and Unicode padding survived
+in the stored content.  Working spinner, approval
+overlay and bottom-pane semantics untouched.  selftest
++1 check (key code transcript select mode update prompt
+surface; 629 checks ok).  ococ overlap registered only;
+no replacement.  Only occx/lib/tui/ files changed; not
+pushed.

@@ -5127,6 +5127,9 @@ let () =
   check "key code oss selection transcript select mode surface"
     Codex_key_code_oss_selection_to_transcript_select_mode_surface
     .key_code_oss_selection_transcript_select_mode_pin;
+  check "key code transcript select mode update prompt surface"
+    Codex_key_code_transcript_select_mode_to_update_prompt_surface
+    .key_code_transcript_select_mode_update_prompt_pin;
   check "key code census registry pins"
     Codex_key_code_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
