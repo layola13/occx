@@ -7253,3 +7253,106 @@ surface); helper closure data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Parameter names, callees and
 counts only, no string or fixture values.
+
+## Completeness deepening round 47: live-test helper-body aggregate literal surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-46 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/reference
+and closure surfaces, but no round extracted the
+aggregate forms the 141 helper fns themselves spell --
+the argv arrays handed to every command builder, the
+vec! event scripts, the (key, value) pairs the
+scenario tables are built from and the tuple
+destructures that take them apart, each previously
+counted only outside another round's taxonomy (round
+41 registered the 308 [ tokens, round 39 the 16 tuple
+bindings and the one array binding, round 45 the 27
+slice borrows, round 46 the 6 closure destructures).
+Independently re-extracted from upstream 52baeae over
+all 67 live-test .rs files (string/comment/raw-string
+aware, nested fn bodies excluded from their parent and
+counted in their own row, closure bodies included,
+attribute spans excluded; the fn census reconciles
+exactly 565 = 424 cases + 141 helpers, the row set and
+order equal the round-20 Helper_fn set and the
+round-46 rows with async agreement): 301 entries in 70
+helpers, 71 spelling no aggregate in-body.  Async-led:
+36 of 55 async helpers carry entries (243) against 34
+of 86 sync (58).  Domains integration 251/43, exec
+38/20, doctor 8/4, support 4/3; 27 of 39 helper files
+carry entries; max 84 in daemon_startup, then
+worktree_start_and_fork 76 -- the two hold 160 of the
+301.  Array_literal 128 in 45 (ctx arg 48, borrow 27
+with 6 empty &[], json 23 all json! values with 9
+object-elems and 6 empty, for 17 with 8 tuple-elems,
+bind 6, block 5, mut-borrow 2; elems:3 29, elems:2 27,
+elems:1 20, elems:0 12, repeat 6, widest elems:14;
+trailing 27), Vec_macro 21 in 16 (every bracket macro
+a vec!; elems:1 7, trailing 12, tuple-elems 5;
+exec-led 12 against integration 9), Tuple_literal 111
+in 25 (arity:2 99, arity:3 7, arity:4 5; ctx arg 55
+with 33 push_back/push_front steps, elem 51, arm 2,
+closure-body 2, tail 1; trailing 13), Tuple_pattern
+39 in 20 (arity:2 34; ctx let 16, for 9, let-ctor 8,
+closure 6; no match-arm or parameter pattern, support
+none), Tuple_type 2 both daemon_startup arity:2 (the
+VecDeque/Vec<(&str, &[u8])> queues).  15 distinct
+subjects, arity:2 135 the mode, elems:3/elems:2 33
+each, 6 subjects >= 13 hold 254, elems:11/elems:14 the
+only singletons; 29 distinct details, ctx:arg 89 the
+mode, then ctx:elem 42; depth 0 holds 118, depth >= 4
+holds 18, max 8; kinds per helper 47 one, 12 two, 9
+three, 1 four, 1 five (daemon_startup all five).
+Outside the taxonomy, counted: the 308 [ tokens
+reconcile as 123 indexes + 128 arrays + 21 vec![ + 32
+attribute + 3 &[u8] slice types + 1 let-else slice
+pattern; tuple parens 152 of the helper-body ( tokens,
+the rest call/constructor/grouping/empty (Ok/Some
+constructors round 44, self.0 fields round 41); no
+single-element (value,) tuple, struct literals round
+44's 19.  Deepened in
+codex_cli_live_test_helper_aggregate_surface (1,157
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,714 + 21 = 1,735 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli47).  Goldens pin every aggregate, the
+exact round-20/round-46 row-set and order equality and
+async agreement, per-domain splits, subject/detail
+shapes and depths.
+
+Recheck of rounds 37/39/41/45/46 against this
+extractor (registered, earlier rounds not rewritten):
+round 41's bracket decomposition reproduces term for
+term (its 123 Index entries are the only bracket form
+not re-registered here), round 45's 27 slice borrows
+and 6 empty &[] reproduce as the ctx:borrow arrays and
+its 3 [u8] reference types as the excluded slice
+types, round 39's 16 Tuple_binding as the ctx:let
+patterns and its one Array_binding as the excluded
+[before, after] pattern, round 46's 6 closure
+destructures as the ctx:closure patterns, round 37's
+vec! 21 as the Vec_macro count.  The漏登记 is the
+aggregate layer itself: 301 arrays, vec! lists and
+tuple forms no round registered as a surface, in
+particular the 48 argument arrays, 51 element pairs
+and 39 tuple destructures.  No production deviation
+found this round (test-only surface, no production cli
+code touched).  Remaining untranscribed cli surface:
+none known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper aggregate data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Shapes, contexts and counts
+only, no string or fixture values.
