@@ -7293,3 +7293,44 @@ one unrelated sigterm check flaked once and passed on rerun);
   (mixed authority decline, malformed-config reload -32603);
   full appserver selftest 1187 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver54).
+
+## Deepening round 56 (appserver round55 dispatch)
+
+- Decision core transcribed in
+  `codex_appserver_cloud_client_daemon_install_semantics.ml`:
+  cloud request (thread-list query validation, section sort,
+  message tiers, exec effort-only, admission receipts, builtin
+  mentions), cloud client (prepared-turn/model-list queue
+  bypass, retained backend ownership, 5s shutdown timeout,
+  recovery dispatch budget, interrupt skill withdraw), preview
+  (busy-worker reads, saved-login gate, root containment,
+  4-page bounded scan), events (receipt/completed/unknown
+  status), realtime closes and call-scoped voice stops,
+  navigation park/unload, thread-title backend URL validation
+  and structured request, daemon remote-control client (enable
+  connecting wait, legacy fallback, pairing deadline), managed
+  install (seed/prune/legacy/pin/explicit/broken selection)
+  and daemon lifecycle (migration, stop, restore discard,
+  bootstrap, readiness stderr).  The macOS bundle seed entry
+  stays blocked (platform arm).  Live cloud backends, sockets,
+  keyrings, install filesystems and model turns stay behind
+  these decisions.  ococ overlap (no app-server cloud client
+  backend or daemon managed-install selection surface)
+  registered only.
+- Production deviation fixed: daemon control client returned a
+  connecting remoteControl/enable response immediately instead
+  of waiting up to 10s for remoteControl/status/changed, and
+  dumped the whole JSON-RPC error object instead of upstream
+  "<method> failed: <message>" / "<method> rejected legacy
+  params" wording.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,932 consistent / 487 blocked -> 2,983 consistent / 436
+  blocked (9 request + 6 cloud + 5 preview + 3 events + 3
+  realtime_closes + 3 realtime + 3 thread_title + 8
+  remote_control_client + 6 prepare_install + 5 daemon lib
+  entries blocked -> consistent, 0 real differences).
+- Selftest: 12 new deepening56 checks; full appserver selftest
+  1199 checks, 0 failures (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver55).

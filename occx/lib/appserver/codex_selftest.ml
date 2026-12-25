@@ -3872,7 +3872,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2932 && V.blocked_count = 487
+     (V.consistent_count = 2983 && V.blocked_count = 436
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -27161,6 +27161,302 @@ for line in sys.stdin:
             in
             find 0)
           conflict));
+
+
+
+  (* deepening round 56: cloud client backend, daemon
+     remote-control client and managed install *)
+  (let module M =
+     Codex_appserver.Codex_appserver_cloud_client_daemon_install_semantics
+   in
+   check_eq "deepening56 modules transcribed" "10"
+     (string_of_int (List.length M.transcribed_modules));
+   check "cloud thread list query pages filters and sections"
+     (let base =
+        {
+          M.cursor = Some "page-2";
+          limit = Some 25;
+          archived = true;
+          sort_key = Some "updated_at";
+          sort_direction = None;
+          source_kinds = [ "cli"; "vscode" ];
+          model_providers = [];
+          section_id = None;
+          attached_to_thread_id = None;
+          included_thread_ids = None;
+        }
+      in
+      (match M.thread_list_query base with
+       | Ok q ->
+           q.M.q_cursor = Some "page-2" && q.M.q_limit = Some 25
+           && q.M.q_archived && q.M.q_sort_key = "updated_at"
+           && q.M.q_sort_direction = "desc" && q.M.q_originators = []
+       | Error _ -> false)
+      && List.for_all
+           (fun p -> Result.is_error (M.thread_list_query p))
+           [
+             { base with M.source_kinds = [ "exec" ] };
+             { base with M.attached_to_thread_id = Some "other" };
+             { base with M.model_providers = [ "other" ] };
+             { base with M.section_id = Some "other" };
+             { base with M.sort_key = Some "section_position" };
+             {
+               base with
+               M.sort_key = Some "section_position";
+               section_id = Some "s";
+               included_thread_ids = Some [];
+             };
+           ]
+      && (match
+            M.thread_list_query
+              {
+                base with
+                M.sort_key = Some "section_position";
+                section_id = Some "pins";
+              }
+          with
+          | Ok q ->
+              q.M.q_sort_key = "section_position:pins"
+              && q.M.q_sort_direction = "asc"
+          | Error _ -> false));
+   check "cloud message stable id tiers and exec effort only"
+     (let base =
+        {
+          M.thread_id = "thread-a";
+          client_user_message_id = Some "submission-a";
+          turn_trigger = Some "safety_recourse_follow_up";
+          texts = [ "one"; "two" ];
+          service_tier = None;
+          service_tier_for_turn = None;
+          effort = None;
+          model = None;
+        }
+      in
+      (match M.cloud_message base with
+       | Ok m ->
+           m.M.m_text = "one\ntwo" && m.M.m_mode = "StartIfIdle"
+           && not m.M.m_shared_access && m.M.m_service_tier = None
+       | Error _ -> false)
+      && (match
+            M.cloud_message
+              { base with M.service_tier = Some (Some "default") }
+          with
+          | Ok m -> m.M.m_service_tier = Some None
+          | Error _ -> false)
+      && (match
+            M.cloud_message
+              { base with M.service_tier = Some (Some "ultrafast") }
+          with
+          | Ok m -> m.M.m_service_tier = Some (Some "ultrafast")
+          | Error _ -> false)
+      && Result.is_error
+           (M.cloud_message
+              { base with M.service_tier_for_turn = Some "priority" })
+      && Result.is_error
+           (M.cloud_message { base with M.client_user_message_id = None })
+      && (match
+            M.cloud_message
+              {
+                base with
+                M.turn_trigger = Some "exec";
+                effort = Some "high";
+              }
+          with
+          | Ok m -> m.M.m_effort = Some "high"
+          | Error _ -> false)
+      && Result.is_error
+           (M.cloud_message
+              {
+                base with
+                M.turn_trigger = Some "exec";
+                model = Some "another-model";
+              })
+      && M.image_submission_order [ "image"; "text" ]
+         = [ "image"; "text" ]);
+   check "cloud admission receipts and builtin mentions"
+     (List.for_all
+        (fun outcome ->
+          match M.admitted_turn outcome with
+          | Error message ->
+              String.length message > 0
+          | Ok _ -> false)
+        [ M.Duplicate None; M.Duplicate (Some "x"); M.Queued "queued" ]
+      && M.admitted_message (M.Started ("u", "inProgress"))
+         = Ok ("started", Some ("u", "inProgress"))
+      && M.admitted_message (M.Steered ("v", "completed"))
+         = Ok ("steered", Some ("v", "completed"))
+      && M.admitted_message (M.Duplicate None) = Ok ("duplicate", None)
+      && M.admitted_message (M.Duplicate (Some "original"))
+         = Ok ("duplicate", Some ("original", "duplicate"))
+      && M.selected_builtin_skills
+           [
+             ("skill://system/system_one/review", Some "$review");
+             ("skill://system/system_two/review", None);
+             ("skill://system/system_one/review", Some "$review");
+           ]
+         = [ "skill://system/system_one/review" ]);
+   check "cloud queue bypass ownership shutdown recovery interrupt"
+     (M.bypasses_command_queue "thread/turns/list"
+      && M.bypasses_command_queue "model/list"
+      && not (M.bypasses_command_queue "thread/read")
+      && M.retained_owner ~handle_backend:"first"
+           ~request_backend:"first"
+      && not
+           (M.retained_owner ~handle_backend:"first"
+              ~request_backend:"second")
+      && M.cloud_shutdown_outcome ~owner_responds:false
+         = ("timed_out", true)
+      && M.shutdown_timeout_secs = 5
+      && M.recovery_dispatch_deadline ~budget_secs:15 ~dispatched:false
+         = 15
+      && M.recovery_dispatch_deadline ~budget_secs:15 ~dispatched:true
+         = 45
+      && M.interrupt_withdraws ~download_thread:"a"
+           ~interrupt_thread:"a"
+      && not
+           (M.interrupt_withdraws ~download_thread:"b"
+              ~interrupt_thread:"a"));
+   check "cloud preview login root scan bound and interrupt"
+     (M.preview_page_limit = 24 && M.preview_max_pages = 4
+      && M.preview_file_inside_root ~root:"file:///ws"
+           ~path:"file:///ws/a%20b.md"
+      && not
+           (M.preview_file_inside_root ~root:"file:///ws"
+              ~path:"file:///ws2/other")
+      && M.preview_login_gate ~login_current:true = Ok ()
+      && Result.is_error (M.preview_login_gate ~login_current:false)
+      && M.preview_scan_outcome [ (0, Some "n"); (1, None) ] = Ok 1
+      && M.preview_scan_outcome
+           [ (0, Some "a"); (0, Some "b"); (0, Some "c"); (0, Some "d") ]
+         = Error M.preview_no_displayable_error
+      && M.chronological [ "b"; "a" ] = [ "a"; "b" ]
+      && not M.reference_read_blocks_interrupt);
+   check "cloud events receipt completed and unknown status"
+     (M.receipt_preserves [ "id"; "clientId"; "image"; "mention" ]
+      = [ "id"; "clientId"; "image"; "mention" ]
+      && List.mem "fileEnvironment" M.completed_reply_fields
+      && M.unknown_status_turn ~status_code:99
+         = ( "failed",
+             Some "The cloud returned an unsupported turn status." ));
+   check "cloud voice closes lifecycle replacement and navigation"
+     (M.caption_after_local_stop ~event:"transcript_done"
+      && not (M.caption_after_local_stop ~event:"transcript_delta")
+      && M.native_event_delivered ~registered:true
+           ~active_session:"native-session"
+           ~event_session:(Some "native-session") ~closed:false
+      && not
+           (M.native_event_delivered ~registered:true
+              ~active_session:"native-session"
+              ~event_session:(Some "previous") ~closed:false)
+      && not
+           (M.native_event_delivered ~registered:true
+              ~active_session:"native-session" ~event_session:None
+              ~closed:false)
+      && M.replacement_unloads ~had_previous:true
+      && not (M.replacement_unloads ~had_previous:false)
+      && M.replacement_close_reason = "transport_closed"
+      && M.scoped_stop_params ~thread_id:"t" ~call:"call"
+         = [ ("threadId", "t"); ("realtimeSessionId", "call") ]
+      && M.voice_stop_max_attempts = 2
+      && fst M.append_speech_error = -32601
+      && fst M.voice_rejected_error = -32001
+      && M.not_admitted_start_code = -32602
+      && M.voice_shutdown_request_id = "cloud-voice-shutdown"
+      && M.navigation_parks ~visible:false ~running:true
+      && not (M.navigation_parks ~visible:false ~running:false)
+      && M.navigation_unloads ~from_thread:"t" ~to_thread:"next"
+      && not (M.navigation_unloads ~from_thread:"t" ~to_thread:"t"));
+   check "cloud title backend url and structured request"
+     (M.resolve_backend_url
+        "https://chatgpt-staging.com/custom/backend-api/"
+      = Ok "https://chatgpt-staging.com/custom/backend-api/"
+      && List.for_all
+           (fun url -> Result.is_error (M.resolve_backend_url url))
+           [
+             "not a URL";
+             "http://chatgpt.com/backend-api";
+             "https://chatgpt.com.example.test/backend-api";
+             "https://username@chatgpt.com/backend-api";
+             "https://:password@chatgpt.com/backend-api";
+             "https://chatgpt.com/backend-api?query=1";
+             "https://chatgpt.com/backend-api#fragment";
+           ]
+      && List.mem ("store", "false") M.title_request_fields
+      && List.mem ("schema_name", "codex_output_schema")
+           M.title_request_fields
+      && M.title_routing_header = "x-openai-account-routing-override");
+   check "daemon remote control enable fallback and pairing"
+     (M.remote_control_ready_timeout_secs = 10
+      && M.pairing_timeout_secs = 35 && M.remote_control_request_id = 2
+      && (M.enable_outcome ~response_status:"connected"
+            ~notification_status:None ~timed_out:false)
+           .M.status
+         = "connected"
+      && (M.enable_outcome ~response_status:"connecting"
+            ~notification_status:(Some "connected") ~timed_out:false)
+           .M.status
+         = "connected"
+      && (let outcome =
+            M.enable_outcome ~response_status:"connecting"
+              ~notification_status:None ~timed_out:true
+          in
+          outcome.M.status = "connecting" && outcome.M.timed_out)
+      && (M.enable_outcome ~response_status:"errored"
+            ~notification_status:None ~timed_out:false)
+           .M.status
+         = "errored"
+      && M.legacy_fallback ~first_error_code:(Some (-32602))
+      && not (M.legacy_fallback ~first_error_code:(Some (-32000)))
+      && M.legacy_rejected_error "remoteControl/disable"
+         = "remoteControl/disable rejected legacy params"
+      && M.rpc_failed_error "remoteControl/enable" "boom"
+         = "remoteControl/enable failed: boom"
+      && M.pairing_params = [ ("manualCode", true) ]
+      && M.enable_disable_params = [ ("ephemeral", true) ]
+      && not M.pairing_deadline_extended_by_notification);
+   check "daemon install seed prune legacy pin explicit broken"
+     (M.prune_authorized ~recorded_in_history:true ~is_selected:false
+        ~is_previous:false
+      && not
+           (M.prune_authorized ~recorded_in_history:false
+              ~is_selected:false ~is_previous:false)
+      && not
+           (M.prune_authorized ~recorded_in_history:true
+              ~is_selected:true ~is_previous:false)
+      && List.mem "bin/codex-code-mode-host" M.package_required_files
+      && (match M.incomplete_source_outcome ~missing:"bin/codex-code-mode-host" with
+          | Error message, false ->
+              String.length message > 0
+          | _ -> false)
+      && M.legacy_selection_action = "preserve"
+      && M.seed_marker ~follows_latest:true ~selected_name:"rel"
+         = Some "rel"
+      && M.seed_marker ~follows_latest:false ~selected_name:"rel" = None
+      && Result.is_error
+           (M.explicit_selection_outcome ~cli_changed:true
+              ~confirmed:true)
+      && M.explicit_selection_outcome ~cli_changed:false
+           ~confirmed:false
+         = Ok false
+      && M.explicit_selection_outcome ~cli_changed:false ~confirmed:true
+         = Ok true
+      && M.explicit_selection_marker = None && M.retained_selections = 2
+      && M.broken_start_failure_reason = "install"
+      && M.repair_allowed ~updater_ambiguous:false ~pid_reserved:false
+      && not
+           (M.repair_allowed ~updater_ambiguous:true ~pid_reserved:false)
+      && not
+           (M.repair_allowed ~updater_ambiguous:false ~pid_reserved:true));
+   check "daemon lifecycle migration stop restore bootstrap stderr"
+     (M.waiting_command_installation ~migrated_while_waiting:true
+      = "migrated"
+      && M.stop_fresh_home_status = "notRunning"
+      && M.restore_discarded_on = [ "stop"; "fresh_start" ]
+      && M.bootstrapped ~backend_running:true
+      && not (M.bootstrapped ~backend_running:false)
+      && M.readiness_stderr_tail_bytes = 4096
+      && M.readiness_failure_reason = "early_child_exit"
+      && M.readiness_failure_tag = ("child_failure", "already_exists")));
 
 
   (* completeness census: every remaining upstream test/file/module

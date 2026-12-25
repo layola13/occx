@@ -869,3 +869,34 @@ config/mcpServer/reload now rejects a malformed config.toml
 with -32603 instead of always succeeding.  Live MCP servers,
 thread runtimes, executors, OAuth and OTel exporters stay
 behind these decisions.
+Deepening round 56 (cloud client backend, daemon remote-control
+client, managed install; appserver round55 dispatch):
+executable decision core for all 9 blocked request_tests.rs, all
+6 blocked cloud_tests.rs, all 5 blocked preview_tests.rs, all 3
+blocked events_tests.rs, all 3 blocked realtime_closes_tests.rs,
+all 3 blocked realtime_tests.rs, all 3 blocked
+thread_title_tests.rs, all 8 blocked remote_control_client.rs,
+6 of 7 blocked prepare_install_tests.rs (macOS bundle seed stays
+blocked, platform arm) and all 5 blocked daemon lib.rs entries
+in `codex_appserver_cloud_client_daemon_install_semantics.ml`
+(cloud thread-list query validation and section sort, cloud
+message tiers/exec-effort/admission/builtin mentions, queue
+bypass and retained-backend ownership, shutdown/recovery
+budgets, bounded preview scan with saved-login gate, transcript
+receipt/unknown-status mapping, voice close lifecycle and
+call-scoped stops, navigation park/unload, title backend URL
+validation and structured request, enable connecting wait with
+legacy no-params fallback and fixed pairing deadline, package
+seed/prune/legacy/pin/explicit/broken-selection decisions,
+daemon lifecycle migration/stop/restore/bootstrap/readiness);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 2,932 consistent / 487 blocked
+-> 2,983 consistent / 436 blocked (51 blocked -> consistent, 0
+real differences).  Production deviation fixed: the daemon
+control client returned a connecting remoteControl/enable
+response immediately instead of waiting up to 10s for
+remoteControl/status/changed, and dumped the whole JSON-RPC
+error object instead of the upstream "<method> failed:
+<message>" / "<method> rejected legacy params" wording.  Live
+cloud backends, sockets, keyrings, install filesystems and
+model turns stay behind these decisions.

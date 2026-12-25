@@ -305,7 +305,7 @@ let probe ~cli_version socket : (string, probe_error) result =
    initialized, then [request] (id 2).  Returns the result JSON
    or the JSON-RPC error object.  Legacy fallback: a -32602
    invalid-params reply retries without params. *)
-let control_rpc ~cli_version socket method_name params =
+let control_rpc ~cli_version ~wait_connecting socket method_name params =
   let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
   Unix.setsockopt_float fd Unix.SO_RCVTIMEO 10.0;
   Unix.setsockopt_float fd Unix.SO_SNDTIMEO 10.0;
@@ -407,50 +407,125 @@ let control_rpc ~cli_version socket method_name params =
                    | None -> []));
               await_id 2
             in
+            let error_message error =
+              match J.find "message" error with
+              | Some (J.String message) -> message
+              | _ -> J.to_string error
+            in
+            let error_code error =
+              match J.find "code" error with
+              | Some (J.Number n) -> int_of_string_opt n
+              | _ -> None
+            in
+            (* enable: a connecting response waits up to 10s for
+               remoteControl/status/changed; timeout returns the
+               latest status with timedOut, a read error fails. *)
+            let finish_result result =
+              let status = J.string_field "status" result in
+              if (not wait_connecting) || status <> Some "connecting"
+              then finish (Ok result)
+              else
+                let deadline = Unix.gettimeofday () +. 10.0 in
+                let rec wait latest =
+                  let remaining = deadline -. Unix.gettimeofday () in
+                  if remaining <= 0.0 then
+                    finish
+                      (Ok
+                         (match latest with
+                         | J.Object fields ->
+                             J.Object
+                               (fields
+                               @ [ ("timedOut", J.Bool true) ])
+                         | other -> other))
+                  else begin
+                    Unix.setsockopt_float fd Unix.SO_RCVTIMEO
+                      remaining;
+                    match read_text_frame fd with
+                    | None ->
+                        if Unix.gettimeofday () >= deadline then
+                          wait latest
+                        else
+                          finish
+                            (Error
+                               "app-server closed the control socket")
+                    | Some payload -> (
+                        match J.parse payload with
+                        | Ok json
+                          when J.find "method" json
+                               = Some
+                                   (J.String
+                                      "remoteControl/status/changed") -> (
+                            match J.find "params" json with
+                            | Some params ->
+                                if
+                                  J.string_field "status" params
+                                  = Some "connecting"
+                                then wait params
+                                else finish (Ok params)
+                            | None -> wait latest)
+                        | _ -> wait latest)
+                  end
+                in
+                wait result
+            in
+            let handle_response response =
+              match J.find "error" response with
+              | Some error -> `Error error
+              | None -> (
+                  match J.find "result" response with
+                  | Some result -> `Result result
+                  | None -> `Parse_failed)
+            in
             match request params with
             | Error _ as error -> finish error
             | Ok response -> (
-                match J.find "error" response with
-                | Some error -> (
-                    let code =
-                      match J.find "code" error with
-                      | Some (J.Number n) -> int_of_string_opt n
-                      | _ -> None
-                    in
-                    if code = Some (-32602) && params <> None then
+                match handle_response response with
+                | `Result result -> finish_result result
+                | `Parse_failed ->
+                    finish
+                      (Error
+                         (Printf.sprintf "failed to parse %s response"
+                            method_name))
+                | `Error error ->
+                    if error_code error = Some (-32602) && params <> None
+                    then
                       match request None with
                       | Ok retry -> (
-                          match J.find "result" retry with
-                          | Some result -> finish (Ok result)
-                          | None ->
+                          match handle_response retry with
+                          | `Result result -> finish_result result
+                          | `Parse_failed ->
                               finish
                                 (Error
-                                   (Printf.sprintf "%s failed: %s"
-                                      method_name
-                                      (J.to_string retry))))
+                                   (Printf.sprintf
+                                      "failed to parse %s response"
+                                      method_name))
+                          | `Error retry_error ->
+                              if error_code retry_error = Some (-32602)
+                              then
+                                finish
+                                  (Error
+                                     (Printf.sprintf
+                                        "%s rejected legacy params"
+                                        method_name))
+                              else
+                                finish
+                                  (Error
+                                     (Printf.sprintf "%s failed: %s"
+                                        method_name
+                                        (error_message retry_error))))
                       | Error _ as error -> finish error
                     else
                       finish
                         (Error
-                           (Printf.sprintf "%s failed: %s"
-                              method_name (J.to_string error))))
-                | None -> (
-                    match J.find "result" response with
-                    | Some result -> finish (Ok result)
-                    | None ->
-                        finish
-                          (Error
-                             (Printf.sprintf
-                                "failed to parse %s response"
-                                method_name)))))
+                           (Printf.sprintf "%s failed: %s" method_name
+                              (error_message error)))))
       end)
 
-(* remote_control_client enable/disable: ephemeral params,
-   enable waits out a connecting status via the response
-   shape only (status-change wait is notification-driven;
-   the synchronous client returns the enable response). *)
+(* remote_control_client enable/disable: ephemeral params;
+   enable waits out a connecting status for up to 10s via
+   remoteControl/status/changed notifications. *)
 let remote_control_rpc ~cli_version socket enable =
-  control_rpc ~cli_version socket
+  control_rpc ~cli_version ~wait_connecting:enable socket
     (if enable then "remoteControl/enable"
      else "remoteControl/disable")
     (Some (J.Object [ ("ephemeral", J.Bool true) ]))

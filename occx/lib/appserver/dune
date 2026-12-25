@@ -124,6 +124,7 @@
   codex_appserver_account_enterprise_access_semantics
   codex_appserver_capability_feature_policy_semantics
   codex_appserver_mcp_refresh_connection_semantics
+  codex_appserver_cloud_client_daemon_install_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 
