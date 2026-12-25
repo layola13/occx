@@ -1,5 +1,139 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 44 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async
+move] blocks 417 round 35, success-constructor
+returns 463 round 36, empty returns 541 round 37,
+error-constructor returns 619 round 38, plain-value
+returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482
+round 40, let-match bindings 532 round 41, let
+conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, 56,990
+remaining); this round bodies the next coherent
+family, the remaining discard-pattern let bindings
+[let _ = <initializer>;] / [let _<name> =
+<initializer>;] -- the partition of the [let]
+primary lens where the pattern binds nothing usable,
+so the statement's point is the initializer's effect
+and the value's drop timing (immediate for [_],
+scope-end for [_<name>], the RAII-guard hold) -- 453
+occurrences.  Masked census as in round 30
+(string/comment/char-literal masked for detection,
+original text kept for verbatim excerpts; 636 files,
+hashless raw strings masked as raw strings as
+corrected in round 42), reproducing round 30's
+[matches!] 703, [while] 117, [loop] 101, [.await]
+6,995, [?] 5,795, [break] 135, [continue] 304,
+unsafe blocks 48 and [let] 21,822 exactly as census
+checks ([if] recounts 4,868, [match] 1,504 and the
+macro total 13,406 over 70 distinct paths after the
+3 [macro_rules!] definitions, each a few over the
+registered figure, so registered figures are kept
+for the lens arithmetic).  A discard-pattern let
+occurrence is a [let] statement (not an [if let] /
+[while let] / let-chain head, not a let-else, not
+type-ascribed) whose pattern is [_] or an
+underscore-prefixed identifier (optionally [mut]):
+458 in all, of which 5 were already bodied under
+their right-hand-side head in rounds 41-42
+([match]-headed 2, [if]-headed 2, block-headed 1);
+this round bodies the remaining 453 and no
+occurrence is deducted twice.  Patterns: bare [_]
+228, underscore identifier 225 (one [mut],
+[let mut _queued_registration = None;]).  The split
+carries the semantics: all 92 channel-send
+initializers sit under a bare [_] (the ignored
+[Result] of a send to a possibly-closed receiver),
+while 138 underscore bindings are named for a held
+guard/permit/lock/env/home/registration/cancel.
+Initializers by head form: method call 258, function
+call 156, plain path 15, field access 12, macro 3,
+reference 3, tuple/paren 2, struct literal 2,
+literal 1, deref 1; 114 contain an [.await]
+suspension, 66 a [?] try operator, 8 a macro
+invocation, 33 a [.clone()].  Test-file 205,
+production-file 248; 15 of 18 crates carry any:
+rmcp-client 153, core/tools 61, code-mode-runtime
+52, code-mode-host 38, codex-mcp 38,
+core/unified_exec 27, git-utils 22, file-watcher
+18, ext/goal 15, code-mode 10, file-search 10,
+shell-command 4, apply-patch 2, file-system 2,
+code-mode-protocol 1; tools, exec-server-protocol
+and execpolicy none.  Contexts (what immediately
+precedes the binding): after [;] 229, block head
+after [{] 200, after [}] 22, after an attribute 2.
+Terminators: plain [;] 388, the try operator [?;]
+65.  Bodies: 334 single-line, spans total 994
+lines, longest 44.  Verbatim full-text presence in
+prior body text (OCaml-escaped,
+whitespace-normalised): 54 of 453 already present
+inside earlier bodies and re-bodied here so the
+cluster denominator closes.  This round bodies all
+453 semantic 1:1 (source, line, end_line,
+pattern_kind, init_kind, context, terminator,
+binding text verbatim with whitespace outside string
+literals collapsed and comments dropped, since
+collapsing would let a line comment swallow the
+following code; shared core
+codex_body_let_discard_semantics.ml (533) derives
+[pattern], [binding_name], [initializer_text],
+[drop_timing] ([immediate] / [scope-end]),
+[init_kind] (agreeing with every registry
+[init_kind]), [is_mutable], [is_guard_like_name],
+[has_await] / [has_question_mark] / [has_macro] /
+[has_send] / [has_clone] on the masked initializer;
+host effects via run's check callback):
+- codex_core_body_let_discard_semantics.ml (517):
+  core/tools + core/unified_exec 88 (test-file 45).
+- codex_mcp_body_let_discard_semantics.ml (273):
+  codex-mcp 38 (test-file 10).
+- codex_rmcp_client_body_let_discard_semantics.ml
+  (881): rmcp-client 153 (test-file 85).
+- codex_tools_body_let_discard_semantics.ml (1023):
+  remaining crates 174 (test-file 65;
+  code-mode-runtime 52, code-mode-host 38, git-utils
+  22, file-watcher 18, ext/goal 15, code-mode 10,
+  file-search 10, shell-command 4, apply-patch 2,
+  file-system 2, code-mode-protocol 1).
+Recount after this round: remaining discard-pattern
+[let _ = ..] / [let _<name> = ..] absent 0 of 453;
+body primary-lens remaining 56,537 of 64,250
+registered by lens (let 19,384 including the 334
+other-pattern let-else bindings, macro 11,181, if
+4,867, match 1,502, for-loop 1,233, while 117, loop
+101, return 0, break 0, continue 0, [?] 5,795,
+[.await] 6,995, async block 302, closure approx
+5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned
+expression-statement layer from round 30.  Note the
+macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps
+in earlier rounds, not subtracted, since this census
+registers occurrences, not renamed-body equivalence;
+likewise the inner [let]/[match]/[.await]/[?] and
+other occurrences inside these 453 binding texts
+stay in their own lens remainders.  Sampled discard
+decisions (code-mode-host delegate/request/control
+[_permit] scope holds, [AbsolutePathBufGuard] held
+across [parse_arguments], file-system streaming
+write discarding its arguments and returning
+Unsupported without consuming the input, ext/goal
+ignoring the [record_token_usage] result) match the
+bodied texts and the corresponding production
+surfaces; no production deviation found this round.
+ococ overlap: OCaml spells the immediate form
+[let _ = ..] / [ignore (..)] and the held form
+[let _name = ..], but has no deterministic drop, so
+a held guard needs an explicit release or
+[Fun.protect] where Rust drops at scope end;
+registered only, no replacement.  Selftest +8 checks
+added (1,655 total).
+
 Completeness deepening round 43 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

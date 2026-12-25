@@ -15941,6 +15941,157 @@ let () =
          && not (Body43.is_test_source occ)
      | None -> false)
 
+module Body44 = Codex_tools.Codex_body_let_discard_semantics
+module Body44_core =
+  Codex_tools.Codex_core_body_let_discard_semantics
+module Body44_mcp = Codex_tools.Codex_mcp_body_let_discard_semantics
+module Body44_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_discard_semantics
+module Body44_tools =
+  Codex_tools.Codex_tools_body_let_discard_semantics
+
+let body44_all =
+  Body44_core.all_occurrences @ Body44_mcp.all_occurrences
+  @ Body44_rmcp.all_occurrences @ Body44_tools.all_occurrences
+
+let () =
+  check "body44 let discard bodied occurrences total 453"
+    (Body44_core.bodied_occurrences + Body44_mcp.bodied_occurrences
+     + Body44_rmcp.bodied_occurrences
+     + Body44_tools.bodied_occurrences = 453
+     && List.length body44_all = 453
+     && List.length Body44_core.all_occurrences = 88
+     && List.length Body44_mcp.all_occurrences = 38
+     && List.length Body44_rmcp.all_occurrences = 153
+     && List.length Body44_tools.all_occurrences = 174
+     && Body44.count_pattern_kind "underscore" body44_all = 228
+     && Body44.count_pattern_kind "underscore-ident" body44_all
+        = 225);
+  check "body44 init kind totals and derivation agreement"
+    (Body44.count_init_kind "method-call" body44_all = 258
+     && Body44.count_init_kind "function-call" body44_all = 156
+     && Body44.count_init_kind "plain-path" body44_all = 15
+     && Body44.count_init_kind "field-access" body44_all = 12
+     && Body44.count_init_kind "macro" body44_all = 3
+     && Body44.count_init_kind "reference" body44_all = 3
+     && Body44.count_init_kind "tuple-paren" body44_all = 2
+     && Body44.count_init_kind "struct-literal" body44_all = 2
+     && Body44.count_init_kind "literal" body44_all = 1
+     && Body44.count_init_kind "deref" body44_all = 1
+     && Body44.count_init_kind_agree body44_all = 453);
+  check "body44 context terminator totals"
+    (Body44.count_context "after-semicolon" body44_all = 229
+     && Body44.count_context "block-head" body44_all = 200
+     && Body44.count_context "after-close-brace" body44_all = 22
+     && Body44.count_context "after-attribute" body44_all = 2
+     && Body44.count_terminator "semicolon" body44_all = 388
+     && Body44.count_terminator "try-semicolon" body44_all = 65);
+  check "body44 drop timing and initializer scan totals"
+    (Body44.count_immediate_drop body44_all = 228
+     && Body44.count_scope_hold body44_all = 225
+     && Body44.count_guard_like_name body44_all = 138
+     && Body44.count_mutable body44_all = 1
+     && Body44.count_test_source body44_all = 205
+     && Body44.count_single_line body44_all = 334
+     && Body44.count_with_await body44_all = 114
+     && Body44.count_with_question_mark body44_all = 66
+     && Body44.count_with_macro body44_all = 8
+     && Body44.count_with_send body44_all = 92
+     && Body44.count_with_clone body44_all = 33);
+  check "body44 permit scope-hold semantics"
+    (match
+       ( Body44.find ~source:"code-mode-host/src/grpc/delegate.rs"
+           ~line:37 Body44_tools.all_occurrences,
+         Body44.find ~source:"codex-mcp/src/binding.rs" ~line:564
+           Body44_mcp.all_occurrences )
+     with
+     | Some permit_occ, Some catalog_occ ->
+         permit_occ.text
+         = "let _permit = session.delegate_permit()?;"
+         && Body44.pattern permit_occ = "_permit"
+         && Body44.binding_name permit_occ = "_permit"
+         && Body44.drop_timing permit_occ = "scope-end"
+         && Body44.holds_until_scope_end permit_occ
+         && Body44.is_guard_like_name permit_occ
+         && Body44.initializer_text permit_occ
+            = "session.delegate_permit()?"
+         && Body44.has_question_mark permit_occ
+         && not (Body44.is_test_source permit_occ)
+         && Body44.binding_name catalog_occ = "_catalog_permit"
+         && Body44.init_kind catalog_occ = "reference"
+         && Body44.holds_until_scope_end catalog_occ
+     | _ -> false);
+  check "body44 immediate-drop send and flush semantics"
+    (match
+       ( Body44.find ~source:"code-mode-host/src/grpc/mod.rs"
+           ~line:283 Body44_tools.all_occurrences,
+         Body44.find
+           ~source:"apply-patch/src/standalone_executable.rs"
+           ~line:80 Body44_tools.all_occurrences )
+     with
+     | Some send_occ, Some flush_occ ->
+         send_occ.text = "let _ = sender.send(event).await;"
+         && Body44.binding_name send_occ = "_"
+         && Body44.drop_timing send_occ = "immediate"
+         && not (Body44.holds_until_scope_end send_occ)
+         && Body44.has_send send_occ
+         && Body44.has_await send_occ
+         && flush_occ.text = "let _ = stdout.flush();"
+         && Body44.is_underscore flush_occ
+         && flush_occ.context = "block-head"
+         && Body44.is_single_line flush_occ
+     | _ -> false);
+  check "body44 guard hold tmpdir and path guard semantics"
+    (match
+       ( Body44.find ~source:"git-utils/src/apply.rs" ~line:48
+           Body44_tools.all_occurrences,
+         Body44.find ~source:"core/src/tools/handlers/mod.rs"
+           ~line:179 Body44_core.all_occurrences,
+         Body44.find ~source:"core/src/unified_exec/oneshot.rs"
+           ~line:60 Body44_core.all_occurrences )
+     with
+     | Some tmp_occ, Some guard_occ, Some cancel_occ ->
+         tmp_occ.text = "let _guard = tmpdir;"
+         && Body44.init_kind tmp_occ = "plain-path"
+         && Body44.holds_until_scope_end tmp_occ
+         && Body44.binding_name guard_occ = "_guard"
+         && Body44.init_kind guard_occ = "function-call"
+         && Body44.initializer_text guard_occ
+            = "AbsolutePathBufGuard::new(base_path)"
+         && Body44.binding_name cancel_occ = "_cancel_on_drop"
+         && Body44.is_guard_like_name cancel_occ
+         && Body44.has_clone cancel_occ
+         && Body44.run
+              ~check:(fun o -> Body44.drop_timing o = "scope-end")
+              cancel_occ
+     | _ -> false);
+  check "body44 mut underscore and macro discard semantics"
+    (match
+       ( Body44.find
+           ~source:"core/src/tools/network_approval_tests.rs"
+           ~line:122 Body44_core.all_occurrences,
+         Body44.find
+           ~source:
+             "code-mode-protocol/src/json_schema_types/type_expression.rs"
+           ~line:60 Body44_tools.all_occurrences,
+         Body44.find ~source:"file-system/src/lib.rs" ~line:682
+           Body44_tools.all_occurrences )
+     with
+     | Some mut_occ, Some write_occ, Some tuple_occ ->
+         mut_occ.text = "let mut _queued_registration = None;"
+         && Body44.is_mutable mut_occ
+         && Body44.binding_name mut_occ = "_queued_registration"
+         && Body44.init_kind mut_occ = "literal"
+         && Body44.is_test_source mut_occ
+         && write_occ.text = "let _ = write!(bytes, \"{self}\");"
+         && Body44.init_kind write_occ = "macro"
+         && Body44.has_macro write_occ
+         && Body44.drop_timing write_occ = "immediate"
+         && tuple_occ.text = "let _ = (path, contents, sandbox);"
+         && Body44.init_kind tuple_occ = "tuple-paren"
+     | _ -> false)
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
