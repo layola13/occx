@@ -10361,3 +10361,93 @@ deviations above; runs CPU-starved by concurrent tracks
 and /tmp tmpfs pressure required TMPDIR under the workspace
 cache for the run as well). Remaining primary body
 occurrences 0 (unchanged).
+
+Round 68 (dynamic tool negative probes; primary occurrence
+already 0, unchanged): 26 new adversarial probes in the new
+sibling file codex_dynamic_tool_negative_probes.ml over the
+dynamic-tool wire (protocol/src/dynamic_tools.rs
+DynamicToolSpec / DynamicToolFunctionSpec /
+DynamicToolNamespaceSpec / DynamicToolNamespaceTool /
+DynamicToolResponse / DynamicToolCallResult /
+DynamicToolCallOutputContentItem, normalize_dynamic_tool_specs
+/ group_dynamic_tools_by_namespace /
+deserialize_dynamic_tool_specs), each triggered valid and
+adversarial through the main path
+(Payloads.dynamic_tool_call_result_of_json,
+Proto.normalize_dynamic_tool_specs,
+Proto.dynamic_tool_spec_of_json_result,
+Proto.session_meta_of_json) plus the dynamic_tool_gate
+sub-path re-exported from the binary protocol entry; wiring
+registry 5 points, every registered point has a caller.
+Rounds 54/60/62/64 already closed the
+dynamic_tool_call_response and dynamic_tool_call_request
+events, the rollout dynamic_tools_updated catalog and the
+session-meta dynamic_tools shape; this round covers the
+untagged result reply and the normalize catalog path. First
+run: 3,144 ok / 16 FAIL (15 probes + binary-entry gate; the
+count pin and 11 probes passed), all real deviations verified
+against upstream dynamic_tools.rs: (1)
+dynamic_tool_call_result_of_json was total -- malformed
+content items were dropped by list_map, a missing or
+wrong-typed success was defaulted false in both the content
+and structured arms, a structured payload shadowed the error
+arm instead of falling through, duplicate known fields let
+the first spelling win, and malformed output items (duplicate
+tag/field, wrong-typed or missing tag, missing payload field)
+were accepted inside contentItems; (2)
+normalize_dynamic_tool_specs fabricated legacy identity
+(missing name / description / inputSchema became empty / null),
+silently cleared wrong-typed legacy namespace / deferLoading
+/ exposeToContext (un-namespacing the tool), read a present
+but non-string type tag as legacy, turned non-object entries
+into empty functions, let duplicate keys first-spelling-win
+where upstream reads serde_json::Value (last-spelling-wins),
+and decoded canonical function / namespace specs through the
+total decoder (missing identity fabricated, deferLoading
+null / wrong type defaulted, unknown nested namespace-tool
+variants ignored). All now strict serde-form semantics:
+untagged variant-try in declaration order with fallthrough to
+a matching later arm and dynamic_tool_call_result_success in
+codex_event_payloads.ml; Value duplicate collapse, presence-
+based legacy/canonical classification, strict legacy and
+canonical decoders, typed group_dynamic_tools_by_namespace
+and deserialize_dynamic_tool_specs in
+codex_protocol_types.ml (valid fixtures unchanged). One probe
+fixture was corrected after the second run (3,159 ok / 1
+FAIL): content+structured arms sharing a duplicated success
+key is a duplicate-field error upstream, not first-variant-
+wins; the corrected fixture pins first-variant-wins without
+the duplicate. Controls pin upstream defaults and
+degradations: untagged fallthrough to the error arm, unknown
+extra / duplicate unknown fields ignored (including duplicate
+success beside a lone errorMessage), structuredContent null
+accepted as a present Value, Option fields (outputSchema,
+legacy namespace / deferLoading / exposeToContext) absent or
+null, deferLoading serde default, legacy grouping first-seen
+order interleaved with flat tools and deferLoading defaulting
+to not exposeToContext (upstream session-meta legacy test
+fixture), mixed canonical/legacy catalogs rejected, empty
+catalog and empty namespace tools accepted, wire roundtrip.
+Registered divergence, not probed as upstream-accept: the
+auxiliary / pubfn-residual raw-JSON normalize and deserialize
+spellings (sort-and-dedupe in
+codex_protocol_auxiliary_types.ml, wrapped by
+codex_pubfn_residual_protocol.ml) keep their registry shapes;
+the typed Proto.normalize_dynamic_tool_specs /
+deserialize_dynamic_tool_specs are the semantic path, and
+session-meta duplicate dynamic_tools keys stay strict-
+rejected by the earlier dynamic_tools_strict_r layer instead
+of collapsing as Value. ococ overlap registered only;
+nothing reused.
+
+Selftest round 68: TMPDIR=~/workspace/.tmp-cache/protocol68
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol68/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,160 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,132 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,144 ok / 16 FAIL, exactly the
+deviations above plus the binary-entry gate; runs
+CPU-starved by concurrent tracks and /tmp tmpfs pressure
+required TMPDIR under the workspace cache for the run as
+well). Remaining primary body occurrences 0 (unchanged).

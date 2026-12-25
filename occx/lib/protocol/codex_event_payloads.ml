@@ -2642,26 +2642,96 @@ let dynamic_tool_call_result_to_json = function
   | Dyn_result_error { error_message } ->
       J.obj [ ("errorMessage", J.some (J.String error_message)) ]
 
+(* Round 68: untagged variant-try semantics. Arms are tried
+   in declaration order; a malformed arm falls through to a
+   later matching arm instead of defaulting (success is never
+   fabricated false, malformed content items are never
+   dropped), duplicate known fields fail their arm, and
+   unknown extra fields are ignored. *)
+let dynamic_tool_call_result_success = function
+  | Dyn_result_content_items r -> r.dtr_success
+  | Dyn_result_structured_content { success; _ } -> success
+  | Dyn_result_error _ -> false
+
 let dynamic_tool_call_result_of_json j =
-  match J.find "contentItems" j with
-  | Some _ ->
-      Ok
-        (Dyn_result_content_items
-           {
-             dtr_content_items =
-               list_map dynamic_tool_call_output_content_item_of_json j "contentItems";
-             dtr_success = J.bool_or j "success" false;
-           })
-  | None -> (
-      match J.find "structuredContent" j with
-      | Some structured_content ->
-          Ok
-            (Dyn_result_structured_content
-               { structured_content; success = J.bool_or j "success" false })
+  let dup key =
+    match j with
+    | J.Object fields ->
+        List.length (List.filter (fun (k, _) -> k = key) fields) > 1
+    | _ -> false
+  in
+  let success_field () =
+    if dup "success" then None
+    else match J.find "success" j with Some (J.Bool b) -> Some b | _ -> None
+  in
+  let item_strict item =
+    let item_dup key =
+      match item with
+      | J.Object fields ->
+          List.length (List.filter (fun (k, _) -> k = key) fields) > 1
+      | _ -> false
+    in
+    if item_dup "type" then Error "duplicate field `type`"
+    else
+      match J.opt_string item "type" with
+      | Some ("inputText" as tag) | Some ("inputImage" as tag)
+      | Some ("inputAudio" as tag) ->
+          let key =
+            match tag with
+            | "inputText" -> "text"
+            | "inputImage" -> "imageUrl"
+            | _ -> "audioUrl"
+          in
+          if item_dup key then Error ("duplicate field `" ^ key ^ "`")
+          else
+            (match J.find key item with
+             | Some (J.String _) ->
+                 dynamic_tool_call_output_content_item_of_json item
+             | _ -> Error ("missing or invalid field `" ^ key ^ "`"))
+      | Some other ->
+          Error ("unknown dynamic tool output content type: " ^ other)
+      | None -> Error "dynamic_tool_call_output_content_item: missing type"
+  in
+  let try_content () =
+    if dup "contentItems" then None
+    else
+      match J.find "contentItems" j, success_field () with
+      | Some (J.Array items), Some success -> (
+          match map_result item_strict items with
+          | Ok dtr_content_items ->
+              Some
+                (Dyn_result_content_items
+                   { dtr_content_items; dtr_success = success })
+          | Error _ -> None)
+      | _ -> None
+  in
+  let try_structured () =
+    if dup "structuredContent" then None
+    else
+      match J.find "structuredContent" j, success_field () with
+      | Some structured_content, Some success ->
+          Some (Dyn_result_structured_content { structured_content; success })
+      | _ -> None
+  in
+  let try_error () =
+    if dup "errorMessage" then None
+    else
+      match J.find "errorMessage" j with
+      | Some (J.String error_message) -> Some (Dyn_result_error { error_message })
+      | _ -> None
+  in
+  match j with
+  | J.Object _ -> (
+      match try_content () with
+      | Some r -> Ok r
       | None -> (
-          match J.opt_string j "errorMessage" with
-          | Some error_message -> Ok (Dyn_result_error { error_message })
-          | None -> Error "dynamic_tool_call_result: no variant matched"))
+          match try_structured () with
+          | Some r -> Ok r
+          | None -> (
+              match try_error () with
+              | Some r -> Ok r
+              | None -> Error "dynamic_tool_call_result: no variant matched")))
+  | _ -> Error "dynamic_tool_call_result: no variant matched"
 
 (* ---------- Elicitation (approvals.rs, tag="mode") -------------------- *)
 

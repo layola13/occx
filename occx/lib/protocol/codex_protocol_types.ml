@@ -1294,13 +1294,170 @@ let dynamic_tool_spec_of_json j =
    SessionMeta shape ({namespace?, name, ..., exposeToContext?},
    no type tag) groups by namespace in first-seen order;
    defer_loading defaults to not expose_to_context, then false.
-   Mixing canonical (type-tagged) and legacy entries is an error. *)
+   Mixing canonical (type-tagged) and legacy entries is an error.
+   Round 68: upstream reads Vec<serde_json::Value>, so duplicate
+   keys collapse last-spelling-wins at every level before the
+   legacy/canonical classification (a present but non-string
+   type is canonical, never legacy), and both arms decode
+   strict: legacy identity is never fabricated, a wrong-typed
+   namespace / deferLoading / exposeToContext is an error
+   instead of silently un-namespacing or defaulting the tool,
+   non-object entries error, and canonical specs validate
+   required fields and the deferLoading bool. *)
+let rec dynamic_tool_collapse_value = function
+  | J.Object fields ->
+      let collapsed =
+        List.fold_left
+          (fun acc (k, v) ->
+            (k, dynamic_tool_collapse_value v) :: List.remove_assoc k acc)
+          [] fields
+      in
+      J.Object (List.rev collapsed)
+  | J.Array xs -> J.Array (List.map dynamic_tool_collapse_value xs)
+  | other -> other
+
 let dynamic_tool_has_legacy_fields j =
   J.find "namespace" j <> None
   || J.find "exposeToContext" j <> None
-  || J.opt_string j "type" = None
+  || J.find "type" j = None
+
+let dynamic_tool_req_string ctx j key =
+  match J.find key j with
+  | Some (J.String v) -> Ok v
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+
+let dynamic_tool_opt_string ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.String v) -> Ok (Some v)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let dynamic_tool_opt_bool ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.Bool b) -> Ok (Some b)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let dynamic_tool_function_validate ctx j =
+  match j with
+  | J.Object _ ->
+      let* _ = dynamic_tool_req_string ctx j "name" in
+      let* _ = dynamic_tool_req_string ctx j "description" in
+      let* () =
+        match J.find "inputSchema" j with
+        | Some _ -> Ok ()
+        | None -> Error (ctx ^ ": missing field `inputSchema`")
+      in
+      let* () =
+        match J.find "deferLoading" j with
+        | None | Some (J.Bool _) -> Ok ()
+        | Some _ -> Error (ctx ^ ".deferLoading: expected bool")
+      in
+      Ok ()
+  | _ -> Error (ctx ^ ": expected object")
+
+let dynamic_tool_canonical_of_json j =
+  let ctx = "dynamic_tool_spec" in
+  match j with
+  | J.Object _ -> (
+      match J.find "type" j with
+      | Some (J.String "function") ->
+          let* () = dynamic_tool_function_validate ctx j in
+          dynamic_tool_spec_of_json j
+      | Some (J.String "namespace") ->
+          let* _ = dynamic_tool_req_string ctx j "name" in
+          let* _ = dynamic_tool_req_string ctx j "description" in
+          let* tools =
+            match J.find "tools" j with
+            | Some (J.Array tools) -> Ok tools
+            | Some _ -> Error (ctx ^ ".tools: expected array")
+            | None -> Error (ctx ^ ": missing field `tools`")
+          in
+          let rec go = function
+            | [] -> dynamic_tool_spec_of_json j
+            | tool :: rest -> (
+                match tool with
+                | J.Object _ -> (
+                    match J.find "type" tool with
+                    | Some (J.String "function") ->
+                        let* () = dynamic_tool_function_validate ctx tool in
+                        go rest
+                    | Some (J.String other) ->
+                        Error
+                          (Printf.sprintf
+                             "%s.tools: unknown variant `%s`" ctx other)
+                    | Some _ -> Error (ctx ^ ".tools.type: expected string")
+                    | None -> Error (ctx ^ ".tools: missing field `type`"))
+                | _ -> Error (ctx ^ ".tools: expected object"))
+          in
+          go tools
+      | Some (J.String other) ->
+          Error (Printf.sprintf "unknown dynamic tool spec type: %s" other)
+      | Some _ -> Error (ctx ^ ".type: expected string")
+      | None -> Error (ctx ^ ": missing type"))
+  | _ -> Error (ctx ^ ": expected object")
+
+let dynamic_tool_legacy_of_json j =
+  let ctx = "legacy_dynamic_tool_spec" in
+  match j with
+  | J.Object _ ->
+      let* namespace = dynamic_tool_opt_string ctx j "namespace" in
+      let* _ = dynamic_tool_req_string ctx j "name" in
+      let* _ = dynamic_tool_req_string ctx j "description" in
+      let* () =
+        match J.find "inputSchema" j with
+        | Some _ -> Ok ()
+        | None -> Error (ctx ^ ": missing field `inputSchema`")
+      in
+      let* defer_loading = dynamic_tool_opt_bool ctx j "deferLoading" in
+      let* expose_to_context =
+        dynamic_tool_opt_bool ctx j "exposeToContext"
+      in
+      let defer_loading =
+        match defer_loading with
+        | Some b -> b
+        | None -> (
+            match expose_to_context with
+            | Some visible -> not visible
+            | None -> false)
+      in
+      Ok (namespace, { (dynamic_function_of_json j) with defer_loading })
+  | _ -> Error (ctx ^ ": expected object")
+
+let group_dynamic_tools_by_namespace tools =
+  let rec group acc = function
+    | [] -> List.rev acc
+    | (namespace, fn) :: rest -> (
+        match namespace with
+        | None -> group (Dynamic_function fn :: acc) rest
+        | Some namespace ->
+            if
+              List.exists
+                (function
+                  | Dynamic_namespace ns -> ns.name = namespace | _ -> false)
+                acc
+            then
+              group
+                (List.map
+                   (function
+                     | Dynamic_namespace ns when ns.name = namespace ->
+                         Dynamic_namespace
+                           { ns with tools = ns.tools @ [ fn ] }
+                     | other -> other)
+                   acc)
+                rest
+            else
+              group
+                (Dynamic_namespace
+                   { name = namespace; description = ""; tools = [ fn ] }
+                 :: acc)
+                rest)
+  in
+  group [] tools
 
 let normalize_dynamic_tool_specs values =
+  let values = List.map dynamic_tool_collapse_value values in
   let has_legacy =
     List.exists
       (fun v ->
@@ -1312,7 +1469,7 @@ let normalize_dynamic_tool_specs values =
       values
   in
   let has_canonical =
-    List.exists (fun v -> J.opt_string v "type" <> None) values
+    List.exists (fun v -> J.find "type" v <> None) values
   in
   if has_legacy && has_canonical then
     Error
@@ -1321,54 +1478,30 @@ let normalize_dynamic_tool_specs values =
     let rec go acc = function
       | [] -> Ok (List.rev acc)
       | v :: rest -> (
-          match dynamic_tool_spec_of_json v with
+          match dynamic_tool_canonical_of_json v with
           | Ok spec -> go (spec :: acc) rest
           | Error e -> Error e)
     in
     go [] values
   else
-    let legacy_function j =
-      let base = dynamic_function_of_json j in
-      let defer_loading =
-        match J.opt_bool j "deferLoading" with
-        | Some b -> b
-        | None -> (
-            match J.opt_bool j "exposeToContext" with
-            | Some visible -> not visible
-            | None -> false)
-      in
-      { base with defer_loading }
+    let rec go acc = function
+      | [] -> Ok (group_dynamic_tools_by_namespace (List.rev acc))
+      | v :: rest -> (
+          match dynamic_tool_legacy_of_json v with
+          | Ok tool -> go (tool :: acc) rest
+          | Error e -> Error e)
     in
-    let rec group acc = function
-      | [] -> List.rev acc
-      | j :: rest -> (
-          let fn = legacy_function j in
-          match J.opt_string j "namespace" with
-          | None -> group (Dynamic_function fn :: acc) rest
-          | Some namespace ->
-              if
-                List.exists
-                  (function
-                    | Dynamic_namespace ns -> ns.name = namespace | _ -> false)
-                  acc
-              then
-                group
-                  (List.map
-                     (function
-                       | Dynamic_namespace ns when ns.name = namespace ->
-                           Dynamic_namespace
-                             { ns with tools = ns.tools @ [ fn ] }
-                       | other -> other)
-                     acc)
-                  rest
-              else
-                group
-                  (Dynamic_namespace
-                     { name = namespace; description = ""; tools = [ fn ] }
-                   :: acc)
-                  rest)
-    in
-    Ok (group [] values)
+    go [] values
+
+(* dynamic_tools.rs deserialize_dynamic_tool_specs:
+   Option<Vec<Value>> then normalize. *)
+let deserialize_dynamic_tool_specs = function
+  | J.Null -> Ok None
+  | J.Array values -> (
+      match normalize_dynamic_tool_specs values with
+      | Ok specs -> Ok (Some specs)
+      | Error e -> Error e)
+  | _ -> Error "dynamic_tools: expected array"
 
 (* SelectedCapabilityRoot (capabilities.rs, camelCase; location
    tag="type" camelCase, environmentId rename) *)
