@@ -18796,6 +18796,23 @@ let () =
                   ("auth_mode", J.str "oauth") ]))
      && X.production_agrees () && X.registry_count = 141);
 
+  check "r71 plugin directory strictness execution"
+    (let module X =
+       P.Codex_provider_plugin_directory_strictness_execution_semantics
+     in
+     let module F = P.Codex_plugin_fetch in
+     let module J = P.Codex_json in
+     F.directory_item_of_json
+       (J.obj
+          [ ("id", J.str "p1"); ("name", J.str "alpha");
+            ("scope", J.str "GLOBAL");
+            ("installation_policy", J.str "SOMETIMES");
+            ("installation_policy_source", J.null);
+            ("authentication_policy", J.str "ON_INSTALL");
+            ("release", J.obj []) ])
+     = None
+     && X.production_agrees () && X.registry_count = 140);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

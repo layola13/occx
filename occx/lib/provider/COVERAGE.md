@@ -9130,3 +9130,51 @@ at the document root keep last-wins flatten behaviour
 (registered, not silently claimed). Overlap registered only:
 the strict shaping copy in the auth-storage execution
 semantics module; nothing replaced. ococ overlap unchanged.
+
+## Completeness deepening round 71: plugin directory strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_plugin_directory_strictness_execution_semantics
+368) executes the plugin-directory serde strictness surface
+earlier rounds left as shaping — RemotePluginDirectoryItem
+required vs defaulted Option fields (installation_policy_source
+required-Option with other-arm absorption), scope/install/auth
+policy spellings, status ENABLED alias and default,
+disabled_reason other arm, share principals, the release half
+(interface required Options, scheduled_tasks tagged schedule
+with u32 intervalHours and weekday spellings, skills/app
+templates with the unavailable_app_templates alias, mcp
+servers, flattened archive-download leniency), list/installed
+pagination, installed flatten with installed_at/enabled/
+disabled_skill_names, skill-detail, recommended, mutation,
+and npm package metadata. 140 registry entries. Production
+deviations fixed: the directory decoder was fail-open —
+unknown policy spellings kept as strings, missing
+installation_policy_source accepted, wrong-typed
+discoverability/status/defaulted options dropped or defaulted,
+duplicated known fields kept the last value, and the release
+half was unvalidated; pages accepted a missing
+next_page_token; installed items filtered non-string disabled
+skills and dropped garbage installed_at; skill-detail/
+recommended/mutation accepted missing required-Option keys,
+filtered non-string app ids, and kept duplicated fields; npm
+metadata kept the last duplicated name. DEMO web_search/default
+tool supply and the permissions bridge untouched. Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider71 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r71
+(provider selftest target) passes; codex_provider_selftest 713
+ok lines, all self-checks passed (1 new: plugin directory
+strictness item/release/interface/task/page/installed/skill/
+recommended/mutation/npm). Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; directory items stay raw JSON beyond the extracted
+fields, flattened archive duplicates are not probed, and
+scheduled-task unknown variant fields stay ignored as serde's
+internally tagged decode does (registered, not silently
+claimed). Overlap registered only: the shaping copy in the
+plugin remote catalog execution semantics module, whose list
+page still accepts items this decoder rejects; nothing
+replaced. ococ overlap unchanged.

@@ -357,39 +357,430 @@ type directory_item = {
   raw : J.t;
 }
 
-let directory_item_of_json json =
-  match
-    ( J.get_string "id" json,
-      J.get_string "name" json,
-      Option.bind (J.get_string "scope" json) scope_of_api_value,
-      J.get_string "installation_policy" json,
-      J.get_string "authentication_policy" json,
-      J.get "release" json )
-  with
-  | Some id, Some name, Some scope, Some installation_policy,
-    Some authentication_policy, Some release ->
-      (match
-         ( J.get_string "display_name" release,
-           J.get_string "description" release )
-       with
-       | Some release_display_name, Some release_description ->
-           Some
-             {
-               id;
-               name;
-               scope;
-               discoverability = J.get_string "discoverability" json;
-               installation_policy;
-               authentication_policy;
-               availability =
-                 Option.value (J.get_string "status" json)
-                   ~default:"AVAILABLE";
-               release_display_name;
-               release_description;
-               raw = json;
-             }
-       | _ -> None)
+(* Serde-strict field access (round 71): a known field present
+   twice is a duplicate-field error, unknown fields are ignored
+   (duplicates included), Option fields without #[serde(default)]
+   still require the key, and wrong-typed values fail instead of
+   being dropped or defaulted.  [None] from any helper fails the
+   whole decode, exactly as serde derive. *)
+let ( let* ) = Option.bind
+
+let strict_fields known = function
+  | J.Obj fields ->
+      if
+        List.exists
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          known
+      then None
+      else Some fields
   | _ -> None
+
+let field_value fields name = List.assoc_opt name fields
+
+let req_string fields name =
+  match field_value fields name with Some (J.Str s) -> Some s | _ -> None
+
+(* Option<T> without default: key required, null is None. *)
+let req_opt_string fields name =
+  match field_value fields name with
+  | Some J.Null -> Some None
+  | Some (J.Str s) -> Some (Some s)
+  | _ -> None
+
+(* Option<T> with default: missing or null is None. *)
+let opt_string fields name =
+  match field_value fields name with
+  | None | Some J.Null -> Some None
+  | Some (J.Str s) -> Some (Some s)
+  | Some _ -> None
+
+let opt_bool fields name =
+  match field_value fields name with
+  | None | Some J.Null -> Some None
+  | Some (J.Bool b) -> Some (Some b)
+  | Some _ -> None
+
+let req_bool fields name =
+  match field_value fields name with Some (J.Bool b) -> Some b | _ -> None
+
+let req_enum fields name spellings =
+  match req_string fields name with
+  | Some s when List.mem s spellings -> Some s
+  | _ -> None
+
+let opt_enum fields name spellings =
+  match opt_string fields name with
+  | Some (Some s) when List.mem s spellings -> Some (Some s)
+  | Some None -> Some None
+  | _ -> None
+
+let string_list_value = function
+  | J.Arr xs ->
+      if List.for_all (function J.Str _ -> true | _ -> false) xs then
+        Some (List.filter_map J.as_string xs)
+      else None
+  | _ -> None
+
+(* Vec<String> with default: missing is [], null fails. *)
+let default_string_list fields name =
+  match field_value fields name with
+  | None -> Some []
+  | Some value -> string_list_value value
+
+(* Option<Vec<String>> with default. *)
+let opt_string_list fields name =
+  match field_value fields name with
+  | None | Some J.Null -> Some None
+  | Some value -> Option.map (fun xs -> Some xs) (string_list_value value)
+
+(* Option<Vec<String>> without default: key required. *)
+let req_opt_string_list fields name =
+  match field_value fields name with
+  | Some J.Null -> Some None
+  | Some value -> Option.map (fun xs -> Some xs) (string_list_value value)
+  | None -> None
+
+let valid_share_principal json =
+  let* fields =
+    strict_fields [ "principal_type"; "principal_id"; "role"; "name" ] json
+  in
+  let* _ =
+    req_enum fields "principal_type" [ "user"; "group"; "workspace" ]
+  in
+  let* _ = req_string fields "principal_id" in
+  let* _ = req_enum fields "role" [ "reader"; "editor"; "owner" ] in
+  let* _ = req_string fields "name" in
+  Some ()
+
+let valid_skill_interface json =
+  let known =
+    [
+      "display_name";
+      "short_description";
+      "brand_color";
+      "default_prompt";
+      "icon_small_url";
+      "icon_large_url";
+    ]
+  in
+  let* fields = strict_fields known json in
+  let rec go = function
+    | [] -> Some ()
+    | name :: rest ->
+        let* _ = req_opt_string fields name in
+        go rest
+  in
+  go known
+
+let valid_release_skill json =
+  let* fields = strict_fields [ "name"; "description"; "interface" ] json in
+  let* _ = req_string fields "name" in
+  let* _ = req_string fields "description" in
+  match field_value fields "interface" with
+  | Some J.Null -> Some ()
+  | Some interface -> valid_skill_interface interface
+  | None -> None
+
+let valid_app_template json =
+  let* fields =
+    strict_fields
+      [
+        "template_id";
+        "name";
+        "description";
+        "category";
+        "canonical_connector_id";
+        "logo_url";
+        "logo_url_dark";
+        "materialized_app_ids";
+        "reason";
+      ]
+      json
+  in
+  let* _ = req_string fields "template_id" in
+  let* _ = req_string fields "name" in
+  let* _ = opt_string fields "description" in
+  let* _ = opt_string fields "category" in
+  let* _ = opt_string fields "canonical_connector_id" in
+  let* _ = opt_string fields "logo_url" in
+  let* _ = opt_string fields "logo_url_dark" in
+  let* _ = default_string_list fields "materialized_app_ids" in
+  let* _ =
+    opt_enum fields "reason"
+      [ "NOT_CONFIGURED_FOR_WORKSPACE"; "NO_ACTIVE_WORKSPACE" ]
+  in
+  Some ()
+
+let valid_mcp_server json =
+  let* fields = strict_fields [ "key" ] json in
+  let* _ = req_string fields "key" in
+  Some ()
+
+let u32_value = function
+  | J.Num n ->
+      if
+        n <> ""
+        && String.for_all (fun c -> c >= '0' && c <= '9') n
+        && (n = "0" || n.[0] <> '0')
+      then
+        match Int64.of_string_opt n with
+        | Some v when v <= 4294967295L -> Some ()
+        | _ -> None
+      else None
+  | _ -> None
+
+let weekday_list_value = function
+  | J.Arr xs ->
+      if
+        List.for_all
+          (function
+            | J.Str s ->
+                List.mem s [ "MO"; "TU"; "WE"; "TH"; "FR"; "SA"; "SU" ]
+            | _ -> false)
+          xs
+      then Some ()
+      else None
+  | _ -> None
+
+let valid_scheduled_task json =
+  let* fields =
+    strict_fields [ "key"; "name"; "prompt"; "schedule" ] json
+  in
+  let* _ = req_string fields "key" in
+  let* _ = req_string fields "name" in
+  let* _ = req_string fields "prompt" in
+  let* schedule = field_value fields "schedule" in
+  let* sfields = strict_fields [ "type" ] schedule in
+  match req_string sfields "type" with
+  | Some "hourly" ->
+      let* fields =
+        strict_fields [ "type"; "intervalHours"; "days" ] schedule
+      in
+      let* interval = field_value fields "intervalHours" in
+      let* () = u32_value interval in
+      (match field_value fields "days" with
+       | Some J.Null -> Some ()
+       | Some days -> weekday_list_value days
+       | None -> None)
+  | Some ("daily" | "weekdays") ->
+      let* fields = strict_fields [ "type"; "time" ] schedule in
+      let* _ = req_string fields "time" in
+      Some ()
+  | Some "weekly" ->
+      let* fields = strict_fields [ "type"; "days"; "time" ] schedule in
+      let* days = field_value fields "days" in
+      let* () = weekday_list_value days in
+      let* _ = req_string fields "time" in
+      Some ()
+  | _ -> None
+
+let valid_release_interface json =
+  let required_options =
+    [
+      "short_description";
+      "long_description";
+      "developer_name";
+      "category";
+      "website_url";
+      "privacy_policy_url";
+      "terms_of_service_url";
+      "brand_color";
+      "default_prompt";
+      "composer_icon_url";
+      "logo_url";
+      "logo_url_dark";
+    ]
+  in
+  let* fields =
+    strict_fields
+      (required_options
+      @ [ "capabilities"; "default_prompts"; "screenshot_urls" ])
+      json
+  in
+  let rec go = function
+    | [] -> Some ()
+    | name :: rest ->
+        let* _ = req_opt_string fields name in
+        go rest
+  in
+  let* () = go required_options in
+  let* _ = default_string_list fields "capabilities" in
+  let* _ = req_opt_string_list fields "default_prompts" in
+  let* _ = default_string_list fields "screenshot_urls" in
+  Some ()
+
+(* RemotePluginReleaseResponse.  The flattened archive-download
+   half keeps upstream's leniency: bundle_size_bytes, the release
+   id, signing and bundle_download_error absorb any JSON value;
+   only bundle_download_url is a typed Option<String>. *)
+let valid_release json =
+  let* fields =
+    strict_fields
+      [
+        "version";
+        "requires_local_executor";
+        "requires_executor";
+        "display_name";
+        "description";
+        "bundle_download_url";
+        "app_ids";
+        "app_manifest";
+        "app_templates";
+        "unavailable_app_templates";
+        "keywords";
+        "interface";
+        "skills";
+        "onboarding_skill_name";
+        "mcp_servers";
+        "scheduled_tasks";
+      ]
+      json
+  in
+  if
+    field_value fields "app_templates" <> None
+    && field_value fields "unavailable_app_templates" <> None
+  then None
+  else
+    let* _ = opt_string fields "version" in
+    let* _ = opt_bool fields "requires_local_executor" in
+    let* _ = opt_bool fields "requires_executor" in
+    let* display_name = req_string fields "display_name" in
+    let* description = req_string fields "description" in
+    let* _ = opt_string fields "bundle_download_url" in
+    let* _ = default_string_list fields "app_ids" in
+    let* _ =
+      match
+        ( field_value fields "app_templates",
+          field_value fields "unavailable_app_templates" )
+      with
+      | None, None -> Some ()
+      | Some (J.Arr xs), None | None, Some (J.Arr xs) ->
+          if List.for_all (fun x -> valid_app_template x <> None) xs then
+            Some ()
+          else None
+      | _ -> None
+    in
+    let* _ = default_string_list fields "keywords" in
+    let* interface = field_value fields "interface" in
+    let* () = valid_release_interface interface in
+    let* _ =
+      match field_value fields "skills" with
+      | None -> Some ()
+      | Some (J.Arr xs) ->
+          if List.for_all (fun x -> valid_release_skill x <> None) xs then
+            Some ()
+          else None
+      | Some _ -> None
+    in
+    let* _ = opt_string fields "onboarding_skill_name" in
+    let* _ =
+      match field_value fields "mcp_servers" with
+      | None -> Some ()
+      | Some (J.Arr xs) ->
+          if List.for_all (fun x -> valid_mcp_server x <> None) xs then
+            Some ()
+          else None
+      | Some _ -> None
+    in
+    let* _ =
+      match field_value fields "scheduled_tasks" with
+      | Some J.Null -> Some ()
+      | Some (J.Arr xs) ->
+          if List.for_all (fun x -> valid_scheduled_task x <> None) xs then
+            Some ()
+          else None
+      | _ -> None
+    in
+    Some (display_name, description)
+
+let directory_item_known_fields =
+  [
+    "id";
+    "name";
+    "canonical_app_id";
+    "scope";
+    "discoverability";
+    "creator_account_user_id";
+    "creator_name";
+    "share_url";
+    "share_principals";
+    "can_publish_to_workspace";
+    "installation_policy";
+    "installation_policy_source";
+    "must_show_installation_interstitial";
+    "authentication_policy";
+    "status";
+    "disabled_reason";
+    "eligible_plan_types";
+    "release";
+  ]
+
+(* RemotePluginDirectoryItem: installation_policy_source is an
+   Option without default (key required; any string is the
+   #[serde(other)] Unknown arm), status defaults to AVAILABLE
+   with ENABLED as its alias, and disabled_reason absorbs
+   unknown snake_case spellings as Unknown. *)
+let directory_item_of_fields fields json =
+  let* id = req_string fields "id" in
+  let* name = req_string fields "name" in
+  let* _ = opt_string fields "canonical_app_id" in
+  let* scope =
+    Option.bind (req_string fields "scope") scope_of_api_value
+  in
+  let* discoverability =
+    opt_enum fields "discoverability" [ "LISTED"; "UNLISTED"; "PRIVATE" ]
+  in
+  let* _ = opt_string fields "creator_account_user_id" in
+  let* _ = opt_string fields "creator_name" in
+  let* _ = opt_string fields "share_url" in
+  let* _ =
+    match field_value fields "share_principals" with
+    | None | Some J.Null -> Some ()
+    | Some (J.Arr xs) ->
+        if List.for_all (fun x -> valid_share_principal x <> None) xs then
+          Some ()
+        else None
+    | Some _ -> None
+  in
+  let* _ = opt_bool fields "can_publish_to_workspace" in
+  let* installation_policy =
+    req_enum fields "installation_policy"
+      [ "NOT_AVAILABLE"; "AVAILABLE"; "INSTALLED_BY_DEFAULT" ]
+  in
+  let* _ = req_opt_string fields "installation_policy_source" in
+  let* _ = opt_bool fields "must_show_installation_interstitial" in
+  let* authentication_policy =
+    req_enum fields "authentication_policy" [ "ON_INSTALL"; "ON_USE" ]
+  in
+  let* availability =
+    match field_value fields "status" with
+    | None -> Some "AVAILABLE"
+    | Some (J.Str ("AVAILABLE" | "ENABLED")) -> Some "AVAILABLE"
+    | Some (J.Str "DISABLED_BY_ADMIN") -> Some "DISABLED_BY_ADMIN"
+    | Some _ -> None
+  in
+  let* _ = opt_string fields "disabled_reason" in
+  let* _ = opt_string_list fields "eligible_plan_types" in
+  let* release = field_value fields "release" in
+  let* release_display_name, release_description = valid_release release in
+  Some
+    {
+      id;
+      name;
+      scope;
+      discoverability;
+      installation_policy;
+      authentication_policy;
+      availability;
+      release_display_name;
+      release_description;
+      raw = json;
+    }
+
+let directory_item_of_json json =
+  let* fields = strict_fields directory_item_known_fields json in
+  directory_item_of_fields fields json
 
 let workspace_plugin_discoverability item =
   match item.discoverability with
@@ -435,16 +826,25 @@ let validate_remote_plugin_id plugin_id =
 
 (* ---------- paginated fetches ---------- *)
 
+(* RemotePluginListResponse / RemotePluginPagination:
+   next_page_token is an Option without default. *)
+let pagination_next_token json =
+  let* fields = strict_fields [ "next_page_token" ] json in
+  req_opt_string fields "next_page_token"
+
 let list_page_items json =
-  match (J.get_list "plugins" json, J.get "pagination" json) with
-  | Some plugins, Some pagination ->
-      let items = List.map directory_item_of_json plugins in
-      if List.for_all Option.is_some items then
-        Some
-          ( List.filter_map Fun.id items,
-            J.get_string "next_page_token" pagination )
-      else None
-  | _ -> None
+  let* fields = strict_fields [ "plugins"; "pagination" ] json in
+  let* plugins =
+    match field_value fields "plugins" with
+    | Some (J.Arr xs) -> Some xs
+    | _ -> None
+  in
+  let* pagination = field_value fields "pagination" in
+  let* next = pagination_next_token pagination in
+  let items = List.map directory_item_of_json plugins in
+  if List.for_all Option.is_some items then
+    Some (List.filter_map Fun.id items, next)
+  else None
 
 (* fetch_directory_plugins_for_scope_with_optional_collection:
    GET ps/plugins/list?scope&limit=200[&collection][&pageToken],
@@ -528,6 +928,44 @@ type installed_item = {
   disabled_skill_names : string list;
 }
 
+(* RemotePluginInstalledItem: the directory item is flattened,
+   installed_at is a defaulted Option<DateTime<Utc>>, enabled is
+   required, disabled_skill_names defaults to []. *)
+let installed_item_of_json json =
+  let* fields =
+    strict_fields
+      (directory_item_known_fields
+      @ [ "installed_at"; "enabled"; "disabled_skill_names" ])
+      json
+  in
+  let* plugin = directory_item_of_fields fields json in
+  let* installed_at = opt_string fields "installed_at" in
+  let* () =
+    match installed_at with
+    | None -> Some ()
+    | Some ts ->
+        if U.epoch_of_rfc3339 ts <> None then Some () else None
+  in
+  let* enabled = req_bool fields "enabled" in
+  let* disabled_skill_names =
+    default_string_list fields "disabled_skill_names"
+  in
+  Some { plugin; installed_at; enabled; disabled_skill_names }
+
+let installed_page_items json =
+  let* fields = strict_fields [ "plugins"; "pagination" ] json in
+  let* plugins =
+    match field_value fields "plugins" with
+    | Some (J.Arr xs) -> Some xs
+    | _ -> None
+  in
+  let* pagination = field_value fields "pagination" in
+  let* next = pagination_next_token pagination in
+  let items = List.map installed_item_of_json plugins in
+  if List.for_all Option.is_some items then
+    Some (List.filter_map Fun.id items, next)
+  else None
+
 (* fetch_installed_plugins: only a complete inventory is
    authoritative -- every failure discards all fetched pages.
    Cursor repeats and page-limit overflow are errors; the whole
@@ -571,48 +1009,21 @@ let fetch_installed_plugins ~send ~now ~config ~auth_headers ~scope
           with
           | Error err -> Error err
           | Ok json -> (
-              match (J.get_list "plugins" json, J.get "pagination" json) with
-              | Some plugins, Some pagination ->
-                  let items =
-                    List.map
-                      (fun p ->
-                        match
-                          (directory_item_of_json p, J.get_bool "enabled" p)
-                        with
-                        | Some plugin, Some enabled ->
-                            Some
-                              {
-                                plugin;
-                                installed_at =
-                                  J.get_string "installed_at" p;
-                                enabled;
-                                disabled_skill_names =
-                                  (match J.get_list "disabled_skill_names" p with
-                                   | Some xs ->
-                                       List.filter_map J.as_string xs
-                                   | None -> []);
-                              }
-                        | _ -> None)
-                      plugins
-                  in
-                  if not (List.for_all Option.is_some items) then
-                    Error
-                      (Decode_failed
-                         { url; source = "invalid installed plugin item" })
-                  else
-                    let acc = acc @ List.filter_map Fun.id items in
-                    (match J.get_string "next_page_token" pagination with
-                     | None -> Ok acc
-                     | Some token ->
+              match installed_page_items json with
+              | Some (items, next) ->
+                  let acc = acc @ items in
+                  (match next with
+                   | None -> Ok acc
+                   | Some token ->
                          if List.mem token seen then
                            Error
                              (Unexpected_response
                                 "installed plugin inventory pagination \
                                  repeated a cursor")
-                         else
-                           loop (pages_left - 1) (Some token) (token :: seen)
-                             acc)
-              | _ ->
+                       else
+                         loop (pages_left - 1) (Some token) (token :: seen)
+                           acc)
+              | None ->
                   Error
                     (Decode_failed
                        { url; source = "invalid installed plugins response" }))
@@ -665,6 +1076,17 @@ type skill_detail = {
   skill_md_contents : string option;
 }
 
+(* RemotePluginSkillDetailResponse: skill_md_contents is an
+   Option without default. *)
+let skill_detail_of_json json =
+  let* fields =
+    strict_fields [ "plugin_id"; "name"; "skill_md_contents" ] json
+  in
+  let* skill_plugin_id = req_string fields "plugin_id" in
+  let* skill_name = req_string fields "name" in
+  let* skill_md_contents = req_opt_string fields "skill_md_contents" in
+  Some { skill_plugin_id; skill_name; skill_md_contents }
+
 let fetch_plugin_skill_detail ~send ~config ~auth_headers ~plugin_id
     ~skill_name =
   match skill_detail_url config ~plugin_id ~skill_name with
@@ -676,25 +1098,21 @@ let fetch_plugin_skill_detail ~send ~config ~auth_headers ~plugin_id
       with
       | Error err -> Error err
       | Ok json -> (
-          match (J.get_string "plugin_id" json, J.get_string "name" json) with
-          | Some skill_plugin_id, Some name ->
-              if skill_plugin_id <> plugin_id then
+          match skill_detail_of_json json with
+          | Some detail ->
+              if detail.skill_plugin_id <> plugin_id then
                 Error
                   (Unexpected_plugin_id
-                     { expected = plugin_id; actual = skill_plugin_id })
-              else if name <> skill_name then
+                     {
+                       expected = plugin_id;
+                       actual = detail.skill_plugin_id;
+                     })
+              else if detail.skill_name <> skill_name then
                 Error
                   (Unexpected_skill_name
-                     { expected = skill_name; actual = name })
-              else
-                Ok
-                  {
-                    skill_plugin_id;
-                    skill_name = name;
-                    skill_md_contents =
-                      J.get_string "skill_md_contents" json;
-                  }
-          | _ ->
+                     { expected = skill_name; actual = detail.skill_name })
+              else Ok detail
+          | None ->
               Error
                 (Decode_failed
                    { url; source = "invalid skill detail response" })))
@@ -786,6 +1204,31 @@ let recommended_plugins_mode ~enabled plugins =
        |> List.map snd
        |> List.filteri (fun i _ -> i < max_recommended_plugins))
 
+(* RecommendedPluginsResponse / RecommendedPluginItem. *)
+let recommended_response_of_json json =
+  let* fields = strict_fields [ "enabled"; "plugins" ] json in
+  let* enabled = req_bool fields "enabled" in
+  let* plugins =
+    match field_value fields "plugins" with
+    | Some (J.Arr xs) -> Some xs
+    | _ -> None
+  in
+  let items =
+    List.map
+      (fun item ->
+        let* fields =
+          strict_fields [ "id"; "name"; "display_name" ] item
+        in
+        let* id = req_string fields "id" in
+        let* name = req_string fields "name" in
+        let* display_name = req_string fields "display_name" in
+        Some (id, name, display_name))
+      plugins
+  in
+  if List.for_all Option.is_some items then
+    Some (enabled, List.filter_map Fun.id items)
+  else None
+
 let fetch_recommended_plugins ~send ~config ~auth_headers =
   match valid_base_url config with
   | Error err -> Error err
@@ -800,27 +1243,10 @@ let fetch_recommended_plugins ~send ~config ~auth_headers =
        with
        | Error err -> Error err
        | Ok json -> (
-           match (J.get_bool "enabled" json, J.get_list "plugins" json) with
-           | Some enabled, Some plugins ->
-               let items =
-                 List.filter_map
-                   (fun p ->
-                     match
-                       ( J.get_string "id" p,
-                         J.get_string "name" p,
-                         J.get_string "display_name" p )
-                     with
-                     | Some id, Some name, Some display_name ->
-                         Some (id, name, display_name)
-                     | _ -> None)
-                   plugins
-               in
-               if List.length items <> List.length plugins then
-                 Error
-                   (Decode_failed
-                      { url; source = "invalid recommended plugin item" })
-               else Ok (recommended_plugins_mode ~enabled items)
-           | _ ->
+           match recommended_response_of_json json with
+           | Some (enabled, items) ->
+               Ok (recommended_plugins_mode ~enabled items)
+           | None ->
                Error
                  (Decode_failed
                     { url; source = "invalid recommended plugins response" })))
@@ -833,19 +1259,23 @@ type mutation_response = {
   app_ids_needing_auth : string list option;
 }
 
+(* RemotePluginMutationResponse: app_ids_needing_auth is an
+   Option without default; non-string elements fail. *)
 let mutation_of_json url json =
-  match (J.get_string "id" json, J.get_bool "enabled" json) with
-  | Some mutation_id, Some mutation_enabled ->
-      Ok
-        {
-          mutation_id;
-          mutation_enabled;
-          app_ids_needing_auth =
-            (match J.get_list "app_ids_needing_auth" json with
-             | Some xs -> Some (List.filter_map J.as_string xs)
-             | None -> None);
-        }
-  | _ ->
+  let decoded =
+    let* fields =
+      strict_fields [ "id"; "enabled"; "app_ids_needing_auth" ] json
+    in
+    let* mutation_id = req_string fields "id" in
+    let* mutation_enabled = req_bool fields "enabled" in
+    let* app_ids_needing_auth =
+      req_opt_string_list fields "app_ids_needing_auth"
+    in
+    Some { mutation_id; mutation_enabled; app_ids_needing_auth }
+  in
+  match decoded with
+  | Some response -> Ok response
+  | None ->
       Error
         (Decode_failed { url; source = "invalid plugin mutation response" })
 
@@ -971,7 +1401,10 @@ let check_npm_archive_size size =
 let validate_npm_package_metadata ~package_json ~package =
   match J.of_string package_json with
   | Ok json -> (
-      match J.get_string "name" json with
+      match
+        Option.bind (strict_fields [ "name" ] json) (fun fields ->
+            req_string fields "name")
+      with
       | Some name ->
           if name <> package then
             Error
