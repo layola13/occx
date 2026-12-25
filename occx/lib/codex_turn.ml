@@ -454,7 +454,10 @@ let run_turn ~target ~thread_id ~input ~tools ~run_tool ~on_text_delta
       ~agent_name:""
   in
   let auth_cell_value = ref target.stored_auth in
-  let rec round input rounds_left =
+  (* Upstream loops until the model stops calling tools; there is
+     no fixed tool-round cap. A hard cap here made multi-step tasks
+     (explore + build) die mid-turn. *)
+  let rec round input =
     let request, assembled_headers =
       Resp.assemble_exec_request ~identity ~model:target.model ~input
         ~tools
@@ -534,9 +537,6 @@ let run_turn ~target ~thread_id ~input ~tools ~run_tool ~on_text_delta
                 turn_id;
               }
         | calls, Some run ->
-            if rounds_left <= 0 then
-              Error "tool call round limit exceeded"
-            else
               let outputs =
                 List.map
                   (fun call ->
@@ -546,7 +546,7 @@ let run_turn ~target ~thread_id ~input ~tools ~run_tool ~on_text_delta
                       ~output)
                   calls
               in
-              (match round (input @ items @ outputs) (rounds_left - 1) with
+              (match round (input @ items @ outputs) with
               | Ok next ->
                   Ok
                     {
@@ -556,4 +556,4 @@ let run_turn ~target ~thread_id ~input ~tools ~run_tool ~on_text_delta
                     }
               | Error e -> Error e))
   in
-  round input 10
+  round input

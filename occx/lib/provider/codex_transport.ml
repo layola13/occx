@@ -214,6 +214,16 @@ module Sqrequest_transport : TRANSPORT = struct
         (* the child must not inherit the parent ends, or it holds
            its own stdin write end open and never sees EOF *)
         List.iter Unix.set_close_on_exec [ stdin_w; stdout_r; stderr_r ];
+        (* sqrequest's connect/head phase timeout defaults to 60s,
+           but a slow model may not send the response head until
+           first token; upstream waits stream_idle_timeout (300s).
+           Align the companion's phase budget unless user set it. *)
+        (match Sys.getenv_opt "SQREQUEST_PHASE_TIMEOUT_MS" with
+        | Some _ -> ()
+        | None ->
+            if idle_timeout_ms > 0 then
+              Unix.putenv "SQREQUEST_PHASE_TIMEOUT_MS"
+                (string_of_int idle_timeout_ms));
         let pid =
           Unix.create_process prog [| prog; "--curl-compat" |] stdin_r
             stdout_w stderr_w
