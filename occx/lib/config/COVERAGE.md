@@ -8334,3 +8334,88 @@ grapheme-extend and general-category tables are Unicode
 15.1.0 while the Rust std tables track their own Unicode
 versions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 49 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Two new config_test check names
+(267 total).  No new file.
+
+Cluster: string helpers + truncation arms + json.rs helpers +
+strict template parse/render (utils/string lib.rs/truncate.rs
+incl. its unit tests/json.rs incl. its unit tests,
+utils/template lib.rs incl. its unit tests; previously one
+shape pin in config_test plus scan-module goldens).  Exact pins
+in two new checks (~140 assertion arms: take_bytes floor/ceil
+boundaries incl. inside-emoji and over-length, sanitize
+trim/unspecified/all-punctuation/internal-underscore/non-ASCII
+arms and the 256 cap re-exposing a trailing underscore, all
+three upstream find_uuids cases plus adjacent and
+shifted-prefix matches, hash-location single/range/empty-line/
+empty-column/repeated-C/empty-end arms and six None arms,
+approx token arithmetic incl. saturating bytes-for-tokens,
+all upstream split_string cases, truncate_middle_chars
+fit/empty/zero/odd-budget and the upstream UTF-8 case,
+truncate_middle_with_marker upstream four plus
+marker-exactly-fits, empty marker, zero budget and
+partial-emoji prefix, token-budget upstream cases incl. the
+three partial-character pairs and plan fields/apply,
+serialized byte counting, ascii JSON upstream payload plus
+existing-escape pass-through and fragment surrogate pairs,
+bounded JSON UTF-8 byte counting with WriteZero wording;
+template upstream render/reuse/sorted-placeholders/multiline/
+escape cases and all parse/render error positions, Unicode
+trim arms, escape-precedence corners, nested-escape,
+single-brace literals, duplicate-before-missing and
+first-repeated order, missing-sorted-before-extra and
+extra-sorted order, empty value/template/name, all Display
+wordings, derived Debug, From and Error::source bodies).
+
+Production fixes from the deepened pins:
+- trim_template_name trimmed only ASCII space/tab/newline/CR/FF;
+  Rust str::trim uses the Unicode White_Space property, so a
+  placeholder padded with NBSP, ideographic space or VT kept
+  the padding in its name (and an NBSP-only placeholder was
+  not empty).  The full White_Space set is now trimmed;
+  U+200B stays part of the name, as upstream.
+- floor/ceil_char_boundary now clamp a negative index to 0
+  instead of walking off the string (usize domain guard).
+- Template derived Debug (Template/segments/both error enums),
+  From conversions, Error::source and the placeholders()
+  accessor had no bodies; added with Rust String Debug
+  escaping for quotes, backslash, \n/\r/\t and controls.
+
+ococ overlap registration (registration only, no linking):
+ococ lib/tui_util truncate_middle is the opencode locale.ts
+UTF-16-unit width truncation with a single in-budget ellipsis,
+a different algorithm from the byte-budget middle truncation
+here; ococ has no metric-tag sanitizer, UUID finder, ASCII
+JSON formatter or strict template engine.  Nothing verified
+to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 267, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: serde Serialize itself and the
+serializer's chunking for serialized_json_bytes /
+to_json_string_bounded stay the injected serialized-text
+boundary, and the bounded error's serde_json Display suffix
+(line/column) is a crate golden; String Debug for
+grapheme-extend / unassigned codepoints follows the
+printable-carry-through model rather than a fresh crate
+golden; duplicate keys in a programmatically built raw table
+are not modeled as serde duplicate-field errors; the datetime
+Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+dirs::home_dir passwd fallback and the Windows "~\\"
+expansion arm are platform capture; Windows WTF-8 OsStr Debug
+(unpaired surrogates) is platform capture; the
+grapheme-extend and general-category tables are Unicode
+15.1.0 while the Rust std tables track their own Unicode
+versions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

@@ -9480,5 +9480,309 @@ all "inv" (fun src -> err src = gateway_err)
      && J.cached_str_ts_inline = "string"
      && J.cached_str_ts_inline_flattened = "string");
 
+
+  check "string helpers truncation json exact"
+    (let module ST = StringTemplate in
+     ST.take_bytes_at_char_boundary "a\xf0\x9f\x98\x80b" 0 = ""
+     && ST.take_bytes_at_char_boundary "a\xf0\x9f\x98\x80b" 1 = "a"
+     && ST.take_bytes_at_char_boundary "a\xf0\x9f\x98\x80b" 2 = "a"
+     && ST.take_bytes_at_char_boundary "a\xf0\x9f\x98\x80b" 5
+        = "a\xf0\x9f\x98\x80"
+     && ST.take_bytes_at_char_boundary "a\xf0\x9f\x98\x80b" 100
+        = "a\xf0\x9f\x98\x80b"
+     && ST.floor_char_boundary "a\xf0\x9f\x98\x80b" 3 = 1
+     && ST.ceil_char_boundary "a\xf0\x9f\x98\x80b" 3 = 5
+     && ST.sanitize_metric_tag_value "///" = "unspecified"
+     && ST.sanitize_metric_tag_value "bad value!" = "bad_value"
+     && ST.sanitize_metric_tag_value "" = "unspecified"
+     && ST.sanitize_metric_tag_value "_" = "unspecified"
+     && ST.sanitize_metric_tag_value "---" = "unspecified"
+     && ST.sanitize_metric_tag_value "..." = "unspecified"
+     && ST.sanitize_metric_tag_value "__a/b.c-d_e__" = "a/b.c-d_e"
+     && ST.sanitize_metric_tag_value "a!@#b" = "a___b"
+     && ST.sanitize_metric_tag_value "\xc3\xa9clair" = "clair"
+     && ST.sanitize_metric_tag_value "1" = "1"
+     && ST.sanitize_metric_tag_value (String.make 300 'a')
+        = String.make 256 'a'
+     && ST.sanitize_metric_tag_value
+          (String.make 255 'a' ^ "_" ^ String.make 10 'b')
+        = String.make 255 'a' ^ "_"
+     && ST.find_uuids
+          "x 00112233-4455-6677-8899-aabbccddeeff-k y \
+           12345678-90ab-cdef-0123-456789abcdef"
+        = [ "00112233-4455-6677-8899-aabbccddeeff";
+            "12345678-90ab-cdef-0123-456789abcdef" ]
+     && ST.find_uuids
+          "not-a-uuid-1234-5678-9abc-def0-123456789abc" = []
+     && ST.find_uuids
+          "\xf0\x9f\x99\x82 55e5d6f7-8a7f-4d2a-8d88-123456789012abc"
+        = [ "55e5d6f7-8a7f-4d2a-8d88-123456789012" ]
+     && ST.find_uuids
+          "00112233-4455-6677-8899-AABBCCDDEEFF00112233-4455-6677-8899-aabbccddeeff"
+        = [ "00112233-4455-6677-8899-AABBCCDDEEFF";
+            "00112233-4455-6677-8899-aabbccddeeff" ]
+     && ST.find_uuids "a00112233-4455-6677-8899-aabbccddeeff"
+        = [ "00112233-4455-6677-8899-aabbccddeeff" ]
+     && ST.normalize_markdown_hash_location_suffix "#L74C3"
+        = Some ":74:3"
+     && ST.normalize_markdown_hash_location_suffix "#L74C3-L76C9"
+        = Some ":74:3-76:9"
+     && ST.normalize_markdown_hash_location_suffix "#L74"
+        = Some ":74"
+     && ST.normalize_markdown_hash_location_suffix "#L74-L76"
+        = Some ":74-76"
+     && ST.normalize_markdown_hash_location_suffix "#L" = Some ":"
+     && ST.normalize_markdown_hash_location_suffix "#LC3"
+        = Some "::3"
+     && ST.normalize_markdown_hash_location_suffix "#L74C"
+        = Some ":74:"
+     && ST.normalize_markdown_hash_location_suffix "#L74C3C4"
+        = Some ":74:3C4"
+     && ST.normalize_markdown_hash_location_suffix "#L74C3-L"
+        = Some ":74:3-"
+     && ST.normalize_markdown_hash_location_suffix "#X74" = None
+     && ST.normalize_markdown_hash_location_suffix "L74" = None
+     && ST.normalize_markdown_hash_location_suffix "#" = None
+     && ST.normalize_markdown_hash_location_suffix "#L74-" = None
+     && ST.normalize_markdown_hash_location_suffix "#L74-X" = None
+     && ST.normalize_markdown_hash_location_suffix "#-L74" = None
+     && ST.normalize_markdown_hash_location_suffix "#L74--L76"
+        = None
+     && ST.approx_token_count "" = 0
+     && ST.approx_token_count "abc" = 1
+     && ST.approx_token_count "abcd" = 1
+     && ST.approx_token_count "abcde" = 2
+     && ST.approx_bytes_for_tokens 0 = 0
+     && ST.approx_bytes_for_tokens 3 = 12
+     && ST.approx_bytes_for_tokens (max_int / 4 + 1) = max_int
+     && ST.approx_tokens_from_byte_count 0 = 0L
+     && ST.approx_tokens_from_byte_count 4 = 1L
+     && ST.approx_tokens_from_byte_count 5 = 2L
+     && ST.split_string "hello world" 5 5 = (1, "hello", "world")
+     && ST.split_string "abc" 0 0 = (3, "", "")
+     && ST.split_string "" 4 4 = (0, "", "")
+     && ST.split_string "abcdef" 3 0 = (3, "abc", "")
+     && ST.split_string "abcdef" 0 3 = (3, "", "def")
+     && ST.split_string "abcdef" 4 4 = (0, "abcd", "ef")
+     && ST.split_string
+          "\xf0\x9f\x98\x80abc\xf0\x9f\x98\x80" 5 5
+        = (1, "\xf0\x9f\x98\x80a", "c\xf0\x9f\x98\x80")
+     && ST.split_string
+          "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80"
+          1 1
+        = (5, "", "")
+     && ST.split_string
+          "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80"
+          7 7
+        = (3, "\xf0\x9f\x98\x80", "\xf0\x9f\x98\x80")
+     && ST.split_string
+          "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80"
+          8 8
+        = (1, "\xf0\x9f\x98\x80\xf0\x9f\x98\x80",
+           "\xf0\x9f\x98\x80\xf0\x9f\x98\x80")
+     && ST.truncate_middle_chars "abc" 3 = "abc"
+     && ST.truncate_middle_chars "" 0 = ""
+     && ST.truncate_middle_chars "abcdef" 0
+        = "\xe2\x80\xa66 chars truncated\xe2\x80\xa6"
+     && ST.truncate_middle_chars "abcdefghij" 5
+        = "ab\xe2\x80\xa65 chars truncated\xe2\x80\xa6hij"
+     && ST.truncate_middle_chars
+          "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\nsecond line with text\n"
+          20
+        = "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xe2\x80\xa621 chars truncated\xe2\x80\xa6with text\n"
+     && ST.truncate_middle_with_marker
+          ("head" ^ String.make 100 'x' ^ "tail") 32 "<truncated>"
+        = "headxxxxxx<truncated>xxxxxxxtail"
+     && ST.truncate_middle_with_marker
+          "head\xf0\x9f\xa6\x80\xf0\x9f\xa6\x80\xf0\x9f\xa6\x80\xf0\x9f\xa6\x80\xf0\x9f\xa6\x80tail"
+          18 "..."
+        = "head...\xf0\x9f\xa6\x80tail"
+     && ST.truncate_middle_with_marker "short" 5 "..." = "short"
+     && ST.truncate_middle_with_marker
+          "\xf0\x9f\xa6\x80abc" 4 "marker"
+        = "\xf0\x9f\xa6\x80"
+     && ST.truncate_middle_with_marker "abcdef" 4 "...." = "...."
+     && ST.truncate_middle_with_marker "abcdef" 4 "" = "abef"
+     && ST.truncate_middle_with_marker "abcdef" 0 "x" = ""
+     && ST.truncate_middle_with_marker
+          "\xf0\x9f\xa6\x80abc" 2 "marker" = ""
+     && ST.truncate_middle_with_token_budget "short output" 100
+        = ("short output", None)
+     && ST.truncate_middle_with_token_budget "abcdef" 0
+        = ("\xe2\x80\xa62 tokens truncated\xe2\x80\xa6", Some 2L)
+     && ST.truncate_middle_with_token_budget
+          "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\nsecond line with text\n"
+          8
+        = ("\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xe2\x80\xa68 tokens truncated\xe2\x80\xa6 line with text\n",
+           Some 16L)
+     && ST.truncate_middle_with_token_budget
+          "a\xf0\x9f\x98\x80b\xf0\x9f\x98\x80c" 1
+        = ("a\xe2\x80\xa62 tokens truncated\xe2\x80\xa6c", Some 3L)
+     && ST.truncate_middle_with_token_budget
+          "\xc3\xa9\xe4\xb8\xad\xf0\x9f\x98\x80\xc3\xa9" 1
+        = ("\xc3\xa9\xe2\x80\xa62 tokens truncated\xe2\x80\xa6\xc3\xa9",
+           Some 3L)
+     && ST.truncate_middle_with_token_budget
+          "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80" 1
+        = ("\xe2\x80\xa62 tokens truncated\xe2\x80\xa6", Some 3L)
+     && ST.plan_token_truncation "short" 100 = None
+     && (match ST.plan_token_truncation "abcdef" 0 with
+         | Some t ->
+             t.ST.removed_start = 0 && t.ST.removed_end = 6
+             && t.ST.marker
+                = "\xe2\x80\xa62 tokens truncated\xe2\x80\xa6"
+             && ST.text_truncation_apply t "abcdef" = t.ST.marker
+         | None -> false)
+     && ST.serialized_json_bytes [] = 0
+     && ST.serialized_json_bytes [ "{\"a\""; ":1}" ] = 7
+     && ST.ascii_json_escape_fragment
+          "a\xc3\xa9\xf0\x9f\x9a\x80b"
+        = "a\\u00e9\\ud83d\\ude80b"
+     && ST.to_ascii_json_string
+          "{\"workspaces\":{\"/tmp/\xe6\x9d\xb1\xe4\xba\xac\":{\"label\":\"Agentlar\xc4\xb1m\",\"emoji\":\"\xf0\x9f\x9a\x80\"}}}"
+        = "{\"workspaces\":{\"/tmp/\\u6771\\u4eac\":{\"label\":\"Agentlar\\u0131m\",\"emoji\":\"\\ud83d\\ude80\"}}}"
+     && ST.to_ascii_json_string
+          "{\"k\":\"a\\nb\\u00e9\\\\\\\"\"}"
+        = "{\"k\":\"a\\nb\\u00e9\\\\\\\"\"}"
+     && ST.to_json_string_bounded "\"\xc3\xa9\"" 4
+        = Ok "\"\xc3\xa9\""
+     && ST.to_json_string_bounded "\"\xc3\xa9\"" 3
+        = Error ("WriteZero", "JSON byte limit exceeded")
+     && ST.to_json_string_bounded "" 0 = Ok ""
+     && ST.to_json_string_bounded "a" 0
+        = Error ("WriteZero", "JSON byte limit exceeded"));
+
+  check "template exact parse render errors"
+    (let module ST = StringTemplate in
+     ST.render_template
+       "Hello, {{ name }}. You are in {{place}}. {{ name }} is repeated."
+       [ ("name", "Codex"); ("place", "codex-rs") ]
+     = Ok "Hello, Codex. You are in codex-rs. Codex is repeated."
+     && (match ST.template_parse "{{greeting}}, {{ name }}!" with
+         | Ok t ->
+             ST.template_render t
+               [ ("greeting", "Hello"); ("name", "Codex") ]
+             = Ok "Hello, Codex!"
+             && ST.template_render t
+                  [ ("greeting", "Hi"); ("name", "builder") ]
+                = Ok "Hi, builder!"
+             && ST.template_placeholders t = [ "greeting"; "name" ]
+         | Error _ -> false)
+     && (match ST.template_parse "{{ b }} {{ a }} {{ b }}" with
+         | Ok t -> ST.template_placeholders t = [ "a"; "b" ]
+         | Error _ -> false)
+     && ST.render_template
+          "Line 1: {{first}}{{second}}\nLine 2: {{ third }}"
+          [ ("first", "A"); ("second", "B"); ("third", "C") ]
+        = Ok "Line 1: AB\nLine 2: C"
+     && ST.render_template
+          "literal open: {{{{, literal close: }}}}, value: {{ name }}"
+          [ ("name", "Codex") ]
+        = Ok "literal open: {{, literal close: }}, value: Codex"
+     && ST.template_parse "Hello, {{   }}."
+        = Error (ST.Empty_placeholder 7)
+     && ST.template_parse "Hello, {{ name."
+        = Error (ST.Unterminated_placeholder 7)
+     && ST.template_parse "Hello, {{ outer {{ inner }} }}."
+        = Error (ST.Nested_placeholder 7)
+     && ST.template_parse "Hello, }} world."
+        = Error (ST.Unmatched_closing_delimiter 7)
+     && ST.render_template "Hello, {{ name }}." []
+        = Error (ST.Template_render (ST.Missing_value "name"))
+     && ST.render_template "Hello, {{ name }}."
+          [ ("name", "Codex"); ("unused", "extra") ]
+        = Error (ST.Template_render (ST.Extra_value "unused"))
+     && ST.render_template "Hello, {{ name }}."
+          [ ("name", "Codex"); ("name", "other") ]
+        = Error (ST.Template_render (ST.Duplicate_value "name"))
+     && ST.render_template "Hello, }} world." [ ("name", "Codex") ]
+        = Error
+            (ST.Template_parse (ST.Unmatched_closing_delimiter 7))
+     && ST.render_template "Hello, {{ name }}."
+          [ ("extra", "Codex") ]
+        = Error (ST.Template_render (ST.Missing_value "name"))
+     && ST.render_template "{{\xc2\xa0name\xe3\x80\x80}}"
+          [ ("name", "x") ]
+        = Ok "x"
+     && ST.render_template "{{\x0b\x0cname\r\n}}" [ ("name", "x") ]
+        = Ok "x"
+     && ST.render_template "{{\xe2\x80\x8bname}}"
+          [ ("\xe2\x80\x8bname", "x") ]
+        = Ok "x"
+     && ST.render_template "{{\xe2\x80\x8bname}}" [ ("name", "x") ]
+        = Error
+            (ST.Template_render
+               (ST.Missing_value "\xe2\x80\x8bname"))
+     && ST.template_parse "{{ \xc2\xa0 }}"
+        = Error (ST.Empty_placeholder 0)
+     && ST.render_template "{{ a b }}" [ ("a b", "x") ] = Ok "x"
+     && ST.render_template "{{{{" [] = Ok "{{"
+     && ST.render_template "}}}}" [] = Ok "}}"
+     && ST.render_template "{{{{{" [] = Ok "{{{"
+     && ST.template_parse "{{{{{{"
+        = Error (ST.Unterminated_placeholder 4)
+     && ST.template_parse "{{name}}}}"
+        = Error (ST.Unmatched_closing_delimiter 8)
+     && ST.template_parse "{{ {{{{ }}"
+        = Error (ST.Nested_placeholder 0)
+     && ST.render_template "{ name } }" [] = Ok "{ name } }"
+     && ST.render_template "{{a}}{{b}}"
+          [ ("b", "1"); ("a", "1"); ("a", "2"); ("b", "2") ]
+        = Error (ST.Template_render (ST.Duplicate_value "a"))
+     && ST.render_template "{{a}}" [ ("x", "1"); ("x", "2") ]
+        = Error (ST.Template_render (ST.Duplicate_value "x"))
+     && ST.render_template "{{b}}{{a}}" []
+        = Error (ST.Template_render (ST.Missing_value "a"))
+     && ST.render_template "{{b}}{{a}}" [ ("z", "1") ]
+        = Error (ST.Template_render (ST.Missing_value "a"))
+     && ST.render_template "{{a}}"
+          [ ("a", "1"); ("z", "1"); ("m", "1") ]
+        = Error (ST.Template_render (ST.Extra_value "m"))
+     && ST.render_template "{{a}}" [ ("a", "") ] = Ok ""
+     && ST.render_template "" [] = Ok ""
+     && ST.render_template "" [ ("", "x") ]
+        = Error (ST.Template_render (ST.Extra_value ""))
+     && ST.template_parse_error_to_string (ST.Empty_placeholder 7)
+        = "template placeholder at byte 7 is empty"
+     && ST.template_parse_error_to_string
+          (ST.Nested_placeholder 7)
+        = "template placeholder starting at byte 7 contains a nested `{{`"
+     && ST.template_parse_error_to_string
+          (ST.Unmatched_closing_delimiter 7)
+        = "template contains an unmatched `}}` at byte 7"
+     && ST.template_parse_error_to_string
+          (ST.Unterminated_placeholder 7)
+        = "template placeholder starting at byte 7 is missing `}}`"
+     && ST.template_render_error_to_string
+          (ST.Duplicate_value "name")
+        = "template value `name` was provided more than once"
+     && ST.template_render_error_to_string (ST.Extra_value "name")
+        = "template value `name` is not used by this template"
+     && ST.template_render_error_to_string (ST.Missing_value "name")
+        = "template placeholder `name` is missing a value"
+     && ST.template_parse_error_debug (ST.Empty_placeholder 7)
+        = "EmptyPlaceholder { start: 7 }"
+     && ST.template_render_error_debug (ST.Missing_value "a\"b")
+        = "MissingValue { name: \"a\\\"b\" }"
+     && ST.template_error_debug
+          (ST.template_error_of_parse (ST.Nested_placeholder 3))
+        = "Parse(NestedPlaceholder { start: 3 })"
+     && ST.template_error_debug
+          (ST.template_error_of_render (ST.Extra_value "z"))
+        = "Render(ExtraValue { name: \"z\" })"
+     && ST.template_error_source
+          (ST.template_error_of_parse (ST.Empty_placeholder 0))
+        = Some "template placeholder at byte 0 is empty"
+     && ST.template_error_to_string
+          (ST.template_error_of_render (ST.Missing_value "q"))
+        = "template placeholder `q` is missing a value"
+     && (match ST.template_parse "Hi {{name}}!" with
+         | Ok t ->
+             ST.template_debug t
+             = "Template { placeholders: {\"name\"}, segments: \
+                [Literal(\"Hi \"), Placeholder(\"name\"), \
+                Literal(\"!\")] }"
+         | Error _ -> false));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

@@ -54,14 +54,15 @@ let is_continuation s i =
 (* str::floor_char_boundary *)
 let floor_char_boundary s index =
   let n = String.length s in
-  let index = min index n in
+  let index = max 0 (min index n) in
   let rec go i = if i > 0 && is_continuation s i then go (i - 1) else i in
   go index
 
 (* str::ceil_char_boundary *)
 let ceil_char_boundary s index =
   let n = String.length s in
-  if index >= n then n
+  if index <= 0 then 0
+  else if index >= n then n
   else
     let rec go i =
       if i < n && is_continuation s i then go (i + 1) else i
@@ -483,17 +484,37 @@ let starts_with_at s i prefix =
   let lp = String.length prefix in
   i + lp <= String.length s && String.sub s i lp = prefix
 
+(* Rust char::is_whitespace: the Unicode White_Space
+   property (U+0009-U+000D, U+0020, U+0085, U+00A0,
+   U+1680, U+2000-U+200A, U+2028, U+2029, U+202F,
+   U+205F, U+3000); U+200B and U+FEFF are not included. *)
+let is_rust_whitespace cp =
+  (cp >= 0x09 && cp <= 0x0d)
+  || cp = 0x20 || cp = 0x85 || cp = 0xa0 || cp = 0x1680
+  || (cp >= 0x2000 && cp <= 0x200a)
+  || cp = 0x2028 || cp = 0x2029 || cp = 0x202f
+  || cp = 0x205f || cp = 0x3000
+
 let trim_template_name s =
-  (* Rust str::trim, Unicode whitespace; ASCII arm here. *)
-  let is_ws = function
-    | ' ' | '\t' | '\n' | '\r' | '\x0c' -> true
-    | _ -> false
+  (* Rust str::trim over Unicode whitespace. *)
+  let indices = char_indices s in
+  let rec drop_front = function
+    | (i, _) :: rest when is_rust_whitespace (decode_codepoint s i) ->
+        drop_front rest
+    | rest -> rest
   in
-  let n = String.length s in
-  let lo = ref 0 and hi = ref n in
-  while !lo < n && is_ws s.[!lo] do incr lo done;
-  while !hi > !lo && is_ws s.[!hi - 1] do decr hi done;
-  String.sub s !lo (!hi - !lo)
+  match drop_front indices with
+  | [] -> ""
+  | (lo, _) :: _ as kept ->
+      let rec last_non_ws acc = function
+        | [] -> acc
+        | (i, width) :: rest ->
+            if is_rust_whitespace (decode_codepoint s i) then
+              last_non_ws acc rest
+            else last_non_ws (i + width) rest
+      in
+      let hi = last_non_ws lo kept in
+      String.sub s lo (hi - lo)
 
 let parse_placeholder source start =
   let placeholder_start = start + 2 in
@@ -619,3 +640,81 @@ let render_template source variables =
       match template_render template variables with
       | Ok _ as ok -> ok
       | Error e -> Error (Template_render e))
+
+(* Derived Debug / Error::source / From bodies.  String
+   Debug escapes the quote, backslash and \n/\r/\t, other
+   C0/C1 controls and DEL as \u{...}; printable text
+   (including non-ASCII) is carried through. *)
+let rust_debug_string s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  List.iter
+    (fun (i, width) ->
+      let cp = decode_codepoint s i in
+      match cp with
+      | 0x22 -> Buffer.add_string buf "\\\""
+      | 0x5c -> Buffer.add_string buf "\\\\"
+      | 0x0a -> Buffer.add_string buf "\\n"
+      | 0x0d -> Buffer.add_string buf "\\r"
+      | 0x09 -> Buffer.add_string buf "\\t"
+      | _ when cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) ->
+          Buffer.add_string buf (Printf.sprintf "\\u{%x}" cp)
+      | _ -> Buffer.add_substring buf s i width)
+    (char_indices s);
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let template_parse_error_debug = function
+  | Empty_placeholder start ->
+      Printf.sprintf "EmptyPlaceholder { start: %d }" start
+  | Nested_placeholder start ->
+      Printf.sprintf "NestedPlaceholder { start: %d }" start
+  | Unmatched_closing_delimiter start ->
+      Printf.sprintf "UnmatchedClosingDelimiter { start: %d }"
+        start
+  | Unterminated_placeholder start ->
+      Printf.sprintf "UnterminatedPlaceholder { start: %d }"
+        start
+
+let template_render_error_debug = function
+  | Duplicate_value name ->
+      Printf.sprintf "DuplicateValue { name: %s }"
+        (rust_debug_string name)
+  | Extra_value name ->
+      Printf.sprintf "ExtraValue { name: %s }"
+        (rust_debug_string name)
+  | Missing_value name ->
+      Printf.sprintf "MissingValue { name: %s }"
+        (rust_debug_string name)
+
+let template_error_debug = function
+  | Template_parse e ->
+      Printf.sprintf "Parse(%s)" (template_parse_error_debug e)
+  | Template_render e ->
+      Printf.sprintf "Render(%s)" (template_render_error_debug e)
+
+let template_error_of_parse e = Template_parse e
+let template_error_of_render e = Template_render e
+
+(* Error::source: the wrapped error, rendered as its
+   Display text (the trait object itself is not modelled). *)
+let template_error_source = function
+  | Template_parse e -> Some (template_parse_error_to_string e)
+  | Template_render e -> Some (template_render_error_to_string e)
+
+let template_segment_debug = function
+  | Literal literal ->
+      Printf.sprintf "Literal(%s)" (rust_debug_string literal)
+  | Placeholder name ->
+      Printf.sprintf "Placeholder(%s)" (rust_debug_string name)
+
+let template_debug template =
+  Printf.sprintf "Template { placeholders: {%s}, segments: [%s] }"
+    (String.concat ", "
+       (List.map rust_debug_string template.placeholders))
+    (String.concat ", "
+       (List.map template_segment_debug template.segments))
+
+(* Template::placeholders: ExactSizeIterator over the
+   sorted unique set. *)
+let template_placeholders template = template.placeholders
