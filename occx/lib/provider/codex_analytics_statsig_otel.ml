@@ -138,12 +138,17 @@ let analytics_destination ~debug_assertions ~capture_file ~base_url ~headers =
   match (debug_assertions, capture_file) with
   | true, Some path when path <> "" -> Analytics_capture_file path
   | _ ->
+      (* Upstream inserts organization then project, in that
+         order, whatever order the provider headers arrived in. *)
       let kept =
-        List.filter
-          (fun (name, _) ->
-            let n = lowercase name in
-            n = "openai-organization" || n = "openai-project")
-          headers
+        List.filter_map
+          (fun wanted ->
+            List.find_map
+              (fun (name, value) ->
+                if lowercase name = wanted then Some (wanted, value)
+                else None)
+              headers)
+          [ "openai-organization"; "openai-project" ]
       in
       (* HeaderMap insert: later duplicates replace earlier ones. *)
       let rec insert acc = function
@@ -292,16 +297,26 @@ let analytics_product_register tp ~thread_id ~product =
    thread (and for a thread about to be evicted) flush under
    the old attribution. *)
 type analytics_worker_step =
-  | Analytics_step_reset_attribution
+  | Analytics_step_reset_then of analytics_worker_step
   | Analytics_step_drop_stale_product
   | Analytics_step_flush_thread_then_register of string list
   | Analytics_step_ingest_fact
   | Analytics_step_flush_all
 
-let analytics_worker_step ~generation ~registered_generation ~message_kind
-    ~message_generation ~thread_id ~new_product ~current_product
-    ~products_full ~oldest_registered =
-  if generation <> registered_generation then Analytics_step_reset_attribution
+let rec analytics_worker_step ~generation ~registered_generation
+    ~message_kind ~message_generation ~thread_id ~new_product
+    ~current_product ~products_full ~oldest_registered =
+  (* Upstream resets attribution, adopts the new generation,
+     and then still handles the message under it (a stale
+     thread-product stamp then drops against the new
+     generation). *)
+  if generation <> registered_generation then
+    Analytics_step_reset_then
+      (analytics_worker_step ~generation
+         ~registered_generation:generation ~message_kind
+         ~message_generation ~thread_id ~new_product
+         ~current_product:None ~products_full:false
+         ~oldest_registered:None)
   else
     match message_kind with
     | "thread_product" ->

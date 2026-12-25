@@ -219,7 +219,7 @@ let event_params event =
   Option.value (J.get "event_params" event) ~default:J.Null
 
 let should_send_in_isolated_request event =
-  event_type event = "codex.accepted_line_fingerprints"
+  event_type event = "codex_accepted_line_fingerprints"
 
 (* can_send_with_api_key_auth: plugin_id presence (Some) for
    PluginUsed / SkillInvocation / CuaToolCallStarted /
@@ -265,7 +265,7 @@ let event_thread_id event =
   | "codex_thread_hint_status" | "codex_mcp_runtime_refresh_event"
   | "codex_turn_event" | "codex_turn_steer_event"
   | "codex_artifact_operation" | "codex_plugin_measurement_event"
-  | "codex.accepted_line_fingerprints" | "codex_review_event"
+  | "codex_accepted_line_fingerprints" | "codex_review_event"
   | "codex_plugin_install_requested" ->
       at [ "thread_id" ]
   | "codex_guardian_review" -> at [ "guardian_review"; "thread_id" ]

@@ -8909,7 +8909,7 @@ let () =
          (J.obj [ ("thread_id", J.str "thread-1") ])
      in
      let isolated =
-       event "codex.accepted_line_fingerprints"
+       event "codex_accepted_line_fingerprints"
          (J.obj [ ("thread_id", J.str "thread-1") ])
      in
      let other =
@@ -9031,7 +9031,7 @@ let () =
           first
      && List.exists
           (fun request ->
-            contains request "codex.accepted_line_fingerprints"
+            contains request "codex_accepted_line_fingerprints"
             && not (contains request "codex_turn_event"))
           first
      && List.length all = 5
@@ -15078,6 +15078,330 @@ let () =
        && PS.redact_command_history "ls -la" = "ls -la"
      in
      roundtrip_ok && strict_ok && env_ok && redact_ok);
+
+
+  check "r34 analytics client admission/dedupe/worker-reset"
+    (let module AC = P.Codex_provider_analytics_client_execution_semantics in
+     let module S = P.Codex_analytics_statsig_otel in
+     let captured = ref [] in
+     let reducer =
+       { AC.ingest =
+           (fun fact -> captured := fact :: !captured; []);
+         flush = (fun () -> []);
+         flush_thread = (fun _ -> []) }
+     in
+     let sink = AC.make_log_sink () in
+     let client =
+       AC.client_new ~reducer sink ~auth_manager:(fun () -> None)
+         ~base_url:AC.Base_default ~analytics_enabled:None
+     in
+     let tracking =
+       J.obj
+         [ ("model_slug", J.str "m"); ("thread_id", J.str "t1");
+           ("turn_id", J.str "turn1");
+           ("product_client_id", J.str "codex_cli_rs") ]
+     in
+     let measurements_ok =
+       (not
+          (AC.track_plugin_measurements client
+             (J.obj
+                [ ("operation", J.str "Bad Op");
+                  ( "rows",
+                    J.arr
+                      [ J.obj
+                          [ ("measurement_name", J.str "count");
+                            ("number_value", J.int 1);
+                            ("dimensions", J.obj []) ] ] ) ])))
+       && AC.track_plugin_measurements client
+            (J.obj
+               [ ("operation", J.str "render");
+                 ( "rows",
+                   J.arr
+                     [ J.obj
+                         [ ("measurement_name", J.str "count");
+                           ("number_value", J.int 1);
+                           ("dimensions", J.obj []) ];
+                       J.obj
+                         [ ("measurement_name", J.str "Bad");
+                           ("number_value", J.int 1);
+                           ("dimensions", J.obj []) ] ] ) ])
+     in
+     let request_ok =
+       (not
+          (AC.track_request client ~connection_id:1
+             ~request_id:(J.int 7)
+             ~request:
+               (J.obj
+                  [ ("kind", J.str "TurnInterrupt");
+                    ("params", J.obj [ ("turn_id", J.str "") ]) ])
+             ~now_ms:1000))
+       && AC.track_request client ~connection_id:1
+            ~request_id:(J.int 8)
+            ~request:(J.obj [ ("kind", J.str "TurnSteer") ])
+            ~now_ms:1000
+       && not
+            (AC.track_request client ~connection_id:1
+               ~request_id:(J.int 9)
+               ~request:(J.obj [ ("kind", J.str "ThreadStart") ])
+               ~now_ms:1000)
+     in
+     let app = J.obj [ ("connector_id", J.str "conn1") ] in
+     let dedupe_ok =
+       AC.track_app_used client tracking app None
+       && not (AC.track_app_used client tracking app None)
+       && AC.track_app_used client tracking (J.obj []) None
+     in
+     let notif_ok =
+       (not
+          (AC.track_notification client
+             (J.obj
+                [ ("kind", J.str "ThreadRealtimeItemAdded");
+                  ("thread_id", J.str "t1");
+                  ("item", J.obj [ ("type", J.str "other") ]) ])
+             ~now_seconds:10))
+       && AC.track_notification client
+            (J.obj
+               [ ("kind", J.str "ThreadRealtimeItemAdded");
+                 ("thread_id", J.str "t1");
+                 ( "item",
+                   J.obj [ ("type", J.str "handoff_request") ] ) ])
+            ~now_seconds:10
+       && not
+            (AC.track_notification client
+               (J.obj [ ("kind", J.str "ThreadStarted") ])
+               ~now_seconds:10)
+     in
+     let flushed = AC.client_flush client in
+     AC.client_close client;
+     let header_order_ok =
+       match
+         S.analytics_destination ~debug_assertions:false
+           ~capture_file:None ~base_url:"https://chatgpt.com"
+           ~headers:
+             [ ("OpenAI-Project", "p"); ("Authorization", "secret");
+               ("openai-organization", "o") ]
+       with
+       | S.Analytics_http { api_key_headers; _ } ->
+           api_key_headers
+           = [ ("openai-organization", "o");
+               ("openai-project", "p") ]
+       | S.Analytics_capture_file _ -> false
+     in
+     let worker_reset_ok =
+       match
+         S.analytics_worker_step ~generation:1
+           ~registered_generation:0 ~message_kind:"thread_product"
+           ~message_generation:0 ~thread_id:"t1"
+           ~new_product:(Some "sku") ~current_product:(Some "old")
+           ~products_full:true ~oldest_registered:(Some "t0")
+       with
+       | S.Analytics_step_reset_then
+           S.Analytics_step_drop_stale_product ->
+           true
+       | _ -> false
+     in
+     measurements_ok && request_ok && dedupe_ok && notif_ok
+     && flushed && List.length !captured >= 5 && header_order_ok
+     && worker_reset_ok && AC.registry_count = 56);
+
+  check "r34 analytics events constructors/guardian/critical-path"
+    (let module AE = P.Codex_provider_analytics_events_execution_semantics in
+     let tracking =
+       J.obj
+         [ ("model_slug", J.str "m"); ("thread_id", J.str "t1");
+           ("turn_id", J.str "turn1");
+           ("product_client_id", J.str "codex_cli_rs") ]
+     in
+     let artifact =
+       AE.artifact_operation_event_request tracking
+         (J.obj
+            [ ("item_id", J.str "i1"); ("lifecycle", J.str "started");
+              ("occurred_at_ms", J.int 5);
+              ("plugin_id", J.str "plug@market");
+              ("script_path", J.str "scripts/run.py");
+              ("skill", J.str "s"); ("artifact_type", J.str "doc");
+              ("operation_kind", J.str "create");
+              ("expected_output_count", J.int 1);
+              ("output_format", J.str "pdf");
+              ("execution_backend", J.str "local") ])
+     in
+     let artifact_params =
+       match J.get "event_params" artifact with
+       | Some params -> params
+       | None -> J.Null
+     in
+     let artifact_ok =
+       J.get_string "event_type" artifact
+       = Some "codex_artifact_operation"
+       && J.get "turn_trigger" artifact_params = None
+       && J.get_string "plugin_id" artifact_params
+          = Some "plug@market"
+     in
+     let hook =
+       AE.hook_run_metadata tracking
+         (J.obj
+            [ ("event_name", J.str "PreToolUse");
+              ("hook_source", J.str "SessionFlags");
+              ("handler_type", J.str "command");
+              ("execution_mode", J.str "sync");
+              ("status", J.str "running") ])
+     in
+     let hook_ok =
+       J.get_string "hook_name" hook = Some "PreToolUse"
+       && J.get_string "hook_source" hook = Some "session_flags"
+       && J.get_string "status" hook = Some "failed"
+     in
+     let context =
+       AE.guardian_track_context_new ~thread_id:"t1" ~turn_id:"turn1"
+         ~root_turn_id:None ~review_id:"r1" ~target_item_id:None
+         ~approval_request_source:"guardian"
+         ~reviewed_action:
+           (J.obj [ ("type", J.str "request_permissions") ])
+         ~review_timeout_ms:5000 ~now_ms:123456
+     in
+     let params_no_outcome =
+       AE.guardian_event_params context
+         (J.obj
+            [ ("decision", J.str "denied");
+              ("guardian_response_id", J.str "resp1");
+              ("outcome", J.Null) ])
+         ~completed_at_ms:124999 ~elapsed_ms:42
+     in
+     let params_outcome =
+       AE.guardian_event_params context
+         (J.obj
+            [ ("decision", J.str "approved");
+              ("guardian_response_id", J.str "resp1");
+              ("outcome", J.str "allow") ])
+         ~completed_at_ms:124999 ~elapsed_ms:42
+     in
+     let guardian_ok =
+       J.get "guardian_response_id" params_no_outcome = Some J.Null
+       && J.get_string "guardian_response_id" params_outcome
+          = Some "resp1"
+       && J.get_int "started_at" params_outcome = Some 123
+       && J.get_int "completed_at" params_outcome = Some 124
+       && List.mem
+            ("RequestPermissions", "request_permissions", [])
+            AE.guardian_reviewed_action_wire
+     in
+     let incomplete =
+       AE.critical_path_event_params
+         (AE.Incomplete [ "missing_turn_start" ])
+     in
+     let disabled = AE.critical_path_event_params AE.Disabled in
+     let critical_ok =
+       J.get_string "critical_path_status" incomplete
+       = Some "incomplete"
+       && J.get "critical_path_duration_ms" incomplete = Some J.Null
+       && J.get "critical_path_incomplete_reasons" disabled = None
+     in
+     let counts =
+       AE.accepted_line_counts_from_unified_diff
+         "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n\
+          --- old\n+++ new\n context\n"
+     in
+     let hash = AE.fingerprint_hash ~domain:"repo" ~value:"url" in
+     artifact_ok && hook_ok && guardian_ok && critical_ok
+     && counts = (1, 1) && String.length hash = 40
+     && AE.registry_count = 54);
+
+  check "r34 analytics delivery retain/batches/session-event"
+    (let module AC = P.Codex_provider_analytics_client_execution_semantics in
+     let event event_type plugin_id =
+       J.obj
+         [ ("event_type", J.str event_type);
+           ( "event_params",
+             J.obj
+               [ ("thread_id", J.str "t1");
+                 ( "plugin",
+                   J.obj [ ("plugin_id", plugin_id) ] );
+                 ("plugin_id", plugin_id) ] ) ]
+     in
+     let isolated = event "codex_accepted_line_fingerprints" J.Null in
+     let batches =
+       AC.track_event_request_batches
+         [ event "codex_app_used" J.Null; isolated;
+           event "codex_hook_run" J.Null ]
+     in
+     let batches_ok = List.map List.length batches = [ 1; 1; 1 ] in
+     let api_key_ok =
+       AC.can_send_with_api_key_auth
+         (event "codex_plugin_used" (J.str "p@m"))
+       && not
+            (AC.can_send_with_api_key_auth
+               (event "codex_plugin_used" J.Null))
+       && not
+            (AC.can_send_with_api_key_auth
+               (event "codex_artifact_operation" (J.str "")))
+       && AC.can_send_with_api_key_auth
+            (event "codex_artifact_operation" (J.str "p@m"))
+     in
+     let transport =
+       { AC.selects = (fun t -> t = "codex_app_used");
+         publish = (fun _ -> AC.Delivery_handled) }
+     in
+     let retained =
+       AC.retain_http_events_with_prepare
+         [ event "codex_app_used" J.Null;
+           event "codex_hook_run" J.Null ]
+         None transport ~prepare:(fun _ -> None)
+     in
+     let retained_handled =
+       AC.retain_http_events_with_prepare
+         [ event "codex_app_used" J.Null;
+           event "codex_hook_run" J.Null ]
+         (Some "sku") transport ~prepare:(fun e -> Some e)
+     in
+     let retain_ok =
+       List.length retained = 2 && List.length retained_handled = 1
+     in
+     let session_ok =
+       match
+         AC.session_event_to_analytics_notification ~thread_id:"t1"
+           ~event:
+             (J.obj
+                [ ("id", J.str "e1");
+                  ( "msg",
+                    J.obj
+                      [ ("kind", J.str "TurnComplete");
+                        ("turn_id", J.str "turn1");
+                        ( "error",
+                          J.obj
+                            [ ("message", J.str "secret detail");
+                              ("codex_error_info", J.str "other") ] );
+                        ("started_at", J.int 1);
+                        ("completed_at", J.int 2);
+                        ("duration_ms", J.int 1000) ] ) ])
+           ~tracked_tool_item_id:(fun _ -> None)
+       with
+       | Some notif -> (
+           match J.get "turn" notif with
+           | Some turn ->
+               J.get_string "status" turn = Some "failed"
+               && (match J.get "error" turn with
+                   | Some error ->
+                       J.get_string "message" error = Some ""
+                   | None -> false)
+           | None -> false)
+       | None -> false
+     in
+     let untracked_item_ok =
+       AC.session_event_to_analytics_notification ~thread_id:"t1"
+         ~event:
+           (J.obj
+              [ ("id", J.str "e2");
+                ( "msg",
+                  J.obj
+                    [ ("kind", J.str "ItemCompleted");
+                      ("thread_id", J.str "t1");
+                      ("turn_id", J.str "turn1");
+                      ("item", J.obj [ ("type", J.str "agentMessage") ]) ] ) ])
+         ~tracked_tool_item_id:(fun _ -> None)
+       = None
+     in
+     batches_ok && api_key_ok && retain_ok && session_ok
+     && untracked_item_ok);
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

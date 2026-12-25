@@ -545,7 +545,9 @@ let guardian_reviewed_action_wire =
     ("ApplyPatch", "apply_patch", []);
     ("NetworkAccess", "network_access", [ "protocol"; "port" ]);
     ( "McpToolCall", "mcp_tool_call",
-      [ "server"; "tool_name"; "connector_id"; "connector_name" ] ) ]
+      [ "server"; "tool_name"; "connector_id"; "connector_name";
+        "tool_title" ] );
+    ("RequestPermissions", "request_permissions", []) ]
 let guardian_additional_permissions_fields = [ "network" ]
 let guardian_network_permissions_fields = [ "enabled" ]
 (* ModelFallback inner event (model_fallback.rs): phase is an

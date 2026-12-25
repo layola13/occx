@@ -6746,3 +6746,76 @@ from Codex_gateway_discovery, transport/age/redaction/URL
 seams from Codex_transport/Codex_age/Codex_backend/
 Codex_provider_shallow_semantics/Codex_http_client; nothing
 replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 34: analytics client + events/facts execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_analytics_client_execution_semantics 859,
+codex_provider_analytics_events_execution_semantics 1,007)
+transcribe the executing layer earlier rounds left as shaping
+helpers over supplied state — lib.rs whole (time saturation,
+serialize-enum, conversions, re-export surface), client.rs
+whole (destination/header allowlist, capture debug arm, queue
+worker generation invalidation + flush-then-register +
+eviction flush + barrier, drop reporting, dedupe clear
+ordering, every track_* admission ladder and fact construction,
+request/response/notification gates, guardian session-event
+conversion with blanked error message, collab pair,
+send_track_events auth gating/product streams/isolated
+batches, request ladder with coarse failure classification),
+event_transport.rs whole (selects before payload preparation,
+prepare-failure HTTP retention, Http/Handled),
+analytics_capture.rs whole (0o600 create/append, single-line
+JSON), product_attribution.rs whole (register/eviction,
+16-stream batch cap, event_thread_id projection), events.rs
+whole (envelope, variant/event-type/isolated/api-key arms,
+artifact/app/plugin/plugin-used/hook/install-requested
+metadata, compaction/goal params, guardian permissions +
+reviewed-action table + track-context event_params with
+outcome-gated response id, without/from-session results, hook
+name/source/status normalization, cached runtime metadata,
+subagent thread-started), facts.rs whole (context builder,
+turn-metadata surface, turn-codex-error projection, steer
+rejection conversions), accepted_lines.rs whole (diff
+counting, fingerprint hash, statically-empty fingerprints,
+repo-hash probe), model-fallback/guardian-v2/thread-hint/
+mcp-refresh request constructors with flattened arms, and
+turn-critical-path flattening.  56+54 registry entries.
+Production deviations fixed: analytics_destination in
+codex_analytics_statsig_otel now inserts organization before
+project regardless of provider header order;
+analytics_worker_step there now resets attribution and then
+still handles the message under the new generation (was
+reset-only, dropping the message); guardian_reviewed_action_
+wire in codex_analytics_events_traces gains the
+RequestPermissions arm and McpToolCall tool_title field;
+should_send_in_isolated_request / event_thread_id in the
+round-17 queue module now key on the wire event_type
+codex_accepted_line_fingerprints (was the dotted params
+event_type, so isolated splitting never fired on wire events).
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider34 dune
+build -j 2 --build-dir ~/workspace/.tmp-cache/build-provider-r34
+(provider selftest target) passes; codex_provider_selftest
+635 ok lines, all self-checks passed (3 new: client
+measurements/request admission + app dedupe + handoff gate +
+header order + worker reset-then-drop; events artifact
+skip-none/hook normalization/guardian outcome gating/
+critical-path flattening/accepted-line counts; delivery
+isolated batches/api-key arms/retain prepare-failure vs
+Handled/session-event conversion).  Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; auth manager/runtime-auth/host transport/
+reducer are host records where upstream holds those clients,
+async cancellation collapses to queue admission checked at the
+same points.  Overlap registered only: queue/delivery and
+runtime/repo-hash seams from the round-17 module, destination
+shaping from the round-10 module, schema/wire tables from
+Codex_analytics_events_traces, admission tables from
+Codex_analytics_statsig_otel; nothing replaced.  ococ overlap
+unchanged.

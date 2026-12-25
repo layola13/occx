@@ -186,7 +186,9 @@
   codex_provider_http_pool_execution_semantics
   codex_provider_http_transport_execution_semantics
   codex_provider_models_manager_execution_semantics
-  codex_provider_proxy_secrets_execution_semantics))
+  codex_provider_proxy_secrets_execution_semantics
+  codex_provider_analytics_client_execution_semantics
+  codex_provider_analytics_events_execution_semantics))
 
 (executable
  (name codex_provider_selftest)
