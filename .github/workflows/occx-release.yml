@@ -26,6 +26,9 @@ jobs:
 
       - name: Build codex and sqrequest
         run: |
+          # apt dune 3.14 cannot parse sqrequest test stanzas (overlapping
+          # modules); drop them in the CI checkout only.
+          python3 -c "import pathlib,re; p=pathlib.Path('sqrequest/dune'); p.write_text(re.sub(r'\\(test\\n(?:[^\\n]*\\n)*?\\)\\n','',p.read_text()))"
           OCC_NO_EXPORT_DYNAMIC=1 dune build --profile release -j 2 occx/bin/main.exe sqrequest/sqrequest.exe
 
       - name: Package DEMO
