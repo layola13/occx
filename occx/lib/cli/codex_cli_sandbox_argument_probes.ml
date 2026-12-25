@@ -32,6 +32,14 @@ let is_error_with argv substr =
 
 let parsed argv = match parse argv with Parsed m -> Some m | _ -> None
 
+let help_of argv =
+  match parse argv with Help text -> Some text | _ -> None
+
+let help_contains argv substr =
+  match help_of argv with
+  | Some text -> contains text substr
+  | None -> false
+
 let flag argv id =
   match parsed argv with
   | Some m -> Clap.get_flag m id
@@ -137,6 +145,101 @@ let probes () =
            Clap.get_all m "raw_overrides"
            <> Clap.get_all n "raw_overrides"
        | _ -> false) );
+    (* help/error differential against oracle
+       0.164.0-alpha.9: -s/-a/-c wording must move
+       with the flag, the level and -h vs --help *)
+    ( "approval duplicate wording",
+      is_error_with
+        [ "-a"; "never"; "-a"; "on-request"; "hi" ]
+        "the argument '--ask-for-approval <APPROVAL_POLICY>' cannot be \
+         used multiple times" );
+    ( "config missing value root",
+      is_error_with [ "-c" ]
+        "error: a value is required for '--config <key=value>' but none \
+         was supplied" );
+    ( "config missing value exec",
+      is_error_with [ "exec"; "--config" ]
+        "error: a value is required for '--config <key=value>' but none \
+         was supplied" );
+    ( "config repeatable accumulates in order",
+      match parsed [ "-c"; "a=1"; "-c"; "b=2"; "hi" ] with
+      | Some m -> Clap.get_all m "raw_overrides" = [ "a=1"; "b=2" ]
+      | None -> false );
+    ( "differential config order changes result",
+      match
+        ( parsed [ "-c"; "a=1"; "-c"; "b=2"; "hi" ],
+          parsed [ "-c"; "b=2"; "-c"; "a=1"; "hi" ] )
+      with
+      | Some m, Some n ->
+          Clap.get_all m "raw_overrides"
+          <> Clap.get_all n "raw_overrides"
+      | _ -> false );
+    ( "config equal and separate forms agree",
+      match
+        ( parsed [ "--config=a=1"; "hi" ],
+          parsed [ "-c"; "a=1"; "hi" ] )
+      with
+      | Some m, Some n ->
+          Clap.get_all m "raw_overrides"
+          = Clap.get_all n "raw_overrides"
+          && Clap.get_all m "raw_overrides" = [ "a=1" ]
+      | _ -> false );
+    ( "config value keeps inner equals and empty value",
+      match parsed [ "-c"; "a=b=c"; "-c"; "d="; "hi" ] with
+      | Some m ->
+          Clap.get_all m "raw_overrides" = [ "a=b=c"; "d=" ]
+      | None -> false );
+    ( "sandbox forms agree, approval forms agree",
+      one [ "-sread-only"; "hi" ] "sandbox_mode"
+      = one [ "--sandbox=read-only"; "hi" ] "sandbox_mode"
+      && one [ "-anever"; "hi" ] "approval_policy"
+         = one [ "--ask-for-approval=never"; "hi" ]
+             "approval_policy" );
+    ( "differential exec sandbox value changes result",
+      one [ "exec"; "-s"; "read-only"; "hi" ] "sandbox_mode"
+      <> one [ "exec"; "-s"; "danger-full-access"; "hi" ]
+           "sandbox_mode" );
+    ( "root long help sandbox line and values",
+      help_contains [ "--help" ]
+        "-s, --sandbox <SANDBOX_MODE>"
+      && help_contains [ "--help" ]
+           "[possible values: read-only, workspace-write, \
+            danger-full-access]" );
+    ( "root long help approval values with descriptions",
+      help_contains [ "--help" ]
+        "-a, --ask-for-approval <APPROVAL_POLICY>"
+      && help_contains [ "--help" ]
+           "on-request: The model decides when to ask the user for \
+            approval"
+      && help_contains [ "--help" ]
+           "never:" );
+    (* -c help: upstream 52baeae config_override.rs
+       reads Deprecated/legacy; oracle 0.164.0-alpha.9
+       still shows the older Override a configuration
+       value text -- version drift, registered, the
+       source wording is pinned here *)
+    ( "root long help config line",
+      help_contains [ "--help" ] "-c, --config <key=value>"
+      && help_contains [ "--help" ]
+           "Deprecated. Override a legacy configuration key" );
+    ( "exec long help has sandbox and config, no approval",
+      help_contains [ "exec"; "--help" ]
+        "-s, --sandbox <SANDBOX_MODE>"
+      && help_contains [ "exec"; "--help" ]
+           "-c, --config <key=value>"
+      && not
+           (help_contains [ "exec"; "--help" ]
+              "--ask-for-approval") );
+    ( "short help differs from long help on approval",
+      help_contains [ "-h" ] "[possible"
+      && help_of [ "-h" ] <> help_of [ "--help" ]
+      && help_of [ "-h" ] <> None );
+    ( "invalid sandbox error tail wording",
+      is_error_with [ "-s"; "bogus"; "hi" ]
+        "For more information, try '--help'." );
+    ( "invalid approval error tail wording",
+      is_error_with [ "-a"; "bogus"; "hi" ]
+        "For more information, try '--help'." );
     (* --full-auto removed upstream: unexpected argument, both levels *)
     ( "full-auto removed root",
       is_error_with [ "--full-auto"; "hi" ]

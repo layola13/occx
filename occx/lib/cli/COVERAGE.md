@@ -9066,3 +9066,114 @@ live-test surface); helper angle-bracket data is
 upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 64: live-test helper-body sigil surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-63 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand, exclamation
+and angle-bracket surfaces, but no round registered
+the hash and at sigils the 141 helper fns themselves
+spell -- the in-body #[cfg(...)] gates round 43
+counted only as 32 attribute spans outside its call
+taxonomy and the lone insta inline-snapshot @ no
+round counted.  Independently re-extracted from
+upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included; the fn census reconciles
+exactly 565 = 424 cases + 141 helpers, the row set and
+order equal the round-20 Helper_fn set and the round-63
+rows with async agreement; extractor validated against
+known totals ? 580, ! 464, & 496, | 317, < 68, > 127
+before use): 33 entries in 10 helpers, the other 131
+spelling neither sigil.  Async-led: 6 of 55 async
+helpers carry 22 entries against 4 of 86 sync carrying
+11.  Domains integration 22/6, exec 4/2, support 2/1,
+doctor 5/1; 39 files define helpers, 9 carry entries;
+max 10 in daemon_startup, then worktree_start_and_fork
+6 and the doctor path-safety new 5 -- the three hold
+21 of the 33.  Cfg_attribute_hash 32 in 9 (predicate
+unix 8, target_os 7, all(target_os,target_arch) 4,
+windows 4, not(unix) 4, not(all(...)) 2, not(target_os)
+2, not(windows) 1; gated next:let 11, next:if 7,
+next:expr:std 4, next:block 3, next:macro:ensure 2,
+next:expr:fs 2, next:expr:cli 2, next:match-arm 1; no
+any(...), debug_assertions, cfg_attr, inner attribute
+or other attribute head in-body), Snapshot_at 1 in 1
+(the insta assert_snapshot inline-snapshot raw-string
+marker, depth 1; no at-binding or macro metavariable
+in-body).  9 distinct subjects, unix 8 the mode; 9
+distinct details, next:let 11 the mode.  Brace depth 0
+holds 23, 1 holds 8, 2 holds 1, 3 through 7 none, 8
+the deepest 1.  Deepened in
+codex_cli_live_test_helper_sigil_surface (929 lines,
+typed kind/domain variants, wired into codex_cli_parse
++ codex_cli_selftest; selftest total 2,164 checks incl.
+20 new goldens and 16 new parameter differential
+probes, 0 failures; dune build -j 2, isolated build
+dir + TMPDIR=~/workspace/.tmp-cache/cli64/tmp).
+Goldens pin every kind, subject and shape, the exact
+round-20/round-63 row-set and order equality and async
+agreement, per-domain splits and depths.  Parameter
+differential probes added to
+codex_cli_sandbox_argument_probes, oracle-probed
+against 0.164.0-alpha.9: duplicate -a wording, -c
+missing-value wording at root and exec, -c repeatable
+accumulation in order with order-swap changing the
+result, --config=/-c form agreement, inner-equals and
+empty -c values preserved, -s/-a attached/equal form
+agreement, exec -s value change, root --help -s/-a/-c
+lines and possible values with approval descriptions,
+exec --help carrying -s/-c but no --ask-for-approval,
+-h differing from --help, and invalid -s/-a error tail
+wording.  One oracle/source divergence found and
+registered as version drift, not a defect: oracle -c
+help still reads Override a configuration value where
+upstream 52baeae config_override.rs reads Deprecated.
+Override a legacy configuration key; occx matches the
+source and the probe pins the source wording.
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 32 hash and 1 at characters outside strings and
+comments and every one is entered -- 32 cfg gates and
+1 snapshot marker; dollar, percent, caret, tilde,
+backslash and backtick each occur 0 times outside
+strings and comments.  Recheck of rounds 20/43/63
+against this extractor (registered, earlier rounds not
+rewritten): the row set, order and async flags
+reproduce round 63 exactly; the 32 hashes reproduce
+round 43's attribute-span total and its 47 inner calls
+reconcile as cfg 32 plus not 9 plus all 6, the negated
+and conjunction predicate totals here.  Extractor
+deviations found and fixed this round: the masked
+predicate strings first hid the target_os key shape
+until the predicate was re-read unmasked with values
+folded to keys, and the at first read as a pattern
+binding until its insta context was required.  The
+sigil layer is the unregistered surface: 33 characters
+no round registered, in particular the 11 cfg-gated
+let bindings and the lone snapshot at.  No production
+deviation found this round (test-only surface; the
+only production-adjacent change is the added
+-s/-a/-c help/error differential probes).  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper sigil data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.
