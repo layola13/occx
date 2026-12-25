@@ -18071,6 +18071,172 @@ let () =
      && CM.grpc_delegate_upgrade { CM.session = ref (Some 7) }
         = Ok 7)
 
+module Body56 = Codex_tools.Codex_body_let_value_combinator_semantics
+module Body56_core =
+  Codex_tools.Codex_core_body_let_value_combinator_semantics
+module Body56_mcp =
+  Codex_tools.Codex_mcp_body_let_value_combinator_semantics
+module Body56_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_value_combinator_semantics
+module Body56_tools =
+  Codex_tools.Codex_tools_body_let_value_combinator_semantics
+
+let body56_all =
+  Body56_core.all_occurrences @ Body56_mcp.all_occurrences
+  @ Body56_rmcp.all_occurrences @ Body56_tools.all_occurrences
+
+let () =
+  check "body56 value combinator let bodied occurrences total 486"
+    (Body56_core.bodied_occurrences + Body56_mcp.bodied_occurrences
+     + Body56_rmcp.bodied_occurrences
+     + Body56_tools.bodied_occurrences = 486
+     && List.length body56_all = 486
+     && List.length Body56_core.all_occurrences = 142
+     && List.length Body56_mcp.all_occurrences = 94
+     && List.length Body56_rmcp.all_occurrences = 106
+     && List.length Body56_tools.all_occurrences = 144
+     && Body56.count_tail_kind "map" body56_all = 139
+     && Body56.count_tail_kind "and_then" body56_all = 87
+     && Body56.count_tail_kind "unwrap_or_else" body56_all = 123
+     && Body56.count_tail_kind "unwrap_or" body56_all = 86
+     && Body56.count_tail_kind "unwrap_or_default" body56_all = 51
+     && Body56.count_tail_kind_agree body56_all = 486
+     && Body56.count_pattern_kind_agree body56_all = 486
+     && Body56.count_value_combinator body56_all = 486);
+  check "body56 pattern context terminator totals"
+    (Body56.count_pattern_kind "ident" body56_all = 405
+     && Body56.count_pattern_kind "mut-ident" body56_all = 75
+     && Body56.count_pattern_kind "tuple" body56_all = 4
+     && Body56.count_pattern_kind "slice" body56_all = 2
+     && Body56.count_mutable body56_all = 75
+     && Body56.count_context "after-semicolon" body56_all = 272
+     && Body56.count_context "block-head" body56_all = 156
+     && Body56.count_context "after-close-brace" body56_all = 56
+     && Body56.count_context "after-attribute" body56_all = 2
+     && Body56.count_terminator "semicolon" body56_all = 486);
+  check "body56 scan totals"
+    (Body56.count_test_source body56_all = 63
+     && Body56.count_single_line body56_all = 149
+     && Body56.count_argument_form "closure" body56_all = 230
+     && Body56.count_argument_form "path" body56_all = 123
+     && Body56.count_argument_form "ident" body56_all = 40
+     && Body56.count_argument_form "empty" body56_all = 51
+     && Body56.count_argument_form "expression" body56_all = 18
+     && Body56.count_argument_form "quoted-literal" body56_all = 12
+     && Body56.count_argument_form "number-literal" body56_all = 9
+     && Body56.count_argument_form "tuple" body56_all = 3
+     && Body56.count_transforms_success body56_all = 226
+     && Body56.count_supplies_default body56_all = 260
+     && Body56.count_lazy_default body56_all = 123
+     && Body56.count_eager_default body56_all = 86
+     && Body56.count_type_default body56_all = 51
+     && Body56.count_propagates_error body56_all = 6
+     && Body56.count_has_await body56_all = 24
+     && Body56.count_has_try body56_all = 18);
+  check "body56 apply-patch stem unwrap_or semantics"
+    (match
+       Body56.find ~source:"apply-patch/src/invocation.rs" ~line:63
+         Body56_tools.all_occurrences
+     with
+     | Some occ ->
+         Body56.binding_name occ = "stem"
+         && Body56.is_unwrap_or occ
+         && Body56.supplies_default occ
+         && Body56.is_eager_default occ
+         && Body56.argument_form occ = "ident"
+         && Body56.argument_text occ = "basename"
+         && Body56.run ~check:Body56.is_value_combinator occ
+     | None -> false);
+  check "body56 poisoned lock unwrap_or_else path semantics"
+    (match
+       Body56.find ~source:"code-mode-host/src/grpc/routing.rs"
+         ~line:62 Body56_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let mut state = \
+            session.state.lock().unwrap_or_else(PoisonError::into_inner);"
+         && Body56.binding_name occ = "state"
+         && Body56.is_mutable occ
+         && Body56.is_unwrap_or_else occ
+         && Body56.is_lazy_default occ
+         && Body56.argument_form occ = "path"
+         && Body56.argument_text occ = "PoisonError::into_inner"
+     | None -> false);
+  check "body56 session limits unwrap_or_default semantics"
+    (match
+       Body56.find ~source:"code-mode-host/src/grpc/conversions.rs"
+         ~line:23 Body56_tools.all_occurrences
+     with
+     | Some occ ->
+         Body56.binding_name occ = "limits"
+         && Body56.is_unwrap_or_default occ
+         && Body56.uses_type_default occ
+         && Body56.argument_form occ = "empty"
+         && Body56.argument_text occ = ""
+     | None -> false);
+  check "body56 powershell map and traceparent and_then semantics"
+    ((match
+        Body56.find ~source:"shell-command/src/shell_detect.rs"
+          ~line:372 Body56_tools.all_occurrences
+      with
+      | Some occ ->
+          Body56.binding_name occ = "path"
+          && occ.context = "after-attribute"
+          && Body56.is_map occ
+          && Body56.transforms_success occ
+          && Body56.argument_form occ = "path"
+          && Body56.argument_text occ = "PathBuf::from"
+      | None -> false)
+     && (match
+           Body56.find ~source:"code-mode-host/src/grpc/mod.rs"
+             ~line:514 Body56_tools.all_occurrences
+         with
+         | Some occ ->
+             Body56.binding_name occ = "callback_traceparent"
+             && Body56.is_and_then occ
+             && Body56.transforms_success occ
+             && Body56.argument_form occ = "closure"
+             && Body56.closure_param occ = "trace"
+         | None -> false));
+  check "body56 span totals"
+    (List.fold_left (fun acc o -> acc + Body56.span_lines o) 0
+       body56_all
+     = 2123
+     && List.fold_left
+          (fun acc o -> max acc (Body56.span_lines o))
+          0 body56_all
+        = 48);
+  (* Negative probes: the bodied defaults must actually
+     constrain -- a shell name with no stem separator (or
+     only a leading dot) keeps the whole basename as the
+     [unwrap_or(basename)] fallback while a dotted name
+     strips its extension, and missing session limits
+     take the proto default of the [unwrap_or_default]
+     site while an oversized heap is rejected. *)
+  check "body56 negative probe stem fallback keeps basename"
+    (Patch.classify_shell_name "bash" = "bash"
+     && Patch.classify_shell_name ".hidden" = ".hidden"
+     && Patch.classify_shell_name "bash.exe" = "bash"
+     && Patch.classify_shell_name "/usr/bin/ZSH" = "zsh");
+  check "body56 negative probe missing limits default, heap rejected"
+    (let module CV =
+       Codex_tools.Codex_code_mode_host_grpc_semantics.Conversions
+     in
+     CV.session_limits None ~heap_fits_usize:(fun _ -> true)
+     = Ok
+         { CV.max_yield_time_ms = None;
+           max_heap_size_bytes = None }
+     && (match
+           CV.session_limits
+             (Some
+                { CV.max_yield_time_ms = None;
+                  max_heap_size_bytes = Some 8 })
+             ~heap_fits_usize:(fun _ -> false)
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

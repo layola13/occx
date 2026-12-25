@@ -1,5 +1,114 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 56 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, literal-value let bindings 476 round 52, plain
+place-expression let bindings 495 round 53, panic-variant extraction
+let bindings 517 round 54, error-supplying combinator let bindings 501
+round 55, 50,959 remaining); this round bodies the next coherent
+family, the remaining value-combinator let bindings -- the
+initializer-tail partition of the [let] primary lens where the bound
+value is produced by a tail combinator that transforms the success
+value or supplies the absent-variant value: [let <pat> =
+<expr>.map(f);] (139), [.and_then(f);] (87), [.unwrap_or_else(f);]
+(123), [.unwrap_or(v);] (86) and [.unwrap_or_default();] (51), 486
+occurrences. The [.filter] / [.ok] / [.then] tails are their own
+later families. Masked census as in round 30 (string/comment/char-
+literal masked for detection, original text kept for verbatim
+excerpts; 636 files); if-let / while-let / let-chain heads excluded
+from this family as in earlier rounds. A value-combinator let
+occurrence is a [let] statement whose whole initializer, after
+stripping trailing [?] try operators, ends in a [.map(...)] /
+[.and_then(...)] / [.unwrap_or(...)] / [.unwrap_or_else(...)] /
+[.unwrap_or_default()] method call: 533 in all, of which 47 were
+already bodied in rounds 40-55 under their pattern or initializer
+partitions; this round bodies the remaining 486 and no occurrence is
+deducted twice. Patterns: plain identifier 405, [mut] identifier 75,
+tuple destructure 4, slice 2; no struct, discard, type-ascribed or
+let-else form remains in the family. Binding names led by [state] 22
+(the poisoned-lock recoveries), [result] 13, [path] 9. Test-file 63,
+production-file 423; 17 of 18 crates carry any: core/tools 121,
+rmcp-client 106, codex-mcp 94, shell-command 31, code-mode-runtime
+22, core/unified_exec 21, code-mode-protocol 16, git-utils 15,
+ext/goal 11, file-watcher 11, code-mode-host 10, code-mode 9, tools
+7, apply-patch 4, file-search 4, execpolicy 3, exec-server-protocol
+1; file-system none. Contexts: after [;] 272, block head after [{]
+156, after [}] 56, after a [#[cfg(..)]] attribute 2. Terminator [;]
+throughout. Argument forms: closure 230 (115 of the [map] sites, 64
+of [and_then], 51 of [unwrap_or_else]; closure parameters [||] 37,
+[|_|] 15), function/constructor path passed as a function pointer
+123 (72 of them [PoisonError::into_inner] / [std::sync::PoisonError::
+into_inner] on [unwrap_or_else], [map(PathBuf::from)],
+[map(str::to_owned)]), plain identifier 40, empty 51 (every
+[unwrap_or_default]), expression 18 ([unwrap_or(&default_guidance)]
+and kin), quoted literal 12 (10 string, 2 char), number literal 9,
+tuple 3. Suffixes: no suffix 480, [?] propagation 6. Bodies: 149
+single-line, spans total 2,123 lines, longest 48; the initializer
+itself awaits in 24 and carries a [?] in 18. This round bodies all
+486 semantic 1:1 (source, line, end_line, pattern_kind, tail_kind,
+context, terminator, binding text verbatim with whitespace outside
+string literals collapsed and comments dropped, since collapsing
+would let a line comment swallow the following code; shared core
+codex_body_let_value_combinator_semantics.ml (635) derives [pattern]
+/ [binding_name], [initializer_text], [pattern_kind] and [tail_kind]
+(agreeing with every registry field), [transforms_success] /
+[supplies_default] / [is_lazy_default] / [is_eager_default] /
+[uses_type_default] / [argument_text] / [argument_form] /
+[closure_param] / [try_suffix_count] / [has_await] / [has_try] on
+the masked initializer; host effects via run's check callback):
+- codex_core_body_let_value_combinator_semantics.ml (865): core 142
+  (test-file 15; core/tools 121, core/unified_exec 21).
+- codex_mcp_body_let_value_combinator_semantics.ml (584): codex-mcp
+  94.
+- codex_rmcp_client_body_let_value_combinator_semantics.ml (625):
+  rmcp-client 106.
+- codex_tools_body_let_value_combinator_semantics.ml (806): remaining
+  crates 144 (shell-command 31, code-mode-runtime 22,
+  code-mode-protocol 16, git-utils 15, ext/goal 11, file-watcher 11,
+  code-mode-host 10, code-mode 9, tools 7, apply-patch 4,
+  file-search 4, execpolicy 3, exec-server-protocol 1).
+Recount after this round: remaining value-combinator [let <pat> =
+<expr>.map(..)/and_then(..)/unwrap_or(..)/unwrap_or_else(..)/
+unwrap_or_default();] absent 0 of 486; body primary-lens remaining
+50,473 of 64,250 registered by lens (let 13,320, macro 11,181, if
+4,867, match 1,502, for-loop 1,233, while 117, loop 101, return 0,
+break 0, continue 0, [?] 5,795, [.await] 6,995, async block 302,
+closure approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned expression-statement layer
+from round 30. Note the macro remainder still contains the
+assert-family occurrences already bodied as test assertion steps in
+earlier rounds, not subtracted, since this census registers
+occurrences, not renamed-body equivalence; likewise the inner
+[let]/[match]/[.await]/[?] and other occurrences inside these 486
+binding texts stay in their own lens remainders. Sampled
+value-combinator decisions (apply-patch stem [unwrap_or(basename)],
+code-mode-host poisoned-lock [unwrap_or_else(PoisonError::
+into_inner)], session-limits [unwrap_or_default()], Windows
+powershell [map(PathBuf::from)] and traceparent [and_then(|trace|
+trace.traceparent)]) match the bodied texts and the corresponding
+production surfaces; no production deviation found this round.
+Negative probes added: a shell name with no stem separator (or only
+a leading dot) keeps the whole basename while a dotted name strips
+its extension, and missing session limits take the proto default
+while an oversized heap is rejected. ococ overlap: OCaml
+[Option.map] / [Option.bind] / [Option.value] supply the same values
+but there is no method-tail combinator grammar, eager [unwrap_or]
+argument or [Default] trait surface; registered only, no
+replacement. Selftest +10 checks added (1,791 total).
+
 Completeness deepening round 55 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
