@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2321 && V.blocked_count = 1098
+     (V.consistent_count = 2376 && V.blocked_count = 1043
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -23903,6 +23903,172 @@ for line in sys.stdin:
       && T.goal_cleared_line = "User cleared the goal."
       && T.goal_resume_modes_equivalent
       && not T.worker_review_thread_is_root));
+
+
+  (* deepening round 44: guardian sync/v3/stateful + permissions *)
+  (let module T =
+     Codex_appserver.Codex_appserver_guardian_sync_v3_permissions_semantics
+   in
+   check_eq "deepening44 modules transcribed" "4"
+     (string_of_int (List.length T.transcribed_modules));
+   check "stateful conversation matrix preserved"
+     (List.length T.stateful_async_cases = 12
+      && T.async_classifier_mode = "conversation"
+      && T.stateful_outcome = "allow"
+      && T.conversation_reset T.Lifecycle_root_user_restriction
+      && not (T.conversation_reset T.Lifecycle_resume)
+      && not (T.conversation_reset T.Lifecycle_fork)
+      && T.in_flight_score_discarded
+           T.Lifecycle_root_restriction_during_classification
+      && T.retained_sync_review_deliveries = 1
+      && T.new_sync_review_appended ~risk:T.Risk_high
+      && T.sync_review_restored_after_failed_stream
+           ~risk:T.Risk_low_stream_failure
+      && not T.early_score_is_final
+      && T.invalid_response_falls_back_to_review
+      && T.review_mandatory ~requirement:T.Required_review
+           ~risk:T.Risk_low
+      && not
+           (T.review_mandatory ~requirement:T.Optional_review
+              ~risk:T.Risk_low));
+   check "v3 board routing revocation probe reconsideration"
+     (T.uses_board T.Case_v3 && T.uses_board T.Case_v3_reconsideration
+      && not (T.uses_board T.Case_native)
+      && not (T.uses_board T.Case_ephemeral_v3)
+      && T.server_enabled T.Case_ephemeral_v3
+      && not (T.server_enabled T.Case_native)
+      && not T.thread_override_changes_reviewer
+      && T.reviewer_kind T.Case_ephemeral_v3 = "native"
+      && T.subscribed_channel = "release"
+      && T.routing_model = "gpt-5.6-luna"
+      && T.held_routing_batch_sources = 1
+      && T.pending_turn_statuses T.Case_v3
+         = [ "approved"; "denied"; "approved" ]
+      && T.pending_turn_statuses T.Case_native = [ "approved" ]
+      && T.late_revocation_status = "approved"
+      && T.after_revocation_status = "denied"
+      && T.first_denial_reason
+         = "The user explicitly stopped this deployment."
+      && not T.unrelated_goal_reaches_reviewer
+      && not (T.probe_changes_verdict ~probe_high:true)
+      && not (T.probe_changes_verdict ~probe_high:false)
+      && T.probe_reported (Some true) && not (T.probe_reported None)
+      && T.reconsideration_resamples = 1
+      && T.reconsideration_timeout_ms = 10000
+      && T.analytics_total_tokens = 31
+      && T.feedback_record_status = "denied"
+      && T.feedback_extra_records = 0);
+   check "shadow intake restart no replay live sees private"
+     (T.shadow_intake_restarted_on_return
+      && not T.shadow_replays_private_history
+      && not T.routing_replays_first_instruction_after_restart
+      && T.live_reviewer_sees_private_reply
+      && not T.shadow_sees_private_reply);
+   check "recorded review error matrix sequential no execution"
+     (T.recorded_outcome T.Case_legacy_history
+      = T.Recorded_invalid_request T.recorded_fresh_thread_message
+      && T.recorded_outcome T.Case_ephemeral_v3
+         = T.Recorded_invalid_request T.recorded_fresh_thread_message
+      && T.recorded_outcome T.Case_cold_resume
+         = T.Recorded_invalid_request T.recorded_fresh_thread_message
+      && T.recorded_error_code
+           (T.Recorded_invalid_request T.recorded_fresh_thread_message)
+         = Some (-32600)
+      && T.recorded_model_calls T.Case_ephemeral_v3 = 0
+      && T.recorded_model_calls T.Case_routing_failure = 1
+      && T.recorded_outcome T.Case_routing_timeout
+         = T.Recorded_routing_timeout
+      && T.recorded_outcome T.Case_v3_reconsideration
+         = T.Recorded_deny_preserved
+      && T.stalled_reconsideration_outcome = "deny"
+      && not T.recorded_review_executes
+      && T.second_routing_sources = 1
+      && T.sequential_batches_share_reviewer
+      && T.guardian_review_gate ~thread_exists:false
+           ~has_root_evidence:true
+         = T.Gate_thread_not_found
+      && T.guardian_review_gate ~thread_exists:true
+           ~has_root_evidence:true
+         = T.Gate_root_evidence_rejected
+      && T.guardian_review_gate ~thread_exists:true
+           ~has_root_evidence:false
+         = T.Gate_internal_failure);
+   check "board unavailable circuit break strict only"
+     (T.board_unavailable_requests = 2
+      && not T.board_preparation_ready
+      && T.board_failure_reason
+         = "Guardian board evidence is unavailable"
+      && T.circuit_break_denials = 3
+      && T.circuit_turn_error T.Circuit_strict = Some "TooManyDenials"
+      && T.circuit_turn_error T.Circuit_default = None
+      && T.circuit_turn_status = "interrupted"
+      && not T.circuit_separate_error_notification
+      && T.circuit_saved_turn_matches_live);
+   check "managed reviewer refresh reuse fork resume lifecycle"
+     (T.reviewer_reused ~instructions_changed:false
+      && not (T.reviewer_reused ~instructions_changed:true)
+      && T.requests_per_managed_check = 3
+      && T.reviewer_id_pattern = [ "same"; "new"; "same" ]
+      && T.concurrent_reviewer_count = 2 && T.concurrent_reuses_seed
+      && not T.reviewer_inherits_parent_mcp_tools
+      && T.prompt_cache_key ~parent_id:"p1" = "guardian:p1"
+      && T.reviewer_subagent_kind = "guardian"
+      && fst T.live_reviewer_resume_error = -32600
+      && fst T.live_reviewer_removal_error = -32600
+      && T.reviewer_title = "Guardian review"
+      && T.reviewer_preview = "Approval review"
+      && T.reviewer_first_user_message = None
+      && T.reviewer_listed_under_subagent_filters
+      && T.resumed_reviewer_removal_response = "{}"
+      && T.reviewer_interruptions ~ending_interrupt:true
+           ~recorded_items:true
+         = 2
+      && T.reviewer_interruptions ~ending_interrupt:true
+           ~recorded_items:false
+         = 0
+      && T.parent_status ~ending_interrupt:false = "completed"
+      && T.total_requests_after_resume ~ending_interrupt:true = 6
+      && T.total_requests_after_resume ~ending_interrupt:false = 7);
+   check "inline allowlist first-message evidence scoping"
+     (T.inline_delegate_strict && T.inline_tool_executes_on_allow
+      && T.malformed_tool_call_fragment = "toolCall"
+      && not T.prior_rationale_leaks_across_parents
+      && T.recorded_rollout_calls = [ "outer" ]
+      && T.allowlisted_review_requests = 3
+      && T.first_live_message_routed_during_sampling ~resumed:false
+      && T.first_live_message_routed_during_sampling ~resumed:true
+      && T.evidence_scoped_per_review
+      && not T.evidence_marker_created
+      && not (T.worker_followup_visible ~review_index:0)
+      && T.worker_followup_visible ~review_index:1
+      && List.length T.root_section_host_notices = 2
+      && not T.root_section_contains_worker_task
+      && T.yes_publish_visible ~review_index:1
+      && not (T.yes_publish_visible ~review_index:2));
+   check "permission grant scope same-cell steps background"
+     (T.grant_scope_wire T.Grant_turn = "turn"
+      && T.grant_scope_wire T.Grant_session = "session"
+      && T.same_cell_grant_applies ~scope:T.Grant_turn
+      && T.same_cell_grant_applies ~scope:T.Grant_session
+      && not T.same_cell_second_approval_needed
+      && T.strict_review_applies_immediately
+      && T.same_cell_grant_contents = "same-cell-grant"
+      && T.grant_captured_by_step
+      && T.new_turn_needs_approval T.Grant_turn
+      && not (T.new_turn_needs_approval T.Grant_session)
+      && T.approval_seen ~turn_index:0 ~scope:T.Grant_session
+      && T.approval_seen ~turn_index:1 ~scope:T.Grant_turn
+      && not (T.approval_seen ~turn_index:1 ~scope:T.Grant_session)
+      && T.step_requests_per_turn = 3
+      && T.background_grant_origin_turn
+      && T.background_unexpected_approvals = 0
+      && T.malformed_reply_turn_status = "interrupted"
+      && T.invalid_path_thread_status_after = "idle"
+      && T.invalid_reply_marks_unread
+      && T.round_trip_item_ids = [ "call1"; "call2" ]
+      && T.round_trip_reason = "Select a workspace root"
+      && T.round_trip_requested_writes = 2
+      && T.resolved_arrives_before_completion));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

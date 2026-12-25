@@ -552,3 +552,26 @@ consistent / 1,098 blocked (47 blocked -> consistent, 0 real
 differences).  Live classifier/reviewer sessions, websocket
 warmup, compaction/resume plumbing, MCP execution and goal
 persistence stay behind these decisions.
+Deepening round 44 (guardian sync/v3/stateful + permissions;
+appserver round43 dispatch): executable decision core for all 13
+blocked guardian_stateful_async_tests.rs, all 13 blocked
+guardian_sync_session_tests.rs, all 16 blocked
+guardian_v3_sync_tests.rs and all 13 blocked
+request_permissions.rs entries in
+`codex_appserver_guardian_sync_v3_permissions_semantics.ml`
+(conversation-classifier approval matrix, v3 board routing with
+revocation/reapproval/probe/reconsideration, shadow-intake restart
+without history replay, recorded-review error matrix and
+sequential no-execution batches, board-unavailable and
+circuit-break reporting, managed reviewer reuse/fork/resume
+lifecycle, inline strict delegate, allowlisted private history,
+first-message routing, per-review evidence scoping, permission
+grant scope capture across same-cell/step/background cells);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 2,321 consistent / 1,098 blocked
+-> 2,376 consistent / 1,043 blocked (55 blocked -> consistent, 0
+real differences).  Production deviation fixed:
+thread/guardianReview load-thread-before-rootEvidence ordering and
+internal_error wrapping.  Live classifier/reviewer sessions, board
+database, MCP execution and sandbox enforcement stay behind these
+decisions.

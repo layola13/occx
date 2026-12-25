@@ -6627,3 +6627,58 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 13 new deepening43 pins; full appserver selftest
   1049 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/appserver42).
+
+## Deepening round 44 (guardian sync/v3/stateful + permissions)
+
+- New `codex_appserver_guardian_sync_v3_permissions_semantics.ml`
+  (4 transcribed modules): stateful conversation-classifier matrix
+  (12 cases, conversation reset on new root instruction, in-flight
+  score discarded on mid-classification restriction, retained sync
+  review delivered once / appended / restored after failed stream,
+  early-score failure, invalid-response fallback, mandatory review),
+  v3 board reviewer routing (startup flag installs reviewer, thread
+  override cannot change it, ephemeral uses native, release-channel
+  subscription, revocation/reapproval sequence, late revocation
+  approved vs after-revocation denied with first denial rationale,
+  unrelated goal withheld, probe scores reported without changing
+  verdicts, denial reconsideration resampling once at 10s,
+  analytics/feedback shapes), shadow-intake restart on returning to
+  auto review without replaying private history while the live
+  reviewer still sees it, recorded-review error matrix (-32600
+  fresh/non-ephemeral/paginated message for legacy/ephemeral/cold
+  resume with zero model calls, routing failure/timeout, stalled
+  reconsideration preserving denial, sequential batches without
+  execution sharing one reviewer), sync-session board-unavailable
+  reporting, circuit break after 3 denials (strict-only
+  TooManyDenials turn error, no separate error notification, saved
+  turn matches live), managed reviewer lifecycle (instruction
+  refresh reuse/fork pattern, concurrent reuse+fork without parent
+  MCP tools, live reviewer resume/removal -32600 errors, persisted
+  Guardian review title/preview, subagent listing, resume after
+  parent unload, interruption counts by raw-events opt-in), inline
+  strict delegate, allowlisted per-parent private history, first
+  live message routing during sampling, per-review parent-evidence
+  scoping, and request-permissions grant scope (same-cell grant and
+  strict review applying immediately, step capture preserving
+  turn/session scope across turn change, background-cell grants
+  belonging to the originating turn, malformed/invalid replies
+  interrupting and marking unread, round-trip ids/reason/resolved
+  ordering).  Live classifier/reviewer sessions, the board
+  database, MCP execution and sandbox enforcement stay behind these
+  decisions.  ococ overlap (none: no guardian review or
+  permission-grant surface) registered only.
+- Production deviation fixed: `thread/guardianReview` now loads the
+  thread before rejecting rootEvidence (unknown thread reports
+  thread-not-found first, matching upstream load_thread order) and
+  reports a missing guardian session as internal_error
+  "Guardian review failed: ..." instead of invalid_request.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,321 consistent / 1,098 blocked -> 2,376 consistent / 1,043
+  blocked (13 stateful_async + 13 sync_session + 16 v3_sync + 13
+  request_permissions entries blocked -> consistent, 0 real
+  differences).
+- Selftest: 9 new deepening44 pins; full appserver selftest
+  1058 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/appserver43).

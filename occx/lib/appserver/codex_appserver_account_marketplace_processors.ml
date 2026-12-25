@@ -2482,21 +2482,22 @@ let dispatch env state wire params : dispatch_result =
                       ("threadId", J.String thread_id);
                     ])))
   | "thread/guardianReview" -> (
-      (* turn_processor.rs thread_guardian_review *)
-      if Option.is_some (J.find "rootEvidence" params) then
-        no_notify
-          (invalid
-             "Guardian V3 recorded review does not support rootEvidence")
-      else
-        match str params "threadId" with
-        | None -> no_notify (missing "threadId")
-        | Some thread_id ->
-            if not (env.thread_exists thread_id) then
-              no_notify
-                (invalid (Printf.sprintf "thread not found: %s" thread_id))
-            else
-              no_notify
-                (invalid "Guardian review failed: no guardian session"))
+      (* turn_processor.rs thread_guardian_review: load_thread first,
+         then the Guardian V3 rootEvidence rejection; other review
+         failures wrap as internal_error "Guardian review failed". *)
+      match str params "threadId" with
+      | None -> no_notify (missing "threadId")
+      | Some thread_id ->
+          if not (env.thread_exists thread_id) then
+            no_notify
+              (invalid (Printf.sprintf "thread not found: %s" thread_id))
+          else if Option.is_some (J.find "rootEvidence" params) then
+            no_notify
+              (invalid
+                 "Guardian V3 recorded review does not support rootEvidence")
+          else
+            no_notify
+              (internal "Guardian review failed: no guardian session"))
   | "thread/prepareApprovedPlan" -> (
       match str params "attachmentPath" with
       | Some path when Filename.is_relative path ->
