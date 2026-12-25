@@ -9835,3 +9835,85 @@ still missing from the plugin field table (plugins cluster);
 the remaining FEnum fields keep their unit-variant wording
 pending their own pins; schemars shapes stay with the schema
 track.
+
+## Completeness deepening round 68 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(324 total).  One new semantic file
+(codex_config_plugins_config_toml.ml).
+
+Cluster: types.rs PluginsConfigToml typed serde surface
+(previously the round-28 FPlugins flatten field-check table,
+with PluginConfig.apps added round 67, but no decode/encode/
+Debug bodies).  Exact pins in three new checks (~95 assertion
+arms: upstream types_tests plugin-activation scenario at all
+three _default arms incl. allows_plugin matrix and round trip;
+schemars-only deny unknown keys ignored even repeated/ill-typed
+at PluginsDefaultConfig/PluginConfig/PluginMcpServerConfig/
+McpServerToolConfig level and the Rust field name
+has_unsupported_ema_auth ignored as unknown; ema_auth IgnoredAny
+presence decode for boolean/integer/string/sequence/table
+values with duplicate ema_auth erroring before its second
+value; duplicate known field before the second value decodes
+vs ill-typed first sighting, document-order first error;
+_default direct decode with duplicate _default beating buffered
+per-plugin errors and an ill-typed first _default beating the
+duplicate; flatten plugins map sorted canonical with
+exact-duplicate last-wins after decoding every sighting, same
+for mcp_servers/tools entries; NonZeroUsize output_token_limit
+zero/negative invalid-value and string/float/boolean
+invalid-type wording; string and string-list wording with
+datetime spellings decoding; AppToolApproval derive-enum
+wording at server and tool level; struct wording at every level
+incl. a-map wording for mcp_servers/apps/tools non-tables;
+Serialize _default.enabled materialized, ema_auth = true
+materialized exactly when present (renamed key, declaration
+order), None and empty mcp_servers/apps/tools skipped, empty
+enabled_tools materialized, _default first, maps sorted, round
+trip incl. ema_auth presence; derived Debug incl. HashMap
+braces and NonZeroUsize; restrict_output_token_limit matrix;
+ConfigToml wiring path+wording incl. duplicate ema_auth).
+
+Production fixes from the deepened pins:
+PluginMcpServerConfig.tools and .ema_auth were missing from the
+plugin field table entirely (registered as the round-67 long
+tail), so a plugin MCP server's per-tool approval modes and
+output_token_limit were never shape-checked -- an ill-typed or
+zero output_token_limit and a bogus approval_mode loaded
+silently (fail-open on a tool-policy surface), and a duplicate
+ema_auth was silently dropped instead of the duplicate-field
+error.  Both fields are now in the table in declaration order
+(ema_auth as FAny for the IgnoredAny decode, tools as a
+McpServerToolConfig map with the derive-enum approval check and
+FNonZero usize).  The typed PluginsConfigToml cluster decode,
+encode, Debug, allows_plugin and restrict_output_token_limit
+bodies had no bodies; all added in the new file with upstream
+semantics, reusing the round-67 AppConfig/AppToolApproval
+bodies for PluginConfig.apps.
+
+ococ overlap registration (registration only, no linking):
+ococ has no plugins-config surface.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 324, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: HashMap iteration order is unspecified
+upstream and canonicalized sorted here, including in Debug and
+encode; duplicate known fields and duplicate map keys are only
+reachable programmatically since TOML text rejects duplicate
+keys at parse; PluginsDefaultConfig and PluginConfig derive no
+Default upstream, so the default_* values are the empty-table
+decode, not a Default impl; the raw-table
+plugins_allows_plugin consumer in extensions still treats an
+ill-typed enabled as absent (only reachable on an already
+validated table); marketplaces ref_name vs the serde rename
+"ref" is still unpinned (marketplaces cluster); the remaining
+FEnum fields keep their unit-variant wording pending their own
+pins; schemars shapes stay with the schema track.

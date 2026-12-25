@@ -4608,10 +4608,27 @@ let remaining_field_checks : (string * field_check) list =
                 ( "PluginMcpServerConfig",
                   [
                     ("enabled", FBool);
+                    (* ema_auth: custom IgnoredAny decode, any
+                       value marks the retired overlay (round
+                       68; was missing, so a duplicate ema_auth
+                       was silently dropped) *)
+                    ("ema_auth", FAny);
                     ( "default_tools_approval_mode",
                       app_tool_approval_check );
                     ("enabled_tools", FStringList);
                     ("disabled_tools", FStringList);
+                    (* tools was missing too: per-tool approval
+                       modes and output_token_limit were never
+                       shape-checked (fail-open) *)
+                    ( "tools",
+                      FMapOf
+                        ( "McpServerToolConfig",
+                          [
+                            ( "approval_mode",
+                              app_tool_approval_check );
+                            ( "output_token_limit",
+                              FNonZero "usize" );
+                          ] ) );
                   ] ) );
             ("apps", FMapOf ("AppConfig", app_config_fields));
           ] ) );

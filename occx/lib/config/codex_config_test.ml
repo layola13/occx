@@ -17301,5 +17301,661 @@ all "inv" (fun src -> err src = gateway_err)
             = None));
 
 
+  check "round68 plugins config typed serde decode flatten"
+    (let module Pl = Codex_config.Codex_config_plugins_config_toml in
+     let module Apps = Codex_config.Codex_config_apps_config_toml in
+     let decode src =
+       match T.parse src with
+       | Ok v -> Pl.decode v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let field src f =
+       match decode src with Ok c -> f c | Error _ -> false
+     in
+     decode "" = Ok Pl.default_plugins_config
+     && Pl.default_plugins_default.Pl.pd_enabled
+     && Pl.default_plugin_config.Pl.pc_enabled = None
+     && not Pl.default_plugin_mcp_server.Pl.pms_has_unsupported_ema_auth
+     (* upstream types_tests scenario, all three _default arms *)
+     && List.for_all
+          (fun default_enabled ->
+            let default_config =
+              match default_enabled with
+              | None -> ""
+              | Some b -> Printf.sprintf "[_default]\nenabled=%b\n" b
+            in
+            field
+              (default_config
+             ^ "[\"empty@market\"]\n\
+                [\"mcp@market\".mcp_servers.example]\nenabled=false\n\
+                [\"approval@market\".mcp_servers.example]\n\
+                default_tools_approval_mode='approve'\n\
+                [\"enabled@market\"]\nenabled=true\n\
+                [\"disabled@market\"]\nenabled=false\n\
+                [\"remote@market\"]\n\
+                remote_plugin_id='remote-plugin-123'\n\
+                release_id='plugin-release-123'\nauto_provision=true\n")
+              (fun c ->
+                List.map
+                  (fun id ->
+                    (List.assoc id c.Pl.cfg_plugins).Pl.pc_enabled)
+                  [
+                    "empty@market";
+                    "mcp@market";
+                    "approval@market";
+                    "enabled@market";
+                    "disabled@market";
+                    "remote@market";
+                  ]
+                = [ None; None; None; Some true; Some false; None ]
+                && List.map (Pl.allows_plugin c)
+                     [
+                       "missing@market";
+                       "empty@market";
+                       "mcp@market";
+                       "approval@market";
+                       "enabled@market";
+                       "disabled@market";
+                       "remote@market";
+                     ]
+                   = (match default_enabled with
+                     | None | Some true ->
+                         [ true; true; true; true; true; false; true ]
+                     | Some false ->
+                         [ false; false; false; false; true; false; false ])
+                && Pl.decode (Pl.encode c) = Ok c))
+          [ None; Some false; Some true ]
+     (* full plugin: mcp server incl. ema_auth table value, tools,
+        apps; maps sorted canonical *)
+     && field
+          "[zeta]\nenabled=false\n[_default]\nenabled=false\n\
+           [alpha]\nremote_plugin_id='r1'\nrelease_id='rel1'\n\
+           auto_provision=false\n\
+           [alpha.mcp_servers.s2]\nenabled=true\n\
+           [alpha.mcp_servers.s1]\nenabled=false\n\
+           ema_auth={legacy=true}\n\
+           default_tools_approval_mode='writes'\n\
+           enabled_tools=['a','b']\ndisabled_tools=[]\n\
+           [alpha.mcp_servers.s1.tools.t2]\noutput_token_limit=99\n\
+           [alpha.mcp_servers.s1.tools.t1]\napproval_mode='prompt'\n\
+           output_token_limit=5\n\
+           [alpha.apps.x]\nenabled=false\n"
+          (fun c ->
+            List.map fst c.Pl.cfg_plugins = [ "alpha"; "zeta" ]
+            && (match List.assoc_opt "alpha" c.Pl.cfg_plugins with
+               | Some p ->
+                   p.Pl.pc_remote_plugin_id = Some "r1"
+                   && p.Pl.pc_release_id = Some "rel1"
+                   && p.Pl.pc_auto_provision = Some false
+                   && List.map fst p.Pl.pc_mcp_servers = [ "s1"; "s2" ]
+                   && (match List.assoc_opt "s1" p.Pl.pc_mcp_servers with
+                      | Some s ->
+                          s.Pl.pms_enabled = Some false
+                          && s.Pl.pms_has_unsupported_ema_auth
+                          && s.Pl.pms_default_tools_approval_mode
+                             = Some Apps.Writes
+                          && s.Pl.pms_enabled_tools = Some [ "a"; "b" ]
+                          && s.Pl.pms_disabled_tools = Some []
+                          && List.map fst s.Pl.pms_tools = [ "t1"; "t2" ]
+                          && (match List.assoc_opt "t1" s.Pl.pms_tools with
+                             | Some t ->
+                                 t.Pl.mst_approval_mode = Some Apps.Prompt
+                                 && t.Pl.mst_output_token_limit = Some 5L
+                             | None -> false)
+                      | None -> false)
+                   && (match List.assoc_opt "x" p.Pl.pc_apps with
+                      | Some a -> not a.Apps.ac_enabled
+                      | None -> false)
+               | None -> false)
+            && not (Pl.allows_plugin c "alpha")
+            && not (Pl.allows_plugin c "missing")
+            && not (Pl.allows_plugin c "zeta"))
+     (* unknown keys ignored at every level, repeated/ill-typed;
+        the Rust field name is not a serde key *)
+     && Pl.decode
+          (T.Table
+             [
+               ( "_default",
+                 T.Table
+                   [
+                     ("bogus", T.Integer 1L);
+                     ("bogus", T.String "x");
+                     ("enabled", T.Boolean false);
+                   ] );
+               ( "x",
+                 T.Table
+                   [
+                     ("bogus", T.Integer 1L);
+                     ("bogus", T.Boolean true);
+                     ( "mcp_servers",
+                       T.Table
+                         [
+                           ( "s",
+                             T.Table
+                               [
+                                 ("bogus", T.Integer 1L);
+                                 ("has_unsupported_ema_auth", T.Boolean true);
+                                 ( "tools",
+                                   T.Table
+                                     [
+                                       ( "t",
+                                         T.Table
+                                           [ ("bogus", T.String "y") ] );
+                                     ] );
+                               ] );
+                         ] );
+                   ] );
+             ])
+        = Ok
+            {
+              Pl.cfg_default = Some { Pl.pd_enabled = false };
+              cfg_plugins =
+                [
+                  ( "x",
+                    {
+                      Pl.default_plugin_config with
+                      Pl.pc_mcp_servers =
+                        [
+                          ( "s",
+                            {
+                              Pl.default_plugin_mcp_server with
+                              Pl.pms_tools =
+                                [ ("t", Pl.default_mcp_server_tool) ];
+                            } );
+                        ];
+                    } );
+                ];
+            }
+     (* ema_auth: any value at all marks the retired overlay *)
+     && List.for_all
+          (fun v ->
+            Pl.decode_plugin_mcp_server (T.Table [ ("ema_auth", v) ])
+            = Ok
+                {
+                  Pl.default_plugin_mcp_server with
+                  Pl.pms_has_unsupported_ema_auth = true;
+                })
+          [
+            T.Boolean false;
+            T.Integer 7L;
+            T.String "legacy";
+            T.Array [ T.Integer 1L ];
+            T.Table [ ("nested", T.Boolean true) ];
+          ]
+     (* duplicate known field before second value decodes *)
+     && Pl.decode_plugins_default
+          (T.Table
+             [ ("enabled", T.Boolean true); ("enabled", T.Integer 7L) ])
+        = Error "duplicate field `enabled`"
+     && Pl.decode_plugin_config
+          (T.Table
+             [ ("enabled", T.String "yes"); ("enabled", T.Boolean true) ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && Pl.decode_plugin_mcp_server
+          (T.Table
+             [ ("ema_auth", T.Boolean true); ("ema_auth", T.Integer 7L) ])
+        = Error "duplicate field `ema_auth`"
+     && Pl.decode_mcp_server_tool
+          (T.Table
+             [
+               ("output_token_limit", T.Integer 5L);
+               ("output_token_limit", T.Integer 0L);
+             ])
+        = Error "duplicate field `output_token_limit`"
+     && Pl.decode_plugin_config
+          (T.Table
+             [ ("mcp_servers", T.Table []); ("mcp_servers", T.Integer 7L) ])
+        = Error "duplicate field `mcp_servers`"
+     (* duplicate _default beats buffered plugin errors; ill-typed
+        first _default beats the duplicate *)
+     && Pl.decode
+          (T.Table
+             [
+               ("x", T.Table [ ("enabled", T.String "yes") ]);
+               ("_default", T.Table []);
+               ("_default", T.Integer 7L);
+             ])
+        = Error "duplicate field `_default`"
+     && Pl.decode
+          (T.Table
+             [
+               ("_default", T.Table [ ("enabled", T.String "no") ]);
+               ("_default", T.Table []);
+             ])
+        = Error "invalid type: string \"no\", expected a boolean"
+     (* flatten buffering: _default error beats earlier plugin
+        error; plugins decode in document order among themselves *)
+     && err "[x]\nenabled='yes'\n[_default]\nenabled='no'\n"
+          "invalid type: string \"no\", expected a boolean"
+     && err "[_default]\nenabled=true\n[b]\nenabled='x'\n[a]\nenabled=1\n"
+          "invalid type: string \"x\", expected a boolean"
+     (* duplicate map keys: every sighting decodes, last wins *)
+     && Pl.decode
+          (T.Table
+             [
+               ("x", T.Table [ ("enabled", T.Boolean false) ]);
+               ("x", T.Table []);
+             ])
+        = Ok
+            {
+              Pl.default_plugins_config with
+              Pl.cfg_plugins = [ ("x", Pl.default_plugin_config) ];
+            }
+     && Pl.decode
+          (T.Table
+             [
+               ("x", T.Table [ ("enabled", T.String "yes") ]);
+               ("x", T.Table []);
+             ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && Pl.decode_plugin_config
+          (T.Table
+             [
+               ( "mcp_servers",
+                 T.Table
+                   [
+                     ("s", T.Table [ ("enabled", T.Boolean false) ]);
+                     ("s", T.Table []);
+                   ] );
+             ])
+        = Ok
+            {
+              Pl.default_plugin_config with
+              Pl.pc_mcp_servers = [ ("s", Pl.default_plugin_mcp_server) ];
+            }
+     && Pl.decode_plugin_mcp_server
+          (T.Table
+             [
+               ( "tools",
+                 T.Table
+                   [
+                     ( "t",
+                       T.Table [ ("output_token_limit", T.Integer 0L) ] );
+                     ("t", T.Table []);
+                   ] );
+             ])
+        = Error
+            "invalid value: integer `0`, expected a nonzero usize"
+     (* NonZeroUsize wording *)
+     && err "[x.mcp_servers.s.tools.t]\noutput_token_limit=0\n"
+          "invalid value: integer `0`, expected a nonzero usize"
+     && err "[x.mcp_servers.s.tools.t]\noutput_token_limit=-3\n"
+          "invalid value: integer `-3`, expected a nonzero usize"
+     && err "[x.mcp_servers.s.tools.t]\noutput_token_limit='5'\n"
+          "invalid type: string \"5\", expected a nonzero usize"
+     && err "[x.mcp_servers.s.tools.t]\noutput_token_limit=1.5\n"
+          "invalid type: floating point `1.5`, expected a nonzero usize"
+     && err "[x.mcp_servers.s.tools.t]\noutput_token_limit=true\n"
+          "invalid type: boolean `true`, expected a nonzero usize"
+     (* string / string-list wording, datetime spelling decodes *)
+     && err "[x]\nremote_plugin_id=7\n"
+          "invalid type: integer `7`, expected a string"
+     && field "[x]\nremote_plugin_id=2026-01-01\n" (fun c ->
+            (List.assoc "x" c.Pl.cfg_plugins).Pl.pc_remote_plugin_id
+            = Some "2026-01-01")
+     && err "[x.mcp_servers.s]\nenabled_tools='a'\n"
+          "invalid type: string \"a\", expected a sequence"
+     && err "[x.mcp_servers.s]\nenabled_tools=[7]\n"
+          "invalid type: integer `7`, expected a string"
+     && err "[x.mcp_servers.s]\ndisabled_tools=[true]\n"
+          "invalid type: boolean `true`, expected a string"
+     && field "[x.mcp_servers.s]\nenabled_tools=[2026-01-01]\n" (fun c ->
+            match
+              List.assoc_opt "s"
+                (List.assoc "x" c.Pl.cfg_plugins).Pl.pc_mcp_servers
+            with
+            | Some s -> s.Pl.pms_enabled_tools = Some [ "2026-01-01" ]
+            | None -> false)
+     (* derive-enum approval wording at server and tool level *)
+     && err "[x.mcp_servers.s]\ndefault_tools_approval_mode='bogus'\n"
+          "unknown variant `bogus`, expected one of `auto`, `prompt`, \
+           `writes`, `approve`"
+     && err "[x.mcp_servers.s]\ndefault_tools_approval_mode=7\n"
+          "invalid type: integer `7`, expected enum AppToolApproval"
+     && err "[x.mcp_servers.s.tools.t]\napproval_mode=[]\n"
+          "invalid type: sequence, expected enum AppToolApproval"
+     (* document order inside a plugin / server *)
+     && err "[x]\nenabled='yes'\nauto_provision=1\n"
+          "invalid type: string \"yes\", expected a boolean"
+     && err "[x]\nauto_provision=1\nenabled='yes'\n"
+          "invalid type: integer `1`, expected a boolean"
+     && err "[x.mcp_servers.s]\nenabled_tools=[7]\nenabled='yes'\n"
+          "invalid type: integer `7`, expected a string"
+     (* struct / map wording at every level *)
+     && Pl.decode (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct PluginsConfigToml"
+     && Pl.decode_plugins_default (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             PluginsDefaultConfig"
+     && Pl.decode_plugin_config (T.Array [])
+        = Error "invalid type: sequence, expected struct PluginConfig"
+     && Pl.decode_plugin_mcp_server (T.Boolean true)
+        = Error
+            "invalid type: boolean `true`, expected struct \
+             PluginMcpServerConfig"
+     && Pl.decode_mcp_server_tool (T.Array [])
+        = Error "invalid type: sequence, expected struct McpServerToolConfig"
+     && err "x=5\n" "invalid type: integer `5`, expected struct PluginConfig"
+     && err "_default=5\n"
+          "invalid type: integer `5`, expected struct PluginsDefaultConfig"
+     && err "[x]\nmcp_servers=5\n" "invalid type: integer `5`, expected a map"
+     && err "[x]\napps=5\n" "invalid type: integer `5`, expected a map"
+     && err "[x.mcp_servers.s]\ntools=5\n"
+          "invalid type: integer `5`, expected a map"
+     && err "[x.mcp_servers]\ns=5\n"
+          "invalid type: integer `5`, expected struct PluginMcpServerConfig"
+     && err "[x.mcp_servers.s.tools]\nt=5\n"
+          "invalid type: integer `5`, expected struct McpServerToolConfig"
+     && err "[x.apps]\nx=5\n"
+          "invalid type: integer `5`, expected struct AppConfig");
+
+  check "round68 plugins encode debug restrict"
+    (let module Pl = Codex_config.Codex_config_plugins_config_toml in
+     let module Apps = Codex_config.Codex_config_apps_config_toml in
+     (* Serialize: _default.enabled materializes, None and empty
+        maps skip, declaration order, _default first, maps sorted *)
+     Pl.encode Pl.default_plugins_config = T.Table []
+     && Pl.encode_plugins_default Pl.default_plugins_default
+        = T.Table [ ("enabled", T.Boolean true) ]
+     && Pl.encode_plugin_config Pl.default_plugin_config = T.Table []
+     && Pl.encode_plugin_mcp_server Pl.default_plugin_mcp_server
+        = T.Table []
+     && Pl.encode_mcp_server_tool Pl.default_mcp_server_tool = T.Table []
+     && Pl.encode
+          {
+            Pl.cfg_default = Some { Pl.pd_enabled = false };
+            cfg_plugins =
+              [
+                ("zeta", Pl.default_plugin_config);
+                ( "alpha",
+                  {
+                    Pl.pc_enabled = Some true;
+                    pc_remote_plugin_id = Some "r1";
+                    pc_release_id = None;
+                    pc_auto_provision = Some false;
+                    pc_mcp_servers =
+                      [
+                        ( "s",
+                          {
+                            Pl.pms_enabled = Some false;
+                            pms_has_unsupported_ema_auth = true;
+                            pms_default_tools_approval_mode =
+                              Some Apps.Approve;
+                            pms_enabled_tools = Some [];
+                            pms_disabled_tools = Some [ "d" ];
+                            pms_tools =
+                              [
+                                ( "t",
+                                  {
+                                    Pl.mst_approval_mode = Some Apps.Auto;
+                                    mst_output_token_limit = Some 5L;
+                                  } );
+                              ];
+                          } );
+                      ];
+                    pc_apps = [ ("x", Apps.default_app_config) ];
+                  } );
+              ];
+          }
+        = T.Table
+            [
+              ("_default", T.Table [ ("enabled", T.Boolean false) ]);
+              ( "alpha",
+                T.Table
+                  [
+                    ("enabled", T.Boolean true);
+                    ("remote_plugin_id", T.String "r1");
+                    ("auto_provision", T.Boolean false);
+                    ( "mcp_servers",
+                      T.Table
+                        [
+                          ( "s",
+                            T.Table
+                              [
+                                ("enabled", T.Boolean false);
+                                ("ema_auth", T.Boolean true);
+                                ( "default_tools_approval_mode",
+                                  T.String "approve" );
+                                ("enabled_tools", T.Array []);
+                                ( "disabled_tools",
+                                  T.Array [ T.String "d" ] );
+                                ( "tools",
+                                  T.Table
+                                    [
+                                      ( "t",
+                                        T.Table
+                                          [
+                                            ( "approval_mode",
+                                              T.String "auto" );
+                                            ( "output_token_limit",
+                                              T.Integer 5L );
+                                          ] );
+                                    ] );
+                              ] );
+                        ] );
+                    ( "apps",
+                      T.Table
+                        [
+                          ( "x",
+                            T.Table [ ("enabled", T.Boolean true) ] );
+                        ] );
+                  ] );
+              ("zeta", T.Table []);
+            ]
+     (* ema_auth round trip: presence encodes as true, decodes
+        back to presence; absence stays absent *)
+     && (match
+           T.parse
+             "[_default]\nenabled=false\n[x.mcp_servers.s]\n\
+              ema_auth={legacy=1}\n[x.mcp_servers.s.tools.t]\n\
+              output_token_limit=5\n"
+         with
+        | Ok v -> (
+            match Pl.decode v with
+            | Ok c -> Pl.decode (Pl.encode c) = Ok c
+            | Error _ -> false)
+        | Error _ -> false)
+     (* derived Debug *)
+     && Pl.debug Pl.default_plugins_config
+        = "PluginsConfigToml { default: None, plugins: {} }"
+     && Pl.debug_plugins_default Pl.default_plugins_default
+        = "PluginsDefaultConfig { enabled: true }"
+     && Pl.debug_mcp_server_tool
+          {
+            Pl.mst_approval_mode = Some Apps.Writes;
+            mst_output_token_limit = Some 5L;
+          }
+        = "McpServerToolConfig { approval_mode: Some(Writes), \
+           output_token_limit: Some(5) }"
+     && Pl.debug_plugin_mcp_server
+          {
+            Pl.default_plugin_mcp_server with
+            Pl.pms_has_unsupported_ema_auth = true;
+            pms_enabled_tools = Some [ "a" ];
+          }
+        = "PluginMcpServerConfig { enabled: None, \
+           has_unsupported_ema_auth: true, \
+           default_tools_approval_mode: None, enabled_tools: \
+           Some([\"a\"]), disabled_tools: None, tools: {} }"
+     && Pl.debug
+          {
+            Pl.cfg_default = Some { Pl.pd_enabled = false };
+            cfg_plugins =
+              [
+                ( "x",
+                  {
+                    Pl.default_plugin_config with
+                    Pl.pc_enabled = Some true;
+                    pc_remote_plugin_id = Some "r1";
+                  } );
+              ];
+          }
+        = "PluginsConfigToml { default: Some(PluginsDefaultConfig { \
+           enabled: false }), plugins: {\"x\": PluginConfig { enabled: \
+           Some(true), remote_plugin_id: Some(\"r1\"), release_id: \
+           None, auto_provision: None, mcp_servers: {}, apps: {} }} }"
+     (* restrict_output_token_limit matrix *)
+     && Pl.restrict_output_token_limit Pl.default_mcp_server_tool None
+        = Pl.default_mcp_server_tool
+     && (Pl.restrict_output_token_limit Pl.default_mcp_server_tool
+           (Some 10L))
+          .Pl.mst_output_token_limit
+        = Some 10L
+     && (Pl.restrict_output_token_limit
+           {
+             Pl.mst_approval_mode = Some Apps.Prompt;
+             mst_output_token_limit = Some 10L;
+           }
+           None)
+        = {
+            Pl.mst_approval_mode = Some Apps.Prompt;
+            mst_output_token_limit = Some 10L;
+          }
+     && (Pl.restrict_output_token_limit
+           {
+             Pl.default_mcp_server_tool with
+             Pl.mst_output_token_limit = Some 10L;
+           }
+           (Some 4L))
+          .Pl.mst_output_token_limit
+        = Some 4L
+     && (Pl.restrict_output_token_limit
+           {
+             Pl.default_mcp_server_tool with
+             Pl.mst_output_token_limit = Some 4L;
+           }
+           (Some 10L))
+          .Pl.mst_output_token_limit
+        = Some 4L
+     && (Pl.restrict_output_token_limit
+           {
+             Pl.default_mcp_server_tool with
+             Pl.mst_output_token_limit = Some 4L;
+           }
+           (Some 4L))
+          .Pl.mst_output_token_limit
+        = Some 4L);
+
+  check "round68 plugins config wiring"
+    (let err_path src =
+       match T.parse src with
+       | Ok v -> (
+           match Ty.decode v with
+           | Error e -> Some (e.Ty.path, e.Ty.message)
+           | Ok _ -> None)
+       | Error _ -> None
+     in
+     err_path "plugins=7\n"
+     = Some
+         ( [ "plugins" ],
+           "invalid type: integer `7`, expected struct PluginsConfigToml" )
+     && err_path "[plugins._default]\nenabled='no'\n"
+        = Some
+            ( [ "plugins"; "_default"; "enabled" ],
+              "invalid type: string \"no\", expected a boolean" )
+     && err_path "[plugins._default]\nbogus=1\n" = None
+     && err_path "[plugins.x]\nenabled='yes'\n"
+        = Some
+            ( [ "plugins" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     && err_path "[plugins.x]\nremote_plugin_id=7\n"
+        = Some
+            ( [ "plugins" ], "invalid type: integer `7`, expected a string" )
+     && err_path "[plugins.x]\nauto_provision='yes'\n"
+        = Some
+            ( [ "plugins" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     (* tools / ema_auth were missing from the plugin field table:
+        per-tool policy was never shape-checked (fail-open) *)
+     && err_path "[plugins.x.mcp_servers.s.tools.t]\napproval_mode=7\n"
+        = Some
+            ( [ "plugins" ],
+              "invalid type: integer `7`, expected enum AppToolApproval" )
+     && err_path
+          "[plugins.x.mcp_servers.s.tools.t]\napproval_mode='bogus'\n"
+        = Some
+            ( [ "plugins" ],
+              "unknown variant `bogus`, expected one of `auto`, \
+               `prompt`, `writes`, `approve`" )
+     && err_path "[plugins.x.mcp_servers.s.tools.t]\noutput_token_limit=0\n"
+        = Some
+            ( [ "plugins" ],
+              "invalid value: integer `0`, expected a nonzero usize" )
+     && err_path
+          "[plugins.x.mcp_servers.s.tools.t]\noutput_token_limit=-1\n"
+        = Some
+            ( [ "plugins" ],
+              "invalid value: integer `-1`, expected a nonzero usize" )
+     && err_path
+          "[plugins.x.mcp_servers.s.tools.t]\noutput_token_limit='5'\n"
+        = Some
+            ( [ "plugins" ],
+              "invalid type: string \"5\", expected a nonzero usize" )
+     && err_path "[plugins.x.mcp_servers.s.tools]\nt=5\n"
+        = Some
+            ( [ "plugins" ],
+              "invalid type: integer `5`, expected struct \
+               McpServerToolConfig" )
+     && err_path "[plugins.x.mcp_servers.s]\ntools=5\n"
+        = Some ([ "plugins" ], "invalid type: integer `5`, expected a map")
+     && err_path "[plugins.x]\nmcp_servers=5\n"
+        = Some ([ "plugins" ], "invalid type: integer `5`, expected a map")
+     && err_path "[plugins.x.mcp_servers]\ns=5\n"
+        = Some
+            ( [ "plugins" ],
+              "invalid type: integer `5`, expected struct \
+               PluginMcpServerConfig" )
+     && err_path "[plugins.x.mcp_servers.s]\nema_auth={legacy=1}\n" = None
+     && err_path "[plugins.x.mcp_servers.s]\nema_auth=false\n" = None
+     && err_path
+          "[plugins.x.mcp_servers.s]\nhas_unsupported_ema_auth=true\n"
+        = None
+     && err_path "[plugins.x.mcp_servers.s]\nenabled_tools=[7]\n"
+        = Some
+            ( [ "plugins" ], "invalid type: integer `7`, expected a string" )
+     && err_path "[plugins.x.mcp_servers.s]\ndisabled_tools='a'\n"
+        = Some
+            ( [ "plugins" ],
+              "invalid type: string \"a\", expected a sequence" )
+     (* duplicate ema_auth through Ty.decode (programmatic; TOML
+        text rejects duplicate keys at parse) *)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "plugins",
+                    T.Table
+                      [
+                        ( "x",
+                          T.Table
+                            [
+                              ( "mcp_servers",
+                                T.Table
+                                  [
+                                    ( "s",
+                                      T.Table
+                                        [
+                                          ("ema_auth", T.Boolean true);
+                                          ("ema_auth", T.Integer 7L);
+                                        ] );
+                                  ] );
+                            ] );
+                      ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "plugins" ]
+            && e.Ty.message = "duplicate field `ema_auth`"
+        | Ok _ -> false)
+     && err_path
+          "[plugins._default]\nenabled=false\n[plugins.x]\nenabled=true\n\
+           [plugins.x.mcp_servers.s]\nema_auth={legacy=1}\n\
+           [plugins.x.mcp_servers.s.tools.t]\napproval_mode='approve'\n\
+           output_token_limit=5\n[plugins.x.apps.y]\nenabled=false\n"
+        = None);
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
