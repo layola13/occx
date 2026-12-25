@@ -487,7 +487,7 @@ let rec run_turn session prompt =
       then (
         poll_input session;
         let now = Unix.gettimeofday () in
-        if now -. !last_paint > 0.25 then (
+        if now -. !last_paint > 0.1 then (
           last_paint := now;
           session.spinner_frame <- session.spinner_frame + 1;
           paint session));

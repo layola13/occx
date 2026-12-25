@@ -972,11 +972,41 @@ let style_override_lines lines : styled_line list =
           in
           find 0
         in
-        let word_style =
-          if glyph = "" then default_style else dim_style
+        (* shimmer.rs sweep: 2s period, padding 10, band
+           half-width 5, cosine intensity; non-truecolor
+           fallback dim/plain/bold by level.  Reduced motion
+           (no glyph) keeps the plain word. *)
+        let word_spans =
+          if glyph = "" then [ span word ]
+          else
+            let chars = List.init (String.length word) (String.get word) in
+            let period = List.length chars + 20 in
+            let pos =
+              int_of_float
+                (mod_float (Unix.gettimeofday ()) 2.0 /. 2.0
+                 *. float_of_int period)
+            in
+            List.mapi
+              (fun i c ->
+                let dist = abs (i + 10 - pos) in
+                let t =
+                  if dist <= 5 then
+                    0.5
+                    *. (1.0
+                        +. cos
+                             (Float.pi *. float_of_int dist /. 5.0))
+                  else 0.0
+                in
+                let style =
+                  if t < 0.2 then dim_style
+                  else if t < 0.6 then default_style
+                  else bold_style
+                in
+                span ~style (String.make 1 c))
+              chars
         in
         pair_of_spans
-          ([ span glyph; span ~style:word_style word; span " ";
+          ([ span glyph ] @ word_spans @ [ span " ";
              span ~style:dim_style
                (String.sub tail 1 (esc_at - 1));
              span

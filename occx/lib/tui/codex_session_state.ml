@@ -234,6 +234,8 @@ type session = {
   mutable model_warning_added : bool;
   mutable selection : Codex_selection_surface.state;
   mutable last_plain_lines : string list;
+  mutable last_painted_lines : string list;
+  mutable last_painted_cursor : int * int;
   mutable goal : (string * float) option;
   mutable exit_arm_until : float;
   mutable elicitation_active : bool;
@@ -479,7 +481,41 @@ let paint_screen session screen =
                 ~styled)
             screen.screen_styled_lines }
   in
-  write session (Codex_render.paint_screen screen)
+  (* Incremental paint: only changed rows are rewritten
+     (upstream ratatui diffing); a full-screen rewrite per
+     animation tick flickers.  Unchanged frame = no bytes. *)
+  let lines = screen.Codex_render.screen_styled_lines in
+  let cursor =
+    (screen.Codex_render.screen_cursor_row,
+     screen.Codex_render.screen_cursor_col)
+  in
+  if lines = session.last_painted_lines
+     && cursor = session.last_painted_cursor
+  then ()
+  else if
+    List.length lines = List.length session.last_painted_lines
+    && session.last_painted_lines <> []
+  then (
+    let buf = Buffer.create 1024 in
+    Buffer.add_string buf Codex_terminal.sync_output_begin;
+    Buffer.add_string buf Codex_terminal.hide_cursor;
+    List.iteri
+      (fun i (old_line, line) ->
+        if old_line <> line then
+          Buffer.add_string buf
+            (Printf.sprintf "\x1b[%d;1H\x1b[2K%s" (i + 1) line))
+      (List.combine session.last_painted_lines lines);
+    Buffer.add_string buf
+      (Printf.sprintf "\x1b[%d;%dH" (fst cursor + 1) (snd cursor + 1));
+    Buffer.add_string buf Codex_terminal.show_cursor;
+    Buffer.add_string buf Codex_terminal.sync_output_end;
+    session.last_painted_lines <- lines;
+    session.last_painted_cursor <- cursor;
+    write session (Buffer.contents buf))
+  else (
+    session.last_painted_lines <- lines;
+    session.last_painted_cursor <- cursor;
+    write session (Codex_render.paint_screen screen))
 
 (* Turn tips (entry 43/55): working tip after 30s,
    completion tip every 3rd completed turn (max 2),
@@ -665,10 +701,16 @@ let paint session =
                  in
                  let working =
                    if animations then
+                     (* motion.rs animated_activity_indicator:
+                        600ms blink phases, \xe2\x80\xa2 on / \xe2\x97\xa6 dim off *)
                      let glyph =
-                       if session.spinner_frame mod 2 = 0 then
-                         "\xe2\x97\xa6"
-                       else "\xe2\x80\xa2"
+                       let phase =
+                         int_of_float
+                           ((Unix.gettimeofday () -. started) *. 1000.0)
+                         / 600
+                       in
+                       if phase mod 2 = 0 then "\xe2\x80\xa2"
+                       else "\xe2\x97\xa6"
                      in
                      Printf.sprintf
                        "%s Working (%ds \xe2\x80\xa2 esc to interrupt)"
