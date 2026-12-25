@@ -678,3 +678,52 @@ with readStateConflict data and change nothing; previously the
 receipt was silently overwritten).  Live listener timers, core
 history truncation/injection, sqlite/rollout persistence, model
 turns and the remote store stay behind these decisions.
+Deepening round 49 (plugin/app catalog sync, plugin share,
+marketplace upgrade, app list/read/installed, plugin uninstall;
+appserver round48 dispatch): executable decision core for all
+11 blocked plugin_list.rs, all 9 blocked plugin_share.rs, all 8
+blocked marketplace_upgrade.rs, all 7 blocked app_list.rs, all
+6 blocked app_read.rs, all 5 blocked app_installed.rs and all 5
+blocked plugin_uninstall.rs entries in
+`codex_appserver_plugin_app_catalog_sync_semantics.ml` (startup
+bundle download without discovery or config entry, remote
+bundle sync upgrade/remove/keep, force-refetch waiting on a
+same-path local upgrade to 1.1.0, hook trust hashes on install
+with disabled hooks staying disabled, trust-write failure
+staying untrusted, pending-hook trust on sync in 3 cases with
+no changed plugins or skills/changed, startup executor-hook
+verification, modified hook listed during pending verification,
+share feature gates with both features default on, save
+validation order sharing-gate/remote-id/access-policy-on-create/
+LISTED/workspace-target, access-policy forwarding, checkout
+personal marketplace entry with non-share rejection and cleanup
+on marketplace-update failure, updateTargets replace/publish,
+delete empty response, marketplace upgrade all/named selection
+with config preserved, first-list new-version-only installs,
+automatic-upgrade git isolation in user-config and
+invalid-config-fallback cases vs explicit-install preservation,
+installed-revision reuse without private revision, app/list
+both-lists loading order with directory updates after accessible
+data, force-refetch cache patching and failure retention,
+plugin apps for ChatGPT and external ChatGPT auth, app-only
+tools accessible, app/read display names without MCP,
+metadata-only refetch, fresh-cache failure retention, network
+and account policy preservation, effective thread config,
+installed tools-snapshot-only force refresh with failure
+retention and thread/threadless live-tool updates, uninstall
+plugin-id classification, detail-fetch failure before POST,
+cache/config removal, analytics, detail-scope cache namespace,
+cloud write when remote plugins enabled); generic-note modules
+stay 0, all 300 inventory modules stay Partial, census verdicts
+advance 2,577 consistent / 842 blocked -> 2,628 consistent /
+791 blocked (51 blocked -> consistent, 0 real differences).
+Production deviations fixed: plugin/uninstall now rejects ids
+that are neither a parseable plugin@marketplace key nor a valid
+remote plugin id with -32600 "invalid remote plugin id"
+(previously any id silently succeeded); plugin/share/* now
+validates in upstream order and, both sharing features
+defaulting on, a valid request reaches the remote-service
+ChatGPT-auth error instead of always reporting sharing
+disabled/not enabled.  Live remote catalog, bundle install,
+OAuth, git clone/upgrade, connector directory/cache and
+filesystem mutation stay behind these decisions.

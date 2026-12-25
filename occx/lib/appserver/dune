@@ -117,6 +117,7 @@
   codex_appserver_compaction_multi_agent_web_search_semantics
   codex_appserver_command_exec_config_server_fs_semantics
   codex_appserver_thread_unsubscribe_revert_read_inject_semantics
+  codex_appserver_plugin_app_catalog_sync_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

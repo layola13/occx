@@ -6887,3 +6887,49 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 8 new deepening48 pins; full appserver selftest
   1086 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/app47).
+
+## Deepening round 49 (plugin/app catalog sync, share, marketplace upgrade, uninstall)
+
+- New `codex_appserver_plugin_app_catalog_sync_semantics.ml`
+  (7 transcribed modules): plugin-id classification
+  (remote-id charset, plugin@marketplace segment rules),
+  startup bundle download without discovery/config entry,
+  bundle sync upgrade/remove/keep, force-refetch same-path
+  upgrade, hook trust on install/sync/startup with write-failure
+  staying untrusted and modified hooks during pending
+  verification, share gates (Plugins vs PluginSharing, both
+  default on) and save validation order, access-policy
+  forwarding, checkout entry/non-share rejection/failure
+  cleanup, updateTargets/delete decisions, marketplace upgrade
+  all/named selection, first-list new-version installs,
+  automatic git isolation vs explicit preservation,
+  installed-revision reuse, app/list loading order and cache
+  patching/retention, plugin-app and app-only-tool inclusion,
+  app/read metadata refetch and policy preservation,
+  app/installed snapshot refresh scope and retention, uninstall
+  detail-before-POST, cache/config removal, analytics,
+  detail-scope namespace and cloud write.  Live remote catalog,
+  bundle install, OAuth, git, connector directory/cache and
+  filesystem mutation stay behind these decisions.  ococ
+  overlap (opencode plugin loading; no app-server plugin/share,
+  marketplace/upgrade or app dispatch) registered only.
+- Production deviations fixed: `plugin/uninstall` rejects an
+  id that is neither a parseable `<plugin>@<marketplace>` key
+  nor a valid remote plugin id with -32600 "invalid remote
+  plugin id" (previously any id silently succeeded);
+  `plugin/share/*` validates in upstream order (remote id,
+  access-policy-on-create, LISTED, workspace targets) and a
+  valid request reaches the per-method remote-service
+  ChatGPT-auth error instead of always reporting sharing
+  disabled/not enabled.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,577 consistent / 842 blocked -> 2,628 consistent / 791
+  blocked (11 plugin_list + 9 plugin_share + 8
+  marketplace_upgrade + 7 app_list + 6 app_read + 5
+  app_installed + 5 plugin_uninstall entries blocked ->
+  consistent, 0 real differences).
+- Selftest: 8 new deepening49 pins; full appserver selftest
+  1094 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/appserver48).

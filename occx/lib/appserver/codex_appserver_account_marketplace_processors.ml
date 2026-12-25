@@ -1882,37 +1882,106 @@ let dispatch env state wire params : dispatch_result =
                       name))
           | None -> no_notify (missing "remoteMarketplaceName")))
   | "plugin/share/save" -> (
-      (* validation order from plugins.rs plugin_share_save *)
+      (* plugins.rs plugin_share_save_response order: Plugins and
+         PluginSharing features both default on, so the gates
+         pass; then remote-id shape, access-policy-only-on-create,
+         LISTED, workspace targets; a valid request reaches the
+         remote share service, which needs ChatGPT auth. *)
       let discoverability = str params "discoverability" in
       let targets = array_field params "shareTargets" in
+      let has_share_targets =
+        match J.find "shareTargets" params with
+        | Some J.Null | None -> false
+        | Some _ -> true
+      in
       let has_workspace_principal =
         List.exists
           (fun t -> J.string_field "principalType" t = Some "workspace")
           targets
       in
-      if has_workspace_principal then
-        no_notify
-          (invalid
-             "shareTargets cannot include workspace principals; use \
-              discoverability UNLISTED for workspace link access")
-      else if discoverability = Some "LISTED" then
-        no_notify
-          (invalid
-             "discoverability LISTED is not supported for \
-              plugin/share/save; use UNLISTED or PRIVATE")
+      let remote_plugin_id = str params "remotePluginId" in
+      if
+        match remote_plugin_id with
+        | Some id ->
+            not
+              (Codex_appserver_plugin_app_catalog_sync_semantics
+               .valid_remote_plugin_id id)
+        | None -> false
+      then no_notify (invalid "invalid remote plugin id")
       else if
-        Option.is_some (str params "remotePluginId")
-        && (Option.is_some discoverability || targets <> [])
+        Option.is_some remote_plugin_id
+        && (Option.is_some discoverability || has_share_targets)
       then
         no_notify
           (invalid
              "discoverability and shareTargets are only supported when \
               creating a plugin share; use plugin/share/updateTargets to \
               update share settings")
-      else no_notify (invalid "plugin sharing is disabled"))
-  | "plugin/share/updateTargets" | "plugin/share/list"
-  | "plugin/share/checkout" | "plugin/share/delete" ->
-      no_notify (invalid "plugin sharing is not enabled")
+      else if discoverability = Some "LISTED" then
+        no_notify
+          (invalid
+             "discoverability LISTED is not supported for \
+              plugin/share/save; use UNLISTED or PRIVATE")
+      else if has_workspace_principal then
+        no_notify
+          (invalid
+             "shareTargets cannot include workspace principals; use \
+              discoverability UNLISTED for workspace link access")
+      else
+        no_notify
+          (invalid
+             "save remote plugin share: chatgpt authentication required \
+              for remote plugin catalog"))
+  | "plugin/share/updateTargets" -> (
+      (* plugins.rs plugin_share_update_targets_response: remote
+         id shape, then workspace targets, then remote service. *)
+      let targets = array_field params "shareTargets" in
+      match str params "remotePluginId" with
+      | Some id
+        when Codex_appserver_plugin_app_catalog_sync_semantics
+             .valid_remote_plugin_id id ->
+          if
+            List.exists
+              (fun t -> J.string_field "principalType" t = Some "workspace")
+              targets
+          then
+            no_notify
+              (invalid
+                 "shareTargets cannot include workspace principals; use \
+                  discoverability UNLISTED for workspace link access")
+          else
+            no_notify
+              (invalid
+                 "update remote plugin share targets: chatgpt \
+                  authentication required for remote plugin catalog")
+      | _ -> no_notify (invalid "invalid remote plugin id"))
+  | "plugin/share/checkout" -> (
+      match str params "remotePluginId" with
+      | Some id
+        when Codex_appserver_plugin_app_catalog_sync_semantics
+             .valid_remote_plugin_id id ->
+          no_notify
+            (invalid
+               "checkout plugin share: chatgpt authentication required \
+                for remote plugin catalog")
+      | _ -> no_notify (invalid "invalid remote plugin id"))
+  | "plugin/share/delete" -> (
+      (* delete gates only on Feature::Plugins (default on), not
+         PluginSharing. *)
+      match str params "remotePluginId" with
+      | Some id
+        when Codex_appserver_plugin_app_catalog_sync_semantics
+             .valid_remote_plugin_id id ->
+          no_notify
+            (invalid
+               "delete remote plugin share: chatgpt authentication \
+                required for remote plugin catalog")
+      | _ -> no_notify (invalid "invalid remote plugin id"))
+  | "plugin/share/list" ->
+      no_notify
+        (invalid
+           "list remote plugin shares: chatgpt authentication required \
+            for remote plugin catalog")
   | "app/read" ->
       (* apps.rs AppsReadParams: at most 100 ids, dedupe keeping
          first-request order; unknown ids land in missingAppIds. *)
@@ -1967,11 +2036,22 @@ let dispatch env state wire params : dispatch_result =
                                          `%s` not found"
                           plugin_name)))))
   | "plugin/uninstall" -> (
+      (* plugins.rs plugin_uninstall_response: an id that is
+         neither a parseable <plugin>@<marketplace> key nor a
+         valid remote plugin id is rejected up front. *)
       match str params "pluginId" with
       | None -> no_notify (missing "pluginId")
-      | Some plugin_id ->
-          Hashtbl.remove state.installed_plugins plugin_id;
-          no_notify empty)
+      | Some plugin_id -> (
+          match
+            Codex_appserver_plugin_app_catalog_sync_semantics
+            .uninstall_route plugin_id
+          with
+          | Codex_appserver_plugin_app_catalog_sync_semantics
+            .Reject_invalid_remote_id ->
+              no_notify (invalid "invalid remote plugin id")
+          | Remote | Local ->
+              Hashtbl.remove state.installed_plugins plugin_id;
+              no_notify empty))
   (* ----- realtime ----- *)
   | "thread/realtime/list" -> (
       match str params "threadId" with

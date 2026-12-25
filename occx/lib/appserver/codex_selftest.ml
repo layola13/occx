@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2577 && V.blocked_count = 842
+     (V.consistent_count = 2628 && V.blocked_count = 791
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -24818,6 +24818,183 @@ for line in sys.stdin:
       && J.string_field "message" error = Some "read state changed"
       && J.string_field "reason" data = Some "readStateConflict"
       && J.find "readState" data <> None));
+
+
+  (* deepening round 49: plugin/app catalog sync, share,
+     marketplace upgrade, uninstall *)
+  (let module T =
+     Codex_appserver.Codex_appserver_plugin_app_catalog_sync_semantics
+   in
+   check_eq "deepening49 modules transcribed" "7"
+     (string_of_int (List.length T.transcribed_modules));
+   check "plugin id classification and uninstall routing"
+     (T.valid_remote_plugin_id "plugins_123"
+      && T.valid_remote_plugin_id "a-b_c~d"
+      && not (T.valid_remote_plugin_id "")
+      && not (T.valid_remote_plugin_id "demo@codex-curated")
+      && not (T.valid_remote_plugin_id "bad id!")
+      && T.parse_plugin_id "demo@codex-curated"
+         = Some ("demo", "codex-curated")
+      && T.parse_plugin_id "my.plugin@mkt" = Some ("my.plugin", "mkt")
+      && T.parse_plugin_id ".hidden@mkt" = None
+      && T.parse_plugin_id "demo@bad.mkt" = None
+      && T.parse_plugin_id "demo@" = None
+      && T.parse_plugin_id "a@b@c" = None
+      && T.uninstall_route "bad id!" = T.Reject_invalid_remote_id
+      && T.uninstall_route "" = T.Reject_invalid_remote_id
+      && T.uninstall_route "plugins_123" = T.Remote
+      && T.uninstall_route "demo@codex-curated" = T.Local
+      && T.invalid_remote_plugin_id_error
+         = (-32600, "invalid remote plugin id"));
+   check "plugin list bundle sync hook trust pending verification"
+     (not T.startup_bundle_writes_config_entry
+      && T.startup_bundle_marketplace = "openai-curated-remote"
+      && T.bundle_sync_action ~installed_version:"1.0"
+           ~remote_version:"1.1" ~still_installed:true
+         = T.Upgrade_bundle
+      && T.bundle_sync_action ~installed_version:"1.0"
+           ~remote_version:"1.0" ~still_installed:false
+         = T.Remove_bundle
+      && T.bundle_sync_action ~installed_version:"1.0"
+           ~remote_version:"1.0" ~still_installed:true
+         = T.Keep_bundle
+      && T.force_refetch_upgraded_version = "1.1.0"
+      && T.hook_trust_on_install ~write_succeeds:true
+         = T.Trusted_with_hashes
+      && T.hook_trust_on_install ~write_succeeds:false
+         = T.Stays_untrusted
+      && not T.trust_write_failure_writes_trusted_hash
+      && T.disabled_hook_stays_disabled
+      && List.length T.pending_hook_sync_cases = 3
+      && T.pending_hook_sync_changed_plugins = []
+      && not T.pending_hook_sync_notifies_skills_changed
+      && T.startup_verifies_pending_executor_hooks
+      && T.pending_verification_hook_count = 1
+      && T.pending_verification_trust_status = "modified");
+   check "plugin share gates validation order checkout cleanup"
+     (T.plugins_feature_default && T.plugin_sharing_feature_default
+      && T.share_method_gates_on_sharing "plugin/share/save"
+      && T.share_method_gates_on_sharing "plugin/share/checkout"
+      && not (T.share_method_gates_on_sharing "plugin/share/list")
+      && not (T.share_method_gates_on_sharing "plugin/share/delete")
+      && T.share_save_rejection ~sharing_enabled:false
+           ~remote_plugin_id:(Some "bad id") ~discoverability:None
+           ~has_share_targets:false ~has_workspace_target:false
+         = Some T.Sharing_disabled
+      && T.share_save_rejection ~sharing_enabled:true
+           ~remote_plugin_id:(Some "bad id")
+           ~discoverability:(Some "LISTED") ~has_share_targets:true
+           ~has_workspace_target:true
+         = Some T.Invalid_remote_id
+      && T.share_save_rejection ~sharing_enabled:true
+           ~remote_plugin_id:(Some "plugins_123")
+           ~discoverability:(Some "LISTED") ~has_share_targets:false
+           ~has_workspace_target:true
+         = Some T.Access_policy_for_existing
+      && T.share_save_rejection ~sharing_enabled:true
+           ~remote_plugin_id:None ~discoverability:(Some "LISTED")
+           ~has_share_targets:false ~has_workspace_target:true
+         = Some T.Listed_not_supported
+      && T.share_save_rejection ~sharing_enabled:true
+           ~remote_plugin_id:None
+           ~discoverability:(Some "UNLISTED") ~has_share_targets:true
+           ~has_workspace_target:true
+         = Some T.Workspace_target
+      && T.share_save_rejection ~sharing_enabled:true
+           ~remote_plugin_id:None
+           ~discoverability:(Some "UNLISTED") ~has_share_targets:true
+           ~has_workspace_target:false
+         = None
+      && T.share_save_forwards_access_policy
+      && T.share_checkout_failure_cleans_up_path
+      && not T.share_checkout_non_share_writes_path
+      && T.share_delete_response_empty
+      && T.share_auth_error_context "plugin/share/save"
+         = "save remote plugin share");
+   check "marketplace upgrade selection isolation revision reuse"
+     (T.upgrade_selection ~configured:[ "debug"; "tools" ] ~named:None
+      = [ "debug"; "tools" ]
+      && T.upgrade_selection ~configured:[ "debug"; "tools" ]
+           ~named:(Some "debug")
+         = [ "debug" ]
+      && T.upgrade_preserves_config
+      && T.first_list_installs_only_new_versions
+      && not T.automatic_upgrade_honors_user_git_config
+      && T.explicit_install_preserves_git_config
+      && List.length T.automatic_upgrade_cases = 2
+      && T.upgrade_advertises_installed_revision
+      && not T.upgrade_advertises_private_revision);
+   check "app list read installed loading cache policy decisions"
+     (T.app_list_waits_for_both_lists
+      && not T.app_list_directory_update_before_accessible
+      && T.app_list_force_refetch_patches_from_cache
+      && T.app_list_failed_refetch_preserves_cache
+      && T.app_list_includes_plugin_apps ~chatgpt_auth:true
+      && not (T.app_list_includes_plugin_apps ~chatgpt_auth:false)
+      && T.app_list_keeps_app_only_tools_accessible
+      && not T.app_read_starts_mcp_for_display_names
+      && T.app_read_refetches_metadata_only_when_tools_requested
+      && T.app_read_backend_failure_preserves_fresh_cache
+      && T.app_read_applies_network_policy_after_reload
+      && T.app_read_thread_uses_effective_config
+      && T.connector_requests_preserve_account_policy
+      && T.installed_force_refresh_scope = "tools_snapshot_only"
+      && T.installed_failed_force_refresh_retains_snapshot
+      && T.installed_thread_refresh_failure_retains_tools
+      && T.installed_threadless_refresh_updates_existing_threads
+      && T.installed_thread_uses_effective_config);
+   check "plugin uninstall detail analytics namespace cloud"
+     (not T.uninstall_detail_failure_posts
+      && T.uninstall_removes_cache && T.uninstall_removes_config_entry
+      && T.uninstall_tracks_analytics_event
+      && T.uninstall_cache_namespace_from_detail_scope
+      && T.uninstall_writes_cloud ~remote_plugin_enabled:true
+      && not (T.uninstall_writes_cloud ~remote_plugin_enabled:false));
+   check "uninstall and share validation order in production"
+     (let session49 = S.create_session test_config in
+      ignore
+        (feed session49
+           {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest49","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+      ignore (feed session49 {|{"method":"initialized"}|});
+      let ask49 line =
+        List.find_map
+          (fun l ->
+            let json = parse_exn l in
+            if J.find "id" json <> None then Some json else None)
+          (feed session49 line)
+        |> Option.value ~default:J.Null
+      in
+      let error_message json =
+        match J.find "error" json with
+        | Some error -> J.string_field "message" error
+        | None -> None
+      in
+      let bad_uninstall =
+        ask49
+          {|{"id":2,"method":"plugin/uninstall","params":{"pluginId":"bad id!"}}|}
+      in
+      let listed_save =
+        ask49
+          {|{"id":3,"method":"plugin/share/save","params":{"pluginPath":"/tmp/demo","discoverability":"LISTED","shareTargets":[{"principalType":"workspace","principalId":"ws","role":"reader"}]}}|}
+      in
+      let valid_save =
+        ask49
+          {|{"id":4,"method":"plugin/share/save","params":{"pluginPath":"/tmp/demo","discoverability":"UNLISTED"}}|}
+      in
+      let bad_checkout =
+        ask49
+          {|{"id":5,"method":"plugin/share/checkout","params":{"remotePluginId":"bad id"}}|}
+      in
+      error_message bad_uninstall = Some "invalid remote plugin id"
+      && error_message listed_save
+         = Some
+             "discoverability LISTED is not supported for \
+              plugin/share/save; use UNLISTED or PRIVATE"
+      && error_message valid_save
+         = Some
+             "save remote plugin share: chatgpt authentication required \
+              for remote plugin catalog"
+      && error_message bad_checkout = Some "invalid remote plugin id"));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
