@@ -9280,3 +9280,48 @@ and the probe-count pin, both corrected; runs
 CPU-starved by concurrent tracks, about eight minutes
 wall each, one run lost to a runtime restart and rerun).
 Remaining primary body occurrences 0 (unchanged).
+
+Round 50 (constraint negative probes extended with
+parameter-differential matrices; primary occurrence
+already 0, unchanged): 41 new adversarial probes (132
+total). Differential matrices: web-search restrict_to
+over the full 4x4 mode matrix (= lattice minimum),
+sandbox-policy full-network/full-disk-write over variant
+x network parameter, granular one-hot flags (no flag
+implies another), access-mode precedence + legacy none
+alias, can_write access-by-location. Strictness over the
+remaining constraint wire: sandbox-policy workspace-write
+exclude flags / writable_roots / type tag, external bool
+network_access, granular defaulted-flag types, collaboration
+mode/mode/model/effort parameters, closed-enum near-misses
+(summary/verbosity/personality/web-search/reviewer/network/
+context-size/mode-kind, guardian_subagent alias control),
+profile-name dot/space/non-ASCII, permission-profile tagged
++ legacy arms, managed fs, active permission profile, fs
+entry/path/policy parameters, review-decision variant
+payloads, network amendment/context, file-change delete,
+parsed-command search. First run: 2,599 ok / 10 FAIL
+(9 probes + count pin), all 9 real deviations fixed this
+round, verified against upstream models.rs: (1) tagged
+PermissionProfile Managed/External defaulted a missing or
+wrong-typed network to restricted (network is required,
+no serde default); (2) legacy untagged arm silently
+defaulted non-object network, non-bool enabled and
+non-object file_system to an empty restricted profile;
+(3) ManagedFileSystemPermissions::Restricted accepted
+missing entries (required Vec upstream); (4)
+ActivePermissionProfile raised an exception on missing/
+wrong-typed id and silently cleared a wrong-typed extends.
+All now strict serde-form errors; valid-shape controls
+pass. ococ overlap registered only; nothing reused.
+
+Selftest round 50: TMPDIR=~/workspace/.tmp-cache/
+proto50 dune build -j 2 --build-dir
+~/workspace/.tmp-cache/proto50/build occx/lib/
+protocol/codex_protocol_selfcheck.exe clean; full
+protocol selfcheck: 2,609 ok, 0 FAIL, "all self-checks
+passed" (+41 over round 49's 2,568; first pre-fix run
+2,599 ok / 10 FAIL, exactly the deviations above; runs
+CPU-starved by concurrent tracks, about eight minutes
+wall each). Remaining primary body occurrences 0
+(unchanged).

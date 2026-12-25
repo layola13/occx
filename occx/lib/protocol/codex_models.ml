@@ -754,11 +754,12 @@ let managed_fs_to_json = function
 let managed_fs_of_json j =
   match J.opt_string j "type" with
   | Some "restricted" -> (
-      (* strict (round 49): entries must be an array when
-         present; depth is Option<NonZeroUsize> *)
+      (* strict (rounds 49-50): entries is a required
+         Vec upstream (no serde default) and must be an
+         array; depth is Option<NonZeroUsize> *)
       let entries =
         match J.find "entries" j with
-        | None -> Ok []
+        | None -> Error "missing field `entries`"
         | Some (J.Array xs) -> fs_entries_of_json xs
         | Some _ ->
             Error "invalid type for `entries`, expected a sequence"
@@ -1259,30 +1260,39 @@ let permission_profile_to_json = function
           ("network",
            J.some (J.String (network_sandbox_policy_to_string network))) ]
 
+(* Strict serde form (round 50 negative probes): tagged
+   Managed/External carry a required NetworkSandboxPolicy
+   (models.rs, no default) -- a missing or wrong-typed
+   network is an error, never silently restricted; the
+   legacy untagged arm's network/file_system are Option
+   structs, so a present wrong-typed value fails both
+   arms upstream instead of defaulting to an empty
+   restricted profile. *)
 let permission_profile_of_json j =
+  let required_network =
+    match J.find "network" j with
+    | Some (J.String n) -> network_sandbox_policy_of_string n
+    | None -> Error "permission_profile: missing field `network`"
+    | Some _ ->
+        Error "invalid type for `network`, expected a string"
+  in
   match J.opt_string j "type" with
-  | Some "managed" ->
-      let network =
-        match J.opt_string j "network" with
-        | Some n -> network_sandbox_policy_of_string n
-        | None -> Ok Network_restricted
-      in
-      (match J.find "file_system" j, network with
-       | Some fs, Ok network ->
-           (match managed_fs_of_json fs with
-            | Ok file_system -> Ok (Permission_managed { file_system; network })
-            | Error e -> Error e)
-       | _, Error e -> Error e
-       | None, _ -> Error "permission_profile: missing field `file_system`")
+  | Some "managed" -> (
+      match (J.find "file_system" j, required_network) with
+      | Some fs, Ok network -> (
+          match managed_fs_of_json fs with
+          | Ok file_system ->
+              Ok (Permission_managed { file_system; network })
+          | Error e -> Error e)
+      | _, Error e -> Error e
+      | None, _ -> Error "permission_profile: missing field `file_system`")
   | Some "disabled" -> Ok Permission_disabled
   | Some "external" ->
-      (match J.opt_string j "network" with
-       | Some n ->
-           (match network_sandbox_policy_of_string n with
-            | Ok network -> Ok (Permission_external { network })
-            | Error e -> Error e)
-       | None -> Ok (Permission_external { network = Network_restricted }))
-  | Some other -> Error (Printf.sprintf "unknown permission profile type: %s" other)
+      Result.map
+        (fun network -> Permission_external { network })
+        required_network
+  | Some other ->
+      Error (Printf.sprintf "unknown permission profile type: %s" other)
   | None ->
       (* LegacyPermissionProfile (pre-tagged rollout shape,
          deny_unknown_fields): {network: {enabled}, file_system:
@@ -1296,39 +1306,50 @@ let permission_profile_of_json j =
               fs
         | _ -> None
       in
-      (match unknown with
-       | Some (k, _) ->
+      (match (j, unknown) with
+       | J.Object _, None ->
+           let network =
+             match J.find "network" j with
+             | None | Some J.Null -> Ok Network_restricted
+             | Some (J.Object _ as n) -> (
+                 match J.find "enabled" n with
+                 | Some (J.Bool true) -> Ok Network_enabled
+                 | None | Some J.Null | Some (J.Bool false) ->
+                     Ok Network_restricted
+                 | Some _ ->
+                     Error
+                       "invalid type for `enabled`, expected a boolean")
+             | Some _ ->
+                 Error "invalid type for `network`, expected a struct"
+           in
+           let file_system =
+             match J.find "file_system" j with
+             | None | Some J.Null ->
+                 Ok
+                   (Managed_restricted
+                      { entries = []; glob_scan_max_depth = None })
+             | Some (J.Object _ as fs) -> (
+                 match fsp_of_json fs with
+                 | Ok p ->
+                     Ok
+                       (Managed_restricted
+                          { entries = p.fsp_entries;
+                            glob_scan_max_depth =
+                              p.fsp_glob_scan_max_depth })
+                 | Error e -> Error e)
+             | Some _ ->
+                 Error
+                   "invalid type for `file_system`, expected a struct"
+           in
+           (match (file_system, network) with
+            | Ok file_system, Ok network ->
+                Ok (Permission_managed { file_system; network })
+            | Error e, _ | _, Error e -> Error e)
+       | _, Some (k, _) ->
            Error
              ("unknown field `" ^ k
               ^ "`, expected `network` or `file_system`")
-       | None ->
-           let network =
-             match J.find "network" j with
-             | Some (J.Object _ as n) ->
-                 if J.opt_bool n "enabled" = Some true then Network_enabled
-                 else Network_restricted
-             | _ -> Network_restricted
-           in
-           (match J.find "file_system" j with
-            | Some (J.Object _ as fs) -> (
-                match fsp_of_json fs with
-                | Ok p ->
-                    Ok
-                      (Permission_managed
-                         { file_system =
-                             Managed_restricted
-                               { entries = p.fsp_entries;
-                                 glob_scan_max_depth =
-                                   p.fsp_glob_scan_max_depth };
-                           network })
-                | Error e -> Error e)
-            | _ ->
-                Ok
-                  (Permission_managed
-                     { file_system =
-                         Managed_restricted
-                           { entries = []; glob_scan_max_depth = None };
-                       network })))
+       | _ -> Error "permission_profile: expected a struct")
 
 type active_permission_profile = { id : string; extends : string option }
 
@@ -1339,12 +1360,18 @@ let active_permission_profile_to_json a =
       ("extends", J.opt (fun s -> J.String s) a.extends);
     ]
 
+(* Strict serde form (round 50): id is a required String
+   and extends Option<String>; a missing or wrong-typed
+   field is an Error, never an exception or silent None. *)
 let active_permission_profile_of_json j =
-  Ok
-    {
-      id = J.req_string "active_permission_profile" j "id";
-      extends = J.opt_string j "extends";
-    }
+  match (J.find "id" j, J.find "extends" j) with
+  | Some (J.String id), (None | Some J.Null) -> Ok { id; extends = None }
+  | Some (J.String id), Some (J.String extends) ->
+      Ok { id; extends = Some extends }
+  | Some (J.String _), Some _ ->
+      Error "invalid type for `extends`, expected a string"
+  | None, _ -> Error "missing field `id`"
+  | Some _, _ -> Error "invalid type for `id`, expected a string"
 
 (* ResponseItem (models.rs, tag="type", snake_case; alias
    compaction_summary for compaction; serde(other) -> Other).

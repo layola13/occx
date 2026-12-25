@@ -1,4 +1,4 @@
-(* Protocol rounds 48-49: correctness negative probes +
+(* Protocol rounds 48-50: correctness negative probes +
    wiring-reachability audit for constraint-shaped surface
    (permissions / sandbox / override parameters / protocol
    validation). Primary occurrence census is complete, so
@@ -759,6 +759,422 @@ let checks =
                 protected_entries = [];
                 protected_metadata_names = [] }
               "/work/keep/file") );
+    (* ---- round 50: parameter-differential matrices +
+       strictness over the remaining constraint wire ---- *)
+    (* web-search restriction is the lattice minimum over
+       the full 4x4 parameter matrix, never a widening *)
+    ( "web search restrict_to is minimum over full matrix",
+      let rank = function
+        | Cfg.Web_search_disabled -> 0
+        | Cfg.Web_search_cached -> 1
+        | Cfg.Web_search_indexed -> 2
+        | Cfg.Web_search_live -> 3
+      in
+      let modes =
+        [ Cfg.Web_search_disabled; Cfg.Web_search_cached;
+          Cfg.Web_search_indexed; Cfg.Web_search_live ]
+      in
+      List.for_all
+        (fun a ->
+          List.for_all
+            (fun b ->
+              rank (Cfg.web_search_restrict_to a b)
+              = min (rank a) (rank b))
+            modes)
+        modes );
+    (* sandbox policy access flags differential over variant
+       x network parameter: only danger/external-enabled and
+       an explicit network_access=true grant full network *)
+    ( "sandbox policy full network differential",
+      let open Cfg in
+      sandbox_policy_has_full_network_access Danger_full_access
+      && sandbox_policy_has_full_network_access
+           (External_sandbox { network_access = Network_enabled })
+      && not
+           (sandbox_policy_has_full_network_access
+              (External_sandbox { network_access = Network_restricted }))
+      && sandbox_policy_has_full_network_access
+           (Read_only { network_access = true })
+      && not
+           (sandbox_policy_has_full_network_access
+              (Read_only { network_access = false }))
+      && not
+           (sandbox_policy_has_full_network_access
+              (Workspace_write
+                 { writable_roots = [ "/work" ];
+                   network_access = false;
+                   exclude_tmpdir_env_var = false;
+                   exclude_slash_tmp = false })) );
+    ( "sandbox policy full disk write differential",
+      let open Cfg in
+      sandbox_policy_has_full_disk_write_access Danger_full_access
+      && sandbox_policy_has_full_disk_write_access
+           (External_sandbox { network_access = Network_restricted })
+      && not
+           (sandbox_policy_has_full_disk_write_access
+              (Read_only { network_access = true }))
+      && not
+           (sandbox_policy_has_full_disk_write_access
+              (Workspace_write
+                 { writable_roots = [ "/" ];
+                   network_access = true;
+                   exclude_tmpdir_env_var = false;
+                   exclude_slash_tmp = false })) );
+    (* granular flags are independent: one-hot differential,
+       no flag implies another *)
+    ( "granular one-hot flags imply nothing else",
+      let base =
+        { Cfg.sandbox_approval = false; rules = false;
+          skill_approval = false; request_permissions = false;
+          mcp_elicitations = false }
+      in
+      let allows g =
+        [ Cfg.granular_allows_sandbox_approval g;
+          Cfg.granular_allows_rules_approval g;
+          Cfg.granular_allows_skill_approval g;
+          Cfg.granular_allows_request_permissions g;
+          Cfg.granular_allows_mcp_elicitations g ]
+      in
+      allows { base with Cfg.sandbox_approval = true }
+      = [ true; false; false; false; false ]
+      && allows { base with Cfg.rules = true }
+         = [ false; true; false; false; false ]
+      && allows { base with Cfg.skill_approval = true }
+         = [ false; false; true; false; false ]
+      && allows { base with Cfg.request_permissions = true }
+         = [ false; false; false; true; false ]
+      && allows { base with Cfg.mcp_elicitations = true }
+         = [ false; false; false; false; true ] );
+    (* access mode differential: deny beats write beats
+       read, legacy none is deny, near-miss is an error *)
+    ( "access mode precedence and legacy alias differential",
+      Models.access_precedence Models.Access_deny
+      > Models.access_precedence Models.Access_write
+      && Models.access_precedence Models.Access_write
+         > Models.access_precedence Models.Access_read
+      && not (Models.access_can_read Models.Access_deny)
+      && not (Models.access_can_write Models.Access_read)
+      && Models.file_system_access_mode_of_string "none"
+         = Ok Models.Access_deny
+      && is_error (Models.file_system_access_mode_of_string "deny ")
+      && is_error (Models.file_system_access_mode_of_string "all") );
+    (* can_write differential over entry access x location *)
+    ( "can_write access-by-location differential",
+      let can entries path =
+        Policy.can_write_local_path_with_cwd (restricted entries) path
+          "/work"
+      in
+      can [ write_path "/work" ] "/work/file"
+      && not (can [ read_path "/work" ] "/work/file")
+      && not (can [ deny_path "/work" ] "/work/file")
+      && not (can [ write_path "/work" ] "/other/file")
+      && not
+           (can [ write_path "/work"; read_path "/work/sub" ]
+              "/work/sub/file") );
+    (* sandbox policy wire: every workspace-write parameter
+       is strictly typed, type tag itself included *)
+    ( "sandbox policy rejects non-bool exclude tmpdir",
+      is_error
+        (Cfg.sandbox_policy_of_json
+           (obj
+              [ ("type", J.String "workspace-write");
+                ("exclude_tmpdir_env_var", J.String "true") ])) );
+    ( "sandbox policy rejects non-bool exclude slash tmp",
+      is_error
+        (Cfg.sandbox_policy_of_json
+           (obj
+              [ ("type", J.String "workspace-write");
+                ("exclude_slash_tmp", J.Number "1") ])) );
+    ( "sandbox policy rejects non-array writable roots",
+      is_error
+        (Cfg.sandbox_policy_of_json
+           (obj
+              [ ("type", J.String "workspace-write");
+                ("writable_roots", J.String "/work") ])) );
+    ( "sandbox policy rejects non-string type tag",
+      is_error
+        (Cfg.sandbox_policy_of_json (obj [ ("type", J.Number "7") ]))
+      && is_error (Cfg.sandbox_policy_of_json (obj [])) );
+    ( "sandbox policy external rejects bool network access",
+      is_error
+        (Cfg.sandbox_policy_of_json
+           (obj
+              [ ("type", J.String "external-sandbox");
+                ("network_access", J.Bool true) ])) );
+    (* granular wire differential: defaulted flags still
+       reject wrong types, required flags stay required *)
+    ( "granular rejects non-bool defaulted flags",
+      let granular fields =
+        Cfg.ask_for_approval_of_json (obj [ ("granular", obj fields) ])
+      in
+      let required =
+        [ ("sandbox_approval", J.Bool true); ("rules", J.Bool true);
+          ("mcp_elicitations", J.Bool true) ]
+      in
+      is_error (granular (required @ [ ("skill_approval", J.String "yes") ]))
+      && is_error
+           (granular
+              (required @ [ ("request_permissions", J.Number "1") ])) );
+    ( "granular rejects missing mcp elicitations and non-object",
+      is_error
+        (Cfg.ask_for_approval_of_json
+           (obj
+              [ ( "granular",
+                  obj
+                    [ ("sandbox_approval", J.Bool true);
+                      ("rules", J.Bool true) ] ) ]))
+      && is_error
+           (Cfg.ask_for_approval_of_json
+              (obj [ ("granular", J.Bool true) ])) );
+    (* collaboration mode parameter differential *)
+    ( "collaboration mode rejects non-string mode and missing settings",
+      is_error_safe (fun () ->
+          Cfg.collaboration_mode_of_json
+            (obj
+               [ ("mode", J.Number "7");
+                 ("settings", obj [ ("model", J.String "m") ]) ]))
+      && is_error_safe (fun () ->
+             Cfg.collaboration_mode_of_json
+               (obj [ ("mode", J.String "plan") ])) );
+    ( "collaboration mode rejects non-string model and empty effort",
+      is_error_safe (fun () ->
+          Cfg.collaboration_mode_of_json
+            (obj
+               [ ("mode", J.String "plan");
+                 ("settings", obj [ ("model", J.Number "7") ]) ]))
+      && is_error_safe (fun () ->
+             Cfg.collaboration_mode_of_json
+               (obj
+                  [ ("mode", J.String "plan");
+                    ( "settings",
+                      obj
+                        [ ("model", J.String "m");
+                          ("reasoning_effort", J.String "") ] ) ])) );
+    ( "collaboration mode rejects unknown mode spelling",
+      is_error_safe (fun () ->
+          Cfg.collaboration_mode_of_json
+            (obj
+               [ ("mode", J.String "plann");
+                 ("settings", obj [ ("model", J.String "m") ]) ])) );
+    (* closed enum near-miss differential across config
+       enums; aliases stay valid controls *)
+    ( "config enums reject near-miss spellings",
+      is_error (Cfg.reasoning_summary_of_string "auto ")
+      && is_error (Cfg.verbosity_of_string "mediumx")
+      && is_error (Cfg.personality_of_string "friendlyy")
+      && is_error (Cfg.web_search_mode_of_string "livee") );
+    ( "config enums reject near-miss reviewer network context mode",
+      is_error (Cfg.approvals_reviewer_of_string "auto-review")
+      && Cfg.approvals_reviewer_of_string "guardian_subagent"
+         = Ok Cfg.Reviewer_auto_review
+      && is_error (Cfg.network_access_of_string "enabledx")
+      && is_error (Cfg.web_search_context_size_of_string "highh")
+      && is_error (Cfg.mode_kind_of_string "plann") );
+    ( "profile name rejects dot space and non-ascii",
+      is_error (Cfg.profile_v2_name_of_string "work.config")
+      && is_error (Cfg.profile_v2_name_of_string "work config")
+      && is_error (Cfg.profile_v2_name_of_string "caf\xc3\xa9")
+      && not (is_error (Cfg.profile_v2_name_of_string "work-1_a")) );
+    (* permission profile wire: network is required and
+       strictly typed in both tagged arms (models.rs), a
+       wrong-typed value never defaults to restricted *)
+    ( "permission profile managed requires network",
+      is_error
+        (Models.permission_profile_of_json
+           (obj
+              [ ("type", J.String "managed");
+                ( "file_system",
+                  obj
+                    [ ("type", J.String "restricted");
+                      ("entries", J.Array []) ] ) ])) );
+    ( "permission profile managed rejects non-string network",
+      is_error
+        (Models.permission_profile_of_json
+           (obj
+              [ ("type", J.String "managed");
+                ( "file_system",
+                  obj
+                    [ ("type", J.String "restricted");
+                      ("entries", J.Array []) ] );
+                ("network", J.Bool true) ])) );
+    ( "permission profile external requires typed network",
+      is_error
+        (Models.permission_profile_of_json
+           (obj [ ("type", J.String "external") ]))
+      && is_error
+           (Models.permission_profile_of_json
+              (obj
+                 [ ("type", J.String "external");
+                   ("network", J.Bool true) ]))
+      && is_error
+           (Models.permission_profile_of_json
+              (obj
+                 [ ("type", J.String "external");
+                   ("network", J.String "enabledx") ])) );
+    ( "permission profile managed requires file system",
+      is_error
+        (Models.permission_profile_of_json
+           (obj
+              [ ("type", J.String "managed");
+                ("network", J.String "restricted") ])) );
+    ( "permission profile rejects near-miss type",
+      is_error
+        (Models.permission_profile_of_json
+           (obj [ ("type", J.String "disabledd") ])) );
+    (* legacy untagged arm: network/file_system are Option
+       structs, wrong types fail both arms upstream *)
+    ( "permission profile legacy rejects non-object network",
+      is_error
+        (Models.permission_profile_of_json
+           (obj [ ("network", J.String "enabled") ])) );
+    ( "permission profile legacy rejects non-bool enabled",
+      is_error
+        (Models.permission_profile_of_json
+           (obj
+              [ ( "network",
+                  obj [ ("enabled", J.String "true") ] ) ])) );
+    ( "permission profile legacy rejects non-object file system",
+      is_error
+        (Models.permission_profile_of_json
+           (obj [ ("file_system", J.String "/work") ])) );
+    ( "permission profile legacy admits valid enabled network",
+      match
+        Models.permission_profile_of_json
+          (obj [ ("network", obj [ ("enabled", J.Bool true) ]) ])
+      with
+      | Ok (Models.Permission_managed { network; _ }) ->
+          network = Models.Network_enabled
+      | _ -> false );
+    (* managed fs: entries is required upstream, type tag
+       strictly typed *)
+    ( "managed fs restricted requires entries",
+      is_error
+        (Models.managed_fs_of_json
+           (obj [ ("type", J.String "restricted") ])) );
+    ( "managed fs rejects non-string type and zero depth",
+      is_error (Models.managed_fs_of_json (obj [ ("type", J.Number "7") ]))
+      && is_error
+           (Models.managed_fs_of_json
+              (obj
+                 [ ("type", J.String "restricted");
+                   ("entries", J.Array []);
+                   ("glob_scan_max_depth", J.Number "0") ])) );
+    (* active permission profile: id required string,
+       extends Option<String>; no exception escapes *)
+    ( "active profile requires string id",
+      is_error_safe (fun () ->
+          Models.active_permission_profile_of_json (obj []))
+      && is_error_safe (fun () ->
+             Models.active_permission_profile_of_json
+               (obj [ ("id", J.Number "7") ])) );
+    ( "active profile rejects non-string extends",
+      is_error_safe (fun () ->
+          Models.active_permission_profile_of_json
+            (obj
+               [ ("id", J.String ":workspace");
+                 ("extends", J.Number "7") ]))
+      && not
+           (is_error_safe (fun () ->
+                Models.active_permission_profile_of_json
+                  (obj [ ("id", J.String ":workspace") ]))) );
+    (* fs entry/path parameter differential *)
+    ( "fs entry rejects near-miss and non-string access",
+      let entry_with access =
+        Models.fs_entry_of_json
+          (obj
+             [ ( "path",
+                 obj
+                   [ ("type", J.String "path");
+                     ("path", J.String "/work") ] );
+               ("access", access) ])
+      in
+      is_error (entry_with (J.String "writee"))
+      && is_error (entry_with (J.Number "7"))
+      && is_error
+           (Models.fs_entry_of_json
+              (obj
+                 [ ( "path",
+                     obj
+                       [ ("type", J.String "path");
+                         ("path", J.String "/work") ] ) ])) );
+    ( "file system path rejects near-miss type and missing fields",
+      is_error
+        (Models.file_system_path_of_json
+           (obj
+              [ ("type", J.String "pathh");
+                ("path", J.String "/work") ]))
+      && is_error
+           (Models.file_system_path_of_json
+              (obj [ ("type", J.String "glob_pattern") ]))
+      && is_error
+           (Models.file_system_path_of_json
+              (obj [ ("type", J.String "special") ])) );
+    ( "fs policy rejects near-miss kind and fractional depth",
+      is_error
+        (Models.fs_policy_of_json
+           (obj [ ("kind", J.String "restrictedd") ]))
+      && is_error
+           (Models.fs_policy_of_json (obj [ ("kind", J.Number "7") ]))
+      && is_error
+           (Models.fs_policy_of_json
+              (obj
+                 [ ("kind", J.String "restricted");
+                   ("entries", J.Array []);
+                   ("glob_scan_max_depth", J.Number "1.5") ])) );
+    (* review decision variant payload differential *)
+    ( "review decision amendment variants require inner field",
+      is_error
+        (Approvals.review_decision_of_json
+           (obj [ ("approved_execpolicy_amendment", obj []) ]))
+      && is_error
+           (Approvals.review_decision_of_json
+              (obj [ ("network_policy_amendment", obj []) ])) );
+    ( "review decision rejects non-string rejection and unknown key",
+      is_error
+        (Approvals.review_decision_of_json
+           (obj [ ("denied", obj [ ("rejection", J.Number "7") ]) ]))
+      && is_error
+           (Approvals.review_decision_of_json
+              (obj [ ("approvedd", obj []) ])) );
+    ( "network amendment rejects non-string host and action",
+      is_error
+        (Approvals.network_policy_amendment_of_json
+           (obj
+              [ ("host", J.Number "7");
+                ("action", J.String "allow") ]))
+      && is_error
+           (Approvals.network_policy_amendment_of_json
+              (obj
+                 [ ("host", J.String "example.com");
+                   ("action", J.Number "7") ])) );
+    ( "network context rejects near-miss and non-string protocol",
+      is_error_safe (fun () ->
+          Approvals.network_approval_context_of_json
+            (obj
+               [ ("host", J.String "example.com");
+                 ("protocol", J.String "httpss") ]))
+      && is_error_safe (fun () ->
+             Approvals.network_approval_context_of_json
+               (obj
+                  [ ("host", J.String "example.com");
+                    ("protocol", J.Number "443") ])) );
+    ( "file change delete requires content and known type",
+      is_error_safe (fun () ->
+          Approvals.file_change_of_json
+            (obj [ ("type", J.String "delete") ]))
+      && is_error_safe (fun () ->
+             Approvals.file_change_of_json
+               (obj
+                  [ ("type", J.String "rename");
+                    ("content", J.String "x") ])) );
+    ( "parsed command search rejects non-string query",
+      is_error_safe (fun () ->
+          Approvals.parsed_command_of_json
+            (obj
+               [ ("type", J.String "search");
+                 ("cmd", J.String "rg x");
+                 ("query", J.Number "7") ])) );
+
   ]
 
 let check_count = List.length checks
