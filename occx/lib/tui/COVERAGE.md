@@ -6774,3 +6774,96 @@ only (mini/tui_input/tui_dialog/tui_notty shapes named
 in module headers); no replacement.  Only
 occx/lib/tui/ files changed; not committed, not
 pushed.
+
+### Body-implementation round thirty-seven (tui line, 2026-12-25)
+
+Completeness deepening round thirty-six: 350 more
+registered declarations moved to semantic 1:1 bodies --
+the app_account tail (122, loaded_threads subagent
+tree..provider_tests) plus app declarations 1-228 of
+the realtime registry (recap_tests..app/tests
+open_agent_picker terminal read errors), transcribed as
+ordered setup/act/check/snapshot step scenarios over
+the already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow
+upstream), plus executable semantic pins for the
+pure-logic assertions (loaded subagent BFS tree, Esc
+binding match, side-return ctrl-c/ctrl-d and plugin
+mention eligibility/description, recap excerpt UTF-8
+boundaries and budgeted recap history, right-click
+paste status guard order, sidebar path labels,
+statusline picker/terminal resume constants, paste
+line-ending normalization); registry entries removed,
+residual 1,444 -> 1,094 of 25,710 (12,060 name-present
+before + 12,556 body + 1,094 residual), still entirely
+inline-test declarations.  New modules (semantic names,
+each <= 2000 lines, 4,311 lines total):
+
+- codex_loaded_welcome_native_owned_browsing_input_checks
+  (538; loaded_threads 1, model_welcome 9,
+  native_history 3, owned_transcript mod, browsing 8,
+  follow 1, input 17; 40 declarations, 39 scenarios).
+- codex_owned_transcript_details_search_scroll_checks
+  (509; owned_transcript_tests 40; 40 scenarios).
+- codex_pending_replay_plugin_provider_checks (519;
+  pending_interactive_replay 17, platform_actions 1,
+  plugin_mentions 4, provider editor 4, provider_tests
+  16; 42 scenarios).
+- codex_recap_history_caps_deadline_checks (483;
+  recap_tests 39; 39 scenarios).
+- codex_recap_remote_resize_reply_paste_safety_checks
+  (478; recap 10, remote_control 4, resize_reflow 11,
+  retained_reply 5, right_click_paste 7 incl. 4 consts,
+  safety_buffering 2; 39 declarations, 35 scenarios).
+- codex_session_side_sidebar_document_checks (487;
+  session_lifecycle 3, side 4, sidebar_agent_status 4,
+  sidebar_document mod + cloud 2 + diff 2 +
+  path_actions 8, sidebar_document_tests 13,
+  sidebar_files 1; 38 declarations, 37 scenarios).
+- codex_sidebar_files_startup_statusline_resume_checks
+  (469; sidebar_files 7, open_in_codex 2,
+  windows_preview 4, startup_prompts 8,
+  status_line_settings 3, statusline_picker 6,
+  terminal_resume 7 incl. const, test_support 1;
+  38 declarations, 37 scenarios).
+- codex_test_support_app_replay_checks (396;
+  test_support 15, app/tests 24 incl. 6 mods +
+  2 structs; 39 declarations, 31 scenarios).
+- codex_app_replay_agent_picker_checks (432; app/tests
+  35 incl. struct; 35 declarations, 34 scenarios).
+
+The app_account residual registry module is emptied
+(0 entries); the realtime registry keeps its tail
+(470 entries, app/tests open_agent_picker loaded
+threads..navigation_reconnect_tests).  Production
+deviations fixed: recap excerpt in
+codex_welcome_provider_recap_resume_backtrack_surface
+split UTF-8 scalars at byte offsets -- head/tail now
+land on floor/ceil char boundaries, and the budgeted
+recap_history algorithm (labelled blocks, drop oldest
+whole blocks behind the omitted marker keeping the
+newest answer/unanswered correction, fair-share field
+excerpts reserving room for later fields) was missing
+-- recap_history_budgeted now implements it;
+right-click paste in codex_analytics_agent_panels had
+only the inline/SSH strings -- right_click_paste_status
+now follows PasteEnvironment::status exactly (Off
+always Ok false, then inline, SSH, terminal-owner
+reason, WSL Auto unknown-owner, Android On, Auto
+platform default); side_return_shortcut_matches was
+missing -- it now matches fresh ctrl-c/ctrl-d presses
+in either case only; plugin mention eligibility in
+codex_app_state ignored DisabledByAdmin and its
+description invented a "marketplace · name" join --
+both now follow plugin_is_eligible_for_mentions and
+plugin_mention_description (trimmed non-empty short
+description, else trimmed marketplace, else None).
+Host effects are explicit ordered steps; guard order,
+wording, constants and asserted outcomes follow
+upstream.  selftest +9 body checks (549 total).
+Remaining residual by kind: fn 1,023, const 44,
+struct 1, enum 19, mod 4, type 3, static 0, trait 0
+-- all inline-test declarations.  ococ overlap
+registered only (mini/tui_input/tui_dialog/tui_notty
+shapes named in module headers); no replacement.
+Only occx/lib/tui/ files changed; not pushed.

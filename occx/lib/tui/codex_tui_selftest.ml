@@ -4544,6 +4544,48 @@ let () =
      List.length M.all_scenarios = 42
      && M.dots_reply_empty_history_input_pin
      && M.ownership_tests_decl <> "");
+  check "body loaded welcome native owned browsing input checks"
+    (let module M = Codex_loaded_welcome_native_owned_browsing_input_checks in
+     List.length M.all_scenarios = 39
+     && M.loaded_welcome_native_owned_browsing_input_pin
+     && M.follow_tests_decl <> "");
+  check "body owned transcript details search scroll checks"
+    (let module M = Codex_owned_transcript_details_search_scroll_checks in
+     List.length M.all_scenarios = 40
+     && M.owned_transcript_details_search_scroll_pin);
+  check "body pending replay plugin provider checks"
+    (let module M = Codex_pending_replay_plugin_provider_checks in
+     List.length M.all_scenarios = 42
+     && M.pending_replay_plugin_provider_pin);
+  check "body recap history caps deadline checks"
+    (let module M = Codex_recap_history_caps_deadline_checks in
+     List.length M.all_scenarios = 39
+     && M.recap_history_caps_deadline_pin);
+  check "body recap remote resize reply paste safety checks"
+    (let module M = Codex_recap_remote_resize_reply_paste_safety_checks in
+     List.length M.all_scenarios = 35
+     && M.recap_remote_resize_reply_paste_safety_pin
+     && M.ssh_unavailable_const <> "");
+  check "body session side sidebar document checks"
+    (let module M = Codex_session_side_sidebar_document_checks in
+     List.length M.all_scenarios = 37
+     && M.session_side_sidebar_document_pin
+     && M.windows_preview_tests_decl <> "");
+  check "body sidebar files startup statusline resume checks"
+    (let module M = Codex_sidebar_files_startup_statusline_resume_checks in
+     List.length M.all_scenarios = 37
+     && M.sidebar_files_startup_statusline_resume_pin
+     && M.token_const <> "");
+  check "body test support app replay checks"
+    (let module M = Codex_test_support_app_replay_checks in
+     List.length M.all_scenarios = 31
+     && M.test_support_app_replay_pin
+     && M.cloud_feedback_decl <> "");
+  check "body app replay agent picker checks"
+    (let module M = Codex_app_replay_agent_picker_checks in
+     List.length M.all_scenarios = 34
+     && M.app_replay_agent_picker_pin
+     && M.notifyondrop_decl <> "");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

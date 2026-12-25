@@ -376,6 +376,15 @@ type windows_sandbox_host =
 let windows_sandbox_read_error =
   "Could not read Windows sandbox configuration and requirements from the app server."
 
+(* side_return_shortcut_matches: a fresh ctrl-c/ctrl-d press
+   (either case; extra modifiers tolerated because the
+   guard is modifiers.contains(CONTROL)) returns from a
+   side chat; releases/repeats and bare Esc do not. *)
+let side_return_shortcut_matches ~code ~ctrl ~kind =
+  kind = "Press" && ctrl
+  && (String.lowercase_ascii code = "c"
+      || String.lowercase_ascii code = "d")
+
 (* ---- app/provider.rs + provider/{editor,write}.rs ---- *)
 let provider_loading_view = "model_provider_loading"
 let provider_list_view = "model_provider_list"
@@ -419,6 +428,33 @@ let paste_unavailable_inline =
 
 let paste_unavailable_ssh =
   "Unavailable over SSH; use your terminal's paste command"
+
+let paste_unavailable_wsl_auto =
+  "Auto cannot identify this WSL terminal; use On or your terminal's paste command"
+
+let paste_unavailable_android = "Unavailable on Android"
+
+(* PasteEnvironment::status guard order: Off is always
+   Ok false; then inline (non-owned) transcript, SSH and
+   a terminal-owned paste reason refuse every other mode;
+   Auto on WSL with an unknown owner refuses; On is true
+   except on Android; Auto follows the platform default. *)
+let right_click_paste_status ~mode ~transcript_owned ~ssh
+    ~wsl ~owner ~android ~platform_default =
+  if mode = "Off" then Ok false
+  else if not transcript_owned then
+    Error paste_unavailable_inline
+  else if ssh then Error paste_unavailable_ssh
+  else
+    match owner with
+    | `Terminal reason -> Error reason
+    | `Unknown when mode = "Auto" && wsl ->
+        Error paste_unavailable_wsl_auto
+    | _ ->
+        if mode = "On" then
+          if android then Error paste_unavailable_android
+          else Ok true
+        else Ok platform_default
 
 (* ---- app/safety_buffering.rs ---- *)
 let safety_fork_wait =

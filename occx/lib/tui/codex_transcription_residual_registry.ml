@@ -909,22 +909,40 @@
    codex_dots_reader_reply_history_checks,
    codex_dots_reply_empty_history_input_checks.
    Residual is 1,444.
+   Body round thirty-seven (completeness deepening round
+   thirty-six): 350 more (app loaded_threads subagent
+   tree..app/tests open_agent_picker terminal read
+   errors) moved to semantic 1:1 bodies; production
+   fixes in recap excerpt UTF-8 boundaries and budgeted
+   recap history, right-click paste status guard order,
+   side-return ctrl-c/ctrl-d shortcut, plugin mention
+   eligibility/description in app_state.  Modules
+   codex_loaded_welcome_native_owned_browsing_input_checks,
+   codex_owned_transcript_details_search_scroll_checks,
+   codex_pending_replay_plugin_provider_checks,
+   codex_recap_history_caps_deadline_checks,
+   codex_recap_remote_resize_reply_paste_safety_checks,
+   codex_session_side_sidebar_document_checks,
+   codex_sidebar_files_startup_statusline_resume_checks,
+   codex_test_support_app_replay_checks,
+   codex_app_replay_agent_picker_checks.
+   Residual is 1,094.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 12206
-let declarations_registered_residual = 1444
+let declarations_body_implemented_after_registry = 12556
+let declarations_registered_residual = 1094
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (12206 implemented):
-   fn 1357, const 49, struct 4, enum 19, mod 12, type 3,
+(* Residual by kind after body rounds (12556 implemented):
+   fn 1023, const 44, struct 1, enum 19, mod 4, type 3,
    static 0, trait 0. *)
 let residual_kinds =
-  [ ("fn", 1357); ("const", 49); ("struct", 4);
-    ("enum", 19); ("mod", 12); ("type", 3);
+  [ ("fn", 1023); ("const", 44); ("struct", 1);
+    ("enum", 19); ("mod", 4); ("type", 3);
     ("static", 0); ("trait", 0) ]
 
 let residual_modules =
@@ -936,8 +954,8 @@ let residual_modules =
     ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 0);
     ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 0);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 0);
-    ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 122);
-    ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 698);
+    ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 0);
+    ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 470);
     ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 624);
     ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 0);
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 0);

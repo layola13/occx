@@ -425,11 +425,26 @@ let pet_render_error_note =
   "failed to render ambient pet image; disabling pet for session"
 
 (* ---- plugin_mentions.rs ---- *)
-let plugin_eligible_for_mentions ~installed ~enabled =
-  installed && enabled
+(* plugin_is_eligible_for_mentions: installed and enabled
+   and not disabled by admin. *)
+let plugin_eligible_for_mentions ~installed ~enabled
+    ~availability =
+  installed && enabled && availability <> "DisabledByAdmin"
 
-let plugin_mention_description ~marketplace ~name =
-  marketplace ^ " · " ^ name
+(* plugin_mention_description: trimmed non-empty interface
+   short description, else the trimmed non-empty
+   marketplace name, else None. *)
+let plugin_mention_description ~short_description
+    ~marketplace_name =
+  let nonempty_trimmed = function
+    | Some raw ->
+        let trimmed = String.trim raw in
+        if trimmed <> "" then Some trimmed else None
+    | None -> None
+  in
+  match nonempty_trimmed short_description with
+  | Some _ as found -> found
+  | None -> nonempty_trimmed (Some marketplace_name)
 
 (* ---- provider/{fields,editor/form,rpc}.rs ---- *)
 type provider_field =

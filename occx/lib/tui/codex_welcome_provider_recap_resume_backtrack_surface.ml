@@ -312,19 +312,42 @@ let exchange_fields exchange =
 
 (* excerpt preserves both ends within a byte limit; below
    the marker size it is a plain floor-boundary prefix.
-   Byte offsets here assume ASCII-safe boundaries as
-   supplied by the caller's floor/ceil adjustment. *)
+   Head/tail offsets land on UTF-8 char boundaries
+   (floor for the head, ceil for the tail) so a scalar is
+   never split, matching str::floor/ceil_char_boundary. *)
+let is_continuation_byte text i =
+  i < String.length text
+  && Char.code text.[i] land 0xC0 = 0x80
+
+let floor_char_boundary text i =
+  let rec go i =
+    if i > 0 && is_continuation_byte text i then go (i - 1)
+    else i
+  in
+  go (min i (String.length text))
+
+let ceil_char_boundary text i =
+  let rec go i =
+    if i < String.length text && is_continuation_byte text i
+    then go (i + 1)
+    else i
+  in
+  go (max i 0)
+
 let excerpt text ~max_bytes =
   let len = String.length text in
   if len <= max_bytes then text
   else if max_bytes < String.length excerpt_marker then
-    String.sub text 0 max_bytes
+    String.sub text 0 (floor_char_boundary text max_bytes)
   else
     let content_bytes = max_bytes - String.length excerpt_marker in
-    let head = content_bytes / 2 in
-    let tail_len = content_bytes - head in
+    let head = floor_char_boundary text (content_bytes / 2) in
+    let tail_start =
+      ceil_char_boundary text
+        (len - (content_bytes - content_bytes / 2))
+    in
     String.sub text 0 head ^ excerpt_marker
-    ^ String.sub text (len - tail_len) tail_len
+    ^ String.sub text tail_start (len - tail_start)
 
 (* Recap budget: drop oldest blocks first (keeping the
    newest answer and any unanswered correction together),
@@ -332,6 +355,104 @@ let excerpt text ~max_bytes =
    later fields. *)
 let recap_retained ~latest_assistant_empty =
   if latest_assistant_empty then 2 else 1
+
+(* recap_history over exchanges within a byte budget
+   (RecapPrompt::HISTORY_MAX_BYTES upstream): labelled
+   blocks joined by blank lines; over budget, drop oldest
+   whole blocks first (never the retained newest answer /
+   unanswered correction) behind the omitted marker; still
+   over budget, excerpt fields with fair shares reserving
+   room for later fields. *)
+let recap_history_budgeted ~max_bytes exchanges =
+  match List.rev exchanges with
+  | [] -> ""
+  | latest :: _ ->
+      let blocks =
+        List.map
+          (fun exchange ->
+            exchange_fields exchange
+            |> List.map (fun (label, text) ->
+                   label ^ ": " ^ text)
+            |> String.concat "\n\n")
+          exchanges
+      in
+      let total blocks =
+        List.fold_left
+          (fun acc block -> acc + String.length block)
+          0 blocks
+        + 2 * max 0 (List.length blocks - 1)
+      in
+      if total blocks <= max_bytes then
+        String.concat "\n\n" blocks
+      else
+        let retained =
+          recap_retained
+            ~latest_assistant_empty:(latest.ex_assistant = "")
+        in
+        let oldest_retained =
+          max 0 (List.length exchanges - retained)
+        in
+        let rec drop start blocks bytes =
+          if
+            bytes
+            > max_bytes - String.length omitted_history
+            && start < oldest_retained
+          then
+            match blocks with
+            | block :: rest ->
+                drop (start + 1) rest
+                  (bytes - String.length block - 2)
+            | [] -> (start, blocks, bytes)
+          else (start, blocks, bytes)
+        in
+        let start, kept_blocks, bytes =
+          drop 0 blocks (total blocks)
+        in
+        let omission =
+          if start > 0 then omitted_history else ""
+        in
+        let budget = max_bytes - String.length omission in
+        if bytes <= budget then
+          omission ^ String.concat "\n\n" kept_blocks
+        else
+          let kept_exchanges =
+            List.filteri (fun i _ -> i >= start) exchanges
+          in
+          let fields =
+            List.concat_map exchange_fields kept_exchanges
+          in
+          let field_count = List.length fields in
+          let overhead =
+            List.fold_left
+              (fun acc (label, _) ->
+                acc + String.length label + 2)
+              0 fields
+            + 2 * max 0 (field_count - 1)
+          in
+          let remaining = ref (max 0 (budget - overhead)) in
+          let excerpts =
+            List.mapi
+              (fun index (label, text) ->
+                let share =
+                  !remaining / (field_count - index)
+                in
+                let reserved =
+                  fields
+                  |> List.filteri (fun i _ -> i > index)
+                  |> List.fold_left
+                       (fun acc (_, later) ->
+                         acc + min (String.length later) share)
+                       0
+                in
+                let piece =
+                  excerpt text
+                    ~max_bytes:(!remaining - reserved)
+                in
+                remaining := !remaining - String.length piece;
+                label ^ ": " ^ piece)
+              fields
+          in
+          omission ^ String.concat "\n\n" excerpts
 
 (* ---- app/resume_config.rs ---- *)
 
