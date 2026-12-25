@@ -55,8 +55,14 @@
    and the next 700 (round forty-seven, the test-harness /
    test-gate layer continued, app/thread_events.rs ..
    bottom_pane/chat_composer/warning_notice.rs) in
-   codex_attribute_thread_events_to_warning_notice_surface;
-   the remaining 6,627 occurrences are registered
+   codex_attribute_thread_events_to_warning_notice_surface,
+   and the next 700 (round forty-eight, the test-harness /
+   test-gate layer continued,
+   bottom_pane/chat_composer/warning_notice.rs ..
+   bottom_pane/request_user_input/tests/long_question_tests.rs,
+   exhausting the second residual module) in
+   codex_attribute_warning_notice_to_long_question_surface;
+   the remaining 5,927 occurrences are registered
    verbatim in the codex_attribute_residual_* modules
    below.  Remaining production-semantic eligible: 0.
    ococ overlap: registry only, no replacement. *)
@@ -64,21 +70,21 @@
 let upstream_attribute_occurrences = 11877
 let attribute_inner_occurrences = 139
 let production_semantic_eligible = 2656
-let attribute_occurrences_embodied = 5250
-let attribute_occurrences_registered_residual = 6627
+let attribute_occurrences_embodied = 5950
+let attribute_occurrences_registered_residual = 5927
 let attribute_occurrences_unregistered = 0
 
 let occurrences_by_head =
   [ ("test", 4225); ("tokio::test", 3182); ("cfg", 1786); ("derive", 1430); ("path", 583); ("serde", 169); ("cfg_attr", 131); ("allow", 77); ("default", 62); ("error", 51); ("inline", 42); ("strum", 26); ("serial", 26); ("expect", 20); ("clap", 18); ("ignore", 10); ("debug", 6); ("arg", 6); ("should_panic", 6); ("must_use", 5); ("repr", 3); ("rustfmt::skip", 2); ("from", 2); ("recursion_limit", 2); ("deny", 2); ("link", 2); ("serial_test::serial", 1); ("track_caller", 1); ("command", 1) ]
 
 let embodied_by_head =
-  [ ("derive", 1406); ("cfg", 1003); ("serde", 164); ("test", 751); ("allow", 75); ("default", 62); ("path", 247); ("error", 51); ("inline", 42); ("tokio::test", 1305); ("strum", 26); ("cfg_attr", 40); ("expect", 20); ("clap", 18); ("serial", 8); ("arg", 6); ("debug", 6); ("must_use", 5); ("repr", 3); ("rustfmt::skip", 2); ("from", 2); ("recursion_limit", 2); ("deny", 2); ("link", 2); ("serial_test::serial", 1); ("command", 1) ]
+  [ ("derive", 1406); ("cfg", 1080); ("serde", 164); ("test", 1345); ("allow", 75); ("default", 62); ("path", 273); ("error", 51); ("inline", 42); ("tokio::test", 1308); ("strum", 26); ("cfg_attr", 40); ("expect", 20); ("clap", 18); ("serial", 8); ("arg", 6); ("debug", 6); ("must_use", 5); ("repr", 3); ("rustfmt::skip", 2); ("from", 2); ("recursion_limit", 2); ("deny", 2); ("link", 2); ("serial_test::serial", 1); ("command", 1) ]
 
 let residual_by_head =
-  [ ("test", 3474); ("tokio::test", 1877); ("cfg", 783); ("path", 336); ("cfg_attr", 91); ("derive", 24); ("serial", 18); ("ignore", 10); ("should_panic", 6); ("serde", 5); ("allow", 2); ("track_caller", 1) ]
+  [ ("test", 2880); ("tokio::test", 1874); ("cfg", 706); ("path", 310); ("cfg_attr", 91); ("derive", 24); ("serial", 18); ("ignore", 10); ("should_panic", 6); ("serde", 5); ("allow", 2); ("track_caller", 1) ]
 
 let residual_modules =
-  [ ("codex_attribute_residual_activation_key_guard_to_transcript_composer", 0); ("codex_attribute_residual_transcript_composer_to_feedback_view", 358); ("codex_attribute_residual_feedback_view_to_copy_export_picker_tests", 1225); ("codex_attribute_residual_copy_export_picker_tests_to_daybreak", 1402); ("codex_attribute_residual_daybreak_to_markdown_render", 1106); ("codex_attribute_residual_markdown_render_to_table_detect", 1148); ("codex_attribute_residual_table_detect_to_ui_tree_tests", 1119); ("codex_attribute_residual_ui_tree_tests_to_test_backend", 269) ]
+  [ ("codex_attribute_residual_activation_key_guard_to_transcript_composer", 0); ("codex_attribute_residual_transcript_composer_to_feedback_view", 0); ("codex_attribute_residual_feedback_view_to_copy_export_picker_tests", 883); ("codex_attribute_residual_copy_export_picker_tests_to_daybreak", 1402); ("codex_attribute_residual_daybreak_to_markdown_render", 1106); ("codex_attribute_residual_markdown_render_to_table_detect", 1148); ("codex_attribute_residual_table_detect_to_ui_tree_tests", 1119); ("codex_attribute_residual_ui_tree_tests_to_test_backend", 269) ]
 
 let registered_residual_total =
   List.fold_left (fun acc (_, n) -> acc + n) 0 residual_modules
@@ -129,6 +135,9 @@ let census_pins_hold =
          .embodied_entries
      + List.length
          Codex_attribute_thread_events_to_warning_notice_surface
+         .embodied_entries
+     + List.length
+         Codex_attribute_warning_notice_to_long_question_surface
          .embodied_entries
      = attribute_occurrences_embodied
   && attribute_occurrences_unregistered = 0

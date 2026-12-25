@@ -631,23 +631,10 @@ let apply_text_suggestion prompt ~request_id ~suggestion =
    non-blank after trim, whitespace preserved only when
    opted in, completion Accepted unless child flow. *)
 let custom_prompt_submit prompt =
+  (* custom_prompt_view.rs submit: Rust str::trim
+     (Unicode White_Space), not ASCII whitespace only. *)
   let trimmed =
-    let text = prompt.cp_text in
-    let len = String.length text in
-    let rec first i =
-      if i < len
-         && List.mem text.[i] [ ' '; '\t'; '\n'; '\r' ]
-      then first (i + 1)
-      else i
-    in
-    let rec last i =
-      if i > 0
-         && List.mem text.[i - 1] [ ' '; '\t'; '\n'; '\r' ]
-      then last (i - 1)
-      else i
-    in
-    let a = first 0 and b = last len in
-    if b <= a then "" else String.sub text a (b - a)
+    Codex_markdown_table_render.trim_whitespace prompt.cp_text
   in
   if trimmed = "" then None
   else

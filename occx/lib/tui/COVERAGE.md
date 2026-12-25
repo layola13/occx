@@ -7457,3 +7457,53 @@ exactly as upstream.  selftest +1 check (attribute
 thread events warning notice surface; 579 checks ok).
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Attribute-occurrence round ten (tui line, 2026-12-25)
+
+Completeness deepening round forty-eight.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+forty-seven's
+bottom_pane/chat_composer/warning_notice.rs:104
+#[cfg(test)]
+(bottom_pane/chat_composer/warning_notice.rs:105
+#[path = "warning_notice_tests.rs"] ..
+bottom_pane/request_user_input/tests/long_question_tests.rs:1
+#![cfg(test)]; test 594, cfg 77, path 26,
+tokio::test 3) in
+codex_attribute_warning_notice_to_long_question_surface
+(900 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  The chunk
+exhausts the second residual module
+(transcript_composer_to_feedback_view, now empty and
+kept so the census table keeps its shape) and takes
+the first 342 entries of the
+feedback_view_to_copy_export_picker_tests module
+(1,225 -> 883).  It pins the 597 harness fn names
+(warning_notice_styles ..
+halfwidth_sound_marks_are_truncated_and_rendered_at_a_grapheme_boundary),
+the single tokio runtime argument (start_paused), the
+cfg census (76 cfg(test) of which 2 inner
+#![cfg(test)], plus unix 1) and the 26 path redirects
+(the warning-notice and chat_composer test tables in
+the main, then the bottom_pane view test modules
+through the request_user_input render tests).
+Attribute residual 6,627 -> 5,927 of 11,877 (5,950
+embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+0/0/883/1402/1106/1148/1119/269).
+
+Production deviation fixed:
+Codex_terminal_input_launch_directive_prompt_surface
+.custom_prompt_submit trimmed only space / tab /
+newline / carriage return -- it now follows
+custom_prompt_view.rs submit, where Rust str::trim
+(Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+emptiness and the submitted text, so an NBSP-only
+custom prompt does not submit and NBSP /
+ideographic-space padding is removed exactly as
+upstream.  selftest +1 check (attribute warning
+notice long question surface; 580 checks ok).  ococ
+overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

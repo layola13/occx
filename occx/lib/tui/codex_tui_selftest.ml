@@ -4700,6 +4700,9 @@ let () =
   check "attribute thread events warning notice surface"
     Codex_attribute_thread_events_to_warning_notice_surface
     .attribute_thread_events_warning_notice_pin;
+  check "attribute warning notice long question surface"
+    Codex_attribute_warning_notice_to_long_question_surface
+    .attribute_warning_notice_long_question_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
