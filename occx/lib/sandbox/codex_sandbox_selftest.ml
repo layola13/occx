@@ -16379,6 +16379,23 @@ let () =
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
+  (* --- sandbox core-logic negative probes (full-logic scan) --- *)
+  let scratch_core =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "occx-sandbox-core-logic-%d" (Unix.getpid ()))
+  in
+  let core_probes = Codex_sandbox_core_logic_probes.run_suite scratch_core in
+  List.iter
+    (fun probe ->
+      if not probe.Codex_sandbox_core_logic_probes.passed then
+        Printf.printf "  core-logic probe FAILED: %s\n"
+          probe.Codex_sandbox_core_logic_probes.name)
+    core_probes;
+  check "sandbox core-logic negative probes"
+    (Codex_sandbox_core_logic_probes.suite_passed core_probes);
+  check "sandbox core-logic probe count"
+    (List.length core_probes = 63);
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

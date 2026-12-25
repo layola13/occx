@@ -313,13 +313,36 @@ let nfd_decompose cp =
   | 0x179 -> [ 0x5A; acute ] | 0x17A -> [ 0x7A; acute ]
   | 0x17B -> [ 0x5A; dot_above ] | 0x17C -> [ 0x7A; dot_above ]
   | 0x17D -> [ 0x5A; caron ] | 0x17E -> [ 0x7A; caron ]
-  | _ -> [ cp ]
+  (* Greek tonos/dialytika precomposed (NFD) *)
+  | 0x386 -> [ 0x391; acute ] | 0x388 -> [ 0x395; acute ]
+  | 0x389 -> [ 0x397; acute ] | 0x38A -> [ 0x399; acute ]
+  | 0x38C -> [ 0x39F; acute ] | 0x38E -> [ 0x3A5; acute ]
+  | 0x38F -> [ 0x3A9; acute ]
+  | 0x390 -> [ 0x3CA; acute ] | 0x3B0 -> [ 0x3CB; acute ]
+  | 0x3AA -> [ 0x399; diaeresis ] | 0x3AB -> [ 0x3A5; diaeresis ]
+  | 0x3AC -> [ 0x3B1; acute ] | 0x3AD -> [ 0x3B5; acute ]
+  | 0x3AE -> [ 0x3B7; acute ] | 0x3AF -> [ 0x3B9; acute ]
+  | 0x3CA -> [ 0x3B9; diaeresis ] | 0x3CB -> [ 0x3C5; diaeresis ]
+  | 0x3CC -> [ 0x3BF; acute ] | 0x3CD -> [ 0x3C5; acute ]
+  | 0x3CE -> [ 0x3C9; acute ]
+  | _ ->
+      (* Hangul syllable decomposition is algorithmic in NFD. *)
+      if cp >= 0xAC00 && cp <= 0xD7A3 then
+        let s_index = cp - 0xAC00 in
+        let lead = 0x1100 + (s_index / 588) in
+        let vowel = 0x1161 + ((s_index mod 588) / 28) in
+        let tail_index = s_index mod 28 in
+        if tail_index = 0 then [ lead; vowel ]
+        else [ lead; vowel; 0x11A7 + tail_index ]
+      else [ cp ]
 
 (* Full case folding (CaseFolding.txt common + full mappings) for
    the covered ranges. *)
 let case_fold cp =
   match cp with
   | 0xDF -> [ 0x73; 0x73 ] (* ß -> ss *)
+  | 0x17F -> [ 0x73 ] (* ſ long s -> s *)
+  | 0x345 -> [ 0x3B9 ] (* combining ypogegrammeni -> spacing iota *)
   | 0x130 -> [ 0x69; 0x0307 ] (* İ -> i + combining dot above *)
   | 0x212A -> [ 0x6B ] (* Kelvin sign -> k *)
   | 0x212B -> [ 0xE5 ] (* Angstrom -> å, NFD after folding *)
@@ -345,11 +368,45 @@ let case_fold cp =
       else if cp >= 0x410 && cp <= 0x42F then [ cp + 32 ]
       else [ cp ]
 
+(* Canonical ordering: stable-sort each run of combining marks
+   by canonical combining class (NFD step). Classes for the
+   marks the decomposition table emits plus ypogegrammeni
+   (240, so an acute 230 reorders before it and stays attached
+   to its base before folding -- the upstream α+0345+0301 case). *)
+let combining_class cp =
+  match cp with
+  | 0x327 | 0x328 -> 202 (* cedilla, ogonek *)
+  | 0x345 -> 240
+  | cp when cp >= 0x300 && cp <= 0x36F -> 230
+  | _ -> 0
+
+let canonical_order codepoints =
+  let rec take_marks acc = function
+    | cp :: rest when combining_class cp > 0 ->
+        take_marks (cp :: acc) rest
+    | rest -> (List.rev acc, rest)
+  in
+  let rec go acc = function
+    | [] -> List.rev acc
+    | cp :: rest when combining_class cp = 0 ->
+        let marks, rest = take_marks [] rest in
+        let marks =
+          List.stable_sort
+            (fun a b -> compare (combining_class a) (combining_class b))
+            marks
+        in
+        go (List.rev_append (cp :: marks) acc) rest
+    | cp :: rest -> go (cp :: acc) rest
+  in
+  go [] codepoints
+
 let canonical_key token =
   token |> utf8_decode
   |> List.concat_map nfd_decompose
+  |> canonical_order
   |> List.concat_map case_fold
   |> List.concat_map nfd_decompose
+  |> canonical_order
   |> utf8_encode
 
 type pattern_token = Single of string | Alts of string list
@@ -781,17 +838,46 @@ let match_exact_rules policy cmd =
         (fun rule -> prefix_rule_matches rule cmd)
         (candidates policy first)
 
+(* AbsolutePathBuf::try_from / from_absolute_path: ~ and ~/
+   expand against the home directory, a relative path resolves
+   against the process cwd, and the result is lexically
+   normalized (. / .. / duplicate separators). Host-executable
+   declarations and command programs both pass through it
+   upstream, so /usr/bin/../bin/git and ./git name the same
+   resolved program as their normalized spellings. *)
+let absolutize_path raw =
+  let expanded =
+    if raw = "~" || (String.length raw >= 2 && String.sub raw 0 2 = "~/")
+    then
+      match Sys.getenv_opt "HOME" with
+      | Some home when home <> "" ->
+          if raw = "~" then home
+          else
+            home
+            ^ String.sub raw 1 (String.length raw - 1)
+      | _ -> raw
+    else raw
+  in
+  let absolute =
+    if Codex_sandbox_policy.is_absolute expanded then expanded
+    else
+      let cwd = try Sys.getcwd () with _ -> "/" in
+      Codex_sandbox_policy.join cwd expanded
+  in
+  Codex_sandbox_policy.normalize_absolute_path absolute
+
 let match_host_executable_rules policy cmd =
   match cmd with
   | [] -> []
   | first :: rest ->
-      if not (Codex_sandbox_policy.is_absolute first) then []
-      else
-        match executable_path_lookup_key first with
+      let first = absolutize_path first in
+      (match executable_path_lookup_key first with
         | None -> []
         | Some basename -> (
             match List.assoc_opt basename policy.host_executables_by_name with
-            | Some paths when not (List.mem first paths) -> []
+            | Some paths
+              when not (List.mem first (List.map absolutize_path paths)) ->
+              []
             | _ ->
                 let rules =
                   List.filter
@@ -804,7 +890,8 @@ let match_host_executable_rules policy cmd =
                           policy.host_executables_by_name
                       with
                       | None -> true
-                      | Some paths -> List.mem first paths)
+                      | Some paths ->
+                          List.mem first (List.map absolutize_path paths))
                     (candidates policy basename)
                 in
                 List.filter_map
@@ -812,7 +899,7 @@ let match_host_executable_rules policy cmd =
                     match prefix_rule_matches rule (basename :: rest) with
                     | None -> None
                     | Some m -> Some (rule_match_with_resolved_program m first))
-                  rules)
+                  rules))
 
 let matches_for_command_with_options policy cmd ~heuristics_fallback options =
   let matched = match_exact_rules policy cmd in
@@ -3076,17 +3163,21 @@ let apply_host_executable b positional keyword =
                   (Invalid_rule
                      (Printf.sprintf
                         "host_executable paths must be absolute (got %s)" raw))
-              else if
-                executable_path_lookup_key raw
-                <> Some (executable_lookup_key name)
-              then
-                Error
-                  (Invalid_rule
-                     (Printf.sprintf
-                        "host_executable path `%s` must have basename `%s`"
-                        raw name))
-              else if List.mem raw acc then collect acc rest
-              else collect (raw :: acc) rest
+              else
+                (* parse_literal_absolute_path absolutizes before
+                   the basename check and storage. *)
+                let path = absolutize_path raw in
+                if
+                  executable_path_lookup_key path
+                  <> Some (executable_lookup_key name)
+                then
+                  Error
+                    (Invalid_rule
+                       (Printf.sprintf
+                          "host_executable path `%s` must have basename `%s`"
+                          raw name))
+                else if List.mem path acc then collect acc rest
+                else collect (path :: acc) rest
           | other :: _ ->
               Error
                 (Invalid_rule

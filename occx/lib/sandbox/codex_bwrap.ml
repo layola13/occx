@@ -319,6 +319,101 @@ let unreadable_mask_mounts ?(writable_roots = []) paths =
       else [ at File_mask path ])
     paths
 
+(* bwrap.rs find_first_non_existent_component / mask_denial
+   missing arm: a denied path that does not exist yet still gets
+   a synthetic mask at its first missing component when that
+   component sits inside a writable root, so the sandboxed
+   process cannot create the denied hierarchy. The denied path
+   itself missing is an EmptyFile mask; a missing ancestor is an
+   empty-directory mask (Tmpfs 0o555 + remount-ro). Outside every
+   writable root the read-only baseline already prevents
+   creation and no mask is emitted. *)
+let first_missing_component path =
+  let parts =
+    String.split_on_char '/' path |> List.filter (fun c -> c <> "")
+  in
+  let rec go prefix = function
+    | [] -> None
+    | part :: rest ->
+        let current = join prefix part in
+        if path_exists current then go current rest else Some current
+  in
+  go "/" parts
+
+let missing_unreadable_mask_mounts ~writable_roots paths =
+  let masks = ref [] in
+  List.iter
+    (fun path ->
+      if not (path_exists path) then
+        match first_missing_component path with
+        | Some missing
+          when List.exists
+                 (fun root -> path_starts_with missing root)
+                 writable_roots ->
+            let mask =
+              if missing = path then [ at Empty_file missing ]
+              else
+                [ at (Tmpfs (Some 0o555)) missing;
+                  at Remount_read_only missing ]
+            in
+            if
+              not
+                (List.exists
+                   (fun mount -> mount.dest = missing)
+                   !masks)
+            then masks := !masks @ mask
+        | _ -> ())
+    paths;
+  !masks
+
+(* All deny masks for a plan: existing paths via
+   append_existing_unreadable_path_args, missing paths via the
+   synthetic first-missing-component mask above. *)
+let unreadable_mounts_for_plan ~writable_roots paths =
+  unreadable_mask_mounts ~writable_roots
+    (List.filter path_exists paths)
+  @ missing_unreadable_mask_mounts ~writable_roots paths
+
+(* bwrap.rs validate_unreadable_root: a deny-read path crossing a
+   symlink that remains writable inside the sandbox fails the
+   whole plan closed -- masking the symlink's current target is a
+   TOCTOU snapshot the process can retarget. Wording verbatim. *)
+let validate_unreadable_paths ~writable_roots paths =
+  let first_writable_symlink path =
+    let parts =
+      String.split_on_char '/' path |> List.filter (fun c -> c <> "")
+    in
+    let rec go prefix = function
+      | [] -> None
+      | part :: rest -> (
+          let current = join prefix part in
+          match
+            (try Some (Unix.lstat current).Unix.st_kind with _ -> None)
+          with
+          | None -> None
+          | Some Unix.S_LNK
+            when List.exists
+                   (fun root -> path_starts_with current root)
+                   writable_roots ->
+              Some current
+          | Some _ -> go current rest)
+    in
+    go "/" parts
+  in
+  let rec check = function
+    | [] -> Ok ()
+    | path :: rest -> (
+        match first_writable_symlink path with
+        | Some symlink ->
+            Error
+              (Printf.sprintf
+                 "cannot enforce sandbox deny-read path %s because it \
+                  crosses writable symlink %s"
+                 path symlink)
+        | None -> check rest)
+  in
+  check paths
+
 (* Mounts for a resolved [filesystem_plan]: full-read plans reuse
    the ro-bind / / shape with the plan's exact writable roots (no
    legacy cwd/tmp defaults are added); restricted plans are the
@@ -371,9 +466,9 @@ let filesystem_plan_mounts plan options =
     writable;
   mounts :=
     !mounts
-    @ unreadable_mask_mounts
+    @ unreadable_mounts_for_plan
         ~writable_roots:(List.map (fun wr -> wr.root) writable)
-        (List.filter path_exists plan.unreadable_paths);
+        plan.unreadable_paths;
   if options.mask_wsl_interop then
     mounts := !mounts @ [ at (Tmpfs None) wsl_interop_dir ];
   if options.mask_wslg_distro then
@@ -510,6 +605,17 @@ let create_bwrap_command_args ~command ~policy ~sandbox_policy_cwd
     && options.filesystem_plan = None
   then Ok command
   else
+    match
+      match options.filesystem_plan with
+      | Some plan ->
+          validate_unreadable_paths
+            ~writable_roots:
+              (List.map (fun wr -> wr.root) plan.writable_roots)
+            plan.unreadable_paths
+      | None -> Ok ()
+    with
+    | Error _ as e -> e
+    | Ok () ->
     let mounts =
       match options.filesystem_plan with
       | Some plan -> filesystem_plan_mounts plan options
@@ -1111,7 +1217,7 @@ let restricted_filesystem_mounts ~read_roots ~writable_roots
     writable;
   mounts :=
     !mounts
-    @ unreadable_mask_mounts
+    @ unreadable_mounts_for_plan
         ~writable_roots:(List.map (fun wr -> wr.root) writable)
         unreadable_paths;
   if options.mask_wsl_interop then

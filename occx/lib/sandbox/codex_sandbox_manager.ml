@@ -406,14 +406,22 @@ let extract_denied_path_from_text text =
             | None -> prefix
           in
           let candidate = trim candidate in
+          (* Rust trim_matches removes every leading/trailing
+             occurrence, not one matched pair. *)
           let candidate =
-            let strip c s =
+            let strip_all c s =
               let n = String.length s in
-              if n >= 2 && s.[0] = c && s.[n - 1] = c then
-                String.sub s 1 (n - 2)
-              else s
+              let i = ref 0 in
+              while !i < n && s.[!i] = c do
+                incr i
+              done;
+              let j = ref (n - 1) in
+              while !j >= !i && s.[!j] = c do
+                decr j
+              done;
+              if !j < !i then "" else String.sub s !i (!j - !i + 1)
             in
-            strip '\'' (strip '"' candidate)
+            strip_all '\'' (strip_all '"' candidate)
           in
           if
             is_absolute candidate

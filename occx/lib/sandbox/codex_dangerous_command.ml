@@ -155,7 +155,17 @@ let is_literal_word word =
                          '#'; '$'; '`' ])
           word)
 
-type shell_word = { text : string; literal : bool }
+type shell_word = {
+  text : string;
+  literal : bool;
+  (* parse_plain_command_from_node admissibility for this word:
+     a bare literal word, a quoted string, or a concatenation of
+     those (glob characters inside quotes stay plain). *)
+  plain : bool;
+  (* The plain sequence additionally requires the command name
+     itself to be a bare word node, never a string/concatenation. *)
+  head_plain : bool;
+}
 
 (* Heredoc bodies are data, not commands (tree-sitter heredoc_body
    nodes contain no command nodes): strip body + delimiter lines
@@ -253,14 +263,31 @@ let tokenise_shell_script script =
   let plain_ok = ref true in
   let word = Buffer.create 16 in
   let word_literal = ref true in
+  let word_quoted = ref false in
+  let word_bare_nonliteral = ref false in
   let in_word = ref false in
   let redirect_next = ref false in
   let seen_command_name = ref false in
+  (* tree-sitter root.has_error(): a script with a syntax error
+     yields no literal commands at all upstream, so an rm inside
+     one stays unflagged. Tracked for the error classes this
+     tokeniser can decide: unterminated quotes/substitutions,
+     dangling redirects, leading/doubled/trailing binary
+     operators, and reserved-word misuse (keyword stack below).
+     Full tree-sitter error recovery stays registered. *)
+  let syntax_error = ref false in
+  let prev_token = ref `Start in
+  let reset_word_flags () =
+    word_literal := true;
+    word_quoted := false;
+    word_bare_nonliteral := false
+  in
   let flush_word () =
     if !in_word then begin
       let text = Buffer.contents word in
       Buffer.clear word;
       in_word := false;
+      prev_token := `Word;
       if !redirect_next then begin
         plain_ok := false;
         redirect_next := false
@@ -279,9 +306,15 @@ let tokenise_shell_script script =
       then plain_ok := false (* variable assignment prefix *)
       else begin
         if not !seen_command_name then seen_command_name := true;
-        words := !words @ [ { text; literal = !word_literal } ]
+        let plain = !word_literal && not !word_bare_nonliteral in
+        words :=
+          !words
+          @ [ { text;
+                literal = !word_literal;
+                plain;
+                head_plain = plain && not !word_quoted } ]
       end;
-      word_literal := true
+      reset_word_flags ()
     end
   in
   let flush_command () =
@@ -292,18 +325,18 @@ let tokenise_shell_script script =
     | [] -> ()
     | first :: rest ->
         words := [];
-        if first.literal && is_literal_word first.text then
+        if not first.head_plain then plain_ok := false;
+        if first.literal && (first.plain || is_literal_word first.text)
+        then
           commands :=
             !commands
             @ [ first.text
                 :: List.filter_map
                      (fun w ->
-                       if w.literal && is_literal_word w.text then
-                         Some w.text
-                       else begin
-                         plain_ok := false;
-                         None
-                       end)
+                       if not w.plain then plain_ok := false;
+                       if w.literal && (w.plain || is_literal_word w.text)
+                       then Some w.text
+                       else None)
                      rest ]
         else plain_ok := false
   in
@@ -332,14 +365,20 @@ let tokenise_shell_script script =
       | '\'' ->
           (* raw_string: literal contents *)
           in_word := true;
+          word_quoted := true;
           incr i;
           while !i < n && script.[!i] <> '\'' do
             Buffer.add_char word script.[!i];
             incr i
           done;
-          if !i < n then incr i else plain_ok := false
+          if !i < n then incr i
+          else begin
+            plain_ok := false;
+            syntax_error := true
+          end
       | '"' ->
           in_word := true;
+          word_quoted := true;
           incr i;
           let closed = ref false in
           while !i < n && not !closed do
@@ -371,10 +410,14 @@ let tokenise_shell_script script =
                 Buffer.add_char word c;
                 incr i
           done;
-          if not !closed then plain_ok := false
+          if not !closed then begin
+            plain_ok := false;
+            syntax_error := true
+          end
       | '\\' when !i + 1 < n ->
           in_word := true;
           word_literal := false;
+          word_bare_nonliteral := true;
           Buffer.add_char word script.[!i + 1];
           i := !i + 2
       | '$' when !i + 1 < n && script.[!i + 1] = '(' ->
@@ -396,6 +439,7 @@ let tokenise_shell_script script =
       | '$' ->
           in_word := true;
           word_literal := false;
+          word_bare_nonliteral := true;
           plain_ok := false;
           Buffer.add_char word c;
           incr i
@@ -404,33 +448,66 @@ let tokenise_shell_script script =
           while !i < n && script.[!i] <> '\n' do
             incr i
           done
-      | ';' | '\n' ->
+      | ';' ->
           flush_command ();
+          (match !prev_token with
+           | `Start | `Newline | `Binary | `Lparen | `Lbrace ->
+               syntax_error := true
+           | `Word | `Semi | `Rparen | `Rbrace | `Redirect -> ());
+          prev_token := `Semi;
+          incr i
+      | '\n' ->
+          flush_command ();
+          (match !prev_token with
+           | `Binary | `Redirect -> ()
+           | _ -> prev_token := `Newline);
           incr i
       | '&' when !i + 1 < n && script.[!i + 1] = '>' ->
           (* &> / &>> redirect both streams; not a command break *)
           plain_ok := false;
           flush_word ();
           redirect_next := true;
+          prev_token := `Redirect;
           i := !i + 2;
           if !i < n && script.[!i] = '>' then incr i
       | '&' ->
           if !i + 1 < n && script.[!i + 1] = '&' then begin
             flush_command ();
+            (match !prev_token with
+             | `Word | `Rparen | `Rbrace -> ()
+             | _ -> syntax_error := true);
+            prev_token := `Binary;
             i := !i + 2
           end
           else begin
             plain_ok := false;
             flush_command ();
+            (match !prev_token with
+             | `Word | `Rparen | `Rbrace | `Semi -> ()
+             | _ -> syntax_error := true);
+            prev_token := `Semi;
             incr i
           end
       | '|' ->
           flush_command ();
+          (match !prev_token with
+           | `Word | `Rparen | `Rbrace -> ()
+           | _ -> syntax_error := true);
+          prev_token := `Binary;
           if !i + 1 < n && script.[!i + 1] = '|' then i := !i + 2
-          else incr i
+          else begin
+            if !i + 1 < n && script.[!i + 1] = '&' then i := !i + 2
+            else incr i
+          end
       | '(' | ')' | '{' | '}' ->
           plain_ok := false;
           flush_command ();
+          prev_token :=
+            (match c with
+             | '(' -> `Lparen
+             | ')' -> `Rparen
+             | '{' -> `Lbrace
+             | _ -> `Rbrace);
           incr i
       | '>' | '<' ->
           plain_ok := false;
@@ -443,10 +520,11 @@ let tokenise_shell_script script =
           then begin
             Buffer.clear word;
             in_word := false;
-            word_literal := true
+            reset_word_flags ()
           end
           else flush_word ();
           redirect_next := true;
+          prev_token := `Redirect;
           incr i;
           if
             !i < n
@@ -458,6 +536,11 @@ let tokenise_shell_script script =
           incr i
       | _ ->
           in_word := true;
+          if
+            List.mem c
+              [ '{'; '}'; '*'; '?'; '['; ']'; '~'; '^'; '#'; '`' ]
+            || (c = '=' && Buffer.length word = 0)
+          then word_bare_nonliteral := true;
           Buffer.add_char word c;
           incr i
     done
@@ -470,26 +553,87 @@ let tokenise_shell_script script =
     let saved_words = !words in
     let saved_seen = !seen_command_name in
     let saved_redirect = !redirect_next in
+    let saved_prev = !prev_token in
     let saved_buffer = Buffer.contents word in
+    let saved_quoted = !word_quoted in
+    let saved_bare = !word_bare_nonliteral in
     words := [];
     seen_command_name := false;
     redirect_next := false;
+    prev_token := `Start;
     Buffer.clear word;
     in_word := false;
-    word_literal := true;
-    (try scan stop with Exit -> ());
+    reset_word_flags ();
+    let closed = ref false in
+    (try scan stop with Exit -> closed := true);
+    if not !closed then syntax_error := true;
     flush_command ();
     words := saved_words;
     seen_command_name := saved_seen;
     redirect_next := saved_redirect;
+    prev_token := saved_prev;
     Buffer.clear word;
     Buffer.add_string word saved_buffer;
     Buffer.add_string word "$()";
     in_word := true;
-    word_literal := false
+    word_literal := false;
+    word_quoted := saved_quoted;
+    word_bare_nonliteral := saved_bare
   in
   (try scan Stop.Eof with Exit -> ());
   flush_command ();
+  (* Trailing binary operator / dangling redirect target. *)
+  (match !prev_token with
+   | `Binary | `Redirect -> syntax_error := true
+   | _ -> ());
+  if !redirect_next then syntax_error := true;
+  (* Reserved-word balance over command heads, in source order:
+     then/else/elif/fi need an open if (then before fi), do/done
+     an open for/while/until/select, esac an open case. A
+     condition keyword immediately followed by then/do in the
+     same command (if then ...) has no condition command. *)
+  let keyword_stack = ref [] in
+  List.iter
+    (fun words ->
+      match words with
+      | [] -> ()
+      | head :: rest -> (
+          match head with
+          | "if" ->
+              if List.mem "then" rest then syntax_error := true;
+              keyword_stack := `If_needs_then :: !keyword_stack
+          | "then" -> (
+              match !keyword_stack with
+              | `If_needs_then :: tail -> keyword_stack := `If_body :: tail
+              | _ -> syntax_error := true)
+          | "elif" | "else" -> (
+              match !keyword_stack with
+              | `If_body :: _ -> ()
+              | _ -> syntax_error := true)
+          | "fi" -> (
+              match !keyword_stack with
+              | `If_body :: tail -> keyword_stack := tail
+              | _ -> syntax_error := true)
+          | "for" | "while" | "until" | "select" ->
+              if List.mem "do" rest then syntax_error := true;
+              keyword_stack := `Loop_needs_do :: !keyword_stack
+          | "do" -> (
+              match !keyword_stack with
+              | `Loop_needs_do :: tail ->
+                  keyword_stack := `Loop_body :: tail
+              | _ -> syntax_error := true)
+          | "done" -> (
+              match !keyword_stack with
+              | `Loop_body :: tail -> keyword_stack := tail
+              | _ -> syntax_error := true)
+          | "case" -> keyword_stack := `Case :: !keyword_stack
+          | "esac" -> (
+              match !keyword_stack with
+              | `Case :: tail -> keyword_stack := tail
+              | _ -> syntax_error := true)
+          | _ -> ()))
+    !commands;
+  if !keyword_stack <> [] then syntax_error := true;
   let commands =
     List.filter_map
       (fun words ->
@@ -502,13 +646,13 @@ let tokenise_shell_script script =
         match strip words with [] -> None | ws -> Some ws)
       !commands
   in
-  (commands, !plain_ok && commands <> [])
+  (commands, !plain_ok && commands <> [], !syntax_error)
 
 (* parse_shell_script_into_commands: plain commands joined by safe
    operators only. *)
 let parse_shell_script_into_commands script =
-  let commands, plain_ok = tokenise_shell_script script in
-  if plain_ok then Some commands else None
+  let commands, plain_ok, syntax_error = tokenise_shell_script script in
+  if plain_ok && not syntax_error then Some commands else None
 
 (* parse_shell_lc_plain_commands *)
 let parse_shell_lc_plain_commands command =
@@ -528,8 +672,9 @@ let parse_shell_lc_literal_commands command =
   match extract_bash_command command with
   | None -> None
   | Some (_, script) ->
-      let commands, _ = tokenise_shell_script script in
-      Some commands
+      let commands, _, syntax_error = tokenise_shell_script script in
+      (* root.has_error() upstream: no literal commands at all. *)
+      if syntax_error then None else Some commands
 
 let rec dangerous_command_match_with_depth command wrapper_depth platform =
   if wrapper_depth > max_dangerous_command_wrapper_depth then Some Other

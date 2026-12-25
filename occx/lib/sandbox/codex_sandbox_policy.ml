@@ -71,51 +71,84 @@ let protected_metadata_path_names =
 let is_protected_metadata_name name =
   List.mem name protected_metadata_path_names
 
-(* permissions.rs: a .git file is a gitdir pointer when its first line
-   starts with "gitdir:". *)
-let read_first_line path =
+(* permissions.rs is_git_pointer_file: a regular file named .git,
+   regardless of contents (content shape is read_gitdir_pointer's
+   job, and a malformed pointer resolves to None there). *)
+let basename path =
+  match String.rindex_opt path '/' with
+  | Some i -> String.sub path (i + 1) (String.length path - i - 1)
+  | None -> path
+
+let is_git_pointer_file path =
+  is_file path && basename path = protected_metadata_git_path_name
+
+let read_whole_file path =
   try
     let ic = open_in_bin path in
-    let line = try input_line ic with End_of_file -> "" in
+    let contents =
+      try really_input_string ic (in_channel_length ic) with _ -> ""
+    in
     close_in ic;
-    Some line
+    Some contents
   with _ -> None
 
-let trim s =
-  let n = String.length s in
-  let i = ref 0 in
-  while !i < n && (s.[!i] = ' ' || s.[!i] = '\t' || s.[!i] = '\r') do
-    incr i
-  done;
-  let j = ref (n - 1) in
-  while !j >= !i && (s.[!j] = ' ' || s.[!j] = '\t' || s.[!j] = '\r') do
-    decr j
-  done;
-  if !j < !i then "" else String.sub s !i (!j - !i + 1)
+(* Rust str::trim (Unicode White_Space) for the ASCII whitespace
+   spellings a gitdir pointer can carry; String.trim covers the
+   same set on this side. *)
+let trim s = String.trim s
 
+(* AbsolutePathBuf::from_absolute_path absolutize step: lexical
+   normalization of an absolute path (. dropped, .. pops, empty
+   components dropped, .. at the root stays at the root). *)
+let normalize_absolute_path path =
+  let parts =
+    String.split_on_char '/' path
+    |> List.fold_left
+         (fun acc part ->
+           match part with
+           | "" | "." -> acc
+           | ".." -> ( match acc with [] -> [] | _ :: rest -> rest)
+           | part -> part :: acc)
+         []
+    |> List.rev
+  in
+  "/" ^ String.concat "/" parts
+
+(* permissions.rs read_gitdir_pointer + resolve_gitdir_from_file:
+   the whole contents are trimmed, split at the first ':' with a
+   trimmed "gitdir" prefix, the raw target is trimmed and joined
+   onto the .git file's parent (an absolute target replaces the
+   parent), absolutized, and must exist -- a dangling pointer
+   protects only the .git file itself, never a synthetic mask at
+   the missing target. *)
 let gitdir_from_pointer_file path =
-  match read_first_line path with
+  match read_whole_file path with
   | None -> None
-  | Some line ->
-      let line = trim line in
-      let prefix = "gitdir:" in
-      let lp = String.length prefix in
-      if String.length line > lp && String.sub line 0 lp = prefix then
-        let target = trim (String.sub line lp (String.length line - lp)) in
-        if target = "" then None
-        else if is_absolute target then Some target
-        else
-          (* relative to the directory containing the .git file *)
-          let dir =
-            match String.rindex_opt path '/' with
-            | Some 0 -> "/"
-            | Some i -> String.sub path 0 i
-            | None -> "."
+  | Some contents -> (
+      let trimmed = trim contents in
+      match String.index_opt trimmed ':' with
+      | Some i when trim (String.sub trimmed 0 i) = "gitdir" -> (
+          let raw =
+            trim
+              (String.sub trimmed (i + 1) (String.length trimmed - i - 1))
           in
-          Some (join dir target)
-      else None
-
-let is_git_pointer_file path = gitdir_from_pointer_file path <> None
+          if raw = "" then None
+          else
+            let dir =
+              match String.rindex_opt path '/' with
+              | Some 0 -> Some "/"
+              | Some i -> Some (String.sub path 0 i)
+              | None -> None
+            in
+            match dir with
+            | None -> None
+            | Some dir ->
+                let target =
+                  if is_absolute raw then raw else join dir raw
+                in
+                let target = normalize_absolute_path target in
+                if path_exists target then Some target else None)
+      | _ -> None)
 
 let resolve_gitdir_from_file path = gitdir_from_pointer_file path
 
