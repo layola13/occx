@@ -4094,10 +4094,16 @@ type update_plan_args = {
   upa_plan : plan_item_arg list;
 }
 
+(* explanation is Option without skip_serializing_if
+   upstream: always emitted, null when None (round 70). *)
 let update_plan_args_to_json a =
   J.obj
     [
-      opt_str_field "explanation" a.upa_explanation;
+      ( "explanation",
+        J.some
+          (match a.upa_explanation with
+           | Some s -> J.String s
+           | None -> J.Null) );
       ( "plan",
         J.some
           (J.Array
@@ -4111,22 +4117,45 @@ let update_plan_args_to_json a =
                 a.upa_plan)) );
     ]
 
+(* Strict serde form (round 70): both structs are
+   deny_unknown_fields upstream; explanation is
+   serde(default) Option (absent or null is None, wrong
+   type errors); plan is a required Vec<PlanItemArg> whose
+   step / status are required, status a snake_case enum.
+   No fail-open defaults: a bogus status never degrades to
+   pending and a missing plan never to an empty plan. *)
+let plan_item_arg_of_json j =
+  let ctx = "PlanItemArg" in
+  let* () = no_duplicate_fields_early_r ctx j [ "step"; "status" ] in
+  let* () =
+    match extra_fields j [ "step"; "status" ] with
+    | [] -> Ok ()
+    | (key, _) :: _ ->
+        Error (Printf.sprintf "%s: unknown field `%s`" ctx key)
+  in
+  let* pia_step = req_string_r ctx j "step" in
+  let* pia_status = req_enum_r ctx j "status" step_status_of_string in
+  Ok { pia_step; pia_status }
+
 let update_plan_args_of_json j =
-  Ok
-    {
-      upa_explanation = J.opt_string j "explanation";
-      upa_plan =
-        List.map
-          (fun p ->
-            {
-              pia_step = str_or p "step";
-              pia_status =
-                Option.value
-                  (Option.bind (J.opt_string p "status") step_status_of_string)
-                  ~default:Step_pending;
-            })
-          (J.array_or j "plan");
-    }
+  let ctx = "UpdatePlanArgs" in
+  let* () =
+    no_duplicate_fields_early_r ctx j [ "explanation"; "plan" ]
+  in
+  let* () =
+    match extra_fields j [ "explanation"; "plan" ] with
+    | [] -> Ok ()
+    | (key, _) :: _ ->
+        Error (Printf.sprintf "%s: unknown field `%s`" ctx key)
+  in
+  let* upa_explanation = default_opt_string_r ctx j "explanation" in
+  let* plan = req_field_r ctx j "plan" in
+  let* upa_plan =
+    match plan with
+    | J.Array xs -> map_result plan_item_arg_of_json xs
+    | _ -> Error (Printf.sprintf "%s.plan: expected array" ctx)
+  in
+  Ok { upa_explanation; upa_plan }
 
 (* ---------- Raw response completed helpers (protocol.rs,
    response_usage.rs) --------------------------------------------------- *)

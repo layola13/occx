@@ -5218,11 +5218,7 @@ let event_msg_to_json = function
   | Plan_update_event args -> (
       match P.update_plan_args_to_json args with
       | J.Object fields ->
-          (* explanation is #[serde(default)] upstream: null when absent *)
-          let fields =
-            if List.mem_assoc "explanation" fields then fields
-            else ("explanation", J.Null) :: fields
-          in
+          (* explanation always emitted upstream, null when None *)
           J.Object (("type", J.String "plan_update") :: fields)
       | other -> other)
   | Turn_aborted_event e ->
@@ -6609,7 +6605,13 @@ let plan_update_event_of_json_result j =
   let* () = no_duplicate_fields_r ctx j [ "type"; "explanation"; "plan" ] in
   let* _ = default_opt_string_field_r ctx j "explanation" in
   let* () = req_list_field_r ctx j "plan" plan_item_arg_of_json_result in
-  P.update_plan_args_of_json j
+  (* UpdatePlanArgs is deny_unknown_fields: strip the event
+     envelope tag before the strict args decoder (round 70). *)
+  match j with
+  | J.Object fields ->
+      P.update_plan_args_of_json
+        (J.Object (List.filter (fun (k, _) -> k <> "type") fields))
+  | _ -> P.update_plan_args_of_json j
 
 (* Round 59 strict forms for thread-state / notice / review
    events: total decoders above fill fields only after

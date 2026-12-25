@@ -130,6 +130,7 @@
   codex_turn_input_negative_probes
   codex_dynamic_tool_negative_probes
   codex_request_permissions_negative_probes
+  codex_plan_tool_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

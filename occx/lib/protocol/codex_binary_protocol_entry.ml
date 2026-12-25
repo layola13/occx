@@ -2142,3 +2142,7 @@ let dynamic_tool_gate_entry =
 (* Request-permissions constraint gate (round 69 wiring). *)
 let request_permissions_gate_entry =
   Codex_request_permissions_negative_probes.request_permissions_gate
+
+(* Plan-tool constraint gate (round 70 wiring). *)
+let update_plan_gate_entry =
+  Codex_plan_tool_negative_probes.update_plan_gate

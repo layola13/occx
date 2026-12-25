@@ -3791,6 +3791,29 @@ let () =
   check "request permissions negative probe count"
     (Codex_protocol.Codex_request_permissions_negative_probes.check_count
      = 26);
+  List.iter
+    (fun (name, ok) -> check ("plan tool negative probe: " ^ name) ok)
+    Codex_protocol.Codex_plan_tool_negative_probes.checks;
+  check "plan tool negative probe count"
+    (Codex_protocol.Codex_plan_tool_negative_probes.check_count = 26);
+  check "binary entry plan tool gate intercepts forged status"
+    (match
+       Entry.update_plan_gate_entry
+         (J.Object
+            [
+              ( "plan",
+                J.Array
+                  [
+                    J.Object
+                      [
+                        ("step", J.String "write code");
+                        ("status", J.String "done");
+                      ];
+                  ] );
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry request permissions gate intercepts forged scope"
     (match
        Entry.request_permissions_gate_entry

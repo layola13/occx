@@ -10522,3 +10522,55 @@ gate; first pre-fix run 3,175 ok / 13 FAIL, exactly the
 deviations above plus the binary-entry gate; runs
 CPU-starved by concurrent tracks). Remaining primary body
 occurrences 0 (unchanged).
+
+Round 70 (plan-tool negative probes; primary occurrence
+already 0, unchanged): 26 new adversarial probes in the new
+sibling file codex_plan_tool_negative_probes.ml over the
+plan-tool wire (protocol/src/plan_tool.rs StepStatus /
+PlanItemArg / UpdatePlanArgs), each triggered valid and
+adversarial through the main path
+(Payloads.update_plan_args_of_json, Proto.event_msg_of_json)
+plus the update_plan_gate sub-path re-exported from the
+binary protocol entry; wiring registry 4 points, every
+registered point has a caller. Round 55 already closed the
+plan_update event envelope; this round covers the update_plan
+tool arguments a model emits (core parse_update_plan_arguments
+is a bare serde_json::from_str). First run: 3,196 ok / 20
+FAIL (19 probes + binary-entry gate; the count pin and 7
+probes passed), all real deviations verified against upstream
+plan_tool.rs: the args decoder never returned Error -- a
+missing / wrong-typed plan degraded to an empty plan, a
+missing / wrong-typed step to the empty string, a bogus /
+missing / wrong-typed status silently to pending, a
+wrong-typed explanation cleared to None, the
+deny_unknown_fields boundary on both structs was ignored
+(forged extra fields and duplicate known fields first-win),
+and serialization omitted a None explanation where upstream
+Option without skip_serializing_if emits null (the event
+layer patched the null back in). All now strict serde-form
+semantics in codex_event_payloads.ml (new
+plan_item_arg_of_json; valid fixtures unchanged); the
+plan_update event decoder strips the envelope type tag
+before the strict args decoder and the serializer patch is
+removed in codex_protocol_types.ml. Controls pin upstream
+semantics: explanation is serde(default) Option (absent or
+null is None, present empty string is Some), an empty plan
+and an empty step string are valid (no upstream validation),
+all three snake_case statuses parse distinctly, canonical
+serialization always carries explanation (null when None)
+with wire roundtrip, and the event main path still accepts
+the valid wire. Registered divergence, not probed as
+upstream-accept: none new. The tools track keeps its own
+parse_update_plan_args copy; overlap registered only,
+nothing reused.
+
+Selftest round 70: TMPDIR=~/workspace/.tmp-cache/protocol70
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol70/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,216 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,188 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,196 ok / 20 FAIL, exactly the
+deviations above plus the binary-entry gate; runs
+CPU-starved by concurrent tracks and one VM restart).
+Remaining primary body occurrences 0 (unchanged).
