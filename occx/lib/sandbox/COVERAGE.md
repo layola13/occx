@@ -6346,3 +6346,99 @@ attached/recorded/config code.  Build: TMPDIR=
 checks, all pass (402 + 3 new).  Remaining core guardian: review,
 review_request, review_session + setup; next sweep candidates
 those files.  No push (integrator).
+
+## Completeness deepening round 37: core guardian review/session/setup (2026-12-25)
+
+Census at dc8faec1 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 36 left review, review_request and
+review_session + setup, the last core-guardian production files;
+deepened all four, 81 bodies semantic 1:1 in
+codex_guardian_review_session_setup_semantics.ml (1,988 lines,
+semantic name, <= 2,000): review.rs 14
+(plugin_attribution_for_guardian_request exec-only + missing
+environment + remote-executor vs local-abs-cwd arms,
+new_guardian_review_id, select_synchronous_reviewer thunk,
+guardian_review_session_config factored {live-network then
+resolve, reviewer-installed wording + inference resets
+summary/personality, managed messages + origin-gated deny
+threshold, spawn + persistent-shadow node-repl base-instruction
+install + RetainClientDeveloperMessages wording, assemble with
+context-window/auto-compact clear on model change and
+header-model slug filter}, into_params,
+assess_with_transcript_reviewer unavailable/prompt-build wording,
+run_before_deadline factored {no-pool/config/deadline arms
+without session, history cloned only after config}, cfg(test)
+retry wrappers), review_request.rs 20 (root_history_key,
+root_versions, invalidation factored {timeout-vs-stop error arm,
+root/local revision compares with stop/reset winning over
+evidence change}, approval_inputs validate-then-capture,
+prepare_approval factored {attached root-history-before-reserve
++ probe log spelling + post-prepare cancel override +
+Cancelled->Abort / V3 evidence denial wording, non-attached root
+snapshot + review-id stamp}, host permissions/servicing-turn/
+start-shadow, prepare factored {override > exec attribution
+race with 5s cap + timeout warn > direct, metadata root-turn
+lineage drop + best-effort formatted action}, attempt factored
+{capture root-history move cancels + version attribution,
+observer/storeless attached evidence suppression + completed-only
+evidence retention}, cached_approval_context four withhold arms,
+validate_action, emit, record_evidence formatted-only,
+interrupt Strict-only error), review_session.rs 29
+(had_prior_review_context delta-only, reuse key from_spawn_config
+policy-gated parent history version + omit-personality +
+environment sort + node-repl stamps, review_turn_start cyber
+inheritance gate + Daybreak->Blue, review_turn Ready selections
++ fallback cwd, has_full_transcript user-marker rule,
+run_review_on_session factored {inherited model-info source +
+followup reminder before verdict prepare under deadline,
+token-budget compaction gate + wait-must-complete + reminder
+re-ensure, history-version checkpoint-recovery restart wording +
+transcript-source delta survival, node-repl sequence admission +
+usage baseline/record}, ensure followup reminder inject-once,
+prepare_verdict_session country always + computer-use policy
+inject gates, finish_budgeted_verdict discard + detected
+context-window rewrite, fork_snapshot, run_sync_verdict factored
+{install order, start/pending-node-repl/wait/budget, cleanup
+always + shadow telemetry suppression + transcript record on
+completed or admitted-reusable}, analytics effort fallback,
+usage baseline/record, runtime submit/next/admit/interrupt/
+retry-at, session context/snapshot, rollout_path warn-None),
+review_session_setup.rs 18 (prepared prepare reset-race cancel +
+root-evidence-only root version/compaction + key stamps +
+inference last, matches_session_configuration borrowed
+root/history versions, can_share_session country + pairwise
+workspaces, reuse_key summary-less history-version borrow,
+thread_options paginated/internal-parent/inherited-instructions
++ skip-executor-discovery + quote/inference-vs-websocket +
+header override, bind_thread encrypted declaration + non-shadow
+parent/observer + fresh-checkpoint AND + inherited instruction
+replace + guardian subagent emit, prepared-review accessors x5,
+run factored {fresh-checkpoint consume + recovery arm only with
+compaction, checkpoint capture before validation + recovered
+denial timeout keep + stale rollback vs discard, recovery
+Discard + reusable-completed-non-ephemeral checkpoint +
+failed-review skip arm}, run_guardian_review_session one
+fresh-checkpoint restart + analytics OR-merge + context-mode
+stamp on failure, prepare_review root-evidence always,
+prepare_prewarm conversation-history-only root evidence,
+prepare_review_prewarm initial submit id).  That completes
+every production file of core/src/guardian.  Production
+deviation fixed in round-36 module: review_context_policy
+carried Checkpoint_reuse/Other_policy instead of the upstream
+ThreadOwned/Independent taxonomy (root_review_version behavior
+unchanged; selftest updated), and its RootHistory comment named
+the wrong tuple fields.  Host effects (session/history stores,
+pool, transport, clocks, uuid, tracing, analytics sink) enter as
+injected callbacks invoked in upstream order; no platform arms,
+platform_verified = false.  Approximations in module header
+(synchronous async boundary, biased select races as explicit
+outcomes, opaque projections, integer-ms instants).  ococ
+overlap registered only: no ococ core-guardian
+review/session/setup code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox37 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r37 selftest exe green; selftest 408
+checks, all pass (405 + 3 new).  Remaining core guardian: none;
+next sweep candidates guardian_review.rs + context/guardian_*
+fragments, then ext/guardian-reviewer residual.  No push
+(integrator).

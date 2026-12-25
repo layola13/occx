@@ -13678,7 +13678,7 @@ let () =
      A.host_guardian_context session = None
      && A.root_review_version A.Legacy ~snapshot:(fun () -> Ok (Some snapshot))
         = Ok None
-     && A.root_review_version A.Checkpoint_reuse
+     && A.root_review_version A.Thread_owned
           ~snapshot:(fun () -> Ok (Some snapshot))
         = Ok (Some ("v1", 7))
      && A.attached_prepare_inner ~retrieval:(A.Persistent_shadow "mail")
@@ -13788,6 +13788,228 @@ let () =
      && !refreshes = 1 && !resolves = 2
      && (match resolved with Ok _ -> true | Error _ -> false)
      && A.reviewer_websocket_connect_timeout_ms = 5_000);
+
+
+  check "guardian review config round37"
+    (let module A = Codex_guardian_review_session_setup_semantics in
+     let context =
+       { A.ctx_turn_id = "t1"; A.ctx_model_slug = "parent";
+         A.ctx_computer_use_review_required = true;
+         A.ctx_reasoning_summary = Some "detailed";
+         A.ctx_personality = Some "friendly"; A.ctx_request_country = None;
+         A.ctx_review_id = None; A.ctx_root_evidence = None;
+         A.ctx_encrypted_namespace = None; A.ctx_parent_response_id = None;
+         A.ctx_reviewed_action_root_turn_id = Some "root";
+         A.ctx_guardian_probe = Some true; A.ctx_originator = "cli";
+         A.ctx_project_instructions = None }
+     in
+     let spawn =
+       { A.sc_model = Some "rev"; A.sc_model_provider_id = "openai";
+         A.sc_model_provider = "p"; A.sc_model_context_window = Some 100;
+         A.sc_model_auto_compact_token_limit = Some 50;
+         A.sc_model_auto_compact_token_limit_scope = "total";
+         A.sc_model_reasoning_effort = None;
+         A.sc_model_reasoning_summary = None; A.sc_personality = None;
+         A.sc_permissions = "ro"; A.sc_developer_instructions = None;
+         A.sc_base_instructions = Some "base"; A.sc_compact_prompt = None;
+         A.sc_cwd = "/w"; A.sc_mcp_servers = ""; A.sc_codex_linux_sandbox_exe = None;
+         A.sc_features = []; A.sc_feedback_enabled = true;
+         A.sc_ephemeral = false; A.sc_guardian_sync_elastic_budget = None }
+     in
+     let model =
+       { A.rm_model = "rev"; A.rm_reasoning_effort = None;
+         A.rm_default_review_model_id = "codex-auto-review";
+         A.rm_catalog_contains_auto_review = true;
+         A.rm_model_overridden = false; A.rm_model_override = None }
+     in
+     let host =
+       { A.sch_network_proxy_present = false;
+         A.sch_current_cfg = (fun () -> Error "unused");
+         A.sch_resolve_review_model = (fun () -> Ok (model, "rev", "Provider"));
+         A.sch_reviewer_config_installed = true;
+         A.sch_build_reviewer_config = (fun () -> Ok "cfg");
+         A.sch_inference_present = true;
+         A.sch_configure_reviewer = (fun cfg -> cfg ^ "+inf");
+         A.sch_managed_reviewer = (fun () -> Some ("managed", "Provider"));
+         A.sch_model_messages = (fun _ -> (Some 250, "repl-policy"));
+         A.sch_allows_guardian_threshold = (fun _ -> true);
+         A.sch_build_spawn_config =
+           (fun _ _ _ summary personality _ _ _ ->
+             if summary = None && personality = None then Ok spawn
+             else Error "inference must reset summary/personality");
+         A.sch_enable_retain_client_developer_messages = (fun _ -> Ok ());
+         A.sch_node_repl_policy_of_messages = (fun text -> text) }
+     in
+     (match
+        A.guardian_review_session_config host context
+          (A.Persistent_shadow "mail")
+      with
+      | Ok cfg ->
+          cfg.A.cfg_deny_threshold_basis_points = Some 250
+          && cfg.A.cfg_reviewer_header_model = Some "managed"
+          && cfg.A.cfg_spawn_config.A.sc_model_context_window = None
+          && cfg.A.cfg_spawn_config.A.sc_base_instructions
+             = Some "base\n\nrepl-policy"
+      | Error _ -> false)
+     && A.plugin_attribution_for_guardian_request
+          { A.pah_environments = [ ("e1", true) ];
+            A.pah_for_executor_command =
+              (fun _ _ -> Some { A.plugin_id = Some "p"; A.script_path = None });
+            A.pah_for_command = (fun _ _ -> None) }
+          (A.Exec_command_request
+             { environment_id = "missing"; command = [ "ls" ]; cwd = "/w";
+               cwd_abs_path = Some "/w" })
+        = None
+     && A.guardian_plugin_attribution_timeout_ms = 5_000
+     && not A.platform_verified && A.deepened_count = 81);
+
+  check "guardian review request round37"
+    (let module A = Codex_guardian_review_session_setup_semantics in
+     let root =
+       { A.root_thread_id = "root"; A.root_runtime_id = Some "rt";
+         A.history_reset_version = 3; A.authorization_version = "v1";
+         A.review_context_revision = 7 }
+     in
+     let authorization =
+       { A.ra_user_message_revision = 1; A.ra_review_context_revision = 2;
+         A.ra_root_history = Some (A.root_history_key root);
+         A.ra_root_authorization_version = Some "v1";
+         A.ra_root_review_context_revision = Some 7;
+         A.ra_history_reset_cancelled = false }
+     in
+     let host revisions =
+       { A.ih_root_snapshot = (fun () -> Ok (Some root));
+         A.ih_history_revisions = (fun () -> revisions);
+         A.ih_warn = (fun _ -> ());
+         A.ih_info_invalidated = (fun _ _ -> ()) }
+     in
+     A.root_versions root = ("v1", 7)
+     && A.review_authorization_invalidation (host (1, 2)) authorization
+          ~cancellation_cancelled:false
+        = None
+     && (match
+           A.review_authorization_invalidation (host (9, 2)) authorization
+             ~cancellation_cancelled:false
+         with
+         | Some inv ->
+             inv.A.inv_outcome = A.Stale_authorization
+             && inv.A.inv_context_changed
+         | None -> false)
+     && (match
+           A.review_authorization_invalidation (host (9, 2)) authorization
+             ~cancellation_cancelled:true
+         with
+         | Some inv -> inv.A.inv_outcome = A.Aborted
+         | None -> false)
+     && A.finish_budgeted_verdict
+          (A.Session_failed
+             { error = "x"; error_info = Some "ContextWindowExceeded";
+               retry_at_ms = None })
+          A.Reusable (Some A.Budget_detected)
+        = (A.Input_budget_exceeded, A.Discard)
+     && A.has_full_transcript
+          [ { A.hi_role = "user"; A.hi_texts = [ A.guardian_transcript_start ] } ]
+     && not
+          (A.has_full_transcript
+             [ { A.hi_role = "developer";
+                 A.hi_texts = [ A.guardian_transcript_start ] } ]));
+
+  check "guardian review session setup round37"
+    (let module A = Codex_guardian_review_session_setup_semantics in
+     let context =
+       { A.ctx_turn_id = "t1"; A.ctx_model_slug = "parent";
+         A.ctx_computer_use_review_required = false;
+         A.ctx_reasoning_summary = None; A.ctx_personality = None;
+         A.ctx_request_country = Some "US"; A.ctx_review_id = None;
+         A.ctx_root_evidence = Some "ev"; A.ctx_encrypted_namespace = None;
+         A.ctx_parent_response_id = None;
+         A.ctx_reviewed_action_root_turn_id = None;
+         A.ctx_guardian_probe = None; A.ctx_originator = "cli";
+         A.ctx_project_instructions = None }
+     in
+     let spawn =
+       { A.sc_model = Some "rev"; A.sc_model_provider_id = "openai";
+         A.sc_model_provider = "p"; A.sc_model_context_window = None;
+         A.sc_model_auto_compact_token_limit = None;
+         A.sc_model_auto_compact_token_limit_scope = "total";
+         A.sc_model_reasoning_effort = None;
+         A.sc_model_reasoning_summary = None; A.sc_personality = Some "none";
+         A.sc_permissions = "ro"; A.sc_developer_instructions = None;
+         A.sc_base_instructions = None; A.sc_compact_prompt = None;
+         A.sc_cwd = "/w"; A.sc_mcp_servers = "";
+         A.sc_codex_linux_sandbox_exe = None; A.sc_features = [];
+         A.sc_feedback_enabled = true; A.sc_ephemeral = false;
+         A.sc_guardian_sync_elastic_budget = None }
+     in
+     let instructions =
+       { A.si_user = None; A.si_thread = None; A.si_project_snapshot = None }
+     in
+     let legacy_key =
+       A.reuse_key_from_spawn_config spawn instructions
+         ~parent_history_version:42 ~context_policy:A.Legacy
+     in
+     let owned_key =
+       A.reuse_key_from_spawn_config spawn instructions
+         ~parent_history_version:42 ~context_policy:A.Thread_owned
+     in
+     let params =
+       { A.sp_parent_session_id = "s"; A.sp_parent_context = context;
+         A.sp_parent_history_version = 1; A.sp_spawn_config = spawn;
+         A.sp_reviewer_header_model = None; A.sp_node_repl_policy = "";
+         A.sp_request = A.Other_request "x"; A.sp_category = "Tool";
+         A.sp_reasons = { A.retry_reason = None; A.approval_reason = None };
+         A.sp_authorization = None; A.sp_deny_threshold_basis_points = None;
+         A.sp_review_model =
+           { A.rm_model = "rev"; A.rm_reasoning_effort = None;
+             A.rm_default_review_model_id = "codex-auto-review";
+             A.rm_catalog_contains_auto_review = true;
+             A.rm_model_overridden = false; A.rm_model_override = None };
+         A.sp_external_cancel = false; A.sp_deadline_ms = None }
+     in
+     let prepared_context =
+       { A.pc_parent_id = "s"; A.pc_context = context; A.pc_config = spawn;
+         A.pc_inference_present = false; A.pc_context_policy = A.Legacy;
+         A.pc_key = legacy_key; A.pc_parent_compaction = Some "ckpt";
+         A.pc_reviewer_selection = A.Reuse_if_available;
+         A.pc_history_reset_cancelled = false }
+     in
+     let prepared =
+       { A.pr_context = prepared_context; A.pr_params = params;
+         A.pr_recovery_requested = true }
+     in
+     let reviews = ref 0 in
+     let outcome, analytics =
+       A.run_guardian_review_session
+         { A.rsh_context_mode = "legacy";
+           A.rsh_prepare_review = (fun _ -> Ok prepared);
+           A.rsh_pool_review =
+             (fun _ ->
+               incr reviews;
+               ( A.Completed (Ok None),
+                 A.analytics_without_session () )) }
+         params
+     in
+     legacy_key.A.rk_parent_history_version = 0
+     && legacy_key.A.rk_omit_personality
+     && owned_key.A.rk_parent_history_version = 42
+     && !reviews = 2
+     && prepared_context.A.pc_reviewer_selection
+        = A.Fresh_parent_checkpoint
+     && not prepared.A.pr_recovery_requested
+     && outcome = A.Completed (Ok None)
+     && analytics.A.an_guardian_context_mode = Some "legacy"
+     && A.prepare_prewarm
+          ~session_config:(fun _ -> Ok "cfg")
+          ~clone_history_version:(fun () -> 5)
+          ~prepare_context:(fun _ _ uses_root -> Ok uses_root)
+          A.Conversation_history
+        = Ok true
+     && A.prepare_prewarm
+          ~session_config:(fun _ -> Ok "cfg")
+          ~clone_history_version:(fun () -> 5)
+          ~prepare_context:(fun _ _ uses_root -> Ok uses_root)
+          (A.Persistent_shadow "mail")
+        = Ok false);
 
 
   if !failures > 0 then begin

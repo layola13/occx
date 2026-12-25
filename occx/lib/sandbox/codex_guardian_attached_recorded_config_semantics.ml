@@ -155,15 +155,15 @@ let guardian_root_snapshot session host =
 type review_context_policy =
   | Legacy
   | Legacy_with_checkpoint_reuse
-  | Checkpoint_reuse
-  | Other_policy
+  | Thread_owned
+  | Independent
 
 (* root_review_version: legacy policies never reuse, so no snapshot
    is even read. *)
 let root_review_version policy ~snapshot =
   match policy with
   | Legacy | Legacy_with_checkpoint_reuse -> Ok None
-  | Checkpoint_reuse | Other_policy ->
+  | Thread_owned | Independent ->
       (match snapshot () with
        | Error _ as error -> error
        | Ok None -> Ok None
@@ -175,7 +175,7 @@ let root_review_version policy ~snapshot =
 
 (* ---- attached_review.rs ---- *)
 
-(* RootHistory: (root id, reset marker, history version). *)
+(* RootHistory: (root thread id, root runtime id, history reset version). *)
 type root_history = (string * string option * int) option
 
 type retrieval =
