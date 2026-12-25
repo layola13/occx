@@ -29,6 +29,28 @@ type url_parts = {
 }
 
 let parse_url value =
+  (* url crate: strip ASCII tab/LF/CR anywhere, trim leading
+     and trailing C0 control or space. *)
+  let value =
+    let stripped =
+      String.concat ""
+        (List.filter_map
+           (fun c ->
+             if c = '\t' || c = '\n' || c = '\r' then None
+             else Some (String.make 1 c))
+           (List.init (String.length value) (String.get value)))
+    in
+    let n = String.length stripped in
+    let i = ref 0 in
+    while !i < n && Char.code stripped.[!i] <= 0x20 do
+      incr i
+    done;
+    let j = ref (n - 1) in
+    while !j >= !i && Char.code stripped.[!j] <= 0x20 do
+      decr j
+    done;
+    if !j < !i then "" else String.sub stripped !i (!j - !i + 1)
+  in
   let find_sub s sub =
     let n = String.length s and m = String.length sub in
     let rec go i =
@@ -42,7 +64,17 @@ let parse_url value =
   | None -> None
   | Some i ->
       let scheme = String.lowercase_ascii (String.sub value 0 i) in
-      if scheme = "" then None
+      let scheme_ok =
+        scheme <> ""
+        && scheme.[0] >= 'a' && scheme.[0] <= 'z'
+        && List.for_all
+             (fun c ->
+               (c >= 'a' && c <= 'z')
+               || (c >= '0' && c <= '9')
+               || c = '+' || c = '-' || c = '.')
+             (List.init (String.length scheme) (String.get scheme))
+      in
+      if not scheme_ok then None
       else
         let rest =
           String.sub value (i + 3) (String.length value - i - 3)
@@ -105,22 +137,114 @@ let parse_url value =
           else
             match String.rindex_opt hostport ':' with
             | Some j ->
+                let port_text =
+                  String.sub hostport (j + 1)
+                    (String.length hostport - j - 1)
+                in
                 ( Some (String.sub hostport 0 j),
-                  int_of_string_opt
-                    (String.sub hostport (j + 1)
-                       (String.length hostport - j - 1)) )
+                  if
+                    port_text <> ""
+                    && List.for_all
+                         (fun c -> c >= '0' && c <= '9')
+                         (List.init (String.length port_text)
+                            (String.get port_text))
+                  then int_of_string_opt port_text
+                  else None )
             | None ->
                 ((if hostport = "" then None else Some hostport), None)
         in
         let host =
           Option.map String.lowercase_ascii host
         in
+        let host =
+          match host with
+          | Some "" -> None
+          | Some h
+            when List.exists
+                   (fun c -> Char.code c <= 0x20)
+                   (List.init (String.length h) (String.get h)) ->
+              None
+          | other -> other
+        in
+        let port =
+          match port with Some n when n > 65535 -> None | other -> other
+        in
         Some
           { scheme; username; password; host; port; path; query; fragment }
 
+(* Upstream classifies by parsed host kind: Domain localhost
+   (ASCII case-insensitive), Ipv4 is_loopback (127.0.0.0/8),
+   Ipv6 is_loopback (::1 only).  The url crate also normalizes
+   IPv4 number forms (127.1, 0x7f.1, 2130706433) before the
+   check, so those forms count here too; a dotted string that
+   merely starts with 127. does not. *)
 let is_loopback_host host =
-  host = "localhost" || host = "::1"
-  || (String.length host >= 4 && String.sub host 0 4 = "127.")
+  let host = String.lowercase_ascii host in
+  if host = "localhost" || host = "::1" || host = "0:0:0:0:0:0:0:1" then
+    true
+  else
+    let parse_number part =
+      if part = "" then None
+      else
+        let radix, digits =
+          if
+            String.length part > 2
+            && String.sub part 0 2 = "0x"
+          then (16, String.sub part 2 (String.length part - 2))
+          else if String.length part >= 2 && part.[0] = '0' then
+            (8, String.sub part 1 (String.length part - 1))
+          else (10, part)
+        in
+        if digits = "" then Some 0L
+        else
+          let digit_value c =
+            if c >= '0' && c <= '9' then Some (Char.code c - Char.code '0')
+            else if c >= 'a' && c <= 'f' then
+              Some (Char.code c - Char.code 'a' + 10)
+            else None
+          in
+          let rec go i acc =
+            if i = String.length digits then Some acc
+            else
+              match digit_value digits.[i] with
+              | Some d when d < radix ->
+                  let acc =
+                    Int64.add
+                      (Int64.mul acc (Int64.of_int radix))
+                      (Int64.of_int d)
+                  in
+                  if acc > 0xFFFFFFFFL then None else go (i + 1) acc
+              | _ -> None
+          in
+          go 0 0L
+    in
+    let parts = String.split_on_char '.' host in
+    let parts =
+      match List.rev parts with
+      | "" :: rest when List.length parts > 1 -> List.rev rest
+      | _ -> parts
+    in
+    let count = List.length parts in
+    if count < 1 || count > 4 then false
+    else
+      let numbers = List.map parse_number parts in
+      if List.exists (fun n -> n = None) numbers then false
+      else
+        let numbers = List.filter_map (fun n -> n) numbers in
+        let rec prefix_ok = function
+          | [] | [ _ ] -> true
+          | n :: rest -> n <= 255L && prefix_ok rest
+        in
+        let last = List.nth numbers (count - 1) in
+        prefix_ok numbers
+        && last < Int64.shift_left 1L (8 * (5 - count))
+        &&
+        let first =
+          if count = 1 then
+            Int64.shift_right_logical last 24
+          else List.hd numbers
+        in
+        first = 127L
 
 (* ---------- lib.rs validate_endpoint_url ---------- *)
 
@@ -221,14 +345,25 @@ let classify_openai_api_url destination =
             else h
           in
           let openai_owned =
+            (* upstream trims every trailing dot for the owned
+               check, while the supported-host check above
+               strips only one *)
+            let trimmed =
+              let rec strip s =
+                if s <> "" && s.[String.length s - 1] = '.' then
+                  strip (String.sub s 0 (String.length s - 1))
+                else s
+              in
+              strip host
+            in
             List.exists
               (fun domain ->
-                host = domain
+                trimmed = domain
                 ||
-                let n = String.length host and m = String.length domain in
+                let n = String.length trimmed and m = String.length domain in
                 n > m
-                && String.sub host (n - m) m = domain
-                && host.[n - m - 1] = '.')
+                && String.sub trimmed (n - m) m = domain
+                && trimmed.[n - m - 1] = '.')
               [
                 "openai.com";
                 "openai.org";
@@ -565,7 +700,10 @@ let routing_cookie_names = [ "__oailb"; "__cflb" ]
 let routing_cookie_max_bytes = 8192
 
 (* Capture routing cookies from Set-Cookie response headers:
-   exactly one occurrence per name, <=8192 bytes, else reject. *)
+   upstream from_response rejects the whole pin when either
+   name is ambiguous (more than one occurrence) or oversized
+   (>8192 bytes); the name is the trimmed text before the
+   first '=' of the whole header value. *)
 let capture_routing_cookies headers =
   let set_cookies =
     List.filter_map
@@ -573,26 +711,26 @@ let capture_routing_cookies headers =
         if String.lowercase_ascii k = "set-cookie" then Some v else None)
       headers
   in
-  List.filter_map
-    (fun name ->
-      let matches =
-        List.filter
-          (fun cookie ->
-            let first =
-              match String.split_on_char ';' cookie with
-              | f :: _ -> String.trim f
-              | [] -> ""
-            in
-            match String.index_opt first '=' with
-            | Some i -> String.trim (String.sub first 0 i) = name
-            | None -> false)
-          set_cookies
-      in
-      match matches with
-      | [ cookie ] when String.length cookie <= routing_cookie_max_bytes ->
-          Some cookie
-      | _ -> None)
-    routing_cookie_names
+  let rec collect names acc =
+    match names with
+    | [] -> List.rev acc
+    | name :: rest ->
+        let matches =
+          List.filter
+            (fun cookie ->
+              match String.index_opt cookie '=' with
+              | Some i -> String.trim (String.sub cookie 0 i) = name
+              | None -> false)
+            set_cookies
+        in
+        (match matches with
+        | [] -> collect rest acc
+        | [ cookie ] ->
+            if String.length cookie > routing_cookie_max_bytes then []
+            else collect rest (cookie :: acc)
+        | _ :: _ :: _ -> [])
+  in
+  collect routing_cookie_names []
 
 (* ---------- client_builder.rs defaults ---------- *)
 

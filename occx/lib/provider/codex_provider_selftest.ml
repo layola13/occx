@@ -16515,6 +16515,239 @@ let () =
      in
      strict_ok && search_ok && upload_ok && Y.registry_count = 54);
 
+
+  check "r40 http host endpoint execution"
+    (let module X =
+       P.Codex_provider_http_host_endpoint_execution_semantics
+     in
+     let module H = P.Codex_http_client in
+     let validate_ok =
+       (match X.validate_endpoint_url "http://127.1:8080/v1" "base_url" with
+        | Ok _ -> true
+        | Error _ -> false)
+       && (match
+             X.validate_endpoint_url "http://127.999.0.1/v1" "base_url"
+           with
+           | Error _ -> true
+           | Ok _ -> false)
+       && (match X.validate_https_endpoint_url "http://localhost/v1" "u" with
+           | Error "u URLs must use HTTPS without userinfo or fragments" ->
+               true
+           | _ -> false)
+       && H.is_loopback_host "0x7f.1"
+       && not (H.is_loopback_host "127.evil.example")
+       && not (H.is_loopback_host "127.0.0.1.evil.example")
+     in
+     let classify_ok =
+       X.classify_openai_api_url "https://api.openai.com.../v1"
+       = X.Unsupported
+       && H.classify_openai_api_url "https://api.openai.com.../v1"
+          = H.Unsupported
+       && X.is_openai_api_url "https://api.openai.com.:443/v1"
+       && X.classify_openai_api_url "https://foo.chat.openai.com/v1"
+          = X.Unsupported
+       && X.production_agrees "https://us.chatgpt.com/backend-api"
+     in
+     let routing_ok =
+       let headers =
+         [
+           ("set-cookie", "__oailb=route; Path=/backend-api; Secure");
+           ("set-cookie", "__cflb=edge; Path=/backend-api; Secure");
+           ("set-cookie", "session=secret; Path=/; Secure");
+         ]
+       in
+       match
+         X.routing_affinity_from_response ~now:1000.0
+           "wss://chatgpt.com/backend-api/codex" headers
+       with
+       | None -> false
+       | Some affinity ->
+           (match
+              X.routing_affinity_merge_cookie_header ~now:1000.0 affinity
+                "https://chatgpt.com/backend-api/codex"
+                (Some
+                   {
+                     X.header_text = "__oailb=stale; theme=dark";
+                     header_sensitive = false;
+                   })
+            with
+            | Some merged ->
+                merged.header_sensitive
+                && merged.header_text
+                   = "theme=dark; __oailb=route; __cflb=edge"
+            | None -> false)
+           && X.routing_affinity_cookie_header ~now:1000.0 affinity
+                "https://chatgpt.com/other"
+              = None
+           && X.routing_affinity_from_response ~now:1000.0
+                "https://chatgpt.com/backend-api/codex"
+                (headers @ [ ("set-cookie", "__oailb=again; Path=/; Secure") ])
+              = None
+           && H.capture_routing_cookies
+                (headers @ [ ("set-cookie", "__oailb=again; Path=/; Secure") ])
+              = []
+     in
+     validate_ok && classify_ok && routing_ok && X.registry_count = 52);
+
+  check "r40 http request draft execution"
+    (let module X =
+       P.Codex_provider_http_host_endpoint_execution_semantics
+     in
+     match X.request_draft_new "POST" "https://user:pass@example.com/v1" with
+     | Error _ -> false
+     | Ok draft ->
+         let draft =
+           X.request_draft_extend_headers draft
+             [ ("X-Test", "one"); ("x-test", "two") ]
+         in
+         let draft =
+           {
+             draft with
+             X.draft_headers =
+               draft.X.draft_headers @ [ X.Append_header ("x-test", "three") ];
+             draft_request =
+               X.prevent_body_redirects
+                 {
+                   draft.X.draft_request with
+                   X.draft_body = X.Draft_replayable "body";
+                   draft_timeout_ms = Some 5000L;
+                 };
+           }
+         in
+         let built = X.request_draft_build draft in
+         built.built_headers
+         = [
+             ("x-test", "two");
+             ("x-test", "three");
+             ("authorization", "Basic dXNlcjpwYXNz");
+           ]
+         && built.built_timeout_ms = Some 5000L
+         && X.draft_body_len built.built_body = Some 4
+         && not (X.draft_body_replayable built.built_body));
+
+  check "r40 http tls root execution"
+    (let module Y = P.Codex_provider_http_tls_root_execution_semantics in
+     let logs = ref [] in
+     let log message = logs := message :: !logs in
+     let dir = Filename.temp_file "occx-r40-ca" "" in
+     Sys.remove dir;
+     Unix.mkdir dir 0o700;
+     let cert_der = "\x30\x03\x02\x01\x05" in
+     let encode der =
+       (* tiny standard-base64 for the fixture *)
+       let alphabet =
+         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+       in
+       let buf = Buffer.create 16 in
+       let n = String.length der in
+       let rec go i =
+         if i < n then begin
+           let a = Char.code der.[i] in
+           let b = if i + 1 < n then Char.code der.[i + 1] else 0 in
+           let c = if i + 2 < n then Char.code der.[i + 2] else 0 in
+           Buffer.add_char buf alphabet.[a lsr 2];
+           Buffer.add_char buf alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
+           Buffer.add_char buf
+             (if i + 1 < n then alphabet.[((b land 15) lsl 2) lor (c lsr 6)]
+              else '=');
+           Buffer.add_char buf
+             (if i + 2 < n then alphabet.[c land 63] else '=');
+           go (i + 3)
+         end
+       in
+       go 0;
+       Buffer.contents buf
+     in
+     let write name contents =
+       let path = Filename.concat dir name in
+       let channel = open_out_bin path in
+       output_string channel contents;
+       close_out channel;
+       path
+     in
+     let trusted_path =
+       write "trusted.pem"
+         ("-----BEGIN TRUSTED CERTIFICATE-----\n"
+         ^ encode (cert_der ^ "\x05\x00")
+         ^ "\n-----END TRUSTED CERTIFICATE-----\n"
+         ^ "-----BEGIN X509 CRL-----\n"
+         ^ encode "\x30\x00"
+         ^ "\n-----END X509 CRL-----\n")
+     in
+     let env : Y.env_source =
+       {
+         var =
+           (fun name ->
+             if name = "CODEX_CA_CERTIFICATE" then Some trusted_path
+             else if name = "SSL_CERT_FILE" then Some "/nonexistent"
+             else None);
+       }
+     in
+     let bundle_ok =
+       Y.production_selection_agrees env
+       &&
+       match Y.configured_ca_bundle env with
+       | Some bundle -> (
+           match Y.load_certificates ~log bundle with
+           | Ok [ der ] -> der = cert_der
+           | _ -> false)
+       | None -> false
+     in
+     let empty_path = write "empty.pem" "no certificates here\n" in
+     let empty_ok =
+       match
+         Y.parse_certificates ~log
+           {
+             Y.bundle_source_env = "SSL_CERT_FILE";
+             bundle_path = empty_path;
+           }
+       with
+       | Error error ->
+           Y.build_custom_ca_error_io_kind error = Y.Io_invalid_data
+           && P.Codex_encoding_utilities.contains_substring
+                (Y.build_custom_ca_error_to_string error)
+                "no certificates found in PEM file"
+       | Ok _ -> false
+     in
+     let loader = Y.native_roots_loader_create () in
+     let loads = ref 0 in
+     let load () =
+       incr loads;
+       { Y.root_certificates = [ string_of_int !loads ] }
+     in
+     let coalesce_ok =
+       let first = Y.native_roots_loader_load loader load in
+       let second = Y.native_roots_loader_load loader load in
+       first.root_certificates = [ "1" ]
+       && second.root_certificates = [ "2" ]
+       && Y.native_roots_load
+            ~var_os:(fun name ->
+              if name = "SSL_CERT_DIR" then Some "" else None)
+            ~loader ~load
+          = { Y.root_certificates = [ "3" ] }
+     in
+     let probe_ok =
+       let host : Y.probe_host =
+         {
+           probe_var =
+             (fun name ->
+               if name = Y.probe_url_env then Some "https://example.com/"
+               else None);
+           probe_var_os = (fun _ -> Some "");
+           probe_build_client =
+             (fun builder ->
+               if builder.probe_timeout_seconds = Some 5
+                  && builder.probe_min_tls13 && builder.probe_no_proxy
+               then Ok "client"
+               else Error "builder shape");
+           probe_post = (fun _ -> Ok (200, "ok"));
+         }
+       in
+       Y.probe_main ~runtime_ok:true host = (0, "ok", "")
+     in
+     bundle_ok && empty_ok && coalesce_ok && probe_ok
+     && Y.registry_count = 52);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -7214,3 +7214,81 @@ from Codex_api_error, header/image/search shapes from
 Codex_api_endpoints, upload flow from Codex_files_upload,
 guardian parse from Codex_sse; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 40: http host/endpoint + TLS root execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_http_host_endpoint_execution_semantics 1,327,
+codex_provider_http_tls_root_execution_semantics 933)
+transcribe the executing layer earlier rounds left as policy
+shaping over supplied state — lib.rs validate_endpoint_url /
+validate_https_endpoint_url whole over a url-crate-faithful
+parse (C0 trim, tab/LF/CR strip, scheme grammar, IPv4 number
+forms normalized, ends-in-number rejection, IPv6 with zero-run
+serialization, port range/default elision, dot-segment path,
+origin, loopback by host kind), chatgpt_hosts.rs whole,
+openai_headers.rs whole (runtime-auth ownership, header-name
+case), openai_endpoints.rs whole (strip-one-dot supported vs
+trim-all-dots owned, port_or_known_default, userinfo gate),
+chatgpt_cloudflare_cookies.rs cookie-url/allowlist/name/
+only-cloudflare arms plus shared/configured store merge over
+a real cookie jar (domain/host-only/path/secure/expiry,
+Max-Age over Expires, RFC ordering), chatgpt_routing_
+affinity.rs whole (ambiguity/oversize/jar-empty rejection,
+origin+path pin, merge replacement, Debug/identity equality),
+request_draft.rs whole (Replace/Append replay, URL Basic
+auth once, body/timeout/version carry, prevent_body_
+redirects); custom_ca.rs whole (six error arms Display + io
+kind, env precedence empty-as-unset, has_custom_trust
+presence arms, real-file load/parse, TRUSTED label rewrite,
+section iteration with CRL ignore-once, NoItemsFound and
+malformed wordings, DER short/long/indefinite arms, reqwest
+rustls-forcing indexed registration ladder, maybe/always
+rustls config over native baseline, subprocess no-proxy),
+native_roots.rs whole (in-flight coalescing, later reload,
+SSL env fresh-read bypass, error-count warning, parsable-only
+registration, macOS PlatformTrust domains/no-settings arm),
+client_tls.rs whole (default/Debug, PEM replacement,
+windows_proxy_tls default/explicit/fallback arms, identity
+last-key + missing-key InvalidData), bin/custom_ca_probe.rs
+whole (env ladder, 5s timeout with target only, TLS1.3
+presence, proxy wording, form POST status/body mismatch,
+main ok/exit).  52+52 registry entries.  Production
+deviations fixed in codex_http_client: parse_url now applies
+url-crate preprocessing (tab/LF/CR strip, C0 trim), validates
+scheme grammar, rejects empty/space hosts and non-digit or
+>65535 ports (was accepting https://:443, +443, 0x ports);
+is_loopback_host is strict by host kind (127.0.0.0/8 incl.
+127.1/0x7f.1 forms, localhost case-insensitive, ::1 only;
+was any 127. prefix, so 127.evil.example counted loopback);
+classify_openai_api_url trims all trailing dots for the
+owned check (api.openai.com... is Unsupported, was Other);
+capture_routing_cookies rejects the whole pin on ambiguous
+or oversized cookies and matches the name before the first
+'=' of the whole header (was per-name drop).  DEMO
+web_search CLI coverage wiring and sandbox/approval bridge
+untouched.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider40 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r40
+(provider selftest target) passes; codex_provider_selftest
+652 ok lines, all self-checks passed (3 new: validate
+loopback forms + strict 127 rejection + classify trailing
+dots + routing pin merge/reject; draft replay order + Basic
+auth + streaming wrap; trusted-CA DER trim + CRL ignore +
+empty-bundle wording/io-kind + native-roots coalesce/reload/
+SSL bypass + probe main).  Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; env/registration/client construction/clock are host
+callbacks with the same ordering, IDNA/punycode and reqwest
+certificate parsing stay with the wiring layer.  Overlap
+registered only: host/endpoint/CA policy from
+Codex_http_client, cookie/draft shaping from the round-32
+pool/transport modules, PEM/DER shaping from
+Codex_provider_root_tls_semantics; nothing replaced.  ococ
+overlap unchanged.
