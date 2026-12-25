@@ -39,6 +39,13 @@ type context = {
   config : Cfg.config_toml;
   permission : Permission.session;
   interactive : bool;
+  (* Approval ask channel: TUI overlay in interactive mode,
+     app-server client request (item/commandExecution/
+     requestApproval) when the transport supplies one.  None
+     (exec, app-server without a client route) rejects
+     explicitly; the gate never opens /dev/tty itself. *)
+  ask_approval :
+    (cmd:string -> prefix:string list -> Permission.reply) option;
   (* observation hook: (command, aggregated_output, exit_code) *)
   on_command : string -> string -> int option -> unit;
 }
@@ -165,42 +172,56 @@ let feature_enabled (config : Cfg.config_toml) key =
   | Some (id, _) -> Features.features21_enabled state id
   | None -> false
 
+let resolved_sandbox_mode ctx =
+  match Sys.getenv_opt "OCCX_RESOLVED_SANDBOX_MODE" with
+  | Some m -> m
+  | None ->
+      Cfg.sandbox_mode_to_string
+        (Option.value ctx.config.sandbox_mode ~default:Cfg.Workspace_write)
+
 let create ctx =
   let approval = approval_policy ctx.config in
+  Permission.set_codex_home ctx.permission ctx.codex_home;
   let host =
     {
       (Assembly.default_host ~cwd:ctx.cwd) with
       client_version = Codex_version.occx_version;
       approve_exec =
-        (fun ~cmd ~escalated ~prefix ->
-          Permission.gate ctx.permission ~approval ~cmd ~escalated ~prefix);
+        (fun ~cmd ~cwd ~tty ~sandbox_permissions ~additional_permissions
+             ~escalated ~prefix ->
+          Permission.gate ?ask:ctx.ask_approval ctx.permission ~approval
+            ~cmd ~cwd ~tty ~sandbox_permissions ~additional_permissions
+            ~escalated ~prefix);
       approve_patch =
-        (fun ~patch ->
-          Permission.gate ctx.permission ~approval
-            ~cmd:("apply_patch\n" ^ patch) ~escalated:false
+        (fun ~patch ~escalated ->
+          Permission.gate ?ask:ctx.ask_approval ctx.permission ~approval
+            ~cmd:("apply_patch\n" ^ patch) ~cwd:ctx.cwd ~tty:false
+            ~sandbox_permissions:
+              (if escalated then "require_escalated" else "use_default")
+            ~additional_permissions:"" ~escalated
             ~prefix:[ "apply_patch" ]);
+      patch_write_policy =
+        (match resolved_sandbox_mode ctx with
+         | "danger-full-access" -> `Unrestricted
+         | "read-only" -> `Read_only
+         | _ -> `Workspace_write);
       (* Sandbox first attempt: wrap the shell in this binary's
          own sandbox arm (verified bwrap/seccomp launch) unless
          danger-full-access.  Resolved CLI/config mode wins via
          the OCCX_RESOLVED_SANDBOX_MODE bridge. *)
       sandbox_prefix =
-        (let mode =
-           match Sys.getenv_opt "OCCX_RESOLVED_SANDBOX_MODE" with
-           | Some m -> m
-           | None ->
-               Cfg.sandbox_mode_to_string
-                 (Option.value ctx.config.sandbox_mode
-                    ~default:Cfg.Workspace_write)
-         in
-         if mode = "danger-full-access" then []
+        (if resolved_sandbox_mode ctx = "danger-full-access" then []
          else [ Sys.executable_name; "sandbox"; "--" ]);
       approve_mcp =
         (if ctx.interactive then
            Some
              (fun ~server ~tool ~arguments:_ ->
                match
-                 Permission.gate ctx.permission ~approval
-                   ~cmd:(server ^ "/" ^ tool) ~escalated:false
+                 Permission.gate ?ask:ctx.ask_approval ctx.permission
+                   ~approval
+                   ~cmd:(server ^ "/" ^ tool) ~cwd:ctx.cwd ~tty:false
+                   ~sandbox_permissions:"use_default"
+                   ~additional_permissions:"" ~escalated:false
                    ~prefix:[ server; tool ]
                with
                | Ok () -> Codex_tools.Codex_mcp_dispatch.Approved

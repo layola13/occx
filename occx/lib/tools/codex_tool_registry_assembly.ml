@@ -161,7 +161,14 @@ type host = {
   (* exec approval gate (hybrid popup at the root); [prefix]
      is the approval prefix rule candidate *)
   approve_exec :
-    cmd:string -> escalated:bool -> prefix:string list -> (unit, string) result;
+    cmd:string ->
+    cwd:string ->
+    tty:bool ->
+    sandbox_permissions:string ->
+    additional_permissions:string ->
+    escalated:bool ->
+    prefix:string list ->
+    (unit, string) result;
   (* argv prefix wrapping the shell in the OS sandbox
      (orchestrator.rs first attempt); [] = no sandbox
      (danger-full-access / external).  A sandboxed attempt
@@ -169,7 +176,15 @@ type host = {
      only after approve_exec ~escalated:true (the approval
      popup), mirroring upstream retry-after-denial. *)
   sandbox_prefix : string list;
-  approve_patch : patch:string -> (unit, string) result;
+  approve_patch : patch:string -> escalated:bool -> (unit, string) result;
+  (* apply_patch filesystem sandbox (runtimes/apply_patch.rs:
+     FileSystemSandboxContext enforced on every patch attempt).
+     Workspace_write: writes must stay under [cwd] and out of
+     protected metadata dirs (.git/.agents/.codex/.aws);
+     Read_only: no writes; Unrestricted: danger-full-access.
+     A violating patch is retried only after approve_patch
+     ~escalated:true, mirroring orchestrator retry-after-denial. *)
+  patch_write_policy : [ `Unrestricted | `Workspace_write | `Read_only ];
   (* MCP approval prompt; called only when the approval mode
      requires it.  None = no interactive prompt available:
      the call is denied with the upstream exec-mode wording. *)
@@ -274,9 +289,12 @@ let default_host ~cwd =
   {
     cwd;
     client_version = "0.164.0-alpha.9";
-    approve_exec = (fun ~cmd:_ ~escalated:_ ~prefix:_ -> Ok ());
+    approve_exec =
+      (fun ~cmd:_ ~cwd:_ ~tty:_ ~sandbox_permissions:_
+           ~additional_permissions:_ ~escalated:_ ~prefix:_ -> Ok ());
     sandbox_prefix = [];
-    approve_patch = (fun ~patch:_ -> Ok ());
+    approve_patch = (fun ~patch:_ ~escalated:_ -> Ok ());
+    patch_write_policy = `Unrestricted;
     approve_mcp = None;
     on_command = (fun _ _ _ -> ());
     on_plan = (fun _ -> ());
@@ -373,9 +391,40 @@ let exec_command_handler host manager : Registry.handler =
                       | word :: _ -> [ word ]
                       | [] -> [ args.Exec.cmd ])
                 in
-                match
-                  host.approve_exec ~cmd:args.Exec.cmd ~escalated ~prefix
-                with
+                let sandbox_permissions_s =
+                  match args.Exec.sandbox_permissions with
+                  | Some Exec.Use_default -> "use_default"
+                  | Some Exec.Require_escalated -> "require_escalated"
+                  | Some Exec.With_additional_permissions ->
+                      "with_additional_permissions"
+                  | None -> "use_default"
+                in
+                let additional_permissions_s =
+                  match args.Exec.additional_permissions with
+                  | None -> ""
+                  | Some ap ->
+                      Printf.sprintf "network=%s;read=%s;write=%s"
+                        (match ap.Exec.network_enabled with
+                         | Some true -> "true"
+                         | Some false -> "false"
+                         | None -> "")
+                        (String.concat ","
+                           (Option.value ap.Exec.file_system_read
+                              ~default:[]))
+                        (String.concat ","
+                           (Option.value ap.Exec.file_system_write
+                              ~default:[]))
+                in
+                let approve ~escalated =
+                  host.approve_exec ~cmd:args.Exec.cmd
+                    ~cwd:
+                      (Option.value args.Exec.workdir ~default:host.cwd)
+                    ~tty:args.Exec.tty
+                    ~sandbox_permissions:sandbox_permissions_s
+                    ~additional_permissions:additional_permissions_s
+                    ~escalated ~prefix
+                in
+                match approve ~escalated with
                 | Error e -> Error e
                 | Ok () -> (
                     (* First attempt under the sandbox (unless the
@@ -411,10 +460,7 @@ let exec_command_handler host manager : Registry.handler =
                       else
                         match run host.sandbox_prefix with
                         | Ok output when denial output -> (
-                            match
-                              host.approve_exec ~cmd:args.Exec.cmd
-                                ~escalated:true ~prefix
-                            with
+                            match approve ~escalated:true with
                             | Ok () -> run []
                             | Error _ -> Ok output)
                         | other -> other
@@ -459,6 +505,81 @@ let write_stdin_handler manager : Registry.handler =
 
 (* apply_patch is a freeform (custom payload) tool; the runtime
    matches_kind gate must accept Custom and reject Function. *)
+(* Patch target paths (both sides of a move) for the FS sandbox
+   check; unparseable patches fall through to the apply error. *)
+let patch_target_paths patch =
+  match Patch.parse_patch patch with
+  | Error _ -> []
+  | Ok args ->
+      List.concat_map
+        (function
+          | Patch.Add_file { path; _ } -> [ path ]
+          | Patch.Delete_file { path } -> [ path ]
+          | Patch.Update_file { path; move_path; _ } ->
+              path :: Option.to_list move_path)
+        args.Patch.hunks
+
+let normalize_path path =
+  let absolute =
+    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+    else path
+  in
+  let parts =
+    List.fold_left
+      (fun acc part ->
+        match (part, acc) with
+        | "", _ | ".", _ -> acc
+        | "..", _ :: rest -> rest
+        | "..", [] -> acc
+        | _ -> part :: acc)
+      [] (String.split_on_char '/' absolute)
+  in
+  "/" ^ String.concat "/" (List.rev parts)
+
+(* FileSystemSandboxContext write check (workspace-write):
+   target must be under the workspace root and outside
+   protected metadata dirs; read-only denies every write.
+   Symlink resolution is best-effort via the parent chain that
+   exists (upstream follow_symlinks=false on sandboxed
+   attempts; a symlinked dir escaping the workspace is caught
+   when its parent resolves outside). *)
+let patch_sandbox_violation host patch =
+  match host.patch_write_policy with
+  | `Unrestricted -> None
+  | `Read_only -> (
+      match patch_target_paths patch with
+      | [] -> None
+      | path :: _ -> Some path)
+  | `Workspace_write ->
+      let root = normalize_path host.cwd in
+      let protected = [ ".git"; ".agents"; ".codex"; ".aws" ] in
+      List.find_opt
+        (fun path ->
+          let resolved =
+            normalize_path
+              (if Filename.is_relative path then
+                 Filename.concat host.cwd path
+               else path)
+          in
+          let under_root =
+            resolved = root
+            || (String.length resolved > String.length root
+                && String.sub resolved 0 (String.length root + 1)
+                   = root ^ "/")
+          in
+          let in_protected =
+            List.exists
+              (fun name ->
+                let dir = root ^ "/" ^ name in
+                resolved = dir
+                || (String.length resolved > String.length dir
+                    && String.sub resolved 0 (String.length dir + 1)
+                       = dir ^ "/"))
+              protected
+          in
+          (not under_root) || in_protected)
+        (patch_target_paths patch)
+
 let apply_patch_handler host : Registry.handler =
   {
     Registry.tool_name = Spec.plain Patch.apply_patch_tool_name;
@@ -468,21 +589,43 @@ let apply_patch_handler host : Registry.handler =
       (fun payload ->
         match payload with
         | Registry.Custom_payload { input } -> (
-            match host.approve_patch ~patch:input with
-            | Error e -> Error e
-            | Ok () -> (
-                let stdout, stderr, result =
-                  Patch.apply_patch_text input host.cwd
-                in
-                match result with
-                | Ok _ ->
-                    Ok { Registry.text = stdout; success = Some true; content_items = None }
-                | Error error ->
-                    let text =
-                      if stderr <> "" then stderr
-                      else Patch.apply_error_to_string error ^ "\n"
-                    in
-                    Ok { Registry.text; success = Some false; content_items = None }))
+            let apply () =
+              let stdout, stderr, result =
+                Patch.apply_patch_text input host.cwd
+              in
+              match result with
+              | Ok _ ->
+                  Ok { Registry.text = stdout; success = Some true; content_items = None }
+              | Error error ->
+                  let text =
+                    if stderr <> "" then stderr
+                    else Patch.apply_error_to_string error ^ "\n"
+                  in
+                  Ok { Registry.text; success = Some false; content_items = None }
+            in
+            match patch_sandbox_violation host input with
+            | Some path -> (
+                (* Sandboxed attempt denied: retry only after an
+                   escalated approval (orchestrator.rs). *)
+                match host.approve_patch ~patch:input ~escalated:true with
+                | Ok () -> apply ()
+                | Error _ ->
+                    Ok
+                      {
+                        Registry.text =
+                          Printf.sprintf
+                            "apply_patch denied by sandbox: %s is \
+                             outside the writable workspace (or in a \
+                             protected directory); approval to write \
+                             outside the sandbox was not granted\n"
+                            path;
+                        success = Some false;
+                        content_items = None;
+                      })
+            | None -> (
+                match host.approve_patch ~patch:input ~escalated:false with
+                | Error e -> Error e
+                | Ok () -> apply ()))
         | _ -> Error Patch.apply_patch_unsupported_payload_message);
   }
 

@@ -905,6 +905,7 @@ let run_exec_turn (m : Clap.matches) ~prompt ~cwd ~resume_id ~fork =
             config;
             permission = Codex_permission.create_session ();
             interactive = false;
+            ask_approval = None;
             on_command =
               (fun command aggregated_output exit_code ->
                 incr item_counter;
@@ -1205,6 +1206,108 @@ let run_app_server (m : Clap.matches) =
                            permission =
                              Codex_permission.create_session ();
                            interactive = false;
+                           (* App-server approval goes to the
+                              client (item/commandExecution/
+                              requestApproval) when the transport
+                              registered a channel; otherwise the
+                              gate rejects explicitly.  Never
+                              /dev/tty. *)
+                           ask_approval =
+                             (match !Server.current_client_approval with
+                              | None -> None
+                              | Some ask ->
+                                  Some
+                                    (fun ~cmd ~prefix ->
+                                      let module AJ = Adapter.J in
+                                      let params =
+                                        AJ.Object
+                                          [
+                                            ("kind", AJ.String "command");
+                                            ("threadId", AJ.String thread_id);
+                                            ("turnId", AJ.String "");
+                                            ("itemId", AJ.String "");
+                                            ( "startedAtMs",
+                                              AJ.Number
+                                                (Int64.to_string
+                                                   (Int64.of_float
+                                                      (Unix.gettimeofday ()
+                                                       *. 1000.0))) );
+                                            ("command", AJ.String cmd);
+                                            ("cwd", AJ.String cwd);
+                                            ( "proposedExecpolicyAmendment",
+                                              AJ.Object
+                                                [
+                                                  ( "command",
+                                                    AJ.Array
+                                                      (List.map
+                                                         (fun w ->
+                                                           AJ.String w)
+                                                         prefix) );
+                                                ] );
+                                            ( "availableDecisions",
+                                              AJ.Array
+                                                [
+                                                  AJ.String "accept";
+                                                  AJ.Object
+                                                    [
+                                                      ( "acceptWithExecpolicyAmendment",
+                                                        AJ.Object
+                                                          [
+                                                            ( "execpolicyAmendment",
+                                                              AJ.Object
+                                                                [
+                                                                  ( "command",
+                                                                    AJ.Array
+                                                                      (List.map
+                                                                         (fun
+                                                                           w ->
+                                                                           AJ.String
+                                                                             w)
+                                                                         prefix)
+                                                                  );
+                                                                ] );
+                                                          ] );
+                                                    ];
+                                                  AJ.String
+                                                    "acceptForSession";
+                                                  AJ.String "decline";
+                                                  AJ.String "cancel";
+                                                ] );
+                                          ]
+                                      in
+                                      match
+                                        ask
+                                          ~wire:
+                                            "item/commandExecution/requestApproval"
+                                          ~params
+                                      with
+                                      | Error _ -> Codex_permission.Reject
+                                      | Ok result -> (
+                                          match
+                                            AJ.string_field "decision"
+                                              result
+                                          with
+                                          | Some "accept" ->
+                                              Codex_permission.Once
+                                          | Some "acceptForSession" ->
+                                              Codex_permission.For_session
+                                          | Some _ ->
+                                              Codex_permission.Reject
+                                          | None -> (
+                                              (* externally-tagged
+                                                 amendment decision *)
+                                              match
+                                                AJ.find "decision"
+                                                  result
+                                              with
+                                              | Some
+                                                  (AJ.Object
+                                                     ( ( "acceptWithExecpolicyAmendment",
+                                                         _ )
+                                                       :: _ )) ->
+                                                  Codex_permission.Amendment
+                                              | _ ->
+                                                  Codex_permission.Reject))));
                            on_command = (fun _ _ _ -> ());
                          }
                      in
@@ -1520,6 +1623,40 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
                     config;
                     permission = Codex_permission.create_session ();
                     interactive = true;
+                    ask_approval =
+                      Some
+                        (fun ~cmd ~prefix ->
+                          let module A =
+                            Codex_integration.Tui_approval
+                          in
+                          let available =
+                            [ A.Accept ]
+                            @ (match prefix with
+                               | [] -> []
+                               | _ ->
+                                   [ A.Accept_with_execpolicy_amendment
+                                       (String.concat " " prefix) ])
+                            @ [ A.Accept_for_session; A.Decline;
+                                A.Cancel ]
+                          in
+                          match
+                            ctx.request_approval
+                              (A.Exec
+                                 { thread_id;
+                                   id = "";
+                                   command = [ cmd ];
+                                   reason = None;
+                                   available_decisions = available;
+                                   network_host = None;
+                                   has_additional_permissions = false })
+                          with
+                          | A.Command A.Accept -> Codex_permission.Once
+                          | A.Command A.Accept_for_session ->
+                              Codex_permission.For_session
+                          | A.Command
+                              (A.Accept_with_execpolicy_amendment _) ->
+                              Codex_permission.Amendment
+                          | _ -> Codex_permission.Reject);
                     on_command = (fun _ _ _ -> ());
                   }
               in

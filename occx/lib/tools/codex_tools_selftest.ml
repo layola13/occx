@@ -780,7 +780,10 @@ let () =
     Assembly.build
       {
         host with
-        approve_exec = (fun ~cmd:_ ~escalated:_ ~prefix:_ -> Error "denied-by-gate");
+        approve_exec =
+          (fun ~cmd:_ ~cwd:_ ~tty:_ ~sandbox_permissions:_
+               ~additional_permissions:_ ~escalated:_ ~prefix:_ ->
+            Error "denied-by-gate");
       }
   in
   check "assembly exec gate denial"
@@ -17251,6 +17254,80 @@ let () =
              (fun _ -> EP.Allow)
          in
          evaluation.EP.evaluation_decision = EP.Forbidden)
+
+
+(* Negative probes (lion severity 2026-12-25): apply_patch FS
+   sandbox must block writes outside the workspace unless an
+   escalated approval grants them; protected metadata dirs are
+   blocked even inside the workspace. *)
+let () =
+  let dir = Filename.temp_file "occx-patch-sandbox" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let outside = Filename.concat (Filename.dirname dir) "occx-outside-probe.txt" in
+  (try Sys.remove outside with Sys_error _ -> ());
+  let patch_outside =
+    Printf.sprintf
+      "*** Begin Patch\n*** Add File: %s\n+escaped\n*** End Patch\n"
+      outside
+  in
+  let denied =
+    Assembly.build
+      {
+        (Assembly.default_host ~cwd:dir) with
+        apply_patch_enabled = true;
+        patch_write_policy = `Workspace_write;
+        approve_patch =
+          (fun ~patch:_ ~escalated ->
+            if escalated then Error "denied" else Ok ());
+      }
+  in
+  check "negative probe patch outside workspace blocked"
+    (contains
+       (Assembly.dispatch_model_call denied
+          (Assembly.model_call ~name:"apply_patch"
+             ~arguments:patch_outside))
+       "denied by sandbox"
+     && not (Sys.file_exists outside));
+  denied.Assembly.close ();
+  let granted =
+    Assembly.build
+      {
+        (Assembly.default_host ~cwd:dir) with
+        apply_patch_enabled = true;
+        patch_write_policy = `Workspace_write;
+        approve_patch = (fun ~patch:_ ~escalated:_ -> Ok ());
+      }
+  in
+  ignore
+    (Assembly.dispatch_model_call granted
+       (Assembly.model_call ~name:"apply_patch" ~arguments:patch_outside));
+  check "negative probe patch outside approved writes"
+    (Sys.file_exists outside);
+  granted.Assembly.close ();
+  (try Sys.remove outside with Sys_error _ -> ());
+  let protected_patch =
+    "*** Begin Patch\n*** Add File: .git/occx-probe\n+x\n*** End Patch\n"
+  in
+  let denied2 =
+    Assembly.build
+      {
+        (Assembly.default_host ~cwd:dir) with
+        apply_patch_enabled = true;
+        patch_write_policy = `Workspace_write;
+        approve_patch =
+          (fun ~patch:_ ~escalated ->
+            if escalated then Error "denied" else Ok ());
+      }
+  in
+  check "negative probe patch protected .git blocked"
+    (contains
+       (Assembly.dispatch_model_call denied2
+          (Assembly.model_call ~name:"apply_patch"
+             ~arguments:protected_patch))
+       "denied by sandbox"
+     && not (Sys.file_exists (Filename.concat dir ".git/occx-probe")));
+  denied2.Assembly.close ()
 
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"

@@ -26144,6 +26144,68 @@ for line in sys.stdin:
           = Some (J.Bool false));
        true)));
 
+
+  (* Negative probe (lion severity 2026-12-25): app-server
+     approval goes to the client as a server request and the
+     client decision returns; unrelated lines queue in order. *)
+  (let module T = Codex_appserver.Codex_transport in
+   let ask_ref = ref None in
+   let in_path = Filename.temp_file "occx-approval-in" ".jsonl" in
+   let out_path = Filename.temp_file "occx-approval-out" ".jsonl" in
+   let oc = open_out in_path in
+   output_string oc
+     "{\"id\":1,\"method\":\"turn/start\",\"params\":{}}\n";
+   output_string oc
+     "{\"id\":0,\"result\":{\"decision\":\"acceptForSession\"}}\n";
+   output_string oc
+     "{\"id\":2,\"method\":\"bogus/method\",\"params\":{}}\n";
+   close_out oc;
+   let decision = ref "" in
+   let ic = open_in in_path in
+   let oc = open_out out_path in
+   T.run_ndjson
+     ~register_client_approval:(fun ask -> ask_ref := Some ask)
+     (fun _message ->
+       (match if !decision = "" then !ask_ref else None with
+        | Some ask -> (
+            match
+              ask ~wire:"item/commandExecution/requestApproval"
+                ~params:(J.Object [ ("command", J.String "git status") ])
+            with
+            | Ok result ->
+                decision :=
+                  Option.value (J.string_field "decision" result)
+                    ~default:"?"
+            | Error _ -> decision := "error")
+        | None -> if !decision = "" then decision := "no-channel");
+       [])
+     ic oc;
+   close_in ic;
+   close_out oc;
+   let ic = open_in out_path in
+   let out_text =
+     let buf = Buffer.create 256 in
+     (try
+        while true do
+          Buffer.add_string buf (input_line ic);
+          Buffer.add_char buf '\n'
+        done
+      with End_of_file -> ());
+     Buffer.contents buf
+   in
+   close_in ic;
+   Sys.remove in_path;
+   Sys.remove out_path;
+   check_eq "probe client approval decision" "acceptForSession" !decision;
+   check "probe client approval request on wire"
+     (let needle = "item/commandExecution/requestApproval" in
+      let rec find i =
+        i + String.length needle <= String.length out_text
+        && (String.sub out_text i (String.length needle) = needle
+            || find (i + 1))
+      in
+      find 0));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

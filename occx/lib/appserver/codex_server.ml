@@ -2781,10 +2781,21 @@ let transport_of_listen_url listen_url =
   Transport.transport_of_listen_url
     ~codex_home:(Some default_config.codex_home) listen_url
 
+(* Client approval ask for the connection currently serving a
+   turn (stdio transport registers it; websocket/unix transports
+   do not yet, so approvals there reject explicitly rather than
+   opening /dev/tty).  The integrator's core runner reads this
+   while building its tool runtime. *)
+let current_client_approval : Transport.client_approval_ask option ref =
+  ref None
+
 let run_stdio session ic oc =
   Transport.run_ndjson
+    ~register_client_approval:(fun ask ->
+      current_client_approval := Some ask)
     (fun message -> (handle_message session message).messages)
-    ic oc
+    ic oc;
+  current_client_approval := None
 
 (* Per-connection session: initialize state is connection-local
    upstream, the thread store and MCP registry are shared. *)

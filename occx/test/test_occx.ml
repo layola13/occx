@@ -82,4 +82,76 @@ let () =
     (Codex_home.resolve ~probe:probe_missing ~home_dir:None
        ~codex_home_env:None
      = Error "Could not find home directory");
+
+  (* Negative probes (lion severity 2026-12-25): AcceptForSession
+     is exact-key only; amendment persists prefix_rule; no ask
+     channel rejects without touching /dev/tty. *)
+  let module P = Codex_permission in
+  let module Cfg = Codex_integration.Config_types in
+  let asks = ref 0 in
+  let ask_for_session ~cmd:_ ~prefix:_ =
+    incr asks;
+    P.For_session
+  in
+  let gate session ~cmd ~prefix =
+    P.gate ~ask:ask_for_session session ~approval:Cfg.Unless_trusted
+      ~cmd ~cwd:"/work" ~tty:false ~sandbox_permissions:"use_default"
+      ~additional_permissions:"" ~escalated:false ~prefix
+  in
+  let session = P.create_session () in
+  check "probe session approve git status"
+    (gate session ~cmd:"git status" ~prefix:[ "git" ] = Ok ()
+     && !asks = 1);
+  check "probe session exact repeat skips ask"
+    (gate session ~cmd:"git status" ~prefix:[ "git" ] = Ok ()
+     && !asks = 1);
+  check "negative probe git push asks again"
+    (gate session ~cmd:"git push" ~prefix:[ "git" ] = Ok ()
+     && !asks = 2);
+  check "probe session approve rm a"
+    (gate session ~cmd:"rm a" ~prefix:[ "rm" ] = Ok () && !asks = 3);
+  check "negative probe rm b asks again"
+    (gate session ~cmd:"rm b" ~prefix:[ "rm" ] = Ok () && !asks = 4);
+  check "negative probe no ask channel rejects"
+    (match
+       P.gate (P.create_session ()) ~approval:Cfg.Unless_trusted
+         ~cmd:"git status" ~cwd:"/work" ~tty:false
+         ~sandbox_permissions:"use_default" ~additional_permissions:""
+         ~escalated:false ~prefix:[ "git" ]
+     with
+     | Error _ -> true
+     | Ok () -> false);
+  let home = Filename.temp_file "occx-amend-home" "" in
+  Sys.remove home;
+  Unix.mkdir home 0o755;
+  let amend_session = P.create_session ~codex_home:home () in
+  check "probe amendment approves"
+    (P.gate
+       ~ask:(fun ~cmd:_ ~prefix:_ -> P.Amendment)
+       amend_session ~approval:Cfg.Unless_trusted ~cmd:"git status"
+       ~cwd:"/work" ~tty:false ~sandbox_permissions:"use_default"
+       ~additional_permissions:"" ~escalated:false ~prefix:[ "git" ]
+     = Ok ());
+  check "probe amendment persisted default.rules"
+    (let path = Filename.concat (Filename.concat home "rules") "default.rules" in
+     Sys.file_exists path
+     &&
+     let ic = open_in path in
+     let text = really_input_string ic (in_channel_length ic) in
+     close_in ic;
+     String.length text > 0
+     && (let needle = "prefix_rule" in
+         let rec find i =
+           i + String.length needle <= String.length text
+           && (String.sub text i (String.length needle) = needle
+               || find (i + 1))
+         in
+         find 0));
+  check "probe amendment prefix skips ask for git push"
+    (P.gate
+       ~ask:(fun ~cmd:_ ~prefix:_ -> P.Reject)
+       amend_session ~approval:Cfg.Unless_trusted ~cmd:"git push"
+       ~cwd:"/work" ~tty:false ~sandbox_permissions:"use_default"
+       ~additional_permissions:"" ~escalated:false ~prefix:[ "git" ]
+     = Ok ());
   if !failures > 0 then exit 1

@@ -160,11 +160,67 @@ let envelope_json message =
 
 (* ---------- stdio / unix NDJSON ---------- *)
 
-let run_ndjson handler ic oc =
+(* Client approval channel (bespoke_event_handling.rs): while a
+   turn runs synchronously inside the handler, an approval ask
+   writes the server request (item/commandExecution/
+   requestApproval etc.) and reads lines until the matching
+   response arrives; unrelated incoming lines queue for the main
+   loop in order.  EOF/error = no client decision (reject). *)
+type client_approval_ask =
+  wire:string -> params:J.t -> (J.t, string) result
+
+let run_ndjson ?register_client_approval handler ic oc =
+  let queued = ref [] in
+  let next_request_id = ref 0 in
+  let ask ~wire ~params =
+    let request_id = !next_request_id in
+    next_request_id := request_id + 1;
+    let request =
+      R.Request
+        {
+          id = R.Integer_id (Int64.of_int request_id);
+          method_ = wire;
+          params = Some params;
+          trace = None;
+        }
+    in
+    output_string oc (J.to_string (envelope_json request));
+    output_char oc '\n';
+    flush oc;
+    let rec wait () =
+      match input_line ic with
+      | exception End_of_file -> Error "client disconnected"
+      | line -> (
+          match parse_incoming line with
+          | Some (R.Response { id; result })
+            when R.request_id_to_string id = string_of_int request_id ->
+              Ok result
+          | Some (R.Error_message { id; error })
+            when R.request_id_to_string id = string_of_int request_id ->
+              Error error.R.message
+          | _ ->
+              queued := !queued @ [ line ];
+              wait ())
+    in
+    wait ()
+  in
+  (match register_client_approval with
+  | Some register -> register ask
+  | None -> ());
   let rec loop () =
-    match input_line ic with
-    | exception End_of_file -> ()
-    | line ->
+    let next_line =
+      match !queued with
+      | line :: rest ->
+          queued := rest;
+          Some line
+      | [] -> (
+          match input_line ic with
+          | exception End_of_file -> None
+          | line -> Some line)
+    in
+    match next_line with
+    | None -> ()
+    | Some line ->
         (match parse_incoming line with
         | None -> ()
         | Some message ->

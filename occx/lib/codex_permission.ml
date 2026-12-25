@@ -10,11 +10,22 @@
    (occx/lib/tui/codex_approval.ml, transcribed from upstream
    approval_overlay.rs; keys y/a/p/d/esc/n).
    Mapping: AskForApproval + execpolicy prefix_rule evaluation
-   become a permission ruleset; Once = approve, Always =
-   approve-for-session and amend the prefix_rule (in-memory
-   session policy; amendment persistence semantics transcribed
-   in the sandbox track), Reject = deny.  Registered deviation in
-   CONTRACT.md / P0.md until the sandbox layer lands. *)
+   become a permission ruleset.  The two upstream "don't ask
+   again" decisions stay distinct (lion severity fix
+   2026-12-25): For_session = ReviewDecision::ApprovedForSession,
+   cached under the exact approval key (canonical command +
+   cwd + tty + sandbox_permissions + additional_permissions,
+   approvals.rs cache_keys / sandboxing.rs with_cached_approval)
+   and nothing else; Amendment =
+   ApprovedExecpolicyAmendment, appending the proposed
+   prefix_rule to $CODEX_HOME/rules/default.rules
+   (exec_policy.rs append_amendment_and_update /
+   default_policy_path) and updating the in-memory policy.
+   Reject = deny.  The gate never opens /dev/tty itself: the
+   caller supplies the ask channel (TUI overlay, app-server
+   client request); no channel = explicit reject, mirroring
+   upstream exec (approval_warning.rs: non-interactive runs
+   immediately reject approval requests). *)
 
 module Cfg = Codex_config.Codex_config_toml_types
 module Execpolicy = Codex_sandbox.Codex_execpolicy
@@ -24,7 +35,7 @@ module Approval = Codex_tui.Codex_approval
 type effect = Allow | Deny | Ask
 type rule = { action : string; resource : string; effect : effect }
 type ruleset = rule list
-type reply = Once | Always | Reject
+type reply = Once | For_session | Amendment | Reject
 
 (* Wildcard matching after ococ lib/permission.ml wildcard_match:
    '*' matches any run, '?' one char, and a trailing " *" also
@@ -98,18 +109,40 @@ let base_rules ~approval ~escalated ~dangerous =
       else if dangerous then [ rule Ask ]
       else [ rule Allow ]
 
+(* UnifiedExecApprovalKey (runtimes/unified_exec.rs): the exact
+   session-cache key.  [command] is the canonical command string
+   as supplied by the handler (the shell script); [executable]
+   upstream is command.first() and is covered by [command]. *)
+type approval_key = {
+  command : string;
+  cwd : string;
+  tty : bool;
+  sandbox_permissions : string;
+  additional_permissions : string;
+}
+
 type session = {
   mutable execpolicy : Execpolicy.policy;
   mutable amendments : ruleset;
+  mutable approved_for_session : approval_key list;
+  mutable codex_home : string option;
 }
 
-let create_session () =
-  { execpolicy = Execpolicy.empty_policy; amendments = [] }
+let create_session ?codex_home () =
+  {
+    execpolicy = Execpolicy.empty_policy;
+    amendments = [];
+    approved_for_session = [];
+    codex_home;
+  }
+
+let set_codex_home session codex_home =
+  session.codex_home <- Some codex_home
 
 let split_words cmd =
   String.split_on_char ' ' cmd |> List.filter (fun s -> s <> "")
 
-let evaluate_command session ~approval ~cmd ~escalated =
+let evaluate_command session ~approval ~cmd ~key ~escalated =
   let dangerous =
     Dangerous.is_dangerous_command [ "/bin/sh"; "-c"; cmd ]
   in
@@ -117,19 +150,41 @@ let evaluate_command session ~approval ~cmd ~escalated =
     base_rules ~approval ~escalated ~dangerous
     @ rules_of_execpolicy session.execpolicy
     @ session.amendments
-    @
-    (* dangerous commands ask even when a prefix allows them,
-       except under approval_policy=never *)
-    if dangerous && approval <> Cfg.Never then
-      [ { action = "exec_command"; resource = "*"; effect = Ask } ]
-    else []
   in
-  evaluate rules "exec_command" cmd
+  match evaluate rules "exec_command" cmd with
+  | Deny -> Deny
+  | _ when List.mem key session.approved_for_session ->
+      (* with_cached_approval: an exact-key session approval
+         skips prompting; it never overrides a forbidden rule
+         (checked above) and never matches a different command,
+         cwd, tty, or permission shape. *)
+      Allow
+  | effect ->
+      if dangerous && approval <> Cfg.Never then Ask else effect
 
-(* Always: approve-for-session + amend prefix_rule (session
-   policy and ruleset amendment; file persistence semantics in
-   the sandbox track, wiring post-transcription). *)
+(* Amendment: append the proposed prefix_rule to
+   $CODEX_HOME/rules/default.rules (append_amendment_and_update)
+   and update the in-memory policy so later matching commands
+   skip prompting.  Persistence failure is reported to stderr
+   and the in-memory amendment still applies for this session,
+   matching upstream's update-then-store ordering closely
+   enough for the stage-1 gate; the command itself was already
+   approved by the user either way. *)
 let amend session ~prefix =
+  (match session.codex_home with
+  | Some home ->
+      let policy_path =
+        Filename.concat (Filename.concat home "rules") "default.rules"
+      in
+      (match
+         Execpolicy.blocking_append_allow_prefix_rule ~policy_path prefix
+       with
+      | Ok () -> ()
+      | Error _ ->
+          prerr_string
+            "warning: failed to persist execpolicy amendment\n";
+          flush stderr)
+  | None -> ());
   (match
      Execpolicy.add_prefix_rule session.execpolicy prefix
        Execpolicy.Allow
@@ -184,10 +239,9 @@ let render_popup ~cmd ~prefix ~selected =
 
 let reply_of_decision = function
   | Approval.Command Approval.Accept -> Some Once
-  | Approval.Command
-      (Approval.Accept_for_session
-      | Approval.Accept_with_execpolicy_amendment _) ->
-      Some Always
+  | Approval.Command Approval.Accept_for_session -> Some For_session
+  | Approval.Command (Approval.Accept_with_execpolicy_amendment _) ->
+      Some Amendment
   | Approval.Command (Approval.Decline | Approval.Cancel) -> Some Reject
   | _ -> None
 
@@ -226,15 +280,35 @@ let ask_popup ~cmd ~prefix =
       in
       Unix.tcsetattr fd Unix.TCSANOW raw;
       let selected = ref 0 in
-      let rec loop () =
-        let text, options = render_popup ~cmd ~prefix ~selected:!selected in
-        (* Redraw on a tick: the TUI working spinner repaints the
-           alternate screen while the turn thread blocks here, so a
-           single write is overwritten and the popup invisible. *)
-        write ("\027[H\027[2J" ^ text);
-        let ready, _, _ = Unix.select [ fd ] [] [] 0.25 in
-        if ready = [] then loop ()
-        else
+      (* Bottom-pane placement like upstream approval_overlay:
+         anchor at the last row and draw upward, clearing only
+         the popup's own rows.  No full-screen clear and no
+         periodic redraw (the old \027[2J tick flickered);
+         repaint only when the selection moves.  In the TUI
+         this fallback is not used at all: the integrator
+         supplies the overlay ask (see gate ?ask). *)
+      let draw first =
+        let text, options =
+          render_popup ~cmd ~prefix ~selected:!selected
+        in
+        let lines = String.split_on_char '\n' text in
+        let n = List.length lines in
+        let buf = Buffer.create 1024 in
+        if first then
+          Buffer.add_string buf
+            (Printf.sprintf "\027[999;1H\027[%dA" (n - 1))
+        else Buffer.add_string buf (Printf.sprintf "\027[%dA" (n - 1));
+        List.iteri
+          (fun i line ->
+            Buffer.add_string buf "\r\027[2K";
+            Buffer.add_string buf line;
+            if i < n - 1 then Buffer.add_string buf "\n")
+          lines;
+        write (Buffer.contents buf);
+        options
+      in
+      let rec loop first =
+        let options = draw first in
         let buf = Bytes.create 8 in
         let n = Unix.read fd buf 0 8 in
         if n = 0 then Reject
@@ -242,7 +316,8 @@ let ask_popup ~cmd ~prefix =
           let s = Bytes.sub_string buf 0 n in
           match s with
           | "y" -> Once
-          | "a" | "p" -> Always
+          | "a" -> For_session
+          | "p" -> Amendment
           | "n" | "d" | "c" | "\027" -> Reject
           | "\r" | "\n" -> (
               match
@@ -252,30 +327,44 @@ let ask_popup ~cmd ~prefix =
               | None -> Reject)
           | "j" | "\027[B" ->
               selected := min (!selected + 1) (List.length options - 1);
-              loop ()
+              loop false
           | "k" | "\027[A" ->
               selected := max (!selected - 1) 0;
-              loop ()
-          | _ -> loop ()
+              loop false
+          | _ -> loop false
       in
-      let result = try loop () with _ -> Reject in
+      let result = try loop true with _ -> Reject in
       Unix.tcsetattr fd Unix.TCSANOW saved;
       Unix.close fd;
       result
 
-(* Full gate: evaluate, popup on Ask, apply Always amendment.
+(* Full gate: evaluate, ask on Ask through the caller-supplied
+   channel, apply the distinct session/amendment decisions.
+   No ask channel (exec, app-server without a client approval
+   route) rejects explicitly and never touches /dev/tty.
    Ok () = run it; Error msg = tool output for the model. *)
-let gate session ~approval ~cmd ~escalated ~prefix =
-  match evaluate_command session ~approval ~cmd ~escalated with
+let gate ?ask session ~approval ~cmd ~cwd ~tty ~sandbox_permissions
+    ~additional_permissions ~escalated ~prefix =
+  let key =
+    { command = cmd; cwd; tty; sandbox_permissions; additional_permissions }
+  in
+  match evaluate_command session ~approval ~cmd ~key ~escalated with
   | Allow -> Ok ()
   | Deny ->
       Error
         "exec_command denied by permission policy (execpolicy \
          forbidden or granular approval disabled)"
   | Ask -> (
-      match ask_popup ~cmd ~prefix with
-      | Once -> Ok ()
-      | Always ->
-          amend session ~prefix;
-          Ok ()
-      | Reject -> Error noninteractive_feedback)
+      match ask with
+      | None -> Error noninteractive_feedback
+      | Some ask -> (
+          match ask ~cmd ~prefix with
+          | Once -> Ok ()
+          | For_session ->
+              session.approved_for_session <-
+                key :: session.approved_for_session;
+              Ok ()
+          | Amendment ->
+              amend session ~prefix;
+              Ok ()
+          | Reject -> Error noninteractive_feedback))

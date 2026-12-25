@@ -148,10 +148,26 @@ provider, tools, sandbox, tui, appserver.
   direct-run behaviour above is the current known deviation.
 - Permission gate is a hybrid: opencode popup interaction
   (ococ lib/permission.ml Allow/Deny/Ask ruleset, last-match,
-  wildcard patterns, Once/Always/Reject) with codex approval
-  overlay wording and keybindings (y/a/p/d/esc/n). Mapping:
-  AskForApproval + execpolicy prefix_rule evaluation become a
-  permission ruleset; Once = approve, Always =
-  approve-for-session and amend prefix_rule (session policy;
-  rules-file persistence STUB), Reject = deny. Non-interactive
-  Ask rejects with the opencode feedback wording.
+  wildcard patterns) with codex approval overlay wording and
+  keybindings (y/a/p/d/esc/n). Mapping: AskForApproval +
+  execpolicy prefix_rule evaluation become a permission
+  ruleset; Once = approve; For_session =
+  ApprovedForSession exact-key cache (command+cwd+tty+
+  sandbox_permissions+additional_permissions); Amendment =
+  ApprovedExecpolicyAmendment persisted to
+  $CODEX_HOME/rules/default.rules; Reject = deny. The gate
+  never opens /dev/tty: exec rejects approval requests
+  immediately (upstream approval_warning.rs), app-server
+  asks the client (item/commandExecution/requestApproval,
+  stdio transport; websocket/unix not yet wired = explicit
+  reject), TUI uses the overlay. (Lion severity fix
+  2026-12-25; negative probes in occx/test + tools selftest.)
+- apply_patch/MCP sandbox (checked vs upstream 2026-12-25):
+  apply_patch runs under a FileSystemSandboxContext upstream
+  (runtimes/apply_patch.rs) — occx enforces workspace-write /
+  read-only / protected-metadata (.git/.agents/.codex/.aws)
+  in the assembly handler with escalated-approval retry.
+  MCP tool calls have NO OS sandbox wrapper upstream
+  (mcp_tool_call.rs only augments request _meta with
+  sandbox_state when the server advertises the capability);
+  occx adds none — 1:1, do not invent one.
