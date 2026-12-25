@@ -7154,3 +7154,102 @@ surface); helper borrow data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Operand heads, shapes and
 counts only, no string or fixture values.
+
+## Completeness deepening round 46: live-test helper-body closure surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-45 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant and
+borrow/reference surfaces, but no round extracted the
+closures the 141 helper fns themselves spell -- the
+map/any/find predicates, the with_context format
+thunks and the move |request| wiremock responders,
+each previously counted only outside another round's
+taxonomy (round 39 registered the 251 pipe tokens,
+round 40 the 13 empty-closure || spellings, round 34
+the 73 iterator closure arguments).  Independently
+re-extracted from upstream 52baeae over all 67
+live-test .rs files (string/comment/raw-string aware,
+nested fn bodies excluded from their parent and
+counted in their own row, closure bodies included,
+attribute spans excluded; the fn census reconciles
+exactly 565 = 424 cases + 141 helpers, the row set
+and order equal the round-20 Helper_fn set and the
+round-45 rows with async agreement): 119 entries in
+29 helpers, 112 spelling none in-body.  Async-led:
+17 of 55 async helpers carry entries (84) against 12
+of 86 sync (35).  Domains integration 91/16, exec
+27/12, support 1/1, doctor 0/0; 17 of 39 helper
+files carry entries; max 49 in
+worktree_start_and_fork, then daemon_startup 16 --
+the two hold 65 of the 119.  Plain_closure 102 in 25
+(body:expr 85, body:block 17; ctx map 17, any 13,
+flat_map 12, find 11, and_then 11, filter 10,
+filter_map 7, is_some_and 4, or_else/is_ok_and/
+map_err 3; subjects request/metric 9, line 7, t 5;
+105 of 106 parameterised closures take one
+parameter, sole exception retain |key, _|; tuple
+destructures 6, no mut/ref/@/or-pattern parameter,
+no return type spelled), Empty_closure 13 in 7
+(with_context 10, or_else/ok_or_else/iife 1 each;
+expr 9, block 4; none move or async, none bound or
+returned), Move_closure 4 in 3 (respond_with 3, and
+1, every one block and typed
+|request: &wiremock::Request| bar the one discarded
+|_: ..|; the only other typed parameter is the sole
+let-bound |contents: &str|).  48 distinct subjects,
+26 singletons, 9 subjects >= 4 hold 59; 35 distinct
+details, ctx:map/body:expr 12 the mode; 24 distinct
+contexts; depth 0 holds 40, depth >= 4 holds 18, max
+8; kinds per helper 24 one, 4 two, 1 three; doctor
+none, support the one with_context thunk, exec 26
+plain + 1 empty with no block or move, integration
+all 25 block bodies and all 4 move closures.
+Outside the taxonomy, counted: the 39 remaining
+single-| spellings are every one an or-pattern, zero
+bitwise-or, reconciling round 39's 251 pipe tokens
+as 106 opening + 106 closing + 39; logical || 20;
+the 2 async move spellings are async blocks, not
+closures.  Deepened in
+codex_cli_live_test_helper_closure_surface (952
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,693 + 21 = 1,714 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli46).  Goldens pin every aggregate, the
+exact round-20/round-45 row-set and order equality
+and async agreement, per-domain splits, subject/
+detail shapes and depths.
+
+Recheck of rounds 34/39/40/45 against this extractor
+(registered, earlier rounds not rewritten): round
+34's closure 73 and Map closure 17 / Flat_map 12 /
+Any 13 / Find 11 / Filter 10 reproduce exactly as
+the ctx counts (its eighth filter_map takes a fn
+path), round 40's 13 empty closures and 20 Or_or
+reproduce, round 45's 5 closure-param reference
+types reproduce as the 5 typed parameters and its
+closure-tail borrow as the map(|tool| &tool[..])
+entry.  The漏登记 is the closure layer itself: 119
+closures, their parameter patterns, capture forms
+and receiving callees no round registered as a
+surface, in particular the 102 plain predicates and
+10 with_context thunks.  No production deviation
+found this round (test-only surface, no production
+cli code touched).  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper closure data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Parameter names, callees and
+counts only, no string or fixture values.
