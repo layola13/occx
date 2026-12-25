@@ -18237,6 +18237,192 @@ let () =
          | Error _ -> true
          | Ok _ -> false))
 
+
+module Body57 = Codex_tools.Codex_body_let_zero_arg_new_semantics
+module Body57_core =
+  Codex_tools.Codex_core_body_let_zero_arg_new_semantics
+module Body57_mcp =
+  Codex_tools.Codex_mcp_body_let_zero_arg_new_semantics
+module Body57_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_zero_arg_new_semantics
+module Body57_tools =
+  Codex_tools.Codex_tools_body_let_zero_arg_new_semantics
+
+let body57_all =
+  Body57_core.all_occurrences @ Body57_mcp.all_occurrences
+  @ Body57_rmcp.all_occurrences @ Body57_tools.all_occurrences
+
+let () =
+  check "body57 zero-arg new let bodied occurrences total 603"
+    (Body57_core.bodied_occurrences + Body57_mcp.bodied_occurrences
+     + Body57_rmcp.bodied_occurrences
+     + Body57_tools.bodied_occurrences = 603
+     && List.length body57_all = 603
+     && List.length Body57_core.all_occurrences = 116
+     && List.length Body57_mcp.all_occurrences = 68
+     && List.length Body57_rmcp.all_occurrences = 111
+     && List.length Body57_tools.all_occurrences = 308
+     && Body57.count_ctor_kind "collection" body57_all = 289
+     && Body57.count_ctor_kind "service" body57_all = 123
+     && Body57.count_ctor_kind "synchronization" body57_all = 62
+     && Body57.count_ctor_kind "temporary" body57_all = 39
+     && Body57.count_ctor_kind "parser" body57_all = 30
+     && Body57.count_ctor_kind "delegate" body57_all = 26
+     && Body57.count_ctor_kind "buffer" body57_all = 25
+     && Body57.count_ctor_kind "hasher" body57_all = 9
+     && Body57.count_ctor_kind_agree body57_all = 603
+     && Body57.count_pattern_kind_agree body57_all = 603
+     && Body57.count_zero_arg_new body57_all = 603);
+  check "body57 pattern context terminator totals"
+    (Body57.count_pattern_kind "ident" body57_all = 222
+     && Body57.count_pattern_kind "mut-ident" body57_all = 366
+     && Body57.count_pattern_kind "tuple" body57_all = 15
+     && Body57.count_mutable body57_all = 366
+     && Body57.count_context "after-semicolon" body57_all = 328
+     && Body57.count_context "block-head" body57_all = 235
+     && Body57.count_context "after-close-brace" body57_all = 40
+     && Body57.count_terminator "semicolon" body57_all = 603);
+  check "body57 scan totals"
+    (Body57.count_test_source body57_all = 313
+     && Body57.count_single_line body57_all = 603
+     && Body57.count_ctor_name "Vec" body57_all = 158
+     && Body57.count_ctor_name "InProcessCodeModeSession" body57_all
+        = 57
+     && Body57.count_cancellation_token body57_all = 54
+     && Body57.count_ctor_name "HashMap" body57_all = 50
+     && Body57.count_collection body57_all = 289
+     && Body57.count_service body57_all = 123
+     && Body57.count_synchronization body57_all = 62
+     && Body57.count_temporary body57_all = 39
+     && Body57.count_parser body57_all = 30
+     && Body57.count_delegate body57_all = 26
+     && Body57.count_buffer body57_all = 25
+     && Body57.count_hasher body57_all = 9
+     && Body57.count_fallible body57_all = 25
+     && Body57.count_mutable_accumulator body57_all = 336);
+  check "body57 apply-patch stdout Vec::new semantics"
+    (match
+       Body57.find ~source:"apply-patch/src/lib.rs" ~line:866
+         Body57_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "let mut stdout = Vec::new();"
+         && Body57.binding_name occ = "stdout"
+         && Body57.is_mutable occ
+         && Body57.is_collection occ
+         && Body57.is_mutable_accumulator occ
+         && Body57.ctor_path occ = "Vec"
+         && Body57.ctor_name occ = "Vec"
+         && Body57.path_segments occ = 0
+         && not (Body57.is_fallible occ)
+         && Body57.run ~check:Body57.is_zero_arg_new occ
+     | None -> false);
+  check "body57 execpolicy PolicyParser::new semantics"
+    (match
+       Body57.find ~source:"execpolicy/src/execpolicycheck.rs"
+         ~line:74 Body57_tools.all_occurrences
+     with
+     | Some occ ->
+         Body57.binding_name occ = "parser"
+         && occ.context = "block-head"
+         && Body57.is_parser occ
+         && Body57.is_mutable_accumulator occ
+         && Body57.ctor_name occ = "PolicyParser"
+     | None -> false);
+  check "body57 fallible TempDir::new and token semantics"
+    ((match
+        Body57.find ~source:"rmcp-client/src/program_resolver.rs"
+          ~line:172 Body57_rmcp.all_occurrences
+      with
+      | Some occ ->
+          occ.text = "let temp_dir = TempDir::new()?;"
+          && Body57.binding_name occ = "temp_dir"
+          && Body57.is_temporary occ
+          && Body57.is_fallible occ
+          && Body57.try_suffix_count occ = 1
+          && not (Body57.is_mutable occ)
+      | None -> false)
+     && (match
+           Body57.find ~source:"core/src/tools/approvals.rs"
+             ~line:781 Body57_core.all_occurrences
+         with
+         | Some occ ->
+             Body57.binding_name occ = "review_cancel"
+             && Body57.is_cancellation_token occ
+             && Body57.is_synchronization occ
+             && not (Body57.is_fallible occ)
+         | None -> false));
+  check "body57 tuple delegate and qualified JoinSet semantics"
+    ((match
+        Body57.find
+          ~source:"code-mode-runtime/src/service_contract_tests.rs"
+          ~line:195 Body57_tools.all_occurrences
+      with
+      | Some occ ->
+          Body57.pattern_kind occ = "tuple"
+          && Body57.is_delegate occ
+          && Body57.ctor_name occ = "BlockingDelegate"
+      | None -> false)
+     && (match
+           Body57.find ~source:"rmcp-client/src/http_headers.rs"
+             ~line:85 Body57_rmcp.all_occurrences
+         with
+         | Some occ ->
+             Body57.binding_name occ = "tasks"
+             && Body57.ctor_path occ = "tokio::task::JoinSet"
+             && Body57.ctor_name occ = "JoinSet"
+             && Body57.path_segments occ = 2
+             && Body57.is_collection occ
+         | None -> false));
+  check "body57 span totals"
+    (List.fold_left (fun acc o -> acc + Body57.span_lines o) 0
+       body57_all
+     = 603
+     && List.fold_left
+          (fun acc o -> max acc (Body57.span_lines o))
+          0 body57_all
+        = 1);
+  (* Negative probes: the zero-argument shape must
+     actually constrain -- an argument-carrying
+     [::new(..)] (including a string argument, which
+     the masked census alone would read as empty) and
+     a [::default()] construction are not this family,
+     while a fresh [PolicyParser::new()] accumulates
+     no rules, so an empty policy file matches nothing
+     and a malformed one is rejected. *)
+  check "body57 negative probe argument and default rejected"
+    (let probe text =
+       { Body57.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; ctor_kind = "collection";
+         context = "block-head"; terminator = "semicolon"; text }
+     in
+     Body57.is_zero_arg_new (probe "let v = Vec::new();")
+     && not (Body57.is_zero_arg_new (probe "let v = Vec::with_capacity(4);"))
+     && not
+          (Body57.is_zero_arg_new
+             (probe "let p = Path::new(\"git\");"))
+     && not
+          (Body57.is_zero_arg_new
+             (probe "let p = PolicyParser::default();")));
+  check "body57 negative probe fresh parser matches nothing"
+    (let module Star =
+       Codex_tools.Codex_starlark_policy_evaluator
+     in
+     let module Policy = Codex_tools.Codex_execpolicy_body in
+     let run_policy contents =
+       let dir = temp_dir "occx-body57" in
+       let path = Filename.concat dir "t.rules" in
+       write_text path contents;
+       Star.exec_policy_check_files ~windows:false
+         { Policy.check_rules = [ path ]; check_pretty = false;
+           check_resolve_host_executables = false;
+           check_command = [ "git"; "status" ] }
+     in
+     run_policy "" = Ok "{\"matchedRules\":[]}\n"
+     && (match run_policy "prefix_rule(pattern=[\n" with
+         | Error _ -> true
+         | Ok _ -> false))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

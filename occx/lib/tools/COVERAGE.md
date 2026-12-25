@@ -1,5 +1,114 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 57 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619 round
+38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, literal-value let bindings 476 round 52, plain
+place-expression let bindings 495 round 53, panic-variant extraction
+let bindings 517 round 54, error-supplying combinator let bindings 501
+round 55, value-combinator let bindings 486 round 56, 50,473
+remaining); this round bodies the next coherent family, the remaining
+zero-argument associated-constructor let bindings -- the initializer
+partition of the [let] primary lens where the bound value is built by
+a [Type::new()] call taking no arguments: [let <pat> = <Path>::new();]
+(578) and its fallible form [let <pat> = <Path>::new()?;] (25), 603
+occurrences. The argument-carrying [::new(..)] constructions and the
+[::default()] constructions are their own later families. Masked
+census as in round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim excerpts and to verify the
+argument list is really empty, since a masked string argument would
+also read as empty; 636 files); if-let / while-let / let-chain heads
+excluded from this family as in earlier rounds (none carries a
+zero-argument [::new()] initializer). A zero-argument-new let
+occurrence is a [let] statement whose whole initializer, after
+stripping a trailing [?] try operator, is exactly [<Path>::new()]
+with an empty argument list in the original text: 662 in all, of
+which 59 were already bodied in rounds 40-56 under their pattern or
+initializer partitions; this round bodies the remaining 603 and no
+occurrence is deducted twice. Patterns: plain identifier 222, [mut]
+identifier 366, tuple destructure 15; no struct, slice, discard,
+type-ascribed or let-else form remains in the family. Binding names
+led by [service] 52 (the in-process code-mode sessions), [parser] 30,
+[host] 23, [env] 20. Test-file 313, production-file 290; all 18
+crates carry any: rmcp-client 111, core/tools 110, code-mode-runtime
+85, codex-mcp 68, code-mode-host 48, shell-command 44, apply-patch
+40, execpolicy 31, git-utils 18, tools 15, code-mode-protocol 13,
+core/unified_exec 6, ext/goal 3, code-mode 3, exec-server-protocol 3,
+file-watcher 3, file-search 1, file-system 1. Contexts: after [;]
+328, block head after [{] 235, after [}] 40. Terminator [;]
+throughout and every occurrence is single-line. Constructor paths:
+68 distinct, led by [Vec] 158, [InProcessCodeModeSession] 57,
+[CancellationToken] 51, [HashMap] 50, [PolicyParser] 27, [String] 24,
+[GrpcCodeModeHost] 23, [BTreeMap] 19, [TempCodexHome] 18, [TempDir]
+17, [HashSet] 13, [HeaderMap] 10; 577 are a bare type name, 11 carry
+one [::] qualifier and 15 carry two. Constructor kinds: collection
+289, service 123, synchronization 62, temporary 39, parser 30,
+delegate 26, buffer 25, hasher 9. The 25 fallible sites are
+[TempDir::new()?] 17, [TestExecutableEnv::new()?] 4,
+[PipeSecurity::new()?] 2, [IsolateExecutionWatchdog::new()?] and
+[tokio::runtime::Runtime::new()?]. This round bodies all 603 semantic
+1:1 (source, line, end_line, pattern_kind, ctor_kind, context,
+terminator, binding text verbatim with whitespace outside string
+literals collapsed and comments dropped, since collapsing would let
+a line comment swallow the following code; shared core
+codex_body_let_zero_arg_new_semantics.ml (454) derives [pattern] /
+[binding_name], [initializer_text], [pattern_kind] and [ctor_kind]
+(agreeing with every registry field), [ctor_path] / [ctor_name] /
+[path_segments] / [is_zero_arg_new] / [is_fallible] /
+[try_suffix_count] / [is_mutable_accumulator] and the kind predicates
+on the bodied text; host effects via run's check callback):
+- codex_core_body_let_zero_arg_new_semantics.ml (492): core 116
+  (test-file 58; core/tools 110, core/unified_exec 6).
+- codex_mcp_body_let_zero_arg_new_semantics.ml (300): codex-mcp 68.
+- codex_rmcp_client_body_let_zero_arg_new_semantics.ml (472):
+  rmcp-client 111.
+- codex_tools_body_let_zero_arg_new_semantics.ml (1,264): remaining
+  crates 308 (code-mode-runtime 85, code-mode-host 48, shell-command
+  44, apply-patch 40, execpolicy 31, git-utils 18, tools 15,
+  code-mode-protocol 13, ext/goal 3, code-mode 3,
+  exec-server-protocol 3, file-watcher 3, file-search 1, file-system
+  1).
+Recount after this round: remaining zero-argument-new [let <pat> =
+<Path>::new();] / [<Path>::new()?;] absent 0 of 603; body
+primary-lens remaining 49,870 of 64,250 registered by lens (let
+12,717, macro 11,181, if 4,867, match 1,502, for-loop 1,233, while
+117, loop 101, return 0, break 0, continue 0, [?] 5,795, [.await]
+6,995, async block 302, closure approx 5,012, unsafe block 48), plus
+the secondary expression lenses and the unpartitioned
+expression-statement layer from round 30. Note the macro remainder
+still contains the assert-family occurrences already bodied as test
+assertion steps in earlier rounds, not subtracted, since this census
+registers occurrences, not renamed-body equivalence; likewise the
+inner [let]/[match]/[.await]/[?] and other occurrences inside these
+603 binding texts stay in their own lens remainders. Sampled
+zero-argument-new decisions (apply-patch [mut stdout = Vec::new()],
+execpolicy [mut parser = PolicyParser::new()], rmcp-client
+[temp_dir = TempDir::new()?], core approvals [review_cancel =
+CancellationToken::new()], code-mode-runtime tuple delegate pair)
+match the bodied texts and the corresponding production surfaces; no
+production deviation found this round. Negative probes added: an
+argument-carrying [::new(..)] (including a string argument, which
+the masked census alone would read as empty) and a [::default()]
+construction are rejected by [is_zero_arg_new], and a fresh
+[PolicyParser::new()] accumulates no rules, so an empty policy file
+matches nothing while a malformed one is rejected. ococ overlap:
+OCaml [[]] / [Buffer.create] / [Hashtbl.create] build the same empty
+values but there is no [::new()] convention or element-type
+inference from later pushes; registered only, no replacement.
+Selftest +10 checks added (1,801 total).
+
 Completeness deepening round 56 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
