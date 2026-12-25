@@ -1224,7 +1224,7 @@ let xml_escape_text s =
   Buffer.contents buf
 
 let permissions_instructions_text ~mode ~cwd
-    ?(network_enabled = false) ?writable_roots () =
+    ?(network_enabled = false) ?writable_roots ?approval () =
   let sandbox =
     match mode with
     | "workspace-write" ->
@@ -1250,12 +1250,30 @@ let permissions_instructions_text ~mode ~cwd
      52baeae (oracle 0.164.0-alpha.9 predates that arm and
      still sends the long never text; source spelling kept). *)
   let approval =
-    if mode = "danger-full-access" then
-      "Approval policy is currently never."
-    else
-      "Approval policy is currently never. Do not provide the \
-       `sandbox_permissions` for any reason, commands will be \
-       rejected."
+    match approval with
+    | Some ("on-request" | "granular") ->
+        "# Escalation Requests\n\nCommands are run outside the \
+         sandbox if they are approved by the user, or match an \
+         existing rule that allows it to run unrestricted. To \
+         request approval for a command that requires escalated \
+         privileges, provide the `sandbox_permissions` parameter \
+         with the value \"require_escalated\" and include a short \
+         `justification` question asking the user whether to \
+         allow the action. If a command fails because of \
+         sandboxing or a sandbox-related network error, rerun it \
+         with \"require_escalated\" instead of messaging the user \
+         first."
+    | Some "untrusted" ->
+        " `approval_policy` is `unless-trusted`: The harness \
+         will require user approval before running commands \
+         unless an explicit exec policy rule allows them."
+    | _ ->
+        if mode = "danger-full-access" then
+          "Approval policy is currently never."
+        else
+          "Approval policy is currently never. Do not provide \
+           the `sandbox_permissions` for any reason, commands \
+           will be rejected."
   in
   let roots =
     if mode = "workspace-write" then
@@ -1491,7 +1509,10 @@ let default_prefix_items ~identity ~model ~input =
     then
       [ input_text_part
           (permissions_instructions_text ~mode ~cwd
-             ~network_enabled ?writable_roots ()) ]
+             ~network_enabled ?writable_roots
+             ?approval:
+               (Codex_user_config_defaults.approval_policy ())
+             ()) ]
     else []
   in
   let second_developer =
@@ -1702,7 +1723,7 @@ let identity_with_config_sandbox_default identity =
     && identity.metadata.sandbox_mode = Some "read-only"
   then
     match Codex_user_config_defaults.sandbox_mode () with
-    | Some mode when mode <> "read-only" ->
+    | Some mode ->
         let network_enabled =
           match
             Codex_user_config_defaults

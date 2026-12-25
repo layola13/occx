@@ -131,16 +131,43 @@ let string_array_value ~section ~key =
    against the SandboxMode spellings; anything else is not
    a default the provider may guess from. *)
 let sandbox_mode () =
-  match string_value ~section:"" ~key:"sandbox_mode" with
+  (* Fully resolved mode bridged by the root config loader
+     (config + -c + -s/--sandbox session override) wins over
+     the raw config.toml spelling, same as web_search. *)
+  match Sys.getenv_opt "OCCX_RESOLVED_SANDBOX_MODE" with
   | Some
       (("read-only" | "workspace-write" | "danger-full-access"
        | "external-sandbox") as mode) ->
       Some mode
-  | _ -> None
+  | _ -> (
+      match string_value ~section:"" ~key:"sandbox_mode" with
+      | Some
+          (("read-only" | "workspace-write" | "danger-full-access"
+           | "external-sandbox") as mode) ->
+          Some mode
+      | _ -> None)
 
 let workspace_write_network_access () =
-  bool_value ~section:"sandbox_workspace_write"
-    ~key:"network_access"
+  match Sys.getenv_opt "OCCX_RESOLVED_NETWORK_ACCESS" with
+  | Some "true" -> Some true
+  | Some "false" -> Some false
+  | _ ->
+      bool_value ~section:"sandbox_workspace_write"
+        ~key:"network_access"
+
+(* Top-level approval_policy spelling; root-bridged resolved
+   value (config + -c + -a) wins. *)
+let approval_policy () =
+  match Sys.getenv_opt "OCCX_RESOLVED_APPROVAL_POLICY" with
+  | Some (("never" | "on-request" | "untrusted" | "granular") as v) ->
+      Some v
+  | _ -> (
+      match string_value ~section:"" ~key:"approval_policy" with
+      | Some
+          (("never" | "on-request" | "on-failure" | "untrusted"
+           | "granular") as v) ->
+          Some (if v = "on-failure" then "on-request" else v)
+      | _ -> None)
 
 let workspace_write_writable_roots () =
   string_array_value ~section:"sandbox_workspace_write"

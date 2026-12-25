@@ -83,6 +83,7 @@ let session_overrides (m : Clap.matches) =
     | None -> []
   in
   opt "model" "model" @ opt "sandbox_mode" "sandbox_mode"
+  @ opt "approval_policy" "approval_policy"
   @ opt "web_search" "web_search"
   @ (if Clap.get_flag m "web_search" then [ ("web_search", Toml.String "live") ] else [])
   @ List.map
@@ -186,6 +187,31 @@ let load_config_result (m : Clap.matches) =
                 | Some mode ->
                     Unix.putenv "OCCX_RESOLVED_WEB_SEARCH"
                       (Cfg.web_search_mode_to_string mode)
+                | None -> ());
+                (* Same bridge for the resolved sandbox mode /
+                   workspace-write network flag / approval
+                   policy: the provider permissions prompt
+                   otherwise only reads config.toml, so CLI
+                   -s/-a and -c overrides never reached the
+                   model (it kept describing read-only/never
+                   and refused tool use). *)
+                (match result.Loader.config.Cfg.sandbox_mode with
+                | Some mode ->
+                    Unix.putenv "OCCX_RESOLVED_SANDBOX_MODE"
+                      (Cfg.sandbox_mode_to_string mode)
+                | None -> ());
+                (match
+                   result.Loader.config.Cfg.sandbox_workspace_write
+                 with
+                | Some w ->
+                    Unix.putenv "OCCX_RESOLVED_NETWORK_ACCESS"
+                      (if w.Cfg.network_access then "true"
+                       else "false")
+                | None -> ());
+                (match result.Loader.config.Cfg.approval_policy with
+                | Some policy ->
+                    Unix.putenv "OCCX_RESOLVED_APPROVAL_POLICY"
+                      (Cfg.ask_for_approval_to_string policy)
                 | None -> ());
                 Ok { home; result; warnings = result.Loader.warnings }
             | Error err ->
