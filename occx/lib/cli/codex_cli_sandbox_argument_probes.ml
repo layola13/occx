@@ -409,4 +409,99 @@ let probes () =
       Exec_run_logic.human_approval_warning ~policy:"on-request"
         ~reviewer:"auto-review" ~flags_supported:true
       = [] );
+    (* round 65 parameter differential probes, oracle-probed
+       against 0.164.0-alpha.9: form agreement must keep the
+       value, changing form or value must change the result,
+       and malformed forms keep the oracle wording *)
+    ( "approval short equal form keeps never",
+      one [ "-a=never"; "hi" ] "approval_policy" = Some "never" );
+    ( "approval short attached form keeps never",
+      one [ "-anever"; "hi" ] "approval_policy" = Some "never"
+      && one [ "-anever"; "hi" ] "approval_policy"
+         <> one [ "-a"; "on-request"; "hi" ] "approval_policy" );
+    ( "approval long equal form keeps never",
+      one [ "--ask-for-approval=never"; "hi" ] "approval_policy"
+      = Some "never" );
+    ( "sandbox short equal form keeps read-only",
+      one [ "-s=read-only"; "hi" ] "sandbox_mode"
+      = Some "read-only"
+      && one [ "-s=read-only"; "hi" ] "sandbox_mode"
+         <> one [ "-s=workspace-write"; "hi" ] "sandbox_mode" );
+    ( "config short attached form keeps override",
+      match parsed [ "-cfoo=bar"; "hi" ] with
+      | Some m -> Clap.get_all m "raw_overrides" = [ "foo=bar" ]
+      | None -> false );
+    ( "config attached value change changes override",
+      match
+        ( parsed [ "-cfoo=bar"; "hi" ],
+          parsed [ "-cfoo=baz"; "hi" ] )
+      with
+      | Some m, Some n ->
+          Clap.get_all m "raw_overrides"
+          <> Clap.get_all n "raw_overrides"
+      | _ -> false );
+    ( "exec approval short flag rejected with tip",
+      is_error_with [ "exec"; "-a"; "never"; "hi" ]
+        "error: unexpected argument '-a' found"
+      && is_error_with [ "exec"; "-a"; "never"; "hi" ]
+           "tip: to pass '-a' as a value, use '-- -a'"
+      && is_error_with [ "exec"; "-a"; "never"; "hi" ]
+           "Usage: codex exec [OPTIONS] [PROMPT]" );
+    ( "sandbox abbreviation rejected with suggestion",
+      is_error_with [ "--sand"; "read-only"; "hi" ]
+        "error: unexpected argument '--sand' found"
+      && is_error_with [ "--sand"; "read-only"; "hi" ]
+           "tip: a similar argument exists: '--sandbox'" );
+    ( "sandbox empty value is missing value",
+      is_error_with [ "-s"; ""; "hi" ]
+        "error: a value is required for '--sandbox \
+         <SANDBOX_MODE>' but none was supplied" );
+    ( "sandbox uppercase value rejected",
+      is_error_with [ "-s"; "READ-ONLY"; "hi" ]
+        "error: invalid value 'READ-ONLY' for '--sandbox \
+         <SANDBOX_MODE>'" );
+    ( "sandbox flag as value is missing value",
+      is_error_with [ "--sandbox"; "-a"; "hi" ]
+        "error: a value is required for '--sandbox \
+         <SANDBOX_MODE>' but none was supplied" );
+    ( "sandbox separator as value is missing value",
+      is_error_with [ "-s"; "--"; "hi" ]
+        "error: a value is required for '--sandbox \
+         <SANDBOX_MODE>' but none was supplied" );
+    ( "config dash value rejected as unexpected short",
+      is_error_with [ "-c"; "-foo=bar"; "hi" ]
+        "error: unexpected argument '-f' found" );
+    ( "separator makes sandbox flag a prompt",
+      (match parsed [ "--"; "-s" ] with
+       | Some m ->
+           Clap.get_one m "sandbox_mode" = None
+           && Clap.get_positionals m "prompt" = [ "-s" ]
+       | None -> false)
+      && one [ "-s"; "read-only"; "--"; "hi" ] "sandbox_mode"
+         = Some "read-only" );
+    ( "exec separator makes config flag a prompt",
+      (match parsed [ "exec"; "--"; "-c" ] with
+       | Some m ->
+           Clap.get_all m "raw_overrides" = []
+           && Clap.get_positionals m "prompt" = [ "-c" ]
+       | None -> false)
+      && is_error_with [ "exec"; "--"; "-c"; "foo=bar" ]
+           "error: unexpected argument 'foo=bar' found" );
+    ( "sandbox undefined short as value is unexpected",
+      is_error_with [ "-s"; "-x"; "hi" ]
+        "error: unexpected argument '-x' found" );
+    ( "config undefined long as value is unexpected",
+      is_error_with [ "-c"; "--bogus"; "hi" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "config defined flag as value is missing value",
+      is_error_with [ "-c"; "-s"; "read-only"; "hi" ]
+        "error: a value is required for '--config <key=value>' \
+         but none was supplied" );
+    ( "root config before exec accumulates with exec config",
+      match
+        parsed [ "-c"; "a=1"; "exec"; "-c"; "b=2"; "hi" ]
+      with
+      | Some m ->
+          Clap.get_all m "raw_overrides" = [ "a=1"; "b=2" ]
+      | None -> false );
   ]

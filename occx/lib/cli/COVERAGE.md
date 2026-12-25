@@ -9177,3 +9177,149 @@ live-test surface); helper sigil data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 65: live-test helper-body underscore surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-64 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand, exclamation,
+angle-bracket and sigil surfaces, but no round
+registered the underscores the 141 helper fns
+themselves spell -- the inferred-type arguments round
+48 counted only inside its turbofish subjects, the
+let-discard bindings round 39 folded into its plain-let
+total and the pattern wildcards rounds 46/51 kept as
+flags.  Independently re-extracted from upstream
+52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included; the fn census reconciles
+exactly 565 = 424 cases + 141 helpers, the row set and
+order equal the round-20 Helper_fn set and the round-64
+rows with async agreement; extractor validated against
+known totals ? 580, ! 464, | 317, < 68, > 127, # 32,
+@ 1 before use): 82 entries in 27 helpers, the other
+114 spelling no standalone or underscore-prefixed
+underscore.  Async-led: 18 of 55 async helpers carry
+64 entries against 9 of 86 sync carrying 18.  Domains
+integration 65/19, exec 11/6, support 6/2, doctor
+0/0; 39 files define helpers, 17 carry entries; max 26
+in worktree_start_and_fork, then daemon_startup 13 --
+the two hold 39 of the 82.  Type_inference 40 in 14
+(Vec 12 all arg:sole, Ok 12 all Ok::<_, anyhow::Error>
+arg:first, BTreeMap 8 as four pairs, HashMap 6 as three
+nested pairs, Result 3; positions first 18, second 10,
+sole 12, 16 nested inside a second angle pair),
+Let_discard 18 in 9 (rhs:method 9, rhs:path-call 6
+incl. libc::close 4, rhs:free-call and rhs:macro 2
+each), Tuple_pattern_wildcard 12 in 7 (elem:second 10,
+elem:first 2; let-tuple 4, closure-tuple 3, Some 2,
+Ok 2), Closure_param_wildcard 5 (sole 3, second 1,
+typed-sole 1), Underscore_prefixed_name 3 (_server and
+_model fields, _daemon let-binding),
+Variant_pattern_wildcard 2 (Err(_), Ok(Ok(_))),
+Match_arm_wildcard 1 (_ => unreachable!()),
+Assignment_discard 1 (bare _ = tokio::time::sleep,
+depth 5).  28 distinct subjects, Ok 15 the mode; 19
+distinct details, elem:second and arg:second 10 each.
+Brace depth 0 holds 24, 1 holds 30, 2 holds 10, 3
+holds 7, 4 holds 2, 5 holds 6, 6 none, 7 holds 2, 8
+the deepest 1.  Deepened in
+codex_cli_live_test_helper_underscore_surface (1,011
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,206 checks incl. 23 new goldens and 19 new parameter
+differential probes, 0 failures; dune build -j 2,
+isolated build dir + TMPDIR=~/workspace/.tmp-cache/
+cli65/tmp).  Goldens pin every kind, subject and shape,
+the exact round-20/round-64 row-set and order equality
+and async agreement, per-domain splits and depths.
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes, oracle-probed
+against 0.164.0-alpha.9: -a=never/-anever/
+--ask-for-approval=never and -s=read-only form
+agreement with value change changing the result,
+-cfoo=bar attached override kept and value-sensitive,
+exec -a rejected with the '-- -a' tip and exec usage,
+--sand abbreviation rejected with the '--sandbox'
+suggestion, empty -s value and flag/separator as -s
+value both missing-value wording, uppercase -s value
+rejected, -c dash value rejected as unexpected '-f',
+-- separator demoting -s/-c to prompt at root and
+exec (a second post-separator token is the excess-
+positional error), root -c accumulating in order with
+exec -c, and the missing-value precedence: a value arg
+followed by an undefined flag reports that flag as
+unexpected (-c -foo=bar, -s -x, -c --bogus) while a
+defined flag keeps the missing-value wording (-c -s).
+One production deviation found and fixed in
+codex_clap.ml: occx reported the missing value for
+-c -foo=bar where clap reports unexpected '-f'; the
+long, short and multi value paths now delegate an
+undefined flag token to the ordinary unknown-flag
+error, defined flags and -- keeping missing-value.
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 79 standalone underscore tokens and 3
+underscore-prefixed identifiers outside strings and
+comments and every one is entered -- 40 inferred
+arguments, 18 let-discards, 12 tuple wildcards, 5
+closure-parameter wildcards, 2 variant wildcards, 1
+match-arm wildcard, 1 bare assignment discard and 3
+prefixed names; the remaining 2,460 underscore
+characters sit inside ordinary identifiers and no
+identifier ends with an underscore.  Recheck of rounds
+20/39/46/48/51/57/64 against this extractor
+(registered, earlier rounds not rewritten): the row
+set, order and async flags reproduce round 64 exactly;
+the 18 let-discards sit inside round 39's 535 plain
+lets; the 5 closure-parameter wildcards reproduce
+rounds 46/51's wildcard parameters; the 40 inferred
+arguments extend round 48's arg:_ turbofish subjects
+to annotation spellings; the ampersand total here is
+495 against round 57's 496, the one character being
+the nested StopDaemon drop signature's &mut self
+inside worktree_start_and_fork, excluded with the
+nested fn by this extractor and entered in the parent
+by round 57 -- registered as an extractor-boundary
+difference, not a defect in either round.  Extractor
+deviations found and fixed this round: tuple subjects
+first read as bare tuple/let until the grandparent
+variant head was required, and the nested flag first
+marked every second argument until angle balance since
+the last statement boundary was required.  The
+underscore layer is the unregistered surface: 82
+tokens no round registered, in particular the 12
+Ok::<_, anyhow::Error> pins and the lone bare
+assignment discard.  The one
+production deviation above (missing-value precedence
+in codex_clap.ml) was fixed this round; the underscore
+surface itself is test-only.  Version drift
+registered, not a defect: oracle exec -c with a value
+lacking '=' passes clap and fails later with Error
+parsing -c overrides: Invalid override (missing '='),
+a post-parse validation occx performs downstream of
+the cli parse surface probed here, so no parse-level
+probe pins it; the round-64 -c help-text drift
+(oracle Override a configuration value against source
+Deprecated/legacy) still stands.  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper underscore data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.

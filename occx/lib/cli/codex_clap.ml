@@ -2092,6 +2092,30 @@ let parse root argv =
         (fun c -> c.name = name || c.alias = Some name)
         cmd.subcommands
     in
+    (* Clap missing-value vs unknown-flag precedence: a
+       value-taking arg followed by a defined flag (or --)
+       reports the missing value, but followed by an
+       undefined flag token it reports that token as
+       unexpected (-c -foo=bar tips '-f', -s --bogus tips
+       '--bogus'; -c -s and --sandbox -a keep the missing
+       value wording).  Oracle-probed round 65. *)
+    let is_undefined_flag_token tok =
+      if String.length tok > 2 && String.sub tok 0 2 = "--" then
+        let body = String.sub tok 2 (String.length tok - 2) in
+        let name =
+          match String.index_opt body '=' with
+          | Some i -> String.sub body 0 i
+          | None -> body
+        in
+        name <> "help"
+        && not (name = "version" && cmd.version_flag)
+        && find_long available name = None
+      else if String.length tok >= 2 && tok.[0] = '-' then
+        tok <> "--" && tok.[1] <> 'h'
+        && not (tok.[1] = 'V' && cmd.version_flag)
+        && find_short available tok.[1] = None
+      else false
+    in
     let rec loop argv after_dd =
       match argv with
       | [] -> ()
@@ -2332,12 +2356,7 @@ let parse root argv =
                         record_values a
                           (if a.delimiter then split_delimiter v else [ v ]);
                         loop rest' false
-                    | _ -> (
-                        match a.default_missing_value with
-                        | Some d ->
-                            record_values a [ d ];
-                            loop rest false
-                        | None -> raise_err (err_missing_value a))))
+                    | _ -> raise_missing_value a rest))
             | Fixed_values n -> (
                 (* num_args = N: inline =value is the first value, the
                    remaining N-1 come from following non-flag tokens
@@ -2373,7 +2392,9 @@ let parse root argv =
                       | v :: rest'
                         when v = "-" || v = "" || v.[0] <> '-' ->
                           (split_delimiter v, rest')
-                      | _ -> raise_err (err_missing_value a))
+                      | _ ->
+                          raise_missing_value a rest;
+                          ([], rest))
                 in
                 let rec take acc = function
                   | v :: tl when v = "-" || v = "" || v.[0] <> '-' ->
@@ -2504,14 +2525,18 @@ let parse root argv =
                           else (
                             record_values a first;
                             loop rest' false)
-                      | _ -> (
-                          match a.default_missing_value with
-                          | Some d ->
-                              record_values a [ d ];
-                              loop rest false
-                          | None -> raise_err (err_missing_value a)))
+                      | _ -> raise_missing_value a rest)
       in
       go 0 rest
+    and raise_missing_value a rest =
+      match rest with
+      | v :: _ when is_undefined_flag_token v -> loop rest false
+      | _ -> (
+          match a.default_missing_value with
+          | Some d ->
+              record_values a [ d ];
+              loop rest false
+          | None -> raise_err (err_missing_value a))
     in
     loop argv false;
     (* Args supplied at this level only (ancestors do not count):
