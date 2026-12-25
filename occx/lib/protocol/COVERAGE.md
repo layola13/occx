@@ -8129,3 +8129,138 @@ protocol/codex_protocol_selfcheck.exe` clean; full
 protocol selfcheck run (not a subset): 2,076 ok, 0 FAIL,
 "all self-checks passed" (+39 over round 36's 2,037:
 24 surface pins + 13 census pins + 2 pin-count checks).
+
+## Round 38 — inherent-method body occurrence layer (2026-12-25)
+
+New census layer (the inherent-method body occurrence
+census named at the end of rounds 36 and 37; shallow
+pins and absent pub/private/variant/field-name/
+field-type/derive-set/cfg-arm/serde-attribute/
+generator-attribute/manual-impl/method-signature
+surfaces were already 0).  Method as before: upstream
+codex 52baeae, owned crates protocol / history /
+rollout / state / app-server-protocol / prompts + the
+named utils subcrates; each body is the textual span
+between the method's braces in masked source (comments
+and string/raw-string/char literals masked), counted
+once as written.  13 bodies sit inside macro_rules
+definitions (the ClientRequest/ServerRequest
+generators in app-server-protocol common.rs and one in
+v2/shared.rs) and are counted as written, not per
+expansion; nested invocations are their own
+occurrences; the 31 CodexErr macro-generated items are
+counted from their expanded bodies (14 associated-const
+initializers, 17 tuple-constructor fn bodies).
+
+Census: 1,458 inherent bodies (1,414 source + 13
+macro-definition + 14 expanded-const + 17
+expanded-tuple-fn), 21,597 body-span lines (median 8,
+largest FileSystemSandboxPolicy::writable_roots 381;
+buckets 1:31, 2-5:457, 6-10:412, 11-25:353, 26-50:138,
+51-100:49, 100+:18), 5,457 primary-lens occurrences:
+let 1,738, macro 324, if 840, match 366, for 141,
+while 9, loop 7, return 446, break 14, continue 42,
+question ([?]) 961, await 557, async block 8, unsafe
+4.  Secondary overlapping lenses, registered not in
+the primary total: let mut 245, if-let 211, while-let
+3, let-else approx 96, semicolons 3,204, match arms
+1,215, method calls 7,194, clone 484, to_string 209,
+unwrap 0, expect 0, closure approx 953, move closures
+12, else 258.  The primary total is an occurrence sum
+across lenses, not a partition (if-let counts in let
+and if, while-let in let and while, else-if in if);
+subset lenses register inside their parent.  The [?]
+audit: all 961 follow an expression (566 after [)],
+367 after an identifier, 2 the second [?] of [??]),
+none is a [?Sized] bound.  closure approx counts a
+[|...|] head after [= ( , : ;] or return on one line
+and is labelled approximate; let-else approx counts a
+let whose [else {] follows in the same statement head.
+unwrap/expect are exact zero lenses, and panic!/
+todo!/unimplemented! never occur.  549 bodies carry no
+primary occurrence, 774 no semicolon (single tail
+expression), 207 carry the macro occurrences (max 7 in
+one body).  Per crate (methods/span/primary/macro):
+protocol 566/6,549/1,077/115, state 294/6,660/2,263/79,
+app-server-protocol 185/2,702/551/35, rollout
+151/2,463/730/52, history 92/1,226/246/5, prompts
+60/771/108/5, utils/path-uri 66/869/344/26,
+utils/model-facing-id 19/125/30/2,
+utils/absolute-path 17/120/42/4, utils/json-equality
+5/96/65/1, utils/output-truncation 1/6/1/0,
+utils/string 1/7/0/0, utils/redacted-string 1/3/0/0.
+Every body is registered with crate/file/method line/
+self/name/body span/kind and its 28 lens counts
+(`codex_inherent_body_registry_core.ml` 1,314 lines /
+1,273 entries, `codex_inherent_body_registry_app_
+server.ml` 226 / 185), counts and registry agreement
+(incl. agreement with the round-37 signature registry)
+in `codex_inherent_body_census.ml` (14 pins).
+
+First bodied cluster: the macro lens, all 324
+occurrences in 207 bodies over 24 distinct paths
+(matches 103, format 52, vec 42, ensure 20, warn 17,
+anyhow::bail 17, cfg 15, anyhow::anyhow 13,
+unreachable 8, error 6, tracing::warn 6,
+serde_json::json 4, format_description 4,
+tracing::error 3, trace 3, debug_assert 3, env 1,
+tracing::debug 1, info 1, anyhow::ensure 1,
+tokio::select 1, include_str 1, assert 1,
+serialization_scope_expr 1; delimiters paren 281,
+bracket 42 -- every vec! -- brace 1, the select!).
+Every occurrence is registered verbatim (whitespace
+outside string literals collapsed) in
+`codex_inherent_body_macro_registry.ml` (348 lines /
+324 entries) with per-method agreement against the
+body registry; semantics in
+`codex_inherent_body_surface.ml` (24 pins): lens
+registry and occurrence classes, invocation parsing
+(string/raw-string/turbofish-aware argument splitting),
+family classification, matches scrutinee/pattern/
+guard/alternatives/rest, cfg predicate evaluation
+(all/any/not, name and name=value facts), format
+placeholders (positional/named captures/debug,
+escaped braces), vec element/repeat form, ensure
+pass/bail, bail/anyhow error construction,
+unreachable/assert/debug_assert panic decisions,
+tracing levels, json shape, select arms, and
+compile-time env/include_str/format_description
+arguments.
+
+Production deviation found by the audit and fixed in
+place: round 37 had registered the 14 CodexErr unit
+constructors as [pub fn Name() -> Self] with
+allow(non_snake_case); upstream they are associated
+consts ([pub const Name: Self], allow(non_upper_case_
+globals)) from codex_err_unit_constructors!.  Registry
+entries corrected, the signature parser now carries
+ms_is_associated_const with the const type as ms_return
+(so the Self return-shape count is unchanged), and the
+round-37 census const count is corrected to 33 = 19
+const fn + 14 associated consts.
+
+ococ overlap registered only; nothing reused.
+
+Remaining: primary body occurrences 5,133 of 5,457
+(macro lens 324/324 bodied; let 1,738, if 840, match
+366, for 141, while 9, loop 7, return 446, break 14,
+continue 42, question 961, await 557, async block 8,
+unsafe 4 remain, registered by lens), plus the
+secondary overlapping lenses; absent pub/private/
+variant/field-name/field-type/derive-set/cfg-arm/
+serde-attribute/generator-attribute/manual-impl/
+method-signature 0; shallow pins 0.  Next cluster:
+the let/if/match control-flow lenses or the abrupt-
+transfer lenses (return/break/continue/[?]).
+
+Selftest round 38: `TMPDIR=~/workspace/.tmp-cache/
+protocol38/run dune build -j 2 --build-dir
+~/workspace/.tmp-cache/protocol38/build occx/lib/
+protocol/codex_protocol_selfcheck.exe` clean (one
+syntax error on the OCaml keyword [method] as a
+variable name, fixed; the toolchain disappeared once
+mid-round and was restored from cache); full protocol
+selfcheck run (not a subset): 2,117 ok, 0 FAIL,
+"all self-checks passed" (+41 over round 37's 2,076:
+24 surface pins + 14 census pins + 2 pin-count checks
++ 1 associated-const correction pin).

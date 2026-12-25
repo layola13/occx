@@ -14,7 +14,9 @@
    [impl CodexErr].  Visibility: pub 1,082 (all inherent),
    pub(crate) 78, pub(super) 41, private 784 (257 inherent +
    all 527 trait methods, which carry no visibility).
-   Qualifiers: async 231 (state 194, rollout 37), const 19,
+   Qualifiers: async 231 (state 194, rollout 37), const 19
+   const fn (round 38 correction: 14 of the CodexErr items
+   are associated consts, so 33 const items in all),
    unsafe 0, extern 0.  Receivers: &self 911 (5 with an
    explicit lifetime), &mut self 229, self 121, mut self 59,
    self: &Arc<Self> 4, none (associated functions) 661.
@@ -170,6 +172,12 @@ type receiver =
 type method_signature = {
   ms_visibility : visibility;
   ms_is_const : bool;
+  (* Round 38 correction: 14 of the 31 macro-generated
+     CodexErr items are associated consts
+     ([pub const TurnAborted: Self]), not fn constructors
+     as round 37 registered them; [ms_return] then carries
+     the const's type and there are no parameters. *)
+  ms_is_associated_const : bool;
   ms_is_async : bool;
   ms_is_unsafe : bool;
   ms_name : string;
@@ -234,9 +242,10 @@ let parse_signature sig_text =
   let is_const, is_async, is_unsafe, s =
     qualifiers false false false s
   in
-  let s =
-    if starts_with "fn " s then trim (String.sub s 3 (String.length s - 3))
-    else s
+  let is_associated_const, s =
+    if starts_with "fn " s then
+      (false, trim (String.sub s 3 (String.length s - 3)))
+    else (is_const, s)
   in
   let name, s = take_ident s in
   let generics, s =
@@ -269,6 +278,9 @@ let parse_signature sig_text =
   let return_type =
     if starts_with "->" rest then
       strip_trailing_comma (String.sub rest 2 (String.length rest - 2))
+    else if is_associated_const && starts_with ":" rest then
+      (* [pub const NAME: TYPE] *)
+      strip_trailing_comma (String.sub rest 1 (String.length rest - 1))
     else ""
   in
   let receiver, args =
@@ -281,6 +293,7 @@ let parse_signature sig_text =
   in
   { ms_visibility = visibility;
     ms_is_const = is_const;
+    ms_is_associated_const = is_associated_const;
     ms_is_async = is_async;
     ms_is_unsafe = is_unsafe;
     ms_name = name;
@@ -579,6 +592,13 @@ let checks =
       && consumes_receiver ms && return_shape ms = Ret_reference
       && call_evaluation ms = Eval_const_context_allowed
       && qualifiers_well_formed ms );
+    ( "parse associated const correction",
+      let ms = p "pub const TurnAborted: Self" in
+      ms.ms_is_const && ms.ms_is_associated_const
+      && ms.ms_name = "TurnAborted" && ms.ms_args = []
+      && ms.ms_receiver = Recv_none && return_shape ms = Ret_self
+      && call_form ms = Call_associated_path
+      && call_evaluation ms = Eval_const_context_allowed );
     ( "parse pub(crate) generic where",
       let ms =
         p "pub(crate) fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: Serializer,"

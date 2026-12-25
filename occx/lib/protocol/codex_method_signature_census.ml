@@ -80,7 +80,9 @@ let layer_census =
     ml_pub_super = 41;
     ml_private = 784;
     ml_async = 231;
-    ml_const = 19;
+    (* 19 const fn + 14 associated consts (round 38
+       correction of the CodexErr unit constructors). *)
+    ml_const = 33;
     ml_generic = 78;
     ml_where = 34;
     ml_impl_trait_param = 48;

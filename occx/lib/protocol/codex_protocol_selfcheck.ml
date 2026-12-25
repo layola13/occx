@@ -3476,12 +3476,22 @@ let () =
     (fun (name, ok) -> check ("method signature surface: " ^ name) ok)
     Codex_protocol.Codex_method_signature_surface.checks;
   check "method signature surface pin count"
-    (Codex_protocol.Codex_method_signature_surface.check_count = 24);
+    (Codex_protocol.Codex_method_signature_surface.check_count = 25);
   List.iter
     (fun (name, ok) -> check ("method signature census: " ^ name) ok)
     Codex_protocol.Codex_method_signature_census.checks;
   check "method signature census pin count"
     (Codex_protocol.Codex_method_signature_census.check_count = 13);
+  List.iter
+    (fun (name, ok) -> check ("inherent body surface: " ^ name) ok)
+    Codex_protocol.Codex_inherent_body_surface.checks;
+  check "inherent body surface pin count"
+    (Codex_protocol.Codex_inherent_body_surface.check_count = 24);
+  List.iter
+    (fun (name, ok) -> check ("inherent body census: " ^ name) ok)
+    Codex_protocol.Codex_inherent_body_census.checks;
+  check "inherent body census pin count"
+    (Codex_protocol.Codex_inherent_body_census.check_count = 14);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
