@@ -1091,9 +1091,11 @@ let parse_oauth_source token =
               | Some (J.Obj fields) ->
                   List.filter_map
                     (fun key ->
+                      (* Option fields: explicit null is None,
+                         identical to a missing field upstream. *)
                       match List.assoc_opt key fields with
-                      | Some v -> Some (key, v)
-                      | None -> None)
+                      | Some J.Null | None -> None
+                      | Some v -> Some (key, v))
                     oauth_identity_keys
               | _ -> []
             in

@@ -210,7 +210,9 @@
   codex_provider_backend_types_usage_wire_semantics
   codex_provider_chatgpt_local_wire_semantics
   codex_provider_model_provider_execution_semantics
-  codex_provider_backend_client_execution_semantics))
+  codex_provider_backend_client_execution_semantics
+  codex_provider_login_auth_commit_change_execution_semantics
+  codex_provider_websocket_client_auth_keyring_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

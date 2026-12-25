@@ -17886,6 +17886,63 @@ let () =
         | _ -> false)
      && X.production_agrees () && X.registry_count = 61);
 
+  check "r46 login auth commit change execution"
+    (let module X =
+       P.Codex_provider_login_auth_commit_change_execution_semantics
+     in
+     let module U = P.Codex_encoding_utilities in
+     let jwt payload =
+       U.base64url_encode "{\"alg\":\"none\"}"
+       ^ "." ^ U.base64url_encode payload ^ ".sig"
+     in
+     let with_null =
+       jwt
+         "{\"iss\":\"i\",\"session_id\":\"s\",\"https://api.openai.com/auth\":{\"user_id\":null}}"
+     in
+     let without =
+       jwt "{\"iss\":\"i\",\"session_id\":\"s\"}"
+     in
+     X.sidecar_of_auth_file "/h/auth.json" = "/h/auth.json.lock"
+     && X.commit_save_decision ~is_chatgpt:true ~enabled:true
+          ~document:(Ok (Some 1))
+        = X.Save_install_linked
+     && X.commit_save_decision ~is_chatgpt:false ~enabled:true
+          ~document:(Ok (Some 1))
+        = X.Save_plain
+     && X.rotate_decision ~has_active:true ~active_matches:false
+          ~inactive_matches:true
+        = X.Rotate_inactive
+     && X.safe_to_auto_logout ~first:(Ok None)
+          ~second:(Ok (Some 0))
+        = Ok false
+     && X.parse_oauth_source with_null = X.parse_oauth_source without
+     && X.has_session_claim without
+     && X.edit_stage ~edit_ran:false ~document_present:None
+        = "document_load"
+     && X.delete_telemetry_store ~mode:X.Keyring ~kind:X.Direct
+        = X.Store_multiple
+     && X.production_agrees () && X.registry_count = 91);
+
+  check "r46 websocket client auth keyring execution"
+    (let module X =
+       P.Codex_provider_websocket_client_auth_keyring_execution_semantics
+     in
+     X.is_loopback_destination (Some "[::1]")
+     && X.is_loopback_destination (Some "127.1.2.3")
+     && not (X.is_loopback_destination (Some "127.0x1.0.1"))
+     && not (X.is_loopback_destination (Some "127.01.0.1"))
+     && (match
+           X.bearer_token [ ("authorization", "Bearer caf\xc3\xa9") ]
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && X.classify_macos_code (-25292)
+        = P.Codex_keyring.Kind_permission_denied
+     && X.classify_windows_code 5
+        = P.Codex_keyring.Kind_permission_denied
+     && X.secret_service_items_verdict 2 = `Ambiguous
+     && X.production_agrees () && X.registry_count = 31);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -47,6 +47,52 @@ let failure_reason = function
   | Too_long -> Some "too_long"
   | _ -> None
 
+(* error_kind.rs native-code arms, walked down the error chain
+   without examining messages: macOS errSec codes, Windows
+   credential error codes, Linux secret-service Locked /
+   Unavailable.  Ambiguous stays Other (NoStorageAccess alone
+   does not prove a locked store). *)
+type native_error_kind =
+  | Kind_not_connected
+  | Kind_permission_denied
+  | Kind_unsupported
+  | Kind_timed_out
+  | Kind_would_block
+  | Kind_other
+
+let classify_macos_code = function
+  | -25291 -> Kind_not_connected (* errSecNotAvailable *)
+  | -25292 | -25293 -> Kind_permission_denied
+  | -4 -> Kind_unsupported (* errSecUnimplemented *)
+  | _ -> Kind_other
+
+let classify_windows_code = function
+  | 1312 -> Kind_not_connected (* ERROR_NO_SUCH_LOGON_SESSION *)
+  | 5 -> Kind_permission_denied (* ERROR_ACCESS_DENIED *)
+  | 50 -> Kind_unsupported (* ERROR_NOT_SUPPORTED *)
+  | 1460 -> Kind_timed_out (* ERROR_TIMEOUT *)
+  | _ -> Kind_other
+
+let classify_secret_service = function
+  | `Locked -> Some Kind_would_block
+  | `Unavailable -> Some Kind_not_connected
+  | `Other -> None
+
+(* failure_reason macOS native arms (PlatformFailure /
+   NoStorageAccess carrying a security-framework error). *)
+let failure_reason_macos_code = function
+  | -25299 -> Some "duplicate_entry"
+  | -25308 -> Some "interaction_not_allowed"
+  | -128 -> Some "user_canceled"
+  | _ -> None
+
+(* secret_service_read.rs headless gate: the no-dialog read
+   only runs with no DISPLAY/WAYLAND_DISPLAY and a credential
+   whose target attribute is exactly "default"; every other
+   shape falls back to the entry's own get_password. *)
+let secret_service_headless_gate ~has_display ~target =
+  (not has_display) && target = Some "default"
+
 module type KEYRING_STORE = sig
   val load :
     service:string -> account:string -> (string option, credential_store_error) result

@@ -7630,3 +7630,68 @@ clock/JWT/pool primitives are host callbacks with the same
 ordering.  Overlap registered only: shaping from
 Codex_provider_runtime and Codex_backend, runtime shaping from
 Codex_runtime_auth; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 46: login auth commit/change + websocket/keyring execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_login_auth_commit_change_execution_semantics
+519, codex_provider_websocket_client_auth_keyring_execution_
+semantics 203) transcribe the executing layer earlier rounds
+left as shaping over supplied state — storage_commit.rs whole
+(saved-account policy, commit lock resolved sidecar/keyring
+fallback/5s deadline/10ms retry/0600, save install-linked
+ladder with invalid-JSON fallback, edit-sessions lock order
+and disabled wording, rotate-grant active/inactive/changed
+arms, preserve-sessions four gates, ownerless pending-source
+advance, delete missing-home linearization, safe-to-auto-
+logout retry), change_state.rs whole (preference-key gates
+and digest, currency, changed wait arms, compare_for_request,
+same_owner workload/metadata-loss arms, same_login),
+storage_telemetry.rs whole (store/mode mapping, observe Auto
+unwrapped, secure-failure stages, sign-in read suppression,
+observed load/save/edit stage ladder/delete Multiple),
+source.rs whole (same_source ladder, OAuth strict decode),
+util.rs, error.rs re-exports; websocket-auth lib.rs whole
+(args cross-check bails, normalize, policy load-once secret
+gates, unauthenticated non-loopback, bearer shape, capability
+constant-time digest, JWT HS256 decode and exp/nbf/iss/aud
+ladder), websocket-client lib.rs + dialer.rs whole (TLS
+modes, nodelay/account binding, loopback gate, connect route
+ordering with cookie injection/store arms and affinity, poll
+policy, proxy route fallback arms, proxy endpoint https port
+capture, host/port defaults, resolved loopback filter,
+happy-eyeballs 250ms race), keyring-store whole (error
+display/source payload hiding/failure reasons, native-code
+classify chain, default store arms, account-keyed mock,
+headless secret-service search/read verdicts).  91+31
+registry entries.  Production deviations fixed:
+parse_oauth_source in codex_auth_modes treats explicit null
+identity fields as missing (Option semantics; was unequal);
+ip_is_loopback in codex_local_providers_websocket parses
+strict Rust IpAddr forms (no hex/sign/leading-zero IPv4,
+expanded IPv6 ::1 accepted; was int_of_string lenient and
+::1-only), and ws_auth_bearer_token enforces HeaderValue
+to_str visibility (visible ASCII/space/tab; obs-text UTF-8
+was accepted); codex_keyring gains macOS/Windows/secret-
+service native-code classify arms, macOS failure reasons and
+the headless secret-service gate.  DEMO web_search CLI
+coverage wiring and sandbox/approval bridge untouched.
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider46 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r46
+(provider selftest target) passes; codex_provider_selftest
+664 ok lines, all self-checks passed (2 new: sidecar/save
+install/rotate inactive/safe-logout absent/identity null=
+missing/edit stage/delete Multiple; loopback strict forms/
+bearer obs-text rejection/native classify/secret-service
+ambiguous).  Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum field
+types remain Codex_json.t at the JSON boundary; filesystem
+lock/JWT/socket/keyring primitives are host callbacks with
+the same ordering.  Overlap registered only: shaping from
+Codex_auth_modes, Codex_local_providers_websocket and
+Codex_keyring; nothing replaced.  ococ overlap unchanged.

@@ -1064,15 +1064,38 @@ let ws_auth_mode_debug = function
 (* is_unauthenticated_non_loopback_listener: bind IP loopback
    test only (127.0.0.0/8, ::1); hostnames never reach here. *)
 let ip_is_loopback ip =
-  ip = "::1"
+  (* Rust IpAddr parsing: IPv4 parts are plain decimal without
+     sign, hex prefix, underscores or leading zeros; IPv6
+     loopback is ::1 in any compressed/expanded spelling. *)
+  let ipv4_part part =
+    part <> ""
+    && String.for_all (fun c -> c >= '0' && c <= '9') part
+    && (String.length part = 1 || part.[0] <> '0')
+    &&
+    match int_of_string_opt part with
+    | Some n -> n <= 255
+    | None -> false
+  in
+  let ipv6_loopback =
+    match String.split_on_char ':' ip with
+    | [ ""; ""; "1" ] -> true
+    | parts ->
+        List.length parts = 8
+        && List.for_all
+             (fun part ->
+               part = "0" || part = "00" || part = "000"
+               || part = "0000")
+             (List.filteri (fun i _ -> i < 7) parts)
+        &&
+        (match List.rev parts with
+         | last :: _ ->
+             last = "1" || last = "01" || last = "001"
+             || last = "0001"
+         | [] -> false)
+  in
+  ipv6_loopback
   || (match String.split_on_char '.' ip with
-      | [ "127"; a; b; c ] ->
-          List.for_all
-            (fun part ->
-              match int_of_string_opt part with
-              | Some n -> n >= 0 && n <= 255
-              | None -> false)
-            [ a; b; c ]
+      | [ "127"; a; b; c ] -> List.for_all ipv4_part [ a; b; c ]
       | _ -> false)
 
 let ws_auth_is_unauthenticated_non_loopback ~bind_ip policy =
@@ -1099,7 +1122,17 @@ let ws_auth_bearer_token headers =
   match find headers with
   | None -> Error (ws_auth_unauthorized "missing websocket bearer token")
   | Some raw ->
-      if not (U.utf8_is_valid raw) then
+      (* HeaderValue::to_str visibility: visible ASCII, space
+         and tab only; obs-text / control bytes fail even when
+         they happen to be valid UTF-8. *)
+      if
+        not
+          (String.for_all
+             (fun c ->
+               let code = Char.code c in
+               code = 9 || (code >= 32 && code <= 126))
+             raw)
+      then
         Error (ws_auth_unauthorized ws_auth_invalid_authorization_header)
       else
         (match String.index_opt raw ' ' with
