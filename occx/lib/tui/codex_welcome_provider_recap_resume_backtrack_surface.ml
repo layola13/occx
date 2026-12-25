@@ -265,7 +265,12 @@ let recent_exchanges cells =
         (match is_user with
          | None -> go exchanges current answered rest
          | Some is_user ->
-             let content = String.trim raw in
+             (* Rust str::trim (Unicode White_Space), not
+                OCaml String.trim (ASCII only), matching
+                app/recap_history.rs recent_exchanges. *)
+             let content =
+               Codex_markdown_table_render.trim_whitespace raw
+             in
              if content = "" then
                go exchanges current answered rest
              else

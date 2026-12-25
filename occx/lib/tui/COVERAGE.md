@@ -7697,3 +7697,48 @@ exactly as upstream.  selftest +1 check (attribute
 clipboard worker ide context surface; 584 checks ok).
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Attribute-occurrence round fifteen (tui line, 2026-12-25)
+
+Completeness deepening round fifty-three.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+fifty-two's ide_context/ipc.rs:1081 #[test]
+(ide_context/ipc.rs:1105 #[test] ..
+markdown_render_tests.rs:1397 #[test]; test 523, cfg 92,
+tokio::test 48, path 36, cfg_attr 1) in
+codex_attribute_ide_context_to_markdown_render_surface
+(893 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  The chunk
+exhausts the daybreak_to_markdown_render residual module
+(591 -> 0, kept empty so the census table keeps its
+shape) and takes the first 109 entries of the
+markdown_render_to_table_detect module (1,148 -> 1,039).
+It pins the 571 harness fn names
+(fetch_ide_context_does_not_fall_back_after_primary_protocol_error
+.. file_link_preserves_the_label_and_formats_the_target_location),
+the single tokio runtime argument (start_paused), the
+cfg census (83 cfg(test) of which 6 inner #![cfg(test)],
+plus windows 4, unix 3 and the linux / linux-macos
+platform gates), the 36 path redirects (the ide-context,
+image, inline-visualization, keymap and markdown
+test-module tables) and the single cfg_attr gate (the
+test-gated Clone derive on the runtime keymap data).
+Attribute residual 3,127 -> 2,427 of 11,877 (9,450
+embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+0/0/0/0/0/1039/1119/269).
+
+Production deviation fixed:
+Codex_welcome_provider_recap_resume_backtrack_surface
+.recent_exchanges trimmed with OCaml String.trim (ASCII
+whitespace only) -- it now follows app/recap_history.rs
+recent_exchanges, where Rust str::trim (Unicode
+White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+emptiness and the kept content, so an NBSP-only cell is
+skipped and NBSP / ideographic-space padding is removed
+exactly as upstream.  selftest +1 check (attribute ide
+context markdown render surface; 585 checks ok).  ococ
+overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
