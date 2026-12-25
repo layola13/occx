@@ -10841,5 +10841,425 @@ all "inv" (fun src -> err src = gateway_err)
      && resolve on (Some "~/link") ~home:None ()
         = Some "/work/proj/~/link");
 
+
+  (* ---- round 53: constraint.rs + feature_policy.rs +
+     project_trust.rs exact ---- *)
+  check "constrained exact validator normalizer clone debug"
+    (let invalid candidate allowed =
+       Req.Invalid_value
+         {
+           field_name = "<unknown>";
+           candidate;
+           allowed;
+           requirement_source = Req.Unknown;
+         }
+     in
+     let positive v =
+       if v > 0 then Ok () else Error (invalid (string_of_int v) "positive values")
+     in
+     (* allow_any / allow_any_from_default / allow_only (upstream tests) *)
+     let any = Req.constrained_allow_any 5 in
+     Req.constrained_set any (-10) = Ok ()
+     && Req.constrained_get any = -10
+     && Req.constrained_can_set any 999 = Ok ()
+     && Req.constrained_get (Req.constrained_allow_any_from_default 0) = 0
+     && Req.constrained_get (Req.constrained_allow_any_from_default "") = ""
+     &&
+     (let only = Req.constrained_allow_only ~show:string_of_int 5 in
+      Req.constrained_set only 5 = Ok ()
+      && Req.constrained_set only 6 = Error (invalid "6" "[5]")
+      && Req.constrained_can_set only 6 = Error (invalid "6" "[5]")
+      && Req.constrained_get only = 5)
+     &&
+     (let only =
+        Req.constrained_allow_only ~show:(fun s -> "\"" ^ s ^ "\"") "a"
+      in
+      (match Req.constrained_set only "b" with
+       | Error e ->
+           Req.constraint_error_to_string e
+           = "invalid value for `<unknown>`: `\"b\"` is not in the allowed \
+              set [\"a\"] (set by <unspecified>)"
+       | Ok () -> false)
+      && Req.constrained_get only = "a")
+     (* new rejects the initial value; set/can_set leave the old one *)
+     && (match Req.constrained_new 0 positive with
+         | Error e -> e = invalid "0" "positive values"
+         | Ok _ -> false)
+     &&
+     (match Req.constrained_new 1 positive with
+      | Error _ -> false
+      | Ok c ->
+          Req.constrained_can_set c 2 = Ok ()
+          && Req.constrained_can_set c (-1)
+             = Error (invalid "-1" "positive values")
+          && Req.constrained_get c = 1
+          && Req.constrained_set c (-5)
+             = Error (invalid "-5" "positive values")
+          && Req.constrained_get c = 1
+          && Req.constrained_set c 3 = Ok () && Req.constrained_get c = 3)
+     (* normalizer on init and set; can_set probes the raw candidate *)
+     &&
+     (match Req.constrained_normalized (-1) (fun v -> max v 0) with
+      | Error _ -> false
+      | Ok c ->
+          Req.constrained_get c = 0
+          && Req.constrained_set c (-5) = Ok ()
+          && Req.constrained_get c = 0
+          && Req.constrained_set c 10 = Ok ()
+          && Req.constrained_get c = 10
+          && Req.constrained_add_validator c (fun v ->
+                 if v >= 0 then Ok ()
+                 else Error (Req.constraint_error_empty_field "value"))
+             = Ok ()
+          && Req.constrained_can_set c (-1)
+             = Error (Req.Empty_field { field_name = "value" })
+          && Req.constrained_set c (-1) = Ok ()
+          && Req.constrained_get c = 0)
+     (* add_validator composes in order, first failure wins, and a
+        validator the current value fails is not installed *)
+     &&
+     (match
+        Req.constrained_new 5 (fun v ->
+            if v = 5 then Ok ()
+            else Error (Req.constraint_error_empty_field "first"))
+      with
+      | Error _ -> false
+      | Ok c ->
+          Req.constrained_add_validator c (fun v ->
+              if v = 5 then Ok ()
+              else Error (Req.constraint_error_empty_field "second"))
+          = Ok ()
+          && Req.constrained_can_set c 6
+             = Error (Req.Empty_field { field_name = "first" }))
+     &&
+     (match Req.constrained_new 5 positive with
+      | Error _ -> false
+      | Ok c ->
+          Req.constrained_add_validator c (fun v ->
+              if v <= 3 then Ok ()
+              else Error (Req.constraint_error_empty_field "cap"))
+          = Error (Req.Empty_field { field_name = "cap" })
+          && Req.constrained_can_set c 7 = Ok ()
+          && Req.constrained_set c 7 = Ok () && Req.constrained_get c = 7)
+     (* clone: value copies, validator shared at clone time, later
+        add_validator and set stay per-copy *)
+     &&
+     (match Req.constrained_new 4 positive with
+      | Error _ -> false
+      | Ok c ->
+          let copy = Req.constrained_clone c in
+          Req.constrained_set copy (-2)
+          = Error (invalid "-2" "positive values")
+          && Req.constrained_set copy 9 = Ok ()
+          && Req.constrained_get c = 4 && Req.constrained_get copy = 9
+          && Req.constrained_add_validator copy (fun v ->
+                 if v <= 9 then Ok ()
+                 else Error (Req.constraint_error_empty_field "cap"))
+             = Ok ()
+          && Req.constrained_can_set c 10 = Ok ()
+          && Req.constrained_can_set copy 10
+             = Error (Req.Empty_field { field_name = "cap" }))
+     (* Debug shows only the value; equality compares only the value *)
+     && Req.constrained_debug ~show:string_of_int
+          (Req.constrained_allow_any 5)
+        = "Constrained { value: 5 }"
+     && Req.constrained_debug ~show:(fun s -> "\"" ^ s ^ "\"")
+          (Req.constrained_allow_only ~show:(fun s -> s) "x")
+        = "Constrained { value: \"x\" }"
+     && Req.constrained_eq ( = ) (Req.constrained_allow_any 5)
+          (Req.constrained_allow_only ~show:string_of_int 5)
+     && not
+          (Req.constrained_eq ( = ) (Req.constrained_allow_any 5)
+             (Req.constrained_allow_any 6))
+     (* every ConstraintError Display arm, verbatim *)
+     && Req.constraint_error_to_string
+          (Req.Feature_not_allowed { key = "apps" })
+        = "feature `features.apps` is not allowed by the host"
+     && Req.constraint_error_to_string
+          (Req.Auto_review_required { model = "gpt-x" })
+        = "To use model `gpt-x`, you need to use auto review."
+     && Req.constraint_error_to_string (Req.constraint_error_empty_field "model")
+        = "field `model` cannot be empty"
+     && Req.constraint_error_to_string
+          (Req.Exec_policy_parse
+             { requirement_source = Req.Unknown; reason = "bad rule" })
+        = "invalid rules in requirements (set by <unspecified>): bad rule"
+     && Req.constraint_error_to_string
+          (Req.Mcp_server_requirement_parse
+             {
+               server_name = "srv";
+               requirement_source =
+                 Req.System_requirements_toml { file = "/etc/req.toml" };
+               reason = "nope";
+             })
+        = "invalid requirement for MCP server `srv` (set by \
+           /etc/req.toml): nope"
+     && Req.constraint_error_io_kind (Req.constraint_error_empty_field "x")
+        = "InvalidInput");
+
+  check "feature policy exact blocked filter validate warnings"
+    (let denied =
+       [
+         "apps"; "hooks"; "multi_agent"; "memories"; "chronicle";
+         "unified_exec"; "experimental_windows_sandbox";
+         "exec_permission_approvals"; "web_search_request";
+         "image_generation";
+       ]
+     in
+     let allows k = not (List.mem k denied) in
+     (* feature_for_key resolution: canonical, aliases, non-features *)
+     Ext.canonical_feature_key "apps" = Some "apps"
+     && Ext.canonical_feature_key "guardianv2.thread_context"
+        = Some "guardianv2.thread_context"
+     && List.map Ext.canonical_feature_key
+          [
+            "connectors"; "enable_experimental_windows_sandbox";
+            "experimental_use_unified_exec_tool"; "request_permissions";
+            "web_search"; "imagegenext"; "collab"; "memory_tool";
+            "telepathy"; "codex_hooks";
+          ]
+        = List.map
+            (fun k -> Some k)
+            [
+              "apps"; "experimental_windows_sandbox"; "unified_exec";
+              "exec_permission_approvals"; "web_search_request";
+              "image_generation"; "multi_agent"; "memories"; "chronicle";
+              "hooks";
+            ]
+     && Ext.canonical_feature_key "tool_registry" = None
+     && Ext.canonical_feature_key "no_such_feature" = None
+     && Ext.canonical_feature_key "Apps" = None
+     && Ext.canonical_feature_key "" = None
+     (* blocked_request value arms: only boolean false opts out *)
+     && Ext.blocked_feature_keys ~allows
+          (T.Table
+             [
+               ("apps", T.Boolean true);
+               ("hooks", T.Boolean false);
+               ("multi_agent", T.Table [ ("enabled", T.Boolean false) ]);
+               ("memories", T.String "yes");
+               ("chronicle", T.Integer 1L);
+               ("unified_exec", T.Array []);
+               ("no_such_feature", T.Boolean true);
+               ("tool_registry", T.Table [ ("enabled", T.Boolean true) ]);
+               ("connectors", T.Boolean true);
+               ("goals", T.Boolean true);
+             ])
+        = [ "apps"; "multi_agent"; "memories"; "chronicle"; "unified_exec";
+            "connectors" ]
+     && Ext.blocked_feature_keys ~allows (T.Boolean true) = []
+     && Ext.blocked_feature_keys ~allows (T.Table []) = []
+     (* filter: raw removed keys in document order, [features] keeps
+        its top-level position, everything else untouched *)
+     &&
+     (let config =
+        T.Table
+          [
+            ("model", T.String "m");
+            ( "features",
+              T.Table
+                [
+                  ("connectors", T.Boolean true);
+                  ("goals", T.Boolean true);
+                  ("apps", T.Boolean false);
+                  ("unknown_key", T.Boolean true);
+                ] );
+            ("profile", T.String "p");
+          ]
+      in
+      Ext.filter_feature_settings ~allows config
+      = ( T.Table
+            [
+              ("model", T.String "m");
+              ( "features",
+                T.Table
+                  [
+                    ("goals", T.Boolean true);
+                    ("apps", T.Boolean false);
+                    ("unknown_key", T.Boolean true);
+                  ] );
+              ("profile", T.String "p");
+            ],
+          [ "connectors" ] ))
+     && Ext.filter_feature_settings ~allows
+          (parse_exn "features = true\nmodel = \"m\"\n")
+        = (parse_exn "features = true\nmodel = \"m\"\n", [])
+     && Ext.filter_feature_settings ~allows (parse_exn "model = \"m\"\n")
+        = (parse_exn "model = \"m\"\n", [])
+     && Ext.filter_feature_settings ~allows (T.String "x")
+        = (T.String "x", [])
+     && Ext.filter_feature_settings ~allows
+          (T.Table [ ("features", T.Table [ ("apps", T.Boolean true) ]) ])
+        = (T.Table [ ("features", T.Table []) ], [ "apps" ])
+     (* blocked_requests: sorted canonical dedup, disabled and
+        editing layers skipped (editing by name, so both same-name
+        layers go), non-table features ignored *)
+     &&
+     (let layer name disabled src = (name, disabled, parse_exn src) in
+      let layers =
+        [
+          layer "system" false "[features]\nconnectors = true\nhooks = true\n";
+          layer "user" false "[features]\napps = true\nmemories = true\n";
+          layer "user" false "[features]\nchronicle = true\n";
+          layer "project" true "[features]\nmulti_agent = true\n";
+          layer "session" false "features = true\n";
+          layer "cloud" false "[features]\ngoals = true\nunknown_key = true\n";
+        ]
+      in
+      Ext.feature_policy_blocked_keys ~allows ~layers
+        ~editing_user_layer:(Some "user")
+      = [ "apps"; "hooks" ]
+      && Ext.feature_policy_blocked_keys ~allows ~layers
+           ~editing_user_layer:None
+         = [ "apps"; "chronicle"; "hooks"; "memories" ]
+      && Ext.feature_policy_warnings ~allows ~layers
+         = [
+             "Ignoring `features.apps` because the host does not allow it.";
+             "Ignoring `features.chronicle` because the host does not \
+              allow it.";
+             "Ignoring `features.hooks` because the host does not allow it.";
+             "Ignoring `features.memories` because the host does not \
+              allow it.";
+           ]
+      (* validate_requests: requirements pins merge in, first sorted
+         canonical key reported as InvalidData *)
+      && Ext.feature_policy_validate_requests ~allows ~layers
+           ~editing_user_layer:(Some "user")
+           ~requirements_entries:
+             [ ("telepathy", true); ("goals", true); ("unknown_key", true);
+               ("collab", false) ]
+         = Error
+             ( "InvalidData",
+               "feature `features.apps` is not allowed by the host" )
+      && Ext.feature_policy_validate_requests ~allows ~layers:[]
+           ~editing_user_layer:None
+           ~requirements_entries:[ ("telepathy", true) ]
+         = Error
+             ( "InvalidData",
+               "feature `features.chronicle` is not allowed by the host" )
+      && Ext.feature_policy_validate_requests ~allows ~layers:[]
+           ~editing_user_layer:None
+           ~requirements_entries:
+             [ ("telepathy", false); ("unknown_key", true);
+               ("tool_registry", true); ("goals", true) ]
+         = Ok ()
+      && Ext.feature_policy_validate_requests ~allows:(fun _ -> true)
+           ~layers ~editing_user_layer:None ~requirements_entries:[]
+         = Ok ()));
+
+  check "project trust exact lookup keys order case"
+    (let keys convention cwd repo =
+       (LT.project_trust_lookup_from_paths convention cwd repo).LT.lookup_keys
+     in
+     let path original canonical = { LT.original; LT.canonical } in
+     (* from_paths key order: cwd canonical, cwd original, repo
+        canonical, repo original; equal/missing canonical adds none *)
+     keys LT.Posix (path "/alias/src" (Some "/repo/src"))
+       (Some (path "/alias" (Some "/repo")))
+     = [ "/repo/src"; "/alias/src"; "/repo"; "/alias" ]
+     && keys LT.Posix (path "/a" None) None = [ "/a" ]
+     && keys LT.Posix (path "/a" (Some "/a")) None = [ "/a" ]
+     && keys LT.Posix (path "/a" (Some "")) None = [ ""; "/a" ]
+     && keys LT.Windows (path "C:\\Repo" (Some "c:\\repo")) None
+        = [ "c:\\repo" ]
+     && keys LT.Windows (path "C:\\REPO\\Sub" None)
+          (Some (path "C:\\Repo" (Some "D:\\Canon")))
+        = [ "c:\\repo\\sub"; "d:\\canon"; "c:\\repo" ]
+     (* windows folds ASCII only; posix keeps case *)
+     && keys LT.Windows (path "C:\\\195\132BC" None) None
+        = [ "c:\\\195\132bc" ]
+     && keys LT.Posix (path "/Repo/SRC" None) None = [ "/Repo/SRC" ]
+     (* upstream posix order, removing the winner each time; an
+        entry without a trust level still wins *)
+     &&
+     (let lookup =
+        LT.project_trust_lookup_from_paths LT.Posix
+          (path "/alias/src" (Some "/repo/src"))
+          (Some (path "/alias" (Some "/repo")))
+      in
+      let entries =
+        [
+          ("/repo/src", None);
+          ("/alias/src", Some "trusted");
+          ("/repo", Some "untrusted");
+          ("/alias", Some "trusted");
+        ]
+      in
+      LT.get_active_project_for_lookup entries lookup
+      = Some ("/repo/src", None)
+      && LT.get_active_project_for_lookup (List.tl entries) lookup
+         = Some ("/alias/src", Some "trusted")
+      && LT.get_active_project_for_lookup
+           [ ("/repo", Some "untrusted"); ("/alias", Some "trusted") ]
+           lookup
+         = Some ("/repo", Some "untrusted")
+      && LT.get_active_project_for_lookup [ ("/alias", Some "trusted") ]
+           lookup
+         = Some ("/alias", Some "trusted")
+      && LT.get_active_project_for_lookup [] lookup = None
+      && LT.get_active_project_for_lookup
+           [ ("/Repo/src", Some "trusted") ] lookup
+         = None)
+     (* upstream windows order: exact normalized key, then the
+        smallest case-variant candidate *)
+     &&
+     (let lookup =
+        LT.project_trust_lookup_from_paths LT.Windows
+          (path "C:\\Repo" None) None
+      in
+      let entries =
+        [
+          ("c:\\repo", "exact"); ("C:\\REPO", "upper");
+          ("C:\\Repo", "mixed");
+        ]
+      in
+      LT.get_active_project_for_lookup entries lookup
+      = Some ("c:\\repo", "exact")
+      && LT.get_active_project_for_lookup (List.tl entries) lookup
+         = Some ("C:\\REPO", "upper")
+      && LT.get_active_project_for_lookup [ ("C:\\Repo", "mixed") ] lookup
+         = Some ("C:\\Repo", "mixed")
+      && LT.get_active_project_for_lookup [ ("c:\\repo\\", "slash") ] lookup
+         = None)
+     (* spellings stay literal: trailing separator, empty key *)
+     && LT.get_active_project_for_lookup [ ("/repo", "x") ]
+          (LT.project_trust_lookup_from_paths LT.Posix
+             (path "/repo/" None) None)
+        = None
+     && LT.get_active_project_for_lookup [ ("/repo/", "x") ]
+          (LT.project_trust_lookup_from_paths LT.Posix
+             (path "/repo/" None) None)
+        = Some ("/repo/", "x")
+     && LT.get_active_project_for_lookup [ ("", "empty") ]
+          (LT.project_trust_lookup_from_paths LT.Posix (path "" None) None)
+        = Some ("", "empty")
+     (* the typed ConfigToml arm agrees, cwd entry without a trust
+        level beating the repo root, windows folding included *)
+     &&
+     (match
+        Ty.decode
+          (parse_exn
+             "[projects.\"/alias/src\"]\n\
+              [projects.\"/repo\"]\ntrust_level = \"untrusted\"\n\
+              [projects.\"C:\\\\REPO\"]\ntrust_level = \"trusted\"\n")
+      with
+      | Error _ -> false
+      | Ok cfg ->
+          Ty.get_active_project cfg ~cwd:"/alias/src"
+            ~cwd_canonical:(Some "/repo/src") ~repo_root:(Some "/alias")
+            ~repo_root_canonical:(Some "/repo")
+          = Some { Ty.trust_level = None }
+          && Ty.get_active_project cfg ~cwd:"/elsewhere"
+               ~cwd_canonical:None ~repo_root:(Some "/alias")
+               ~repo_root_canonical:(Some "/repo")
+             = Some { Ty.trust_level = Some Ty.Untrusted }
+          && Ty.get_active_project_for_convention Ty.Trust_windows cfg
+               ~cwd:"c:\\repo" ~cwd_canonical:None ~repo_root:None
+               ~repo_root_canonical:None
+             = Some { Ty.trust_level = Some Ty.Trusted }
+          && Ty.get_active_project cfg ~cwd:"/REPO" ~cwd_canonical:None
+               ~repo_root:None ~repo_root_canonical:None
+             = None));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

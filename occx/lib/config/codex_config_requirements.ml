@@ -193,6 +193,9 @@ let constrained_normalized initial normalizer =
 let constrained_allow_any initial =
   { current = initial; validator = (fun _ -> Ok ()); normalizer = None }
 
+(* allow_any_from_default: T::default() arrives injected. *)
+let constrained_allow_any_from_default default = constrained_allow_any default
+
 let constrained_allow_only ~show only_value =
   {
     current = only_value;
@@ -236,6 +239,29 @@ let constrained_set c value =
       c.current <- value;
       Ok ()
   | Error e -> Error e
+
+(* ConstraintError::empty_field constructor. *)
+let constraint_error_empty_field field_name = Empty_field { field_name }
+
+(* From<ConstraintError> for io::Error: ErrorKind::InvalidInput,
+   Display wording as the payload.  (feature_policy
+   validate_requests wraps FeatureNotAllowed in InvalidData
+   instead; that arm lives with the feature-policy module.) *)
+let constraint_error_io_kind _ = "InvalidInput"
+
+(* Clone: the value copies, validator and normalizer are shared
+   (Arc), and a later add_validator on either copy replaces only
+   that copy's validator.  The record copy gives exactly that:
+   [current] and [validator] are per-record mutable fields. *)
+let constrained_clone c =
+  { current = c.current; validator = c.validator; normalizer = c.normalizer }
+
+(* Derived Debug shows only the value field; PartialEq compares
+   only the value, never the validator or normalizer. *)
+let constrained_debug ~show c =
+  Printf.sprintf "Constrained { value: %s }" (show c.current)
+
+let constrained_eq eq a b = eq a.current b.current
 
 type 'a constrained_with_source = {
   constrained : 'a constrained;

@@ -8682,3 +8682,94 @@ grapheme-extend and general-category tables are Unicode 15.1.0
 while the Rust std tables track their own Unicode versions;
 async transport / OAuth session manager / production-loader
 timing stay with their owning tracks.
+
+## Completeness deepening round 53 (2026-12-25)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(279 total).  No new file.
+
+Cluster: constraint.rs Constrained/ConstraintError +
+feature_policy.rs blocked/filter/validate/warnings +
+project_trust.rs lookup (config/src/constraint.rs incl. its unit
+tests, feature_policy.rs over features feature_for_key/legacy
+aliases, project_trust.rs incl. project_trust_tests.rs;
+previously shape pins).  Exact pins in three new checks (~95
+assertion arms: allow_any/default/allow_only int+string Debug
+spellings, new/set/can_set rejection leaving the old value,
+normalizer init/set with can_set probing the raw candidate,
+add_validator composition order/first-failure/not-installed on
+current-value failure, clone value/validator independence,
+Constrained Debug/PartialEq value-only, all six ConstraintError
+Display arms and the InvalidInput io conversion; canonical
+feature-key resolution for all ten legacy aliases plus
+tool_registry/unknown/case/empty non-features, blocked_request
+value arms (only boolean false opts out, table/string/int/array
+count), filter raw removed order with [features] position
+preserved, blocked_requests sorted canonical dedup with
+disabled/editing-by-name layer skips, validate_requests
+requirements-pin merge reporting the first sorted key as
+InvalidData, warnings sorted canonical; project-trust key order
+cwd-canonical/cwd-original/repo-canonical/repo-original,
+equal/missing/empty canonical, Windows ASCII-only folding,
+upstream posix removal order with no-trust-level entries
+winning, upstream windows exact-then-smallest-alias order,
+literal trailing-separator/empty spellings, typed ConfigToml
+arm agreement).
+
+Production fixes from the deepened pins:
+- blocked_feature_keys blocked any key the predicate rejected,
+  including unknown keys and the structured tool_registry table,
+  and consulted the predicate with the raw key; upstream
+  blocked_request resolves feature_for_key first (unknown keys
+  never block) and FeaturePolicy::allows sees the resolved
+  feature, so a legacy alias is denied via its canonical key
+  while the removed list keeps the raw spelling.  A
+  canonical_feature_key resolver (canonical census + the ten
+  legacy aliases, copy-style ahead of the features registry in
+  dune order) now serves it.
+- filter_feature_settings rebuilt the document with [features]
+  moved to the front; upstream retain mutates in place under
+  toml preserve_order, so the table now keeps its top-level
+  position and every other entry is untouched.
+- blocked_requests / validate_requests / feature_warnings had
+  no body: canonical BTreeSet-ordered blocked keys over enabled
+  layers with the editing layer skipped by name, requirements
+  pins merged (enabled only, aliases canonicalized), first key
+  reported as FeatureNotAllowed in InvalidData (not the plain
+  From conversion's InvalidInput), warnings in sorted order.
+- Constrained had no clone/Debug/PartialEq/empty_field/
+  allow_any_from_default bodies; added with upstream semantics
+  (clone copies the value, shares validator/normalizer at clone
+  time, later add_validator stays per-copy; Debug and equality
+  see only the value).
+
+ococ overlap registration (registration only, no linking):
+ococ has no Constrained/constraint-error type, host feature
+policy or project-trust lookup (its permission ruleset carries
+opencode semantics, registered in earlier rounds).  Nothing
+verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 279, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: duplicate keys in a programmatically built
+[features]/projects table are not modeled as toml-map uniqueness
+(filter replaces the first [features] entry in place and leaves
+later duplicates untouched; project lookup takes the first
+exact entry); the feature-policy layer facts (name/disabled/
+config, requirements entries) arrive injected rather than
+reading a live ConfigLayerStack, and the allows predicate is
+keyed by canonical feature key, so the integrator must supply
+FeaturePolicy::allows over the resolved feature; dirs::home_dir
+passwd fallback and the Windows "~\\" expansion arm are platform
+capture; Windows WTF-8 OsStr Debug (unpaired surrogates) is
+platform capture; the grapheme-extend and general-category
+tables are Unicode 15.1.0 while the Rust std tables track their
+own Unicode versions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

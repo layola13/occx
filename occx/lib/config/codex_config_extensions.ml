@@ -316,38 +316,141 @@ let ignored_feature_warning key =
   Printf.sprintf "Ignoring `features.%s` because the host does not allow it."
     key
 
+(* feature_for_key (features/src/lib.rs + legacy.rs): a canonical
+   [features] key resolves to itself, a legacy alias resolves to its
+   feature's canonical key, and anything else -- including the
+   structured "tool_registry" table, which is a known [features] key
+   but not a Feature -- resolves to None and can never be blocked.
+   Copy-style: this module precedes the features registry in dune
+   order, so the ten alias pairs are carried here over the field
+   tables' canonical key census. *)
+let legacy_feature_aliases =
+  [
+    ("connectors", "apps");
+    ("enable_experimental_windows_sandbox", "experimental_windows_sandbox");
+    ("experimental_use_unified_exec_tool", "unified_exec");
+    ("request_permissions", "exec_permission_approvals");
+    ("web_search", "web_search_request");
+    ("imagegenext", "image_generation");
+    ("collab", "multi_agent");
+    ("memory_tool", "memories");
+    ("telepathy", "chronicle");
+    ("codex_hooks", "hooks");
+  ]
+
+let canonical_feature_key key =
+  if List.mem key Codex_config_toml_field_tables.feature_keys then Some key
+  else List.assoc_opt key legacy_feature_aliases
+
 (* blocked_request: false opt-outs are never blocked; tables count as
-   requests even with an opt-out field *)
+   requests even with an opt-out field; an unresolvable key is never
+   blocked; the policy predicate sees the canonical key, because
+   upstream FeaturePolicy::allows takes the resolved Feature.  The
+   returned keys stay raw, matching filter_feature_settings' removed
+   list (key.to_owned() in retain order). *)
 let blocked_feature_keys ~allows features =
   match features with
   | T.Table entries ->
       List.filter_map
         (fun (key, value) ->
           if value = T.Boolean false then None
-          else if allows key then None
-          else Some key)
+          else
+            match canonical_feature_key key with
+            | None -> None
+            | Some canonical -> if allows canonical then None else Some key)
         entries
   | _ -> []
 
+(* filter_feature_settings: retain in place, so the [features] table
+   keeps its position among the top-level keys (toml preserve_order)
+   and every other entry is untouched, order included. *)
 let filter_feature_settings ~allows config =
   match config with
   | T.Table entries -> (
       match List.assoc_opt "features" entries with
-      | Some (T.Table _ as features) ->
-          let blocked = blocked_feature_keys ~allows features in
+      | Some (T.Table fields) ->
+          let blocked = blocked_feature_keys ~allows (T.Table fields) in
           let features =
-            match features with
-            | T.Table fields ->
-                T.Table
-                  (List.filter (fun (k, _) -> not (List.mem k blocked)) fields)
-            | other -> other
+            T.Table
+              (List.filter (fun (k, _) -> not (List.mem k blocked)) fields)
           in
-          ( T.Table
-              (("features", features)
-              :: List.filter (fun (k, _) -> k <> "features") entries),
-            blocked )
+          let replaced = ref false in
+          let entries =
+            List.map
+              (fun (k, v) ->
+                if k = "features" && not !replaced then (
+                  replaced := true;
+                  (k, features))
+                else (k, v))
+              entries
+          in
+          (T.Table entries, blocked)
       | _ -> (config, []))
   | other -> (other, [])
+
+(* blocked_requests (feature_policy.rs): canonical keys in a
+   BTreeSet -- sorted, deduplicated across layers -- over the
+   enabled layers low-to-high, skipping the editing user layer by
+   name equality.  Layer facts arrive injected as
+   (name, disabled, config) triples. *)
+let feature_policy_blocked_keys ~allows ~layers ~editing_user_layer =
+  let blocked = ref [] in
+  List.iter
+    (fun (name, disabled, config) ->
+      if disabled then ()
+      else if editing_user_layer = Some name then ()
+      else
+        match T.get "features" config with
+        | Some (T.Table _ as features) ->
+            List.iter
+              (fun key ->
+                match canonical_feature_key key with
+                | Some canonical ->
+                    if not (List.mem canonical !blocked) then
+                      blocked := canonical :: !blocked
+                | None -> ())
+              (blocked_feature_keys ~allows features)
+        | _ -> ())
+    layers;
+  List.sort String.compare !blocked
+
+(* validate_requests: blocked_requests plus enabled
+   feature_requirements pins (unknown keys and disabled pins never
+   block; aliases canonicalize), reporting the first key in
+   BTreeSet order as ConstraintError::FeatureNotAllowed wrapped in
+   io::ErrorKind::InvalidData -- not the InvalidInput the plain
+   From<ConstraintError> conversion uses. *)
+let feature_policy_validate_requests ~allows ~layers ~editing_user_layer
+    ~requirements_entries =
+  let blocked =
+    feature_policy_blocked_keys ~allows ~layers ~editing_user_layer
+  in
+  let blocked =
+    List.fold_left
+      (fun acc (key, enabled) ->
+        if not enabled then acc
+        else
+          match canonical_feature_key key with
+          | Some canonical when not (allows canonical) ->
+              if List.mem canonical acc then acc else canonical :: acc
+          | _ -> acc)
+      blocked requirements_entries
+    |> List.sort String.compare
+  in
+  match blocked with
+  | [] -> Ok ()
+  | key :: _ ->
+      Error
+        ( "InvalidData",
+          Printf.sprintf "feature `features.%s` is not allowed by the host"
+            key )
+
+(* feature_warnings: blocked_requests with no editing layer and no
+   requirements pins, one warning per canonical key in sorted
+   order. *)
+let feature_policy_warnings ~allows ~layers =
+  feature_policy_blocked_keys ~allows ~layers ~editing_user_layer:None
+  |> List.map ignored_feature_warning
 
 (* ---------- auth policy ---------- *)
 
