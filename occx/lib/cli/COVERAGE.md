@@ -6957,3 +6957,102 @@ surface); helper call data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Callee names, qualifiers and
 counts only, no argument or fixture values.
+
+## Completeness deepening round 44: live-test helper-body constructor/variant surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-43 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call and
+free/path-call surfaces, but no round extracted the
+constructors the 141 helper fns themselves spell --
+the Ok/Some/None spine every helper returns through,
+the Self { .. } fixture literals and the enum
+variants the scenario dispatch matches on, each
+previously counted only outside another round's
+taxonomy (round 43 registered the 244 capitalized
+constructor spellings outside its call taxonomy).
+Independently re-extracted from upstream 52baeae over
+all 67 live-test .rs files (string/comment/raw-string
+aware, nested fn bodies excluded from their parent
+and counted in their own row, closure bodies
+included, attribute spans excluded; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers, the
+row set and order equal the round-20 Helper_fn set
+and the round-43 rows with async agreement): 396
+entries in 111 helpers, 30 constructing nothing
+in-body.  Async-led: 46 of 55 async helpers carry
+entries (252) against 65 of 86 sync (144).  Domains
+integration 271/81, exec 100/19, support 19/7, doctor
+6/4; 36 of 39 helper files carry entries; max 46 in
+worktree_start_and_fork, then daemon_startup 37.
+Tuple_constructor 210 in 102 (Ok 132, Some 74, Err 3,
+StopDaemon 1; ctx tail 96, pattern-bind 35, arg 27,
+compare 19, return 16), Turbofish_constructor 11 in 5
+(all Ok::<_, anyhow::Error>, tail 6, return 5),
+Path_tuple_variant 22 in 9 (Bool 5, Inherited 4 all
+codex_utils_pty::ChildFds, Text/TurnCompleted 3),
+Struct_literal 19 in 12 (Self 6,
+MarketplaceConfigUpdate/TurnCompletedEvent 2),
+Struct_pattern 1 (SpawnedProcess, fields:3+spread),
+Path_struct_variant 8 in 6 (TerminalSize 4 all
+codex_utils_pty), Path_unit_variant 83 in 23 (File 6;
+qualifiers PatCredentialChange 23, WebSearchMode 9,
+QueueResponse/StdioPolicy 7, InitialDaemon/libc/
+AuthCredentialsStoreMode 5; ctx arg 35, arm-pattern
+28), Unit_constructor 42 in 17 (all prelude None;
+field 20, arg 7, tail 6, ref 5; subject None 43 with
+SandboxType::None).  Every tuple form is arity 1
+(243 entries); 68 distinct subjects, 32 singletons,
+Ok/Some/None hold 261; 78 distinct details; depth 0
+holds 187, depth >= 4 holds 17, max 8; kinds per
+helper 81 one, 14 two, 6 three, 5 four, 2 five, 3
+six.  Outside the taxonomy, counted: 31 capitalized
+paths in non-constructor position (10 use-import
+paths, 21 type-position: 12 turbofish type arguments,
+4 let annotations, 4 reference types, 1 dyn trait),
+the tuple-struct declaration struct
+StopDaemon(Command); and bare capitalized
+type/constant names.  Deepened in
+codex_cli_live_test_helper_constructor_surface
+(1,199 lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,651 + 21 = 1,672 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli44).  Goldens pin every aggregate, the
+exact round-20/round-43 row-set and order equality
+and async agreement, per-domain splits, subject/
+detail shapes and depths.
+
+Recheck of rounds 39/43 against this extractor
+(registered, earlier rounds not rewritten): round
+43's 244 capitalized constructors reproduce exactly
+as the 243 arity-1 entries here (210 tuple + 11
+turbofish + 22 path tuple; Ok 144 = 132 + 11
+turbofish + 1 anyhow::Ok, Some 74, Bool 5, Inherited
+4, Err 3, Text 3, String 2) plus the StopDaemon
+declaration it counted syntactically, and its 35
+let/for pattern positions as the 35 tuple
+pattern-bind entries (36 with the struct pattern);
+round 39's one struct binding reproduces as the sole
+Struct_pattern.  The漏登记 is the constructor layer
+itself: 396 constructions, patterns and variant
+values no round registered as a surface, in
+particular the 42 bare None, 83 path unit variants
+and 27 struct forms.  No production deviation found
+this round (test-only surface, no production cli code
+touched).  Remaining untranscribed cli surface: none
+known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper constructor data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Constructor names, qualifiers
+and counts only, no argument or fixture values.
