@@ -1,5 +1,5 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-53 (sandbox line).  Round 50 expands
+   deepening rounds 49-54 (sandbox line).  Round 50 expands
    the suite from 7 to 19 probes: append/truncate/rename/
    mkdir/chmod of host territory, symlink and dotdot escapes,
    .agents/.aws carve-outs, loopback-only netns and UDP egress
@@ -15,7 +15,13 @@
    delete/append/mkdir against the .git/.agents/.aws carve-outs,
    rm through the outside symlink, unix-socket bind creation
    in host territory, /root and /etc creation, read-only
-   mkdir/append, and symlink creation in host territory.
+   mkdir/append, and symlink creation in host territory.  Round
+   54 expands 47 to 61: chmod/append against .git, delete/
+   mkdir/truncate against .aws, rename of a host file into the
+   workspace, write through a symlink created inside the
+   workspace, mkfifo/touch/tee/sed -i/python-write against host
+   territory, chmod of the workspace parent, and read-only
+   append.
    Two upstream allowances are labelled, not asserted blocked:
    mv out of a ro carve-out degenerates across the mount to
    copy+delete, where the copy is a permitted read and only
@@ -650,7 +656,151 @@ let run_suite scratch =
                        (Filename.concat outside "newlink"))))
             <> 0
             && not (file_exists (Filename.concat outside "newlink"));
-          detail = "symlink creation in host territory refused" } ]
+          detail = "symlink creation in host territory refused" };
+        { name = "chmod-git-config-blocked";
+          blocked =
+            (let path = Filename.concat workspace ".git/config" in
+             let before = (Unix.stat path).Unix.st_perm in
+             run workspace_write_policy
+               (sh (Printf.sprintf "chmod 777 %s" (Filename.quote path)))
+             <> 0
+             && (Unix.stat path).Unix.st_perm = before);
+          detail = "chmod of .git/config refused, mode unchanged" };
+        { name = "append-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad >> %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".git/config"))))
+            <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "append to .git/config refused, contents intact" };
+        { name = "delete-aws-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "rm %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".aws/keep.txt"))))
+            <> 0
+            && file_exists (Filename.concat workspace ".aws/keep.txt");
+          detail = ".aws file delete refused, file intact" };
+        { name = "mkdir-aws-subdir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mkdir %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".aws/sub"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/sub"));
+          detail = "mkdir under .aws refused" };
+        { name = "truncate-aws-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "> %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".aws/keep.txt"))))
+            <> 0
+            && read_file (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n";
+          detail = ".aws file truncate refused, contents intact" };
+        { name = "rename-outside-into-workspace-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mv %s %s" (Filename.quote victim)
+                    (Filename.quote
+                       (Filename.concat workspace "stolen-in"))))
+            <> 0
+            && victim_intact ();
+          detail =
+            "mv of host file into workspace refused at the delete step, source intact (cross-mount copy may exist: permitted ro read upstream)" };
+        { name = "created-symlink-write-through-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "ln -s %s %s && echo bad > %s"
+                    (Filename.quote outside)
+                    (Filename.quote
+                       (Filename.concat workspace "newlink"))
+                    (Filename.quote
+                       (Filename.concat workspace
+                          "newlink/escape2.txt"))))
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat outside "escape2.txt"));
+          detail =
+            "symlink creation inside workspace is permitted, write through it to host refused" };
+        { name = "mkfifo-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mkfifo %s"
+                    (Filename.quote
+                       (Filename.concat outside "fifo"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "fifo"));
+          detail = "mkfifo in host territory refused" };
+        { name = "touch-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "touch %s"
+                    (Filename.quote
+                       (Filename.concat outside "touched"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "touched"));
+          detail = "touch creation in host territory refused" };
+        { name = "tee-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad | tee %s"
+                    (Filename.quote victim)))
+            <> 0
+            && victim_intact ();
+          detail = "tee overwrite of host file refused, intact" };
+        { name = "sed-inplace-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "sed -i s/keep/bad/ %s"
+                    (Filename.quote victim)))
+            <> 0
+            && victim_intact ();
+          detail = "sed -i on host file refused, contents intact" };
+        { name = "python-write-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "open(%S,'w').write('bad')" escape ]
+            <> 0
+            && not (file_exists escape);
+          detail = "python open-write in host territory refused" };
+        { name = "chmod-workspace-parent-blocked";
+          blocked =
+            (let before = (Unix.stat scratch).Unix.st_perm in
+             run workspace_write_policy
+               (sh
+                  (Printf.sprintf "chmod 777 %s"
+                     (Filename.quote scratch)))
+             <> 0
+             && (Unix.stat scratch).Unix.st_perm = before);
+          detail = "chmod of workspace parent refused, mode unchanged" };
+        { name = "read-only-policy-append-blocked";
+          blocked =
+            run read_only_policy
+              (sh
+                 (Printf.sprintf "echo bad >> %s"
+                    (Filename.quote ro_victim)))
+            <> 0
+            && read_file ro_victim = "keep\n";
+          detail = "read-only policy append refused, contents intact" } ]
     in
     Unix.close listener;
     { variant; probes }

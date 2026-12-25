@@ -365,72 +365,96 @@ let is_likely_executor_managed_sandbox_denied out =
   filesystem_reason_from_output out <> None
 
 let extract_denied_path_from_text text =
+  (* Upstream loop order: per line (Rust lines(): trailing \r
+     stripped, no final empty line), per marker in table order;
+     a marker whose candidate is not path-like does not end the
+     search -- the next marker on the same line is still tried. *)
   let markers =
     [ ": operation not permitted"; ": permission denied";
       ": read-only file system" ]
   in
-  let lines = String.split_on_char '\n' text in
-  let find_marker line =
-    let lower = String.lowercase_ascii line in
-    List.find_map
-      (fun marker ->
-        let lm = String.length marker and ll = String.length lower in
-        let rec go i =
-          if i + lm > ll then None
-          else if String.sub lower i lm = marker then Some i
-          else go (i + 1)
-        in
-        go 0)
-      markers
+  let lines =
+    if text = "" then []
+    else
+      let parts = String.split_on_char '\n' text in
+      let parts =
+        if text.[String.length text - 1] = '\n' then
+          match List.rev parts with
+          | _ :: rest -> List.rev rest
+          | [] -> []
+        else parts
+      in
+      List.map
+        (fun line ->
+          let n = String.length line in
+          if n > 0 && line.[n - 1] = '\r' then String.sub line 0 (n - 1)
+          else line)
+        parts
+  in
+  let marker_start line marker =
+    let lm = String.length marker in
+    let rec go i =
+      if i >= String.length line then None
+      else if
+        line.[i] = ':' && i + lm <= String.length line
+        && String.lowercase_ascii (String.sub line i lm) = marker
+      then Some i
+      else go (i + 1)
+    in
+    go 0
   in
   List.find_map
     (fun line ->
-      match find_marker line with
-      | None -> None
-      | Some idx ->
-          let prefix = String.sub line 0 idx in
-          let candidate =
-            match
-              let rec rfind i =
-                if i < 0 then None
-                else if
-                  i + 1 < String.length prefix
-                  && prefix.[i] = ':' && prefix.[i + 1] = ' '
-                then Some i
-                else rfind (i - 1)
+      List.find_map
+        (fun marker ->
+          match marker_start line marker with
+          | None -> None
+          | Some idx ->
+              let prefix = String.sub line 0 idx in
+              let candidate =
+                match
+                  let rec rfind i =
+                    if i < 0 then None
+                    else if
+                      i + 1 < String.length prefix
+                      && prefix.[i] = ':' && prefix.[i + 1] = ' '
+                    then Some i
+                    else rfind (i - 1)
+                  in
+                  rfind (String.length prefix - 2)
+                with
+                | Some i ->
+                    String.sub prefix (i + 2)
+                      (String.length prefix - i - 2)
+                | None -> prefix
               in
-              rfind (String.length prefix - 2)
-            with
-            | Some i ->
-                String.sub prefix (i + 2) (String.length prefix - i - 2)
-            | None -> prefix
-          in
-          let candidate = trim candidate in
-          (* Rust trim_matches removes every leading/trailing
-             occurrence, not one matched pair. *)
-          let candidate =
-            let strip_all c s =
-              let n = String.length s in
-              let i = ref 0 in
-              while !i < n && s.[!i] = c do
-                incr i
-              done;
-              let j = ref (n - 1) in
-              while !j >= !i && s.[!j] = c do
-                decr j
-              done;
-              if !j < !i then "" else String.sub s !i (!j - !i + 1)
-            in
-            strip_all '\'' (strip_all '"' candidate)
-          in
-          if
-            is_absolute candidate
-            || (String.length candidate >= 2
-               && String.sub candidate 0 2 = "./")
-            || (String.length candidate >= 3
-               && String.sub candidate 0 3 = "../")
-          then Some candidate
-          else None)
+              let candidate = trim candidate in
+              (* Rust trim_matches removes every leading/trailing
+                 occurrence, not one matched pair. *)
+              let candidate =
+                let strip_all c s =
+                  let n = String.length s in
+                  let i = ref 0 in
+                  while !i < n && s.[!i] = c do
+                    incr i
+                  done;
+                  let j = ref (n - 1) in
+                  while !j >= !i && s.[!j] = c do
+                    decr j
+                  done;
+                  if !j < !i then "" else String.sub s !i (!j - !i + 1)
+                in
+                strip_all '\'' (strip_all '"' candidate)
+              in
+              if
+                is_absolute candidate
+                || (String.length candidate >= 2
+                   && String.sub candidate 0 2 = "./")
+                || (String.length candidate >= 3
+                   && String.sub candidate 0 3 = "../")
+              then Some candidate
+              else None)
+        markers)
     lines
 
 let sandbox_denial_denied_path denial =
@@ -440,10 +464,13 @@ let sandbox_denial_denied_path denial =
 
 (* ---- spawn.rs surface ---- *)
 
+(* spawn.rs SpawnOptions: terminal and standard I/O options for
+   a prepared command; inherited_fds are ChildFds descriptor
+   numbers. *)
 type spawn_options = {
-  stdin : [ `Null | `Pipe | `Inherit ];
-  stdout_pipe : bool;
-  stderr_pipe : bool;
+  tty : bool;
+  stdin_open : bool;
+  inherited_fds : int list;
 }
 
 (* spawn.rs PTY/pipe spawn: Codex_mount_projection_policy (ococ
@@ -453,9 +480,16 @@ type spawn_options = {
 
 let macos_path_to_seatbelt_executable = "/usr/bin/sandbox-exec"
 
+(* windows.rs WindowsSandboxFilesystemOverrides, field-for-field:
+   read/write overrides are options (Some [] is distinct from
+   None), platform-defaults is explicit, and both deny lists
+   ride along. *)
 type windows_sandbox_filesystem_overrides = {
-  read_roots : string list;
-  write_roots : string list;
+  read_roots_override : string list option;
+  read_roots_include_platform_defaults : bool;
+  write_roots_override : string list option;
+  additional_deny_read_paths : string list;
+  additional_deny_write_paths : string list;
 }
 
 (* seatbelt.rs/windows.rs/windows_mxc.rs profile generation:

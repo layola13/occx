@@ -363,7 +363,33 @@ type blocked_request = {
   blocked_source : string option;
 }
 
-let opt_debug = function None -> "None" | Some s -> "Some(\"" ^ s ^ "\")"
+(* Rust Debug for Option<String>: quoted with escapes. *)
+let debug_string text =
+  let buf = Buffer.create (String.length text + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | c when Char.code c < 0x20 ->
+          Buffer.add_string buf (Printf.sprintf "\\u{%x}" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    text;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let opt_debug = function
+  | None -> "None"
+  | Some s -> "Some(" ^ debug_string s ^ ")"
+
+(* Option<NetworkMode> Debug: variant name unquoted. *)
+let opt_mode_debug = function
+  | None -> "None"
+  | Some s -> "Some(" ^ s ^ ")"
 
 let record_network_sandbox_violation blocked =
   Printf.sprintf
@@ -376,7 +402,7 @@ let record_network_sandbox_violation blocked =
      | Some p -> Printf.sprintf "Some(%d)" p)
     blocked.blocked_reason
     (opt_debug blocked.blocked_method)
-    (opt_debug blocked.blocked_mode)
+    (opt_mode_debug blocked.blocked_mode)
     (opt_debug blocked.blocked_client)
     (opt_debug blocked.blocked_decision)
     (opt_debug blocked.blocked_source)

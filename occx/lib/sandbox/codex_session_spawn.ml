@@ -93,18 +93,25 @@ let windows_session_request_of_spawn (req : I.spawn_request)
             windows.network_proxy_restricting_sid;
           proxy_settings_mode = windows.proxy_settings_mode;
           timeout_ms = None;
-          (* Codex_sandbox_manager overrides are the read/write
-             root projection; the full overrides record (platform
-             defaults + deny lists) is
-             Codex_seatbelt_windows.windows_sandbox_filesystem_overrides,
-             threaded by the integrator on Windows. *)
+          (* Overrides map field-for-field (spawn.rs): Some []
+             stays Some [], deny lists and platform-defaults
+             are carried, never dropped. *)
           read_roots_override =
-            Option.map (fun o -> o.M.read_roots) overrides;
-          read_roots_include_platform_defaults = false;
+            Option.bind overrides (fun o -> o.M.read_roots_override);
+          read_roots_include_platform_defaults =
+            (match overrides with
+             | Some o -> o.M.read_roots_include_platform_defaults
+             | None -> false);
           write_roots_override =
-            Option.map (fun o -> o.M.write_roots) overrides;
-          deny_read_paths_override = [];
-          deny_write_paths_override = [];
+            Option.bind overrides (fun o -> o.M.write_roots_override);
+          deny_read_paths_override =
+            (match overrides with
+             | Some o -> o.M.additional_deny_read_paths
+             | None -> []);
+          deny_write_paths_override =
+            (match overrides with
+             | Some o -> o.M.additional_deny_write_paths
+             | None -> []);
           tty = req.tty;
           stdin_open = req.stdin_open;
         }

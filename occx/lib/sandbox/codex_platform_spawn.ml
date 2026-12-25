@@ -124,21 +124,28 @@ let spawn_plan_of_request ~platform ~codex_home (req : I.spawn_request) =
                          windows.I.network_proxy_restricting_sid;
                        proxy_settings_mode = windows.I.proxy_settings_mode;
                        timeout_ms = None;
-                       (* integrity projection carries read/write roots;
-                          full overrides shape is
-                          Codex_seatbelt_windows
-                          .windows_sandbox_filesystem_overrides *)
+                       (* overrides map field-for-field (spawn.rs):
+                          Some [] stays Some [], deny lists and
+                          platform-defaults are carried *)
                        read_roots_override =
                          Option.bind overrides (fun o ->
-                             if o.M.read_roots = [] then None
-                             else Some o.M.read_roots);
-                       read_roots_include_platform_defaults = false;
+                             o.M.read_roots_override);
+                       read_roots_include_platform_defaults =
+                         (match overrides with
+                          | Some o ->
+                              o.M.read_roots_include_platform_defaults
+                          | None -> false);
                        write_roots_override =
                          Option.bind overrides (fun o ->
-                             if o.M.write_roots = [] then None
-                             else Some o.M.write_roots);
-                       deny_read_paths_override = [];
-                       deny_write_paths_override = [];
+                             o.M.write_roots_override);
+                       deny_read_paths_override =
+                         (match overrides with
+                          | Some o -> o.M.additional_deny_read_paths
+                          | None -> []);
+                       deny_write_paths_override =
+                         (match overrides with
+                          | Some o -> o.M.additional_deny_write_paths
+                          | None -> []);
                        tty = req.I.tty;
                        stdin_open = req.I.stdin_open })))
     | Host_linux | Host_macos -> Error windows_spawn_unavailable_error

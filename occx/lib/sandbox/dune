@@ -111,7 +111,8 @@
   codex_execpolicy_parser_amend_semantics
   codex_sandbox_negative_interception_probes
   codex_sandbox_core_logic_probes
-  codex_credential_broker_environment_semantics)
+  codex_credential_broker_environment_semantics
+  codex_sandbox_violation_spawn_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

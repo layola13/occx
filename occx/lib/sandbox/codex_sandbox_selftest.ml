@@ -16305,7 +16305,7 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
   check "interception probes not platform verified round49"
     (not Codex_sandbox_negative_interception_probes.platform_verified
-     && List.length suite49.probes = 47
+     && List.length suite49.probes = 61
         || suite49.variant
            = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16328,7 +16328,7 @@ let () =
      && not Sc.platform_verified);
   check "sandbox negative interception probes expanded round50"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 47
+     && List.length suite49.probes = 61
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16377,7 +16377,7 @@ let () =
      && not Pa.platform_verified);
   check "sandbox negative interception probes expanded round52"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 47
+     && List.length suite49.probes = 61
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16415,7 +16415,44 @@ let () =
         = Some "v");
   check "sandbox negative interception probes expanded round53"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 47
+     && List.length suite49.probes = 61
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+
+  (* --- round54 violation/spawn semantics --- *)
+  let module Vs = Codex_sandbox_violation_spawn_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Vs.probe_passed then
+        Printf.printf "  violation/spawn probe FAILED: %s\n"
+          probe.Vs.probe_name)
+    Vs.negative_probes;
+  check "violation/spawn negative probes round54"
+    (List.for_all
+       (fun probe -> probe.Vs.probe_passed)
+       Vs.negative_probes
+     && Vs.negative_probes_pass);
+  check "violation/spawn counts round54"
+    (Vs.deepened_count = 52
+     && List.length Vs.negative_probes = 42
+     && not Vs.platform_verified);
+  check "extract denied path second marker same line round54"
+    (Codex_sandbox_manager.extract_denied_path_from_text
+       "/a: permission denied; bar: operation not permitted"
+     = Some "/a");
+  check "windows overrides mapping field-for-field round54"
+    (let overrides =
+       { Codex_sandbox_manager.read_roots_override = Some [];
+         read_roots_include_platform_defaults = true;
+         write_roots_override = Some [ "/w" ];
+         additional_deny_read_paths = [ "/dr" ];
+         additional_deny_write_paths = [ "/dw" ] }
+     in
+     Vs.windows_overrides_mapping (Some overrides)
+     = (Some [], true, Some [ "/w" ], [ "/dr" ], [ "/dw" ]));
+  check "sandbox negative interception probes expanded round54"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     && List.length suite49.probes = 61
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 

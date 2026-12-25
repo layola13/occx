@@ -7470,3 +7470,77 @@ selftest exe green; selftest 457 checks, all pass (453 + 4
 new), interception probes 47/47 blocked.  Remaining
 absent-by-name: 0 (network-proxy and mxc cleared); guardian
 absent-by-name 0, plan-only 0.  No push (integrator).
+
+## Completeness deepening round 54: violation/spawn/terminal/lib (2026-12-25)
+
+Census at a3ae119a vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53); this round
+re-embodies the shallow production projections of
+sandboxing/src/{violation,terminal_queries,spawn,
+linux_pid_namespace,lib}.rs plus the manager.rs transform-error
+surface under upstream names in
+codex_sandbox_violation_spawn_semantics.ml (semantic name, 1069
+lines): 52 bodies -- violation 18 (keyword table, backend
+names, filesystem_reason_from_output stream/keyword order,
+detect incl. Linux-only SIGSYS, record messages verbatim,
+extract_denied_path_from_text per-line/per-marker loop,
+executor-managed check, Debug option renderings),
+terminal_queries 10 (query table, responder process state
+machine, DEC private-mode answer, factored pump ordering,
+pending flush, channel capacity 128), spawn 14 (options/
+request projections, dispatch tty>stdin_open, Windows arm
+error precedence missing-request > codex_home > program UTF-8,
+session command/params, overrides field-for-field mapping,
+tracing name, terminal size, ChildFds arms),
+linux_pid_namespace 4 (default Isolate, exact FromStr),
+lib/manager error 6 (non-Linux bwrap warning None, transform
+error Display/source/cfg gates, CodexErr mapping, re-export
+census 39).  42 negative/constraint probes, all pass;
+platform_verified = false (Windows/macOS arms transcribed,
+not run).  Upstream allowances kept exactly, never tightened:
+denial keywords match as bare substrings (benign "sandbox" in
+stderr with non-zero exit classifies policy_denied), success
+exits never classify, unknown CSI passes through, DEC mode
+over 10 digits unanswered.
+
+Production deviations fixed: (1) codex_sandbox_manager
+extract_denied_path_from_text stopped at the first marker type
+found on a line, so "/a: permission denied; bar: operation not
+permitted" returned None where upstream tries the next marker
+and returns /a; now the exact per-line/per-marker loop with
+Rust lines() CRLF handling.  (2) manager spawn_options had an
+invented stdin/stdout/stderr shape; now upstream tty/
+stdin_open/inherited_fds.  (3) manager
+windows_sandbox_filesystem_overrides was a read/write-roots
+projection and both spawn-plan builders (platform_spawn,
+session_spawn) dropped read_roots_include_platform_defaults
+and both deny lists and conflated Some [] with None; the type
+is now the upstream five fields and both mappings are
+field-for-field.  (4) codex_sandbox_core_residual
+record_network_sandbox_violation quoted the NetworkMode Debug
+(Some("Full")) and did not escape string Debug; mode is now
+unquoted Some(Full) and strings escape per Rust Debug.
+
+Negative interception probes expanded 47 to 61 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): chmod/append
+against .git/config, delete/mkdir/truncate against .aws,
+rename of a host file into the workspace, write through a
+symlink created inside the workspace (creation permitted
+upstream, write refused), mkfifo/touch/tee/sed -i/python-write
+against host territory, chmod of the workspace parent, and
+read-only-policy append, on top of the round-49/50/52/53
+forty-seven.  All 61 blocked in this VM under the labelled
+proc-omitted variant (nested VM refuses the /proc mount);
+environment-unavailable stays an explicit skip, never a pass,
+and platform_verified stays false.  The rename-in probe keeps
+the labelled cross-mount copy allowance (source intact is
+asserted, a copy may exist).  ococ overlap registered only:
+no ococ violation/spawn semantics code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox54 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r54 selftest exe green;
+selftest 465 checks, all pass (5 new round-54 checks),
+interception probes 61/61 blocked.  Remaining absent-by-name
+0, guardian absent-by-name 0, plan-only 0.  No push
+(integrator).
