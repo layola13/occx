@@ -20879,6 +20879,231 @@ let () =
          | Ok _ -> false))
 
 
+module Body69 =
+  Codex_tools.Codex_body_let_zero_arg_method_call_semantics
+module Body69_core =
+  Codex_tools.Codex_core_body_let_zero_arg_method_call_semantics
+module Body69_mcp =
+  Codex_tools.Codex_mcp_body_let_zero_arg_method_call_semantics
+module Body69_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_zero_arg_method_call_semantics
+module Body69_tools =
+  Codex_tools.Codex_tools_body_let_zero_arg_method_call_semantics
+
+let body69_all =
+  Body69_core.all_occurrences @ Body69_mcp.all_occurrences
+  @ Body69_rmcp.all_occurrences @ Body69_tools.all_occurrences
+
+let () =
+  check "body69 zero arg method call let bodied total 522"
+    (Body69_core.bodied_occurrences + Body69_mcp.bodied_occurrences
+     + Body69_rmcp.bodied_occurrences
+     + Body69_tools.bodied_occurrences = 522
+     && List.length body69_all = 522
+     && List.length Body69_core.all_occurrences = 141
+     && List.length Body69_mcp.all_occurrences = 89
+     && List.length Body69_rmcp.all_occurrences = 67
+     && List.length Body69_tools.all_occurrences = 225
+     && Body69.count_pattern_kind_agree body69_all = 522
+     && Body69.count_zero_arg_method_call body69_all = 522);
+  check "body69 pattern kind totals"
+    (Body69.count_pattern_kind "ident" body69_all = 522
+     && Body69.count_pattern_kind "tuple" body69_all = 0
+     && Body69.count_pattern_kind "mut-ident" body69_all = 0
+     && Body69.count_mutable body69_all = 0);
+  check "body69 context terminator totals"
+    (Body69.count_context "after-semicolon" body69_all = 358
+     && Body69.count_context "block-head" body69_all = 130
+     && Body69.count_context "after-close-brace" body69_all = 34
+     && Body69.count_terminator "semicolon" body69_all = 522);
+  check "body69 scan totals"
+    (Body69.count_test_source body69_all = 206
+     && Body69.count_single_line body69_all = 522
+     && Body69.count_binding_name "tools" body69_all = 21
+     && Body69.count_binding_name "root" body69_all = 19
+     && Body69.count_binding_name "policy" body69_all = 18
+     && Body69.count_receiver "builder" body69_all = 23
+     && Body69.count_receiver "harness" body69_all = 20
+     && Body69.count_receiver "parser" body69_all = 18
+     && Body69.count_method_leaf "build" body69_all = 47
+     && Body69.count_method_leaf "path" body69_all = 31
+     && Body69.count_method_leaf "trim" body69_all = 29
+     && Body69.count_method_leaf "to_string" body69_all = 24
+     && Body69.count_argument_count 0 body69_all = 522
+     && Body69.count_argument_count 1 body69_all = 0
+     && Body69.count_closure_argument body69_all = 0
+     && List.fold_left
+          (fun acc o -> acc + Body69.question_count o)
+          0 body69_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body69.await_count o)
+          0 body69_all
+        = 0);
+  check "body69 orchestrator sandbox policy semantics"
+    ((match
+        Body69.find ~source:"core/src/tools/orchestrator.rs"
+          ~line:148 Body69_core.all_occurrences
+      with
+      | Some occ ->
+          Body69.pattern_kind occ = "ident"
+          && Body69.binding_name occ = "permission_profile"
+          && Body69.receiver_text occ = "environment"
+          && Body69.method_leaf occ = "permission_profile"
+          && Body69.argument_count occ = 0
+          && not (Body69.is_test_source occ)
+          && Body69.run ~check:Body69.is_zero_arg_method_call occ
+      | None -> false)
+     && (match
+           Body69.find ~source:"core/src/tools/orchestrator.rs"
+             ~line:155 Body69_core.all_occurrences
+         with
+         | Some occ ->
+             Body69.binding_name occ = "file_system_sandbox_policy"
+             && Body69.receiver_text occ = "permissions"
+             && Body69.method_leaf occ
+                = "file_system_sandbox_policy"
+             && Body69.argument_count occ = 0
+         | None -> false));
+  check "body69 apply patch policy context semantics"
+    (match
+       Body69.find
+         ~source:"core/src/tools/handlers/apply_patch.rs" ~line:642
+         Body69_core.all_occurrences
+     with
+     | Some occ ->
+         Body69.binding_name occ = "policy_context"
+         && Body69.receiver_text occ = "sandbox_context"
+         && Body69.method_leaf occ = "policy_context"
+         && Body69.argument_count occ = 0
+     | None -> false);
+  check "body69 preapproval absent semantics"
+    (match
+       Body69.find ~source:"core/src/tools/handlers/mod.rs"
+         ~line:353 Body69_core.all_occurrences
+     with
+     | Some occ ->
+         Body69.binding_name occ = "permissions_preapproved"
+         && Body69.receiver_text occ = "preapproved_permissions"
+         && Body69.method_leaf occ = "is_some"
+         && Body69.argument_count occ = 0
+     | None -> false);
+  check "body69 span totals"
+    (List.fold_left (fun acc o -> acc + Body69.span_lines o) 0 body69_all
+     = 522
+     && List.fold_left
+          (fun acc o -> max acc (Body69.span_lines o))
+          0 body69_all
+        = 1);
+  (* Negative probes: the zero-argument ident-pattern shape
+     must actually constrain -- an argument-carrying call
+     (round 68), a [mut] pattern, a tuple pattern, a chained
+     receiver, a field receiver, a [self] receiver (round
+     50), a plain call, a path call, a fallible [?] tail, an
+     [.await] tail, a let-else form and a string merely
+     mentioning a method call are not this family; the plain
+     zero-argument shape is.  A forbidden shape slipping
+     through as a value is the fail-open this probe guards. *)
+  check "body69 negative probe shape rejected"
+    (let probe text =
+       { Body69.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body69.is_zero_arg_method_call
+          (probe "let path = root.join(name);"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe "let mut tools = client.list_tools();"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe "let (tools, owner) = client.list_tools();"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe "let path = dir.path().canonicalize();"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe "let path = session.cwd.canonicalize();"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe "let config = self.get_config();"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe "let parsed = parse_arguments();"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe "let parsed = Url::parse();"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe "let tools = client.list_tools()?;"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe "let tools = client.list_tools().await;"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe
+                "let Some(path) = root.canonicalize() else { return };"))
+     && not
+          (Body69.is_zero_arg_method_call
+             (probe "let msg = fetch(\"client.list_tools()\");"))
+     && Body69.is_zero_arg_method_call
+          (probe
+             "let permissions_preapproved = \
+              preapproved_permissions.is_some();")
+     && Body69.argument_count
+          (probe "let profile = environment.permission_profile();")
+        = 0
+     && Body69.receiver_text
+          (probe "let profile = environment.permission_profile();")
+        = "environment"
+     && Body69.method_leaf
+          (probe "let profile = environment.permission_profile();")
+        = "permission_profile");
+  (* Sandbox/approval constraint probe (standing, tied to
+     this family's [is_some] preapproval leaf and sandbox
+     policy derivation): a forbidden prefix rule must deny
+     the destructive command even when the heuristic
+     callback allows everything -- the evaluation binds
+     [Forbidden], never an allow the heuristic tried to
+     grant; likewise the production directory check yields
+     its value only on success, and a missing directory is
+     an error before any name is bound.  A forbidden
+     command or path slipping through as a value is the
+     fail-open this probe guards. *)
+  check "body69 negative probe forbidden policy check denies"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body69 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body69-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

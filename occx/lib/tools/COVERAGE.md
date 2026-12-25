@@ -1,5 +1,142 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 69 (2026-12-26, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, literal-value let bindings 476 round 52, plain place-
+expression let bindings 495 round 53, panic-variant extraction let
+bindings 517 round 54, error-supplying combinator let bindings 501
+round 55, value-combinator let bindings 486 round 56, zero-argument
+associated-constructor let bindings 603 round 57, argument-carrying
+associated-constructor let bindings 562 round 58, single-binding zero-
+argument associated-factory let bindings 517 round 59, remaining zero-
+argument call let bindings 525 round 60, non-plain-pattern await let
+bindings 504 round 61, plain-call await let bindings 633 round 62,
+receiver-expression await let bindings 757 round 63 closing the
+plain-identifier await lens, await-chain let bindings 517 round 64,
+plain/path-call message-extraction let bindings 482 round 65, chained-
+receiver message-extraction let bindings 410 round 66 closing the
+message-extraction family, fallible non-method-call let bindings 469
+round 67, plain-identifier-receiver argument-carrying method-call let
+bindings 496 round 68, 43,998 remaining); this round bodies the next
+coherent family at the registered round size, the remaining
+plain-identifier-pattern zero-argument plain-identifier-receiver
+method-call let bindings [let x = recv.method();] -- one
+zero-argument method call on a bare identifier receiver binding one
+plain name, 522 occurrences.  The receiver is evaluated first, then
+the method runs with the receiver as [self] and no arguments; the
+returned value binds only after the call completes, so a permission
+profile, a filesystem sandbox policy or a preapproval flag cannot be
+observed half-bound, and an absent preapproval binds [false], never
+a default grant.  Masked census as in round 30 (string/comment/
+char-literal masked for detection, original text kept for verbatim
+excerpts; 636 files, reproducing round 30's [let] 21,822, [if let]
+1,036 and [while let] 56 exactly as census checks); if-let /
+while-let / let-chain heads excluded from this family as in earlier
+rounds, a [self] receiver is the round 50 family, and an
+argument-carrying call (round 68), a [mut] or tuple pattern (122
+fresh, still their own later family), a chained or field receiver, a
+fallible [recv.method()?;] tail, an [.await] tail and a turbofish
+call are not this family.  The shape occurs 775 times as a statement
+binding; 253 were already bodied in rounds 40-68 under their
+pattern, await, combinator or message-extraction partitions, so this
+round bodies the remaining 522 and no occurrence is deducted twice
+(checked by source and line against every earlier registry).
+Patterns: plain identifier 522 throughout.  Bound names led by
+[tools] 21, [root] 19, [policy] 18, [catalog] 16, [snapshot] 12;
+receivers led by [builder] 23, [harness] 20, [parser] 18, [process]
+17, [runtime] 13; method leaves led by [build] 47, [path] 31, [trim]
+29, [to_string] 24, [tools] 21.  Argument count 0 throughout.
+Test-file 206, production-file 316; 16 of 18 crates carry any:
+core/tools 110, codex-mcp 89, rmcp-client 67, git-utils 45, ext/goal
+35, code-mode-runtime 34, core/unified_exec 31, execpolicy 21,
+shell-command 18, apply-patch 17, file-search 17, file-watcher 12,
+tools 8, code-mode-host 6, code-mode-protocol 6, code-mode 6
+(exec-server-protocol and file-system none).  Contexts: after [;]
+358, block head after [{] 130, after [}] 34.  Terminator [;]
+throughout; 522 single-line, spans total 522 lines, longest 1.  This
+round bodies all 522 semantic 1:1 (source, line, end_line,
+pattern_kind, context, terminator, binding text verbatim with
+whitespace outside string literals collapsed and comments dropped,
+since collapsing would let a line comment swallow the following
+code; shared core codex_body_let_zero_arg_method_call_semantics.ml
+derives [pattern] / [binding_name] / [initializer_text],
+[pattern_kind] (agreeing with every registry field),
+[receiver_text] / [method_leaf] / [argument_count] /
+[is_zero_arg_method_call] / [question_count] / [await_count] /
+[has_closure_argument] on the bodied text, with string literals (raw
+strings included) masked before any bracket scan; host effects via
+run's check callback):
+
+- codex_core_body_let_zero_arg_method_call_semantics.ml:
+  core 141 (core/tools 110, core/unified_exec 31).
+
+- codex_mcp_body_let_zero_arg_method_call_semantics.ml:
+  codex-mcp 89.
+
+- codex_rmcp_client_body_let_zero_arg_method_call_semantics.ml:
+  rmcp-client 67.
+
+- codex_tools_body_let_zero_arg_method_call_semantics.ml:
+  remaining crates 225 (git-utils 45, ext/goal 35,
+  code-mode-runtime 34, execpolicy 21, shell-command 18,
+  apply-patch 17, file-search 17, file-watcher 12, tools 8,
+  code-mode-host 6, code-mode-protocol 6, code-mode 6).
+
+Recount after this round: remaining plain-identifier-pattern
+zero-argument [let x = recv.method();] absent 0 of 522, with the
+[mut]/tuple-pattern zero-argument method-call bindings (122 fresh)
+still in the [let] remainder as their own later family; body
+primary-lens remaining 43,476 of 64,250 registered by lens (let
+6,323, macro 11,181, if 4,867, match 1,502, for-loop 1,233, while
+117, loop 101, return 0, break 0, continue 0, [?] 5,795, [.await]
+6,995, async block 302, closure approx 5,012, unsafe block 48), plus
+the secondary expression lenses and the unpartitioned
+expression-statement layer from round 30.  Note the macro remainder
+still contains the assert-family occurrences already bodied as test
+assertion steps in earlier rounds, not subtracted, since this census
+registers occurrences, not renamed-body equivalence; likewise the
+inner [let]/[match]/[.await]/[?] and other occurrences inside these
+522 binding texts stay in their own lens remainders.  Sampled
+decisions (orchestrator [permission_profile =
+environment.permission_profile()] then [file_system_sandbox_policy =
+permissions.file_system_sandbox_policy()] in orchestrator.rs,
+deriving the profile and sandbox policy before the approval
+requirement is computed from them; apply-patch [policy_context =
+sandbox_context.policy_context()] in apply_patch.rs, deriving the
+policy context from the granted sandbox before the patch paths are
+checked against it; additional-permissions gate
+[permissions_preapproved = preapproved_permissions.is_some()] in
+handlers/mod.rs, binding [false] when no preapproval was stored so
+an absent grant never preapproves) match the bodied texts; no
+production deviation found this round.  Negative probes added: an
+argument-carrying call, a [mut] pattern, a tuple pattern, a chained
+receiver, a field receiver, a [self] receiver, a plain call, a path
+call, a fallible [?] tail, an [.await] tail, a let-else form and a
+string merely mentioning a method call are rejected by
+[is_zero_arg_method_call], the plain zero-argument shape is accepted,
+and the production [policy_check] binds [Forbidden] for
+[rm -rf /some/important/folder] even under an allow-all heuristic
+callback, with [checked_directory] yielding its value only on
+success and a missing directory an error before the name is bound
+(sandbox/approval standing probes, resident in selftest).  ococ
+overlap: OCaml method calls go through objects ([recv#method ()]) or
+module functions; there is no Rust dot-method receiver surface to
+reuse; registered only, no replacement.  Selftest +11 checks added
+(1,925 total).
+
 Completeness deepening round 68 (2026-12-26, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
