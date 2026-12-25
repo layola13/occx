@@ -1449,46 +1449,47 @@ let () =
                 ],
               "duplicate field `commandWindows`" );
             ( cmd [ ("async", Hooks.Json_null) ],
-              "invalid type for key `async`, expected a boolean" );
+              "invalid type: unit value, expected a boolean for key `async`" );
             ( cmd [ ("includeWorkspaceRoots", Hooks.Json_null) ],
-              "invalid type for key `includeWorkspaceRoots`, expected \
-               a boolean" );
+              "invalid type: unit value, expected a boolean for key \
+               `includeWorkspaceRoots`" );
             ( handler
                 [
                   ("type", Hooks.Json_string "command");
                   ("command", Hooks.Json_null);
                 ],
-              "invalid type for key `command`, expected a string" );
+              "invalid type: unit value, expected a string for key `command`" );
             ( handler [ ("command", Hooks.Json_string "x") ],
               "missing field `type`" );
             ( handler [ ("type", Hooks.Json_null) ],
-              "invalid type for key `type`, expected a string" );
+              "invalid type: unit value, expected a string for key `type`" );
             ( handler [ ("type", Hooks.Json_int 7L) ],
-              "invalid type for key `type`, expected a string" );
+              "invalid type: integer `7`, expected a string for key `type`" );
             ( mcp [ ("input", Hooks.Json_null) ],
-              "invalid type for key `input`, expected a map" );
+              "invalid type: unit value, expected a map for key `input`" );
             ( mcp [ ("input", Hooks.Json_array []) ],
-              "invalid type for key `input`, expected a map" );
+              "invalid type: sequence, expected a map for key `input`" );
             ( handler
                 [
                   ("type", Hooks.Json_string "mcp_tool");
                   ("server", Hooks.Json_null);
                   ("tool", Hooks.Json_string "t");
                 ],
-              "invalid type for key `server`, expected a string" );
+              "invalid type: unit value, expected a string for key `server`" );
           ]
         && List.for_all
              (fun (result, message) -> result = Error message)
              [
             ( Hooks.decode_hooks_file_json [ ("hooks", Hooks.Json_null) ],
-              "invalid type for key `hooks`" );
+              "invalid type: unit value, expected struct HookEventsToml for \
+               key `hooks`" );
             ( Hooks.decode_hooks_file_json
                 [
                   ( "hooks",
                     Hooks.Json_object
                       [ ("PreToolUse", Hooks.Json_null) ] );
                 ],
-              "invalid type for key `PreToolUse`, expected a sequence" );
+              "invalid type: unit value, expected a sequence for key `PreToolUse`" );
             ( Hooks.decode_hooks_file_json
                 [
                   ( "hooks",
@@ -1502,7 +1503,7 @@ let () =
                             ] );
                       ] );
                 ],
-              "invalid type for key `hooks`, expected a sequence" );
+              "invalid type: unit value, expected a sequence for key `hooks`" );
           ]
         && List.for_all
              (fun result -> Result.is_ok result)
@@ -1804,7 +1805,8 @@ let () =
          ( "type = 'command'\ncommand = 'echo hello'\nonFailure = 'Block'\n",
            "unknown variant `Block`" );
          ( "type = 'command'\ncommand = 'echo hello'\nonFailure = true\n",
-           "invalid type for key `onFailure`" );
+           "invalid type: boolean `true`, expected enum HookFailurePolicy \
+           for key `onFailure`" );
        ]
      && List.for_all
           (fun policy ->

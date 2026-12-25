@@ -7299,3 +7299,70 @@ HOME="" is treated as no home; valid/decode_ok boolean helpers
 remain where the exact value is already pinned by sibling
 assertions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 35 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: serde Unexpected value spelling on the JSON side
+(round 34's long-tail item; rounds 33/34 did the TOML side).
+74 new exact pins in one new check (45 cloud backend: fragment /
+managed-layers / delivered / bundle / config-file / user-settings /
+workspace-messages / voices / accounts decoders; 6 plugin archive
+download; 8 JWT claims incl. exp i64; 12 hook handler config;
+3 loader ModelsResponse), plus 12 existing misc hook pins updated
+from "invalid type for key `x`, expected ..." to the exact
+spelling.
+
+Production fixes from the deepened pins:
+- New Codex_config_cloud_bundle_delivery.json_unexpected (null =
+  unit value, floats spelled by f64 value not raw token, strings
+  Rust-Debug quoted) shared by cloud backend, plugin archive
+  download, JWT claims (serde_unexpected_of_json now delegates;
+  it spelled null "unit" and floats/strings raw) and loader
+  ModelsResponse; hook handler config gets the same spelling over
+  its own json_value (u64 above i64::MAX spells unsigned).
+- Cloud backend field errors carried no expected type and no
+  value ("invalid type for field `id`"); req/opt string, opt/
+  default bool, default string and the messages/voices/
+  commit_attribution_enabled arms now spell both.  The accounts
+  arm is the exact untagged-enum wording (RawAccounts).
+- Non-object input to a struct decoder was missing-field or a
+  silent default (config-file response, user settings, workspace
+  messages, accounts check all accepted e.g. `[]`/`null`); 14
+  decoders now return the serde struct error with the upstream
+  struct name (RawAccountsCheckResponse for accounts/check, whose
+  public AccountsCheckResponse is not the Deserialize type).
+- Hook onFailure / hooks-table / matcher-group arms named no
+  expected type; now enum HookFailurePolicy / struct
+  HookEventsToml / struct MatcherGroup.
+
+ococ overlap registration (registration only, no linking):
+serde Unexpected spelling has no verified ococ counterpart
+(round 33 registration stands); the appserver track's params
+unexpected helper is occx-internal, not ococ, and was not reused
+across tracks.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune build/runtest
+-j 2, separate build dir to avoid the shared lock): config_test
+249, upstream 147 (146 consistent / 1 drift / 0 blocked),
+requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: the requirements validator's field-level
+"invalid type for `x`, expected ..." wordings carry no Unexpected
+value; duplicate keys in a programmatically built raw table are
+not modeled as serde duplicate-field errors; Rust Debug
+grapheme-extend (combining mark) escaping and the datetime
+Unexpected spelling follow the config-decode convention rather
+than a verified toml-crate probe; BTreeMap-valued fields other
+than application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

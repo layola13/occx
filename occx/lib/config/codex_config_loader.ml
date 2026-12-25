@@ -1366,19 +1366,23 @@ let validate_config_load_semantics ~codex_home
                                         column %d"
                                        line column)
                                 else None
-                            | Some _ ->
+                            | Some value ->
                                 let line, column = end_position in
                                 parse_error
                                   (Printf.sprintf
-                                     "invalid type: expected a sequence \
-                                      at line %d column %d"
+                                     "invalid type: %s, expected a \
+                                      sequence at line %d column %d"
+                                     (Codex_config_cloud_bundle_delivery
+                                      .json_unexpected value)
                                      line column))
-                        | Ok _ ->
+                        | Ok value ->
                             let line, column = end_position in
                             parse_error
                               (Printf.sprintf
-                                 "invalid type: expected struct \
+                                 "invalid type: %s, expected struct \
                                   ModelsResponse at line %d column %d"
+                                 (Codex_config_cloud_bundle_delivery
+                                  .json_unexpected value)
                                  line column))
                     | _ -> Some (os_error resolved))
                 | _ -> None)));

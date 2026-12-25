@@ -342,23 +342,25 @@ let json_opt_string value name =
   match json_field value name with
   | None | Some C.Json_null -> Ok None
   | Some (C.Json_string s) -> Ok (Some s)
-  | Some _ ->
+  | Some value ->
       Error
         (Id_json
            ( Sj_data,
              Printf.sprintf
-               "invalid type for field `%s`, expected a string" name ))
+               "invalid type: %s, expected a string for field `%s`"
+               (C.json_unexpected value) name ))
 
 let json_opt_bool_default value name =
   match json_field value name with
   | None -> Ok false
   | Some (C.Json_bool b) -> Ok b
-  | Some _ ->
+  | Some value ->
       Error
         (Id_json
            ( Sj_data,
              Printf.sprintf
-               "invalid type for field `%s`, expected a boolean" name ))
+               "invalid type: %s, expected a boolean for field `%s`"
+               (C.json_unexpected value) name ))
 
 (* decode_jwt_payload envelope: split('.') takes the first three
    parts; header/payload/signature must each be present and
@@ -454,10 +456,15 @@ let parse_jwt_expiration jwt
           | None ->
               Error
                 (Id_json
-                   (Sj_data, "invalid type: floating point, expected i64")))
-      | Some _ ->
+                   ( Sj_data,
+                     Printf.sprintf "invalid type: %s, expected i64"
+                       (C.json_unexpected (C.Json_number raw)) )))
+      | Some value ->
           Error
-            (Id_json (Sj_data, "invalid type for field `exp`, expected i64")))
+            (Id_json
+               ( Sj_data,
+                 Printf.sprintf "invalid type: %s, expected i64"
+                   (C.json_unexpected value) )))
 
 (* parse_chatgpt_account_user_id: membership parsing is separate
    so a malformed optional membership disables local verification
@@ -1416,17 +1423,7 @@ let serde_json_error_display code input byte_offset =
 (* Unexpected-value spellings serde uses inside invalid type /
    invalid value: unit, boolean `true`, integer `1`,
    floating point `1.5`, string "x", map, sequence, ... *)
-let serde_unexpected_of_json = function
-  | C.Json_null -> "unit"
-  | C.Json_bool b -> Printf.sprintf "boolean `%s`" (string_of_bool b)
-  | C.Json_number raw ->
-      if contains_sub raw "." || contains_sub raw "e"
-         || contains_sub raw "E"
-      then Printf.sprintf "floating point `%s`" raw
-      else Printf.sprintf "integer `%s`" raw
-  | C.Json_string s -> Printf.sprintf "string \"%s\"" s
-  | C.Json_array _ -> "sequence"
-  | C.Json_object _ -> "map"
+let serde_unexpected_of_json = C.json_unexpected
 
 (* Malformed-input scanner mirroring serde_json read.rs decisions
    for the structural errors config payloads can hit.  Returns

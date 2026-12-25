@@ -83,6 +83,7 @@ module McpText = Codex_config.Codex_config_mcp_text_rendering
 module DoctorAsm = Codex_config.Codex_config_doctor_assembly
 module HomeDir = Codex_config.Codex_config_home_directory
 module EmaAuth = Codex_config.Codex_config_ema_authority
+module Hooks = Codex_config.Codex_config_hook_handler_config
 
 let failures = ref 0
 let checks = ref 0
@@ -6170,6 +6171,398 @@ all "inv" (fun src -> err src = gateway_err)
                  "invalid type: string \"a\\\"b\", expected a sequence for \
                   `hostname_patterns`"
          | Error _ -> false));
+
+
+  (* round 35: serde Unexpected value spelling on the JSON side
+     (round 34's long-tail item): cloud-backend fragments/settings/
+     messages/voices/accounts, plugin archive download, JWT claims,
+     hook handler config and loader ModelsResponse reported
+     "invalid type for field/key ..." or "invalid type: expected
+     ..." with no value; all now spell the value (null = unit
+     value, floats by f64 value, strings Rust-Debug quoted), and a
+     non-object where a struct is expected is the serde struct
+     error instead of missing-field/default.  74 exact pins. *)
+  check "round35 serde unexpected json decoders"
+    (let obj fields = Cloud.Json_object fields in
+     let num raw = Cloud.Json_number raw in
+     let str v = Cloud.Json_string v in
+     (* cloud backend fragments (5) *)
+     CB.delivered_fragment_of_json (obj [ ("id", num "7") ])
+     = Error "invalid type: integer `7`, expected a string for field `id`"
+     && CB.delivered_fragment_of_json
+          (obj [ ("id", str "a"); ("name", Cloud.Json_bool true) ])
+        = Error
+            "invalid type: boolean `true`, expected a string for field \
+             `name`"
+     && CB.delivered_fragment_of_json
+          (obj
+             [
+               ("id", str "a"); ("name", str "n"); ("contents", num "1.50");
+             ])
+        = Error
+            "invalid type: floating point `1.5`, expected a string for \
+             field `contents`"
+     && CB.delivered_fragment_of_json (obj [ ("id", Cloud.Json_null) ])
+        = Error "invalid type: unit value, expected a string for field `id`"
+     && CB.delivered_fragment_of_json (str "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             DeliveredTomlFragment"
+     (* fragments sequence (3) *)
+     && CB.fragments_of_json_strict (str "x")
+        = Error "invalid type: string \"x\", expected a sequence"
+     && CB.fragments_of_json_strict (obj [])
+        = Error "invalid type: map, expected a sequence"
+     && CB.fragments_of_json_strict Cloud.Json_null
+        = Error "invalid type: unit value, expected a sequence"
+     (* managed layers (3) *)
+     && CB.managed_layers_of_json
+          (obj [ ("baseline", str "x"); ("system_overlay", Cloud.Json_array []) ])
+        = Error "invalid type: string \"x\", expected a sequence"
+     && CB.managed_layers_of_json
+          (obj
+             [
+               ("baseline", Cloud.Json_array []); ("system_overlay", num "7");
+             ])
+        = Error "invalid type: integer `7`, expected a sequence"
+     && CB.managed_layers_of_json (Cloud.Json_array [])
+        = Error
+            "invalid type: sequence, expected struct DeliveredManagedLayers"
+     (* delivered config/requirements + bundle (8) *)
+     && CB.delivered_config_toml_of_json
+          (obj [ ("enterprise_managed", num "7") ])
+        = Error "invalid type: integer `7`, expected a sequence"
+     && CB.delivered_config_toml_of_json
+          (obj [ ("managed_layers", str "x") ])
+        = Error
+            "invalid type: string \"x\", expected struct \
+             DeliveredManagedLayers"
+     && CB.delivered_config_toml_of_json (Cloud.Json_bool true)
+        = Error
+            "invalid type: boolean `true`, expected struct \
+             DeliveredConfigToml"
+     && CB.delivered_requirements_toml_of_json
+          (obj [ ("enterprise_managed", Cloud.Json_bool false) ])
+        = Error "invalid type: boolean `false`, expected a sequence"
+     && CB.delivered_requirements_toml_of_json (num "7")
+        = Error
+            "invalid type: integer `7`, expected struct \
+             DeliveredRequirementsToml"
+     && CB.config_bundle_response_of_json (obj [ ("config_toml", num "7") ])
+        = Error
+            "invalid type: integer `7`, expected struct DeliveredConfigToml"
+     && CB.config_bundle_response_of_json
+          (obj [ ("requirements_toml", Cloud.Json_array []) ])
+        = Error
+            "invalid type: sequence, expected struct \
+             DeliveredRequirementsToml"
+     && CB.config_bundle_response_of_json (str "x")
+        = Error
+            "invalid type: string \"x\", expected struct ConfigBundleResponse"
+     (* config file response (4) *)
+     && CB.config_file_response_of_json (obj [ ("contents", num "7") ])
+        = Error
+            "invalid type: integer `7`, expected a string for field \
+             `contents`"
+     && CB.config_file_response_of_json (obj [ ("sha256", Cloud.Json_bool true) ])
+        = Error
+            "invalid type: boolean `true`, expected a string for field \
+             `sha256`"
+     && CB.config_file_response_of_json
+          (obj [ ("updated_at", Cloud.Json_array []) ])
+        = Error
+            "invalid type: sequence, expected a string for field \
+             `updated_at`"
+     && CB.config_file_response_of_json Cloud.Json_null
+        = Error
+            "invalid type: unit value, expected struct ConfigFileResponse"
+     (* user settings (2) *)
+     && CB.codex_user_settings_of_json
+          (obj [ ("commit_attribution_enabled", str "yes") ])
+        = Error
+            "invalid type: string \"yes\", expected a boolean for field \
+             `commit_attribution_enabled`"
+     && CB.codex_user_settings_of_json (Cloud.Json_array [])
+        = Error
+            "invalid type: sequence, expected struct \
+             CodexUserSettingsResponse"
+     (* workspace messages (7) *)
+     && CB.workspace_message_of_json (obj [ ("message_id", num "7") ])
+        = Error
+            "invalid type: integer `7`, expected a string for field \
+             `message_id`"
+     && CB.workspace_message_of_json
+          (obj
+             [
+               ("message_id", str "m");
+               ("message_type", Cloud.Json_bool true);
+             ])
+        = Error
+            "invalid type: boolean `true`, expected a string for field \
+             `message_type`"
+     && CB.workspace_message_of_json
+          (obj
+             [
+               ("message_id", str "m");
+               ("message_type", str "headline");
+               ("message_body", str "b");
+               ("created_at", num "1.5");
+             ])
+        = Error
+            "invalid type: floating point `1.5`, expected a string for \
+             field `created_at`"
+     && CB.workspace_message_of_json (str "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             CodexWorkspaceMessage"
+     && CB.workspace_messages_of_json (obj [ ("messages", str "x") ])
+        = Error
+            "invalid type: string \"x\", expected a sequence for field \
+             `messages`"
+     && CB.workspace_messages_of_json
+          (obj [ ("messages", Cloud.Json_array [ num "7" ]) ])
+        = Error
+            "invalid type: integer `7`, expected struct \
+             CodexWorkspaceMessage"
+     && CB.workspace_messages_of_json (Cloud.Json_bool false)
+        = Error
+            "invalid type: boolean `false`, expected struct \
+             CodexWorkspaceMessagesResponse"
+     (* voices (6) *)
+     && CB.voice_settings_of_json
+          (obj [ ("selected", num "7"); ("voices", Cloud.Json_array []) ])
+        = Error
+            "invalid type: integer `7`, expected a string for field \
+             `selected`"
+     && CB.voice_settings_of_json
+          (obj [ ("selected", str "v"); ("voices", str "x") ])
+        = Error
+            "invalid type: string \"x\", expected a sequence for field \
+             `voices`"
+     && CB.voice_option_of_json (obj [ ("voice", Cloud.Json_bool true) ])
+        = Error
+            "invalid type: boolean `true`, expected a string for field \
+             `voice`"
+     && CB.voice_option_of_json
+          (obj [ ("voice", str "v"); ("name", num "7") ])
+        = Error
+            "invalid type: integer `7`, expected a string for field `name`"
+     && CB.voice_settings_of_json (Cloud.Json_array [])
+        = Error "invalid type: sequence, expected struct VoiceSettings"
+     && CB.voice_option_of_json Cloud.Json_null
+        = Error "invalid type: unit value, expected struct VoiceOption"
+     (* accounts (7) *)
+     && CB.accounts_check_of_json (obj [ ("accounts", str "x") ])
+        = Error "data did not match any variant of untagged enum RawAccounts"
+     && CB.account_entry_of_json (obj [ ("id", num "7") ])
+        = Error "invalid type: integer `7`, expected a string for field `id`"
+     && CB.account_entry_of_json
+          (obj [ ("id", str "a"); ("is_deactivated", str "yes") ])
+        = Error
+            "invalid type: string \"yes\", expected a boolean for field \
+             `is_deactivated`"
+     && CB.account_entry_of_json
+          (obj [ ("id", str "a"); ("structure", num "7") ])
+        = Error
+            "invalid type: integer `7`, expected a string for field \
+             `structure`"
+     && CB.account_entry_of_json
+          (obj [ ("id", str "a"); ("enable_account_switching", str "yes") ])
+        = Error
+            "invalid type: string \"yes\", expected a boolean for field \
+             `enable_account_switching`"
+     && CB.accounts_check_of_json (Cloud.Json_array [])
+        = Error
+            "invalid type: sequence, expected struct RawAccountsCheckResponse"
+     && CB.account_entry_of_json (str "x")
+        = Error "invalid type: string \"x\", expected struct AccountEntry"
+     (* plugin archive download (6) *)
+     && Bundle.archive_download_of_json
+          (obj [ ("bundle_download_url", num "7") ])
+        = Error
+            "invalid type: integer `7`, expected a string for \
+             bundle_download_url"
+     && Bundle.archive_download_of_json
+          (obj [ ("bundle_download_url", Cloud.Json_bool true) ])
+        = Error
+            "invalid type: boolean `true`, expected a string for \
+             bundle_download_url"
+     && Bundle.archive_download_of_json
+          (obj [ ("bundle_download_url", Cloud.Json_array []) ])
+        = Error
+            "invalid type: sequence, expected a string for \
+             bundle_download_url"
+     && Bundle.archive_download_of_json (str "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             RemotePluginArchiveDownload"
+     && Bundle.archive_download_of_json (num "7")
+        = Error
+            "invalid type: integer `7`, expected struct \
+             RemotePluginArchiveDownload"
+     && Bundle.archive_download_of_json Cloud.Json_null
+        = Error
+            "invalid type: unit value, expected struct \
+             RemotePluginArchiveDownload"
+     (* JWT claims (8) *)
+     && Live.parse_chatgpt_jwt_claims "h.eyJlbWFpbCI6N30.s"
+        = Error
+            (Live.Id_json
+               ( Live.Sj_data,
+                 "invalid type: integer `7`, expected a string for field \
+                  `email`" ))
+     && Live.parse_chatgpt_jwt_claims
+          "h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL3Byb2ZpbGUiOnsiZW1haWwiOnRydWV9fQ.s"
+        = Error
+            (Live.Id_json
+               ( Live.Sj_data,
+                 "invalid type: boolean `true`, expected a string for \
+                  field `email`" ))
+     && Live.parse_chatgpt_jwt_claims
+          "h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOjd9fQ.s"
+        = Error
+            (Live.Id_json
+               ( Live.Sj_data,
+                 "invalid type: integer `7`, expected a string for field \
+                  `chatgpt_plan_type`" ))
+     && Live.parse_chatgpt_jwt_claims
+          "h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lzX2ZlZHJhbXAiOiJ5ZXMifX0.s"
+        = Error
+            (Live.Id_json
+               ( Live.Sj_data,
+                 "invalid type: string \"yes\", expected a boolean for \
+                  field `chatgpt_account_is_fedramp`" ))
+     && Live.parse_jwt_expiration "h.eyJleHAiOiJhXCJiIn0.s"
+        = Error
+            (Live.Id_json
+               (Live.Sj_data, "invalid type: string \"a\\\"b\", expected i64"))
+     && Live.parse_jwt_expiration "h.eyJleHAiOjEuNX0.s"
+        = Error
+            (Live.Id_json
+               (Live.Sj_data, "invalid type: floating point `1.5`, expected i64"))
+     && Live.parse_jwt_expiration "h.eyJleHAiOnRydWV9.s"
+        = Error
+            (Live.Id_json
+               (Live.Sj_data, "invalid type: boolean `true`, expected i64"))
+     && Live.parse_jwt_expiration "h.eyJleHAiOltdfQ.s"
+        = Error
+            (Live.Id_json (Live.Sj_data, "invalid type: sequence, expected i64"))
+     (* hook handler config (12) *)
+     && (let cmd extra =
+           Hooks.decode_handler_json
+             (("type", Hooks.Json_string "command")
+              :: ("command", Hooks.Json_string "x") :: extra)
+         in
+         cmd [ ("timeout", Hooks.Json_string "30") ]
+         = Error
+             "invalid type: string \"30\", expected u64 for key `timeout`"
+         && cmd [ ("timeout", Hooks.Json_float 1.5) ]
+            = Error
+                "invalid type: floating point `1.5`, expected u64 for key \
+                 `timeout`"
+         && cmd [ ("timeout", Hooks.Json_int (-1L)) ]
+            = Error
+                "invalid type: integer `-1`, expected u64 for key `timeout`"
+         && cmd [ ("async", Hooks.Json_string "yes") ]
+            = Error
+                "invalid type: string \"yes\", expected a boolean for key \
+                 `async`"
+         && cmd [ ("statusMessage", Hooks.Json_int 7L) ]
+            = Error
+                "invalid type: integer `7`, expected a string for key \
+                 `statusMessage`"
+         && cmd [ ("onFailure", Hooks.Json_int 7L) ]
+            = Error
+                "invalid type: integer `7`, expected enum \
+                 HookFailurePolicy for key `onFailure`"
+         && cmd [ ("additionalContextLimit", Hooks.Json_string "x") ]
+            = Error
+                "invalid type: string \"x\", expected u64 for key \
+                 `additionalContextLimit`")
+     && Hooks.decode_hooks_file_json
+          [
+            ( "hooks",
+              Hooks.Json_object
+                [
+                  ( "PreToolUse",
+                    Hooks.Json_array
+                      [ Hooks.Json_object [ ("matcher", Hooks.Json_int 7L) ] ]
+                  );
+                ] );
+          ]
+        = Error
+            "invalid type: integer `7`, expected a string for key `matcher`"
+     && Hooks.decode_hooks_file_json
+          [
+            ( "hooks",
+              Hooks.Json_object
+                [
+                  ( "PreToolUse",
+                    Hooks.Json_array
+                      [
+                        Hooks.Json_object
+                          [
+                            ( "hooks",
+                              Hooks.Json_array [ Hooks.Json_string "x" ] );
+                          ];
+                      ] );
+                ] );
+          ]
+        = Error
+            "invalid type: string \"x\", expected a map for hook handler"
+     && Hooks.decode_hooks_file_json
+          [
+            ( "hooks",
+              Hooks.Json_object
+                [ ("PreToolUse", Hooks.Json_array [ Hooks.Json_int 7L ]) ] );
+          ]
+        = Error "invalid type: integer `7`, expected struct MatcherGroup"
+     && Hooks.decode_hooks_file_json [ ("description", Hooks.Json_int 7L) ]
+        = Error
+            "invalid type: integer `7`, expected a string for key \
+             `description`"
+     && (match T.parse "managed_dir = 7\n" with
+         | Ok v ->
+             Hooks.decode_managed_hooks_requirements_toml v
+             = Error
+                 "invalid type: integer `7`, expected a string for key \
+                  `managed_dir`"
+         | Error _ -> false)
+     (* loader ModelsResponse (3) *)
+     && (let path = Filename.concat tmp "models-r35.json" in
+         let semantic contents =
+           write path contents;
+           match
+             T.parse (Printf.sprintf "model_catalog_json = \"%s\"\n" path)
+           with
+           | Ok v -> (
+               match Ty.decode v with
+               | Ok cfg ->
+                   L.validate_config_load_semantics ~codex_home:tmp cfg
+               | Error e -> Error e.Ty.message)
+           | Error e -> Error e.T.message
+         in
+         semantic "{\"models\":\"x\"}"
+         = Error
+             (Printf.sprintf
+                "failed to parse model_catalog_json path `%s` as JSON: \
+                 invalid type: string \"x\", expected a sequence at line 1 \
+                 column 14"
+                path)
+         && semantic "[]"
+            = Error
+                (Printf.sprintf
+                   "failed to parse model_catalog_json path `%s` as JSON: \
+                    invalid type: sequence, expected struct ModelsResponse \
+                    at line 1 column 2"
+                   path)
+         && semantic "\"x\""
+            = Error
+                (Printf.sprintf
+                   "failed to parse model_catalog_json path `%s` as JSON: \
+                    invalid type: string \"x\", expected struct \
+                    ModelsResponse at line 1 column 3"
+                   path)));
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

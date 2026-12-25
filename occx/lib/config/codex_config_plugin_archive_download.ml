@@ -341,8 +341,12 @@ let archive_download_of_json = function
             match List.assoc_opt "bundle_download_url" fields with
             | None | Some Cloud.Json_null -> Ok None
             | Some (Cloud.Json_string url) -> Ok (Some url)
-            | Some _ ->
-                Error "invalid type: expected a string for bundle_download_url"
+            | Some value ->
+                Error
+                  (Printf.sprintf
+                     "invalid type: %s, expected a string for \
+                      bundle_download_url"
+                     (Cloud.json_unexpected value))
           in
           (match url with
           | Error e -> Error e
@@ -365,7 +369,11 @@ let archive_download_of_json = function
                     | None -> Signing_absent
                     | Some value -> archive_verification_of_json value);
                 })))
-  | _ -> Error "invalid type: expected struct RemotePluginArchiveDownload"
+  | value ->
+      Error
+        (Printf.sprintf
+           "invalid type: %s, expected struct RemotePluginArchiveDownload"
+           (Cloud.json_unexpected value))
 
 (* Serialize: only bundle_download_url is emitted (null when None);
    size, diagnostic, release id and signing are skip_serializing,

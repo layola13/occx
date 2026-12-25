@@ -252,26 +252,45 @@ type 'a decode_result = ('a, string) result
 
 let field obj name = C.json_get name obj
 
+(* Round 35: serde Unexpected value spelling on the JSON side
+   (the TOML side was rounds 33/34); the field suffix is the occx
+   convention those rounds kept.  A non-object where a struct is
+   expected is the serde struct error, not missing-field/default. *)
+let invalid_field value name expected =
+  Error
+    (Printf.sprintf "invalid type: %s, expected %s for field `%s`"
+       (C.json_unexpected value) expected name)
+
+let struct_guard name = function
+  | C.Json_object _ -> Ok ()
+  | value ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected struct %s"
+           (C.json_unexpected value) name)
+
 let req_string obj name : string decode_result =
   match field obj name with
   | Some (C.Json_string s) -> Ok s
-  | Some _ -> Error (Printf.sprintf "invalid type for field `%s`" name)
+  | Some value -> invalid_field value name "a string"
   | None -> Error (Printf.sprintf "missing field `%s`" name)
 
 let opt_string obj name : string option decode_result =
   match field obj name with
   | None | Some C.Json_null -> Ok None
   | Some (C.Json_string s) -> Ok (Some s)
-  | Some _ -> Error (Printf.sprintf "invalid type for field `%s`" name)
+  | Some value -> invalid_field value name "a string"
 
 let delivered_fragment_of_json value : delivered_toml_fragment decode_result =
-  match
+  match struct_guard "DeliveredTomlFragment" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match
     (req_string value "id", req_string value "name",
      req_string value "contents")
   with
-  | Ok id, Ok name, Ok contents ->
-      Ok (delivered_toml_fragment_new id name contents)
-  | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e
+      | Ok id, Ok name, Ok contents ->
+          Ok (delivered_toml_fragment_new id name contents)
+      | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e)
 
 let fragments_of_json_strict value
     : delivered_toml_fragment list decode_result =
@@ -285,10 +304,16 @@ let fragments_of_json_strict value
             | Error e -> Error e)
       in
       go [] items
-  | _ -> Error "invalid type: expected a sequence"
+  | value ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected a sequence"
+           (C.json_unexpected value))
 
 let managed_layers_of_json value : delivered_managed_layers decode_result =
-  match (field value "baseline", field value "system_overlay") with
+  match struct_guard "DeliveredManagedLayers" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match (field value "baseline", field value "system_overlay") with
   | None, _ -> Error "missing field `baseline`"
   | _, None -> Error "missing field `system_overlay`"
   | Some baseline, Some overlay -> (
@@ -297,7 +322,7 @@ let managed_layers_of_json value : delivered_managed_layers decode_result =
          fragments_of_json_strict overlay)
       with
       | Ok b, Ok o -> Ok (delivered_managed_layers_new b o)
-      | Error e, _ | _, Error e -> Error e)
+      | Error e, _ | _, Error e -> Error e))
 
 (* double_option field decode *)
 let double_option obj name decode : 'a option option decode_result =
@@ -311,17 +336,23 @@ let double_option obj name decode : 'a option option decode_result =
 
 let delivered_config_toml_of_json value
     : delivered_config_toml decode_result =
-  match
+  match struct_guard "DeliveredConfigToml" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match
     ( double_option value "enterprise_managed" fragments_of_json_strict,
       double_option value "managed_layers" managed_layers_of_json )
   with
   | Ok em, Ok ml ->
       Ok { config_enterprise_managed = em; config_managed_layers = ml }
-  | Error e, _ | _, Error e -> Error e
+  | Error e, _ | _, Error e -> Error e)
 
 let delivered_requirements_toml_of_json value
     : delivered_requirements_toml decode_result =
-  match
+  match struct_guard "DeliveredRequirementsToml" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match
     ( double_option value "enterprise_managed" fragments_of_json_strict,
       double_option value "managed_layers" managed_layers_of_json )
   with
@@ -331,28 +362,34 @@ let delivered_requirements_toml_of_json value
           requirements_enterprise_managed = em;
           requirements_managed_layers = ml;
         }
-  | Error e, _ | _, Error e -> Error e
+  | Error e, _ | _, Error e -> Error e)
 
 let config_bundle_response_of_json value : config_bundle_response decode_result
     =
-  match
+  match struct_guard "ConfigBundleResponse" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match
     ( double_option value "config_toml" delivered_config_toml_of_json,
       double_option value "requirements_toml"
         delivered_requirements_toml_of_json )
   with
   | Ok ct, Ok rt ->
       Ok { bundle_config_toml = ct; bundle_requirements_toml = rt }
-  | Error e, _ | _, Error e -> Error e
+  | Error e, _ | _, Error e -> Error e)
 
 let config_file_response_of_json value : config_file_response decode_result =
-  match
+  match struct_guard "ConfigFileResponse" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match
     ( opt_string value "contents", opt_string value "sha256",
       opt_string value "updated_at", opt_string value "updated_by_user_id" )
   with
   | Ok c, Ok s, Ok u, Ok by -> Ok (config_file_response_new c s u by)
   | Error e, _, _, _ | _, Error e, _, _ | _, _, Error e, _
   | _, _, _, Error e ->
-      Error e
+      Error e)
 
 (* serialize: skip_serializing_if Option::is_none (absent only) *)
 let fragment_to_json f =
@@ -809,10 +846,14 @@ let codex_user_settings_default = { commit_attribution_enabled = false }
 
 let codex_user_settings_of_json value
     : codex_user_settings_response decode_result =
-  match field value "commit_attribution_enabled" with
-  | None -> Ok codex_user_settings_default
-  | Some (C.Json_bool b) -> Ok { commit_attribution_enabled = b }
-  | Some _ -> Error "invalid type for field `commit_attribution_enabled`"
+  match struct_guard "CodexUserSettingsResponse" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match field value "commit_attribution_enabled" with
+      | None -> Ok codex_user_settings_default
+      | Some (C.Json_bool b) -> Ok { commit_attribution_enabled = b }
+      | Some v ->
+          invalid_field v "commit_attribution_enabled" "a boolean")
 
 let get_user_settings client ~transport ~auth_headers
     : (codex_user_settings_response, request_error) result =
@@ -858,7 +899,10 @@ type codex_workspace_messages_response = {
 }
 
 let workspace_message_of_json value : codex_workspace_message decode_result =
-  match
+  match struct_guard "CodexWorkspaceMessage" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match
     ( req_string value "message_id", req_string value "message_type",
       req_string value "message_body", opt_string value "created_at",
       opt_string value "archived_at" )
@@ -874,11 +918,14 @@ let workspace_message_of_json value : codex_workspace_message decode_result =
         }
   | Error e, _, _, _, _ | _, Error e, _, _, _ | _, _, Error e, _, _
   | _, _, _, Error e, _ | _, _, _, _, Error e ->
-      Error e
+      Error e)
 
 let workspace_messages_of_json value
     : codex_workspace_messages_response decode_result =
-  match field value "messages" with
+  match struct_guard "CodexWorkspaceMessagesResponse" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match field value "messages" with
   | None -> Ok { workspace_messages = [] }
   | Some (C.Json_array items) ->
       let rec go acc = function
@@ -889,7 +936,7 @@ let workspace_messages_of_json value
             | Error e -> Error e)
       in
       go [] items
-  | Some _ -> Error "invalid type for field `messages`"
+  | Some v -> invalid_field v "messages" "a sequence")
 
 (* VoiceSettings / VoiceOption (settings surface) *)
 type voice_option = {
@@ -906,7 +953,10 @@ type voice_settings = {
 }
 
 let voice_option_of_json value : voice_option decode_result =
-  match
+  match struct_guard "VoiceOption" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match
     ( req_string value "voice", opt_string value "name",
       opt_string value "description", opt_string value "accent",
       opt_string value "preview_url" )
@@ -922,10 +972,13 @@ let voice_option_of_json value : voice_option decode_result =
         }
   | Error e, _, _, _, _ | _, Error e, _, _, _ | _, _, Error e, _, _
   | _, _, _, Error e, _ | _, _, _, _, Error e ->
-      Error e
+      Error e)
 
 let voice_settings_of_json value : voice_settings decode_result =
-  match (req_string value "selected", field value "voices") with
+  match struct_guard "VoiceSettings" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match (req_string value "selected", field value "voices") with
   | Error e, _ -> Error e
   | _, None -> Error "missing field `voices`"
   | Ok selected, Some (C.Json_array items) ->
@@ -937,7 +990,7 @@ let voice_settings_of_json value : voice_settings decode_result =
             | Error e -> Error e)
       in
       go [] items
-  | Ok _, Some _ -> Error "invalid type for field `voices`"
+  | Ok _, Some v -> invalid_field v "voices" "a sequence")
 
 (* AccountsCheckResponse / AccountEntry.
    plan_type is the workspace SKU (protocol auth PlanType): missing
@@ -977,19 +1030,19 @@ let opt_bool obj name : bool option decode_result =
   match field obj name with
   | None | Some C.Json_null -> Ok None
   | Some (C.Json_bool b) -> Ok (Some b)
-  | Some _ -> Error (Printf.sprintf "invalid type for field `%s`" name)
+  | Some value -> invalid_field value name "a boolean"
 
 let default_bool obj name : bool decode_result =
   match field obj name with
   | None -> Ok false
   | Some (C.Json_bool b) -> Ok b
-  | Some _ -> Error (Printf.sprintf "invalid type for field `%s`" name)
+  | Some value -> invalid_field value name "a boolean"
 
 let default_string obj name : string decode_result =
   match field obj name with
   | None -> Ok ""
   | Some (C.Json_string s) -> Ok s
-  | Some _ -> Error (Printf.sprintf "invalid type for field `%s`" name)
+  | Some value -> invalid_field value name "a string"
 
 (* alias = "enableAccountSwitching" *)
 let enable_account_switching_of_json obj =
@@ -1031,7 +1084,10 @@ let account_entry_fields obj ~id =
       Error e
 
 let account_entry_of_json value : account_entry decode_result =
-  match req_string value "id" with
+  match struct_guard "AccountEntry" value with
+  | Error e -> Error e
+  | Ok () -> (
+      match req_string value "id" with
   | Error e -> Error e
   | Ok id -> (
       match
@@ -1056,13 +1112,16 @@ let account_entry_of_json value : account_entry decode_result =
               profile_picture_url = picture;
               structure;
             }
-      | Error e, _ | _, Error e -> Error e)
+      | Error e, _ | _, Error e -> Error e))
 
 (* RawAccounts untagged: List or legacy Map.  The legacy map may
    include a duplicate "default" entry; real members omitted from
    ordering would otherwise disappear before policy sees them, so
    inventory_complete is computed exactly as upstream. *)
 let accounts_check_of_json value : accounts_check_response decode_result =
+  match struct_guard "RawAccountsCheckResponse" value with
+  | Error e -> Error e
+  | Ok () ->
   let ordering =
     match field value "account_ordering" with
     | Some (C.Json_array items) ->
@@ -1184,7 +1243,8 @@ let accounts_check_of_json value : accounts_check_response decode_result =
           account_ordering = ordering;
           default_account_id;
         }
-  | Some _ -> Error "invalid type for field `accounts`"
+  | Some _ ->
+      Error "data did not match any variant of untagged enum RawAccounts"
 
 (* get_accounts_check: bootstrap GET; decode failure wording is the
    fixed "Invalid accounts response." (not decode_json's). *)

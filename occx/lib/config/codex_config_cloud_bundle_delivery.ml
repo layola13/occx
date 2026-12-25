@@ -634,6 +634,29 @@ type json_value =
   | Json_array of json_value list
   | Json_object of (string * json_value) list
 
+(* serde::de::Unexpected Display as serde_json reports it in
+   "invalid type: <unexpected>, expected ...": null is the unit
+   value, a float is spelled by its f64 value (not the raw token),
+   a string is Rust-Debug quoted, arrays/objects are sequence/map.
+   Round 35: the JSON-side config decoders share this spelling,
+   mirroring Codex_toml.unexpected on the TOML side. *)
+let json_unexpected = function
+  | Json_null -> "unit value"
+  | Json_bool b -> Printf.sprintf "boolean `%b`" b
+  | Json_number raw ->
+      if
+        String.contains raw '.' || String.contains raw 'e'
+        || String.contains raw 'E'
+      then
+        Printf.sprintf "floating point `%s`"
+          (match float_of_string_opt raw with
+           | Some f -> T.rust_float_display f
+           | None -> raw)
+      else Printf.sprintf "integer `%s`" raw
+  | Json_string s -> "string " ^ T.rust_debug_string s
+  | Json_array _ -> "sequence"
+  | Json_object _ -> "map"
+
 let json_escape buf s =
   Buffer.add_char buf '"';
   String.iter

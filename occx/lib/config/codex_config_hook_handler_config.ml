@@ -101,6 +101,24 @@ let rec json_of_toml = function
 
 type lookup = string -> json_value option
 
+(* Round 35: serde Unexpected value spelling (JSON null is the
+   unit value; a u64 above i64::MAX spells its unsigned value). *)
+let json_unexpected = function
+  | Json_null -> "unit value"
+  | Json_bool b -> Printf.sprintf "boolean `%b`" b
+  | Json_int i -> Printf.sprintf "integer `%Ld`" i
+  | Json_uint bits -> Printf.sprintf "integer `%Lu`" bits
+  | Json_float f ->
+      Printf.sprintf "floating point `%s`" (T.rust_float_display f)
+  | Json_string s -> "string " ^ T.rust_debug_string s
+  | Json_array _ -> "sequence"
+  | Json_object _ -> "map"
+
+let invalid_key value key expected =
+  Error
+    (Printf.sprintf "invalid type: %s, expected %s for key `%s`"
+       (json_unexpected value) expected key)
+
 let lookup_of_json entries key = List.assoc_opt key entries
 
 let lookup_of_toml raw key =
@@ -110,8 +128,7 @@ let opt_string lookup key =
   match lookup key with
   | None | Some Json_null -> Ok None
   | Some (Json_string s) -> Ok (Some s)
-  | Some _ ->
-      Error (Printf.sprintf "invalid type for key `%s`, expected a string" key)
+  | Some value -> invalid_key value key "a string"
 
 let req_string lookup key =
   (* required String: absent is missing-field, JSON null is a type
@@ -119,8 +136,7 @@ let req_string lookup key =
   match lookup key with
   | None -> Error (Printf.sprintf "missing field `%s`" key)
   | Some (Json_string s) -> Ok s
-  | Some _ ->
-      Error (Printf.sprintf "invalid type for key `%s`, expected a string" key)
+  | Some value -> invalid_key value key "a string"
 
 let bool_or_false lookup key =
   (* plain bool with #[serde(default)]: absent defaults, JSON null
@@ -128,18 +144,14 @@ let bool_or_false lookup key =
   match lookup key with
   | None -> Ok false
   | Some (Json_bool b) -> Ok b
-  | Some _ ->
-      Error
-        (Printf.sprintf "invalid type for key `%s`, expected a boolean" key)
+  | Some value -> invalid_key value key "a boolean"
 
 let opt_u64 lookup key =
   match lookup key with
   | None | Some Json_null -> Ok None
   | Some (Json_int i) when i >= 0L -> Ok (Some i)
   | Some (Json_uint bits) when bits >= 0L -> Ok (Some bits)
-  | Some _ ->
-      Error
-        (Printf.sprintf "invalid type for key `%s`, expected u64" key)
+  | Some value -> invalid_key value key "u64"
 
 let opt_usize lookup key =
   match opt_u64 lookup key with
@@ -154,7 +166,7 @@ let opt_failure_policy lookup =
       match failure_policy_of_string s with
       | Some p -> Ok (Some p)
       | None -> Error (Printf.sprintf "unknown variant `%s`" s))
-  | Some _ -> Error "invalid type for key `onFailure`"
+  | Some value -> invalid_key value "onFailure" "enum HookFailurePolicy"
 
 let decode_handler lookup =
   match lookup "type" with
@@ -208,7 +220,7 @@ let decode_handler lookup =
                 entries
             then Ok entries
             else Error "MCP hook input must be representable as TOML"
-        | Some _ -> Error "invalid type for key `input`, expected a map"
+        | Some value -> invalid_key value "input" "a map"
       in
       let* timeout_sec = opt_u64 lookup "timeout" in
       let* status_message = opt_string lookup "statusMessage" in
@@ -236,7 +248,7 @@ let decode_handler lookup =
   | Some (Json_string other) ->
       Error (Printf.sprintf "unknown variant `%s`" other)
   | None -> Error "missing field `type`"
-  | Some _ -> Error "invalid type for key `type`, expected a string"
+  | Some value -> invalid_key value "type" "a string"
 
 let decode_handler_toml raw = decode_handler (lookup_of_toml raw)
 let decode_handler_json entries = decode_handler (lookup_of_json entries)
@@ -253,9 +265,13 @@ let decode_group lookup =
             match item with
             | Json_object entries ->
                 Result.map (fun h -> acc @ [ h ]) (decode_handler_json entries)
-            | _ -> Error "invalid type for hook handler, expected a map")
+            | value ->
+                Error
+                  (Printf.sprintf
+                     "invalid type: %s, expected a map for hook handler"
+                     (json_unexpected value)))
           (Ok []) items
-    | Some _ -> Error "invalid type for key `hooks`, expected a sequence"
+    | Some value -> invalid_key value "hooks" "a sequence"
   in
   Ok { matcher; hooks }
 
@@ -278,14 +294,15 @@ let decode_events lookup =
                     Result.map
                       (fun g -> acc @ [ g ])
                       (decode_group (lookup_of_json entries))
-                | _ -> Error "invalid type for matcher group, expected a map")
+                | value ->
+                    Error
+                      (Printf.sprintf
+                         "invalid type: %s, expected struct MatcherGroup"
+                         (json_unexpected value)))
               (Ok []) groups
           in
           Ok (acc @ [ (event, groups) ])
-      | Some _ ->
-          Error
-            (Printf.sprintf
-               "invalid type for key `%s`, expected a sequence" event))
+      | Some value -> invalid_key value event "a sequence")
     (Ok []) hook_event_names
 
 let decode_events_toml raw = decode_events (lookup_of_toml raw)
@@ -321,7 +338,7 @@ let decode_hooks_file_json entries =
         match lookup "hooks" with
         | None -> decode_events_json []
         | Some (Json_object event_entries) -> decode_events_json event_entries
-        | Some _ -> Error "invalid type for key `hooks`"
+        | Some value -> invalid_key value "hooks" "struct HookEventsToml"
       in
       Ok { description; hooks }
 
