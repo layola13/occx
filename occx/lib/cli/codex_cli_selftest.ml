@@ -3527,6 +3527,13 @@ let () =
     (Live_test_helper_exclamation_surface
      .live_helper_exclamation_goldens_check ());
   List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper angle surface: " ^ name)
+        ok)
+    (Live_test_helper_angle_surface
+     .live_helper_angle_goldens_check ());
+  List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;

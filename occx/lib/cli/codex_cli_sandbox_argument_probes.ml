@@ -107,6 +107,36 @@ let probes () =
     ( "approval not an exec flag",
       is_error_with [ "exec"; "-a"; "never"; "hi" ]
         "error: unexpected argument '-a' found" );
+    (* parameter differential: changing -s/-a/-c must
+       change the parsed result (bridge regression guard) *)
+    ( "differential sandbox value changes result",
+      one [ "-s"; "read-only"; "hi" ] "sandbox_mode"
+      <> one [ "-s"; "workspace-write"; "hi" ] "sandbox_mode"
+      && one [ "-s"; "workspace-write"; "hi" ] "sandbox_mode"
+         <> one [ "-s"; "danger-full-access"; "hi" ]
+              "sandbox_mode" );
+    ( "differential approval value changes result",
+      one [ "-a"; "on-request"; "hi" ] "approval_policy"
+      <> one [ "-a"; "never"; "hi" ] "approval_policy" );
+    ( "differential config override value changes result",
+      (match
+         ( parsed [ "-c"; "model=alpha"; "hi" ],
+           parsed [ "-c"; "model=beta"; "hi" ] )
+       with
+       | Some m, Some n ->
+           Clap.get_all m "raw_overrides"
+           <> Clap.get_all n "raw_overrides"
+           && Clap.get_all m "raw_overrides" <> []
+       | _ -> false) );
+    ( "differential config override key changes result",
+      (match
+         ( parsed [ "-c"; "model=alpha"; "hi" ],
+           parsed [ "-c"; "other=alpha"; "hi" ] )
+       with
+       | Some m, Some n ->
+           Clap.get_all m "raw_overrides"
+           <> Clap.get_all n "raw_overrides"
+       | _ -> false) );
     (* --full-auto removed upstream: unexpected argument, both levels *)
     ( "full-auto removed root",
       is_error_with [ "--full-auto"; "hi" ]

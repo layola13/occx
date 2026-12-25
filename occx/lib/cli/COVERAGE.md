@@ -8958,3 +8958,111 @@ live-test surface); helper exclamation data is
 upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 63: live-test helper-body angle-bracket surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-62 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand and
+exclamation surfaces, but no round registered the
+angle-bracket characters the 141 helper fns themselves
+spell -- the turbofish opens round 48 counted from the
+type side, the ordering comparisons round 40 counted
+as operators and the fat-arrow halves round 57 counted
+from the equals side.  Independently re-extracted from
+upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included; the fn census reconciles
+exactly 565 = 424 cases + 141 helpers, the row set and
+order equal the round-20 Helper_fn set and the round-62
+rows with async agreement; extractor validated against
+known totals ? 580, ! 464, & 496, | 317 before use):
+195 entries in 26 helpers, the other 115 spelling
+none.  Async-led: 16 of 55 async helpers carry 164
+entries against 10 of 86 sync carrying 31.  Domains
+integration 164/16, exec 28/8, support 3/2, doctor
+0/0; 39 files define helpers, 16 carry entries; max
+76 in worktree_start_and_fork, then daemon_startup 32
+-- the two hold 108 of the 195.  Turbofish_open_angle
+35 in 10 (collect 18, Ok 11, from_slice/parse/from_str
+2 each; arg:_ 11, Vec 7, String 6), Generic_open_angle
+31 in 11 (Vec 15, Result 6, BTreeMap 5, HashMap 4,
+VecDeque 1; arg:_ 19), Generic_close_angle 66 in 16
+stack-paired with the 35+31 opens (next open-paren 34,
+equals 15, close-angle 15; no close before question or
+dot), Fat_arrow_angle 54 in 12 (recv 7, literal-pattern
+5, SlowReplacement 3; next open-brace 16, word:Some 6;
+one insta with_settings snapshot_path arm),
+Comparison_angle 9 in 5 (>= 5, > 2, < and <= 1 each;
+no shift, chained comparison or return arrow anywhere).
+48 distinct subjects, collect 36 the mode; 40 distinct
+details, next:open-paren 36 the mode.  Brace depth 0
+holds 47, 1 holds 52, 2 holds 45, 3 holds 18, 4 holds
+10, 5 holds 12, 6 holds 3, 7 none, 8 the deepest 8.
+Deepened in codex_cli_live_test_helper_angle_surface
+(1,225 lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,128 checks incl. 21 new goldens and 4 new parameter
+differential probes, 0 failures; dune build -j 2,
+isolated build dir + TMPDIR=~/workspace/.tmp-cache/
+cli63/tmp).  Goldens pin every kind, subject and shape,
+the exact round-20/round-62 row-set and order equality
+and async agreement, the turbofish callees against the
+round-48 registry entry for entry per helper and the
+comparison totals against round 40's Less/Less_equal/
+Greater/Greater_equal entries, per-domain splits and
+depths.  Parameter differential probes added to
+codex_cli_sandbox_argument_probes: changing the -s
+value (all three modes pairwise), the -a value, the -c
+override value and the -c override key each change the
+parsed result, guarding the -s/-a/-c bridges against
+regression.
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 68 less-than and 127 greater-than characters
+outside strings and comments and every one is entered
+-- 66 generic opens and 2 ordering less-thans; 66
+generic closes, 54 fat-arrow halves and 7 ordering
+greater-thans; no for<> bound, qualified path, shift
+or return arrow occurs.  Recheck of rounds 40/48/57/62
+against this extractor (registered, earlier rounds not
+rewritten): the row set, order and async flags
+reproduce round 62 exactly; the 35 turbofish opens
+reproduce round 48 entry for entry on callee head; the
+9 comparisons reproduce round 40 entry for entry on
+subject and depth; the 54 fat arrows reproduce round
+57's outside-taxonomy count.  Extractor deviations
+found and fixed this round: the parse::<u32> close
+first read as a comparison until the generic stack was
+required to decide, the VecDeque<(&str, &[u8])> close
+first read as a comparison until a digit right-hand
+side was required for ordering, and the literal:60/
+literal:1024 right-hand sides first truncated to one
+digit.  The angle layer is the unregistered surface:
+195 characters no round registered, in particular the
+66 stack-paired closes and the 15 nested close-angle
+sequences.  No production deviation found this round
+(test-only surface; the only production-adjacent change
+is the added differential probes pinning existing
+-s/-a/-c behaviour).  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays with
+the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper angle-bracket data is
+upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.
