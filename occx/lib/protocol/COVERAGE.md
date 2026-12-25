@@ -8973,3 +8973,95 @@ subset): 2,367 ok, 0 FAIL, "all self-checks passed"
 census pins + 2 pin-count checks; the first run was
 lost to a runtime restart with buffered output
 empty, rerun whole).
+
+## Round 46 — inherent-body if (protocol/rollout/state) cluster (2026-12-25)
+
+Ninth bodied cluster of the round-38 body occurrence
+layer: the if lens bodied in part -- the three core
+crates whole, 569 of 840 occurrences in 274 inherent
+bodies over 66 files (protocol 211, rollout 127,
+state 231; permissions.rs 71, recorder.rs 60,
+model/thread_metadata.rs and runtime/memories.rs 38
+each, models.rs 25, models/executed_tool_calls.rs
+23, and sixty smaller files; busiest body
+ThreadMetadata::diff_fields, 32).  Every occurrence
+is registered verbatim as the if head to its
+terminator (then-block brace 528, match-guard fat
+arrow 33, matches! closing paren 8; whitespace
+outside string literals collapsed, comments removed)
+in `codex_inherent_body_if_registry.ml` (620 lines /
+569 entries) with per-method agreement against the
+round-38 body registry if counts for the three
+crates and zero entries elsewhere; semantics in
+`codex_inherent_body_if_surface.ml` (22 pins), counts
+in `codex_inherent_body_if_census.ml` (12 pins).  The
+keyword records the context: if 517, else_if 11,
+match_guard 33, matches_guard 8 -- 41 occurrences
+are pattern guards, not branch statements.
+
+Corpus shape, audited occurrence by occurrence:
+condition comparison 135 (== 60, != 50, bare angle
+16, >= 7, <= 2), let 111, method_call 109 (callees
+led by is_empty 28, is_some_and 14, is_some 12,
+is_none 8), logic 79, negation 54 (seven
+!matches!, two negated range contains), let_chain
+29, path 18, call 11, field 9, macro 8 (matches! 6,
+cfg! 2), question 6 (three plain ?, three .await?,
+all in state); branch no_else 445, else_block 72,
+else_if 11, guard_arm 33, guard_macro 8.  Two
+secondary lenses close exactly: the else lens over
+the cluster (161) is the 72 else blocks, the 11
+else-ifs and the 78 let-else else blocks of rounds
+43 and 45, nothing else; the if_let lens (130) is
+the heads opening if let (111 let, 19 let_chain),
+missing the 10 chains whose let follows a boolean
+conjunct -- 140 heads carry a let segment in all,
+one of the ten in a match guard.  Chains run to
+two segments 22 times and three 7 times, carrying
+one let segment 22 times and two 7 times.  36 heads
+contain an await and 33 a ? inside the condition.
+Semantics bodied: head parsing (condition, chain
+segments, let segments wherever they sit, condition
+classification with parser agreement over the whole
+registry, callees and macro heads) and the
+evaluation model (condition once, left to right;
+let bindings live in the then branch and later
+segments, not the else; && and || short-circuit; a
+guard decides its arm and falls through on false,
+never to an else; a question condition propagates
+before any branch).  One production deviation in
+this round's own parser was caught by pinning the
+absent forms and fixed before registration closed:
+if true classified path and if (ready) classified
+call, because those branches ran first; now a
+literal outranks a path and a condition whose
+opening paren matches its closing one is
+parenthesised, while (self.is_cancelled)() stays a
+call.  No literal, parenthesised or other condition
+occurs in the cluster.  ococ overlap registered
+only; nothing reused.
+
+Remaining: primary body occurrences 590 of 5,457
+(macro 324, loop/transfer 659, effect 569, match
+366, state question 642, let 1,738 and core if 569
+bodied; if 271 and question 319 remain, registered
+by lens), a raw occurrence sum across lenses
+including already-bodied assert occurrences with no
+equivalent deduction, plus the secondary overlapping
+lenses; absent pub/private/variant/field-name/
+field-type/derive-set/cfg-arm/serde-attribute/
+generator-attribute/manual-impl/method-signature 0;
+shallow pins 0.  Next cluster: the residual if
+cluster (271) with the remaining 319 question
+occurrences outside state, or either alone.
+
+Selftest round 46: `TMPDIR=~/workspace/.tmp-cache/
+pro46/run dune build -j 2 --build-dir
+~/workspace/.tmp-cache/pro46/build occx/lib/
+protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run with the same TMPDIR (not a
+subset): 2,403 ok, 0 FAIL, "all self-checks passed"
+(+36 over round 45's 2,367: 22 surface pins + 12
+census pins + 2 pin-count checks; the first run
+caught the literal/paren ordering deviation above,
+fixed and rerun whole).
