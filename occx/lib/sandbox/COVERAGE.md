@@ -8194,3 +8194,68 @@ selftest exe green; selftest 505 checks, all pass (500 + 5 new
 round-62 checks), interception probes 191/191 blocked.
 Remaining absent-by-name 0, guardian absent-by-name 0, plan-only
 0.  No push (integrator).
+
+## Completeness deepening round 63: protected-path spelling / symlink escape (2026-12-26)
+
+Census at 80267de7 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+protected-metadata spelling algebra and the logical symlink
+walk under upstream names in
+codex_protected_path_spelling_symlink_boundary_semantics.ml
+(semantic name): 54 bodies -- protected names 6, spelling
+algebra 12 (components/starts_with/equal/join/absolutize),
+writable-root predicate 10, default read-only subpaths 8
+(incl. gitdir pointer arms), symlink/missing logical walk 10,
+mask-kind/seal-mode/daemon-projection spelling 8.  56
+negative/constraint probes, all pass, cross-checking
+production incl. a live scratch tree;
+platform_verified = false.  Upstream allowances kept exactly,
+never tightened: the lexical WritableRoot predicate does not
+resolve ".." or symlinks (the bwrap mount is the enforcement),
+protected names stay case-sensitive, and a symlink outside
+every writable root does not fail the deny-read plan.
+
+Production fail-open deviations fixed in codex_bwrap.ml:
+(1) first_writable_symlink and first_missing_component joined
+".." literally, so the kernel resolved it physically through a
+symlinked sibling and could step over the writable symlink
+the logical path crosses (deny-read plan accepted, mask
+target wrong); now the upstream logical walk (CurDir skipped,
+ParentDir pops, missing component breaks the symlink walk).
+(2) Missing protected subpath kind used a string basename, so
+a trailing-slash spelling ("/ws/.codex/") got an EmptyFile
+mask instead of Tmpfs 0o555 + remount-ro in all three
+planners; now Path::file_name semantics.  (3) Daemon mask
+finish_bind used string prefix checks, so "//", "/./" and
+trailing-slash spellings of the daemon directory slipped a
+bind source past the mount-root rejection and the mask
+projection; now component starts_with/strip_prefix plus
+Path::join for the projected destination.  (4) Unreadable
+mask seal mode used string prefix, so a trailing-slash mask
+path missed its writable descendants (mode 0 instead of
+0o111); missing-mask equality/dedup now component equality
+(trailing-slash missing path is EmptyFile, not a directory
+mask).
+
+Negative interception probes expanded 191 to 207 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): dot,
+double-slash, dotdot-through-carve-out and relative spellings
+of .git/.codex/outside writes, symlink escape
+write/append/chmod through pre-existing and freshly created
+workspace symlinks, gitlink config append/chmod, read-only
+dot-spelling append, and TCP egress to an unroutable address
+under --unshare-net, on top of the round-49..62 one hundred
+ninety-one.  All 207 blocked in this VM under the labelled
+proc-omitted variant (nested VM refuses the /proc mount);
+environment-unavailable stays an explicit skip, never a pass,
+and platform_verified stays false.  ococ overlap registered
+only: no ococ protected-path or symlink-walk code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox63 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r63 selftest exe
+green; selftest 510 checks, all pass (505 + 5 new round-63
+checks), interception probes 207/207 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

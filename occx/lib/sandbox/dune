@@ -120,7 +120,8 @@
   codex_execpolicy_bwrap_guardian_evaluation_semantics
   codex_linux_helper_boundary_semantics
   codex_manager_policy_transform_boundary_semantics
-  codex_seccomp_mount_render_boundary_semantics)
+  codex_seccomp_mount_render_boundary_semantics
+  codex_protected_path_spelling_symlink_boundary_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

@@ -248,6 +248,46 @@ let full_filesystem_mounts options =
   [ at (Write (Path "/")) "/"; at Dev "/dev"; at Shared_memory "/dev/shm" ]
   @ if options.mount_proc then [ at Proc "/proc" ] else []
 
+(* Rust Path::file_name: the last Normal component, so a trailing
+   slash or "/." spelling still names the protected directory
+   ("/ws/.codex/" -> ".codex"); "/" and ".." have no file name. *)
+let file_name_of_path path =
+  let _, parts = path_components path in
+  match List.rev parts with
+  | last :: _ when last <> ".." && last <> "." -> Some last
+  | _ -> None
+
+(* Logical component walk shared by first_writable_symlink and
+   find_first_non_existent_component (bwrap.rs): CurDir is skipped,
+   ParentDir pops the accumulated path instead of being joined
+   literally -- a literal ".." would let the kernel resolve it
+   physically through a symlinked sibling and miss the writable
+   symlink the logical path crosses (fail-open).  Returns every
+   accumulated Normal-component path in walk order. *)
+let logical_component_paths path =
+  let absolute = is_absolute path in
+  let raw =
+    String.split_on_char '/' path |> List.filter (fun c -> c <> "")
+  in
+  let rec go current acc = function
+    | [] -> List.rev acc
+    | "." :: rest -> go current acc rest
+    | ".." :: rest ->
+        let popped =
+          match List.rev current with
+          | [] -> []
+          | _ :: rev -> List.rev rev
+        in
+        go popped acc rest
+    | part :: rest ->
+        let current = current @ [ part ] in
+        let rendered =
+          (if absolute then "/" else "") ^ String.concat "/" current
+        in
+        go current (rendered :: acc) rest
+  in
+  go [] [] raw
+
 (* create_filesystem_args for full-read policies (bwrap.rs mount
    order): 1. --ro-bind / /  2. --dev /dev  4. --bind writable roots
    (BTreeMap order: sorted by mount root)  5. --ro-bind protected
@@ -277,9 +317,7 @@ let filesystem_mounts policy ~cwd options =
             mounts := !mounts @ [ at (Read (Path sub)) sub ]
           else
             let base =
-              match String.rindex_opt sub '/' with
-              | Some i -> String.sub sub (i + 1) (String.length sub - i - 1)
-              | None -> sub
+              match file_name_of_path sub with Some b -> b | None -> ""
             in
             if is_protected_metadata_name base then
               mounts :=
@@ -299,12 +337,11 @@ let filesystem_mounts policy ~cwd options =
    --dirs are recreated inside the tmpfs before the seal.
    Files (and everything else) get a file mask. *)
 let unreadable_mask_mounts ?(writable_roots = []) paths =
-  let starts_with path prefix =
-    path = prefix
-    || (String.length path > String.length prefix
-        && String.sub path 0 (String.length prefix + 1)
-           = (if prefix = "/" then "/" else prefix ^ "/"))
-  in
+  (* Component starts_with (Path::starts_with): a trailing-slash or
+     "/./" spelling of the mask path must still see its writable
+     descendants, else the seal drops to mode 0 and the descendant
+     bind becomes untraversable. *)
+  let starts_with = path_starts_with in
   let parent_dirs descendant anchor =
     let dir =
       if is_dir descendant then descendant
@@ -355,16 +392,15 @@ let unreadable_mask_mounts ?(writable_roots = []) paths =
    writable root the read-only baseline already prevents
    creation and no mask is emitted. *)
 let first_missing_component path =
-  let parts =
-    String.split_on_char '/' path |> List.filter (fun c -> c <> "")
-  in
-  let rec go prefix = function
+  (* find_first_non_existent_component: logical walk (ParentDir
+     pops, CurDir skipped), Path::exists follows symlinks, so a
+     broken symlink component is the first missing one. *)
+  let rec go = function
     | [] -> None
-    | part :: rest ->
-        let current = join prefix part in
-        if path_exists current then go current rest else Some current
+    | current :: rest ->
+        if path_exists current then go rest else Some current
   in
-  go "/" parts
+  go (logical_component_paths path)
 
 let missing_unreadable_mask_mounts ~writable_roots paths =
   let masks = ref [] in
@@ -377,7 +413,7 @@ let missing_unreadable_mask_mounts ~writable_roots paths =
                  (fun root -> path_starts_with missing root)
                  writable_roots ->
             let mask =
-              if missing = path then [ at Empty_file missing ]
+              if path_equal missing path then [ at Empty_file missing ]
               else
                 [ at (Tmpfs (Some 0o555)) missing;
                   at Remount_read_only missing ]
@@ -385,7 +421,7 @@ let missing_unreadable_mask_mounts ~writable_roots paths =
             if
               not
                 (List.exists
-                   (fun mount -> mount.dest = missing)
+                   (fun mount -> path_equal mount.dest missing)
                    !masks)
             then masks := !masks @ mask
         | _ -> ())
@@ -406,13 +442,15 @@ let unreadable_mounts_for_plan ~writable_roots paths =
    TOCTOU snapshot the process can retarget. Wording verbatim. *)
 let validate_unreadable_paths ~writable_roots paths =
   let first_writable_symlink path =
-    let parts =
-      String.split_on_char '/' path |> List.filter (fun c -> c <> "")
-    in
-    let rec go prefix = function
+    (* first_writable_symlink_component_in_path: logical walk --
+       ParentDir pops, CurDir is skipped, a component whose
+       symlink_metadata fails breaks the walk.  Joining ".."
+       literally would resolve physically through a symlinked
+       sibling and could step over the writable symlink the
+       logical path crosses. *)
+    let rec go = function
       | [] -> None
-      | part :: rest -> (
-          let current = join prefix part in
+      | current :: rest -> (
           match
             (try Some (Unix.lstat current).Unix.st_kind with _ -> None)
           with
@@ -422,9 +460,9 @@ let validate_unreadable_paths ~writable_roots paths =
                    (fun root -> path_starts_with current root)
                    writable_roots ->
               Some current
-          | Some _ -> go current rest)
+          | Some _ -> go rest)
     in
-    go "/" parts
+    go (logical_component_paths path)
   in
   let rec check = function
     | [] -> Ok ()
@@ -478,9 +516,7 @@ let filesystem_plan_mounts plan options =
               mounts := !mounts @ [ at (Read (Path sub)) sub ]
             else
               let base =
-                match String.rindex_opt sub '/' with
-                | Some i -> String.sub sub (i + 1) (String.length sub - i - 1)
-                | None -> sub
+                match file_name_of_path sub with Some b -> b | None -> ""
               in
               if is_protected_metadata_name base then
                 mounts :=
@@ -565,21 +601,29 @@ let apply_daemon_masks ~mask_wslg_distro mounts =
       with
       | Error _ as e -> e
       | Ok daemon_directories ->
+          (* finish_bind uses Path::starts_with / strip_prefix:
+             component semantics, so "//", "/./" and trailing-slash
+             spellings of the daemon directory cannot slip a bind
+             source past the mount-root rejection or the mask
+             projection. *)
           let path_at_or_under ~parent path =
-            path = parent
-            || (String.length path > String.length parent
-                && String.sub path 0 (String.length parent + 1)
-                   = parent ^ "/")
+            path_starts_with path parent
           in
           let relative_under ~parent path =
-            if parent = "/" then
-              Some (String.sub path 1 (String.length path - 1))
-            else if path_at_or_under ~parent path && path <> parent
-            then
-              Some
-                (String.sub path (String.length parent + 1)
-                   (String.length path - String.length parent - 1))
-            else None
+            if not (path_starts_with path parent) then None
+            else
+              let _, parent_parts = path_components parent in
+              let _, path_parts = path_components path in
+              let rec drop n parts =
+                if n = 0 then parts
+                else
+                  match parts with
+                  | [] -> []
+                  | _ :: rest -> drop (n - 1) rest
+              in
+              match drop (List.length parent_parts) path_parts with
+              | [] -> None
+              | relative -> Some (String.concat "/" relative)
           in
           let rec go acc = function
             | [] -> Ok (List.rev acc)
@@ -606,10 +650,10 @@ let apply_daemon_masks ~mask_wslg_distro mounts =
                             with
                             | None -> []
                             | Some relative ->
-                                let destination =
-                                  if dest = "/" then "/" ^ relative
-                                  else dest ^ "/" ^ relative
-                                in
+                                (* Path::join: a trailing-slash
+                                   destination spelling must not
+                                   double the separator. *)
+                                let destination = join dest relative in
                                 [ at (Tmpfs (Some 0)) destination;
                                   at Remount_read_only destination ])
                           daemon_directories
@@ -1374,9 +1418,7 @@ let restricted_filesystem_mounts ~read_roots ~writable_roots
             mounts := !mounts @ [ at (Read (Path sub)) sub ]
           else
             let base =
-              match String.rindex_opt sub '/' with
-              | Some i -> String.sub sub (i + 1) (String.length sub - i - 1)
-              | None -> sub
+              match file_name_of_path sub with Some b -> b | None -> ""
             in
             if is_protected_metadata_name base then
               mounts :=

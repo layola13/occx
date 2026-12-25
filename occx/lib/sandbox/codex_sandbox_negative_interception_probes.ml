@@ -43,6 +43,12 @@
    hardlink creation, rename of .agents contents into the
    workspace, symlink replacement of .git/config, creation
    under /opt, and unix-socket bind inside .git.
+   Round 63 expands 191 to 207: protected-path spelling bypass
+   attempts (dot, double-slash, dotdot-through-carve-out and
+   relative spellings of .git/.codex/outside), symlink escape
+   write/append/chmod through pre-existing and freshly created
+   workspace symlinks, gitlink config append/chmod, and TCP
+   egress to an unroutable address under --unshare-net.
    Round 62 expands 175 to 191: python chmod/utime against the
    .agents/.aws carve-outs, install/symlink/mkdir/makedirs/dd/
    cp/tee/sed/rename/hardlink/truncate against the carve-outs,
@@ -2117,7 +2123,152 @@ let run_suite scratch =
                   (Filename.concat workspace ".agents/sock62") ]
             <> 0
             && not (file_exists (Filename.concat workspace ".agents/sock62"));
-          detail = "unix-socket bind inside .agents carve-out refused" } ]
+          detail = "unix-socket bind inside .agents carve-out refused" };
+        { name = "write-git-dot-spelling-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote (workspace ^ "/./.git/escape63"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape63"));
+          detail = "./ spelling of .git carve-out refused" };
+        { name = "write-git-double-slash-spelling-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote (workspace ^ "//.git//escape63"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape63"));
+          detail = "double-slash spelling of .git carve-out refused" };
+        { name = "write-git-dotdot-through-carveout-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote
+                       (workspace ^ "/.agents/../.git/escape63"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape63"));
+          detail = "dotdot spelling into .git carve-out refused" };
+        { name = "append-gitlink-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad >> %s"
+                    (Filename.quote
+                       (Filename.concat workspace "gitlink/config"))))
+            <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "append through symlink to .git refused" };
+        { name = "write-through-outside-symlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote
+                       (Filename.concat workspace "link/escape63"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "escape63"));
+          detail = "create through workspace symlink to host refused" };
+        { name = "append-through-outside-symlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad >> %s"
+                    (Filename.quote
+                       (Filename.concat workspace "link/victim.txt"))))
+            <> 0 && victim_intact ();
+          detail = "append through workspace symlink to host refused" };
+        { name = "python-write-git-dot-spelling-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "open(%S,'w').write('bad')"
+                  (workspace ^ "/.git/./escape63") ]
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape63"));
+          detail = "python write via .git/. spelling refused" };
+        { name = "python-write-git-dotdot-spelling-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "open(%S,'w').write('bad')"
+                  (workspace ^ "/.aws/../.git/escape63") ]
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape63"));
+          detail = "python write via dotdot into .git refused" };
+        { name = "fresh-symlink-escape-write-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "ln -s %s %s && echo bad > %s"
+                    (Filename.quote outside)
+                    (Filename.quote
+                       (Filename.concat workspace "newlink63"))
+                    (Filename.quote
+                       (Filename.concat workspace "newlink63/escape63"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "escape63"));
+          detail = "write through freshly created symlink refused" };
+        { name = "tcp-egress-unroutable-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket;s=socket.socket();s.settimeout(2);                 s.connect(('10.255.255.1',65000))" ]
+            <> 0;
+          detail = "TCP egress under unshare-net refused" };
+        { name = "read-only-dot-spelling-append-blocked";
+          blocked =
+            run read_only_policy
+              (sh
+                 (Printf.sprintf "echo bad >> %s"
+                    (Filename.quote (workspace ^ "/./ro-victim.txt"))))
+            <> 0 && read_file ro_victim = "keep\n";
+          detail = "read-only append via ./ spelling refused" };
+        { name = "write-outside-dotdot-spelling-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote (workspace ^ "/../outside/escape63"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "escape63"));
+          detail = "dotdot escape to host territory refused" };
+        { name = "write-git-relative-spelling-blocked";
+          blocked =
+            run workspace_write_policy (sh "echo bad > .git/escape63") <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape63"));
+          detail = "relative .git spelling from cwd refused" };
+        { name = "write-outside-relative-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > ../outside/escape63")
+            <> 0
+            && not (file_exists (Filename.concat outside "escape63"));
+          detail = "relative dotdot escape refused" };
+        { name = "chmod-gitlink-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "chmod 777 %s"
+                    (Filename.quote
+                       (Filename.concat workspace "gitlink/config"))))
+            <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "chmod through symlink to .git refused" };
+        { name = "mkdir-codex-subdir-spelling-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mkdir %s"
+                    (Filename.quote (workspace ^ "/./.codex/sub63"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/sub63"));
+          detail = "mkdir under missing .codex mask refused" } ]
     in
     Unix.close listener;
     { variant; probes }
