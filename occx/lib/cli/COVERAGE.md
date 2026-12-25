@@ -8644,3 +8644,111 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Pattern, key and head names and counts only, no
 fixture values.
+
+## Completeness deepening round 60: live-test helper-body pipe surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-59 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon and equals surfaces, but no round
+registered the pipe characters the 141 helper fns
+themselves spell -- the closure parameter delimiters
+round 46 counted from the closure side, the
+or-pattern separators round 51 counted from the
+pattern side, and the two halves of every logical-or
+round 40 counted as one operator.  Independently
+re-extracted from upstream 52baeae over all 67
+live-test .rs files (string/comment/raw-string aware,
+nested fn bodies excluded from their parent and
+counted in their own row, closure bodies included;
+the fn census reconciles exactly 565 = 424 cases +
+141 helpers, the row set and order equal the round-20
+Helper_fn set and the round-59 rows with async
+agreement): 317 entries in 34 helpers, the other 107
+spelling none.  Async-led: 19 of 55 async helpers
+carry 241 entries against 15 of 86 sync carrying 76.
+Domains integration 259/20, exec 54/12, support 4/2,
+doctor 0/0; 39 files define helpers, 19 carry
+entries; max 102 in worktree_start_and_fork, then
+daemon_startup 81 -- the two hold 183 of the 317.
+Closure_open_pipe 106 and Closure_close_pipe 106 in
+the same 26 (request/metric 9, line 7; contexts map
+17, any 13, flat_map 12, move 4, let 1; bodies expr
+85, block 21, typed block 5), Empty_closure_open_pipe
+13 and Empty_closure_close_pipe 13 in the same 7
+(with_context 10, iife 1; expr 9, block 4),
+Or_pattern_pipe 39 in 3 and every one async (matches
+25, match_arm 14, string left heads 26),
+Logical_or_left_pipe 20 and Logical_or_right_pipe 20
+in the same 7 (matches/literal left heads 4 each,
+rhs:paren 3).  67 distinct subjects, () and string 26
+the modes; 51 distinct details, body:expr 94 the
+mode.  Brace depth 0 holds 116, 1 holds 90, 2 holds
+49, 3 holds 18, 4 holds 10, 5 holds 14, 6 holds 4, 7
+holds 14, 8 the deepest 2.  Deepened in
+codex_cli_live_test_helper_pipe_surface (1,377 lines,
+typed kind/domain variants, wired into codex_cli_parse
++ codex_cli_selftest; selftest total 2,061 checks
+incl. 21 new, 0 failures; dune build -j 2, isolated
+build dir + TMPDIR=~/workspace/.tmp-cache/cli60/tmp).
+Goldens pin every kind, subject and shape, the exact
+round-20/round-59 row-set and order equality and
+async agreement, per-domain splits and depths.
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 317 pipe characters outside strings and
+comments and every one is entered -- 212 closure
+parameter delimiters, 26 inside the 13 empty-closure
+pairs, 39 or-pattern separators and 40 inside the 20
+logical-or operators; no bitwise-or, or-assign,
+closure-parameter or-pattern or leading arm pipe
+occurs anywhere.  Recheck of rounds 34/40/46/51/59
+against this extractor (registered, earlier rounds
+not rewritten): the row set, order and async flags
+reproduce round 59 exactly; the 119 closures
+reproduce round 46 helper for helper (subject,
+context, body form and opening depth agree on all
+119; plain 102, empty 13, move 4; the 73
+iterator-adapter openings are round 34's closure
+arguments); the 39 or-pattern separators are round
+51's 251 single pipes minus the 212 closure
+delimiters, its 20 or-patterns holding 59
+alternatives from the joint side; the 20 logical-or
+operators reproduce round 40's Or_or count, helper
+set, left heads and depths exactly, its rhs naming
+the terminal chain head where this round names the
+first right-hand head -- the same 20 operators read
+from opposite ends of the right operand.  Extractor
+deviations found and fixed this round: the adjacent
+empty-closure pair first read as a logical-or until
+the preceding open paren was required to decide, the
+two comma-led closure openings first lost their
+context until the enclosing call paren was recovered,
+and the matches! variant separator first read as a
+match arm until the matches! span was tracked.  The
+漏登记 is the pipe layer itself: 317 separators no
+round registered as a surface, in particular the 39
+or-pattern joints and the 26 empty-closure halves
+that masquerade as logical-or.  No production
+deviation found this round (test-only surface, no
+production cli code touched).  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper pipe data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Pattern, key and head names and counts only, no
+fixture values.
