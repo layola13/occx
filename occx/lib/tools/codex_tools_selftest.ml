@@ -15132,6 +15132,108 @@ let () =
           ~idp_issuer:"https://idp.example" ~oidc_issuer_hint:false
         = None)
 
+module Body37 = Codex_tools.Codex_body_empty_return_semantics
+module Body37_core =
+  Codex_tools.Codex_core_body_empty_return_semantics
+module Body37_mcp =
+  Codex_tools.Codex_mcp_body_empty_return_semantics
+module Body37_tools =
+  Codex_tools.Codex_tools_body_empty_return_semantics
+
+let body37_all =
+  Body37_core.all_occurrences @ Body37_mcp.all_occurrences
+  @ Body37_tools.all_occurrences
+
+let () =
+  check "body37 empty-return bodied occurrences total 541"
+    (Body37_core.bodied_occurrences
+     + Body37_mcp.bodied_occurrences
+     + Body37_tools.bodied_occurrences = 541
+     && List.length body37_all = 541
+     && List.length Body37_core.all_occurrences = 129
+     && List.length Body37_mcp.all_occurrences = 121
+     && List.length Body37_tools.all_occurrences = 291
+     && Body37.count_kind "None" body37_all = 277
+     && Body37.count_kind "bare" body37_all = 264);
+  check "body37 context terminator totals"
+    (Body37.count_context "block-head" body37_all = 421
+     && Body37.count_context "after-semicolon" body37_all = 80
+     && Body37.count_context "arm" body37_all = 35
+     && Body37.count_context "after-close-brace" body37_all = 5
+     && Body37.count_terminator "semicolon" body37_all = 505
+     && Body37.count_terminator "comma" body37_all = 35
+     && Body37.count_terminator "close-brace" body37_all = 1);
+  check "body37 caller-observes and body scan totals"
+    (Body37.count_caller_observes "absent" body37_all = 277
+     && Body37.count_caller_observes "unit" body37_all = 264
+     && Body37.count_test_source body37_all = 8
+     && Body37.count_single_line body37_all = 541
+     && List.for_all
+          (fun o ->
+            (not (Body37.has_payload o))
+            && Body37.exits_immediately o
+            && Body37.span_lines o = 1)
+          body37_all);
+  check "body37 auth elicitation absent guard semantics"
+    (match
+       Body37.find ~source:"codex-mcp/src/auth_elicitation.rs"
+         ~line:114 Body37_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "return None" && Body37.is_none occ
+         && not (Body37.is_arm occ)
+         && Body37.caller_observes occ = "absent"
+         && not (Body37.is_test_source occ)
+     | None -> false);
+  check "body37 callbacks bare arm return semantics"
+    (match
+       Body37.find
+         ~source:"code-mode-runtime/src/runtime/callbacks.rs"
+         ~line:126 Body37_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "return" && Body37.is_bare occ
+         && Body37.is_arm occ && occ.terminator = "comma"
+         && Body37.caller_observes occ = "unit"
+         && Body37.run
+              ~check:(fun o -> Body37.count_kind "bare" [ o ] = 1)
+              occ
+     | None -> false);
+  check "body37 sole close-brace bare return semantics"
+    (match
+       Body37.find ~source:"code-mode-runtime/src/ui/failures.rs"
+         ~line:79 Body37_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "return" && Body37.is_bare occ
+         && occ.context = "block-head"
+         && occ.terminator = "close-brace"
+     | None -> false);
+  check "body37 goal accounting bare guard semantics"
+    (match
+       Body37.find ~source:"ext/goal/src/accounting.rs" ~line:130
+         Body37_tools.all_occurrences
+     with
+     | Some occ ->
+         Body37.is_bare occ && occ.terminator = "semicolon"
+         && not (Body37.is_test_source occ)
+     | None -> false);
+  check "body37 tool callback exit drops before range error"
+    (let module V8 = Codex_tools.Codex_code_mode_v8 in
+     V8.dispatch_tool_call ~counter:0
+       ~exit_requested_after_serialize:true ~tool_index:9
+       ~enabled_count:2 ~input:None
+     = V8.Dispatch_dropped_after_exit
+     && V8.dispatch_tool_call ~counter:0
+          ~exit_requested_after_serialize:false ~tool_index:9
+          ~enabled_count:2 ~input:None
+        = V8.Dispatch_type_error
+            "tool callback data is out of range"
+     && V8.dispatch_tool_call ~counter:3
+          ~exit_requested_after_serialize:false ~tool_index:1
+          ~enabled_count:2 ~input:None
+        = V8.Dispatch_tool_call { id = "tool-3"; input = None })
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

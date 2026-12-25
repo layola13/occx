@@ -335,9 +335,14 @@ type tool_call_dispatch =
 
 let dispatch_tool_call ~counter ~exit_requested_after_serialize ~tool_index
     ~enabled_count ~input =
-  if tool_index < 0 || tool_index >= enabled_count then
+  (* Upstream order (callbacks.rs tool_callback): the
+     exit_requested bare return fires before the
+     enabled_tools lookup, so an exit during input
+     serialization drops the call silently even when
+     tool_index is out of range. *)
+  if exit_requested_after_serialize then Dispatch_dropped_after_exit
+  else if tool_index < 0 || tool_index >= enabled_count then
     Dispatch_type_error tool_callback_out_of_range_error
-  else if exit_requested_after_serialize then Dispatch_dropped_after_exit
   else Dispatch_tool_call { id = tool_call_id counter; input }
 
 (* ---- callbacks.rs: output helpers ---- *)

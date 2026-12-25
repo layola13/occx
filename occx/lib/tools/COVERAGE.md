@@ -1,5 +1,101 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 37 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async
+move] blocks 417 round 35, success-constructor
+returns 463 round 36, 60,709 remaining); this round
+bodies the next coherent family, the empty early
+returns [return None] and bare [return] -- the
+no-payload half of the abrupt-transfer [return] lens,
+the [return Err(..)] (619) and plain-value returns
+staying their own remainder -- 541 occurrences (None
+277, bare 264).  Round 36 registered bare as
+[return;] 245; the further 19 bare returns terminated
+by a match-arm [,] (18) or the enclosing [}] (1) sat
+in its plain-value remainder and are bodied here so
+the bare denominator closes.  Masked census as in
+round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim excerpts;
+636 files), reproducing round 30's [matches!] 703,
+[while] 117, [loop] 101, unsafe blocks 48, [.await]
+6,995, [?] 5,795 and the async-block total 719, and
+round 36's [return None] 277 / [return;] 245
+sub-counts exactly as census checks.  Test-file 8
+(all bare; every [None] is production),
+production-file 533; 16 of 18 crates carry any:
+core/tools 114, codex-mcp 79, git-utils 66,
+shell-command 61, ext/goal 49, code-mode-runtime 46,
+rmcp-client 42, code-mode 22, tools 16,
+core/unified_exec 15, file-watcher 15, code-mode-host
+5, file-search 4, code-mode-protocol 4, apply-patch
+2, exec-server-protocol 1; execpolicy and file-system
+none.  Contexts (what immediately precedes the
+return): block head after [{] 421, after [;] 80,
+match/select arm after [=>] 35, after [}] 5.
+Terminators: [;] 505 (None 260, bare 245), match-arm
+[,] 35 (None 17, bare 18), enclosing [}] 1 (bare,
+code-mode-runtime ui/failures.rs:79).  Every
+occurrence is single-line with no payload expression.
+Verbatim full-text presence in prior body text: all
+541 already present inside earlier bodies (the short
+[return None]/[return] texts occur trivially) and
+re-bodied here so the cluster denominator closes.
+This round bodies all 541 semantic 1:1 (source, line,
+end_line, kind, context, terminator, return text
+verbatim; shared core
+codex_body_empty_return_semantics.ml (155) derives
+[caller_observes] absent/unit, [has_payload] false
+throughout and [exits_immediately]; host effects via
+run's check callback):
+- codex_core_body_empty_return_semantics.ml (410):
+  core/tools + core/unified_exec 129 (None 55, bare
+  74, test-file 4).
+- codex_mcp_body_empty_return_semantics.ml (385):
+  codex-mcp + rmcp-client 121 (None 77, bare 44,
+  test-file 1).
+- codex_tools_body_empty_return_semantics.ml (900):
+  remaining crates 291 (None 145, bare 146, test-file
+  3; git-utils 66, shell-command 61, ext/goal 49,
+  code-mode-runtime 46, code-mode 22, tools 16,
+  file-watcher 15, code-mode-host 5, file-search 4,
+  code-mode-protocol 4, apply-patch 2,
+  exec-server-protocol 1).
+Recount after this round: [return None]/bare
+[return] absent 0 of 541; body primary-lens
+remaining 60,168 of 64,250 registered by lens (let
+21,822, macro 11,181, if 4,867, match 1,502, for-loop
+1,233, while 117, loop 101, return 1,193, break 0,
+continue 0, [?] 5,795, [.await] 6,995, async block
+302, closure approx 5,012, unsafe block 48), plus the
+secondary expression lenses and the unpartitioned
+expression-statement layer from round 30.  Note the
+macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps
+in earlier rounds, not subtracted, since this census
+registers occurrences, not renamed-body equivalence.
+Production deviation found and fixed: code-mode-runtime
+callbacks.rs tool_callback's exit_requested bare
+return (line 47) fires before the enabled_tools
+lookup, so an exit() during input serialization drops
+the call silently even when tool_index is out of
+range -- codex_code_mode_v8 dispatch_tool_call checked
+the range first and threw "tool callback data is out
+of range"; the exit check now precedes the range
+check.  Sampled empty-return decisions (auth
+elicitation is_error/is_auth_failure/connector-id
+absent guards, git canonicalize remote-url None
+guards, goal record_tool_outcome empty-turn reset
+before the bare return, file-watcher
+refresh_excluded_event_roots empty-roots return)
+already match production bodies.  ococ overlap: ococ
+is OCaml with no Rust [Option::None]/unit
+early-return surface; registered only, no
+replacement.  Selftest +8 checks added (1,599 total).
+
 Completeness deepening round 36 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769
