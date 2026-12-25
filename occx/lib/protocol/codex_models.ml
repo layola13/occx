@@ -99,6 +99,16 @@ let opt_string_r j key =
   | Some (J.String v) -> Ok (Some v)
   | Some _ -> type_error key "a string"
 
+(* Round 63: an Option field without #[serde(default)] is a
+   required key whose value may be null; absence is a missing
+   field error, never a fabricated None. *)
+let req_opt_string_r j key =
+  match J.find key j with
+  | None -> Error ("missing field `" ^ key ^ "`")
+  | Some J.Null -> Ok None
+  | Some (J.String v) -> Ok (Some v)
+  | Some _ -> type_error key "a string"
+
 let req_array_r j key =
   match J.find key j with
   | Some (J.Array xs) -> Ok xs
@@ -148,17 +158,38 @@ let audio_reference_fields = function
   | Audio_inline url -> [ ("audio_url", J.some (J.String url)) ]
   | Audio_file id -> [ ("file_id", J.some (J.String id)) ]
 
+(* Untagged (round 63): the inline variant only matches a
+   single string url field; a duplicated or wrong-typed url
+   makes that variant fail and serde falls through to the
+   file variant, which likewise needs a single string
+   file_id. Unknown extra fields stay ignored. *)
+let untagged_reference j url_key =
+  let single_string key =
+    match j with
+    | J.Object fields -> (
+        match List.filter (fun (k, _) -> k = key) fields with
+        | [ (_, J.String v) ] -> Some v
+        | _ -> None)
+    | _ -> None
+  in
+  match single_string url_key with
+  | Some url -> Ok (`Inline url)
+  | None -> (
+      match single_string "file_id" with
+      | Some id -> Ok (`File id)
+      | None -> Error "media reference: missing url/file_id")
+
 let image_reference_of_json j =
-  match (J.opt_string j "image_url", J.opt_string j "file_id") with
-  | Some url, _ -> Ok (Image_inline url)
-  | None, Some id -> Ok (Image_file id)
-  | None, None -> Error "image reference: missing image_url/file_id"
+  match untagged_reference j "image_url" with
+  | Ok (`Inline url) -> Ok (Image_inline url)
+  | Ok (`File id) -> Ok (Image_file id)
+  | Error e -> Error e
 
 let audio_reference_of_json j =
-  match (J.opt_string j "audio_url", J.opt_string j "file_id") with
-  | Some url, _ -> Ok (Audio_inline url)
-  | None, Some id -> Ok (Audio_file id)
-  | None, None -> Error "audio reference: missing audio_url/file_id"
+  match untagged_reference j "audio_url" with
+  | Ok (`Inline url) -> Ok (Audio_inline url)
+  | Ok (`File id) -> Ok (Audio_file id)
+  | Error e -> Error e
 
 (* MessagePhase (models.rs, snake_case) *)
 type message_phase = Phase_commentary | Phase_partial_answer | Phase_final_answer
@@ -214,6 +245,12 @@ let content_item_to_json = function
         ]
 
 let content_item_of_json j =
+  match
+    check_no_duplicate_fields j
+      [ "type"; "text"; "detail"; "annotations"; "logprobs" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "type" with
   | Some "input_text" ->
       req_string_r j "text" >>= fun text -> Ok (Input_text { text })
@@ -228,7 +265,7 @@ let content_item_of_json j =
       opt_array_r j "logprobs" >>= fun logprobs ->
       Ok (Output_text { text; annotations; logprobs })
   | Some other -> Error (Printf.sprintf "unknown content item type: %s" other)
-  | None -> Error "content_item: missing type"
+  | None -> Error "content_item: missing type")
 
 (* AgentMessageInputContent (models.rs) *)
 type agent_message_input_content =
@@ -246,6 +283,11 @@ let agent_content_to_json = function
         ]
 
 let agent_content_of_json j =
+  match
+    check_no_duplicate_fields j [ "type"; "text"; "encrypted_content" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "type" with
   | Some "input_text" ->
       req_string_r j "text" >>= fun text -> Ok (Agent_input_text { text })
@@ -253,7 +295,7 @@ let agent_content_of_json j =
       req_string_r j "encrypted_content" >>= fun encrypted_content ->
       Ok (Agent_encrypted_content { encrypted_content })
   | Some other -> Error (Printf.sprintf "unknown agent message content type: %s" other)
-  | None -> Error "agent_content: missing type"
+  | None -> Error "agent_content: missing type")
 
 (* upstream plaintext_agent_message_content *)
 let plaintext_agent_message_content parts =
@@ -277,11 +319,14 @@ let reasoning_summary_item_to_json (Summary_text { text }) =
   J.obj [ ("type", J.some (J.String "summary_text")); ("text", J.some (J.String text)) ]
 
 let reasoning_summary_item_of_json j =
+  match check_no_duplicate_fields j [ "type"; "text" ] with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "type" with
   | Some "summary_text" ->
       req_string_r j "text" >>= fun text -> Ok (Summary_text { text })
   | Some other -> Error (Printf.sprintf "unknown reasoning summary type: %s" other)
-  | None -> Error "reasoning_summary: missing type"
+  | None -> Error "reasoning_summary: missing type")
 
 let reasoning_content_item_to_json = function
   | Reasoning_text { text } ->
@@ -290,13 +335,16 @@ let reasoning_content_item_to_json = function
       J.obj [ ("type", J.some (J.String "text")); ("text", J.some (J.String text)) ]
 
 let reasoning_content_item_of_json j =
+  match check_no_duplicate_fields j [ "type"; "text" ] with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "type" with
   | Some "reasoning_text" ->
       req_string_r j "text" >>= fun text -> Ok (Reasoning_text { text })
   | Some "text" ->
       req_string_r j "text" >>= fun text -> Ok (Reasoning_plain_text { text })
   | Some other -> Error (Printf.sprintf "unknown reasoning content type: %s" other)
-  | None -> Error "reasoning_content: missing type"
+  | None -> Error "reasoning_content: missing type")
 
 (* LocalShellStatus / LocalShellAction (models.rs) *)
 type local_shell_status = Local_completed | Local_in_progress | Local_incomplete
@@ -341,20 +389,32 @@ let local_shell_action_to_json (Local_shell_exec a) =
     ]
 
 let local_shell_action_of_json j =
+  match
+    check_no_duplicate_fields j
+      [ "type"; "command"; "timeout_ms"; "working_directory"; "env";
+        "user" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "type" with
   | Some "exec" ->
       req_string_list_r j "command" >>= fun command ->
+      (* LocalShellExecAction options carry no serde default
+         (round 63): each key is required, null allowed. *)
       (match J.find "timeout_ms" j with
-       | None | Some J.Null -> Ok None
+       | None -> Error "missing field `timeout_ms`"
+       | Some J.Null -> Ok None
        | Some (J.Number n)
          when n <> "" && String.for_all (fun c -> c >= '0' && c <= '9') n -> (
            try Ok (Some (Int64.of_string n))
            with _ -> type_error "timeout_ms" "an unsigned 64-bit integer")
        | Some _ -> type_error "timeout_ms" "an unsigned 64-bit integer")
       >>= fun timeout_ms ->
-      opt_string_r j "working_directory" >>= fun working_directory ->
+      req_opt_string_r j "working_directory"
+      >>= fun working_directory ->
       (match J.find "env" j with
-       | None | Some J.Null -> Ok None
+       | None -> Error "missing field `env`"
+       | Some J.Null -> Ok None
        | Some (J.Object pairs) ->
            map_result
              (fun (k, v) -> string_element v >>= fun s -> Ok (k, s))
@@ -362,12 +422,12 @@ let local_shell_action_of_json j =
            >>= fun pairs -> Ok (Some pairs)
        | Some _ -> type_error "env" "a map")
       >>= fun env ->
-      opt_string_r j "user" >>= fun user ->
+      req_opt_string_r j "user" >>= fun user ->
       Ok
         (Local_shell_exec
            { command; timeout_ms; working_directory; env; user })
   | Some other -> Error (Printf.sprintf "unknown local shell action type: %s" other)
-  | None -> Error "local_shell_action: missing type"
+  | None -> Error "local_shell_action: missing type")
 
 (* WebSearchAction (models.rs; serde(other) -> Other, payload dropped
    upstream too) *)
@@ -398,6 +458,12 @@ let web_search_action_to_json = function
   | Web_other -> J.obj [ ("type", J.some (J.String "other")) ]
 
 let web_search_action_of_json j =
+  match
+    check_no_duplicate_fields j
+      [ "type"; "query"; "queries"; "url"; "pattern" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "type" with
   | Some "search" ->
       opt_string_r j "query" >>= fun query ->
@@ -410,7 +476,7 @@ let web_search_action_of_json j =
       opt_string_r j "pattern" >>= fun pattern ->
       Ok (Web_find_in_page { url; pattern })
   | Some _unknown_future_tag -> Ok Web_other
-  | None -> Error "web_search_action: missing field `type`"
+  | None -> Error "web_search_action: missing field `type`")
 
 (* FunctionCallOutputContentItem + FunctionCallOutputPayload (models.rs).
    Wire: output is a plain string or an array of content items;
@@ -439,6 +505,12 @@ let fco_item_to_json = function
         ]
 
 let fco_item_of_json j =
+  match
+    check_no_duplicate_fields j
+      [ "type"; "text"; "detail"; "encrypted_content" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "type" with
   | Some "input_text" ->
       req_string_r j "text" >>= fun text -> Ok (Fco_input_text { text })
@@ -451,7 +523,7 @@ let fco_item_of_json j =
       req_string_r j "encrypted_content" >>= fun encrypted_content ->
       Ok (Fco_encrypted_content { encrypted_content })
   | Some other -> Error (Printf.sprintf "unknown function call output content type: %s" other)
-  | None -> Error "fco_item: missing type"
+  | None -> Error "fco_item: missing type")
 
 type function_call_output_body =
   | Fco_text of string
@@ -1224,6 +1296,51 @@ let provenance_to_json = function
                J.opt (fun n -> J.String (content_item_namespace_to_string n)) namespace) ]
   | Provenance_user -> J.obj [ ("type", J.some (J.String "user")) ]
 
+(* Strict provenance (round 63): upstream ContentItemProvenance
+   is a tagged enum, so an unknown tag, a missing required
+   from_additional_requirements, a wrong-typed hook/namespace
+   or a duplicated known field is a decode error; the
+   passthrough layer then degrades the whole
+   content_item_metadata field to None (DefaultOnError)
+   instead of retaining fabricated attribution. *)
+let provenance_of_json_result j =
+  match
+    check_no_duplicate_fields j
+      [ "type"; "from_additional_requirements"; "hook"; "namespace" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
+      match J.opt_string j "type" with
+      | Some ("unknown" | "user_configured") -> Ok Provenance_unknown
+      | Some "developer_instructions" -> (
+          match J.find "from_additional_requirements" j with
+          | Some (J.Bool b) ->
+              Ok
+                (Provenance_developer_instructions
+                   { from_additional_requirements = b })
+          | None ->
+              Error "missing field `from_additional_requirements`"
+          | Some _ ->
+              type_error "from_additional_requirements" "a boolean")
+      | Some "skills" -> Ok Provenance_skills
+      | Some "agents_md" -> Ok Provenance_agents_md
+      | Some "harness" -> (
+          match J.find "hook" j with
+          | None -> Ok (Provenance_harness { hook = false })
+          | Some (J.Bool hook) -> Ok (Provenance_harness { hook })
+          | Some _ -> type_error "hook" "a boolean")
+      | Some "tool" ->
+          opt_string_r j "namespace" >>= fun namespace ->
+          Ok
+            (Provenance_tool
+               { namespace =
+                   Option.map content_item_namespace_of_string namespace
+               })
+      | Some "user" -> Ok Provenance_user
+      | Some other ->
+          Error ("unknown variant `" ^ other ^ "` for `provenance`")
+      | None -> Error "missing field `type` for `provenance`")
+
 let provenance_of_json j =
   match J.opt_string j "type" with
   | Some ("unknown" | "user_configured") -> Provenance_unknown
@@ -1245,6 +1362,49 @@ type content_item_metadata = { provenance : content_item_provenance }
 
 let content_item_metadata_to_json m =
   J.obj [ ("provenance", J.some (provenance_to_json m.provenance)) ]
+
+(* Strict StoredMetadata (round 63): the legacy fallback
+   fields are typed Options, so a wrong-typed
+   harness_injected / source_tool_namespace or a duplicated
+   known field is a decode error, not a silent Unknown. *)
+let content_item_metadata_of_json_result j =
+  match j with
+  | J.Object _ -> (
+      match
+        check_no_duplicate_fields j
+          [ "provenance"; "harness_injected"; "source_tool_namespace" ]
+      with
+      | Error e -> Error e
+      | Ok () -> (
+          let legacy_r =
+            (match J.find "harness_injected" j with
+             | None | Some J.Null -> Ok None
+             | Some (J.Bool b) -> Ok (Some b)
+             | Some _ -> type_error "harness_injected" "a boolean")
+            >>= fun harness_injected ->
+            opt_string_r j "source_tool_namespace"
+            >>= fun source_tool_namespace ->
+            Ok (harness_injected, source_tool_namespace)
+          in
+          legacy_r >>= fun (harness_injected, source_tool_namespace) ->
+          match J.find "provenance" j with
+          | Some (J.Object _ as p) ->
+              provenance_of_json_result p >>= fun provenance ->
+              Ok { provenance }
+          | Some J.Null | None ->
+              Ok
+                { provenance =
+                    (match (source_tool_namespace, harness_injected) with
+                     | Some ns, _ ->
+                         Provenance_tool
+                           { namespace =
+                               Some
+                                 (content_item_namespace_of_string ns) }
+                     | None, Some true ->
+                         Provenance_harness { hook = false }
+                     | None, _ -> Provenance_unknown) }
+          | Some _ -> type_error "provenance" "a struct"))
+  | _ -> Error "invalid type for `content_item_metadata`, expected a struct"
 
 (* legacy StoredMetadata fallback (item_metadata.rs Deserialize) *)
 let content_item_metadata_of_json j =
@@ -1357,6 +1517,14 @@ let passthrough_to_json p =
    keeps the legacy event-caller behaviour of degrading
    the two strict fields to None instead of failing. *)
 let passthrough_of_json_result j =
+  (match
+     check_no_duplicate_fields j
+       [ "turn_id"; "create_time"; "content_token_count";
+         "content_item_kinds"; "content_item_metadata" ]
+   with
+   | Error e -> Error e
+   | Ok () -> Ok ())
+  >>= fun () ->
   opt_string_r j "turn_id" >>= fun pt_turn_id ->
   (match J.find "create_time" j with
    | None | Some J.Null -> Ok None
@@ -1384,9 +1552,13 @@ let passthrough_of_json_result j =
              let ss = List.filter_map J.as_string xs in
              if List.length ss = List.length xs then Some ss else None);
       pt_content_item_metadata =
-        (match J.opt_array j "content_item_metadata" with
-         | None -> None
-         | Some xs -> Some (List.map content_item_metadata_of_json xs));
+        (match J.find "content_item_metadata" j with
+         | None | Some J.Null -> None
+         | Some (J.Array xs) -> (
+             match map_result content_item_metadata_of_json_result xs with
+             | Ok ys -> Some ys
+             | Error _ -> None)
+         | Some _ -> None);
       (* skip_deserializing: rollout reloads cannot fake host records *)
       pt_cell_id = None;
       pt_executed_tool_calls = None;
@@ -1435,6 +1607,7 @@ let configuration_reasoning_to_json r =
   J.obj [ ("effort", J.some (J.String r.reasoning_effort)) ]
 
 let configuration_reasoning_of_json j =
+  check_no_duplicate_fields j [ "effort" ] >>= fun () ->
   req_string_r j "effort" >>= fun effort ->
   if effort = "" then Error "reasoning_effort must not be empty"
   else Ok { reasoning_effort = effort }
@@ -1946,13 +2119,81 @@ let response_item_of_json j =
   if wire_id_invalid then
     Error "invalid type: map, expected a string for field `id`"
   else
+  (* Round 63: duplicate known fields are serde errors on
+     every arm (duplicated unknown fields stay ignored), and
+     the passthrough field is only a known field on the arms
+     that carry it; on additional_tools / configuration_update
+     / compaction_trigger / unknown tags it is an unknown field
+     and ignored like any other, however malformed. *)
+  let pt_key = "internal_chat_message_metadata_passthrough" in
+  let known_fields = function
+    | Some "additional_tools" -> [ "type"; "id"; "role"; "tools" ]
+    | Some "message" ->
+        [ "type"; "encrypted_content"; "status"; "id"; "role";
+          "content"; "phase"; pt_key ]
+    | Some "agent_message" ->
+        [ "type"; "id"; "author"; "recipient"; "content"; pt_key ]
+    | Some "reasoning" ->
+        [ "type"; "id"; "summary"; "content"; "encrypted_content";
+          pt_key ]
+    | Some "local_shell_call" ->
+        [ "type"; "encrypted_content"; "id"; "call_id"; "status";
+          "action"; pt_key ]
+    | Some "function_call" ->
+        [ "type"; "encrypted_content"; "status"; "id"; "name";
+          "namespace"; "arguments"; "encrypted_function_args";
+          "call_id"; pt_key ]
+    | Some "tool_search_call" ->
+        [ "type"; "encrypted_content"; "id"; "call_id"; "status";
+          "execution"; "arguments"; pt_key ]
+    | Some "function_call_output" ->
+        [ "type"; "id"; "call_id"; "name"; "namespace"; "output";
+          pt_key ]
+    | Some "custom_tool_call" ->
+        [ "type"; "encrypted_content"; "id"; "status"; "call_id";
+          "name"; "namespace"; "input"; pt_key ]
+    | Some "custom_tool_call_output" ->
+        [ "type"; "id"; "call_id"; "name"; "output"; pt_key ]
+    | Some "tool_search_output" ->
+        [ "type"; "id"; "call_id"; "status"; "execution"; "tools";
+          pt_key ]
+    | Some "web_search_call" ->
+        [ "type"; "encrypted_content"; "id"; "status"; "action";
+          pt_key ]
+    | Some "image_generation_call" ->
+        [ "type"; "encrypted_content"; "id"; "status";
+          "revised_prompt"; "result"; pt_key ]
+    | Some ("compaction" | "compaction_summary") ->
+        [ "type"; "id"; "encrypted_content"; pt_key ]
+    | Some "configuration_update" -> [ "type"; "reasoning" ]
+    | Some "compaction_trigger" -> [ "type" ]
+    | Some "context_compaction" ->
+        [ "type"; "id"; "encrypted_content"; pt_key ]
+    | Some _ | None -> [ "type" ]
+  in
+  let carries_passthrough = function
+    | Some
+        ("message" | "agent_message" | "reasoning"
+        | "local_shell_call" | "function_call" | "tool_search_call"
+        | "function_call_output" | "custom_tool_call"
+        | "custom_tool_call_output" | "tool_search_output"
+        | "web_search_call" | "image_generation_call" | "compaction"
+        | "compaction_summary" | "context_compaction") ->
+        true
+    | _ -> false
+  in
+  let tag = J.opt_string j "type" in
+  match check_no_duplicate_fields j (known_fields tag) with
+  | Error e -> Error e
+  | Ok () ->
   let passthrough_r =
-    match J.find "internal_chat_message_metadata_passthrough" j with
-    | None | Some J.Null -> Ok None
-    | Some (J.Object _ as v) ->
-        passthrough_of_json_result v >>= fun p -> Ok (Some p)
-    | Some _ ->
-        type_error "internal_chat_message_metadata_passthrough" "a struct"
+    if not (carries_passthrough tag) then Ok None
+    else
+      match J.find pt_key j with
+      | None | Some J.Null -> Ok None
+      | Some (J.Object _ as v) ->
+          passthrough_of_json_result v >>= fun p -> Ok (Some p)
+      | Some _ -> type_error pt_key "a struct"
   in
   match passthrough_r with
   | Error e -> Error e
@@ -1999,7 +2240,8 @@ let response_item_of_json j =
                map_result reasoning_content_item_of_json xs >>= fun ys ->
                Ok (Some ys))
           >>= fun content ->
-          opt_string_r j "encrypted_content" >>= fun encrypted_content ->
+          req_opt_string_r j "encrypted_content"
+          >>= fun encrypted_content ->
           Ok
             (Reasoning
                { id = J.opt_string j "id"; summary; content;
@@ -2010,7 +2252,7 @@ let response_item_of_json j =
           req_field_r j "action" >>= local_shell_action_of_json
           >>= fun action ->
           opt_string_r j "encrypted_content" >>= fun encrypted_content ->
-          opt_string_r j "call_id" >>= fun call_id ->
+          req_opt_string_r j "call_id" >>= fun call_id ->
           Ok
             (Local_shell_call
                { encrypted_content; id = J.opt_string j "id"; call_id;
@@ -2033,7 +2275,7 @@ let response_item_of_json j =
           req_string_r j "execution" >>= fun execution ->
           req_field_r j "arguments" >>= fun arguments ->
           opt_string_r j "encrypted_content" >>= fun encrypted_content ->
-          opt_string_r j "call_id" >>= fun call_id ->
+          req_opt_string_r j "call_id" >>= fun call_id ->
           opt_string_r j "status" >>= fun status ->
           Ok
             (Tool_search_call
@@ -2071,7 +2313,7 @@ let response_item_of_json j =
           req_string_r j "status" >>= fun status ->
           req_string_r j "execution" >>= fun execution ->
           req_array_r j "tools" >>= fun tools ->
-          opt_string_r j "call_id" >>= fun call_id ->
+          req_opt_string_r j "call_id" >>= fun call_id ->
           Ok
             (Tool_search_output
                { id = J.opt_string j "id"; call_id; status; execution;

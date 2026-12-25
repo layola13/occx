@@ -10036,3 +10036,74 @@ binary-entry gate; first pre-fix run 2,964 ok / 27 FAIL,
 exactly the deviations above; runs CPU-starved by
 concurrent tracks). Remaining primary body occurrences
 0 (unchanged).
+
+Round 63 (response item negative probes; primary occurrence
+already 0, unchanged): 26 new adversarial probes in the new
+sibling file codex_response_item_negative_probes.ml over the
+ResponseItem interior below the rollout envelope closed in
+round 62 (all 17 arms, ContentItem / AgentMessageInputContent
+/ ReasoningItem* / LocalShellAction / WebSearchAction /
+FunctionCallOutputContentItem nesting,
+InternalChatMessageMetadataPassthrough + item_metadata
+provenance, ConfigurationReasoning), each triggered valid and
+adversarial through response_item_of_json (main path, rollout
+replay / history projection) plus the response_item_gate
+sub-path re-exported from the binary protocol entry; wiring
+registry 13 points, every registered point has a caller.
+First run: 2,999 ok / 20 FAIL (19 probes + the binary-entry
+gate; the 7 controls / already-strict probes and count pin
+passed), all real deviations verified against upstream
+models.rs / models/item_metadata.rs /
+models/configuration_update.rs: (1) required Option fields
+without a serde default fabricated as None when absent
+(reasoning encrypted_content, local_shell_call /
+tool_search_call / tool_search_output call_id, and
+LocalShellExecAction timeout_ms / working_directory / env /
+user); (2) duplicate known fields let the first spelling win
+on every arm and in nested content / agent / reasoning /
+function-output content, shell and web actions, passthrough
+strict fields and configuration reasoning; (3) malformed
+content_item_metadata was retained as fabricated Unknown
+attribution instead of degrading to None under DefaultOnError
+(unknown provenance tag, missing required
+from_additional_requirements, wrong-typed hook / namespace /
+legacy fallback fields, non-object element); (4) a malformed
+passthrough on arms that do not carry it (additional_tools,
+configuration_update, compaction_trigger, unknown tag) was
+rejected where upstream ignores the unknown field; (5)
+untagged image/audio references accepted a duplicated
+image_url / file_id by first-spelling instead of falling
+through the untagged variants. All now strict serde-form
+errors (or the upstream degradation) in codex_models.ml:
+req_opt_string_r for required Options, per-arm known-field
+duplicate checks in response_item_of_json with passthrough
+validated only on carrying arms, duplicate checks in the
+nested decoders, provenance_of_json_result /
+content_item_metadata_of_json_result feeding the
+DefaultOnError degradation, and untagged_reference variant
+fall-through (valid fixtures unchanged; three probe fixtures
+that appended a single copy of an absent field were corrected
+to true duplicates after the first fixed run showed 3 FAIL).
+Controls pin upstream defaults: defaulted Option fields
+absent, required Option fields null, unknown tag -> Other,
+unknown extra and duplicate unknown fields ignored, forged
+passthrough host records (cell_id / executed_tool_calls /
+tool_calls_complete) dropped on reload, DefaultOnError
+degradation of content_token_count / content_item_kinds,
+untagged wrong-typed image_url falling back to file_id,
+compaction_summary alias, custom reasoning effort.
+Registered divergence, not probed: an unknown future tag
+keeps the raw object in Other_item where upstream
+serde(other) drops the payload. ococ overlap registered
+only; nothing reused.
+
+Selftest round 63: TMPDIR=~/workspace/.tmp-cache/protocol63
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol63/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,019 ok, 0 FAIL, "all self-checks passed" (+28 over the
+2,991 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 2,999 ok / 20 FAIL, exactly the
+deviations above; runs CPU-starved by concurrent tracks and
+/tmp tmpfs pressure required TMPDIR under the workspace
+cache). Remaining primary body occurrences 0 (unchanged).

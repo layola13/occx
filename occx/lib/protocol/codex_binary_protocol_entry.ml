@@ -2112,3 +2112,7 @@ let collab_end_event_gate_entry =
 (* Rollout item constraint gate (round 62 wiring). *)
 let rollout_item_gate_entry =
   Codex_rollout_item_negative_probes.rollout_item_gate
+
+(* Response item constraint gate (round 63 wiring). *)
+let response_item_gate_entry =
+  Codex_response_item_negative_probes.response_item_gate

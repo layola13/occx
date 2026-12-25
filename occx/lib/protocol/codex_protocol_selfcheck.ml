@@ -3748,6 +3748,19 @@ let () =
     Codex_protocol.Codex_rollout_item_negative_probes.checks;
   check "rollout item negative probe count"
     (Codex_protocol.Codex_rollout_item_negative_probes.check_count = 29);
+  List.iter
+    (fun (name, ok) -> check ("response item negative probe: " ^ name) ok)
+    Codex_protocol.Codex_response_item_negative_probes.checks;
+  check "response item negative probe count"
+    (Codex_protocol.Codex_response_item_negative_probes.check_count = 26);
+  check "binary entry response item gate intercepts missing reasoning encrypted content"
+    (match
+       Entry.response_item_gate_entry
+         (J.Object
+            [ ("type", J.String "reasoning"); ("summary", J.Array []) ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry rollout gate intercepts missing compacted message"
     (match
        Entry.rollout_item_gate_entry
