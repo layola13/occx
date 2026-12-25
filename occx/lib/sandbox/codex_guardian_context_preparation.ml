@@ -95,6 +95,8 @@ let json_escape s =
       match c with
       | '"' -> Buffer.add_string b "\\\""
       | '\\' -> Buffer.add_string b "\\\\"
+      | '\b' -> Buffer.add_string b "\\b"
+      | '\012' -> Buffer.add_string b "\\f"
       | '\n' -> Buffer.add_string b "\\n"
       | '\r' -> Buffer.add_string b "\\r"
       | '\t' -> Buffer.add_string b "\\t"
@@ -105,8 +107,28 @@ let json_escape s =
   Buffer.add_char b '"';
   Buffer.contents b
 
-(* Rust {:?} for a string: same escapes, plus unicode kept raw. *)
-let debug_string = json_escape
+(* Rust {:?} for a string (round 50 fix: this was json_escape,
+   which renders \u000b where Debug renders \u{b}): \0 and
+   other controls as \u{...}, DEL likewise, unicode kept raw.
+   Escape shape copy-style from Codex_execpolicy.debug_string. *)
+let debug_string s =
+  let b = Buffer.create (String.length s + 2) in
+  Buffer.add_char b '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string b "\\\""
+      | '\\' -> Buffer.add_string b "\\\\"
+      | '\n' -> Buffer.add_string b "\\n"
+      | '\r' -> Buffer.add_string b "\\r"
+      | '\t' -> Buffer.add_string b "\\t"
+      | '\x00' -> Buffer.add_string b "\\0"
+      | c when Char.code c < 0x20 || Char.code c = 0x7f ->
+          Buffer.add_string b (Printf.sprintf "\\u{%x}" (Char.code c))
+      | c -> Buffer.add_char b c)
+    s;
+  Buffer.add_char b '"';
+  Buffer.contents b
 
 let lines_of text =
   (* Rust str::lines: splits on \n, strips a trailing \r, no
@@ -1021,11 +1043,30 @@ let native_estimate_tokens ~call_tokens ~evidence_tokens =
 
 (* is_encrypted_subagent_reply: author is a strict child path of
    recipient, first part is text, some part encrypted, both parse
-   as AgentPath (absolute /-separated, no empty segments). *)
+   as AgentPath.  Round 50 fix: AgentPath validation is
+   /morpheus exactly, else /root with child segments of
+   lowercase/digits/underscore (root/./.. reserved, no trailing
+   slash), not any absolute path. *)
+let agent_name_valid name =
+  name <> "" && name <> "root" && name <> "." && name <> ".."
+  && String.for_all
+       (fun c ->
+         (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '_')
+       name
+
 let agent_path_valid path =
-  String.length path > 1 && path.[0] = '/'
-  && (not (String.contains path ' '))
-  && List.for_all (fun seg -> seg <> "") (List.tl (String.split_on_char '/' path))
+  if path = "/morpheus" then true
+  else if String.length path = 0 || path.[0] <> '/' then false
+  else
+    let stripped = String.sub path 1 (String.length path - 1) in
+    match String.split_on_char '/' stripped with
+    | root :: segments ->
+        root = "root"
+        && not
+             (String.length stripped > 0
+              && stripped.[String.length stripped - 1] = '/')
+        && List.for_all agent_name_valid segments
+    | [] -> false
 
 type agent_message_part = Amp_text of string | Amp_encrypted of string
 
@@ -1058,10 +1099,12 @@ let subagent_reply_parts ~author ~recipient parts =
       | Amp_encrypted _ -> part)
     parts
 
+(* Round 50 fix: strip_prefix("amsg_") succeeds on the bare
+   prefix too, so the empty suffix renders "fco_". *)
 let subagent_reply_id id =
   match id with
   | Some id
-    when String.length id > 5 && String.sub id 0 5 = "amsg_" ->
+    when String.length id >= 5 && String.sub id 0 5 = "amsg_" ->
       Some ("fco_" ^ String.sub id 5 (String.length id - 5))
   | _ -> None
 

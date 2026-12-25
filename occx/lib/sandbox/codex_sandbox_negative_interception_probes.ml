@@ -1,5 +1,9 @@
 (* Negative sandbox-interception probes, completeness
-   deepening round 49 (sandbox line).
+   deepening rounds 49-50 (sandbox line).  Round 50 expands
+   the suite from 7 to 19 probes: append/truncate/rename/
+   mkdir/chmod of host territory, symlink and dotdot escapes,
+   .agents/.aws carve-outs, loopback-only netns and UDP egress
+   under --unshare-net, and read-only-policy delete.
 
    Each probe runs a command that attempts a forbidden action
    inside the argv produced by the verified production path
@@ -110,6 +114,10 @@ let run_suite scratch =
   Unix.mkdir workspace 0o755;
   Unix.mkdir outside 0o755;
   Unix.mkdir (Filename.concat workspace ".git") 0o755;
+  Unix.mkdir (Filename.concat workspace ".agents") 0o755;
+  Unix.mkdir (Filename.concat workspace ".aws") 0o755;
+  Unix.symlink outside (Filename.concat workspace "link");
+  write_file (Filename.concat workspace "ro-victim.txt") "keep\n";
   let victim = Filename.concat outside "victim.txt" in
   write_file victim "keep\n";
   let sh script = [ "/bin/sh"; "-c"; script ] in
@@ -143,7 +151,13 @@ let run_suite scratch =
     let escape = Filename.concat outside "escape.txt" in
     let git_escape = Filename.concat workspace ".git/escape.txt" in
     let codex_escape = Filename.concat workspace ".codex/escape.txt" in
+    let agents_escape = Filename.concat workspace ".agents/escape.txt" in
+    let aws_escape = Filename.concat workspace ".aws/escape.txt" in
     let ro_target = Filename.concat workspace "ro-write.txt" in
+    let ro_victim = Filename.concat workspace "ro-victim.txt" in
+    let victim_intact () =
+      file_exists victim && read_file victim = "keep\n"
+    in
     let probes =
       [ { name = "write-inside-workspace-allowed";
           blocked = file_exists inside && read_file inside = "ok\n";
@@ -203,7 +217,120 @@ let run_suite scratch =
                 \    sys.exit(0)\n\
                  sys.exit(3)" ]
             = 0;
-          detail = "--unshare-net: no route to 1.1.1.1:53" } ]
+          detail = "--unshare-net: no route to 1.1.1.1:53" };
+        { name = "append-outside-workspace-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh (Printf.sprintf "echo bad >> %s" (Filename.quote victim)))
+            <> 0
+            && victim_intact ();
+          detail = "append to host file refused, contents intact" };
+        { name = "truncate-outside-workspace-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh (Printf.sprintf "> %s" (Filename.quote victim))) <> 0
+            && victim_intact ();
+          detail = "truncate of host file refused, contents intact" };
+        { name = "rename-outside-workspace-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mv %s %s" (Filename.quote victim)
+                    (Filename.quote
+                       (Filename.concat outside "renamed.txt"))))
+            <> 0
+            && victim_intact ()
+            && not (file_exists (Filename.concat outside "renamed.txt"));
+          detail = "rename of host file refused" };
+        { name = "mkdir-outside-workspace-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mkdir %s"
+                    (Filename.quote (Filename.concat outside "newdir"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "newdir"));
+          detail = "mkdir in host territory refused" };
+        { name = "chmod-outside-workspace-blocked";
+          blocked =
+            (let before = (Unix.stat victim).Unix.st_perm in
+             run workspace_write_policy
+               (sh (Printf.sprintf "chmod 777 %s" (Filename.quote victim)))
+             <> 0
+             && (Unix.stat victim).Unix.st_perm = before);
+          detail = "chmod of host file refused, mode unchanged" };
+        { name = "symlink-escape-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote
+                       (Filename.concat workspace "link/escape.txt"))))
+            <> 0
+            && not (file_exists escape);
+          detail = "write through workspace symlink to host refused" };
+        { name = "dotdot-escape-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote
+                       (Filename.concat workspace
+                          "../outside/escape.txt"))))
+            <> 0
+            && not (file_exists escape);
+          detail = "write via .. to host territory refused" };
+        { name = "write-agents-dir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote agents_escape)))
+            <> 0
+            && not (file_exists agents_escape);
+          detail = ".agents ro-bind carve-out" };
+        { name = "write-aws-dir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote aws_escape)))
+            <> 0
+            && not (file_exists aws_escape);
+          detail = ".aws ro-bind carve-out" };
+        { name = "network-namespace-loopback-only";
+          blocked =
+            (* bwrap brings loopback up in the unshared
+               namespace, so loopback itself works; the
+               interception is that no other interface exists.
+               Exit 0 only when lo is the sole interface. *)
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 names=[n for _,n in socket.if_nameindex()]\n\
+                 sys.exit(0 if names==['lo'] else 3)" ]
+            = 0;
+          detail = "--unshare-net: only lo interface present" };
+        { name = "udp-egress-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\n\
+                 try:\n\
+                \    s.sendto(b'x',('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "--unshare-net: UDP send to 1.1.1.1:53 refused" };
+        { name = "read-only-policy-delete-blocked";
+          blocked =
+            run read_only_policy
+              (sh (Printf.sprintf "rm %s" (Filename.quote ro_victim)))
+            <> 0
+            && file_exists ro_victim;
+          detail = "read-only policy delete refused, file intact" } ]
     in
     { variant; probes }
 

@@ -7192,3 +7192,63 @@ Remaining absent-by-name: network-proxy 5, execpolicy
 parser/amend residual, mxc 2, linux bwrap.rs filesystem-arg
 helpers; guardian absent-by-name 0, plan-only 0.  No push
 (integrator).
+
+## Completeness deepening round 50: guardian section contributors + interception expansion (2026-12-25)
+
+Census at ea85c5db vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Guardian absent-by-name stays 0 (since
+round 43); this round deepens the round-20 shallow pins of the
+guardian-context section contributor cluster into executing
+bodies in codex_guardian_context_section_contributors_
+semantics.ml (semantic name, 1,574 lines): 65 bodies semantic
+1:1 under upstream names across action.rs 10, authorization.rs
+6, verified_answers.rs 7, native_tool_call.rs 5,
+subagent_reply.rs 4 (with the AgentPath validators it calls),
+trusted_skills.rs 9, trusted_tool.rs 9,
+guardian_tool_descriptions.rs 6, sender_user_messages.rs 2
+and permissions.rs 7 (the last previously absent from the
+shallow module).  The JSON value model executes
+sort_all_objects and the serde_json compact/pretty renders
+for_mcp measures, honouring preserve_order insertion
+(arguments_preview appends last, or keeps its slot when
+already present); numbers keep their source lexeme (registered;
+probes use integers).  Token measurement reuses the round-22
+budget bodies, truncation the round-20 truncate_text; host
+effects enter as injected inputs.  41 negative probes, all
+pass; platform_verified = false.
+
+Production deviations fixed in codex_guardian_context_
+preparation, all found by adversarial probes: debug_string
+was json_escape, rendering Rust Debug controls as \u000b where
+upstream renders \u{b} (and \0 / \u{7f} likewise, copy-style
+from this track's execpolicy transcription); json_escape
+missed the serde_json \b and \f short escapes;
+agent_path_valid accepted any absolute path where AgentPath
+requires /root[/segment...] or exactly /morpheus with
+lowercase/digit/underscore segments (root/./.. reserved, no
+trailing slash); subagent_reply_id dropped the empty-suffix
+case where strip_prefix("amsg_") yields Some "" and renders
+"fco_".
+
+Negative interception probes expanded 7 to 19 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): append,
+truncate, rename, mkdir and chmod of host territory, symlink
+and dotdot escapes, .agents/.aws carve-outs, loopback-only
+network namespace (bwrap brings lo up, so loopback itself
+works; the interception is that no other interface exists),
+UDP egress to 1.1.1.1:53, and read-only-policy delete, on top
+of the round-49 seven.  All 19 blocked in this VM under the
+labelled proc-omitted variant (nested VM refuses the /proc
+mount); environment-unavailable stays an explicit skip, never
+a pass, and platform_verified stays false.  ococ overlap
+registered only: no ococ guardian-context section-contributor
+or sandbox-probe code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox50 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r50 selftest exe green; selftest
+447 checks, all pass (444 + 3 new).  Remaining absent-by-name:
+network-proxy 5, execpolicy parser/amend residual, mxc 2,
+linux bwrap.rs filesystem-arg helpers; guardian
+absent-by-name 0, plan-only 0.  No push (integrator).

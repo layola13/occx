@@ -16262,9 +16262,32 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
   check "interception probes not platform verified round49"
     (not Codex_sandbox_negative_interception_probes.platform_verified
-     && List.length suite49.probes = 7
+     && List.length suite49.probes = 19
         || suite49.variant
            = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+
+  (* --- round50 guardian section contributors + interception --- *)
+  let module Sc = Codex_guardian_context_section_contributors_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Sc.probe_passed then
+        Printf.printf "  section-contributor probe FAILED: %s\n"
+          probe.Sc.probe_name)
+    Sc.negative_probes;
+  check "guardian section contributors negative probes round50"
+    (List.for_all
+       (fun probe -> probe.Sc.probe_passed)
+       Sc.negative_probes
+     && Sc.negative_probes_pass);
+  check "guardian section contributors counts round50"
+    (Sc.deepened_count = 65
+     && List.length Sc.negative_probes = 41
+     && not Sc.platform_verified);
+  check "sandbox negative interception probes expanded round50"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     && List.length suite49.probes = 19
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
 
   if !failures > 0 then begin
