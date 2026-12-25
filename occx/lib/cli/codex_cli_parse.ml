@@ -183,6 +183,8 @@ module Live_test_helper_pipe_surface =
   Codex_cli_live_test_helper_pipe_surface
 module Live_test_helper_ampersand_surface =
   Codex_cli_live_test_helper_ampersand_surface
+module Live_test_helper_exclamation_surface =
+  Codex_cli_live_test_helper_exclamation_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

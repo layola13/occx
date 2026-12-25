@@ -8859,3 +8859,102 @@ live-test surface); helper ampersand data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 62: live-test helper-body exclamation surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-61 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe and ampersand
+surfaces, but no round registered the exclamation
+characters the 141 helper fns themselves spell --
+the macro bangs round 37 counted from the invocation
+side and the negation and not-equal bangs round 40
+counted as operators.  Independently re-extracted
+from upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers, the
+row set and order equal the round-20 Helper_fn set
+and the round-61 rows with async agreement): 464
+entries in 79 helpers, the other 62 spelling none.
+Async-led: 46 of 55 async helpers carry 354 entries
+against 33 of 86 sync carrying 110.  Domains
+integration 390/48, exec 58/23, support 12/6, doctor
+4/2; 39 files define helpers, 27 carry entries; max
+98 in daemon_startup, then worktree_start_and_fork
+89 and packaged_daemon_launch 44 -- the three hold
+231 of the 464.  Macro_exclamation 375 in 74 (delim
+paren 346, bracket 21, brace 8; prev semicolon 136,
+open-brace 53, equals 45, open-paren 39; format 70,
+assert 68, assert_eq 58, ensure 37; 44
+path-qualified), Negation_exclamation 75 in 21 (prev
+open-paren 31, word:if 23, and-and 11, word:while 6;
+next call 59, name 12, macro 4; exists 16, contains
+14, success 9, is_empty 7), Not_equal_exclamation 14
+in 5 (rhs Some 7, literal and previous_pid 2;
+and_then 3; no never-type, macro-definition or
+attribute bang anywhere).  54 distinct subjects,
+format 70 the mode; 43 distinct details,
+delim:paren/prev:semicolon 135 the mode.  Brace
+depth 0 holds 190, 1 holds 123, 2 holds 65, 3 holds
+17, 4 holds 12, 5 holds 39, 6 holds 8, 7 holds 4, 8
+the deepest 6.  Deepened in
+codex_cli_live_test_helper_exclamation_surface (1,478
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,103 checks incl. 20 new, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli62/tmp).  Goldens pin every kind,
+subject and shape, the exact round-20/round-61
+row-set and order equality and async agreement, the
+macro per-helper counts and names against the
+round-37 registry and the negation/not-equal totals
+against round 40's entries, per-domain splits and
+depths.
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 464 exclamation characters outside strings and
+comments and every one is entered -- 375 macro
+bangs, 75 negations and 14 not-equal bangs.
+Recheck of rounds 37/40/61 against this extractor
+(registered, earlier rounds not rewritten): the row
+set, order and async flags reproduce round 61
+exactly; the 375 macro bangs reproduce round 37
+entry for entry on per-helper counts and qualified
+names; the 75 negations and 14 not-equals reproduce
+round 40 entry for entry on subject and depth, the
+feed literal-receiver starts_with pair reading
+next:call here against its operand:name there.
+Extractor deviations found and fixed this round: the
+negation operand scan first overran the condition
+block brace into the guarded body until the operand
+was parsed as a postfix chain, and the not-equal
+depth first read 0 until the parenthesis-matching
+counter stopped shadowing the brace depth.  The
+漏登记 is the exclamation layer itself: 464
+characters no round registered as a surface, in
+particular the 136 semicolon-led statement macros
+and the 31 open-paren-led assert/ensure negations.
+No production deviation found this round (test-only
+surface, no production cli code touched).  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper exclamation data is
+upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.
