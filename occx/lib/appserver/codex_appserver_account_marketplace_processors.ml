@@ -1727,8 +1727,28 @@ let login_start env state params =
    "failed to upload feedback: ..." internal-error shape.  No
    network under the hard rule. *)
 
+(* config.feedback_enabled (core config/mod.rs): [feedback]
+   enabled in the user config layer, default true.  Upstream
+   feedback_upload checks it before acquiring the concurrency
+   permit; feedback/save does not check it at all
+   (deepening57). *)
+let feedback_enabled env =
+  match
+    Codex_appserver_config_origins.load_user_layer ~codex_home:env.codex_home
+  with
+  | Some layer -> (
+      match J.find "feedback" layer.Codex_appserver_config_origins.value with
+      | Some feedback -> (
+          match J.bool_field "enabled" feedback with
+          | Some enabled -> enabled
+          | None -> true)
+      | None -> true)
+  | None -> true
+
 let feedback_upload env state params =
-  ignore env;
+  if not (feedback_enabled env) then
+    no_notify (invalid "sending feedback is disabled by configuration")
+  else
   match str params "classification" with
   | None -> no_notify (missing "classification")
   | Some _classification ->

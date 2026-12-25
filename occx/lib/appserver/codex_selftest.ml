@@ -3872,7 +3872,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2983 && V.blocked_count = 436
+     (V.consistent_count = 3034 && V.blocked_count = 385
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -27458,6 +27458,414 @@ for line in sys.stdin:
       && M.readiness_failure_reason = "early_child_exit"
       && M.readiness_failure_tag = ("child_failure", "already_exists")));
 
+
+
+  (* deepening round 57: feedback, strict config, schema
+     fixtures, frozen cloud skills, bedrock tiers, goal empty
+     responses, session end, turn cost *)
+  (let module M =
+     Codex_appserver.Codex_appserver_feedback_config_schema_cost_semantics
+   in
+   check_eq "deepening57 modules transcribed" "9"
+     (string_of_int (List.length M.transcribed_modules));
+   check "frozen cloud skills layouts snapshot startup"
+     (M.frozen_startup_ok M.Snapshot_loaded
+      && not (M.frozen_startup_ok M.Snapshot_missing)
+      && not (M.frozen_startup_ok M.Snapshot_invalid)
+      && M.frozen_snapshot_survives_source_deletion
+      && M.cloud_skills_visible ~enabled:true ~environments_empty:true
+      && not (M.cloud_skills_visible ~enabled:true ~environments_empty:false)
+      && M.frozen_catalog_line M.Descriptions_layout
+         = [ "- demo (plugin, 1 skill) - Review a draft." ]
+      && M.frozen_catalog_hides_skill_name M.Descriptions_layout
+      && not (M.frozen_catalog_hides_skill_name M.Legacy_layout)
+      && M.frozen_list_arguments M.Legacy_layout
+         = {|{"authority":{"kind":"cloud"}}|}
+      && M.frozen_read_package M.Legacy_layout = "c0/work"
+      && M.frozen_read_package M.Descriptions_layout = "skill://demo/work"
+      && M.frozen_listed_skill = ("demo:work", "skill://demo/work")
+      && M.frozen_read_result
+         = ("skill://demo/work/SKILL.md", "# Work\nExact frozen contents.\n", None));
+   check "bedrock ultrafast advertised default unchanged custom preserved"
+     (let model id =
+        {
+          M.model_id = id;
+          additional_speed_tiers = [];
+          service_tiers = [];
+          default_service_tier = None;
+        }
+      in
+      let listed =
+        M.bedrock_model_list ~provider:"amazon-bedrock" ~custom_catalog:false
+          (List.map model
+             (M.bedrock_tier_models "amazon-bedrock" @ [ "openai.other" ]))
+      in
+      List.length (M.bedrock_tier_models "amazon-bedrock") = 3
+      && List.length (M.bedrock_tier_models "amazon-bedrock-runtime") = 6
+      && M.bedrock_tier_models "openai" = []
+      && List.for_all
+           (fun m ->
+             m.M.default_service_tier = None
+             && (m.M.model_id = "openai.other"
+                 || m.M.service_tiers = [ M.ultrafast_tier ]))
+           listed
+      && (List.nth listed 3).M.service_tiers = []
+      && M.ultrafast_tier.M.tier_name = "Ultrafast"
+      && (let custom =
+            {
+              M.model_id = "openai.gpt-6-astra";
+              additional_speed_tiers = [ "fast" ];
+              service_tiers =
+                [
+                  {
+                    M.tier_id = "ultrafast";
+                    tier_name = "Express";
+                    tier_description = "My custom Bedrock tier.";
+                  };
+                ];
+              default_service_tier = Some "ultrafast";
+            }
+          in
+          M.bedrock_model_list ~provider:"amazon-bedrock"
+            ~custom_catalog:true [ custom ]
+          = [ custom ]));
+   check "strict config warnings otel helper managed auth fail closed"
+     (let summary =
+        M.ignored_fields_summary [ "network_proxy"; "allowed_permissions" ]
+      in
+      summary = "`network_proxy` is ignored. `allowed_permissions` is ignored."
+      && not (M.startup_warning_repeated_on_thread_start)
+      && M.ignored_field_warning "project_setting"
+         = "`project_setting` is ignored."
+      && M.strict_unknown_field_error "foo"
+         = "unknown configuration field `foo`"
+      && not
+           (M.strict_config_startup_ok ~strict_config:true
+              ~unknown_fields:[ "foo" ])
+      && M.strict_config_startup_ok ~strict_config:false
+           ~unknown_fields:[ "foo" ]
+      && not (M.otel_helper_ok "otel-auth")
+      && not (M.otel_helper_ok "./otel-auth")
+      && M.otel_helper_ok "/usr/local/bin/otel-auth"
+      && M.otel_helper_error
+         = "otel.headers_helper must be an absolute executable path"
+      && not M.managed_auth_falls_back_to_defaults
+      && List.for_all
+           (fun (allowed_methods, allowed_workspaces, forced_method, forced_workspaces) ->
+             not
+               (M.managed_auth_usable ~allowed_methods ~allowed_workspaces
+                  ~forced_method ~forced_workspaces))
+           [
+             (Some [], None, None, None);
+             (Some [ "chatgpt" ], Some [], None, None);
+             (Some [ "api" ], None, Some "chatgpt", None);
+             (Some [ "chatgpt" ], Some [ "managed" ], None, Some [ "other" ]);
+           ]
+      && M.managed_auth_usable ~allowed_methods:(Some [ "chatgpt" ])
+           ~allowed_workspaces:(Some [ "managed" ]) ~forced_method:None
+           ~forced_workspaces:(Some [ "managed" ]));
+   check "schema fixture trees canonicalize precomputed env writer"
+     (M.schema_tree_verdict ~label:"typescript"
+        [ ("a.ts", "x"); ("b.ts", "y") ]
+        [ ("a.ts", "x"); ("b.ts", "y") ]
+      = M.Trees_match
+      && (match
+            M.schema_tree_verdict ~label:"json" [ ("a.json", "x") ]
+              [ ("b.json", "x") ]
+          with
+          | M.Path_sets_differ message ->
+              String.length message > 0
+          | _ -> false)
+      && (match
+            M.schema_tree_verdict ~label:"json" [ ("a.json", "x") ]
+              [ ("a.json", "z") ]
+          with
+          | M.File_differs _ -> true
+          | _ -> false)
+      && M.normalize_ts_fixture (M.generated_ts_header ^ "a\r\nb\rc")
+         = "a\nb\nc"
+      && M.canonicalize_schema_json
+           (M.S_object
+              [
+                ("b", M.S_array [ M.S_string "y"; M.S_string "x" ]);
+                ("a", M.S_array [ M.S_array []; M.S_string "x" ]);
+              ])
+         = M.S_object
+             [
+               ("a", M.S_array [ M.S_array []; M.S_string "x" ]);
+               ("b", M.S_array [ M.S_string "x"; M.S_string "y" ]);
+             ]
+      && M.path_uri_import_ok
+           ~config_requirements:"import \"../PathUri\""
+           ~generated_paths:[ "PathUri.ts" ]
+      && not
+           (M.path_uri_import_ok
+              ~config_requirements:"import \"../PathUri\""
+              ~generated_paths:[])
+      && M.precomputed_internal_empty ~experimental_api:true
+      && not (M.precomputed_internal_empty ~experimental_api:false)
+      && M.precomputed_export_path ~experimental_api:true
+         = "precomputed/app-server-exports-experimental.json.zst"
+      && M.schema_writer_empties_fixture_dirs ~experimental_api:false
+      && not (M.schema_writer_empties_fixture_dirs ~experimental_api:true)
+      && M.dynamic_tool_required ~experimental_api:true
+         = [ "contentItems"; "success" ]
+      && M.resolve_schema_ref "#/definitions/X" = Some "/definitions/X"
+      && M.resolve_schema_ref "https://example.test/x" = None
+      && M.schema_write_env_outcome ~root:None ~experimental:(Some "0")
+         = Error "CODEX_APP_SERVER_SCHEMA_ROOT must be set"
+      && M.schema_write_env_outcome ~root:(Some "/schema")
+           ~experimental:(Some "2")
+         |> Result.is_error
+      && M.schema_write_env_outcome ~root:(Some "/schema")
+           ~experimental:(Some "1")
+         = Ok true);
+   check "goal empty continuations block after three every recovery"
+     (List.for_all
+        (fun recovery ->
+          M.goal_blocked_after (M.goal_activity_sequence recovery)
+          = Some (M.goal_turn_count recovery))
+        [
+          M.No_recovery;
+          M.Draft_recovery;
+          M.Commentary_recovery;
+          M.Tool_recovery;
+          M.Interrupt_recovery;
+        ]
+      && M.goal_blocked_after [ M.Empty_turn; M.Empty_turn ] = None
+      && M.goal_blocked_after
+           [ M.Empty_turn; M.Empty_turn; M.Progress_turn; M.Empty_turn ]
+         = None
+      && M.goal_turn_status M.Interrupt_recovery 1 = "completed"
+      && M.goal_turn_status M.Interrupt_recovery 2 = "interrupted"
+      && M.goal_turn_status M.No_recovery 3 = "completed");
+   check "session end before archive delete and shutdown all loaded"
+     (M.session_end_steps M.Archive_thread
+      = [ "run_session_end_hooks"; "move_transcript" ]
+      && M.session_end_steps M.Delete_thread
+         = [ "run_session_end_hooks"; "remove_transcript" ]
+      && M.session_end_steps M.Shutdown_eof
+         = M.session_end_steps M.Shutdown_sigterm
+      && M.session_end_threads ~loaded_threads:[ "a"; "b" ] = [ "a"; "b" ]
+      && M.session_end_reason = "other" && M.session_end_matcher = "other"
+      && M.session_end_hook_timeout_secs = 3
+      && List.mem ("transcript_exists", "true")
+           (M.session_end_payload ~thread_id:"a"));
+   check "feedback share gate posted shape pinned turn normalization"
+     (let base =
+        {
+          M.include_logs = true;
+          workspace_present = true;
+          workspace_matches_account = true;
+          on_fork_thread = false;
+          pinned_turn_exists = true;
+        }
+      in
+      M.feedback_share_posted base
+      && List.for_all
+           (fun attempt -> not (M.feedback_share_posted attempt))
+           [
+             { base with M.workspace_present = false };
+             { base with M.include_logs = false };
+             { base with M.workspace_matches_account = false };
+             { base with M.on_fork_thread = true };
+             { base with M.pinned_turn_exists = false };
+           ]
+      && List.length M.feedback_share_posted_fields = 4
+      && M.feedback_share_turn_ids ~turns:[ "t1"; "t2"; "t3" ] ~pinned_index:1
+         = [ "t1"; "t2" ]
+      && M.normalize_pinned_turn_id "0123456789ABCDEF0123456789ABCDEF"
+         = Some "01234567-89ab-cdef-0123-456789abcdef"
+      && M.normalize_pinned_turn_id "absent" = None);
+   check "feedback upload cap release evidence recovery phases"
+     (M.feedback_max_concurrent_uploads = 3
+      && M.feedback_upload_admitted ~in_progress:2
+      && not (M.feedback_upload_admitted ~in_progress:3)
+      && M.feedback_overloaded_code = -32001
+      && M.feedback_upload_failure_code = -32603
+      && M.feedback_evidence_attachments M.Without_logs = []
+      && List.mem "auto-review-failures.jsonl"
+           (M.feedback_evidence_attachments M.Write_failure)
+      && not
+           (List.mem "codex-logs-legacy.log"
+              (M.feedback_evidence_attachments M.Write_failure))
+      && List.mem "codex-logs-legacy.log"
+           (M.feedback_evidence_attachments M.Corrupt_logs)
+      && not
+           (List.mem "daemon.stderr.log"
+              (M.feedback_evidence_attachments M.Corrupt_logs))
+      && List.mem "daemon-updater.stderr.log.previous"
+           (M.feedback_evidence_attachments M.Corrupt_logs)
+      && M.feedback_rollout_threads ~thread_id:"t" ~attached_id:"a"
+           ~unrelated_id:"u"
+         = [ "t"; "a" ]
+      && M.feedback_warning_emitted M.Write_failure
+      && not (M.feedback_warning_emitted M.Corrupt_logs)
+      && String.length M.feedback_log_write_warning > 0);
+   check "feedback save local never overwrites rollout materialization images"
+     (not (M.feedback_upload_allowed ~feedback_enabled:false)
+      && M.feedback_save_allowed ~feedback_enabled:false
+      && M.feedback_save_path_verdict ~path:"relative.zip" ~exists:false
+           ~parent_exists:true
+         = M.Save_path_not_absolute
+      && M.feedback_save_path_verdict ~path:"~/feedback.zip" ~exists:false
+           ~parent_exists:true
+         = M.Save_path_not_absolute
+      && M.feedback_save_path_verdict ~path:"/tmp/local.zip" ~exists:true
+           ~parent_exists:true
+         = M.Save_path_exists
+      && M.feedback_save_path_verdict ~path:"/tmp/missing/feedback.zip"
+           ~exists:false ~parent_exists:false
+         = M.Save_path_parent_missing
+      && M.feedback_rollout_inclusion ~explicit:true
+           M.Rollout_explicit_present
+         = M.Include_rollout
+      && M.feedback_rollout_inclusion ~explicit:true
+           M.Rollout_explicit_missing
+         = M.Fail_selected_attachment
+      && M.feedback_rollout_inclusion ~explicit:false M.Rollout_untouched
+         = M.Omit_rollout
+      && M.feedback_rollout_inclusion ~explicit:true M.Rollout_untouched
+         = M.Fail_selected_attachment
+      && M.feedback_rollout_inclusion ~explicit:false M.Rollout_materialized
+         = M.Include_rollout
+      && M.feedback_rollout_inclusion ~explicit:false M.Rollout_deleted
+         = M.Fail_selected_attachment
+      && not M.feedback_save_materializes_rollout
+      && M.feedback_images_bundled ~explicit_rollout:true
+           ~image_db_present:true
+      && M.feedback_image_omission_note ~explicit_rollout:true
+           ~image_db_present:false);
+   check "turn cost probe wait retry sanitized logs priced captured"
+     (M.turn_cost_probe_outcome ~has_auth:false ~http_status:None
+        ~decodable:false
+      = M.Probe_waiting_login
+      && M.turn_cost_worker_alive_after M.Probe_waiting_login
+      && M.turn_cost_probe_outcome ~has_auth:true ~http_status:(Some 401)
+           ~decodable:false
+         = M.Probe_retry
+      && M.turn_cost_probe_outcome ~has_auth:true ~http_status:(Some 200)
+           ~decodable:true
+         = M.Probe_ready
+      && M.turn_cost_probe_outcome ~has_auth:true ~http_status:(Some 200)
+           ~decodable:false
+         = M.Probe_retry
+      && M.turn_cost_probe_outcome ~has_auth:true ~http_status:(Some 500)
+           ~decodable:false
+         = M.Probe_retry
+      && M.turn_cost_worker_alive_after M.Probe_retry
+      && M.turn_cost_path ~custom_provider:true
+         = "/analytics/codex/turn-costs"
+      && M.turn_cost_path ~custom_provider:false
+         = "/v1/analytics/codex/turn-costs"
+      && not M.turn_cost_logs_response_body
+      && M.priced_cost_settles
+           {
+             M.telemetry_captured = true;
+             responses_completed = [ "resp-one" ];
+             finished = true;
+             interrupted = false;
+           }
+           ~status:"priced" ~total_usd:(Some "1.25")
+      && not
+           (M.priced_cost_settles
+              {
+                M.telemetry_captured = false;
+                responses_completed = [];
+                finished = true;
+                interrupted = false;
+              }
+              ~status:"priced" ~total_usd:(Some "1.25")));
+   check "turn cost runtime auth organization registration proofs"
+     (M.turn_cost_registration_organization = "org-a"
+      && M.turn_cost_organization_header = "openai-organization"
+      && M.turn_cost_requests_after_registration ~openai_alias:true
+           ~registration_status:200
+         = 2
+      && M.turn_cost_requests_after_registration ~openai_alias:false
+           ~registration_status:403
+         = 0
+      && snd (M.turn_cost_proof_shape M.Dual_header)
+         = Some "x-openai-agent-assertion"
+      && snd (M.turn_cost_proof_shape M.Assertion_only) = None
+      && M.turn_cost_proofs_are_fresh ~proofs:[ "p1"; "p2" ]
+      && not (M.turn_cost_proofs_are_fresh ~proofs:[ "p1"; "p1" ]));
+   (* production probe: [feedback] enabled=false rejects
+      feedback/upload before the permit, feedback/save stays
+      local and allowed; the default (no config) still reaches
+      the upload backend error instead of the disabled gate *)
+   (let home = Filename.concat test_home "feedback-disabled-home" in
+    (try Unix.mkdir home 0o755 with Unix.Unix_error _ -> ());
+    let oc = open_out (Filename.concat home "config.toml") in
+    output_string oc "[feedback]\nenabled = false\n";
+    close_out oc;
+    let disabled_session =
+      S.create_session { test_config with codex_home = home }
+    in
+    ignore
+      (feed disabled_session
+         {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest","version":"0.1"}}}|});
+    ignore (feed disabled_session {|{"method":"initialized"}|});
+    let upload =
+      feed disabled_session
+        {|{"id":2,"method":"feedback/upload","params":{"classification":"bug","includeLogs":false}}|}
+    in
+    check "negative probe feedback upload disabled by configuration"
+      (List.exists
+         (fun line ->
+           let needle = "sending feedback is disabled by configuration" in
+           let rec find i =
+             i + String.length needle <= String.length line
+             && (String.sub line i (String.length needle) = needle
+                 || find (i + 1))
+           in
+           find 0)
+         upload);
+    let save_path = Filename.concat home "local-feedback.zip" in
+    (try Sys.remove save_path with Sys_error _ -> ());
+    let save =
+      feed disabled_session
+        (Printf.sprintf
+           {|{"id":3,"method":"feedback/save","params":{"classification":"bug","savePath":%S}}|}
+           save_path)
+    in
+    check "feedback save stays allowed when uploads disabled"
+      (List.exists
+         (fun line ->
+           let needle = "savedPath" in
+           let rec find i =
+             i + String.length needle <= String.length line
+             && (String.sub line i (String.length needle) = needle
+                 || find (i + 1))
+           in
+           find 0)
+         save
+       && Sys.file_exists save_path)));
+  (let home = Filename.concat test_home "feedback-enabled-home" in
+   (try Unix.mkdir home 0o755 with Unix.Unix_error _ -> ());
+   (try Sys.remove (Filename.concat home "config.toml") with Sys_error _ -> ());
+   let enabled_session =
+     S.create_session { test_config with codex_home = home }
+   in
+   ignore
+     (feed enabled_session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest","version":"0.1"}}}|});
+   ignore (feed enabled_session {|{"method":"initialized"}|});
+   let upload =
+     feed enabled_session
+       {|{"id":2,"method":"feedback/upload","params":{"classification":"bug","includeLogs":false}}|}
+   in
+   check "feedback upload default enabled reaches backend error"
+     (List.exists
+        (fun line ->
+          let needle = "failed to upload feedback" in
+          let rec find i =
+            i + String.length needle <= String.length line
+            && (String.sub line i (String.length needle) = needle
+                || find (i + 1))
+          in
+          find 0)
+        upload));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

@@ -7334,3 +7334,54 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 12 new deepening56 checks; full appserver selftest
   1199 checks, 0 failures (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver55).
+
+## Deepening round 57 (appserver round56 dispatch)
+
+- Decision core transcribed in
+  `codex_appserver_feedback_config_schema_cost_semantics.ml`:
+  feedback (share gate/posted fields/pinned-turn normalization,
+  3-upload cap with -32001 overload and permit release,
+  persisted-evidence phases incl. legacy-log fallback and
+  sanitized flush lines, local save path verdicts and
+  never-overwrite, selected/materialized/deleted rollout
+  inclusion, explicit rollout images and omission note),
+  strict config (ignored-field warnings naming fields only,
+  strict unknown-field startup failure, relative managed otel
+  helper rejection, managed-auth fail-closed table), schema
+  fixtures (path-set-then-bytes tree verdicts, TS banner/CRLF
+  normalization, JSON canonicalization sort-key rule, PathUri
+  import guard, stable vs experimental precomputed split,
+  dynamic-tool required fields, env writer gate), frozen cloud
+  skills (snapshot startup failure, legacy/descriptions
+  catalog, native list/read), bedrock service tier (ultrafast
+  advertisement per provider, default unchanged, custom
+  catalog preserved), goal empty responses (three no-activity
+  continuations block; progress/tool reset, interrupt counts),
+  session end (hooks before archive/delete, shutdown for all
+  loaded threads) and turn cost (late-login wait, custom
+  provider 401 retry, transient probe, body-free failure logs,
+  priced cost from captured telemetry, organization
+  registration and fresh proofs).  Live uploads, model turns,
+  hooks, SQLite stores, schema generation and cost backends
+  stay behind these decisions.  ococ overlap (no app-server
+  feedback share/save, strict-config startup, schema-fixture,
+  frozen-cloud-skills, goal-breaker, session-end or turn-cost
+  worker surface) registered only.
+- Production deviation fixed: `feedback/upload` never
+  consulted `feedback.enabled`; `[feedback] enabled = false`
+  in the user config layer now rejects with "sending feedback
+  is disabled by configuration" before the concurrency permit,
+  while `feedback/save` stays local and allowed.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,983 consistent / 436 blocked -> 3,034 consistent / 385
+  blocked (7 feedback + 6 strict_config + 6 schema_fixtures +
+  6 frozen_cloud_skills + 6 bedrock_service_tier + 5
+  thread_goal_empty + 5 session_end + 7 turn_cost_worker + 3
+  turn_cost_runtime_auth entries blocked -> consistent, 0 real
+  differences).
+- Selftest: 15 new deepening57 checks incl. negative probes
+  (disabled upload, save allowed, default enabled); full
+  appserver selftest 1214 checks, 0 failures (dune
+  -j 2, TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver56).

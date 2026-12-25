@@ -900,3 +900,35 @@ error object instead of the upstream "<method> failed:
 <message>" / "<method> rejected legacy params" wording.  Live
 cloud backends, sockets, keyrings, install filesystems and
 model turns stay behind these decisions.
+Deepening round 57 (feedback, strict config, schema fixtures,
+frozen cloud skills, bedrock service tier, goal empty
+responses, session end, turn cost; appserver round56
+dispatch): executable decision core for all 7 blocked
+feedback.rs, all 6 blocked strict_config.rs, all 6 blocked
+schema_fixtures_tests.rs, all 6 blocked frozen_cloud_skills.rs,
+all 6 blocked bedrock_service_tier_tests.rs, all 5 blocked
+thread_goal_empty_responses.rs, all 5 blocked session_end.rs,
+all 7 blocked turn_cost_worker_tests.rs and all 3 blocked
+turn_cost_worker_runtime_auth_tests.rs entries in
+`codex_appserver_feedback_config_schema_cost_semantics.ml`
+(model-request share gate and posted shape, upload cap/release,
+persisted evidence phases, local save never overwrites,
+selected/materialized rollout and explicit images, ignored
+field warnings without values, strict unknown field, relative
+otel helper, managed auth fail-closed, fixture tree verdicts,
+JSON canonicalization, precomputed stable/experimental split,
+dynamic-tool branch, env writer gate, frozen snapshot layouts,
+bedrock ultrafast advertisement with custom preservation, goal
+no-activity breaker in every recovery shape, session-end
+ordering, turn-cost probe/login/retry/sanitized logs/priced
+telemetry and organization registration); generic-note modules
+stay 0, all 300 inventory modules stay Partial, census
+verdicts advance 2,983 consistent / 436 blocked -> 3,034
+consistent / 385 blocked (51 blocked -> consistent, 0 real
+differences).  Production deviation fixed: feedback/upload
+never consulted feedback.enabled, so [feedback] enabled=false
+still attempted the upload instead of rejecting with "sending
+feedback is disabled by configuration" before the concurrency
+permit (feedback/save stays allowed).  Live uploads, model
+turns, hooks, SQLite stores, schema generation and cost
+backends stay behind these decisions.
