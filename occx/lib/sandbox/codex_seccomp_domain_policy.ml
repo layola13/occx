@@ -678,8 +678,15 @@ let preserves_managed_requirements (snapshot : E.policy) (managed : E.policy) =
     let weakens =
       List.exists
         (fun program ->
-          if not (Codex_sandbox_policy.is_absolute program) then false
-          else
+          (* Upstream passes the snapshot program key through
+             AbsolutePathBuf::try_from, which absolutizes
+             relative and home-relative spellings against the
+             cwd; only an unreadable cwd skips the key.  A
+             relative spelling such as "bin/git" therefore
+             still shadows the managed basename fallback. *)
+          match E.absolutize_path_opt program with
+          | None -> false
+          | Some path ->
             let path_rules =
               List.filter
                 (fun (r : E.prefix_rule) -> r.pattern.first = program)
@@ -692,7 +699,7 @@ let preserves_managed_requirements (snapshot : E.policy) (managed : E.policy) =
                 (fun (r : E.prefix_rule) -> r.pattern.canonical_matching)
                 path_rules
               &&
-              match E.executable_path_lookup_key program with
+              match E.executable_path_lookup_key path with
               | None -> false
               | Some name ->
                   List.exists
@@ -711,14 +718,19 @@ let preserves_managed_requirements (snapshot : E.policy) (managed : E.policy) =
                     managed.rules
             in
             let host_fallback =
-              match E.executable_path_lookup_key program with
+              match E.executable_path_lookup_key path with
               | None -> false
               | Some basename -> (
                   match
                     List.assoc_opt basename
                       managed.host_executables_by_name
                   with
-                  | Some paths when not (List.mem program paths) -> false
+                  | Some paths
+                    when not
+                           (List.mem path
+                              (List.filter_map E.absolutize_path_opt
+                                 paths)) ->
+                      false
                   | _ ->
                       (* host_executable_rules retain: canonical
                          rules under a different name keep their
@@ -735,7 +747,10 @@ let preserves_managed_requirements (snapshot : E.policy) (managed : E.policy) =
                                 managed.host_executables_by_name
                             with
                             | None -> true
-                            | Some paths -> List.mem program paths)
+                            | Some paths ->
+                                List.mem path
+                                  (List.filter_map E.absolutize_path_opt
+                                     paths))
                           (E.candidates managed basename)
                       in
                       List.exists

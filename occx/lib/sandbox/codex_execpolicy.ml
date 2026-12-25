@@ -190,37 +190,83 @@ let executable_path_lookup_key path =
 
 (* ---- rule.rs ---- *)
 
-(* canonical_key: NFD + full case folding + NFD (rule.rs). The
-   fold/decomposition tables cover ASCII, Latin-1 Supplement and
-   Latin Extended-A precomposed letters, Greek and Cyrillic case
-   pairs, and the special full-fold mappings (ß -> ss, İ -> i̇,
-   ﬀ-ﬆ ligatures); codepoints outside the tables pass through
-   unchanged, which keeps equality exact for scripts without case. *)
+(* canonical_key: NFD + full case folding + NFD (rule.rs), over
+   the full Unicode tables in Codex_unicode_canonical_data. *)
+(* Strict UTF-8 decode.  Upstream tokens are Rust Strings, so
+   invalid sequences cannot occur; if a raw argv byte string
+   reaches here anyway, each invalid byte becomes a distinct
+   sentinel codepoint (0x200000 + byte) that re-encodes to the
+   same byte, so an overlong spelling such as "\xc0\xaf" can
+   never canonicalize onto "/" or any other valid token. *)
 let utf8_decode s =
   let n = String.length s in
+  let byte i = Char.code s.[i] in
+  let cont i = i < n && byte i land 0xC0 = 0x80 in
   let rec go i acc =
     if i >= n then List.rev acc
     else
-      let c = Char.code s.[i] in
+      let c = byte i in
       if c < 0x80 then go (i + 1) (c :: acc)
-      else if c land 0xE0 = 0xC0 && i + 1 < n then
-        go (i + 2)
-          (((c land 0x1F) lsl 6) lor (Char.code s.[i + 1] land 0x3F)
-           :: acc)
-      else if c land 0xF0 = 0xE0 && i + 2 < n then
+      else if c >= 0xC2 && c <= 0xDF && cont (i + 1) then
+        go (i + 2) (((c land 0x1F) lsl 6) lor (byte (i + 1) land 0x3F) :: acc)
+      else if
+        c = 0xE0 && i + 2 < n && byte (i + 1) >= 0xA0
+        && byte (i + 1) <= 0xBF && cont (i + 2)
+      then
         go (i + 3)
           (((c land 0x0F) lsl 12)
-           lor ((Char.code s.[i + 1] land 0x3F) lsl 6)
-           lor (Char.code s.[i + 2] land 0x3F)
+           lor ((byte (i + 1) land 0x3F) lsl 6)
+           lor (byte (i + 2) land 0x3F)
            :: acc)
-      else if c land 0xF8 = 0xF0 && i + 3 < n then
+      else if
+        ((c >= 0xE1 && c <= 0xEC) || c = 0xEE || c = 0xEF)
+        && cont (i + 1) && cont (i + 2)
+      then
+        go (i + 3)
+          (((c land 0x0F) lsl 12)
+           lor ((byte (i + 1) land 0x3F) lsl 6)
+           lor (byte (i + 2) land 0x3F)
+           :: acc)
+      else if
+        c = 0xED && i + 2 < n && byte (i + 1) >= 0x80
+        && byte (i + 1) <= 0x9F && cont (i + 2)
+      then
+        go (i + 3)
+          (((c land 0x0F) lsl 12)
+           lor ((byte (i + 1) land 0x3F) lsl 6)
+           lor (byte (i + 2) land 0x3F)
+           :: acc)
+      else if
+        c = 0xF0 && i + 3 < n && byte (i + 1) >= 0x90
+        && byte (i + 1) <= 0xBF && cont (i + 2) && cont (i + 3)
+      then
         go (i + 4)
           (((c land 0x07) lsl 18)
-           lor ((Char.code s.[i + 1] land 0x3F) lsl 12)
-           lor ((Char.code s.[i + 2] land 0x3F) lsl 6)
-           lor (Char.code s.[i + 3] land 0x3F)
+           lor ((byte (i + 1) land 0x3F) lsl 12)
+           lor ((byte (i + 2) land 0x3F) lsl 6)
+           lor (byte (i + 3) land 0x3F)
            :: acc)
-      else go (i + 1) (c :: acc)
+      else if
+        c >= 0xF1 && c <= 0xF3 && cont (i + 1) && cont (i + 2)
+        && cont (i + 3)
+      then
+        go (i + 4)
+          (((c land 0x07) lsl 18)
+           lor ((byte (i + 1) land 0x3F) lsl 12)
+           lor ((byte (i + 2) land 0x3F) lsl 6)
+           lor (byte (i + 3) land 0x3F)
+           :: acc)
+      else if
+        c = 0xF4 && i + 3 < n && byte (i + 1) >= 0x80
+        && byte (i + 1) <= 0x8F && cont (i + 2) && cont (i + 3)
+      then
+        go (i + 4)
+          (((c land 0x07) lsl 18)
+           lor ((byte (i + 1) land 0x3F) lsl 12)
+           lor ((byte (i + 2) land 0x3F) lsl 6)
+           lor (byte (i + 3) land 0x3F)
+           :: acc)
+      else go (i + 1) ((0x200000 + c) :: acc)
   in
   go 0 []
 
@@ -228,7 +274,8 @@ let utf8_encode codepoints =
   let buf = Buffer.create 32 in
   List.iter
     (fun cp ->
-      if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+      if cp >= 0x200000 then Buffer.add_char buf (Char.chr (cp - 0x200000))
+      else if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
       else if cp < 0x800 then begin
         Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
         Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
@@ -250,163 +297,25 @@ let utf8_encode codepoints =
     codepoints;
   Buffer.contents buf
 
-(* NFD for Latin-1/Latin Extended-A precomposed letters:
-   base letter + combining mark(s). *)
+(* NFD canonical decomposition and full case folding from the
+   full Unicode tables in Codex_unicode_canonical_data (round
+   69); Hangul syllable decomposition stays algorithmic. *)
 let nfd_decompose cp =
-  let grave = 0x0300 and acute = 0x0301 and circum = 0x0302 in
-  let tilde = 0x0303 and macron = 0x0304 and breve = 0x0306 in
-  let dot_above = 0x0307 and diaeresis = 0x0308 and ring = 0x030A in
-  let dbl_acute = 0x030B and caron = 0x030C and cedilla = 0x0327 in
-  let ogonek = 0x0328 in
-  match cp with
-  | 0xC0 -> [ 0x41; grave ] | 0xC1 -> [ 0x41; acute ]
-  | 0xC2 -> [ 0x41; circum ] | 0xC3 -> [ 0x41; tilde ]
-  | 0xC4 -> [ 0x41; diaeresis ] | 0xC5 -> [ 0x41; ring ]
-  | 0xC7 -> [ 0x43; cedilla ]
-  | 0xC8 -> [ 0x45; grave ] | 0xC9 -> [ 0x45; acute ]
-  | 0xCA -> [ 0x45; circum ] | 0xCB -> [ 0x45; diaeresis ]
-  | 0xCC -> [ 0x49; grave ] | 0xCD -> [ 0x49; acute ]
-  | 0xCE -> [ 0x49; circum ] | 0xCF -> [ 0x49; diaeresis ]
-  | 0xD1 -> [ 0x4E; tilde ]
-  | 0xD2 -> [ 0x4F; grave ] | 0xD3 -> [ 0x4F; acute ]
-  | 0xD4 -> [ 0x4F; circum ] | 0xD5 -> [ 0x4F; tilde ]
-  | 0xD6 -> [ 0x4F; diaeresis ]
-  | 0xD9 -> [ 0x55; grave ] | 0xDA -> [ 0x55; acute ]
-  | 0xDB -> [ 0x55; circum ] | 0xDC -> [ 0x55; diaeresis ]
-  | 0xDD -> [ 0x59; acute ]
-  | 0xE0 -> [ 0x61; grave ] | 0xE1 -> [ 0x61; acute ]
-  | 0xE2 -> [ 0x61; circum ] | 0xE3 -> [ 0x61; tilde ]
-  | 0xE4 -> [ 0x61; diaeresis ] | 0xE5 -> [ 0x61; ring ]
-  | 0xE7 -> [ 0x63; cedilla ]
-  | 0xE8 -> [ 0x65; grave ] | 0xE9 -> [ 0x65; acute ]
-  | 0xEA -> [ 0x65; circum ] | 0xEB -> [ 0x65; diaeresis ]
-  | 0xEC -> [ 0x69; grave ] | 0xED -> [ 0x69; acute ]
-  | 0xEE -> [ 0x69; circum ] | 0xEF -> [ 0x69; diaeresis ]
-  | 0xF1 -> [ 0x6E; tilde ]
-  | 0xF2 -> [ 0x6F; grave ] | 0xF3 -> [ 0x6F; acute ]
-  | 0xF4 -> [ 0x6F; circum ] | 0xF5 -> [ 0x6F; tilde ]
-  | 0xF6 -> [ 0x6F; diaeresis ]
-  | 0xF9 -> [ 0x75; grave ] | 0xFA -> [ 0x75; acute ]
-  | 0xFB -> [ 0x75; circum ] | 0xFC -> [ 0x75; diaeresis ]
-  | 0xFD -> [ 0x79; acute ] | 0xFF -> [ 0x79; diaeresis ]
-  | 0x100 -> [ 0x41; macron ] | 0x101 -> [ 0x61; macron ]
-  | 0x102 -> [ 0x41; breve ] | 0x103 -> [ 0x61; breve ]
-  | 0x104 -> [ 0x41; ogonek ] | 0x105 -> [ 0x61; ogonek ]
-  | 0x106 -> [ 0x43; acute ] | 0x107 -> [ 0x63; acute ]
-  | 0x108 -> [ 0x43; circum ] | 0x109 -> [ 0x63; circum ]
-  | 0x10A -> [ 0x43; dot_above ] | 0x10B -> [ 0x63; dot_above ]
-  | 0x10C -> [ 0x43; caron ] | 0x10D -> [ 0x63; caron ]
-  | 0x10E -> [ 0x44; caron ] | 0x10F -> [ 0x64; caron ]
-  | 0x112 -> [ 0x45; macron ] | 0x113 -> [ 0x65; macron ]
-  | 0x114 -> [ 0x45; breve ] | 0x115 -> [ 0x65; breve ]
-  | 0x116 -> [ 0x45; dot_above ] | 0x117 -> [ 0x65; dot_above ]
-  | 0x118 -> [ 0x45; ogonek ] | 0x119 -> [ 0x65; ogonek ]
-  | 0x11A -> [ 0x45; caron ] | 0x11B -> [ 0x65; caron ]
-  | 0x11C -> [ 0x47; circum ] | 0x11D -> [ 0x67; circum ]
-  | 0x11E -> [ 0x47; breve ] | 0x11F -> [ 0x67; breve ]
-  | 0x120 -> [ 0x47; dot_above ] | 0x121 -> [ 0x67; dot_above ]
-  | 0x124 -> [ 0x48; circum ] | 0x125 -> [ 0x68; circum ]
-  | 0x128 -> [ 0x49; tilde ] | 0x129 -> [ 0x69; tilde ]
-  | 0x12A -> [ 0x49; macron ] | 0x12B -> [ 0x69; macron ]
-  | 0x12C -> [ 0x49; breve ] | 0x12D -> [ 0x69; breve ]
-  | 0x12E -> [ 0x49; ogonek ] | 0x12F -> [ 0x69; ogonek ]
-  | 0x134 -> [ 0x4A; circum ] | 0x135 -> [ 0x6A; circum ]
-  | 0x136 -> [ 0x4B; cedilla ] | 0x137 -> [ 0x6B; cedilla ]
-  | 0x139 -> [ 0x4C; acute ] | 0x13A -> [ 0x6C; acute ]
-  | 0x13B -> [ 0x4C; cedilla ] | 0x13C -> [ 0x6C; cedilla ]
-  | 0x13D -> [ 0x4C; caron ] | 0x13E -> [ 0x6C; caron ]
-  | 0x143 -> [ 0x4E; acute ] | 0x144 -> [ 0x6E; acute ]
-  | 0x145 -> [ 0x4E; cedilla ] | 0x146 -> [ 0x6E; cedilla ]
-  | 0x147 -> [ 0x4E; caron ] | 0x148 -> [ 0x6E; caron ]
-  | 0x14C -> [ 0x4F; macron ] | 0x14D -> [ 0x6F; macron ]
-  | 0x14E -> [ 0x4F; breve ] | 0x14F -> [ 0x6F; breve ]
-  | 0x150 -> [ 0x4F; dbl_acute ] | 0x151 -> [ 0x6F; dbl_acute ]
-  | 0x154 -> [ 0x52; acute ] | 0x155 -> [ 0x72; acute ]
-  | 0x156 -> [ 0x52; cedilla ] | 0x157 -> [ 0x72; cedilla ]
-  | 0x158 -> [ 0x52; caron ] | 0x159 -> [ 0x72; caron ]
-  | 0x15A -> [ 0x53; acute ] | 0x15B -> [ 0x73; acute ]
-  | 0x15C -> [ 0x53; circum ] | 0x15D -> [ 0x73; circum ]
-  | 0x15E -> [ 0x53; cedilla ] | 0x15F -> [ 0x73; cedilla ]
-  | 0x160 -> [ 0x53; caron ] | 0x161 -> [ 0x73; caron ]
-  | 0x162 -> [ 0x54; cedilla ] | 0x163 -> [ 0x74; cedilla ]
-  | 0x164 -> [ 0x54; caron ] | 0x165 -> [ 0x74; caron ]
-  | 0x168 -> [ 0x55; tilde ] | 0x169 -> [ 0x75; tilde ]
-  | 0x16A -> [ 0x55; macron ] | 0x16B -> [ 0x75; macron ]
-  | 0x16C -> [ 0x55; breve ] | 0x16D -> [ 0x75; breve ]
-  | 0x16E -> [ 0x55; ring ] | 0x16F -> [ 0x75; ring ]
-  | 0x170 -> [ 0x55; dbl_acute ] | 0x171 -> [ 0x75; dbl_acute ]
-  | 0x172 -> [ 0x55; ogonek ] | 0x173 -> [ 0x75; ogonek ]
-  | 0x174 -> [ 0x59; circum ] | 0x175 -> [ 0x79; circum ]
-  | 0x176 -> [ 0x59; diaeresis ]
-  | 0x179 -> [ 0x5A; acute ] | 0x17A -> [ 0x7A; acute ]
-  | 0x17B -> [ 0x5A; dot_above ] | 0x17C -> [ 0x7A; dot_above ]
-  | 0x17D -> [ 0x5A; caron ] | 0x17E -> [ 0x7A; caron ]
-  (* Greek tonos/dialytika precomposed (NFD) *)
-  | 0x386 -> [ 0x391; acute ] | 0x388 -> [ 0x395; acute ]
-  | 0x389 -> [ 0x397; acute ] | 0x38A -> [ 0x399; acute ]
-  | 0x38C -> [ 0x39F; acute ] | 0x38E -> [ 0x3A5; acute ]
-  | 0x38F -> [ 0x3A9; acute ]
-  | 0x390 -> [ 0x3CA; acute ] | 0x3B0 -> [ 0x3CB; acute ]
-  | 0x3AA -> [ 0x399; diaeresis ] | 0x3AB -> [ 0x3A5; diaeresis ]
-  | 0x3AC -> [ 0x3B1; acute ] | 0x3AD -> [ 0x3B5; acute ]
-  | 0x3AE -> [ 0x3B7; acute ] | 0x3AF -> [ 0x3B9; acute ]
-  | 0x3CA -> [ 0x3B9; diaeresis ] | 0x3CB -> [ 0x3C5; diaeresis ]
-  | 0x3CC -> [ 0x3BF; acute ] | 0x3CD -> [ 0x3C5; acute ]
-  | 0x3CE -> [ 0x3C9; acute ]
-  | _ ->
-      (* Hangul syllable decomposition is algorithmic in NFD. *)
-      if cp >= 0xAC00 && cp <= 0xD7A3 then
-        let s_index = cp - 0xAC00 in
-        let lead = 0x1100 + (s_index / 588) in
-        let vowel = 0x1161 + ((s_index mod 588) / 28) in
-        let tail_index = s_index mod 28 in
-        if tail_index = 0 then [ lead; vowel ]
-        else [ lead; vowel; 0x11A7 + tail_index ]
-      else [ cp ]
+  if cp >= 0xAC00 && cp <= 0xD7A3 then
+    let s_index = cp - 0xAC00 in
+    let lead = 0x1100 + (s_index / 588) in
+    let vowel = 0x1161 + ((s_index mod 588) / 28) in
+    let tail_index = s_index mod 28 in
+    if tail_index = 0 then [ lead; vowel ]
+    else [ lead; vowel; 0x11A7 + tail_index ]
+  else Codex_unicode_canonical_data.decompose cp
 
-(* Full case folding (CaseFolding.txt common + full mappings) for
-   the covered ranges. *)
-let case_fold cp =
-  match cp with
-  | 0xDF -> [ 0x73; 0x73 ] (* ß -> ss *)
-  | 0x17F -> [ 0x73 ] (* ſ long s -> s *)
-  | 0x345 -> [ 0x3B9 ] (* combining ypogegrammeni -> spacing iota *)
-  | 0x130 -> [ 0x69; 0x0307 ] (* İ -> i + combining dot above *)
-  | 0x212A -> [ 0x6B ] (* Kelvin sign -> k *)
-  | 0x212B -> [ 0xE5 ] (* Angstrom -> å, NFD after folding *)
-  | 0xFB00 -> [ 0x66; 0x66 ]
-  | 0xFB01 -> [ 0x66; 0x69 ]
-  | 0xFB02 -> [ 0x66; 0x6C ]
-  | 0xFB03 -> [ 0x66; 0x66; 0x69 ]
-  | 0xFB04 -> [ 0x66; 0x66; 0x6C ]
-  | 0xFB05 | 0xFB06 -> [ 0x73; 0x74 ]
-  | _ ->
-      if cp >= 0x41 && cp <= 0x5A then [ cp + 32 ]
-      else if cp >= 0xC0 && cp <= 0xDE && cp <> 0xD7 then [ cp + 32 ]
-      else if cp >= 0x100 && cp <= 0x12F && cp mod 2 = 0 then [ cp + 1 ]
-      else if cp >= 0x132 && cp <= 0x137 && cp mod 2 = 0 then [ cp + 1 ]
-      else if cp >= 0x139 && cp <= 0x148 && cp mod 2 = 1 then [ cp + 1 ]
-      else if cp >= 0x14A && cp <= 0x177 && cp mod 2 = 0 then [ cp + 1 ]
-      else if cp = 0x178 then [ 0xFF ]
-      else if cp >= 0x179 && cp <= 0x17E && cp mod 2 = 1 then [ cp + 1 ]
-      else if cp >= 0x391 && cp <= 0x3A1 then [ cp + 32 ]
-      else if cp >= 0x3A3 && cp <= 0x3AB then [ cp + 32 ]
-      else if cp = 0x3C2 then [ 0x3C3 ] (* final sigma -> sigma *)
-      else if cp >= 0x400 && cp <= 0x40F then [ cp + 80 ]
-      else if cp >= 0x410 && cp <= 0x42F then [ cp + 32 ]
-      else [ cp ]
+let case_fold cp = Codex_unicode_canonical_data.case_fold cp
 
 (* Canonical ordering: stable-sort each run of combining marks
-   by canonical combining class (NFD step). Classes for the
-   marks the decomposition table emits plus ypogegrammeni
-   (240, so an acute 230 reorders before it and stays attached
-   to its base before folding -- the upstream α+0345+0301 case). *)
+   by canonical combining class (NFD step). *)
 let combining_class cp =
-  match cp with
-  | 0x327 | 0x328 -> 202 (* cedilla, ogonek *)
-  | 0x345 -> 240
-  | cp when cp >= 0x300 && cp <= 0x36F -> 230
-  | _ -> 0
+  Codex_unicode_canonical_data.combining_class cp
 
 let canonical_order codepoints =
   let rec take_marks acc = function
@@ -891,49 +800,57 @@ let match_exact_rules policy cmd =
    upstream, so /usr/bin/../bin/git and ./git name the same
    resolved program as their normalized spellings. *)
 let absolutize_path raw =
-  let expanded = Codex_sandbox_policy.maybe_expand_home_directory raw in
-  let absolute =
-    if Codex_sandbox_policy.is_absolute expanded then expanded
-    else
-      let cwd = try Sys.getcwd () with _ -> "/" in
-      Codex_sandbox_policy.join cwd expanded
-  in
-  Codex_sandbox_policy.normalize_absolute_path absolute
+  match Codex_sandbox_policy.absolute_path_buf_from_absolute_path raw with
+  | Some path -> path
+  | None -> raw
+
+(* Option form: None exactly when upstream AbsolutePathBuf
+   construction fails (relative path, unreadable cwd), so
+   host-executable matching finds nothing instead of matching
+   a basename under an invented root. *)
+let absolutize_path_opt raw =
+  Codex_sandbox_policy.absolute_path_buf_from_absolute_path raw
 
 let match_host_executable_rules policy cmd =
   match cmd with
   | [] -> []
-  | first :: rest ->
-      let first = absolutize_path first in
-      (match executable_path_lookup_key first with
-        | None -> []
-        | Some basename -> (
-            match List.assoc_opt basename policy.host_executables_by_name with
-            | Some paths
-              when not (List.mem first (List.map absolutize_path paths)) ->
-              []
-            | _ ->
-                let rules =
-                  List.filter
+  | first :: rest -> (
+      match absolutize_path_opt first with
+      | None -> []
+      | Some first -> (
+          match executable_path_lookup_key first with
+          | None -> []
+          | Some basename -> (
+              match List.assoc_opt basename policy.host_executables_by_name with
+              | Some paths
+                when not
+                       (List.mem first
+                          (List.filter_map absolutize_path_opt paths)) ->
+                  []
+              | _ ->
+                  let rules =
+                    List.filter
+                      (fun rule ->
+                        rule.pattern.first = basename
+                        ||
+                        match
+                          List.assoc_opt
+                            (executable_lookup_key rule.pattern.first)
+                            policy.host_executables_by_name
+                        with
+                        | None -> true
+                        | Some paths ->
+                            List.mem first
+                              (List.filter_map absolutize_path_opt paths))
+                      (candidates policy basename)
+                  in
+                  List.filter_map
                     (fun rule ->
-                      rule.pattern.first = basename
-                      ||
-                      match
-                        List.assoc_opt
-                          (executable_lookup_key rule.pattern.first)
-                          policy.host_executables_by_name
-                      with
-                      | None -> true
-                      | Some paths ->
-                          List.mem first (List.map absolutize_path paths))
-                    (candidates policy basename)
-                in
-                List.filter_map
-                  (fun rule ->
-                    match prefix_rule_matches rule (basename :: rest) with
-                    | None -> None
-                    | Some m -> Some (rule_match_with_resolved_program m first))
-                  rules))
+                      match prefix_rule_matches rule (basename :: rest) with
+                      | None -> None
+                      | Some m ->
+                          Some (rule_match_with_resolved_program m first))
+                    rules)))
 
 let matches_for_command_with_options policy cmd ~heuristics_fallback options =
   let matched = match_exact_rules policy cmd in

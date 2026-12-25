@@ -8562,3 +8562,72 @@ green; selftest 535 checks, all pass (530 + 5 new round-68
 checks), interception probes 287/287 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 69: execpolicy canonical prefix boundary (2026-12-26)
+
+Census at 56f7959a vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+execpolicy canonical-matching / prefix-rule spelling and
+argv-injection algebra under upstream names in
+codex_execpolicy_canonical_prefix_boundary_semantics.ml
+(semantic name): 52 bodies -- canonical spelling 16,
+prefix argv 8, host-executable resolution 8, network host
+normalization 8, managed-requirement preservation 8,
+decision surface 4.  52 negative/constraint probes, all
+pass, cross-checking production (canonical_key,
+matches_prefix via check, match_host_executable_rules,
+normalize_network_rule_host, preserves_managed_requirements,
+decision_parse); platform_verified = false.  Upstream
+allowances kept exactly, never tightened: prefix rules match
+extra arguments, fullwidth folds only to fullwidth small,
+non-digit single-colon host suffix kept verbatim, relative
+program spellings absolutize against the cwd.
+
+Production fail-open deviations fixed: (1) canonical_key
+tables covered only Latin/Greek/Cyrillic basics, so a
+canonical-matching managed rule could be evaded by
+respelling the program or an argument in another script's
+case or precomposed form (Armenian, Georgian, Cherokee,
+Deseret, Osage, Adlam, Cyrillic Extended, Latin Extended
+Additional, Greek Extended, fullwidth, micro/Ohm signs,
+capital sharp s); full Unicode decomposition / full case
+folding / combining-class tables now live in
+codex_unicode_canonical_data.ml (Unicode 15.0.0 data;
+codepoints assigned later are a registered skew against
+upstream unicode-normalization 0.1.25 / caseless 0.2.2, not
+guessed).  (2) utf8_decode accepted overlong sequences, so
+an invalid byte spelling could canonicalize onto a valid
+token; strict decoding keeps invalid bytes distinct.
+(3) preserves_managed_requirements skipped non-absolute
+snapshot program keys, but upstream absolutizes every key
+through AbsolutePathBuf::try_from, so a relative "bin/git"
+allow rule could shadow a managed basename forbidden rule
+unchecked; keys and declared host paths now compare after
+absolutization in both production copies, closing the
+dotdot-spelling declaration bypass too.  (4)
+match_host_executable_rules invented "/" when getcwd
+failed; upstream matches nothing then, and so does
+production.  The execpolicy-rules semantics copy also gated
+host-executable matching on absolute spellings; it
+absolutizes now.
+
+Negative interception probes expanded 287 to 303 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+wrapper/respelling attempts -- env -i, xargs, timeout, awk
+redirection, sed -i, dd, cp, install, tar, perl, python
+os.open, symlink, mv, rm, chmod against
+.git/.agents/.codex/.aws, read-only env touch -- on top of
+the round-49..68 two hundred eighty-seven.  All 303 blocked
+in this VM under the labelled proc-omitted variant;
+environment-unavailable stays an explicit skip, never a
+pass, and platform_verified stays false.  ococ overlap
+registered only: ococ has no execpolicy canonical matcher
+to reuse.  Build: TMPDIR=~/workspace/.tmp-cache/sandbox69
+dune build -j2 --build-dir ~/workspace/.build-sandbox-r69
+selftest exe green; selftest 540 checks, all pass (535 + 5
+new round-69 checks), interception probes 303/303 blocked.
+Remaining absent-by-name 0, guardian absent-by-name 0,
+plan-only 0.  No push (integrator).

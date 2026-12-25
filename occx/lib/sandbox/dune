@@ -2,7 +2,8 @@
  (name codex_sandbox)
  (modules codex_sandbox_policy codex_daemon_mount_alias
   codex_bwrap codex_seccomp
-  codex_dangerous_command codex_execpolicy codex_execpolicy_check_migration
+  codex_dangerous_command codex_unicode_canonical_data
+  codex_execpolicy codex_execpolicy_check_migration
   codex_approval codex_sandbox_manager codex_domain_matcher
   codex_linux_sandbox codex_sandbox_integrity
   codex_linux_helper_mounts codex_linux_managed_proxy_routing
@@ -126,7 +127,8 @@
   codex_filesystem_enforcement_boundary_semantics
   codex_unreadable_glob_boundary_semantics
   codex_bwrap_argv_boundary_semantics
-  codex_sandbox_integrity_contents_boundary_semantics)
+  codex_sandbox_integrity_contents_boundary_semantics
+  codex_execpolicy_canonical_prefix_boundary_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

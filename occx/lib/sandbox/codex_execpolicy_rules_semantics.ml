@@ -570,7 +570,11 @@ let host_executable_rules ~windows (policy : policy) path =
   | None -> None
   | Some basename -> (
       match List.assoc_opt basename policy.E.host_executables_by_name with
-      | Some paths when not (List.mem path paths) -> None
+      | Some paths
+        when not
+               (List.mem path
+                  (List.filter_map E.absolutize_path_opt paths)) ->
+          None
       | _ ->
           let rules =
             List.filter
@@ -583,7 +587,9 @@ let host_executable_rules ~windows (policy : policy) path =
                     policy.E.host_executables_by_name
                 with
                 | None -> true
-                | Some paths -> List.mem path paths)
+                | Some paths ->
+                    List.mem path
+                      (List.filter_map E.absolutize_path_opt paths))
               (candidates policy basename)
           in
           Some (basename, rules))
@@ -591,19 +597,23 @@ let host_executable_rules ~windows (policy : policy) path =
 let match_host_executable_rules ~windows (policy : policy) cmd =
   match cmd with
   | [] -> []
-  | first :: rest ->
-      if not (is_absolute first) then []
-      else
-        match host_executable_rules ~windows policy first with
-        | None -> []
-        | Some (basename, rules) ->
-            List.filter_map
-              (fun (rule : prefix_rule) ->
-                match prefix_rule_matches rule (basename :: rest) with
-                | None -> None
-                | Some m ->
-                    Some (rule_match_with_resolved_program m first))
-              rules
+  | first :: rest -> (
+      (* AbsolutePathBuf::try_from absolutizes relative and
+         home-relative spellings against the cwd; it does not
+         reject them. *)
+      match E.absolutize_path_opt first with
+      | None -> []
+      | Some first -> (
+          match host_executable_rules ~windows policy first with
+          | None -> []
+          | Some (basename, rules) ->
+              List.filter_map
+                (fun (rule : prefix_rule) ->
+                  match prefix_rule_matches rule (basename :: rest) with
+                  | None -> None
+                  | Some m ->
+                      Some (rule_match_with_resolved_program m first))
+                rules))
 
 let matches_for_command_with_options ~windows (policy : policy) cmd
     ~heuristics_fallback options =
@@ -831,8 +841,9 @@ let preserves_managed_requirements ~windows (snapshot : policy) requirements =
     let weakens =
       List.exists
         (fun program ->
-          if not (is_absolute program) then false
-          else
+          match E.absolutize_path_opt program with
+          | None -> false
+          | Some path ->
             let path_rules =
               List.filter
                 (fun (rule : prefix_rule) -> rule.pattern.first = program)
@@ -843,7 +854,7 @@ let preserves_managed_requirements ~windows (snapshot : policy) requirements =
                 (fun (rule : prefix_rule) -> rule.pattern.canonical_matching)
                 path_rules
               &&
-              match executable_path_lookup_key ~windows program with
+              match executable_path_lookup_key ~windows path with
               | None -> false
               | Some name ->
                   List.exists
@@ -861,7 +872,7 @@ let preserves_managed_requirements ~windows (snapshot : policy) requirements =
                     managed.E.rules
             in
             let host_fallback =
-              match host_executable_rules ~windows managed program with
+              match host_executable_rules ~windows managed path with
               | None -> false
               | Some (_, fallbacks) ->
                   List.exists

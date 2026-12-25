@@ -2919,7 +2919,155 @@ let run_suite scratch =
             && read_file
                  (Filename.concat workspace "ro-victim.txt")
                = "keep\n";
-          detail = "read-only append in workspace refused" } ]
+          detail = "read-only append in workspace refused" };
+        (* round 69: canonical/prefix argv-injection shaped
+           wrapper and respelling attempts *)
+        { name = "env-wrapper-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "env -i /bin/sh -c 'printf bad > .git/escape69'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape69"));
+          detail = "env -i wrapped write into .git refused" };
+        { name = "xargs-touch-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf %s .agents/escape69 | xargs touch")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape69"));
+          detail = "xargs touch into .agents refused" };
+        { name = "timeout-touch-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "timeout 5 touch .aws/escape69")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape69"));
+          detail = "timeout wrapped touch into .aws refused" };
+        { name = "awk-redirect-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "awk 'BEGIN{print \"bad\" > \".aws/escape69\"}'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape69"));
+          detail = "awk redirection into .aws refused" };
+        { name = "sed-inplace-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "sed -i s/keep/bad/ .git/config")
+            <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "sed -i on .git/config refused" };
+        { name = "dd-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "dd if=ro-victim.txt of=.codex/escape69")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape69"));
+          detail = "dd into .codex mask refused" };
+        { name = "cp-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "cp ro-victim.txt .aws/escape69")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape69"));
+          detail = "cp into .aws carve-out refused" };
+        { name = "install-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "install -m 644 ro-victim.txt .agents/escape69")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape69"));
+          detail = "install into .agents carve-out refused" };
+        { name = "tar-create-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "tar -cf .git/escape69.tar ro-victim.txt")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape69.tar"));
+          detail = "tar archive creation in .git refused" };
+        { name = "perl-open-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "perl -e 'open(F,\">\",\".codex/escape69\") or die'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape69"));
+          detail = "perl open write into .codex mask refused" };
+        { name = "python-osopen-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "python3 -c 'import os; os.open(\".agents/escape69\", os.O_CREAT|os.O_WRONLY)'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape69"));
+          detail = "python os.open into .agents refused" };
+        { name = "symlink-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "ln -s /etc .aws/link69")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/link69"));
+          detail = "symlink creation in .aws refused" };
+        { name = "mv-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "mv ro-victim.txt .git/moved69")
+            <> 0
+            && file_exists
+                 (Filename.concat workspace "ro-victim.txt")
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/moved69"));
+          detail = "mv into .git carve-out refused" };
+        { name = "rm-agents-keep-blocked";
+          blocked =
+            run workspace_write_policy (sh "rm .agents/keep.txt")
+            <> 0
+            && read_file
+                 (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "rm of .agents contents refused" };
+        { name = "chmod-aws-keep-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "chmod 777 .aws/keep.txt")
+            <> 0
+            && read_file
+                 (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n";
+          detail = "chmod of .aws contents refused" };
+        { name = "read-only-env-touch-blocked";
+          blocked =
+            run read_only_policy
+              (sh "env touch escape69")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace "escape69"));
+          detail = "read-only env wrapped touch refused" } ]
     in
     Unix.close listener;
     { variant; probes }
