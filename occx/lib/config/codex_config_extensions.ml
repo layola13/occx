@@ -192,15 +192,207 @@ type skill_config_rule = {
   enabled : bool;
 }
 
+(* Rust str::trim strips the Unicode White_Space property, not
+   just ASCII whitespace (copy-style, as in requirements: this
+   module precedes the later trim carriers in dune order).
+   Strict UTF-8 decoding via Codex_toml.utf8_decode_at: invalid
+   sequences are not code points and never trim. *)
+let rust_trim s =
+  let n = String.length s in
+  let is_ws cp = Codex_config_unicode.property_matches "White_Space" cp in
+  let start = ref 0 in
+  let rec advance () =
+    if !start < n then
+      match T.utf8_decode_at s !start with
+      | Some (width, cp) when is_ws cp ->
+          start := !start + width;
+          advance ()
+      | _ -> ()
+  in
+  advance ();
+  let stop = ref n in
+  let rec retreat () =
+    let i = ref (!stop - 1) in
+    while !i > !start && Char.code s.[!i] land 0xc0 = 0x80 do
+      decr i
+    done;
+    if !i >= !start then
+      match T.utf8_decode_at s !i with
+      | Some (width, cp) when is_ws cp && !i + width = !stop ->
+          stop := !i;
+          retreat ()
+      | _ -> ()
+  in
+  retreat ();
+  String.sub s !start (!stop - !start)
+
+(* skill_config_rule_selector (skills_config.rs): exactly one
+   selector must be present; a name is trimmed and an empty
+   trimmed name is ignored; a path is canonicalized when it
+   exists on disk and kept verbatim otherwise
+   (canonicalize().unwrap_or_else(|_| path.clone()), then
+   PathUri::from_abs_path; the selector string here is the
+   absolute path spelling).  Both/neither selector entries are
+   ignored (upstream warns). *)
+let canonicalize_skill_path path =
+  if String.length path > 0 && path.[0] = '/' then
+    try Unix.realpath path with _ -> path
+  else path
+
+let skill_config_rule_selector (entry : skill_config) =
+  match (entry.path, entry.name) with
+  | Some path, None -> Some (By_path (canonicalize_skill_path path))
+  | None, Some name ->
+      let name = rust_trim name in
+      if name = "" then None else Some (By_name name)
+  | Some _, Some _ -> None
+  | None, None -> None
+
+(* One layer's entries in order; a later entry with the same
+   selector replaces the earlier one and takes the later
+   position (entries.retain + push in
+   skill_config_rules_from_stack). *)
 let skill_rules_of_config (skills : skills_config) =
-  List.filter_map
-    (fun (entry : skill_config) ->
-      match (entry.path, entry.name) with
-      | Some path, _ -> Some { selector = By_path path; enabled = entry.enabled }
-      | None, Some name ->
-          Some { selector = By_name name; enabled = entry.enabled }
-      | None, None -> None)
-    skills.config
+  List.fold_left
+    (fun acc (entry : skill_config) ->
+      match skill_config_rule_selector entry with
+      | None -> acc
+      | Some selector ->
+          List.filter (fun rule -> rule.selector <> selector) acc
+          @ [ { selector; enabled = entry.enabled } ])
+    [] skills.config
+
+(* SkillConfigRules::resolve_disabled_paths: rules apply in
+   order, later rules override earlier ones.  A path rule
+   inserts/removes its path unconditionally (even when no
+   loaded skill matches); a name rule touches every loaded
+   skill whose name matches exactly.  Upstream returns a
+   HashSet<PathUri>; the sorted list is its deterministic
+   spelling here. *)
+let resolve_disabled_paths rules skills =
+  let disabled =
+    List.fold_left
+      (fun acc rule ->
+        match rule.selector with
+        | By_path path ->
+            if rule.enabled then List.filter (fun p -> p <> path) acc
+            else if List.mem path acc then acc
+            else path :: acc
+        | By_name name ->
+            List.fold_left
+              (fun acc (skill_name, path) ->
+                if skill_name <> name then acc
+                else if rule.enabled then
+                  List.filter (fun p -> p <> path) acc
+                else if List.mem path acc then acc
+                else path :: acc)
+              acc skills)
+      [] rules
+  in
+  List.sort String.compare disabled
+
+(* Strict SkillsConfig decode validity (skills_config.rs
+   serde): SkillsConfig / SkillConfig / BundledSkillsConfig
+   carry only #[schemars(deny_unknown_fields)], so unknown
+   fields are accepted by serde; known fields must type-check,
+   SkillConfig.enabled is required, max_context_tokens is
+   NonZeroUsize, catalog_layout is the SkillCatalogLayout
+   snake_case enum.  A duplicate known field is a serde
+   duplicate-field error. *)
+let skills_config_strictly_valid raw =
+  let field_ok entries key check =
+    match List.filter (fun (k, _) -> k = key) entries with
+    | [] -> true
+    | [ (_, v) ] -> check v
+    | _ -> false
+  in
+  let bool_field entries key =
+    field_ok entries key (function T.Boolean _ -> true | _ -> false)
+  in
+  let skill_entry_valid = function
+    | T.Table entries ->
+        field_ok entries "path" (function
+          | T.String _ -> true
+          | _ -> false)
+        && field_ok entries "name" (function
+             | T.String _ -> true
+             | _ -> false)
+        && (match List.filter (fun (k, _) -> k = "enabled") entries with
+           | [ (_, T.Boolean _) ] -> true
+           | _ -> false)
+    | _ -> false
+  in
+  match raw with
+  | T.Table entries ->
+      field_ok entries "catalog_layout" (function
+        | T.String ("legacy" | "descriptions" | "descriptions_and_names") ->
+            true
+        | _ -> false)
+      && field_ok entries "bundled" (function
+           | T.Table bundled -> bool_field bundled "enabled"
+           | _ -> false)
+      && bool_field entries "include_instructions"
+      && field_ok entries "max_context_tokens" (function
+           | T.Integer i -> i > 0L
+           | _ -> false)
+      && field_ok entries "config" (function
+           | T.Array xs -> List.for_all skill_entry_valid xs
+           | _ -> false)
+  | _ -> false
+
+(* bundled_skills_enabled_from_stack over the effective
+   (merged) config: no [skills] table, or a [skills] table
+   that fails the strict decode, defaults to enabled (upstream
+   warns); otherwise bundled.enabled with BundledSkillsConfig
+   defaulting to enabled when absent. *)
+let bundled_skills_enabled_of_effective effective =
+  match T.get "skills" effective with
+  | None -> true
+  | Some skills ->
+      if not (skills_config_strictly_valid skills) then true
+      else
+        match T.get_path [ "bundled"; "enabled" ] skills with
+        | Some (T.Boolean b) -> b
+        | _ -> true
+
+(* ScopedSkillsConfig (skills_config.rs): the one skills type
+   with serde deny_unknown_fields; required defaults to []. *)
+let decode_scoped_skills_config raw =
+  match raw with
+  | T.Table entries -> (
+      match List.find_opt (fun (k, _) -> k <> "required") entries with
+      | Some (k, _) ->
+          Error
+            (Printf.sprintf "unknown field `%s`, expected `required`" k)
+      | None -> (
+          match T.get "required" raw with
+          | None -> Ok []
+          | Some (T.Array xs) ->
+              if
+                List.for_all
+                  (function T.String _ -> true | _ -> false)
+                  xs
+              then
+                Ok
+                  (List.filter_map
+                     (function T.String s -> Some s | _ -> None)
+                     xs)
+              else
+                Error
+                  (Printf.sprintf
+                     "invalid type: %s, expected a string"
+                     (T.unexpected
+                        (List.find
+                           (function T.String _ -> false | _ -> true)
+                           xs)))
+          | Some v ->
+              Error
+                (Printf.sprintf "invalid type: %s, expected a sequence"
+                   (T.unexpected v))))
+  | v ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected struct ScopedSkillsConfig"
+           (T.unexpected v))
 
 (* ---------- memories / plugins activation (types.rs) ---------- *)
 

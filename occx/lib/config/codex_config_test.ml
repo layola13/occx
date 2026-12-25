@@ -11821,5 +11821,283 @@ all "inv" (fun src -> err src = gateway_err)
          | Error _ -> true
          | Ok _ -> false));
 
+  check "round55 skills selector and rules exact"
+    (let entry path name enabled : Ext.skill_config =
+       { Ext.path; name; enabled }
+     in
+     let sel e = Ext.skill_config_rule_selector e in
+     (* exactly one selector; both/neither ignored *)
+     sel (entry (Some "/x/SKILL.md") (Some "demo") false) = None
+     && sel (entry None None false) = None
+     (* name trimmed (Unicode White_Space), empty ignored *)
+     && sel (entry None (Some "  github:yeet\t") false)
+        = Some (Ext.By_name "github:yeet")
+     && sel (entry None (Some "\xc2\xa0demo\xe3\x80\x80") true)
+        = Some (Ext.By_name "demo")
+     && sel (entry None (Some "   ") false) = None
+     && sel (entry None (Some "\xc2\xa0") false) = None
+     && sel (entry None (Some "a b") false) = Some (Ext.By_name "a b")
+     (* path canonicalized when it exists, verbatim otherwise *)
+     && sel (entry (Some (Unix.getcwd ())) None false)
+        = Some (Ext.By_path (Unix.realpath (Unix.getcwd ())))
+     && sel (entry (Some "/no-such-dir-r55/SKILL.md") None false)
+        = Some (Ext.By_path "/no-such-dir-r55/SKILL.md")
+     && sel (entry (Some "relative/SKILL.md") None false)
+        = Some (Ext.By_path "relative/SKILL.md")
+     (* same-selector replacement takes the later position *)
+     && (let skills =
+           Ext.decode_skills_config
+             (parse_exn
+                "config = [{name='a',enabled=false},{name='b',enabled=false},{name='a',enabled=true}]\n")
+         in
+         Ext.skill_rules_of_config skills
+         = [
+             { Ext.selector = Ext.By_name "b"; enabled = false };
+             { Ext.selector = Ext.By_name "a"; enabled = true };
+           ])
+     (* resolve_disabled_paths order semantics *)
+     && (let rule selector enabled : Ext.skill_config_rule =
+           { Ext.selector; enabled }
+         in
+         let resolve = Ext.resolve_disabled_paths in
+         resolve [ rule (Ext.By_path "/p/one") false ] [] = [ "/p/one" ]
+         && resolve [ rule (Ext.By_path "/p/one") true ] [] = []
+         && resolve
+              [ rule (Ext.By_name "demo") false ]
+              [ ("demo", "/p/one"); ("demo", "/p/two"); ("other", "/p/three") ]
+            = [ "/p/one"; "/p/two" ]
+         && resolve
+              [
+                rule (Ext.By_path "/p/one") false;
+                rule (Ext.By_name "demo") true;
+              ]
+              [ ("demo", "/p/one") ]
+            = []
+         && resolve
+              [
+                rule (Ext.By_name "demo") false;
+                rule (Ext.By_path "/p/one") true;
+              ]
+              [ ("demo", "/p/one"); ("demo", "/p/two") ]
+            = [ "/p/two" ]
+         && resolve
+              [ rule (Ext.By_name "Demo") false ]
+              [ ("demo", "/p/one") ]
+            = []
+         && resolve
+              [
+                rule (Ext.By_name "demo") true;
+                rule (Ext.By_path "/p/z") false;
+                rule (Ext.By_path "/p/a") false;
+              ]
+              [ ("demo", "/p/one") ]
+            = [ "/p/a"; "/p/z" ])
+     (* strict SkillsConfig validity *)
+     && (let valid src =
+           Ext.skills_config_strictly_valid (parse_exn src)
+         in
+         valid "catalog_layout='legacy'\nmax_context_tokens=1\ninclude_instructions=true\n[bundled]\nenabled=false\n"
+         && valid "unknown_field=1\n[bundled]\nunknown=2\n"
+         && valid "config=[{name='a',enabled=true,extra=1}]\n"
+         && not (valid "catalog_layout='typo'\n")
+         && not (valid "catalog_layout=1\n")
+         && not (valid "max_context_tokens=0\n")
+         && not (valid "max_context_tokens=-1\n")
+         && not (valid "max_context_tokens=1.5\n")
+         && not (valid "include_instructions='yes'\n")
+         && not (valid "bundled='invalid'\n")
+         && not (valid "[bundled]\nenabled='no'\n")
+         && not (valid "config={}\n")
+         && not (valid "config=[{name='a'}]\n")
+         && not (valid "config=[{name='a',enabled='yes'}]\n")
+         && not (valid "config=[{path=1,enabled=true}]\n")
+         && not (valid "config=['x']\n")
+         && not (Ext.skills_config_strictly_valid (T.String "x"))
+         && not
+              (Ext.skills_config_strictly_valid
+                 (T.Table
+                    [
+                      ("include_instructions", T.Boolean true);
+                      ("include_instructions", T.Boolean false);
+                    ])))
+     (* bundled over the effective config *)
+     && (let bundled src =
+           Ext.bundled_skills_enabled_of_effective (parse_exn src)
+         in
+         bundled "" && bundled "skills='x'\n" && bundled "[skills]\n"
+         && bundled "[skills.bundled]\n"
+         && not (bundled "[skills.bundled]\nenabled=false\n")
+         && bundled "[skills]\nmax_context_tokens=0\n[skills.bundled]\nenabled=false\n"
+         && not (bundled "[skills]\nunknown=1\n[skills.bundled]\nenabled=false\n"))
+     (* ScopedSkillsConfig deny_unknown_fields *)
+     && Ext.decode_scoped_skills_config (parse_exn "") = Ok []
+     && Ext.decode_scoped_skills_config (parse_exn "required=['a','b']\n")
+        = Ok [ "a"; "b" ]
+     && Ext.decode_scoped_skills_config (parse_exn "extra=1\n")
+        = Error "unknown field `extra`, expected `required`"
+     && Ext.decode_scoped_skills_config (parse_exn "required='a'\n")
+        = Error "invalid type: string \"a\", expected a sequence"
+     && Ext.decode_scoped_skills_config (parse_exn "required=[1]\n")
+        = Error "invalid type: integer `1`, expected a string"
+     && Ext.decode_scoped_skills_config (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct ScopedSkillsConfig");
+  check "round55 skills layers exact"
+    (let module Surface = Codex_config.Codex_config_loader_state_surface in
+     let layers user session = [ parse_exn user; parse_exn session ] in
+     (* bundled: merged-table malformation re-enables *)
+     Surface.bundled_skills_enabled
+       (layers "[skills.bundled]\nenabled=false\n"
+          "[skills]\ncatalog_layout='typo'\n")
+     && not
+          (Surface.bundled_skills_enabled
+             (layers "[skills.bundled]\nenabled=false\n"
+                "[skills]\ninclude_instructions=false\n"))
+     && not
+          (Surface.bundled_skills_enabled
+             (layers "[skills.bundled]\nenabled=false\n" "[skills.bundled]\n"))
+     && Surface.bundled_skills_enabled
+          (layers "[skills]\nmax_context_tokens=0\n"
+             "[skills.bundled]\nenabled=false\n")
+     && not
+          (Surface.bundled_skills_enabled
+             (layers "[skills]\nbundled='invalid'\n"
+                "[skills.bundled]\nenabled=false\n"))
+     (* a malformed layer is skipped whole, other layers apply *)
+     && Surface.skill_rules_from_layers
+          (layers
+             "[[skills.config]]\nname='a'\n[[skills.config]]\nname='b'\nenabled=false\n"
+             "[[skills.config]]\nname='c'\nenabled=false\n")
+        = [ { Ext.selector = Ext.By_name "c"; enabled = false } ]
+     (* both-selector entries ignored in a valid layer *)
+     && Surface.skill_rules_from_layers
+          (layers
+             "[[skills.config]]\npath='/p/SKILL.md'\nname='a'\nenabled=false\n[[skills.config]]\nname='b'\nenabled=false\n"
+             "")
+        = [ { Ext.selector = Ext.By_name "b"; enabled = false } ]
+     (* trimmed-name dedup across layers, later position wins *)
+     && Surface.skill_rules_from_layers
+          (layers
+             "[[skills.config]]\nname=' demo '\nenabled=false\n[[skills.config]]\nname='other'\nenabled=false\n"
+             "[[skills.config]]\nname='demo'\nenabled=true\n")
+        = [
+            { Ext.selector = Ext.By_name "other"; enabled = false };
+            { Ext.selector = Ext.By_name "demo"; enabled = true };
+          ]);
+  check "round55 shell environment policy exact"
+    (let of_value src = LT.shell_environment_policy_toml_of_value (parse_exn src) in
+     let err src msg = of_value src = Error msg in
+     (* defaults + unknown fields ignored *)
+     (match of_value "unknown=1\n" with
+      | Ok toml ->
+          toml.LT.inherit_ = None && toml.LT.exclude = None
+          && toml.LT.filters = None
+          && LT.shell_environment_policy_of_toml toml
+             = LT.default_shell_environment_policy
+      | Error _ -> false)
+     && err "inherit='bogus'\n"
+          "unknown variant `bogus`, expected one of `core`, `all`, `none`"
+     && err "inherit=1\n" "invalid type: unit variant, expected string only"
+     && err "ignore_default_excludes='x'\n"
+          "invalid type: string \"x\", expected a boolean"
+     && err "experimental_use_profile=1\n"
+          "invalid type: integer `1`, expected a boolean"
+     && err "exclude=[7]\n"
+          "invalid type: integer `7`, expected a string at \
+           shell_environment_policy.exclude"
+     && err "exclude='x'\n" "invalid type: string \"x\", expected a sequence"
+     && err "set={A=1}\n" "invalid type: integer `1`, expected a string"
+     && err "set=[]\n" "invalid type: sequence, expected a map"
+     && err "filters={A='keep'}\n"
+          "unknown variant `keep`, expected `include` or `exclude`"
+     && err "filters={A=1}\n"
+          "invalid type: integer `1`, expected enum \
+           ShellEnvironmentPolicyFilter"
+     && err "filters='x'\n" "invalid type: string \"x\", expected a map"
+     (* document-order first error *)
+     && err "set={A=1}\ninherit='bogus'\n"
+          "invalid type: integer `1`, expected a string"
+     && err "inherit='bogus'\nset={A=1}\n"
+          "unknown variant `bogus`, expected one of `core`, `all`, `none`"
+     (* decode errors precede mix/duplicate validation *)
+     && err "exclude=[7]\n[filters]\nA='include'\n"
+          "invalid type: integer `7`, expected a string at \
+           shell_environment_policy.exclude"
+     && err "exclude=[]\n[filters]\nA='keep'\n"
+          "unknown variant `keep`, expected `include` or `exclude`"
+     && err "exclude=[]\n[filters]\n"
+          "cannot mix `filters` with legacy `exclude` or `include_only`"
+     && err "include_only=[]\n[filters]\n"
+          "cannot mix `filters` with legacy `exclude` or `include_only`"
+     (* duplicate reports the later key in BTreeMap order *)
+     && err "[filters]\n'b_*'='exclude'\n'B_*'='include'\n"
+          "duplicate shell environment filter `b_*` ignoring case"
+     && err
+          "[filters]\n'\xd0\xa1\xd0\x95\xd0\x9a\xd0\xa0\xd0\x95\xd0\xa2_*'='exclude'\n'\xd1\x81\xd0\xb5\xd0\xba\xd1\x80\xd0\xb5\xd1\x82_*'='include'\n"
+          "duplicate shell environment filter \
+           `\xd1\x81\xd0\xb5\xd0\xba\xd1\x80\xd0\xb5\xd1\x82_*` ignoring case"
+     && LT.shell_environment_policy_toml_of_value (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             ShellEnvironmentPolicyToml"
+     && LT.shell_environment_policy_toml_of_value
+          (T.Table
+             [ ("exclude", T.Array []); ("exclude", T.Array []) ])
+        = Error "duplicate field `exclude`"
+     (* From: filters fold in BTreeMap order, legacy order kept *)
+     && (match
+           of_value "[filters]\nZ='exclude'\nA='include'\nM='exclude'\nB='include'\n"
+         with
+         | Ok toml ->
+             let policy = LT.shell_environment_policy_of_toml toml in
+             policy.LT.policy_include_only = [ "A"; "B" ]
+             && policy.LT.policy_exclude = [ "M"; "Z" ]
+         | Error _ -> false)
+     && (match
+           of_value
+             "inherit='core'\nignore_default_excludes=false\nexperimental_use_profile=true\nexclude=['B_*','A_*','B_*']\ninclude_only=['PATH']\n[set]\nX='1'\n"
+         with
+         | Ok toml ->
+             let policy = LT.shell_environment_policy_of_toml toml in
+             policy.LT.policy_inherit = LT.Inherit_core
+             && not policy.LT.policy_ignore_default_excludes
+             && policy.LT.policy_use_profile
+             && policy.LT.policy_exclude = [ "B_*"; "A_*"; "B_*" ]
+             && policy.LT.policy_include_only = [ "PATH" ]
+             && policy.LT.policy_set = [ ("X", "1") ]
+         | Error _ -> false)
+     (* filter-config validator: constructed-field precedence,
+        non-filter fields ignored *)
+     && LT.validate_shell_environment_policy_filter_config
+          (parse_exn
+             "[shell_environment_policy]\ninclude_only=[true]\nexclude=[7]\n")
+        = Error
+            "invalid type: integer `7`, expected a string at \
+             shell_environment_policy.exclude"
+     && LT.validate_shell_environment_policy_filter_config
+          (parse_exn
+             "[shell_environment_policy]\ninherit='bogus'\nset=[]\nexclude=['A']\n")
+        = Ok ()
+     && LT.validate_shell_environment_policy_filter_config
+          (parse_exn "shell_environment_policy=17\n")
+        = Ok ()
+     && LT.validate_shell_environment_policy_filter_config (parse_exn "")
+        = Ok ()
+     (* WildMatchPattern case-insensitive matching *)
+     && LT.env_pattern_matches "*KEY*" "my_key_id"
+     && LT.env_pattern_matches "PATH" "path"
+     && not (LT.env_pattern_matches "PATH" "PATHX")
+     && LT.env_pattern_matches "P?TH" "PATH"
+     && not (LT.env_pattern_matches "P?TH" "PTH")
+     && LT.env_pattern_matches "*" ""
+     && LT.env_pattern_matches "**" "anything"
+     && not (LT.env_pattern_matches "?" "")
+     && LT.env_pattern_matches "a.c" "A.C"
+     && not (LT.env_pattern_matches "a.c" "abc")
+     && LT.env_pattern_matches "?\xd1\x81" "\xd0\xa1\xd1\x81"
+     && not (LT.env_pattern_matches "?" "\xd1\x81\xd1\x81")
+     && LT.env_pattern_matches
+          "\xd1\x81\xd0\xb5\xd0\xba\xd1\x80\xd0\xb5\xd1\x82_*"
+          "\xd0\xa1\xd0\x95\xd0\x9a\xd0\xa0\xd0\x95\xd0\xa2_X");
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

@@ -1856,17 +1856,7 @@ let () =
        Surface.skill_rules_from_layers
          (skill_layers (toggle "false") (toggle "true"))
      in
-     rules
-     = [
-         {
-           Ext.selector = Ext.By_path path;
-           enabled = false;
-         };
-         {
-           Ext.selector = Ext.By_path path;
-           enabled = true;
-         };
-       ]
+     rules = [ { Ext.selector = Ext.By_path path; enabled = true } ]
      && Surface.skill_enabled rules ~path ~name:"demo" = true);
   check "session_flags_can_disable_user_enabled_path"
     (let path = "/codex-home/skills/demo/SKILL.md" in
@@ -1878,17 +1868,7 @@ let () =
        Surface.skill_rules_from_layers
          (skill_layers (toggle "true") (toggle "false"))
      in
-     rules
-     = [
-         {
-           Ext.selector = Ext.By_path path;
-           enabled = true;
-         };
-         {
-           Ext.selector = Ext.By_path path;
-           enabled = false;
-         };
-       ]
+     rules = [ { Ext.selector = Ext.By_path path; enabled = false } ]
      && Surface.skill_enabled rules ~path ~name:"demo" = false);
 
   check "preserves_name_selectors"

@@ -35,28 +35,42 @@ let ( let* ) = Result.bind
 
 (* ---------- skills_config.rs ---------- *)
 
-(* Effective bundled-skills toggle: highest layer that sets
-   skills.bundled.enabled wins; malformed values default to enabled. *)
+(* bundled_skills_enabled_from_stack (skills_config.rs): the
+   effective (merged low-to-high) config's [skills] table is
+   strict-decoded as SkillsConfig; absent or malformed defaults
+   to enabled, otherwise bundled.enabled (default enabled).
+   A malformed field anywhere in the merged table therefore
+   re-enables bundled skills even over a lower
+   bundled.enabled = false. *)
 let bundled_skills_enabled layers =
-  let rec go = function
-    | [] -> true
-    | config :: rest -> (
-        match T.get_path [ "skills"; "bundled"; "enabled" ] config with
-        | Some (T.Boolean b) -> b
-        | Some _ -> true
-        | None -> go rest)
+  let effective =
+    List.fold_left Merge.merge_toml_values (T.Table []) layers
   in
-  go (List.rev layers)
+  Ext.bundled_skills_enabled_of_effective effective
 
-(* Skill rules across layers low-to-high, order preserved; a later
-   rule (session flags above user) overrides an earlier selector. *)
+(* skill_config_rules_from_stack (skills_config.rs) over the
+   supplied layers low-to-high (the caller supplies only User /
+   SessionFlags layers, as upstream filters by layer source):
+   a layer whose [skills] table fails the strict decode is
+   skipped whole (upstream warns and continues); entries apply
+   in order and a later rule with the same selector replaces
+   the earlier one at the later position. *)
 let skill_rules_from_layers layers =
-  List.concat_map
-    (fun config ->
+  List.fold_left
+    (fun acc config ->
       match get "skills" config with
-      | Some skills -> Ext.skill_rules_of_config (Ext.decode_skills_config skills)
-      | None -> [])
-    layers
+      | Some skills when Ext.skills_config_strictly_valid skills ->
+          List.fold_left
+            (fun acc rule ->
+              List.filter
+                (fun (r : Ext.skill_config_rule) ->
+                  r.Ext.selector <> rule.Ext.selector)
+                acc
+              @ [ rule ])
+            acc
+            (Ext.skill_rules_of_config (Ext.decode_skills_config skills))
+      | _ -> acc)
+    [] layers
 
 let skill_enabled rules ~path ~name =
   List.fold_left

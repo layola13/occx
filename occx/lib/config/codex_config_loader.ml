@@ -1600,11 +1600,18 @@ let validate_enabled_layers layers =
           match List.assoc_opt "filters" policy with
           | None -> Ok None
           | Some (T.Table entries) ->
-              let sorted =
-                List.sort (fun (a, _) (b, _) -> String.compare a b) entries
-              in
+              (* Variant decode errors fire in document order
+                 (toml preserve_order); only the duplicate check
+                 below walks BTreeMap (sorted) key order, and a
+                 non-string filter value spells the enum
+                 Unexpected as in the filter-config validator. *)
               let rec go = function
-                | [] -> Ok (Some sorted)
+                | [] ->
+                    Ok
+                      (Some
+                         (List.sort
+                            (fun (a, _) (b, _) -> String.compare a b)
+                            entries))
                 | (_, T.String ("include" | "exclude")) :: rest -> go rest
                 | (_, T.String value) :: _ ->
                     Error
@@ -1612,11 +1619,14 @@ let validate_enabled_layers layers =
                          "unknown variant `%s`, expected `include` or \
                           `exclude`"
                          value)
-                | (_, _) :: _ ->
+                | (_, bad) :: _ ->
                     Error
-                      "invalid type: unit variant, expected string only"
+                      (Printf.sprintf
+                         "invalid type: %s, expected enum \
+                          ShellEnvironmentPolicyFilter"
+                         (unexpected bad))
               in
-              go sorted
+              go entries
           | Some value ->
               Error
                 (Printf.sprintf "invalid type: %s, expected a map"

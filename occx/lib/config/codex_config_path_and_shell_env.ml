@@ -835,59 +835,189 @@ let default_shell_environment_policy =
     policy_use_profile = false;
   }
 
-(* ShellEnvironmentPolicyToml::try_from(TomlValue): decode the
-   merged [shell_environment_policy] table, then validate. *)
+(* ShellEnvironmentPolicyToml Deserialize
+   (shell_environment_policy.rs): the Raw struct decodes in
+   document order (first ill-typed known field errors, unknown
+   fields ignored, a duplicate known field is a serde
+   duplicate-field error), then the mix/duplicate validation
+   runs.  Wordings follow the filter-config validator above. *)
 let shell_environment_policy_toml_of_value value =
-  let string_list key =
-    match T.get key value with
-    | Some (T.Array xs) ->
-        Some
-          (List.filter_map (function T.String s -> Some s | _ -> None) xs)
-    | _ -> None
-  in
-  let policy =
-    {
-      inherit_ =
-        (match T.get "inherit" value with
-        | Some (T.String "core") -> Some Inherit_core
-        | Some (T.String "all") -> Some Inherit_all
-        | Some (T.String "none") -> Some Inherit_none
-        | _ -> None);
-      ignore_default_excludes =
-        (match T.get "ignore_default_excludes" value with
-        | Some (T.Boolean b) -> Some b
-        | _ -> None);
-      exclude = string_list "exclude";
-      set =
-        (match T.get "set" value with
-        | Some (T.Table entries) ->
-            Some
-              (List.filter_map
-                 (function
-                   | k, T.String v -> Some (k, v) | _ -> None)
-                 entries)
-        | _ -> None);
-      include_only = string_list "include_only";
-      filters =
-        (match T.get "filters" value with
-        | Some (T.Table entries) ->
-            Some
-              (List.filter_map
-                 (function
-                   | k, T.String "include" -> Some (k, Filter_include)
-                   | k, T.String "exclude" -> Some (k, Filter_exclude)
-                   | _ -> None)
-                 entries)
-        | _ -> None);
-      experimental_use_profile =
-        (match T.get "experimental_use_profile" value with
-        | Some (T.Boolean b) -> Some b
-        | _ -> None);
-    }
-  in
-  match validate_shell_environment_policy_toml policy with
-  | Ok () -> Ok policy
-  | Error e -> Error e
+  match value with
+  | T.Table entries ->
+      let string_list key = function
+        | T.Array xs ->
+            if List.for_all (function T.String _ -> true | _ -> false) xs
+            then
+              Ok
+                (List.filter_map
+                   (function T.String s -> Some s | _ -> None)
+                   xs)
+            else
+              Error
+                (Printf.sprintf
+                   "invalid type: %s, expected a string at \
+                    shell_environment_policy.%s"
+                   (T.unexpected
+                      (List.find
+                         (function T.String _ -> false | _ -> true)
+                         xs))
+                   key)
+        | v ->
+            Error
+              (Printf.sprintf "invalid type: %s, expected a sequence"
+                 (T.unexpected v))
+      in
+      let bool_value = function
+        | T.Boolean b -> Ok b
+        | v ->
+            Error
+              (Printf.sprintf "invalid type: %s, expected a boolean"
+                 (T.unexpected v))
+      in
+      let empty =
+        {
+          inherit_ = None;
+          ignore_default_excludes = None;
+          exclude = None;
+          set = None;
+          include_only = None;
+          filters = None;
+          experimental_use_profile = None;
+        }
+      in
+      let known =
+        [
+          "inherit";
+          "ignore_default_excludes";
+          "exclude";
+          "set";
+          "include_only";
+          "filters";
+          "experimental_use_profile";
+        ]
+      in
+      let rec go seen policy = function
+        | [] -> (
+            match validate_shell_environment_policy_toml policy with
+            | Ok () -> Ok policy
+            | Error e -> Error e)
+        | (key, v) :: rest ->
+            if not (List.mem key known) then go seen policy rest
+            else if List.mem key seen then
+              Error (Printf.sprintf "duplicate field `%s`" key)
+            else
+              let seen = key :: seen in
+              let ( let* ) = Result.bind in
+              let* policy =
+                match key with
+                | "inherit" -> (
+                    match v with
+                    | T.String "core" ->
+                        Ok { policy with inherit_ = Some Inherit_core }
+                    | T.String "all" ->
+                        Ok { policy with inherit_ = Some Inherit_all }
+                    | T.String "none" ->
+                        Ok { policy with inherit_ = Some Inherit_none }
+                    | T.String s ->
+                        Error
+                          (Printf.sprintf
+                             "unknown variant `%s`, expected one of \
+                              `core`, `all`, `none`"
+                             s)
+                    | _ ->
+                        Error
+                          "invalid type: unit variant, expected string only")
+                | "ignore_default_excludes" ->
+                    let* b = bool_value v in
+                    Ok { policy with ignore_default_excludes = Some b }
+                | "experimental_use_profile" ->
+                    let* b = bool_value v in
+                    Ok { policy with experimental_use_profile = Some b }
+                | "exclude" ->
+                    let* xs = string_list key v in
+                    Ok { policy with exclude = Some xs }
+                | "include_only" ->
+                    let* xs = string_list key v in
+                    Ok { policy with include_only = Some xs }
+                | "set" -> (
+                    match v with
+                    | T.Table set_entries ->
+                        if
+                          List.for_all
+                            (function
+                              | _, T.String _ -> true | _ -> false)
+                            set_entries
+                        then
+                          Ok
+                            {
+                              policy with
+                              set =
+                                Some
+                                  (List.filter_map
+                                     (function
+                                       | k, T.String s -> Some (k, s)
+                                       | _ -> None)
+                                     set_entries);
+                            }
+                        else
+                          Error
+                            (Printf.sprintf
+                               "invalid type: %s, expected a string"
+                               (T.unexpected
+                                  (snd
+                                     (List.find
+                                        (function
+                                          | _, T.String _ -> false
+                                          | _ -> true)
+                                        set_entries))))
+                    | _ ->
+                        Error
+                          (Printf.sprintf
+                             "invalid type: %s, expected a map"
+                             (T.unexpected v)))
+                | "filters" -> (
+                    match v with
+                    | T.Table filter_entries ->
+                        let rec collect acc = function
+                          | [] -> Ok (List.rev acc)
+                          | (pattern, T.String "include") :: rest ->
+                              collect
+                                ((pattern, Filter_include) :: acc)
+                                rest
+                          | (pattern, T.String "exclude") :: rest ->
+                              collect
+                                ((pattern, Filter_exclude) :: acc)
+                                rest
+                          | (_, T.String other) :: _ ->
+                              Error
+                                (Printf.sprintf
+                                   "unknown variant `%s`, expected \
+                                    `include` or `exclude`"
+                                   other)
+                          | (_, bad) :: _ ->
+                              Error
+                                (Printf.sprintf
+                                   "invalid type: %s, expected enum \
+                                    ShellEnvironmentPolicyFilter"
+                                   (T.unexpected bad))
+                        in
+                        let* filters = collect [] filter_entries in
+                        Ok { policy with filters = Some filters }
+                    | _ ->
+                        Error
+                          (Printf.sprintf
+                             "invalid type: %s, expected a map"
+                             (T.unexpected v)))
+                | _ -> Ok policy
+              in
+              go seen policy rest
+      in
+      go [] empty entries
+  | v ->
+      Error
+        (Printf.sprintf
+           "invalid type: %s, expected struct ShellEnvironmentPolicyToml"
+           (T.unexpected v))
 
 (* From<ShellEnvironmentPolicyToml>: filters fold in BTreeMap key
    order into include_only/exclude pattern lists. *)

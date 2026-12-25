@@ -8876,3 +8876,97 @@ toml_edit probe; Windows symlink/verbatim-path arms are
 platform capture; async spawn_blocking panic wording
 ("config persistence task panicked") has no synchronous
 counterpart here.
+
+## Completeness deepening round 55 (2026-12-25)
+
+Registry unchanged this round (unit-surface check names
+untouched; two misc assertions corrected to upstream, see
+below): the six unit-surface files register 640 check names,
+all unique (upstream 147, requirements 160, loader 92, misc
+135, cloud 59, model-provider 47); remaining unregistered 0,
+blocked 0.  Three new config_test check names (285 total).
+No new file.
+
+Cluster: skills_config.rs rule resolution + bundled toggle +
+shell_environment_policy.rs decode/From (previously shape
+pins over the lenient extractors).  Exact pins in three new
+checks (~100 assertion arms: selector both/neither ignored,
+name Unicode-White_Space trim incl. NBSP/ideographic space and
+empty-after-trim ignored, path canonicalize-existing vs
+verbatim-nonexistent/relative, same-selector replacement
+taking the later position, resolve_disabled_paths
+path-unconditional / name-exact / later-override / sorted
+arms, strict SkillsConfig validity matrix (unknown fields
+accepted, catalog_layout enum, NonZeroUsize, required
+enabled, duplicate known field), bundled over effective
+config (absent/malformed re-enables, unknown field does not),
+ScopedSkillsConfig deny_unknown_fields wording; layer arms
+(merged-table malformation re-enabling bundled over a lower
+false, malformed layer skipped whole, trimmed-name dedup
+across layers); shell policy strict decode (document-order
+first error, decode errors before mix/duplicate, empty
+filters+empty legacy still mixes, duplicate reported at the
+later BTreeMap key incl. Cyrillic case folding, duplicate
+field, unknown fields ignored), From fold BTreeMap order vs
+legacy order/duplicates preserved, filter-config validator
+constructed-field precedence and non-filter fields ignored,
+WildMatchPattern ?/* /Unicode case-fold arms).
+
+Production fixes from the deepened pins:
+- skill_rules_of_config took the path when both selectors
+  were present, never trimmed names, kept empty names, and
+  kept duplicate selectors; skill_config_rule_selector now
+  transcribes upstream (exactly one selector, trimmed
+  non-empty name, canonicalize-or-verbatim path) and rule
+  accumulation retains-and-pushes like
+  skill_config_rules_from_stack.  resolve_disabled_paths had
+  no body; added.  The two misc unit-surface pins that
+  expected both the user and session rule to survive now pin
+  upstream's single surviving rule.
+- bundled_skills_enabled picked the highest layer setting a
+  boolean; upstream strict-decodes the merged effective
+  [skills] table, so a malformed field anywhere in the merge
+  defaults to enabled.  It now merges low-to-high and uses
+  the new strict validity + bundled_skills_enabled_of_effective.
+  skill_rules_from_layers likewise skipped nothing on a
+  malformed layer (missing enabled defaulted true); a layer
+  failing the strict decode is now skipped whole, and dedup
+  applies across layers.
+- shell_environment_policy_toml_of_value was a lenient
+  extractor (ill-typed inherit/filters/set/exclude entries
+  silently dropped); it is now the strict Deserialize:
+  document-order field errors, unknown fields ignored,
+  duplicate known field rejected, then mix/duplicate
+  validation.
+- The loader's per-layer shell filter validator checked
+  filter variants in sorted key order and spelled a
+  non-string filter value as the unit-variant wording; it
+  now reports variant errors in document order (toml
+  preserve_order) with the enum Unexpected spelling, keeping
+  sorted order only for the duplicate check, matching the
+  filter-config validator.
+- decode_scoped_skills_config had no body; added with
+  deny_unknown_fields wording.
+
+ococ overlap registration (registration only, no linking):
+ococ plugin/skill surfaces carry opencode semantics
+(registered in the extensions header) and it has no
+shell-environment-policy or skill-config-rule surface.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 285, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered,
+0 blocked.
+Long tail, honestly: skill_rules_from_layers takes the
+caller-filtered User/SessionFlags layer configs (layer-source
+filtering stays with the stack owner) and the selector path
+spelling is the absolute path, not a PathUri rendering;
+canonicalize is posix realpath for absolute paths only
+(Windows verbatim/UNC arms are platform capture); the strict
+skills validity does not model AbsolutePathBuf base-path
+rejection of relative skill paths; warn! side effects have no
+synchronous counterpart; HashMap set iteration order in From
+is unspecified upstream and kept as document order here.
