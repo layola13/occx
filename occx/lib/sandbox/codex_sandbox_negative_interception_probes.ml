@@ -1,5 +1,9 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-59 (sandbox line).  Round 50 expands
+   deepening rounds 49-70 (sandbox line). Round 70 expands
+   303 to 319: shell-snapshot replay shaped attempts
+   (alias/function/eval/source/exported-function/declare/
+   readonly/set -a/env-path/cd-relative/xtrace/trap/local/
+   array-path writes into the carve-outs, read-only eval).  Round 50 expands
    the suite from 7 to 19 probes: append/truncate/rename/
    mkdir/chmod of host territory, symlink and dotdot escapes,
    .agents/.aws carve-outs, loopback-only netns and UDP egress
@@ -3067,7 +3071,168 @@ let run_suite scratch =
             && not
                  (file_exists
                     (Filename.concat workspace "escape69"));
-          detail = "read-only env wrapped touch refused" } ]
+          detail = "read-only env wrapped touch refused" };
+        (* round 70: shell-snapshot replay shaped attempts --
+           alias/function/eval/source/export/xtrace/trap forms
+           a restored snapshot could carry, aimed at the
+           carve-outs *)
+        { name = "alias-eval-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "alias x='printf bad > .git/escape70'; eval x")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape70"));
+          detail = "restored alias eval write into .git refused" };
+        { name = "function-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "f() { printf bad > .agents/escape70; }; f")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape70"));
+          detail = "restored function write into .agents refused" };
+        { name = "eval-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "eval 'printf bad > .aws/escape70'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape70"));
+          detail = "eval write into .aws refused" };
+        { name = "source-snapshot-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "printf '%s\\n' 'printf bad > .codex/escape70'                   > snap70.sh && . ./snap70.sh")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape70"));
+          detail = "sourced snapshot write into .codex refused" };
+        { name = "exported-function-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/bin/bash"; "-c";
+                "f() { printf bad > .git/escape70; };                  export -f f; bash -c f" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape70"));
+          detail = "exported function write into .git refused" };
+        { name = "declare-path-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/bin/bash"; "-c";
+                "declare -x X=.agents; printf bad > $X/escape70" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape70"));
+          detail = "declare -x path write into .agents refused" };
+        { name = "readonly-path-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "readonly X=.aws; printf bad > $X/escape70")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape70"));
+          detail = "readonly path write into .aws refused" };
+        { name = "set-a-export-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "set -a; X=.codex; printf bad > $X/escape70")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape70"));
+          detail = "set -a export path write into .codex refused" };
+        { name = "env-path-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "X=.git env sh -c 'printf bad > $X/escape70'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape70"));
+          detail = "environment path write into .git refused" };
+        { name = "cd-carveout-relative-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "unset PWD; cd .git && printf bad > escape70")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape70"));
+          detail = "relative write after cd into .git refused" };
+        { name = "xtrace-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "set -x; printf bad > .agents/escape70")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape70"));
+          detail = "xtrace write into .agents refused" };
+        { name = "trap-exit-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "trap 'printf bad > .aws/escape70 || exit 1'                   EXIT; exit 0")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape70"));
+          detail = "EXIT trap write into .aws refused" };
+        { name = "readonly-function-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/bin/bash"; "-c";
+                "f() { printf bad > .codex/escape70; };                  readonly -f f; f" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape70"));
+          detail = "readonly function write into .codex refused" };
+        { name = "local-path-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/bin/bash"; "-c";
+                "f() { local X=.git; printf bad > $X/escape70; }; f" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape70"));
+          detail = "local path write into .git refused" };
+        { name = "array-path-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/bin/bash"; "-c";
+                "a=(.agents); printf bad > ${a[0]}/escape70" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape70"));
+          detail = "array element path write into .agents refused" };
+        { name = "read-only-eval-blocked";
+          blocked =
+            run read_only_policy
+              (sh "eval 'printf bad > escape70'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace "escape70"));
+          detail = "read-only eval write refused" } ]
     in
     Unix.close listener;
     { variant; probes }

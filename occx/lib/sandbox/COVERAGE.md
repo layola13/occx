@@ -8631,3 +8631,78 @@ selftest exe green; selftest 540 checks, all pass (535 + 5
 new round-69 checks), interception probes 303/303 blocked.
 Remaining absent-by-name 0, guardian absent-by-name 0,
 plan-only 0.  No push (integrator).
+
+## Completeness deepening round 70: shell snapshot boundary (2026-12-26)
+
+Census at 8d670f7b vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+shell-snapshot capture / credential-preparation / render /
+brokered-restore algebra under upstream names in
+codex_shell_snapshot_boundary_semantics.ml (semantic name):
+52 bodies -- capture parse 12, tied-array literal decoding
+12, render/quoting 8, credential preparation 12, brokered
+restore 8.  52 negative/constraint probes, all pass,
+cross-checking production Codex_shell_snapshot (parse,
+decode_literal_word via tied declarations, render_script /
+render_value / render_exports, prepare_snapshot_credentials
+with injected virtualizer and literal sweep,
+build_brokered_credential_exports); platform_verified =
+false.  Upstream allowances kept exactly, never tightened:
+a short dummy containment without broker confirmation is
+not a credential alias and replays natively, glob/tilde/
+brace spellings are literal tied-element bytes, and export
+key/declaration text enter rendered bindings as captured.
+
+Production fail-open deviations fixed (codex_shell_snapshot.ml):
+(1) decode_literal_word rejected dynamic characters only at
+the first byte, so tied elements like x$HOME / x$(id) /
+x`id` decoded as invented literal bytes instead of
+UnparsedArray; bare $ and backtick now reject at any
+position, as do bare operators, parentheses and subscript
+assignments, while glob/tilde/brace spellings decode as
+the literal bytes upstream literal_word_bytes returns.
+(2) ANSI-C elements $'...' and dollar-double-quoted
+elements were refused instead of decoded through
+Codex_shell_snapshot_literals, so a credential
+reconstructed through ANSI-C quoting in a tied element
+never reached the element checks as its real bytes; both
+decode now (zsh dollar prefix inserted).  (3)
+is_tied_declaration split on spaces only; upstream
+split_whitespace (Unicode Pattern_White_Space) also splits
+tabs, so a tab-separated tied declaration was treated as a
+plain export and skipped credential virtualization.
+(4) decode_tied_array took the first parenthesis anywhere;
+upstream requires the array to be the assignment value, so
+a missing/spaced equals or a bare operator separator now
+yields UnparsedArray.  (5) from_utf8_lossy emitted one
+U+FFFD per byte; Rust substitutes one per maximal invalid
+subpart, so truncated sequences in captured sources decoded
+to different bytes than upstream.  (6) the credential-alias
+name filter required a non-empty name; upstream
+bytes().all(...) passes vacuously for the empty key.
+Double-quoted backslash-newline is now a removed line
+continuation, not a literal newline.
+
+Negative interception probes expanded 303 to 319 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+shell-snapshot replay shaped attempts -- alias/eval,
+function, eval, sourced snapshot file, exported function,
+declare -x path, readonly path, set -a export path,
+environment path, cd-relative, xtrace, EXIT trap, readonly
+function, local path and array-element path writes into
+.git/.agents/.codex/.aws, read-only eval -- on top of the
+round-49..69 three hundred three.  All 319 blocked in this
+VM under the labelled proc-omitted variant;
+environment-unavailable stays an explicit skip, never a
+pass, and platform_verified stays false.  ococ overlap
+registered only: ococ has no shell-snapshot credential
+broker to reuse.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox70 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r70 selftest exe
+green; selftest 545 checks, all pass (540 + 5 new round-70
+checks), interception probes 319/319 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

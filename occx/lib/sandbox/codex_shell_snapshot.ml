@@ -124,45 +124,67 @@ let is_valid_shell_variable_name name =
   in
   go 1
 
-(* String::from_utf8_lossy: invalid sequences become U+FFFD. *)
+(* String::from_utf8_lossy: each maximal invalid subpart
+   becomes one U+FFFD (Unicode substitution policy), so a
+   truncated sequence is one replacement, not one per byte. *)
 let from_utf8_lossy s =
   let n = String.length s in
   let buf = Buffer.create n in
-  let cont i = i < n && Char.code s.[i] land 0xC0 = 0x80 in
+  let byte i = Char.code s.[i] in
+  let cont i = i < n && byte i land 0xC0 = 0x80 in
+  let replacement () = Buffer.add_string buf "\xEF\xBF\xBD" in
   let rec go i =
     if i < n then begin
-      let b = Char.code s.[i] in
+      let b = byte i in
       if b < 0x80 then begin
         Buffer.add_char buf s.[i];
         go (i + 1)
       end
-      else if
-        b >= 0xC2 && b <= 0xDF && cont (i + 1)
-      then begin
-        Buffer.add_substring buf s i 2;
-        go (i + 2)
-      end
-      else if
-        b >= 0xE0 && b <= 0xEF && cont (i + 1) && cont (i + 2)
-        && not (b = 0xE0 && Char.code s.[i + 1] < 0xA0)
-        && not (b = 0xED && Char.code s.[i + 1] > 0x9F)
-      then begin
-        Buffer.add_substring buf s i 3;
-        go (i + 3)
-      end
-      else if
-        b >= 0xF0 && b <= 0xF4 && cont (i + 1) && cont (i + 2)
-        && cont (i + 3)
-        && not (b = 0xF0 && Char.code s.[i + 1] < 0x90)
-        && not (b = 0xF4 && Char.code s.[i + 1] > 0x8F)
-      then begin
-        Buffer.add_substring buf s i 4;
-        go (i + 4)
-      end
-      else begin
-        Buffer.add_string buf "\xEF\xBF\xBD";
-        go (i + 1)
-      end
+      else
+        (* (sequence length, second-byte range) per lead byte;
+           the restricted ranges exclude overlong forms,
+           surrogates and values above U+10FFFF. *)
+        let spec =
+          if b >= 0xC2 && b <= 0xDF then Some (2, 0x80, 0xBF)
+          else if b = 0xE0 then Some (3, 0xA0, 0xBF)
+          else if b >= 0xE1 && b <= 0xEC then Some (3, 0x80, 0xBF)
+          else if b = 0xED then Some (3, 0x80, 0x9F)
+          else if b >= 0xEE && b <= 0xEF then Some (3, 0x80, 0xBF)
+          else if b = 0xF0 then Some (4, 0x90, 0xBF)
+          else if b >= 0xF1 && b <= 0xF3 then Some (4, 0x80, 0xBF)
+          else if b = 0xF4 then Some (4, 0x80, 0x8F)
+          else None
+        in
+        match spec with
+        | None ->
+            replacement ();
+            go (i + 1)
+        | Some (len, lo, hi) ->
+            if i + 1 >= n || byte (i + 1) < lo || byte (i + 1) > hi
+            then begin
+              replacement ();
+              go (i + 1)
+            end
+            else if len = 2 then begin
+              Buffer.add_substring buf s i 2;
+              go (i + 2)
+            end
+            else if not (cont (i + 2)) then begin
+              replacement ();
+              go (i + 2)
+            end
+            else if len = 3 then begin
+              Buffer.add_substring buf s i 3;
+              go (i + 3)
+            end
+            else if not (cont (i + 3)) then begin
+              replacement ();
+              go (i + 3)
+            end
+            else begin
+              Buffer.add_substring buf s i 4;
+              go (i + 4)
+            end
     end
   in
   go 0;
@@ -643,58 +665,112 @@ let codex_tool_call_id_env_var = "CODEX_TOOL_CALL_ID"
    which is upstream's fail-closed arm. *)
 let decode_literal_word word =
   let n = String.length word in
-  let buf = Buffer.create n in
-  let rec go i =
-    if i >= n then Some (Buffer.contents buf)
-    else
-      match word.[i] with
-      | '\'' -> (
-          match String.index_from_opt word (i + 1) '\'' with
-          | None -> None
-          | Some j ->
-              Buffer.add_substring buf word (i + 1) (j - i - 1);
-              go (j + 1))
-      | '"' ->
-          let rec dq j =
-            if j >= n then None
-            else
-              match word.[j] with
-              | '"' -> go (j + 1)
-              | '\\' when j + 1 < n ->
-                  (match word.[j + 1] with
-                   | '$' | '`' | '"' | '\\' | '\n' ->
-                       Buffer.add_char buf word.[j + 1]
-                   | c ->
-                       Buffer.add_char buf '\\';
-                       Buffer.add_char buf c);
-                  dq (j + 2)
-              | '$' | '`' -> None
-              | c ->
-                  Buffer.add_char buf c;
-                  dq (j + 1)
-          in
-          dq (i + 1)
-      | '\\' ->
-          if i + 1 >= n then None
-          else begin
-            if word.[i + 1] <> '\n' then Buffer.add_char buf word.[i + 1];
-            go (i + 2)
-          end
-      | '$' | '`' | '*' | '?' | '[' | '~' when i = 0 -> None
-      | c ->
-          Buffer.add_char buf c;
-          go (i + 1)
+  (* A subscript assignment element ([1]=x, a[1]=x) is not a
+     word node upstream; it lowers to UnparsedArray. *)
+  let subscript_assignment =
+    let rec name_end i =
+      if
+        i < n
+        && (word.[i] = '_' || is_ascii_alpha word.[i]
+           || is_ascii_digit word.[i])
+      then name_end (i + 1)
+      else i
+    in
+    let i = name_end 0 in
+    i < n && word.[i] = '['
+    &&
+    match String.index_from_opt word i ']' with
+    | Some j -> j + 1 < n && word.[j + 1] = '='
+    | None -> false
   in
-  go 0
+  if subscript_assignment then None
+  else
+    let buf = Buffer.create n in
+    let rec go i =
+      if i >= n then Some (Buffer.contents buf)
+      else
+        match word.[i] with
+        | '\'' -> (
+            match String.index_from_opt word (i + 1) '\'' with
+            | None -> None
+            | Some j ->
+                Buffer.add_substring buf word (i + 1) (j - i - 1);
+                go (j + 1))
+        | '"' -> double_quoted (i + 1)
+        | '\\' ->
+            if i + 1 >= n then None
+            else begin
+              if word.[i + 1] <> '\n' then
+                Buffer.add_char buf word.[i + 1];
+              go (i + 2)
+            end
+        | '$' when i + 1 < n && word.[i + 1] = '\'' -> (
+            (* ANSI-C string: decode through the zsh literal
+               decoder so a credential reconstructed by quoting
+               reaches the element checks as its real bytes. *)
+            let rec find_close j =
+              if j >= n then None
+              else if word.[j] = '\\' then find_close (j + 2)
+              else if word.[j] = '\'' then Some j
+              else find_close (j + 1)
+            in
+            match find_close (i + 2) with
+            | None -> None
+            | Some j -> (
+                match
+                  Codex_shell_snapshot_literals.decode_ansi_c_bytes
+                    (String.sub word i (j - i + 1))
+                    Codex_shell_snapshot_literals.Zsh
+                    Codex_shell_snapshot_literals.Posix
+                with
+                | None -> None
+                | Some decoded ->
+                    Buffer.add_string buf decoded;
+                    go (j + 1)))
+        | '$' when i + 1 < n && word.[i + 1] = '"' ->
+            (* zsh dollar-double-quote: literal_word_bytes
+               inserts the dollar before the string bytes. *)
+            Buffer.add_char buf '$';
+            double_quoted (i + 2)
+        | '$' | '`' | '(' | ')' | ';' | '&' | '|' | '<' | '>' ->
+            (* Expansion, substitution and operator shapes are
+               not literal words at any position; glob, tilde
+               and brace spellings stay literal bytes. *)
+            None
+        | c ->
+            Buffer.add_char buf c;
+            go (i + 1)
+    and double_quoted j =
+      if j >= n then None
+      else
+        match word.[j] with
+        | '"' -> go (j + 1)
+        | '\\' when j + 1 < n ->
+            (match word.[j + 1] with
+             | '\n' -> ()
+             | '$' | '`' | '"' | '\\' ->
+                 Buffer.add_char buf word.[j + 1]
+             | c ->
+                 Buffer.add_char buf '\\';
+                 Buffer.add_char buf c);
+            double_quoted (j + 2)
+        | '$' | '`' -> None
+        | c ->
+            Buffer.add_char buf c;
+            double_quoted (j + 1)
+    in
+    go 0
 
 (* Split an array body on unquoted whitespace, keeping quoted
    segments attached to their word. *)
 let split_array_words body =
   let n = String.length body in
+  let is_ws c =
+    c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\x0b'
+    || c = '\x0c'
+  in
   let rec skip_ws i =
-    if i < n && (body.[i] = ' ' || body.[i] = '\t' || body.[i] = '\n')
-    then skip_ws (i + 1)
-    else i
+    if i < n && is_ws body.[i] then skip_ws (i + 1) else i
   in
   let rec word_end i quote =
     if i >= n then i
@@ -707,7 +783,7 @@ let split_array_words body =
       | Some '"', _ -> word_end (i + 1) quote
       | None, ('\'' | '"' as q) -> word_end (i + 1) (Some q)
       | None, '\\' -> word_end (min n (i + 2)) None
-      | None, (' ' | '\t' | '\n') -> i
+      | None, c when is_ws c -> i
       | None, _ -> word_end (i + 1) None
       | Some _, _ -> word_end (i + 1) quote
   in
@@ -721,11 +797,30 @@ let split_array_words body =
   go 0 []
 
 let decode_tied_array source =
-  match String.index_opt source '(' with
+  let n = String.length source in
+  (* The array is the assignment value upstream: the first
+     unquoted parenthesis must follow an equals sign, so a
+     bare parenthesis or a spaced equals is UnparsedArray. *)
+  let rec find_open i quote =
+    if i >= n then None
+    else
+      match quote, source.[i] with
+      | Some '\'', '\'' -> find_open (i + 1) None
+      | Some '\'', _ -> find_open (i + 1) quote
+      | Some '"', '\\' -> find_open (min n (i + 2)) quote
+      | Some '"', '"' -> find_open (i + 1) None
+      | Some '"', _ -> find_open (i + 1) quote
+      | None, ('\'' | '"' as q) -> find_open (i + 1) (Some q)
+      | None, '\\' -> find_open (min n (i + 2)) None
+      | None, '(' ->
+          if i > 0 && source.[i - 1] = '=' then Some i else None
+      | None, _ -> find_open (i + 1) None
+      | Some _, _ -> find_open (i + 1) quote
+  in
+  match find_open 0 None with
   | None -> None
   | Some open_i ->
       (* matching close paren, quote-aware *)
-      let n = String.length source in
       let rec find_close i depth quote =
         if i >= n then None
         else
@@ -735,7 +830,8 @@ let decode_tied_array source =
           | Some '"', '\\' -> find_close (min n (i + 2)) depth quote
           | Some '"', '"' -> find_close (i + 1) depth None
           | Some '"', _ -> find_close (i + 1) depth quote
-          | None, ('\'' | '"' as q) -> find_close (i + 1) depth (Some q)
+          | None, ('\'' | '"' as q) ->
+              find_close (i + 1) depth (Some q)
           | None, '\\' -> find_close (min n (i + 2)) depth None
           | None, '(' -> find_close (i + 1) (depth + 1) None
           | None, ')' ->
@@ -799,12 +895,51 @@ let decode_tied_array source =
                          separator;
                        })))
 
+(* Rust str::split_whitespace: Unicode Pattern_White_Space. *)
+let split_whitespace_rust s =
+  let n = String.length s in
+  let ws_len i =
+    let b = Char.code s.[i] in
+    if
+      b = 0x20 || (b >= 0x09 && b <= 0x0d)
+    then 1
+    else if
+      i + 1 < n && b = 0xc2
+      && (Char.code s.[i + 1] = 0x85 || Char.code s.[i + 1] = 0xa0)
+    then 2
+    else if
+      i + 2 < n
+      && ((b = 0xe1 && Char.code s.[i + 1] = 0x9a
+           && Char.code s.[i + 2] = 0x80)
+          || (b = 0xe2 && Char.code s.[i + 1] = 0x80
+              && (let c = Char.code s.[i + 2] in
+                  (c >= 0x80 && c <= 0x8a) || c = 0xa8 || c = 0xa9
+                  || c = 0xaf))
+          || (b = 0xe2 && Char.code s.[i + 1] = 0x81
+              && Char.code s.[i + 2] = 0x9f)
+          || (b = 0xe3 && Char.code s.[i + 1] = 0x80
+              && Char.code s.[i + 2] = 0x80))
+    then 3
+    else 0
+  in
+  let rec go i acc =
+    if i >= n then List.rev acc
+    else
+      let w = ws_len i in
+      if w > 0 then go (i + w) acc
+      else
+        let rec word_end j =
+          if j < n && ws_len j = 0 then word_end (j + 1) else j
+        in
+        let j = word_end i in
+        go j (String.sub s i (j - i) :: acc)
+  in
+  go 0 []
+
 let is_tied_declaration shell_type source =
   shell_type = Zsh
   &&
-  let words =
-    List.filter (fun w -> w <> "") (String.split_on_char ' ' source)
-  in
+  let words = split_whitespace_rust source in
   let rec flags = function
     | [] -> false
     | w :: rest ->
@@ -1188,8 +1323,18 @@ let prepare_snapshot_credentials captured environment ~virtualize_text
               real_hit || dummy_hit)
             env.brokered_keys
         in
-        if credential_keys <> [] && is_valid_shell_variable_name key
-        then
+        (* Upstream name filter is bytes().enumerate().all(...),
+           which passes vacuously for the empty key. *)
+        let valid_alias_key =
+          let rec go i =
+            i = String.length key
+            || ((key.[i] = '_' || is_ascii_alpha key.[i]
+                 || (i > 0 && is_ascii_digit key.[i]))
+                && go (i + 1))
+          in
+          go 0
+        in
+        if credential_keys <> [] && valid_alias_key then
           credential_aliases :=
             (key, credential_keys) :: !credential_aliases)
     env.original;
