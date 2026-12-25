@@ -7144,3 +7144,51 @@ checks, all pass (438 + 3 new).  Remaining absent-by-name:
 network-proxy 5, execpolicy parser/amend residual, mxc 2, linux
 bwrap.rs filesystem-arg helpers; guardian absent-by-name 0,
 plan-only 0.  No push (integrator).
+
+## Completeness deepening round 49: guardian caps/image budget + sandbox interception probes (2026-12-25)
+
+Census at 9eda94f2 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Guardian-context absent-by-name reached 0:
+the last two production bodies, prepare_context_with_caps and
+prepare_sync_images (preparation/mod.rs), are embodied in
+codex_guardian_context_caps_image_budget_semantics.ml
+(semantic name, <= 2,000) together with prepare_context /
+prepare_async_context / prepare_sync_context_with_facts
+orchestration: presentation target/placeholder mapping,
+context_preparation / conversation_transcript /
+sync_preparation error sections in upstream order,
+enclosing-call search (sync + first nested planned action +
+first enclosing text entry within min(tool_tokens, 9_000)*4
+bytes), placeholder push at offset == entries, borrowed-path
+transcript-section emptying, retain_new_reviews then async
+elastic apply then prepare_sections then frame flag, and the
+fixed image budget (elastic retain-only; no window drops all;
+min(10_000, window - history saturating); overflow with >1
+image keeps only the last via the countdown closure and
+re-estimates; still over drops all; enclosing
+fixed_image_budget always overwritten).  Host effects enter as
+injected callbacks; platform_verified = false.
+
+Negative interception probes in
+codex_sandbox_negative_interception_probes.ml execute the
+production bwrap argv (Codex_bwrap.create_bwrap_command_args
++ --as-pid-1 launcher) with commands attempting forbidden
+actions and assert the system blocks them (non-zero exit and
+effect absent on host): write outside workspace, delete host
+file, write .git, write .codex, read-only-policy write, and
+network egress to 1.1.1.1:53 under --unshare-net, plus the
+write-inside-workspace positive control -- 7 probes, all
+blocked in this VM.  Variant honesty: the full argv cannot
+set up here (nested VM refuses the /proc mount), so the suite
+ran the labelled proc-omitted variant (only the --proc pair
+removed); environment-unavailable is an explicit skip, never
+a pass, and platform_verified stays false.  ococ overlap
+registered only: no ococ guardian-context or sandbox-probe
+code.  Build: TMPDIR=~/workspace/.tmp-cache/sandbox49 dune
+build -j2 --build-dir ~/workspace/.build-sandbox-r49 selftest
+exe green; selftest 444 checks, all pass (441 + 3 new).
+Remaining absent-by-name: network-proxy 5, execpolicy
+parser/amend residual, mxc 2, linux bwrap.rs filesystem-arg
+helpers; guardian absent-by-name 0, plan-only 0.  No push
+(integrator).

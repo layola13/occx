@@ -16238,6 +16238,35 @@ let () =
        De.approval_negative_probes
      && De.negative_probes_pass && not De.platform_verified);
 
+  (* --- round49 guardian caps/image budget + interception --- *)
+  check "guardian context caps image budget round49"
+    Codex_guardian_context_caps_image_budget_semantics.probes_pass;
+  let scratch49 =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "occx-sandbox-r49-%d" (Unix.getpid ()))
+  in
+  Unix.mkdir scratch49 0o755;
+  let suite49 = Codex_sandbox_negative_interception_probes.run_suite scratch49 in
+  Printf.printf "interception variant: %s (%d probes)\n"
+    (Codex_sandbox_negative_interception_probes.string_of_variant
+       suite49.variant)
+    (List.length suite49.probes);
+  List.iter
+    (fun probe ->
+      Printf.printf "  probe %s blocked=%b (%s)\n" probe.Codex_sandbox_negative_interception_probes.name
+        probe.blocked probe.detail)
+    suite49.probes;
+  check "sandbox negative interception probes round49"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+  check "interception probes not platform verified round49"
+    (not Codex_sandbox_negative_interception_probes.platform_verified
+     && List.length suite49.probes = 7
+        || suite49.variant
+           = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
