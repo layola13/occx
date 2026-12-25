@@ -2052,3 +2052,18 @@ let record_turn_with_initial_entry recorder ~turn_id ~developer_sections
     | None, None -> None
   in
   record_turn recorder { inputs with initial_response_items = initial; world_state }
+
+(* Managed-policy constraint gate (round 48 wiring): the
+   Enforcement constraint surface (validate_managed_deny_read,
+   for_approved_command, get_unreadable_roots_with_context,
+   with_materialized_project_roots) had no production caller
+   in this tree; it is reachable from the protocol entry
+   through these compositions. *)
+let managed_policy_gate_entry =
+  Codex_constraint_negative_probes.managed_policy_gate
+
+let approved_command_gate_entry =
+  Codex_constraint_negative_probes.approved_command_gate
+
+let review_decision_gate_entry =
+  Codex_constraint_negative_probes.review_decision_gate

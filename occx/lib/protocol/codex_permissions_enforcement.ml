@@ -1001,10 +1001,30 @@ let get_unreadable_roots_with_context ctx
 let get_unreadable_globs_with_context ctx policy =
   Extra.deny_read_glob_patterns ctx policy
 
+(* has_workspace_root_rules over the raw entry list
+   (permissions.rs), local copy: policy-queries is later in
+   dune order than this module. *)
+let has_workspace_root_rules entries =
+  List.exists
+    (fun (entry : Models.file_system_sandbox_entry) ->
+      match entry.entry_path with
+      | Models.Fs_special (Models.Special_project_roots _) -> true
+      | Models.Fs_glob_pattern pattern ->
+          let prefix = Extra.project_roots_glob_pattern_prefix in
+          String.length pattern >= String.length prefix
+          && String.sub pattern 0 (String.length prefix) = prefix
+      | Models.Fs_path _ | Models.Fs_special _ -> false)
+    entries
+
 (* for_approved_command: root + root-metadata write for an
    approved command unless explicitly denied; any retained
    denial that cannot be resolved or denies the root keeps
-   the original policy. Non-restricted policies pass through. *)
+   the original policy. Non-restricted policies pass through.
+   Round 48 negative probe: the empty-workspace-roots guard
+   and the try-materialize failure arm (target.rs) were
+   missing here; the executor-target transcription had
+   both, so an unresolvable project-roots denial widened
+   to root write in this form. *)
 let for_approved_command ctx (policy : Models.file_system_sandbox_policy) =
   if policy.fs_kind <> Models.Fs_kind_restricted then policy
   else
@@ -1014,7 +1034,17 @@ let for_approved_command ctx (policy : Models.file_system_sandbox_policy) =
             Models.Access_write ]
       |> fun p -> Extra.preserve_deny_read_restrictions_from p policy
     in
-    let approved = Codex_permissions_materialization.materialize_project_roots ctx approved in
+    if
+      ctx.Extra.ctx_workspace_roots = []
+      && has_workspace_root_rules approved.fs_entries
+    then policy
+    else
+      match
+        Codex_permissions_materialization.try_materialize_project_roots ctx
+          approved
+      with
+      | None -> policy
+      | Some approved ->
     let root =
       match infer_path_convention ctx.Extra.ctx_cwd with
       | Some Windows -> windows_file_system_root ctx.ctx_cwd

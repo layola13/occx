@@ -14,8 +14,13 @@ type exec_policy_amendment = { command : string list }
 let exec_policy_amendment_to_json a =
   J.Array (List.map (fun s -> J.String s) a.command)
 
+(* serde Vec<String>: a non-string element is an error,
+   never silently dropped (round 48 negative probe). *)
 let exec_policy_amendment_of_json = function
-  | J.Array xs -> Ok { command = List.filter_map J.as_string xs }
+  | J.Array xs ->
+      if List.for_all (fun x -> J.as_string x <> None) xs then
+        Ok { command = List.filter_map J.as_string xs }
+      else Error "exec_policy_amendment: expected array of strings"
   | _ -> Error "exec_policy_amendment: expected array of strings"
 
 (* NetworkApprovalProtocol / Context (approvals.rs, snake_case;
@@ -67,11 +72,20 @@ let network_policy_amendment_to_json a =
       ("action", J.some (J.String (network_policy_rule_action_to_string a.action)));
     ]
 
+(* NetworkPolicyAmendment { host, action } (approvals.rs):
+   both fields required, action is exactly allow|deny. An
+   unknown action must never degrade to Rule_allow
+   (round 48 negative probe: fail-open). *)
 let network_policy_amendment_of_json j =
-  let action =
-    match J.opt_string j "action" with Some "deny" -> Rule_deny | _ -> Rule_allow
-  in
-  Ok { host = Option.value (J.opt_string j "host") ~default:""; action }
+  match (J.opt_string j "host", J.opt_string j "action") with
+  | Some host, Some "allow" -> Ok { host; action = Rule_allow }
+  | Some host, Some "deny" -> Ok { host; action = Rule_deny }
+  | None, _ -> Error "network_policy_amendment: missing field `host`"
+  | _, Some other ->
+      Error
+        (Printf.sprintf
+           "network_policy_amendment: unknown variant `%s` for action" other)
+  | _, None -> Error "network_policy_amendment: missing field `action`"
 
 (* ReviewDecision (protocol.rs, snake_case externally tagged) *)
 type review_decision =
@@ -153,13 +167,13 @@ let review_decision_of_json = function
               | None -> Error "review_decision: missing network_policy_amendment")
           | None -> (
               match J.find "denied" j with
-              | Some inner ->
-                  Ok
-                    (Denied
-                       {
-                         rejection =
-                           Option.value (J.opt_string inner "rejection") ~default:"denied";
-                       })
+              | Some inner -> (
+                  (* Denied { rejection: String } is required
+                     upstream; no serde default. *)
+                  match J.opt_string inner "rejection" with
+                  | Some rejection -> Ok (Denied { rejection })
+                  | None ->
+                      Error "review_decision: missing field `rejection`")
               | None -> Error "review_decision: unknown object shape")))
   | _ -> Error "review_decision: expected string or object"
 

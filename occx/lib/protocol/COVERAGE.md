@@ -9178,3 +9178,56 @@ subset): 2,475 ok, 0 FAIL, "all self-checks passed"
 two censuses of 12 pins and 4 pin-count checks; the
 run was CPU-starved by concurrent tracks and took
 about eight minutes wall).
+
+Round 48 (correctness negative probes + wiring
+reachability; primary occurrence already 0): new
+codex_constraint_negative_probes.ml, 43 adversarial
+probes over constraint-shaped surface (deny-read
+validator, read-deny matcher, context validation,
+for_approved_command, can_write protected metadata /
+prefix trick / relative escape, read matcher glob deny,
+intersect_with_read_only, both WritableRoot
+transcriptions, sandbox/approval override spellings,
+granular flags, profile-name traversal, web-search
+restriction monotonicity, review-decision / network and
+exec-policy amendment / sandbox-policy wire validation)
+plus a 13-entry wiring registry. First run: 11 probes
+failed, all real deviations, all fixed this round:
+(1) Enforcement.for_approved_command lacked the
+empty-workspace-roots guard and try-materialize failure
+arm (target.rs; executor-target form already had both),
+so an unresolvable project-roots denial widened to root
+write; (2) config-types WritableRoot::is_path_writable
+ignored protected_entries and protected_metadata_names
+and rejected children of root "/"; (3) approvals wire
+parsing failed open: unknown network-amendment action
+degraded to Rule_allow, missing host defaulted empty,
+non-string exec-policy amendment elements were dropped,
+Denied without rejection defaulted; (4) sandbox_policy
+of_json silently downgraded invalid network_access
+spelling, non-bool network_access and non-string
+writable_roots. All now strict serde-form errors.
+Wiring audit: can_write/intersect/codecs reached outside
+protocol; validate_context_paths/deny_read_validate/
+matcher reached inside protocol compositions; the
+Enforcement forms of validate_managed_deny_read,
+for_approved_command, get_unreadable_roots_with_context,
+with_materialized_project_roots and review_decision /
+network-amendment parsing had no production caller
+(sandbox track consumes executor-target URI forms) --
+registered and connected via managed_policy_gate /
+approved_command_gate / review_decision_gate, re-exported
+from Codex_binary_protocol_entry as *_gate_entry and
+probe-asserted from selfcheck. Remaining primary body
+occurrences 0 (unchanged); this round is correctness,
+not census.
+
+Selftest round 48: TMPDIR=~/workspace/.tmp-cache/
+protocol48 dune build -j 2 --build-dir
+~/workspace/.tmp-cache/protocol48/build occx/lib/
+protocol/codex_protocol_selfcheck.exe clean; full
+protocol selfcheck: 2,520 ok, 0 FAIL, "all self-checks
+passed" (+45 over round 47: 43 probes, probe count,
+binary-entry gate; first pre-fix run 2,508 ok / 11 FAIL,
+exactly the deviations above; runs CPU-starved by
+concurrent tracks, about eight minutes wall each).

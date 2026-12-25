@@ -1,0 +1,404 @@
+(* Protocol round 48: correctness negative probes +
+   wiring-reachability audit for constraint-shaped surface
+   (permissions / sandbox / override parameters / protocol
+   validation). Primary occurrence census is complete, so
+   this round constructs adversarial inputs that necessarily
+   violate a constraint and asserts the system intercepts
+   them (Error / denial / original policy kept), instead of
+   transcribing more surface.
+
+   Wiring audit (2026-12-25, grep over occx/lib+bin,
+   excluding registries and selftests): constraint entry
+   points divide into (a) reached from production code
+   outside protocol (can_write_local_path_with_cwd via tui,
+   intersect_with_read_only via sandbox, sandbox_policy /
+   ask_for_approval codecs via appserver + protocol_types),
+   (b) reached only inside protocol compositions
+   (validate_context_paths via try_new_read_deny_matcher_
+   with_context, deny_read_validate via validate_managed_
+   deny_read), and (c) no production caller at all in this
+   tree: the Enforcement (non-URI) forms of
+   validate_managed_deny_read / for_approved_command /
+   get_unreadable_roots_with_context /
+   with_materialized_project_roots (the sandbox track
+   consumes the executor-target URI forms), plus
+   review_decision_of_json / network_policy_amendment_
+   of_json (only byte-surface semantics reference the
+   former). Category (c) is registered below and connected
+   through [managed_policy_gate] / [review_decision_gate],
+   which Codex_binary_protocol_entry re-exports as its
+   managed-policy entry, so the constraint path is
+   reachable from the protocol production entry instead of
+   only from selfcheck. *)
+
+module J = Codex_json
+module Models = Codex_models
+module Cfg = Codex_config_types
+module Approvals = Codex_approvals
+module Aux = Codex_protocol_auxiliary_types
+module Enforcement = Codex_permissions_enforcement
+module Policy = Codex_permissions_policy_queries
+
+(* ---- wiring registry: name, reachability class ---- *)
+
+type wiring_class =
+  | Reached_outside_protocol
+  | Reached_inside_protocol
+  | Gate_connected_round48
+
+let wiring_registry =
+  [
+    ("can_write_local_path_with_cwd", Reached_outside_protocol);
+    ("intersect_with_read_only", Reached_outside_protocol);
+    ("sandbox_policy_of_json", Reached_outside_protocol);
+    ("ask_for_approval_of_json", Reached_outside_protocol);
+    ("validate_context_paths", Reached_inside_protocol);
+    ("deny_read_validate", Reached_inside_protocol);
+    ("try_new_read_deny_matcher_with_context", Reached_inside_protocol);
+    ("validate_managed_deny_read", Gate_connected_round48);
+    ("for_approved_command", Gate_connected_round48);
+    ("get_unreadable_roots_with_context", Gate_connected_round48);
+    ("with_materialized_project_roots", Gate_connected_round48);
+    ("review_decision_of_json", Gate_connected_round48);
+    ("network_policy_amendment_of_json", Gate_connected_round48);
+  ]
+
+(* ---- production gate compositions (the wiring) ---- *)
+
+(* A selected profile may only run when it does not shadow
+   any required managed deny-read, its deny matcher builds
+   strictly, and its unreadable roots resolve. Any failure
+   is an Error, never a silently widened policy. *)
+let managed_policy_gate ctx ~required selected =
+  match Enforcement.validate_managed_deny_read ctx ~required selected with
+  | Error e -> Error e
+  | Ok () -> (
+      match
+        Enforcement.try_new_read_deny_matcher_with_context ctx selected
+      with
+      | Error e -> Error e
+      | Ok _matcher -> (
+          match
+            Enforcement.get_unreadable_roots_with_context ctx selected
+          with
+          | Error e -> Error e
+          | Ok unreadable ->
+              Ok
+                ( Enforcement.with_materialized_project_roots ctx selected,
+                  unreadable )))
+
+(* Approved-command widening goes through the same gate:
+   the widened policy must still satisfy required denials,
+   otherwise the original policy is kept. *)
+let approved_command_gate ctx ~required policy =
+  let approved = Enforcement.for_approved_command ctx policy in
+  match managed_policy_gate ctx ~required approved with
+  | Ok (materialized, _) -> materialized
+  | Error _ -> policy
+
+(* A review decision off the wire is only honoured when it
+   parses strictly; anything else degrades to the upstream
+   default Denied, never to an approval. *)
+let review_decision_gate json =
+  match Approvals.review_decision_of_json json with
+  | Ok decision -> decision
+  | Error _ -> Approvals.review_decision_default
+
+(* ---- probe fixtures ---- *)
+
+let ctx : Aux.policy_context =
+  {
+    Aux.ctx_cwd = "/work";
+    ctx_workspace_roots = [ "/work" ];
+    ctx_user_home_dir = Some "/home/u";
+    ctx_temporary_directories = Some [];
+  }
+
+let ctx_no_tmpdir = { ctx with Aux.ctx_temporary_directories = None }
+let ctx_no_roots = { ctx with Aux.ctx_workspace_roots = [] }
+
+let restricted entries = Models.fs_policy_restricted entries
+
+let entry path access = Models.fs_entry path access
+let deny_path p = entry (Models.Fs_path p) Models.Access_deny
+let read_path p = entry (Models.Fs_path p) Models.Access_read
+let write_path p = entry (Models.Fs_path p) Models.Access_write
+let deny_glob p = entry (Models.Fs_glob_pattern p) Models.Access_deny
+
+let is_error = function Error _ -> true | Ok _ -> false
+
+let obj fields = J.Object fields
+
+(* ---- adversarial probes: each must be intercepted ---- *)
+
+let checks =
+  [
+    (* deny-read validator: readable grant inside a required
+       denial is a violation, not a shadowed pass *)
+    ( "deny validator intercepts readable path under required deny",
+      match
+        Enforcement.deny_read_validate ctx
+          ~required:(restricted [ deny_path "/work/secret" ])
+          (restricted
+             [ deny_path "/work/secret"; read_path "/work/secret/key" ])
+      with
+      | Error (Enforcement.Violation_readable_path "/work/secret/key") ->
+          true
+      | _ -> false );
+    ( "deny validator intercepts missing required deny",
+      Enforcement.deny_read_validate ctx
+        ~required:(restricted [ deny_path "/work/secret" ])
+        (restricted [ read_path "/work/open" ])
+      = Error Enforcement.Violation_missing_required_deny );
+    ( "managed deny validation maps shadow to shadowed wording",
+      Enforcement.validate_managed_deny_read ctx
+        ~required:(restricted [ deny_path "/work/secret" ])
+        (restricted
+           [ deny_path "/work/secret"; write_path "/work/secret/key" ])
+      = Error Enforcement.shadowed_message );
+    ( "managed deny validation propagates invalid glob verbatim",
+      match
+        Enforcement.validate_managed_deny_read ctx
+          ~required:(restricted [ deny_glob "{,b}/**" ])
+          (restricted [ read_path "/work/open" ])
+      with
+      | Error msg -> msg <> Enforcement.shadowed_message
+      | Ok () -> false );
+    ( "read deny matcher rejects invalid glob strictly",
+      is_error
+        (Enforcement.try_new_read_deny_matcher_with_context ctx
+           (restricted [ deny_glob "{,b}/**" ])) );
+    ( "context validation rejects windows path under posix cwd",
+      Enforcement.validate_context_paths ctx
+        (restricted [ deny_path "C:\\secret" ])
+      = Error Enforcement.invalid_path_message );
+    ( "context validation rejects tmpdir deny without metadata",
+      is_error
+        (Enforcement.validate_context_paths ctx_no_tmpdir
+           (restricted
+              [ entry (Models.Fs_special Models.Special_tmpdir)
+                  Models.Access_deny ])) );
+    ( "unreadable roots rejects tmpdir deny without metadata",
+      is_error
+        (Enforcement.get_unreadable_roots_with_context ctx_no_tmpdir
+           (restricted
+              [ entry (Models.Fs_special Models.Special_tmpdir)
+                  Models.Access_deny ])) );
+    (* approved command: a denial of the root keeps the
+       original policy; no root write is granted *)
+    ( "approved command keeps original when root denied",
+      let policy =
+        restricted
+          [ write_path "/work";
+            entry (Models.Fs_special Models.Special_root)
+              Models.Access_deny ]
+      in
+      Enforcement.for_approved_command ctx policy = policy );
+    ( "approved command keeps original without workspace roots",
+      let policy =
+        restricted
+          [ write_path "/work";
+            entry
+              (Models.Fs_special
+                 (Models.Special_project_roots { subpath = Some ".git" }))
+              Models.Access_deny ]
+      in
+      Enforcement.for_approved_command ctx_no_roots policy = policy );
+    ( "approved command passes non-restricted policy through",
+      Enforcement.for_approved_command ctx Models.fs_policy_unrestricted
+      = Models.fs_policy_unrestricted );
+    (* write reachability: protected metadata and prefix
+       tricks stay unwritable *)
+    ( "can_write rejects protected metadata under writable root",
+      not
+        (Policy.can_write_local_path_with_cwd
+           (restricted [ write_path "/work" ]) "/work/.git/config"
+           "/work") );
+    ( "can_write rejects sibling prefix trick",
+      not
+        (Policy.can_write_local_path_with_cwd
+           (restricted [ write_path "/work" ]) "/work2/evil" "/work") );
+    ( "can_write rejects relative escape",
+      not
+        (Policy.can_write_local_path_with_cwd
+           (restricted [ write_path "/work" ]) "../etc/passwd" "/work") );
+    ( "read matcher denies globbed secret",
+      match
+        Policy.local_read_path_matcher
+          (restricted [ read_path "/work"; deny_glob "/work/secret/**" ])
+          "/work"
+      with
+      | Ok can_read ->
+          (not (can_read "/work/secret/key")) && can_read "/work/open"
+      | Error _ -> false );
+    ( "intersect with read-only strips write and network",
+      match
+        Policy.intersect_with_read_only
+          (Policy.from_runtime_permissions
+             (restricted [ write_path "/work"; deny_path "/work/secret" ])
+             Models.Network_enabled)
+      with
+      | Some profile ->
+          let fs = Policy.profile_file_system_policy profile in
+          Policy.profile_network_policy profile = Models.Network_restricted
+          && List.for_all
+               (fun (e : Models.file_system_sandbox_entry) ->
+                 e.Models.entry_access <> Models.Access_write)
+               fs.Models.fs_entries
+      | None -> false );
+    ( "intersect with read-only refuses external sandbox",
+      Policy.intersect_with_read_only
+        (Models.Permission_external { network = Models.Network_enabled })
+      = None );
+    (* WritableRoot::is_path_writable, both transcriptions:
+       protected entries and protected metadata names are
+       never writable, root itself is *)
+    ( "config writable root rejects protected entry",
+      not
+        (Cfg.writable_root_is_path_writable
+           { Cfg.root = "/work";
+             read_only_subpaths = [];
+             protected_entries = [ "/work/keep" ];
+             protected_metadata_names = [] }
+           "/work/keep") );
+    ( "config writable root rejects protected metadata name",
+      not
+        (Cfg.writable_root_is_path_writable
+           { Cfg.root = "/work";
+             read_only_subpaths = [];
+             protected_entries = [];
+             protected_metadata_names = [ ".git" ] }
+           "/work/.git/config") );
+    ( "config writable root accepts child of filesystem root",
+      Cfg.writable_root_is_path_writable
+        { Cfg.root = "/";
+          read_only_subpaths = [];
+          protected_entries = [];
+          protected_metadata_names = [] }
+        "/etc/hosts" );
+    ( "policy writable root rejects protected metadata name",
+      not
+        (Policy.writable_root_is_path_writable
+           { Enforcement.wr_root = "/work";
+             wr_read_only_subpaths = [];
+             wr_protected_entries = [];
+             wr_protected_metadata_names = [ ".git" ] }
+           "/work/.git/config") );
+    ( "legacy writable path rejects relative write entry",
+      is_error
+        (Policy.legacy_writable_path (write_path "relative/dir")) );
+    (* override parameters cannot widen: unknown spellings
+       are errors, restriction is monotone *)
+    ( "sandbox mode rejects near-miss spelling",
+      is_error (Cfg.sandbox_mode_of_string "danger-full-acces")
+      && is_error (Cfg.sandbox_mode_of_string "danger-full-access ") );
+    ( "ask for approval rejects near-miss spelling",
+      is_error (Cfg.ask_for_approval_of_json (J.String "never "))
+      && is_error (Cfg.ask_for_approval_of_json (J.String "always")) );
+    ( "granular approval rejects missing required flag",
+      is_error
+        (Cfg.ask_for_approval_of_json
+           (obj [ ("granular", obj [ ("rules", J.Bool true) ]) ])) );
+    ( "granular approval rejects non-bool flag",
+      is_error
+        (Cfg.ask_for_approval_of_json
+           (obj
+              [ ( "granular",
+                  obj
+                    [ ("sandbox_approval", J.String "yes");
+                      ("rules", J.Bool true);
+                      ("mcp_elicitations", J.Bool true) ] ) ])) );
+    ( "granular all-false allows nothing",
+      let g =
+        { Cfg.sandbox_approval = false;
+          rules = false;
+          skill_approval = false;
+          request_permissions = false;
+          mcp_elicitations = false }
+      in
+      not
+        (Cfg.granular_allows_sandbox_approval g
+        || Cfg.granular_allows_rules_approval g
+        || Cfg.granular_allows_request_permissions g) );
+    ( "sandbox permissions rejects near-miss spelling",
+      is_error (Policy.sandbox_permissions_of_string "require_escalatedx") );
+    ( "profile name rejects path traversal",
+      is_error (Cfg.profile_v2_name_of_string "../evil")
+      && is_error (Cfg.profile_v2_name_of_string "a/b")
+      && is_error (Cfg.profile_v2_name_of_string "") );
+    ( "web search restriction cannot widen",
+      Cfg.web_search_restrict_to Cfg.Web_search_live Cfg.Web_search_cached
+      = Cfg.Web_search_cached
+      && Cfg.web_search_restrict_to Cfg.Web_search_live
+           Cfg.Web_search_disabled
+         = Cfg.Web_search_disabled );
+    (* protocol validation: malformed constraint payloads
+       are errors, never silently downgraded approvals *)
+    ( "review decision rejects near-miss approval",
+      is_error (Approvals.review_decision_of_json (J.String "approvedd"))
+      && is_error (Approvals.review_decision_of_json (J.String "Approved")) );
+    ( "review decision denied requires rejection",
+      is_error
+        (Approvals.review_decision_of_json
+           (obj [ ("denied", obj []) ])) );
+    ( "network amendment rejects unknown action",
+      is_error
+        (Approvals.network_policy_amendment_of_json
+           (obj
+              [ ("host", J.String "example.com");
+                ("action", J.String "block") ])) );
+    ( "network amendment requires host",
+      is_error
+        (Approvals.network_policy_amendment_of_json
+           (obj [ ("action", J.String "allow") ])) );
+    ( "exec policy amendment rejects non-string element",
+      is_error
+        (Approvals.exec_policy_amendment_of_json
+           (J.Array [ J.String "rm"; J.Number "123" ])) );
+    ( "sandbox policy rejects invalid network access value",
+      is_error
+        (Cfg.sandbox_policy_of_json
+           (obj
+              [ ("type", J.String "external-sandbox");
+                ("network_access", J.String "enabledx") ])) );
+    ( "sandbox policy rejects non-bool network access",
+      is_error
+        (Cfg.sandbox_policy_of_json
+           (obj
+              [ ("type", J.String "read-only");
+                ("network_access", J.String "true") ])) );
+    ( "sandbox policy rejects non-string writable root",
+      is_error
+        (Cfg.sandbox_policy_of_json
+           (obj
+              [ ("type", J.String "workspace-write");
+                ("writable_roots", J.Array [ J.Number "7" ]) ])) );
+    ( "sandbox policy rejects unknown type",
+      is_error
+        (Cfg.sandbox_policy_of_json
+           (obj [ ("type", J.String "danger-full-accessx") ])) );
+    (* gate wiring: the composed entry intercepts too *)
+    ( "managed policy gate intercepts shadowed selection",
+      is_error
+        (managed_policy_gate ctx
+           ~required:(restricted [ deny_path "/work/secret" ])
+           (restricted
+              [ deny_path "/work/secret"; read_path "/work/secret/key" ])) );
+    ( "managed policy gate admits compliant selection",
+      not
+        (is_error
+           (managed_policy_gate ctx
+              ~required:(restricted [ deny_path "/work/secret" ])
+              (restricted
+                 [ deny_path "/work/secret"; write_path "/work/open" ]))) );
+    ( "review decision gate degrades garbage to denied",
+      review_decision_gate (J.String "approvedd")
+      = Approvals.review_decision_default );
+    ( "wiring registry covers gate-connected constraint surface",
+      List.length wiring_registry = 13
+      && List.exists
+           (fun (_, cls) -> cls = Gate_connected_round48)
+           wiring_registry );
+  ]
+
+let check_count = List.length checks

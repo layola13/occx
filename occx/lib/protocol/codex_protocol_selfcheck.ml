@@ -3676,6 +3676,28 @@ let () =
      .Codex_inherent_body_question_residual_census
      .check_count
      = 12);
+  List.iter
+    (fun (name, ok) ->
+      check ("constraint negative probe: " ^ name) ok)
+    Codex_protocol.Codex_constraint_negative_probes.checks;
+  check "constraint negative probe count"
+    (Codex_protocol.Codex_constraint_negative_probes.check_count = 43);
+  check "binary entry managed policy gate intercepts shadow"
+    (let module P = Codex_protocol.Codex_constraint_negative_probes in
+     match
+       Entry.managed_policy_gate_entry P.ctx
+         ~required:
+           (Models.fs_policy_restricted
+              [ Models.fs_entry (Models.Fs_path "/work/secret")
+                  Models.Access_deny ])
+         (Models.fs_policy_restricted
+            [ Models.fs_entry (Models.Fs_path "/work/secret")
+                Models.Access_deny;
+              Models.fs_entry (Models.Fs_path "/work/secret/key")
+                Models.Access_read ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

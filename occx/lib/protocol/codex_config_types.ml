@@ -384,27 +384,58 @@ let sandbox_policy_to_json = function
           ("exclude_slash_tmp", J.some (J.Bool exclude_slash_tmp));
         ]
 
+(* Strict serde form (round 48 negative probes): defaulted
+   fields may be absent, but a present field of the wrong
+   type or an unknown NetworkAccess spelling is an error,
+   never a silent downgrade. *)
 let sandbox_policy_of_json j =
+  let bool_field name =
+    match J.find name j with
+    | None -> Ok false
+    | Some (J.Bool value) -> Ok value
+    | Some _ -> Error ("invalid type for `" ^ name ^ "`, expected a boolean")
+  in
+  let string_list_field name =
+    match J.find name j with
+    | None -> Ok []
+    | Some (J.Array xs)
+      when List.for_all (fun x -> J.as_string x <> None) xs ->
+        Ok (List.filter_map J.as_string xs)
+    | Some _ -> Error ("invalid type for `" ^ name ^ "`, expected a sequence")
+  in
   match J.opt_string j "type" with
   | Some "danger-full-access" -> Ok Danger_full_access
-  | Some "read-only" -> Ok (Read_only { network_access = J.bool_or j "network_access" false })
-  | Some "external-sandbox" ->
-      let na =
-        match J.opt_string j "network_access" with
-        | Some s -> (
-            match network_access_of_string s with Ok v -> v | Error _ -> Network_restricted)
-        | None -> Network_restricted
-      in
-      Ok (External_sandbox { network_access = na })
-  | Some "workspace-write" ->
-      Ok
-        (Workspace_write
-           {
-             writable_roots = J.string_list j "writable_roots";
-             network_access = J.bool_or j "network_access" false;
-             exclude_tmpdir_env_var = J.bool_or j "exclude_tmpdir_env_var" false;
-             exclude_slash_tmp = J.bool_or j "exclude_slash_tmp" false;
-           })
+  | Some "read-only" ->
+      Result.map
+        (fun network_access -> Read_only { network_access })
+        (bool_field "network_access")
+  | Some "external-sandbox" -> (
+      match J.find "network_access" j with
+      | None -> Ok (External_sandbox { network_access = Network_restricted })
+      | Some (J.String s) ->
+          Result.map
+            (fun network_access -> External_sandbox { network_access })
+            (network_access_of_string s)
+      | Some _ ->
+          Error "invalid type for `network_access`, expected a string")
+  | Some "workspace-write" -> (
+      match
+        ( string_list_field "writable_roots",
+          bool_field "network_access",
+          bool_field "exclude_tmpdir_env_var",
+          bool_field "exclude_slash_tmp" )
+      with
+      | Ok writable_roots, Ok network_access, Ok exclude_tmpdir_env_var,
+        Ok exclude_slash_tmp ->
+          Ok
+            (Workspace_write
+               { writable_roots;
+                 network_access;
+                 exclude_tmpdir_env_var;
+                 exclude_slash_tmp })
+      | Error e, _, _, _ | _, Error e, _, _ | _, _, Error e, _
+      | _, _, _, Error e ->
+          Error e)
   | Some other -> Error (Printf.sprintf "unknown sandbox policy type: %s" other)
   | None -> Error "sandbox_policy: missing type"
 
@@ -421,11 +452,29 @@ let is_path_under ~root path =
   path = root
   || (String.length path > String.length root
       && String.sub path 0 (String.length root) = root
-      && path.[String.length root] = '/')
+      && (root = "/" || path.[String.length root] = '/'))
 
+(* WritableRoot::is_path_writable (protocol.rs): under the
+   root, outside every read-only subpath, not a protected
+   entry, and the first relative component is not a
+   protected metadata name. Round 48 negative probes found
+   this transcription ignored the last two clauses (the
+   policy-queries transcription already had them). *)
 let writable_root_is_path_writable wr path =
   is_path_under ~root:wr.root path
   && not (List.exists (fun sub -> is_path_under ~root:sub path) wr.read_only_subpaths)
+  && not (List.mem path wr.protected_entries)
+  && not
+       (let relative =
+          if path = wr.root then ""
+          else if wr.root = "/" then String.sub path 1 (String.length path - 1)
+          else
+            String.sub path (String.length wr.root + 1)
+              (String.length path - String.length wr.root - 1)
+        in
+        match String.split_on_char '/' relative with
+        | first :: _ -> List.mem first wr.protected_metadata_names
+        | [] -> false)
 
 (* SandboxPolicy constructors + access flags (protocol.rs).
    has_full_disk_read_access is unconditionally true upstream:
