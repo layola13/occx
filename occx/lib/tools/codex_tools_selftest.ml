@@ -21340,6 +21340,235 @@ let () =
 
 
 
+
+module Body71 =
+  Codex_tools.Codex_body_let_multi_arg_plain_call_semantics
+module Body71_core =
+  Codex_tools.Codex_core_body_let_multi_arg_plain_call_semantics
+module Body71_mcp =
+  Codex_tools.Codex_mcp_body_let_multi_arg_plain_call_semantics
+module Body71_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_multi_arg_plain_call_semantics
+module Body71_tools =
+  Codex_tools.Codex_tools_body_let_multi_arg_plain_call_semantics
+
+let body71_all =
+  Body71_core.all_occurrences @ Body71_mcp.all_occurrences
+  @ Body71_rmcp.all_occurrences @ Body71_tools.all_occurrences
+
+let () =
+  check "body71 multi arg plain call let bodied total 508"
+    (Body71_core.bodied_occurrences + Body71_mcp.bodied_occurrences
+     + Body71_rmcp.bodied_occurrences
+     + Body71_tools.bodied_occurrences = 508
+     && List.length body71_all = 508
+     && List.length Body71_core.all_occurrences = 220
+     && List.length Body71_mcp.all_occurrences = 105
+     && List.length Body71_rmcp.all_occurrences = 62
+     && List.length Body71_tools.all_occurrences = 121
+     && Body71.count_pattern_kind_agree body71_all = 508
+     && Body71.count_multi_arg_plain_call body71_all = 508);
+  check "body71 pattern kind totals"
+    (Body71.count_pattern_kind "ident" body71_all = 508
+     && Body71.count_pattern_kind "mut-ident" body71_all = 0
+     && Body71.count_pattern_kind "tuple" body71_all = 0
+     && Body71.count_mutable body71_all = 0);
+  check "body71 context terminator totals"
+    (Body71.count_context "after-semicolon" body71_all = 391
+     && Body71.count_context "block-head" body71_all = 95
+     && Body71.count_context "after-close-brace" body71_all = 22
+     && Body71.count_terminator "semicolon" body71_all = 508);
+  check "body71 scan totals"
+    (Body71.count_test_source body71_all = 327
+     && Body71.count_single_line body71_all = 238
+     && Body71.count_binding_name "invocation" body71_all = 41
+     && Body71.count_binding_name "rewritten" body71_all = 37
+     && Body71.count_binding_name "result" body71_all = 18
+     && Body71.count_callee_name "invocation" body71_all = 35
+     && Body71.count_callee_name
+          "maybe_wrap_shell_lc_with_snapshot" body71_all = 31
+     && Body71.count_callee_name "tool_by_name" body71_all = 20
+     && Body71.count_argument_count 0 body71_all = 0
+     && Body71.count_argument_count 1 body71_all = 0
+     && Body71.count_argument_count 2 body71_all = 221
+     && Body71.count_argument_count 3 body71_all = 119
+     && Body71.count_argument_count 4 body71_all = 106
+     && Body71.count_argument_count 5 body71_all = 19
+     && Body71.count_argument_count 6 body71_all = 41
+     && Body71.count_argument_count 7 body71_all = 1
+     && Body71.count_argument_count 11 body71_all = 1
+     && Body71.count_closure_argument body71_all = 24
+     && List.fold_left
+          (fun acc o -> acc + Body71.question_count o)
+          0 body71_all
+        = 2
+     && List.fold_left
+          (fun acc o -> acc + Body71.await_count o)
+          0 body71_all
+        = 7);
+  check "body71 unified exec snapshot wrap semantics"
+    (match
+       Body71.find
+         ~source:"core/src/tools/runtimes/unified_exec.rs" ~line:467
+         Body71_core.all_occurrences
+     with
+     | Some occ ->
+         Body71.pattern_kind occ = "ident"
+         && Body71.binding_name occ = "wrapped"
+         && Body71.callee_name occ
+            = "maybe_wrap_shell_lc_with_snapshot"
+         && Body71.argument_count occ = 6
+         && not (Body71.is_test_source occ)
+         && Body71.run ~check:Body71.is_multi_arg_plain_call occ
+     | None -> false);
+  check "body71 tool catalog normalization semantics"
+    (match
+       Body71.find
+         ~source:"codex-mcp/src/connection_manager/tool_catalog.rs"
+         ~line:391 Body71_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body71.binding_name occ = "tools"
+         && Body71.callee_name occ
+            = "normalize_tools_for_model_with_prefix"
+         && Body71.argument_count occ = 4
+     | None -> false);
+  check "body71 spec plan tool mode semantics"
+    (match
+       Body71.find ~source:"core/src/tools/spec_plan.rs" ~line:397
+         Body71_core.all_occurrences
+     with
+     | Some occ ->
+         Body71.binding_name occ = "mode"
+         && Body71.callee_name occ = "effective_tool_mode"
+         && Body71.argument_count occ = 2
+     | None -> false);
+  check "body71 span totals"
+    (List.fold_left (fun acc o -> acc + Body71.span_lines o) 0 body71_all
+     = 2181
+     && List.fold_left
+          (fun acc o -> max acc (Body71.span_lines o))
+          0 body71_all
+        = 40);
+  (* Negative probes: the multi-argument plain-call
+     shape must actually constrain -- a [mut] pattern,
+     a tuple pattern, a type ascription, a
+     single-argument call, a zero-argument call, a
+     path callee, a method callee, a macro callee, a
+     turbofish callee, a fallible [?] tail, an
+     [.await] tail, a top-level operator around the
+     call, a let-else form and a string merely
+     mentioning a plain call are not this family; the
+     plain multi-argument shape and a string argument
+     carrying commas are.  A forbidden shape slipping
+     through as a value is the fail-open this probe
+     guards. *)
+  check "body71 negative probe shape rejected"
+    (let probe text =
+       { Body71.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body71.is_multi_arg_plain_call
+          (probe "let mut mode = effective_tool_mode(turn, model);"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe "let (mode, owner) = effective_tool_mode(turn, model);"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe "let mode: ToolMode = effective_tool_mode(turn, model);"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe "let mode = effective_tool_mode(turn);"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe "let mode = effective_tool_mode();"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe "let mode = ToolMode::effective(turn, model);"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe "let mode = turn.effective_tool_mode(model, info);"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe "let mode = effective_tool_mode!(turn, model);"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe "let mode = effective_tool_mode::<ToolMode>(turn, model);"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe "let mode = effective_tool_mode(turn, model)?;"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe "let mode = effective_tool_mode(turn, model).await;"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe
+                "let allowed = ready && effective_tool_mode(turn, model);"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe
+                "let Some(mode) = effective_tool_mode(turn, model) else { return };"))
+     && not
+          (Body71.is_multi_arg_plain_call
+             (probe
+                "let msg = fetch(\"effective_tool_mode(turn, model)\");"))
+     && Body71.is_multi_arg_plain_call
+          (probe "let mode = effective_tool_mode(turn, model);")
+     && Body71.is_multi_arg_plain_call
+          (probe "let label = join_label(\"a, b\", name);")
+     && Body71.argument_count
+          (probe "let mode = effective_tool_mode(turn, model);")
+        = 2
+     && Body71.callee_name
+          (probe "let mode = effective_tool_mode(turn, model);")
+        = "effective_tool_mode");
+  (* Sandbox/approval constraint probe (standing, tied
+     to this family's snapshot-wrap and tool-mode
+     callees): a forbidden prefix rule must deny the
+     destructive command even when the heuristic
+     callback allows everything -- the evaluation
+     binds [Forbidden], never an allow the heuristic
+     tried to grant; likewise the production directory
+     check yields its value only on success, and a
+     missing directory is an error before any name is
+     bound.  A forbidden command or path slipping
+     through as a value is the fail-open this probe
+     guards. *)
+  check "body71 negative probe forbidden policy check denies"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body71 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body71-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
