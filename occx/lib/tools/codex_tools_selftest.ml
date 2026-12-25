@@ -19143,6 +19143,223 @@ let () =
          go 0)
      && String.length (Exec.generate_chunk_id ()) = 6)
 
+module Body61 = Codex_tools.Codex_body_let_await_pattern_semantics
+module Body61_core =
+  Codex_tools.Codex_core_body_let_await_pattern_semantics
+module Body61_mcp = Codex_tools.Codex_mcp_body_let_await_pattern_semantics
+module Body61_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_await_pattern_semantics
+module Body61_tools =
+  Codex_tools.Codex_tools_body_let_await_pattern_semantics
+
+let body61_all =
+  Body61_core.all_occurrences @ Body61_mcp.all_occurrences
+  @ Body61_rmcp.all_occurrences @ Body61_tools.all_occurrences
+
+let () =
+  check "body61 await-pattern let bodied occurrences total 504"
+    (Body61_core.bodied_occurrences + Body61_mcp.bodied_occurrences
+     + Body61_rmcp.bodied_occurrences
+     + Body61_tools.bodied_occurrences = 504
+     && List.length body61_all = 504
+     && List.length Body61_core.all_occurrences = 268
+     && List.length Body61_mcp.all_occurrences = 55
+     && List.length Body61_rmcp.all_occurrences = 120
+     && List.length Body61_tools.all_occurrences = 61
+     && Body61.count_await_kind "plain-call" body61_all = 368
+     && Body61.count_await_kind "method-call" body61_all = 78
+     && Body61.count_await_kind "path-call" body61_all = 54
+     && Body61.count_await_kind "place" body61_all = 4
+     && Body61.count_pattern_kind_agree body61_all = 504
+     && Body61.count_await_kind_agree body61_all = 504
+     && Body61.count_await_pattern body61_all = 504);
+  check "body61 pattern context terminator totals"
+    (Body61.count_pattern_kind "tuple" body61_all = 382
+     && Body61.count_pattern_kind "mut-ident" body61_all = 110
+     && Body61.count_pattern_kind "struct" body61_all = 12
+     && Body61.count_mutable body61_all = 110
+     && Body61.count_tuple_pattern body61_all = 382
+     && Body61.count_struct_pattern body61_all = 12
+     && Body61.count_context "block-head" body61_all = 279
+     && Body61.count_context "after-semicolon" body61_all = 207
+     && Body61.count_context "after-close-brace" body61_all = 18
+     && Body61.count_terminator "semicolon" body61_all = 504);
+  check "body61 scan totals"
+    (Body61.count_test_source body61_all = 421
+     && Body61.count_single_line body61_all = 368
+     && Body61.count_receiver_leaf "make_session_and_context" body61_all
+        = 158
+     && Body61.count_receiver_leaf "test_context" body61_all = 28
+     && Body61.count_receiver_leaf "lock" body61_all = 26
+     && Body61.count_receiver_leaf "open_session" body61_all = 21
+     && Body61.count_plain_call body61_all = 368
+     && Body61.count_method_call body61_all = 78
+     && Body61.count_path_call body61_all = 54
+     && Body61.count_place body61_all = 4
+     && Body61.count_lock_guard body61_all = 26
+     && Body61.count_session_pair body61_all = 173
+     && Body61.count_fallible body61_all = 164
+     && Body61.count_mutable_element body61_all = 156
+     && Body61.count_discard_element body61_all = 157
+     && Body61.count_rest_field body61_all = 4);
+  check "body61 tuple arity and fallible split totals"
+    (Body61.count_where (fun o -> Body61.tuple_arity o = 2) body61_all
+     = 318
+     && Body61.count_where (fun o -> Body61.tuple_arity o = 3) body61_all
+        = 64
+     && Body61.count_where
+          (fun o -> Body61.pattern_kind o = "tuple" && Body61.is_fallible o)
+          body61_all
+        = 102
+     && Body61.count_where
+          (fun o -> Body61.pattern_kind o = "mut-ident" && Body61.is_fallible o)
+          body61_all
+        = 50
+     && Body61.count_where
+          (fun o -> Body61.pattern_kind o = "struct" && Body61.is_fallible o)
+          body61_all
+        = 12);
+  check "body61 session pair semantics"
+    (match
+       Body61.find ~source:"core/src/tools/code_mode/delegate_tests.rs"
+         ~line:123 Body61_core.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let (session, turn) = make_session_and_context().await;"
+         && Body61.is_tuple_pattern occ
+         && Body61.tuple_elements occ = [ "session"; "turn" ]
+         && Body61.tuple_arity occ = 2
+         && Body61.is_plain_call occ
+         && Body61.is_session_pair occ
+         && Body61.receiver_leaf occ = "make_session_and_context"
+         && not (Body61.is_fallible occ)
+         && Body61.run ~check:Body61.is_await_pattern occ
+     | None -> false);
+  check "body61 patch cwd and struct semantics"
+    ((match
+        Body61.find ~source:"apply-patch/src/invocation.rs" ~line:150
+          Body61_tools.all_occurrences
+      with
+      | Some occ ->
+          Body61.tuple_elements occ = [ "cwd"; "physical_cwd" ]
+          && Body61.is_fallible occ
+          && Body61.try_suffix_count occ = 1
+          && Body61.receiver_leaf occ = "checked_patch_cwd"
+      | None -> false)
+     && (match
+           Body61.find ~source:"apply-patch/src/file_update.rs" ~line:192
+             Body61_tools.all_occurrences
+         with
+         | Some occ ->
+             Body61.is_struct_pattern occ
+             && Body61.struct_name occ = "AppliedPatch"
+             && Body61.struct_fields occ
+                = [ "original_contents"; "new_contents" ]
+             && Body61.is_fallible occ
+             && Body61.receiver_leaf occ
+                = "derive_new_contents_from_chunks"
+         | None -> false));
+  check "body61 lock guard and place semantics"
+    ((match
+        Body61.find ~source:"code-mode/src/grpc_session/transport.rs"
+          ~line:79 Body61_tools.all_occurrences
+      with
+      | Some occ ->
+          occ.text = "let mut cached = client.lock().await;"
+          && Body61.binding_name occ = "cached"
+          && Body61.is_mutable occ
+          && Body61.is_method_call occ
+          && Body61.is_lock_guard occ
+          && not (Body61.is_fallible occ)
+      | None -> false)
+     && (match
+           Body61.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:1412
+             Body61_mcp.all_occurrences
+         with
+         | Some occ ->
+             occ.text = "let (tools, meta) = list.await?;"
+             && Body61.is_place occ
+             && Body61.receiver_text occ = "list"
+             && Body61.receiver_leaf occ = "list"
+             && Body61.is_fallible occ
+         | None -> false)
+     && (match
+           Body61.find ~source:"rmcp-client/src/ema_auth.rs" ~line:107
+             Body61_rmcp.all_occurrences
+         with
+         | Some occ ->
+             Body61.struct_name occ = "EmaIdpIdentity"
+             && Body61.is_place occ
+             && Body61.receiver_text occ = "request.idp_identity"
+             && Body61.receiver_leaf occ = "idp_identity"
+         | None -> false));
+  check "body61 span totals"
+    (List.fold_left (fun acc o -> acc + Body61.span_lines o) 0 body61_all
+     = 1079
+     && List.fold_left
+          (fun acc o -> max acc (Body61.span_lines o))
+          0 body61_all
+        = 23);
+  (* Negative probes: the non-plain-pattern await shape must
+     actually constrain -- a plain-identifier await binding (the
+     later family), a synchronous tuple destructure, an await
+     buried inside the initializer and a [mut] binding with no
+     await are not this family; a parenthesised message inside
+     the awaited call must not move the receiver boundary. *)
+  check "body61 negative probe shape rejected"
+    (let probe text =
+       { Body61.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "tuple"; await_kind = "plain-call";
+         context = "block-head"; terminator = "semicolon"; text }
+     in
+     Body61.is_await_pattern
+       (probe "let session = make_session().await;")
+     = false
+     && not
+          (Body61.is_await_pattern
+             (probe "let (tx, rx) = oneshot::channel();"))
+     && not
+          (Body61.is_await_pattern
+             (probe "let (a, b) = pair().await.expect(\"pair\");"))
+     && not
+          (Body61.is_await_pattern (probe "let mut child = spawn();"))
+     && not
+          (Body61.is_await_pattern
+             (probe "let Some(x) = next().await else { return };"))
+     && Body61.is_await_pattern
+          (probe "let (session, turn) = make_session().await;")
+     && Body61.is_await_pattern
+          (probe "let mut guard = tracker.lock().await;")
+     && Body61.is_await_pattern
+          (probe "let (tools, meta) = list.await?;")
+     && Body61.await_kind
+          (probe
+             "let (a, b) = fetch(\"x ) y\").await?;")
+        = "plain-call"
+     && Body61.receiver_leaf
+          (probe "let (a, b) = fetch(\"x ) y\").await?;")
+        = "fetch");
+  (* The awaited pair is split at the binding site, as
+     [(cwd, physical_cwd) = checked_patch_cwd(..).await?] does:
+     the production directory check likewise returns the
+     (given, resolved) pair, and a missing directory is an
+     error before either half is bound. *)
+  check "body61 negative probe checked directory pair"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body61-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
