@@ -8072,3 +8072,99 @@ differ; serde_json Number Debug for exponent-range f64 follows
 ryu_format_finite rather than a fresh crate golden; async
 transport / OAuth session manager / production-loader timing
 stay with their owning tracks.
+
+## Completeness deepening round 46 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Two new config_test check names.  No
+new file.
+
+Cluster: git-discovery sharing/root-walk + sleep-inhibitor
+backend semantics (utils/git-discovery lib.rs incl. its unit
+tests, git-utils get_git_repo_root, utils/sleep-inhibitor
+lib.rs/linux/macos/windows/dummy; previously one capacity pin
+and one acquire arm in config_test, shallow shape pins in the
+scan module).  Exact pins in two new checks (git: 3 constants,
+10 Path::pop arms, 4 join spellings, 10 root-walk arms incl.
+nearest-ancestor, gitfile without HEAD, headless inner .git
+skipped to the outer repo, file base, filesystem root and
+relative bases resolving through the empty parent, the
+capacity-2 share/cancel-at-full/queued-start scenario mirroring
+the upstream unit test with waiter and notification counts,
+no-cache fresh finder answers, spawn-failure freeing plus
+fresh restart, saturated instance not blocking another
+instance, uncanonicalized keys probing separately, joined/wait
+outcomes not running the finder, cancel flooring at zero,
+zero capacity waiting; sleep: enabled/disabled toggle arms
+from the upstream unit tests, dummy no-ops, exact backend
+args/command/preferred order, pre-exec guard precedence,
+child_exited kind gate, linux keep-running-child, exited and
+unqueryable fallback with exact warning records and spawn
+order, immediate-exit log-once latch set/silence/clear,
+non-NotFound spawn warning vs silent NotFound, probe-error
+kill-then-wait order with InvalidInput silence, latch-set
+probe warning suppressed while the kill-failure warning still
+logs, release/drop kill-then-wait wording, macos assertion
+create-once/retry/release wording with captured type/level/
+reason, windows create/set/clear/close order with captured
+version/flags/wide-reason length, null and INVALID_HANDLE_VALUE
+create failures, set-failure close-before-warning, clear+close
+failure wording, encode_wide BMP/astral/empty arms).
+
+Production fixes from the deepened pins:
+- path_pop stopped at a single relative component and kept
+  repeated separators in the parent ("a" and "a//b" popped
+  wrong); Rust Path::pop yields "" for "a"/"a/" and "a" for
+  "a//b", so the ancestor walk now probes ".git" for relative
+  bases and a relative file base resolves through parent ""
+  exactly as get_git_repo_root upstream.
+- windows_acquire accepted a Some (-1) handle; upstream
+  rejects INVALID_HANDLE_VALUE alongside null from
+  PowerCreateRequest, with the same failure wording.
+- encode_wide_reason emitted astral surrogate pairs
+  low-then-high (the reverse accumulation was pushed in
+  reading order); OsStr::encode_wide yields high-then-low,
+  now pinned with U+1F600.
+
+ococ overlap registration (registration only, no linking):
+ococ lib has no sleep-inhibition backend, no bounded shared
+git-root probe registry and no systemd/gnome/IOKit/power-request
+spelling; worktree/fs_util git handling is a different surface.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 261, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: real detached probe threads, Tokio Notify
+wakeup ordering and runtime-shutdown behaviour stay platform
+capture; the waiter count is the model's rendering of Shared
+future clones, and guard-drop-before-send ordering is pinned
+only through entry removal plus notification counts; real
+systemd/gnome helper processes, PDEATHSIG delivery, IOKit and
+Windows power-request syscalls stay behind the injected facts,
+and tracing warn field rendering byte shape is a crate golden;
+duplicate keys in a programmatically built raw table are not
+modeled as serde duplicate-field errors; the datetime
+Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; BTreeMap-valued
+fields other than application domains and mcp_servers/plugins
+have no post-deserialize semantic pass to order;
+Windows-convention deny_read resolution stays with the
+supplied-facts modules; dirs::home_dir passwd fallback and
+the Windows "~\" expansion arm are platform capture, and a
+cwd-lookup failure renders the OCaml error_message without
+std's " (os error N)" suffix; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; Windows WTF-8 OsStr Debug (unpaired surrogates)
+is platform capture; the grapheme-extend and general-category
+tables are Unicode 15.1.0 while the Rust std and
+unicode-general-category tables track their own Unicode
+versions, so codepoints added or recategorized after 15.1 may
+differ; serde_json Number Debug for exponent-range f64 follows
+ryu_format_finite rather than a fresh crate golden; async
+transport / OAuth session manager / production-loader timing
+stay with their owning tracks.

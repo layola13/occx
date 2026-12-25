@@ -8191,6 +8191,680 @@ all "inv" (fun src -> err src = gateway_err)
      && FuzzyMatching.fold_for_match "\xc5\xbf" = "s"
      && FuzzyMatching.fold_for_match "\xe2\x84\xaa" = "k"
      && FuzzyMatching.fold_for_match "" = "");
+  (* Round 46: git-discovery + sleep-inhibitor exact pins.
+     Previously one capacity pin and one acquire arm. *)
+  check "git discovery exact root walk and sharing semantics"
+    (let module G = GitDiscovery in
+     let facts ~dirs ~exists ~dot_git_dirs =
+       { G.is_dir = (fun path -> List.mem path dirs);
+         G.path_exists = (fun path -> List.mem path exists);
+         G.dot_git_is_dir =
+           (fun path -> List.mem path dot_git_dirs) }
+     in
+     let nested =
+       facts
+         ~dirs:[ "/repo"; "/repo/sub"; "/repo/sub/deep" ]
+         ~exists:
+           [ "/repo/.git"; "/repo/.git/HEAD"; "/repo/sub/.git";
+             "/repo/sub/.git/HEAD" ]
+         ~dot_git_dirs:[ "/repo/.git"; "/repo/sub/.git" ]
+     in
+     let gitfile =
+       facts ~dirs:[ "/repo"; "/repo/sub" ]
+         ~exists:[ "/repo/.git" ] ~dot_git_dirs:[]
+     in
+     let headless_inner =
+       facts
+         ~dirs:[ "/repo"; "/repo/sub"; "/repo/sub/deep" ]
+         ~exists:
+           [ "/repo/.git"; "/repo/.git/HEAD"; "/repo/sub/.git" ]
+         ~dot_git_dirs:[ "/repo/.git"; "/repo/sub/.git" ]
+     in
+     let at_root =
+       facts ~dirs:[ "/" ] ~exists:[ "/.git"; "/.git/HEAD" ]
+         ~dot_git_dirs:[ "/.git" ]
+     in
+     let relative =
+       facts ~dirs:[ "a"; "a/b" ] ~exists:[ ".git" ]
+         ~dot_git_dirs:[]
+     in
+     (* constants (3) *)
+     G.max_concurrent_root_probes = 8
+     && G.probe_thread_name = "codex-git-root"
+     && G.spawn_failure_warning
+        = "failed to start optional Git root probe"
+     (* Path::pop table (10) *)
+     && G.path_pop "/" = None
+     && G.path_pop "" = None
+     && G.path_pop "a" = Some ""
+     && G.path_pop "a/" = Some ""
+     && G.path_pop "/a" = Some "/"
+     && G.path_pop "a/b" = Some "a"
+     && G.path_pop "a//b" = Some "a"
+     && G.path_pop "//a" = Some "/"
+     && G.path_pop "a/b/" = Some "a"
+     && G.path_pop "/repo/sub" = Some "/repo"
+     (* join spelling (4) *)
+     && G.path_join "" ".git" = ".git"
+     && G.path_join "/" ".git" = "/.git"
+     && G.path_join "/repo" ".git" = "/repo/.git"
+     && G.path_join "/repo/" ".git" = "/repo/.git"
+     (* get_git_repo_root / find_ancestor_git_entry (10) *)
+     && G.get_git_repo_root nested "/repo/sub/deep"
+        = Some "/repo/sub"
+     && G.get_git_repo_root gitfile "/repo/sub" = Some "/repo"
+     && G.find_ancestor_git_entry gitfile "/repo/sub"
+        = Some ("/repo", "/repo/.git")
+     && G.get_git_repo_root headless_inner "/repo/sub/deep"
+        = Some "/repo"
+     && G.get_git_repo_root nested "/repo/sub/deep/file.txt"
+        = Some "/repo/sub"
+     && G.get_git_repo_root at_root "/" = Some "/"
+     && G.get_git_repo_root at_root "/file.txt" = Some "/"
+     && G.get_git_repo_root
+          (facts ~dirs:[ "/x" ] ~exists:[] ~dot_git_dirs:[])
+          "/x"
+        = None
+     && G.get_git_repo_root relative "a/b" = Some ""
+     && G.get_git_repo_root relative "file.txt" = Some ""
+     (* capacity-2 sharing/cancellation scenario, mirroring
+        root_discovery_shares_probes_across_callers_and_cancellation *)
+     && (let discovery = G.git_root_discovery_new ~capacity:2 () in
+         let started cwd =
+           match G.discover_step discovery cwd with
+           | G.Discover_started probe -> Some probe
+           | _ -> None
+         in
+         let joined cwd =
+           match G.discover_step discovery cwd with
+           | G.Discover_joined probe -> Some probe
+           | _ -> None
+         in
+         let first = started "/first" in
+         let duplicate = joined "/first" in
+         let second = started "/second" in
+         match (first, duplicate, second) with
+         | Some first, Some duplicate, Some second ->
+             duplicate == first
+             && first.G.probe_waiters = 2
+             && G.in_flight_count discovery = 2
+             && G.in_flight_cwds discovery = [ "/first"; "/second" ]
+             && discovery.G.capacity_notifications = 2
+             && G.discover_step discovery "/third"
+                = G.Discover_wait_for_capacity
+             && G.discover_step discovery "/first/cancelled"
+                = G.Discover_wait_for_capacity
+             && (G.discover_cancel first;
+                 G.discover_cancel duplicate;
+                 first.G.probe_waiters = 0)
+             (* cancelling every waiter retains the entry and
+                its capacity slot *)
+             && G.discover_step discovery "/third"
+                = G.Discover_wait_for_capacity
+             (* the same cwd still joins at full capacity *)
+             && (match joined "/first" with
+                 | Some retry -> retry == first
+                 | None -> false)
+             && (match joined "/first" with
+                 | Some follower -> follower == first
+                 | None -> false)
+             && first.G.probe_waiters = 2
+             && discovery.G.capacity_notifications = 2
+             && (G.probe_complete discovery first (Some "/first");
+                 G.probe_await first = Some (Some "/first")
+                 && G.in_flight_cwds discovery = [ "/second" ]
+                 && discovery.G.capacity_notifications = 3)
+             && (match started "/third" with
+                 | Some third ->
+                     G.probe_complete discovery second
+                       (Some "/second");
+                     G.probe_complete discovery third (Some "/third");
+                     G.probe_await second = Some (Some "/second")
+                     && G.probe_await third = Some (Some "/third")
+                     && G.in_flight_count discovery = 0
+                     && discovery.G.capacity_notifications = 6
+                 | None -> false)
+         | _ -> false)
+     (* completed results are not cached: the finder runs
+        again and its fresh answer wins *)
+     && (let discovery = G.git_root_discovery_default () in
+         let calls = ref 0 in
+         let find_root _ =
+           incr calls;
+           if !calls = 1 then Some "/one" else Some "/two"
+         in
+         discovery.G.discovery_capacity = 8
+         && G.discover_with_finder discovery find_root "/cwd"
+            = `Completed (Some "/one")
+         && G.discover_with_finder discovery find_root "/cwd"
+            = `Completed (Some "/two")
+         && !calls = 2
+         && G.in_flight_count discovery = 0)
+     (* spawn failure frees the entry, waiters resolve None,
+        and a later discover starts fresh *)
+     && (let discovery = G.git_root_discovery_new ~capacity:1 () in
+         match G.discover_step discovery "/cwd" with
+         | G.Discover_started probe ->
+             G.probe_spawn_failed discovery probe
+             = "failed to start optional Git root probe"
+             && G.probe_await probe = Some None
+             && G.in_flight_count discovery = 0
+             && discovery.G.capacity_notifications = 2
+             && (match G.discover_step discovery "/cwd" with
+                 | G.Discover_started fresh -> fresh != probe
+                 | _ -> false)
+         | _ -> false)
+     (* a saturated instance does not block another instance *)
+     && (let saturated = G.git_root_discovery_new ~capacity:1 () in
+         let available = G.git_root_discovery_default () in
+         match G.discover_step saturated "/cwd" with
+         | G.Discover_started blocked ->
+             G.discover_with_finder available (fun _ -> None) "/cwd"
+             = `Completed None
+             && G.in_flight_count saturated = 1
+             && (G.probe_complete saturated blocked (Some "/cwd");
+                 G.probe_await blocked = Some (Some "/cwd"))
+         | _ -> false)
+     (* keys are not canonicalized; joined/wait outcomes do
+        not run the finder; cancel floors at zero *)
+     && (let discovery = G.git_root_discovery_new ~capacity:3 () in
+         let calls = ref 0 in
+         let find_root _ =
+           incr calls;
+           None
+         in
+         match
+           ( G.discover_step discovery "/a/b",
+             G.discover_step discovery "/a/./b",
+             G.discover_step discovery "/a/b/" )
+         with
+         | ( G.Discover_started first,
+             G.Discover_started second,
+             G.Discover_started third ) ->
+             first != second && second != third
+             && G.in_flight_count discovery = 3
+             && (match
+                   G.discover_with_finder discovery find_root "/a/b"
+                 with
+                 | `Joined probe -> probe == first
+                 | _ -> false)
+             && G.discover_with_finder discovery find_root "/other"
+                = `Wait_for_capacity
+             && !calls = 0
+             && (G.discover_cancel third;
+                 G.discover_cancel third;
+                 third.G.probe_waiters = 0
+                 && G.in_flight_count discovery = 3)
+         | _ -> false)
+     (* zero capacity waits rather than starting *)
+     && G.discover_step (G.git_root_discovery_new ~capacity:0 ()) "/x"
+        = G.Discover_wait_for_capacity);
+
+  check "sleep inhibitor exact backend semantics"
+    (let module S = SleepInhibition in
+     let module Home = Codex_config.Codex_config_home_directory in
+     let warn message fields =
+       { S.warning_message = message; S.warning_fields = fields }
+     in
+     let err kind message = { Home.kind; Home.message } in
+     let not_found = err Home.Kind_not_found "missing program" in
+     (* top-level toggle arms (5): upstream unit tests *)
+     (let inhibitor = S.sleep_inhibitor_new true in
+      S.set_turn_running inhibitor true = S.Effect_acquire
+      && S.is_turn_running inhibitor
+      && S.set_turn_running inhibitor true = S.Effect_acquire
+      && S.set_turn_running inhibitor false = S.Effect_release
+      && not (S.is_turn_running inhibitor)
+      && S.set_turn_running inhibitor true = S.Effect_acquire
+      && S.set_turn_running inhibitor false = S.Effect_release)
+     && (let disabled = S.sleep_inhibitor_new false in
+         S.set_turn_running disabled true = S.Effect_release
+         && S.is_turn_running disabled
+         && S.set_turn_running disabled false = S.Effect_release
+         && not (S.is_turn_running disabled))
+     && S.dummy_acquire () = ()
+     && S.dummy_release () = ()
+     (* constants and command construction (10) *)
+     && S.assertion_reason = "Codex is running an active turn"
+     && S.linux_app_id = "codex"
+     && S.blocker_sleep_seconds = "2147483647"
+     && S.linux_backend_to_string S.Backend_systemd_inhibit
+        = "SystemdInhibit"
+     && S.linux_backend_to_string S.Backend_gnome_session_inhibit
+        = "GnomeSessionInhibit"
+     && S.linux_backend_args S.Backend_systemd_inhibit
+        = [ "--what=idle"; "--mode=block"; "--who"; "codex";
+            "--why"; "Codex is running an active turn"; "--";
+            "sleep"; "2147483647" ]
+     && S.linux_backend_args S.Backend_gnome_session_inhibit
+        = [ "--inhibit"; "idle"; "--reason";
+            "Codex is running an active turn"; "sleep";
+            "2147483647" ]
+     && (let command =
+           S.linux_spawn_command S.Backend_gnome_session_inhibit
+         in
+         command.S.command_program = "gnome-session-inhibit"
+         && command.S.command_stdin_null
+         && command.S.command_stdout_null
+         && command.S.command_stderr_null
+         && command.S.command_parent_death_signal = "SIGTERM")
+     && S.linux_backend_order None
+        = [ S.Backend_systemd_inhibit;
+            S.Backend_gnome_session_inhibit ]
+     && S.linux_backend_order (Some S.Backend_gnome_session_inhibit)
+        = [ S.Backend_gnome_session_inhibit;
+            S.Backend_systemd_inhibit ]
+     (* pre-exec guard and child_exited (6) *)
+     && S.linux_pre_exec_decision ~prctl_result:(Ok ())
+          ~parent_pid:10 ~current_ppid:10
+        = S.Pre_exec_ok
+     && S.linux_pre_exec_decision ~prctl_result:(Ok ())
+          ~parent_pid:10 ~current_ppid:1
+        = S.Pre_exec_parent_died_raise_sigterm
+     && S.linux_pre_exec_decision
+          ~prctl_result:(Error not_found) ~parent_pid:10
+          ~current_ppid:1
+        = S.Pre_exec_prctl_failed not_found
+     && S.child_exited (err Home.Kind_invalid_input "exited")
+     && not (S.child_exited not_found)
+     && not
+          (S.child_exited
+             (err Home.Kind_permission_denied "denied"))
+     (* linux acquire: a running child is kept, no respawn *)
+     && (let spawns = ref 0 in
+         let facts =
+           { S.spawn_backend =
+               (fun _ ->
+                 incr spawns;
+                 Ok 99);
+             S.try_wait = (fun _ -> Ok S.Child_running);
+             S.kill_child = (fun _ -> Ok ());
+             S.wait_child = (fun _ -> Ok ()) }
+         in
+         let inhibitor = S.linux_sleep_inhibitor_new () in
+         inhibitor.S.linux_state <-
+           S.Linux_active (S.Backend_systemd_inhibit, 7);
+         S.linux_acquire facts inhibitor = []
+         && !spawns = 0
+         && inhibitor.S.linux_state
+            = S.Linux_active (S.Backend_systemd_inhibit, 7))
+     (* linux acquire: exited child falls back; NotFound spawn
+        is silent, gnome success becomes preferred, and the
+        old child is neither killed nor waited *)
+     && (let log = ref [] in
+         let facts =
+           { S.spawn_backend =
+               (fun backend ->
+                 log := S.linux_backend_program backend :: !log;
+                 match backend with
+                 | S.Backend_systemd_inhibit -> Error not_found
+                 | S.Backend_gnome_session_inhibit -> Ok 42);
+             S.try_wait =
+               (fun child ->
+                 if child = 7 then
+                   Ok (S.Child_exited "exit status: 1")
+                 else Ok S.Child_running);
+             S.kill_child =
+               (fun child ->
+                 log := ("kill" ^ string_of_int child) :: !log;
+                 Ok ());
+             S.wait_child =
+               (fun child ->
+                 log := ("wait" ^ string_of_int child) :: !log;
+                 Ok ()) }
+         in
+         let inhibitor = S.linux_sleep_inhibitor_new () in
+         inhibitor.S.linux_state <-
+           S.Linux_active (S.Backend_systemd_inhibit, 7);
+         S.linux_acquire facts inhibitor
+         = [ warn
+               "Linux sleep inhibitor backend exited \
+                unexpectedly; attempting fallback"
+               [ ("backend", "SystemdInhibit");
+                 ("status", "exit status: 1") ] ]
+         && List.rev !log
+            = [ "systemd-inhibit"; "gnome-session-inhibit" ]
+         && inhibitor.S.linux_state
+            = S.Linux_active (S.Backend_gnome_session_inhibit, 42)
+         && inhibitor.S.linux_preferred_backend
+            = Some S.Backend_gnome_session_inhibit
+         && not inhibitor.S.linux_missing_backend_logged)
+     (* linux acquire: unqueryable child restarts with the
+        query warning, systemd success wins *)
+     && (let facts =
+           { S.spawn_backend = (fun _ -> Ok 5);
+             S.try_wait =
+               (fun child ->
+                 if child = 7 then
+                   Error (err Home.Kind_other "wait failed")
+                 else Ok S.Child_running);
+             S.kill_child = (fun _ -> Ok ());
+             S.wait_child = (fun _ -> Ok ()) }
+         in
+         let inhibitor = S.linux_sleep_inhibitor_new () in
+         inhibitor.S.linux_state <-
+           S.Linux_active (S.Backend_gnome_session_inhibit, 7);
+         inhibitor.S.linux_preferred_backend <-
+           Some S.Backend_gnome_session_inhibit;
+         S.linux_acquire facts inhibitor
+         = [ warn
+               "Failed to query Linux sleep inhibitor backend \
+                status; attempting restart"
+               [ ("backend", "GnomeSessionInhibit");
+                 ("reason", "wait failed") ] ]
+         && inhibitor.S.linux_state
+            = S.Linux_active (S.Backend_gnome_session_inhibit, 5))
+     (* linux acquire: immediate exit on both backends logs
+        per backend plus unavailable once; the latch then
+        silences a NotFound sweep, and success clears it *)
+     && (let mode = ref `Exit in
+         let facts =
+           { S.spawn_backend =
+               (fun _ ->
+                 match !mode with
+                 | `Exit -> Ok 3
+                 | `Missing -> Error not_found
+                 | `Run -> Ok 8);
+             S.try_wait =
+               (fun _ ->
+                 match !mode with
+                 | `Run -> Ok S.Child_running
+                 | _ -> Ok (S.Child_exited "exit status: 2"));
+             S.kill_child = (fun _ -> Ok ());
+             S.wait_child = (fun _ -> Ok ()) }
+         in
+         let inhibitor = S.linux_sleep_inhibitor_new () in
+         S.linux_acquire facts inhibitor
+         = [ warn "Linux sleep inhibitor backend exited immediately"
+               [ ("backend", "SystemdInhibit");
+                 ("status", "exit status: 2") ];
+             warn "Linux sleep inhibitor backend exited immediately"
+               [ ("backend", "GnomeSessionInhibit");
+                 ("status", "exit status: 2") ];
+             warn "No Linux sleep inhibitor backend is available" [] ]
+         && inhibitor.S.linux_missing_backend_logged
+         && inhibitor.S.linux_state = S.Linux_inactive
+         && (mode := `Missing;
+             S.linux_acquire facts inhibitor = []
+             && inhibitor.S.linux_missing_backend_logged)
+         && (mode := `Run;
+             S.linux_acquire facts inhibitor = []
+             && not inhibitor.S.linux_missing_backend_logged
+             && inhibitor.S.linux_preferred_backend
+                = Some S.Backend_systemd_inhibit))
+     (* linux acquire: non-NotFound spawn error logs its
+        reason; the next backend still wins *)
+     && (let facts =
+           { S.spawn_backend =
+               (fun backend ->
+                 match backend with
+                 | S.Backend_systemd_inhibit ->
+                     Error
+                       (err Home.Kind_permission_denied
+                          "permission denied")
+                 | S.Backend_gnome_session_inhibit -> Ok 11);
+             S.try_wait = (fun _ -> Ok S.Child_running);
+             S.kill_child = (fun _ -> Ok ());
+             S.wait_child = (fun _ -> Ok ()) }
+         in
+         let inhibitor = S.linux_sleep_inhibitor_new () in
+         S.linux_acquire facts inhibitor
+         = [ warn "Failed to start Linux sleep inhibitor backend"
+               [ ("backend", "SystemdInhibit");
+                 ("reason", "permission denied") ] ]
+         && inhibitor.S.linux_state
+            = S.Linux_active (S.Backend_gnome_session_inhibit, 11))
+     (* linux acquire: probe error after spawn kills then
+        waits in order; InvalidInput kill is silent, other
+        wait errors log *)
+     && (let log = ref [] in
+         let facts =
+           { S.spawn_backend =
+               (fun backend ->
+                 match backend with
+                 | S.Backend_systemd_inhibit -> Ok 21
+                 | S.Backend_gnome_session_inhibit -> Ok 22);
+             S.try_wait =
+               (fun child ->
+                 if child = 21 then
+                   Error (err Home.Kind_other "probe failed")
+                 else Ok S.Child_running);
+             S.kill_child =
+               (fun child ->
+                 log := ("kill" ^ string_of_int child) :: !log;
+                 Error (err Home.Kind_invalid_input "exited"));
+             S.wait_child =
+               (fun child ->
+                 log := ("wait" ^ string_of_int child) :: !log;
+                 Error (err Home.Kind_other "reap failed")) }
+         in
+         let inhibitor = S.linux_sleep_inhibitor_new () in
+         S.linux_acquire facts inhibitor
+         = [ warn
+               "Failed to query Linux sleep inhibitor backend \
+                status after spawn"
+               [ ("backend", "SystemdInhibit");
+                 ("reason", "probe failed") ];
+             warn
+               "Failed to reap Linux sleep inhibitor backend \
+                after status probe failure"
+               [ ("backend", "SystemdInhibit");
+                 ("reason", "reap failed") ] ]
+         && List.rev !log = [ "kill21"; "wait21" ]
+         && inhibitor.S.linux_state
+            = S.Linux_active (S.Backend_gnome_session_inhibit, 22))
+     (* linux acquire: with the missing-backend latch set,
+        the after-spawn probe warning is suppressed but the
+        kill-failure warning still logs (ungated upstream) *)
+     && (let facts =
+           { S.spawn_backend =
+               (fun backend ->
+                 match backend with
+                 | S.Backend_systemd_inhibit -> Ok 31
+                 | S.Backend_gnome_session_inhibit ->
+                     Error not_found);
+             S.try_wait =
+               (fun _ -> Error (err Home.Kind_other "probe failed"));
+             S.kill_child =
+               (fun _ -> Error (err Home.Kind_other "kill failed"));
+             S.wait_child =
+               (fun _ ->
+                 Error (err Home.Kind_invalid_input "exited")) }
+         in
+         let inhibitor = S.linux_sleep_inhibitor_new () in
+         inhibitor.S.linux_missing_backend_logged <- true;
+         S.linux_acquire facts inhibitor
+         = [ warn
+               "Failed to stop Linux sleep inhibitor backend \
+                after status probe failure"
+               [ ("backend", "SystemdInhibit");
+                 ("reason", "kill failed") ] ]
+         && inhibitor.S.linux_state = S.Linux_inactive
+         && inhibitor.S.linux_missing_backend_logged)
+     (* linux release/drop: kill then wait, both failures log
+        in order; inactive and already-exited are silent *)
+     && (let log = ref [] in
+         let facts =
+           { S.spawn_backend = (fun _ -> Ok 1);
+             S.try_wait = (fun _ -> Ok S.Child_running);
+             S.kill_child =
+               (fun child ->
+                 log := ("kill" ^ string_of_int child) :: !log;
+                 Error (err Home.Kind_other "kill failed"));
+             S.wait_child =
+               (fun child ->
+                 log := ("wait" ^ string_of_int child) :: !log;
+                 Error (err Home.Kind_other "wait failed")) }
+         in
+         let inhibitor = S.linux_sleep_inhibitor_new () in
+         S.linux_release facts inhibitor = []
+         && !log = []
+         && (inhibitor.S.linux_state <-
+               S.Linux_active (S.Backend_systemd_inhibit, 9);
+             S.linux_drop facts inhibitor
+             = [ warn "Failed to stop Linux sleep inhibitor backend"
+                   [ ("backend", "SystemdInhibit");
+                     ("reason", "kill failed") ];
+                 warn "Failed to reap Linux sleep inhibitor backend"
+                   [ ("backend", "SystemdInhibit");
+                     ("reason", "wait failed") ] ]
+             && List.rev !log = [ "kill9"; "wait9" ]
+             && inhibitor.S.linux_state = S.Linux_inactive))
+     && (let facts =
+           { S.spawn_backend = (fun _ -> Ok 1);
+             S.try_wait = (fun _ -> Ok S.Child_running);
+             S.kill_child =
+               (fun _ ->
+                 Error (err Home.Kind_invalid_input "exited"));
+             S.wait_child =
+               (fun _ ->
+                 Error (err Home.Kind_invalid_input "exited")) }
+         in
+         let inhibitor = S.linux_sleep_inhibitor_new () in
+         inhibitor.S.linux_state <-
+           S.Linux_active (S.Backend_gnome_session_inhibit, 4);
+         S.linux_release facts inhibitor = []
+         && inhibitor.S.linux_state = S.Linux_inactive)
+     (* macos assertion lifecycle *)
+     && S.iokit_return_success = 0
+     && S.iopm_assertion_level_off = 0
+     && S.iopm_assertion_level_on = 255
+     && S.assertion_type_prevent_user_idle_system_sleep
+        = "PreventUserIdleSystemSleep"
+     && (let creates = ref [] in
+         let releases = ref [] in
+         let create assertion_type level reason =
+           creates := (assertion_type, level, reason) :: !creates;
+           Ok 7
+         in
+         let inhibitor = S.macos_sleep_inhibitor_new () in
+         S.macos_acquire create inhibitor = []
+         && S.macos_acquire create inhibitor = []
+         && !creates
+            = [ ( "PreventUserIdleSystemSleep", 255,
+                  "Codex is running an active turn" ) ]
+         && S.macos_release
+              (fun id ->
+                releases := id :: !releases;
+                0)
+              inhibitor
+            = []
+         && !releases = [ 7 ]
+         && S.macos_release
+              (fun id ->
+                releases := id :: !releases;
+                0)
+              inhibitor
+            = []
+         && !releases = [ 7 ])
+     && (let attempts = ref 0 in
+         let create _ _ _ =
+           incr attempts;
+           if !attempts = 1 then Error (-536870212) else Ok 3
+         in
+         let inhibitor = S.macos_sleep_inhibitor_new () in
+         S.macos_acquire create inhibitor
+         = [ warn "Failed to create macOS sleep-prevention assertion"
+               [ ("iokit_error", "-536870212") ] ]
+         && inhibitor.S.macos_assertion_id = None
+         && S.macos_acquire create inhibitor = []
+         && inhibitor.S.macos_assertion_id = Some 3
+         && S.macos_release (fun _ -> 5) inhibitor
+         = [ warn "Failed to release macOS sleep-prevention assertion"
+               [ ("iokit_error", "5") ] ]
+         && inhibitor.S.macos_assertion_id = None)
+     (* windows power request lifecycle *)
+     && S.power_request_context_version = 0
+     && S.power_request_context_simple_string = 1
+     && S.power_request_system_required
+        = "PowerRequestSystemRequired"
+     && S.encode_wide_reason "" = [ 0 ]
+     && S.encode_wide_reason "ab" = [ 97; 98; 0 ]
+     && S.encode_wide_reason "\xc3\xa9" = [ 0xe9; 0 ]
+     && S.encode_wide_reason "\xf0\x9f\x98\x80"
+        = [ 0xd83d; 0xde00; 0 ]
+     && (let log = ref [] in
+         let facts =
+           { S.power_create_request =
+               (fun ~version ~flags ~wide_reason ->
+                 log :=
+                   ("create:" ^ string_of_int version ^ ":"
+                   ^ string_of_int flags ^ ":"
+                   ^ string_of_int (List.length wide_reason))
+                   :: !log;
+                 Some 9);
+             S.power_set_request =
+               (fun handle request_type ->
+                 log :=
+                   ("set:" ^ string_of_int handle ^ ":"
+                   ^ request_type)
+                   :: !log;
+                 true);
+             S.power_clear_request =
+               (fun handle request_type ->
+                 log :=
+                   ("clear:" ^ string_of_int handle ^ ":"
+                   ^ request_type)
+                   :: !log;
+                 true);
+             S.close_handle =
+               (fun handle ->
+                 log := ("close:" ^ string_of_int handle) :: !log;
+                 true);
+             S.last_os_error = (fun () -> "unused") }
+         in
+         let inhibitor = S.windows_sleep_inhibitor_new () in
+         S.windows_acquire facts inhibitor = []
+         && S.windows_acquire facts inhibitor = []
+         && S.windows_release facts inhibitor = []
+         && S.windows_release facts inhibitor = []
+         && List.rev !log
+            = [ "create:0:1:32";
+                "set:9:PowerRequestSystemRequired";
+                "clear:9:PowerRequestSystemRequired"; "close:9" ])
+     && (let make_facts handle set_result log =
+           { S.power_create_request = (fun ~version:_ ~flags:_ ~wide_reason:_ -> handle);
+             S.power_set_request = (fun _ _ -> set_result);
+             S.power_clear_request = (fun _ _ -> false);
+             S.close_handle =
+               (fun closed ->
+                 log := closed :: !log;
+                 false);
+             S.last_os_error = (fun () -> "os error 5") }
+         in
+         let log = ref [] in
+         let inhibitor = S.windows_sleep_inhibitor_new () in
+         S.windows_acquire (make_facts None true log) inhibitor
+         = [ warn "Failed to acquire Windows sleep-prevention request"
+               [ ("reason", "PowerCreateRequest failed: os error 5") ] ]
+         && S.windows_acquire (make_facts (Some (-1)) true log)
+              inhibitor
+            = [ warn
+                  "Failed to acquire Windows sleep-prevention request"
+                  [ ( "reason",
+                      "PowerCreateRequest failed: os error 5" ) ] ]
+         && !log = []
+         && S.windows_acquire (make_facts (Some 12) false log)
+              inhibitor
+            = [ warn
+                  "Failed to acquire Windows sleep-prevention request"
+                  [ ("reason", "PowerSetRequest failed: os error 5") ] ]
+         && !log = [ 12 ]
+         && inhibitor.S.windows_request_handle = None
+         && S.windows_acquire (make_facts (Some 13) true log)
+              inhibitor
+            = []
+         && S.windows_release (make_facts None true log) inhibitor
+            = [ warn
+                  "Failed to clear Windows sleep-prevention request"
+                  [ ("reason", "os error 5") ];
+                warn
+                  "Failed to close Windows sleep-prevention request \
+                   handle"
+                  [ ("reason", "os error 5") ] ]
+         && !log = [ 13; 12 ]
+         && inhibitor.S.windows_request_handle = None));
+
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

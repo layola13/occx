@@ -61,28 +61,33 @@ let path_join root component =
   else if root.[String.length root - 1] = '/' then root ^ component
   else root ^ "/" ^ component
 
-(* Path::pop: removes the last component; false at the
-   filesystem root.  A trailing separator does not create an
-   empty component. *)
+(* Path::pop / Path::parent: removes the last component;
+   false (None) only at the filesystem root and for the
+   empty path.  A trailing separator does not create an
+   empty component, repeated separators collapse, and a
+   single relative component pops to the empty path (so
+   the ancestor walk still probes "./.git" as ".git" and a
+   relative file base resolves through parent ""). *)
 let path_pop path =
-  let trimmed =
-    let rec trim text =
-      let n = String.length text in
-      if n > 1 && text.[n - 1] = '/' then
-        trim (String.sub text 0 (n - 1))
-      else text
+  let rec trim text =
+    let n = String.length text in
+    if n > 1 && text.[n - 1] = '/' then
+      trim (String.sub text 0 (n - 1))
+    else text
+  in
+  let trimmed = trim path in
+  if trimmed = "" || trimmed = "/" then None
+  else
+    let rec find i =
+      if i < 0 then None
+      else if trimmed.[i] = '/' then Some i
+      else find (i - 1)
     in
-    trim path
-  in
-  let rec find i =
-    if i < 0 then None
-    else if trimmed.[i] = '/' then
-      if i = 0 then Some "/" else Some (String.sub trimmed 0 i)
-    else find (i - 1)
-  in
-  match find (String.length trimmed - 1) with
-  | Some parent when parent <> trimmed -> Some parent
-  | _ -> None
+    match find (String.length trimmed - 1) with
+    | None -> Some ""
+    | Some i ->
+        let parent = trim (String.sub trimmed 0 i) in
+        if parent = "" then Some "/" else Some parent
 
 let path_parent path = path_pop path
 

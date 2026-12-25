@@ -433,8 +433,11 @@ let encode_wide_reason reason =
       if cp < 0x10000 then units := cp :: !units
       else begin
         let offset = cp - 0x10000 in
-        units := (0xdc00 lor (offset land 0x3ff)) :: !units;
-        units := (0xd800 lor (offset lsr 10)) :: !units
+        (* units accumulate in reverse; push the high
+           surrogate first so the final List.rev yields
+           high-then-low encode_wide order *)
+        units := (0xd800 lor (offset lsr 10)) :: !units;
+        units := (0xdc00 lor (offset land 0x3ff)) :: !units
       end;
       go (i + len)
     end
@@ -474,7 +477,9 @@ let windows_acquire facts inhibitor =
           ~wide_reason:(encode_wide_reason assertion_reason)
       in
       match handle with
-      | None ->
+      | None | Some (-1) ->
+          (* Upstream rejects both a null handle and
+             INVALID_HANDLE_VALUE (-1) from PowerCreateRequest. *)
           [ warning
               "Failed to acquire Windows sleep-prevention request"
               [ ( "reason",
