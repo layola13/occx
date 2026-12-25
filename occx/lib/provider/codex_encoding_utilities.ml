@@ -43,8 +43,11 @@ let b64_value c =
   | 'A' .. 'Z' -> Char.code c - Char.code 'A'
   | 'a' .. 'z' -> Char.code c - Char.code 'a' + 26
   | '0' .. '9' -> Char.code c - Char.code '0' + 52
-  | '-' | '+' -> 62
-  | '_' | '/' -> 63
+  (* URL_SAFE_NO_PAD alphabet only: the standard '+'
+     and '/' are invalid here, as upstream's decoder
+     rejects them. *)
+  | '-' -> 62
+  | '_' -> 63
   | _ -> -1
 
 let base64url_decode s =
@@ -314,35 +317,84 @@ let rfc3339_of_epoch epoch =
     (rem mod 3600 / 60) (rem mod 60)
 
 let epoch_of_rfc3339 s =
-  (* accepts YYYY-MM-DDTHH:MM:SS(.frac)?(Z|+HH:MM|-HH:MM) *)
+  (* chrono DateTime::parse_from_rfc3339 shape:
+     YYYY-MM-DDTHH:MM:SS(.frac)?(Z|+HH:MM|-HH:MM), with
+     field ranges validated and the fractional second
+     part of the instant. *)
   try
     let n = String.length s in
     if n < 20 then None
     else begin
-      let num off len = int_of_string (String.sub s off len) in
-      let y = num 0 4 and mo = num 5 2 and d = num 8 2 in
-      let hh = num 11 2 and mi = num 14 2 and ss = num 17 2 in
-      let base =
-        float_of_int (days_from_civil y mo d * 86400 + hh * 3600 + mi * 60 + ss)
+      let digit i = s.[i] >= '0' && s.[i] <= '9' in
+      let num off len =
+        let rec go i acc =
+          if i = off + len then acc
+          else if digit i then
+            go (i + 1) ((acc * 10) + Char.code s.[i] - Char.code '0')
+          else raise Exit
+        in
+        go off 0
       in
-      let rec tz i =
-        if i >= n then None
+      if
+        s.[4] <> '-' || s.[7] <> '-'
+        || (s.[10] <> 'T' && s.[10] <> 't')
+        || s.[13] <> ':' || s.[16] <> ':'
+      then None
+      else
+        let y = num 0 4 and mo = num 5 2 and d = num 8 2 in
+        let hh = num 11 2 and mi = num 14 2 and ss = num 17 2 in
+        let leap = y mod 4 = 0 && (y mod 100 <> 0 || y mod 400 = 0) in
+        let days_in_month =
+          match mo with
+          | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+          | 4 | 6 | 9 | 11 -> 30
+          | 2 -> if leap then 29 else 28
+          | _ -> 0
+        in
+        if
+          mo < 1 || mo > 12 || d < 1 || d > days_in_month || hh > 23
+          || mi > 59 || ss > 60
+        then None
         else
-          match s.[i] with
-          | 'Z' | 'z' -> Some base
-          | '+' | '-' ->
-              let sign = if s.[i] = '+' then 1.0 else -1.0 in
-              let th = num (i + 1) 2 in
-              let tm =
-                if i + 3 < n && s.[i + 3] = ':' then num (i + 4) 2
-                else num (i + 3) 2
+          let base =
+            float_of_int
+              (days_from_civil y mo d * 86400 + hh * 3600 + mi * 60 + ss)
+          in
+          let fraction, i =
+            if s.[19] = '.' then begin
+              let rec digits i acc scale count =
+                if i < n && digit i then
+                  if count < 9 then
+                    digits (i + 1)
+                      (acc +. float_of_int (Char.code s.[i] - Char.code '0') *. scale)
+                      (scale /. 10.0) (count + 1)
+                  else digits (i + 1) acc scale count
+                else (acc, i, count)
               in
-              Some (base -. sign *. float_of_int (th * 3600 + tm * 60))
-          | '.' -> tz (i + 1)
-          | '0' .. '9' -> tz (i + 1)
-          | _ -> None
-      in
-      tz 19
+              let value, i, count = digits 20 0.0 0.1 0 in
+              if count = 0 then raise Exit;
+              (value, i)
+            end
+            else (0.0, 19)
+          in
+          if i >= n then None
+          else
+            match s.[i] with
+            | 'Z' | 'z' ->
+                if i + 1 = n then Some (base +. fraction) else None
+            | '+' | '-' ->
+                let sign = if s.[i] = '+' then 1.0 else -1.0 in
+                let th, tm, consumed =
+                  if i + 3 < n && s.[i + 3] = ':' then
+                    (num (i + 1) 2, num (i + 4) 2, 6)
+                  else (num (i + 1) 2, num (i + 3) 2, 5)
+                in
+                if th > 23 || tm > 59 || i + consumed <> n then None
+                else
+                  Some
+                    (base +. fraction
+                    -. sign *. float_of_int (th * 3600 + tm * 60))
+            | _ -> None
     end
   with _ -> None
 

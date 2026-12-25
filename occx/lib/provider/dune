@@ -238,7 +238,9 @@
   codex_provider_string_utilities_execution_semantics
   codex_provider_json_cache_utilities_execution_semantics
   codex_provider_stream_parser_execution_semantics
-  codex_provider_output_truncation_execution_semantics))
+  codex_provider_output_truncation_execution_semantics
+  codex_provider_http2_codec_execution_semantics
+  codex_provider_compress_encoding_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

@@ -8554,3 +8554,60 @@ callbacks with the same ordering.  Overlap registered only:
 shaping from Codex_assistant_stream_parsing,
 Codex_output_truncation_budget, Codex_string_truncation and
 Codex_json; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 60: http2 codec + compress/encoding execution本体 (2026-12-26)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_http2_codec_execution_semantics 862,
+codex_provider_compress_encoding_execution_semantics 644)
+transcribe the executing layer earlier rounds left as shaping
+over supplied frames/values — the RFC 9113/7541 codec the
+upstream reqwest/h2 stack drives (incremental frame decode
+with partial holds and header-only oversize rejection,
+SETTINGS/PING/GOAWAY/WINDOW_UPDATE validation, stream-state
+and flow-control state across events, CONTINUATION
+reassembly, HPACK dynamic-table evolution pinned by the
+RFC 7541 Appendix C request/response examples with and
+without Huffman including eviction and final table sizes)
+plus compression/encoding end to end (DEFLATE inflated by an
+independent RFC 1951 decoder, gzip member header/trailer,
+zstd frames walked block by block with xxHash64 checksum,
+sequence-plan replay and repeat-offset state, base64url /
+SHA / percent-query / RFC 3339 / lossy-UTF8 / UUIDv5 / URL
+sanitization boundary tables).  62+51 registry entries.
+Production deviations fixed: PUSH_PROMISE header-block
+fragments now strip the 4-byte promised stream identifier
+(it was returned as part of the fragment); zero-length DATA
+is allowed on an exhausted or negative flow-control window;
+h2_read_u32 rejects negative offsets instead of raising;
+epoch_of_rfc3339 adds fractional seconds to the instant and
+validates field ranges/separators/trailing input (chrono
+parse_from_rfc3339; fractions were silently dropped and
+invalid dates accepted); base64url_decode rejects the
+standard '+'/'/' alphabet (URL_SAFE_NO_PAD); the zstd
+match-length code table is truncated to the RFC 8878
+53 codes (three phantom codes past 52 made ml_bases and
+ml_extra disagree in length and ml_code raise
+index-out-of-bounds on large match lengths) and the
+sequence plan caps match length at 131074.  DEMO
+web_search/default tool supply and the permissions bridge
+untouched.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider60 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r60
+(provider selftest target) passes; codex_provider_selftest
+698 ok lines, all self-checks passed (2 new: http2 codec
+frames/hpack RFC appendix C; compress/encoding inflate,
+zstd walk, rfc3339 fraction).  Remaining shallow surface:
+0 registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; the h2 encoder choice (sensitive never-indexed)
+and zstd sequence-block emission remain as previously
+registered.  Overlap registered only: shaping from
+Codex_http2_codec, Codex_compress and
+Codex_encoding_utilities; nothing replaced.  ococ overlap
+unchanged.

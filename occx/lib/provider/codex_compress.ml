@@ -476,14 +476,12 @@ let ml_bases =
   [| 3; 4; 5; 6; 7; 8; 9; 10; 11; 12; 13; 14; 15; 16; 17; 18;
      19; 20; 21; 22; 23; 24; 25; 26; 27; 28; 29; 30; 31; 32;
      33; 34; 35; 37; 39; 41; 43; 47; 51; 59; 67; 83; 99; 131;
-     259; 515; 1027; 2051; 4099; 8195; 16387; 32771; 65539;
-     131075; 262147; 524291 |]
+     259; 515; 1027; 2051; 4099; 8195; 16387; 32771; 65539 |]
 
 let ml_extra =
   [| 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0;
      0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 1; 1; 1; 1; 2; 2;
-     3; 3; 4; 4; 5; 7; 8; 9; 10; 11; 12; 13; 14; 15; 16; 17;
-     18 |]
+     3; 3; 4; 4; 5; 7; 8; 9; 10; 11; 12; 13; 14; 15; 16 |]
 
 let code_of_value bases extra value =
   let rec go i =
@@ -579,7 +577,7 @@ let repeat_advance state ~literal_length ~stored_value offset =
    remainder, not a sequence. *)
 let zstd_sequence_plan_window ~window data =
   let tokens =
-    lz_parse ~window ~max_chain:64 ~max_length:131_075 data
+    lz_parse ~window ~max_chain:64 ~max_length:131_074 data
   in
   let sequences = ref [] in
   let literals = Buffer.create 256 in

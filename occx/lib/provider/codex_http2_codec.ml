@@ -194,7 +194,7 @@ let h2_u32_payload value =
       Char.chr ((value lsr (24 - (8 * i))) land 0xff))
 
 let h2_read_u32 payload offset =
-  if offset + 4 > String.length payload then None
+  if offset < 0 || offset + 4 > String.length payload then None
   else
     Some
       ((Char.code payload.[offset] lsl 24)
@@ -440,7 +440,10 @@ type h2_window = { mutable window : int }
 let h2_window_create () = { window = h2_default_initial_window }
 
 let h2_window_consume window bytes =
-  if bytes > window.window then Error "FLOW_CONTROL_ERROR"
+  (* Zero-length DATA (typically END_STREAM) is always
+     allowed, even on an exhausted or negative window. *)
+  if bytes > 0 && bytes > window.window then
+    Error "FLOW_CONTROL_ERROR"
   else begin
     window.window <- window.window - bytes;
     Ok ()
@@ -471,9 +474,10 @@ let h2_parse_window_update frame =
     | Some value -> Ok (value land 0x7fff_ffff)
     | None -> Error "FRAME_SIZE_ERROR"
 
-(* DATA / HEADERS padding and priority prefixes. Padding
-   length counts itself; padding beyond the payload is
-   PROTOCOL_ERROR. HEADERS priority prefix is 5 bytes
+(* DATA / HEADERS padding and priority prefixes. The
+   pad-length byte counts the padding octets after the
+   data; padding beyond the payload is PROTOCOL_ERROR.
+   HEADERS priority prefix is 5 bytes
    (exclusive bit + 31-bit dependency + weight-1 byte). *)
 let h2_strip_padding ~padded payload =
   if not padded then Ok payload
@@ -493,7 +497,15 @@ let h2_headers_block_fragment frame =
   with
   | Error e -> Error e
   | Ok payload ->
-      if frame.frame_flags land h2_flag_priority <> 0 then
+      if frame.frame_type = H2_push_promise then
+        (* PUSH_PROMISE carries a 4-byte promised stream
+           identifier (reserved bit + 31-bit id) between the
+           pad-length byte and the header block fragment;
+           it has no priority prefix. *)
+        if String.length payload < 4 then Error "FRAME_SIZE_ERROR"
+        else
+          Ok (String.sub payload 4 (String.length payload - 4))
+      else if frame.frame_flags land h2_flag_priority <> 0 then
         if String.length payload < 5 then Error "FRAME_SIZE_ERROR"
         else
           Ok (String.sub payload 5 (String.length payload - 5))

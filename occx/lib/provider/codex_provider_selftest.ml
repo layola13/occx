@@ -18605,6 +18605,29 @@ let () =
      = 2305843009213693952L
      && X.production_agrees () && X.registry_count = 56);
 
+  check "r60 http2 codec execution"
+    (let module X =
+       P.Codex_provider_http2_codec_execution_semantics
+     in
+     let module H = P.Codex_http2_codec in
+     H.h2_headers_block_fragment
+       {
+         H.frame_type = H.H2_push_promise;
+         H.frame_flags = H.h2_flag_end_headers;
+         H.frame_stream_id = 1;
+         H.frame_payload = "\x00\x00\x00\x02\x82\x86";
+       }
+     = Ok "\x82\x86"
+     && X.production_agrees () && X.registry_count = 62);
+
+  check "r60 compress encoding execution"
+    (let module X =
+       P.Codex_provider_compress_encoding_execution_semantics
+     in
+     let module U = P.Codex_encoding_utilities in
+     U.epoch_of_rfc3339 "1970-01-01T00:00:00.500Z" = Some 0.5
+     && X.production_agrees () && X.registry_count = 51);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
