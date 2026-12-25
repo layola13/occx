@@ -8047,3 +8047,57 @@ one unrelated sigterm check flaked once and passed on rerun);
   full appserver selftest 1480 checks, 0 failures
   (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver69).
+
+## Deepening round 71 (appserver round70 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+67+68+69+70+71).
+- Production wiring layer in
+  `codex_appserver_environment_production_wiring_semantics.ml`:
+  the environment/{add,info,status} and
+  thread/environment/attach arms answered fail-open while
+  their decision cores sat unwired.  Fixed in
+  codex_processors.ml: environment/add requires
+  environmentId + execServerUrl (no generated id, no
+  defaulted cwd), rejects empty and reserved "local" ids,
+  blank and "none" URLs, gates trusted bearer/request-id
+  headers to wss:// or loopback with header-value
+  validation, checks connectTimeoutMs as u64 and
+  skills.required as a string sequence, and a rejected add
+  registers nothing and never clobbers an existing entry
+  (a headerless malformed URL still registers, matching
+  upstream); environment/info and environment/status
+  reject a missing environmentId instead of answering a
+  fabricated local shell / ready, and a registered remote
+  reports pending until its executor answers (local ready,
+  unknown unchanged); thread/environment/attach requires
+  threadId/turnId/environmentId/cwd, resolves cwd absolute
+  syntax, the 8 KiB cap and registered id in upstream
+  order, and requires the named turn to still be active.
+  Live executor connections and capability-root selection
+  stay behind these decisions.  ococ overlap (no app-server
+  environment surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 11 new deepening71 checks incl. production and
+  negative probes (add id/url order, header transport gate,
+  timeout/status/attach decisions, missing/empty/local id,
+  none url + plaintext token, wss registration pending,
+  rejected re-add preserving registration, missing-id
+  info/status, attach validation + inactive turn);
+  full appserver selftest 1491 checks, 0 failures
+  (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver70).

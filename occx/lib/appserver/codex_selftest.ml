@@ -28228,9 +28228,9 @@ for line in sys.stdin:
       feed session
         {|{"id":5,"method":"environment/status","params":{"environmentId":"remote-a"}}|}
     in
-    check "environment status added id ready"
+    check "environment status added id pending until executor answers"
       (List.exists
-         (fun line -> contains {|"status":"ready"|} line)
+         (fun line -> contains {|"status":"pending"|} line)
          status_added)));
 
 
@@ -31902,6 +31902,318 @@ for line in sys.stdin:
               "idempotency key refers to deleted project: key-a")
            recreate_deleted_key
       && List.exists (contains70 "project not found:") delete_again));
+
+
+  (* deepening round 71 (dispatch round 70): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS);
+     environment/{add,info,status} + thread/environment/attach
+     production arms wired fail-closed with resident
+     negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_environment_production_wiring_semantics
+   in
+   let contains71 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   check "deepening71 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 4);
+   let add71 ~environment_id ~exec_server_url ?token ?request_id () =
+     M.validate_add ~environment_id ~exec_server_url
+       ~auth_bearer_token:token ~websocket_request_id:request_id
+   in
+   check "environment add id and url validation order"
+     (add71 ~environment_id:"" ~exec_server_url:"none" ()
+      = Error "environment id cannot be empty"
+      && add71 ~environment_id:"local"
+           ~exec_server_url:"ws://127.0.0.1:9" ()
+         = Error
+             "environment id `local` is reserved for \
+              EnvironmentManager"
+      && add71 ~environment_id:"remote" ~exec_server_url:"  " ()
+         = Error "remote environment requires an exec-server url"
+      && add71 ~environment_id:"remote" ~exec_server_url:" NoNe " ()
+         = Error
+             "remote environment cannot use disabled exec-server \
+              url"
+      && add71 ~environment_id:"remote"
+           ~exec_server_url:"  ws://127.0.0.1:9  " ()
+         = Ok ("ws://127.0.0.1:9", [])
+      && add71 ~environment_id:"remote"
+           ~exec_server_url:"not a url" ()
+         = Ok ("not a url", []));
+   check "environment add trusted headers require wss or loopback"
+     (add71 ~environment_id:"remote"
+        ~exec_server_url:"ws://example.com:9" ~token:"secret" ()
+      = Error
+          "exec-server WebSocket headers require wss:// or a \
+           loopback destination"
+      && add71 ~environment_id:"remote"
+           ~exec_server_url:"ws://example.com:9"
+           ~request_id:"req-1" ()
+         = Error
+             "exec-server WebSocket headers require wss:// or a \
+              loopback destination"
+      && add71 ~environment_id:"remote"
+           ~exec_server_url:"wss://example.com:9" ~token:"secret"
+           ~request_id:"req-1" ()
+         = Ok
+             ( "wss://example.com:9",
+               [
+                 ("authorization", "Bearer secret");
+                 ("x-request-id", "req-1");
+               ] )
+      && (match
+            add71 ~environment_id:"remote"
+              ~exec_server_url:"ws://127.0.0.1:9" ~token:"secret" ()
+          with
+         | Ok _ -> true
+         | Error _ -> false)
+      && (match
+            add71 ~environment_id:"remote"
+              ~exec_server_url:"ws://LOCALHOST:9" ~token:"secret" ()
+          with
+         | Ok _ -> true
+         | Error _ -> false)
+      && add71 ~environment_id:"remote" ~exec_server_url:"garbage"
+           ~token:"secret" ()
+         = Error
+             "invalid exec-server WebSocket URL: relative URL \
+              without a base"
+      && add71 ~environment_id:"remote"
+           ~exec_server_url:"wss://example.com:notaport"
+           ~token:"secret" ()
+         = Error
+             "invalid exec-server WebSocket URL: invalid port \
+              number"
+      && add71 ~environment_id:"remote"
+           ~exec_server_url:"wss://example.com" ~token:"bad\ntoken"
+           ()
+         = Error
+             "invalid value for exec-server WebSocket header \
+              `authorization`");
+   check "environment timeout, status and attach decisions fail closed"
+     (M.validate_connect_timeout_ms None = Ok None
+      && M.validate_connect_timeout_ms (Some "1000")
+         = Ok (Some "1000")
+      && (match M.validate_connect_timeout_ms (Some "-1") with
+         | Error _ -> true
+         | Ok _ -> false)
+      && (match M.validate_connect_timeout_ms (Some "1.5") with
+         | Error _ -> true
+         | Ok _ -> false)
+      && M.status_of ~known:false ~environment_id:"local"
+         = (M.Ready, None)
+      && M.status_of ~known:true ~environment_id:"remote"
+         = (M.Pending, None)
+      && M.status_of ~known:false ~environment_id:"nope"
+         = (M.Unknown, Some "unknown environment id `nope`")
+      && M.validate_attach ~known:true ~environment_id:"remote"
+           ~cwd:"relative/dir"
+         = Error
+             "invalid cwd for environment `remote`: path \
+              `relative/dir` does not use absolute POSIX or \
+              Windows path syntax"
+      && M.validate_attach ~known:true ~environment_id:"remote"
+           ~cwd:("/" ^ String.make 8192 'a')
+         = Error
+             "turn environment working directory exceeds the \
+              maximum size"
+      && M.validate_attach ~known:false ~environment_id:"nope"
+           ~cwd:"/tmp"
+         = Error "unknown turn environment id `nope`"
+      && M.validate_attach ~known:false ~environment_id:"local"
+           ~cwd:"C:\\work"
+         = Ok ());
+   let home71 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest71-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home71 0o755 with Unix.Unix_error _ -> ());
+   let config71 = { S.default_config with codex_home = home71 } in
+   let session = S.create_session config71 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest71","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc71 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let missing_id = rpc71 2 "environment/add" {|{}|} in
+   let missing_url =
+     rpc71 3 "environment/add" {|{"environmentId":"remote-a"}|}
+   in
+   let empty_id =
+     rpc71 4 "environment/add"
+       {|{"environmentId":"","execServerUrl":"ws://127.0.0.1:9"}|}
+   in
+   let local_id =
+     rpc71 5 "environment/add"
+       {|{"environmentId":"local","execServerUrl":"ws://127.0.0.1:9"}|}
+   in
+   let status_after_rejects =
+     rpc71 6 "environment/status" {|{"environmentId":"remote-a"}|}
+   in
+   check "negative probe environment/add missing, empty, local id reject"
+     (List.exists (contains71 "missing field `environmentId`")
+        missing_id
+      && List.exists (contains71 "missing field `execServerUrl`")
+           missing_url
+      && List.exists (contains71 "environment id cannot be empty")
+           empty_id
+      && List.exists
+           (contains71 "is reserved for EnvironmentManager") local_id
+      && List.exists (contains71 {|"status":"unknown"|})
+           status_after_rejects);
+   let none_url =
+     rpc71 7 "environment/add"
+       {|{"environmentId":"remote-a","execServerUrl":"none"}|}
+   in
+   let plaintext_token =
+     rpc71 8 "environment/add"
+       {|{"environmentId":"remote-a","execServerUrl":"ws://example.com:9","authBearerToken":"secret"}|}
+   in
+   let status_still_unknown =
+     rpc71 9 "environment/status" {|{"environmentId":"remote-a"}|}
+   in
+   check "negative probe environment/add none url and plaintext token reject"
+     (List.exists
+        (contains71
+           "remote environment cannot use disabled exec-server url")
+        none_url
+      && List.exists
+           (contains71
+              "exec-server WebSocket headers require wss:// or a \
+               loopback destination")
+           plaintext_token
+      && List.exists (contains71 {|"status":"unknown"|})
+           status_still_unknown);
+   let added =
+     rpc71 10 "environment/add"
+       {|{"environmentId":"remote-a","execServerUrl":"wss://example.com:9","authBearerToken":"secret","connectTimeoutMs":1000,"skills":{"required":["alpha"]}}|}
+   in
+   let status_added =
+     rpc71 11 "environment/status" {|{"environmentId":"remote-a"}|}
+   in
+   let info_added =
+     rpc71 12 "environment/info" {|{"environmentId":"remote-a"}|}
+   in
+   check "environment/add wss token registers, status pending, info cwd null"
+     (List.exists (contains71 {|"result":{}|}) added
+      && List.exists (contains71 {|"status":"pending"|}) status_added
+      && not (List.exists (contains71 {|"status":"ready"|}) status_added)
+      && List.exists (contains71 {|"cwd":null|}) info_added);
+   let rejected_readd =
+     rpc71 13 "environment/add"
+       {|{"environmentId":"remote-a","execServerUrl":"none"}|}
+   in
+   let status_after_rejected_readd =
+     rpc71 14 "environment/status" {|{"environmentId":"remote-a"}|}
+   in
+   let bad_timeout =
+     rpc71 15 "environment/add"
+       {|{"environmentId":"remote-b","execServerUrl":"ws://127.0.0.1:9","connectTimeoutMs":-5}|}
+   in
+   let bad_skills =
+     rpc71 16 "environment/add"
+       {|{"environmentId":"remote-b","execServerUrl":"ws://127.0.0.1:9","skills":{"required":[7]}}|}
+   in
+   let status_remote_b =
+     rpc71 17 "environment/status" {|{"environmentId":"remote-b"}|}
+   in
+   check "negative probe rejected re-add keeps registration"
+     (List.exists (contains71 "disabled exec-server url")
+        rejected_readd
+      && List.exists (contains71 {|"status":"pending"|})
+           status_after_rejected_readd);
+   check "negative probe environment/add bad timeout and skills reject"
+     (List.exists (contains71 "expected u64") bad_timeout
+      && List.exists (contains71 "expected a string") bad_skills
+      && List.exists (contains71 {|"status":"unknown"|})
+           status_remote_b);
+   let info_missing = rpc71 18 "environment/info" {|{}|} in
+   let status_missing = rpc71 19 "environment/status" {|{}|} in
+   let status_local =
+     rpc71 20 "environment/status" {|{"environmentId":"local"}|}
+   in
+   check "negative probe environment info/status missing id reject, local ready"
+     (List.exists (contains71 "missing field `environmentId`")
+        info_missing
+      && List.exists (contains71 "missing field `environmentId`")
+           status_missing
+      && List.exists (contains71 {|"status":"ready"|}) status_local);
+   let started = rpc71 21 "thread/start" {|{"cwd":"/tmp"}|} in
+   let tid71 =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started
+     |> Option.value ~default:""
+   in
+   let attach_missing_turn =
+     rpc71 22 "thread/environment/attach"
+       (Printf.sprintf
+          {|{"threadId":"%s","environmentId":"remote-a","cwd":"/tmp/attach71"}|}
+          tid71)
+   in
+   let attach_relative =
+     rpc71 23 "thread/environment/attach"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"turn-1","environmentId":"remote-a","cwd":"relative/dir"}|}
+          tid71)
+   in
+   let attach_unknown =
+     rpc71 24 "thread/environment/attach"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"turn-1","environmentId":"nope","cwd":"/tmp/attach71"}|}
+          tid71)
+   in
+   let attach_inactive =
+     rpc71 25 "thread/environment/attach"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"turn-1","environmentId":"remote-a","cwd":"/tmp/attach71"}|}
+          tid71)
+   in
+   let read71 =
+     rpc71 26 "thread/read"
+       (Printf.sprintf {|{"threadId":"%s","includeTurns":false}|}
+          tid71)
+   in
+   check "negative probe thread/environment/attach validation and inactive turn"
+     (tid71 <> ""
+      && List.exists (contains71 "missing field `turnId`")
+           attach_missing_turn
+      && List.exists
+           (contains71 "does not use absolute POSIX or Windows")
+           attach_relative
+      && List.exists
+           (contains71 "unknown turn environment id `nope`")
+           attach_unknown
+      && List.exists
+           (contains71 "environment attach turn is no longer active")
+           attach_inactive
+      && not (List.exists (contains71 "/tmp/attach71") read71)));
+
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

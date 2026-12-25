@@ -32,6 +32,8 @@ module Live_runtime =
   Codex_appserver_live_thread_client_runtime_decision_semantics
 module Project_wiring =
   Codex_appserver_project_production_wiring_semantics
+module Env_wiring =
+  Codex_appserver_environment_production_wiring_semantics
 
 
 type command_session = {
@@ -4715,15 +4717,41 @@ let dispatch ctx id wire raw_params =
           if Sys.file_exists root then clear_directory_contents root)
         [ Live_runtime.V1; Live_runtime.V2 ];
       empty id
-  | "thread/environment/attach" ->
-      with_thread ctx id params (fun thread ->
-          (match str_field params "environmentId" with
-          | Some env -> (
-              match Hashtbl.find_opt ctx.environments env with
-              | Some cwd -> thread.Store.cwd <- cwd
-              | None -> ())
-          | None -> ());
-          empty id)
+  | "thread/environment/attach" -> (
+      (* thread_environment_attach (deepening71): all four
+         params fields decode first, then load_thread, then
+         cwd syntax / 8 KiB cap / registered-id resolution,
+         then the named turn must still be active. *)
+      match
+        ( str_field params "threadId",
+          str_field params "turnId",
+          str_field params "environmentId",
+          str_field params "cwd" )
+      with
+      | None, _, _, _ -> invalid id "missing field `threadId`"
+      | _, None, _, _ -> invalid id "missing field `turnId`"
+      | _, _, None, _ ->
+          invalid id "missing field `environmentId`"
+      | _, _, _, None -> invalid id "missing field `cwd`"
+      | Some _, Some turn_id, Some environment_id, Some cwd ->
+          with_thread ctx id params (fun thread ->
+              let known =
+                Hashtbl.mem ctx.environments environment_id
+              in
+              match
+                Env_wiring.validate_attach ~known ~environment_id
+                  ~cwd
+              with
+              | Error message -> invalid id message
+              | Ok () ->
+                  if thread.Store.active_turn_id <> Some turn_id
+                  then
+                    invalid id
+                      Env_wiring.attach_turn_inactive_error
+                  else begin
+                    thread.Store.cwd <- cwd;
+                    empty id
+                  end))
   | "thread/list" ->
       (* thread_list_response_inner: stored threads only (a
          fresh thread has no rollout until its first turn;
@@ -6926,36 +6954,99 @@ let dispatch ctx id wire raw_params =
       | None -> ());
       empty id
   (* --- environment / diagnostics / misc local --- *)
-  | "environment/add" ->
-      (* EnvironmentAddResponse is empty; registration is the
-         effect, the connection attempt runs behind it bounded
-         by connectTimeoutMs (environment deepening). *)
-      let env_id =
-        Option.value (str_field params "environmentId")
-          ~default:(Store.fresh_id ctx.store "environment")
+  | "environment/add" -> (
+      (* environment_add (deepening71): environmentId and
+         execServerUrl decode first; id validation, URL
+         normalization and the trusted-header transport gate
+         run before registration, so a rejected add registers
+         nothing and never clobbers an existing entry.  The
+         connection attempt runs behind the empty response
+         bounded by connectTimeoutMs. *)
+      let optional_string name =
+        match J.find name params with
+        | None | Some J.Null -> Ok None
+        | Some (J.String value) -> Ok (Some value)
+        | Some _ ->
+            Error
+              (Printf.sprintf
+                 "invalid type for `%s`: expected a string" name)
       in
-      Hashtbl.replace ctx.environments env_id
-        (Option.value (str_field params "cwd") ~default:ctx.cwd);
-      empty id
+      let skills_error =
+        match J.find "skills" params with
+        | None | Some J.Null -> None
+        | Some (J.Object _ as skills) -> (
+            match J.find "required" skills with
+            | None | Some J.Null -> None
+            | Some (J.Array items)
+              when List.for_all
+                     (function J.String _ -> true | _ -> false)
+                     items ->
+                None
+            | Some _ ->
+                Some
+                  "invalid type for `skills.required`: expected                    a sequence of strings")
+        | Some _ ->
+            Some "invalid type for `skills`: expected an object"
+      in
+      match
+        ( str_field params "environmentId",
+          str_field params "execServerUrl" )
+      with
+      | None, _ -> invalid id "missing field `environmentId`"
+      | _, None -> invalid id "missing field `execServerUrl`"
+      | Some environment_id, Some exec_server_url -> (
+          match
+            ( optional_string "authBearerToken",
+              optional_string "websocketRequestId" )
+          with
+          | Error message, _ | _, Error message ->
+              invalid id message
+          | Ok auth_bearer_token, Ok websocket_request_id -> (
+              let timeout_token =
+                match J.find "connectTimeoutMs" params with
+                | None | Some J.Null -> Ok None
+                | Some (J.Number token) -> Ok (Some token)
+                | Some _ ->
+                    Error
+                      "invalid type for `connectTimeoutMs`:                        expected an unsigned integer"
+              in
+              match timeout_token with
+              | Error message -> invalid id message
+              | Ok timeout_token -> (
+                  match
+                    Env_wiring.validate_connect_timeout_ms
+                      timeout_token
+                  with
+                  | Error message -> invalid id message
+                  | Ok _ -> (
+                      match skills_error with
+                      | Some message -> invalid id message
+                      | None -> (
+                          match
+                            Env_wiring.validate_add ~environment_id
+                              ~exec_server_url ~auth_bearer_token
+                              ~websocket_request_id
+                          with
+                          | Error message -> invalid id message
+                          | Ok (url, _headers) ->
+                              Hashtbl.replace ctx.environments
+                                environment_id url;
+                              empty id))))))
   | "environment/info" -> (
-      (* environment_processor: unknown id rejects invalid_request
+      (* environment_processor (deepening71): environmentId
+         is required; unknown ids reject invalid_request
          "unknown environment id `...`"; known ids probe the
-         executor even when metadata is cached. *)
+         executor even when metadata is cached (live probe
+         behind this decision; a remote cwd is executor-
+         reported, so locally it answers null instead of a
+         fabricated path). *)
       match str_field params "environmentId" with
+      | None -> invalid id "missing field `environmentId`"
       | Some env_id
         when env_id <> "local"
              && not (Hashtbl.mem ctx.environments env_id) ->
-          invalid id
-            (Printf.sprintf "unknown environment id `%s`" env_id)
-      | requested ->
-          let cwd =
-            match requested with
-            | Some env_id -> (
-                match Hashtbl.find_opt ctx.environments env_id with
-                | Some cwd -> cwd
-                | None -> ctx.cwd)
-            | None -> ctx.cwd
-          in
+          invalid id (Env_wiring.unknown_environment_error env_id)
+      | Some env_id ->
           ok id
             (J.Object
                [
@@ -6966,29 +7057,36 @@ let dispatch ctx id wire raw_params =
                        ("path", J.String "/bin/bash");
                      ] );
                  ( "cwd",
-                   J.String
-                     (if String.length cwd > 0 && cwd.[0] = '/'
-                      then "file://" ^ cwd
-                      else cwd) );
+                   if env_id = "local" then
+                     J.String
+                       (if
+                          String.length ctx.cwd > 0
+                          && ctx.cwd.[0] = '/'
+                        then "file://" ^ ctx.cwd
+                        else ctx.cwd)
+                   else J.Null );
                ]))
   | "environment/status" -> (
-      (* status never errors and never recovers: unknown ids
-         answer {status: unknown, error: "unknown environment
-         id `...`"}, known ids ready with error omitted. *)
+      (* status never recovers and never errors on an unknown
+         id (deepening71): environmentId is still required;
+         unknown ids answer {status: unknown, error}, a
+         registered remote that has not answered is pending,
+         local is ready, error omitted unless unknown. *)
       match str_field params "environmentId" with
-      | Some env_id
-        when env_id <> "local"
-             && not (Hashtbl.mem ctx.environments env_id) ->
+      | None -> invalid id "missing field `environmentId`"
+      | Some env_id ->
+          let status, error =
+            Env_wiring.status_of
+              ~known:(Hashtbl.mem ctx.environments env_id)
+              ~environment_id:env_id
+          in
           ok id
             (J.Object
-               [
-                 ("status", J.String "unknown");
-                 ( "error",
-                   J.String
-                     (Printf.sprintf "unknown environment id `%s`"
-                        env_id) );
-               ])
-      | _ -> ok id (J.Object [ ("status", J.String "ready") ]))
+               (("status", J.String (Env_wiring.status_wire status))
+               ::
+               match error with
+               | Some message -> [ ("error", J.String message) ]
+               | None -> [])))
   | "server/diagnostics" ->
       (* ServerDiagnosticsResponse (protocol/v2/diagnostics.rs):
          process id + resident bytes (VmRSS), physical footprint

@@ -1401,3 +1401,28 @@ stay Partial, census verdicts unchanged 3,405 consistent
 / 14 blocked (0 conversions, 0 real differences).  Live
 SQLite persistence, fork-time project inheritance and
 native windows/macOS arms stay behind these decisions.
+Deepening round 71 (blocked-arm re-audit + environment
+production wiring; appserver round70 dispatch): re-audited
+the 14 blocked entries per arm against upstream cfg
+provenance; all stay blocked (13 windows / 1 macOS), none
+fake-converted, rescan criteria unchanged in the verdict
+registry (basis deepening66+67+68+69+70+71).  Next wiring
+layer: the environment/{add,info,status} and
+thread/environment/attach production arms in
+`codex_appserver_environment_production_wiring_semantics.ml`
+-- add required-field decode, empty/reserved-local id
+rejection, blank/"none" execServerUrl rejection, trusted
+bearer/request-id headers gated to wss:// or loopback with
+header-value validation, connectTimeoutMs u64 and
+skills.required shape checks, rejected adds registering
+nothing and never clobbering; info/status missing-id
+rejection with remote status pending until the executor
+answers (local ready, unknown unchanged); attach four-field
+decode, cwd absolute-syntax/8 KiB/registered-id resolution
+and active-turn requirement.  Wired fail-closed in
+codex_processors.ml with resident negative probes.
+Generic-note modules stay 0, all 300 inventory modules
+stay Partial, census verdicts unchanged 3,405 consistent
+/ 14 blocked (0 conversions, 0 real differences).  Live
+executor connections, capability-root selection and native
+windows/macOS arms stay behind these decisions.
