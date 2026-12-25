@@ -18423,6 +18423,225 @@ let () =
          | Error _ -> true
          | Ok _ -> false))
 
+module Body58 = Codex_tools.Codex_body_let_arg_new_semantics
+module Body58_core = Codex_tools.Codex_core_body_let_arg_new_semantics
+module Body58_mcp = Codex_tools.Codex_mcp_body_let_arg_new_semantics
+module Body58_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_arg_new_semantics
+module Body58_tools = Codex_tools.Codex_tools_body_let_arg_new_semantics
+
+let body58_all =
+  Body58_core.all_occurrences @ Body58_mcp.all_occurrences
+  @ Body58_rmcp.all_occurrences @ Body58_tools.all_occurrences
+
+let () =
+  check "body58 arg-carrying new let bodied occurrences total 562"
+    (Body58_core.bodied_occurrences + Body58_mcp.bodied_occurrences
+     + Body58_rmcp.bodied_occurrences
+     + Body58_tools.bodied_occurrences = 562
+     && List.length body58_all = 562
+     && List.length Body58_core.all_occurrences = 157
+     && List.length Body58_mcp.all_occurrences = 84
+     && List.length Body58_rmcp.all_occurrences = 158
+     && List.length Body58_tools.all_occurrences = 163
+     && Body58.count_ctor_kind "service" body58_all = 205
+     && Body58.count_ctor_kind "protocol-value" body58_all = 107
+     && Body58.count_ctor_kind "identity" body58_all = 69
+     && Body58.count_ctor_kind "context" body58_all = 53
+     && Body58.count_ctor_kind "credential" body58_all = 49
+     && Body58.count_ctor_kind "synchronization" body58_all = 47
+     && Body58.count_ctor_kind "process" body58_all = 24
+     && Body58.count_ctor_kind "path" body58_all = 8
+     && Body58.count_ctor_kind_agree body58_all = 562
+     && Body58.count_pattern_kind_agree body58_all = 562
+     && Body58.count_arg_new body58_all = 562);
+  check "body58 pattern context terminator totals"
+    (Body58.count_pattern_kind "ident" body58_all = 394
+     && Body58.count_pattern_kind "mut-ident" body58_all = 155
+     && Body58.count_pattern_kind "tuple" body58_all = 13
+     && Body58.count_mutable body58_all = 155
+     && Body58.count_context "after-semicolon" body58_all = 397
+     && Body58.count_context "block-head" body58_all = 142
+     && Body58.count_context "after-close-brace" body58_all = 23
+     && Body58.count_terminator "semicolon" body58_all = 562);
+  check "body58 scan totals"
+    (Body58.count_test_source body58_all = 414
+     && Body58.count_single_line body58_all = 355
+     && Body58.count_ctor_name "CellId" body58_all = 63
+     && Body58.count_cell_id body58_all = 63
+     && Body58.count_ctor_name "GrpcCodeModeSessionProvider" body58_all
+        = 29
+     && Body58.count_ctor_name "McpRuntimeContext" body58_all = 21
+     && Body58.count_command body58_all = 17
+     && Body58.count_identity body58_all = 69
+     && Body58.count_context_kind body58_all = 53
+     && Body58.count_synchronization body58_all = 47
+     && Body58.count_process body58_all = 24
+     && Body58.count_credential body58_all = 49
+     && Body58.count_path body58_all = 8
+     && Body58.count_protocol_value body58_all = 107
+     && Body58.count_service body58_all = 205
+     && Body58.count_fallible body58_all = 14
+     && Body58.count_mutable_builder body58_all = 88);
+  check "body58 argc totals"
+    (Body58.count_argc 1 body58_all = 267
+     && Body58.count_argc 2 body58_all = 147
+     && Body58.count_argc 3 body58_all = 72
+     && Body58.count_argc 4 body58_all = 47
+     && Body58.count_argc 5 body58_all = 6
+     && Body58.count_argc 6 body58_all = 17
+     && Body58.count_argc 7 body58_all = 1
+     && Body58.count_argc 11 body58_all = 1
+     && Body58.count_argc 14 body58_all = 1
+     && Body58.count_argc 15 body58_all = 2
+     && Body58.count_argc 25 body58_all = 1);
+  check "body58 apply-patch Command::new semantics"
+    (match
+       Body58.find ~source:"apply-patch/tests/suite/tool.rs" ~line:9
+         Body58_tools.all_occurrences
+     with
+     | Some occ ->
+         Body58.binding_name occ = "cmd"
+         && Body58.is_mutable occ
+         && Body58.is_process occ
+         && Body58.is_command occ
+         && Body58.is_mutable_builder occ
+         && Body58.ctor_path occ = "Command"
+         && Body58.ctor_name occ = "Command"
+         && Body58.path_segments occ = 0
+         && Body58.argc occ = 1
+         && not (Body58.is_fallible occ)
+         && Body58.run ~check:Body58.is_arg_new occ
+     | None -> false);
+  check "body58 CellId and AtomicUsize semantics"
+    ((match
+        Body58.find ~source:"code-mode/src/grpc_session/conversion.rs"
+          ~line:132 Body58_tools.all_occurrences
+      with
+      | Some occ ->
+          occ.text = "let cell_id = CellId::new(outcome.cell_id);"
+          && Body58.binding_name occ = "cell_id"
+          && Body58.is_identity occ
+          && Body58.is_cell_id occ
+          && Body58.argc occ = 1
+          && Body58.arg_text occ = "outcome.cell_id"
+      | None -> false)
+     && (match
+           Body58.find ~source:"git-utils/src/status_tests.rs" ~line:252
+             Body58_tools.all_occurrences
+         with
+         | Some occ ->
+             Body58.binding_name occ = "scans"
+             && Body58.is_synchronization occ
+             && Body58.arg_text occ = "0"
+             && Body58.argc occ = 1
+         | None -> false));
+  check "body58 fallible Regex and qualified v8 String semantics"
+    ((match
+        Body58.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:1243
+          Body58_mcp.all_occurrences
+      with
+      | Some occ ->
+          Body58.binding_name occ = "re"
+          && Body58.ctor_path occ = "regex_lite::Regex"
+          && Body58.ctor_name occ = "Regex"
+          && Body58.path_segments occ = 1
+          && Body58.is_fallible occ
+          && Body58.try_suffix_count occ = 1
+          && Body58.argc occ = 1
+      | None -> false)
+     && (match
+           Body58.find
+             ~source:"code-mode-runtime/src/runtime/value.rs" ~line:334
+             Body58_tools.all_occurrences
+         with
+         | Some occ ->
+             Body58.ctor_path occ = "v8::String"
+             && Body58.ctor_name occ = "String"
+             && Body58.is_protocol_value occ
+             && Body58.is_fallible occ
+             && Body58.argc occ = 2
+         | None -> false));
+  check "body58 tuple delegate and wide constructor semantics"
+    ((match
+        Body58.find ~source:"codex-mcp/src/connection_pool_tests.rs"
+          ~line:635 Body58_mcp.all_occurrences
+      with
+      | Some occ ->
+          Body58.pattern_kind occ = "tuple"
+          && Body58.ctor_name occ = "SharingNegotiation"
+          && Body58.argc occ = 2
+      | None -> false)
+     && (match
+           Body58.find ~source:"codex-mcp/src/connection_manager.rs"
+             ~line:1094 Body58_mcp.all_occurrences
+         with
+         | Some occ ->
+             Body58.binding_name occ = "async_managed_client"
+             && Body58.ctor_name occ = "AsyncManagedClient"
+             && Body58.argc occ = 25
+             && Body58.span_lines occ = 35
+         | None -> false));
+  check "body58 span totals"
+    (List.fold_left (fun acc o -> acc + Body58.span_lines o) 0 body58_all
+     = 2009
+     && List.fold_left
+          (fun acc o -> max acc (Body58.span_lines o))
+          0 body58_all
+        = 112);
+  (* Negative probes: the argument-carrying shape
+     must actually constrain -- a zero-argument
+     [::new()] (round 57's family), a [::default()]
+     construction, a nested [::new(..)] inside
+     another call and a method chained after the
+     construction are not this family, while commas
+     inside string/char literals or nested calls
+     never inflate [argc] and a trailing comma adds
+     no argument. *)
+  check "body58 negative probe shape rejected"
+    (let probe text =
+       { Body58.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; ctor_kind = "service";
+         context = "block-head"; terminator = "semicolon"; text }
+     in
+     Body58.is_arg_new (probe "let v = Vec::with_capacity(4);") = false
+     && not (Body58.is_arg_new (probe "let v = Vec::new();"))
+     && not (Body58.is_arg_new (probe "let p = PolicyParser::default();"))
+     && not (Body58.is_arg_new (probe "let x = wrap(Foo::new(1));"))
+     && not (Body58.is_arg_new (probe "let x = Foo::new(1).build();"))
+     && Body58.is_arg_new (probe "let p = Path::new(\"a,b\");")
+     && Body58.argc (probe "let p = Path::new(\"a,b\");") = 1
+     && Body58.argc (probe "let x = Foo::new(bar(1, 2), \"x,y\", ',');")
+        = 3
+     && Body58.argc (probe "let x = Foo::new(1, 2,);") = 2
+     && Body58.argc (probe "let x = Foo::new(r#\"a,b\"#);") = 1);
+  (* The fallible form validates its arguments
+     before the binding exists, as
+     [HttpHeadersProvider::new(..)?] rejects a
+     non-absolute helper executable: the production
+     containment check likewise rejects a configured
+     cwd escaping the plugin root and accepts one
+     inside it. *)
+  check "body58 negative probe fallible validation rejects escape"
+    (let module Cfg = Codex_tools.Codex_mcp_config_server_semantics in
+     let parse_or_join _root configured = Ok configured in
+     let starts_with_root cwd root =
+       String.length cwd >= String.length root
+       && String.sub cwd 0 (String.length root) = root
+     in
+     (match
+        Cfg.environment_cwd ~parse_or_join ~starts_with_root "/plugin"
+          (Some "/etc")
+      with
+      | Error _ -> true
+      | Ok _ -> false)
+     && Cfg.environment_cwd ~parse_or_join ~starts_with_root "/plugin"
+          (Some "/plugin/sub")
+        = Ok "/plugin/sub"
+     && Cfg.environment_cwd ~parse_or_join ~starts_with_root "/plugin"
+          None
+        = Ok "/plugin")
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

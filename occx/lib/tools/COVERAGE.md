@@ -1,5 +1,125 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 58 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round 47,
+remaining let-else destructure bindings 336 round 48 closing the let-
+else lens, literal-construction macro let bindings 586 round 49, self-
+receiver let bindings 465 round 50, clone-tail let bindings 631 round
+51, literal-value let bindings 476 round 52, plain place-expression let
+bindings 495 round 53, panic-variant extraction let bindings 517 round
+54, error-supplying combinator let bindings 501 round 55, value-
+combinator let bindings 486 round 56, zero-argument associated-
+constructor let bindings 603 round 57, 49,870 remaining); this round
+bodies the next coherent family, the remaining argument-carrying
+associated-constructor let bindings -- the initializer partition of the
+[let] primary lens where the bound value is built by a [Type::new(..)]
+call taking at least one argument: [let <pat> = <Path>::new(<args>);]
+(548) and its fallible form [let <pat> = <Path>::new(<args>)?;] (14),
+562 occurrences. The [::default()] constructions are their own later
+family. Masked census as in round 30 (string/comment/char-literal masked
+for detection, original text kept for verbatim excerpts and to verify
+the argument list is really non-empty, since a lone masked string
+argument would also read as empty; 636 files); if-let / while-let / let-
+chain heads excluded from this family as in earlier rounds. An argument-
+carrying-new let occurrence is a [let] statement whose whole
+initializer, after stripping a trailing [?] try operator, is exactly
+[<Path>::new(<args>)] with a non-empty argument list in the original
+text: 1,129 in all, of which 567 were already bodied in rounds 40-57
+under their pattern or initializer partitions; this round bodies the
+remaining 562 and no occurrence is deducted twice. Patterns: plain
+identifier 394, [mut] identifier 155, tuple destructure 13; no struct,
+slice, discard, type-ascribed or let-else form remains in the family.
+Binding names led by [provider] 33, [cell] 30, [client] 21, [context]
+19, [runtime_context] 18. Test-file 414, production-file 148; 16 of 18
+crates carry any: rmcp-client 158, core/tools 139, codex-mcp 84, code-
+mode-host 42, code-mode-runtime 39, code-mode 19, core/unified_exec 18,
+ext/goal 13, file-watcher 13, file-search 10, git-utils 9, shell-command
+5, tools 5, code-mode-protocol 3, execpolicy 3, apply-patch 2 (file-
+system and exec-server-protocol none). Contexts: after [;] 397, block
+head after [{] 142, after [}] 23. Terminator [;] throughout; 355 single-
+line, the widest span 112 lines (a [Tool::new] in file_params_tests.rs).
+Constructor paths: 143 distinct type names, led by [CellId] 63,
+[GrpcCodeModeSessionProvider] 29, [McpRuntimeContext] 21, [Tool] 18,
+[Command] 17, [ExecutedToolCall] 16, [ElicitationRequestManager] 14,
+[ExecutedToolCalls] 13, [ExtensionData] 12, [SseEventSizeLimit] 12; 487
+are a bare type name, 50 carry one [::] qualifier, 22 carry two and 3
+carry three. Argument counts: 1 argument 267, 2 arguments 147, 3
+arguments 72, 4 arguments 47, 5 arguments 6, 6 arguments 17, and 7 / 11
+/ 14 / 15 / 25 arguments once or twice each (the wide tail is the MCP
+connection-identity and managed-client constructors threading server,
+store, keyring and runtime state). Constructor kinds: service 205,
+protocol-value 107, identity 69, context 53, credential 49,
+synchronization 47, process 24, path 8. The 14 fallible sites are led by
+[ConfigLayerStack::new(..)?] 3 and [Hooks::new(..)?] 2, with
+[WaitRegistration], [v8::PromiseResolver], [v8::String],
+[regex_lite::Regex], [ExecServerRuntimeOptions], [ToolCatalogIdentity],
+[ToolCatalogTransportIdentity], [ConfigState] and [HttpHeadersProvider]
+once each. This round bodies all 562 semantic 1:1 (source, line,
+end_line, pattern_kind, ctor_kind, context, terminator, binding text
+verbatim with whitespace outside string literals collapsed and comments
+dropped, since collapsing would let a line comment swallow the following
+code; shared core codex_body_let_arg_new_semantics.ml (602) derives
+[pattern] / [binding_name], [initializer_text], [pattern_kind] and
+[ctor_kind] (agreeing with every registry field), [ctor_path] /
+[ctor_name] / [path_segments] / [arg_text] / [argc] / [is_arg_new] /
+[is_fallible] / [try_suffix_count] / [is_mutable_builder] and the kind
+predicates on the bodied text, with [argc] counting top-level commas
+only and skipping string, char and raw-string literals; host effects via
+run's check callback):
+
+- codex_core_body_let_arg_new_semantics.ml (655): core 157 (test-file
+  111; core/tools 139, core/unified_exec 18).
+
+- codex_mcp_body_let_arg_new_semantics.ml (362): codex-mcp 84.
+
+- codex_rmcp_client_body_let_arg_new_semantics.ml (658): rmcp-client
+  158.
+
+- codex_tools_body_let_arg_new_semantics.ml (681): remaining crates 163
+  (code-mode-host 42, code-mode-runtime 39, code-mode 19, ext/goal 13,
+  file-watcher 13, file-search 10, git-utils 9, shell-command 5, tools
+  5, code-mode-protocol 3, execpolicy 3, apply-patch 2).
+
+Recount after this round: remaining argument-carrying-new [let <pat> =
+<Path>::new(<args>);] / [<Path>::new(<args>)?;] absent 0 of 562; body
+primary-lens remaining 49,308 of 64,250 registered by lens (let 12,155,
+macro 11,181, if 4,867, match 1,502, for-loop 1,233, while 117, loop
+101, return 0, break 0, continue 0, [?] 5,795, [.await] 6,995, async
+block 302, closure approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned expression-statement layer from
+round 30. Note the macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps in earlier rounds,
+not subtracted, since this census registers occurrences, not renamed-
+body equivalence; likewise the inner [let]/[match]/[.await]/[?] and
+other occurrences inside these 562 binding texts stay in their own lens
+remainders. Sampled argument-carrying-new decisions (apply-patch [mut
+cmd = Command::new(..)] with PATH search for a separator-free program in
+codex_exec.ml, code-mode [cell_id = CellId::new(outcome.cell_id)], rmcp-
+client [limit = SseEventSizeLimit::new(Some(8))], git-utils [scans =
+AtomicUsize::new(0)]) match the bodied texts and the corresponding
+production surfaces; no production deviation found this round. Negative
+probes added: a zero-argument [::new()], a [::default()] construction, a
+nested [::new(..)] inside another call and a method chained after the
+construction are rejected by [is_arg_new], commas inside
+string/char/raw-string literals or nested calls never inflate [argc] and
+a trailing comma adds no argument, and the fallible-validation
+production check rejects a configured cwd escaping the plugin root while
+accepting one inside it. ococ overlap: OCaml record literals and
+[create]/[make] functions with labelled arguments build the same values
+but there is no [::new(..)] convention or move-into-constructor
+ownership transfer; registered only, no replacement. Selftest +11 checks
+added (1,812 total).
+
 Completeness deepening round 57 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509

@@ -409,7 +409,12 @@
   codex_core_body_let_zero_arg_new_semantics
   codex_mcp_body_let_zero_arg_new_semantics
   codex_rmcp_client_body_let_zero_arg_new_semantics
-  codex_tools_body_let_zero_arg_new_semantics)
+  codex_tools_body_let_zero_arg_new_semantics
+  codex_body_let_arg_new_semantics
+  codex_core_body_let_arg_new_semantics
+  codex_mcp_body_let_arg_new_semantics
+  codex_rmcp_client_body_let_arg_new_semantics
+  codex_tools_body_let_arg_new_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
