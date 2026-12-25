@@ -10300,3 +10300,64 @@ exactly the deviations above plus the count pin; runs
 CPU-starved by concurrent tracks and /tmp tmpfs pressure
 required TMPDIR under the workspace cache for the run as
 well). Remaining primary body occurrences 0 (unchanged).
+
+Round 67 (turn input negative probes; primary occurrence
+already 0, unchanged): 26 new adversarial probes in the new
+sibling file codex_turn_input_negative_probes.ml over the
+turn-input wire (protocol/src/turn_input.rs TurnInput /
+AnnotatedResponseItem / ResponseItemAnnotations /
+InjectedResponseItem / ItemRetention / TurnAttribution),
+each triggered valid and adversarial through the main path
+(Proto.turn_attribution_of_json_result inside turn_started,
+Surface.annotated/injected/turn_input_of_json) plus the
+turn_input_gate sub-path re-exported from the binary
+protocol entry; wiring registry 6 points, every registered
+point has a caller. The TurnInput externally tagged codec
+was absent and is added strict in
+codex_protocol_turn_permission_event_surface.ml (UserInput
+struct variant with required-Option client_id, ResponseItem,
+AnnotatedResponseItem, InterAgentCommunication arms).
+First run: 3,123 ok / 9 FAIL (9 probes; the other 17
+probes, count pin and binary-entry gate passed), all real
+deviations verified against upstream turn_input.rs:
+(1) TurnAttribution required Option fields without a serde
+default (turn_trigger / parent_turn_id /
+initiating_agent_path / root_turn_id) were fabricated as
+None when absent -- only client_turn_id carries
+#[serde(default)] upstream, so the round 55 probe that
+pinned absent turn_trigger as accepted was corrected;
+(2) response_item_annotations_of_json was total: a
+wrong-typed retain degraded to false, an unknown kind
+spelling cleared to None, duplicate retain/kind let the
+first spelling win, and a non-object annotations value
+(null / string / array) defaulted instead of erroring;
+(3) annotated duplicate item/annotations let the first
+spelling win; (4) the wrapped injected form kept the
+first duplicate spelling where upstream reads a
+serde_json::Value first, collapsing duplicate keys
+last-spelling-wins at every level. All now strict
+serde-form errors (or the upstream Value collapse) in
+codex_protocol_types.ml and
+codex_protocol_turn_permission_event_surface.ml (valid
+fixtures unchanged). Controls pin upstream defaults and
+degradations: client_turn_id and annotation fields absent,
+required Options null, annotations absent or empty, kind
+null, raw injected item ignoring a forged retention
+sibling while keeping Unspecified retention, the
+serde(skip) unspecified retention unspellable in wrapped
+form, unknown extra / duplicate unknown fields ignored,
+all four TurnInput arms valid. Registered divergence,
+not probed: none new. ococ overlap registered only;
+nothing reused.
+
+Selftest round 67: TMPDIR=~/workspace/.tmp-cache/protocol67
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol67/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,132 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,104 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,123 ok / 9 FAIL, exactly the
+deviations above; runs CPU-starved by concurrent tracks
+and /tmp tmpfs pressure required TMPDIR under the workspace
+cache for the run as well). Remaining primary body
+occurrences 0 (unchanged).

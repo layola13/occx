@@ -2131,3 +2131,6 @@ let user_input_gate_entry = Codex_user_input_negative_probes.user_input_gate
 (* Model catalog constraint gate (round 66 wiring). *)
 let model_catalog_gate_entry =
   Codex_model_catalog_negative_probes.model_catalog_gate
+
+(* Turn-input constraint gate (round 67 wiring). *)
+let turn_input_gate_entry = Codex_turn_input_negative_probes.turn_input_gate

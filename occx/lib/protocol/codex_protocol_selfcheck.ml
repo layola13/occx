@@ -3774,6 +3774,27 @@ let () =
     Codex_protocol.Codex_model_catalog_negative_probes.checks;
   check "model catalog negative probe count"
     (Codex_protocol.Codex_model_catalog_negative_probes.check_count = 26);
+  List.iter
+    (fun (name, ok) -> check ("turn input negative probe: " ^ name) ok)
+    Codex_protocol.Codex_turn_input_negative_probes.checks;
+  check "turn input negative probe count"
+    (Codex_protocol.Codex_turn_input_negative_probes.check_count = 26);
+  check "binary entry turn input gate intercepts duplicate client_id"
+    (match
+       Entry.turn_input_gate_entry
+         (J.Object
+            [
+              ( "UserInput",
+                J.Object
+                  [
+                    ("content", J.Array []);
+                    ("client_id", J.String "client-1");
+                    ("client_id", J.String "forged");
+                  ] );
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry model catalog gate intercepts duplicate slug"
     (match
        Entry.model_catalog_gate_entry

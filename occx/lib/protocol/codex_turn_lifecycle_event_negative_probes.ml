@@ -242,7 +242,9 @@ let checks =
               (replace_field (("type", J.String "turn_started") :: started_fields)
                  "turn_attribution" (J.String "turn-1"))) );
     ( "turn attribution nullable fields wrong type strict",
-      is_ok
+      (* round 67 correction: turn_trigger is a required Option
+         upstream (no serde default), so absence errors *)
+      is_error
         (turn_lifecycle_event_gate
            (replace_field (("type", J.String "turn_started") :: started_fields)
               "turn_attribution" (drop_field attribution_fields "turn_trigger")))

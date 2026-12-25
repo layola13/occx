@@ -483,14 +483,37 @@ let response_item_annotations_to_json (a : response_item_annotations) =
           a.kind );
     ]
 
+(* Strict serde form (round 67): retain / kind carry
+   #[serde(default)] only for absence -- a present wrong-typed
+   retain (including null) or an unknown kind spelling is an
+   error, never degraded to false / None; duplicate known
+   fields are a duplicate-field error. *)
 let response_item_annotations_of_json j =
-  Ok
-    {
-      retain = J.bool_or j "retain" false;
-      kind =
-        Option.bind (J.opt_string j "kind")
-          Items.function_call_output_kind_of_string;
-    }
+  let* () = check_no_duplicate_fields j [ "retain"; "kind" ] in
+  match j with
+  | J.Object _ ->
+      let* retain =
+        match J.find "retain" j with
+        | None -> Ok false
+        | Some (J.Bool value) -> Ok value
+        | Some _ ->
+            Error "invalid type for `retain`, expected a boolean"
+      in
+      let* kind =
+        match J.find "kind" j with
+        | None | Some J.Null -> Ok None
+        | Some (J.String text) -> (
+            match Items.function_call_output_kind_of_string text with
+            | Some kind -> Ok (Some kind)
+            | None ->
+                Error
+                  (Printf.sprintf
+                     "unknown variant `%s` for function_call_output_kind"
+                     text))
+        | Some _ -> Error "invalid type for `kind`, expected a string"
+      in
+      Ok { retain; kind }
+  | _ -> Error "response_item_annotations: expected a struct"
 
 type annotated_response_item = {
   annotated_item : Models.response_item;
@@ -505,6 +528,7 @@ let annotated_response_item_to_json (a : annotated_response_item) =
     ]
 
 let annotated_response_item_of_json j =
+  let* () = check_no_duplicate_fields j [ "item"; "annotations" ] in
   match J.find "item" j with
   | None -> Error "annotated_response_item: missing field `item`"
   | Some item_json -> (
@@ -529,7 +553,24 @@ type injected_response_item = {
 let injected_response_item_of_response_item item =
   { injected_item = item; retention = Aux.Retention_unspecified }
 
+(* Upstream manual Deserialize first reads a serde_json::Value,
+   so duplicate keys at every level collapse last-spelling-wins
+   before the raw-vs-wrapped dispatch (round 67). *)
+let rec collapse_duplicate_keys_last_wins = function
+  | J.Object fields ->
+      let collapsed =
+        List.fold_left
+          (fun acc (key, value) ->
+            (key, collapse_duplicate_keys_last_wins value)
+            :: List.remove_assoc key acc)
+          [] fields
+      in
+      J.Object (List.rev collapsed)
+  | J.Array xs -> J.Array (List.map collapse_duplicate_keys_last_wins xs)
+  | other -> other
+
 let injected_response_item_of_json j =
+  let j = collapse_duplicate_keys_last_wins j in
   match J.find "type" j with
   | Some _ -> (
       match Models.response_item_of_json j with
@@ -550,6 +591,111 @@ let injected_response_item_of_json j =
                    retention_text))
       | None, _ -> Error "injected_response_item: missing field `item`"
       | _, None -> Error "injected_response_item: missing field `retention`")
+
+(* TurnInput<I = UserInput> (turn_input.rs): externally tagged
+   enum, variant names verbatim. UserInput is a struct variant
+   { content: Vec<I>, client_id: Option<String> } -- client_id
+   carries no serde default, so absence is an error while null
+   is None. Round 67: this codec was absent; strict form. *)
+type turn_input =
+  | Turn_input_user_input of {
+      content : Models.user_input list;
+      client_id : string option;
+    }
+  | Turn_input_response_item of Models.response_item
+  | Turn_input_annotated_response_item of annotated_response_item
+  | Turn_input_inter_agent_communication of Proto.inter_agent_communication
+
+let turn_input_to_json = function
+  | Turn_input_user_input { content; client_id } ->
+      J.obj
+        [
+          ( "UserInput",
+            J.some
+              (J.obj
+                 [
+                   ( "content",
+                     J.some
+                       (J.Array (List.map Models.user_input_to_json content))
+                   );
+                   ( "client_id",
+                     J.some
+                       (match client_id with
+                        | None -> J.Null
+                        | Some s -> J.String s) );
+                 ]) );
+        ]
+  | Turn_input_response_item item ->
+      J.obj
+        [ ("ResponseItem", J.some (Models.response_item_to_json item)) ]
+  | Turn_input_annotated_response_item annotated ->
+      J.obj
+        [
+          ( "AnnotatedResponseItem",
+            J.some (annotated_response_item_to_json annotated) );
+        ]
+  | Turn_input_inter_agent_communication communication ->
+      J.obj
+        [
+          ( "InterAgentCommunication",
+            J.some (Proto.inter_agent_communication_to_json communication) );
+        ]
+
+let turn_input_of_json j =
+  match j with
+  | J.Object [ (variant, payload) ] -> (
+      match variant with
+      | "UserInput" -> (
+          let* () =
+            check_no_duplicate_fields payload [ "content"; "client_id" ]
+          in
+          let* content =
+            match J.find "content" payload with
+            | Some (J.Array xs) ->
+                let rec go acc = function
+                  | [] -> Ok (List.rev acc)
+                  | x :: rest -> (
+                      match Models.user_input_of_json x with
+                      | Ok v -> go (v :: acc) rest
+                      | Error e -> Error e)
+                in
+                go [] xs
+            | None -> Error "turn_input: missing field `content`"
+            | Some _ ->
+                Error "invalid type for `content`, expected a sequence"
+          in
+          let* client_id =
+            match J.find "client_id" payload with
+            | None -> Error "turn_input: missing field `client_id`"
+            | Some J.Null -> Ok None
+            | Some (J.String s) -> Ok (Some s)
+            | Some _ ->
+                Error "invalid type for `client_id`, expected a string"
+          in
+          Ok (Turn_input_user_input { content; client_id }))
+      | "ResponseItem" ->
+          Result.map
+            (fun item -> Turn_input_response_item item)
+            (Models.response_item_of_json payload)
+      | "AnnotatedResponseItem" ->
+          Result.map
+            (fun annotated -> Turn_input_annotated_response_item annotated)
+            (annotated_response_item_of_json payload)
+      | "InterAgentCommunication" ->
+          Result.map
+            (fun communication ->
+              Turn_input_inter_agent_communication communication)
+            (Proto.inter_agent_communication_of_json_result payload)
+      | other ->
+          Error
+            (Printf.sprintf
+               "unknown variant `%s` for turn_input, expected one of \
+                `UserInput`, `ResponseItem`, `AnnotatedResponseItem`, \
+                `InterAgentCommunication`"
+               other))
+  | J.Object _ ->
+      Error "turn_input: externally tagged enum expects exactly one variant key"
+  | _ -> Error "turn_input: expected externally tagged object"
 
 type responses_api_client_metadata_update = {
   replacement : (string * string) list option;

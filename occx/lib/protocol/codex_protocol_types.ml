@@ -5598,11 +5598,15 @@ let turn_attribution_of_json_result j =
   in
   let* _ = req_string_field_r ctx j "turn_id" in
   let* _ = default_opt_string_field_r ctx j "client_turn_id" in
-  let* _ = default_opt_string_field_r ctx j "turn_trigger" in
-  let* _ = default_opt_string_field_r ctx j "parent_turn_id" in
+  (* Round 67: only client_turn_id carries #[serde(default)]
+     upstream; turn_trigger / parent_turn_id /
+     initiating_agent_path / root_turn_id are required Option
+     fields, so absence is a missing-field error, not None. *)
+  let* _ = req_opt_string_field_r ctx j "turn_trigger" in
+  let* _ = req_opt_string_field_r ctx j "parent_turn_id" in
   let* _ =
     match J.find "initiating_agent_path" j with
-    | None -> Ok None
+    | None -> Error "turn_attribution: missing field `initiating_agent_path`"
     | Some J.Null -> Ok None
     | Some (J.String s) -> (
         match agent_path_of_string_r s with
@@ -5610,7 +5614,7 @@ let turn_attribution_of_json_result j =
         | Error e -> Error e)
     | Some _ -> Error "turn_attribution.initiating_agent_path: expected string"
   in
-  let* _ = default_opt_string_field_r ctx j "root_turn_id" in
+  let* _ = req_opt_string_field_r ctx j "root_turn_id" in
   Ok (turn_attribution_of_json j)
 
 let turn_started_event_of_json_result j =
