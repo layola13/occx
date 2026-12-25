@@ -86,6 +86,7 @@
   codex_cli_live_test_helper_postfix_surface
   codex_cli_live_test_helper_named_entry_surface
   codex_cli_live_test_helper_pattern_surface
+  codex_cli_live_test_helper_block_surface
   codex_cli_subcommand_driver codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))

@@ -163,6 +163,8 @@ module Live_test_helper_named_entry_surface =
   Codex_cli_live_test_helper_named_entry_surface
 module Live_test_helper_pattern_surface =
   Codex_cli_live_test_helper_pattern_surface
+module Live_test_helper_block_surface =
+  Codex_cli_live_test_helper_block_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

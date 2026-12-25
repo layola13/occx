@@ -7808,3 +7808,101 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.  Pattern
 heads, forms and counts only, no string or fixture
 values.
+
+## Completeness deepening round 52: live-test helper-body brace-block surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-51 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry and pattern surfaces,
+but no round extracted the brace blocks the 141
+helper fns themselves spell -- every if/else/for/
+while/loop/match/arm/closure/async/unsafe/let-else/
+plain/macro/impl block, each previously counted only
+as the keyword, pattern or closure of its own
+round's taxonomy (round 36 kept the branching
+keywords, round 46 the closures, round 51 the arm
+patterns).  Independently re-extracted from upstream
+52baeae over all 67 live-test .rs files (string/
+comment/raw-string aware, nested fn bodies excluded
+from their parent and counted in their own row,
+closure bodies included, attribute spans excluded;
+the fn census reconciles exactly 565 = 424 cases +
+141 helpers, the row set and order equal the
+round-20 Helper_fn set and the round-51 rows with
+async agreement): 380 entries in 53 helpers, the
+other 88 spelling no brace block in-body.  Async-led:
+33 of 55 async helpers carry 305 entries against 20
+of 86 sync carrying 75.  Domains integration 329/34,
+exec 34/11, support 11/5, doctor 6/3; 39 files
+define helpers, 21 carry entries; max 123 in
+daemon_startup, then worktree_start_and_fork 99 --
+the two hold 222 of the 380.  If_block 193 in 34
+(plain 61, has-else 74, else-if 33, and 34, negated
+23, let 18, matches 16, or 12, cfg 6), Else_block 41
+in 10, For_block 25 in 14 (array-literal iterable
+17), Closure_block 25 in 8, Async_block 17 in 11,
+Arm_block 16 in 7 (select parent 10, match parent
+6), Match_block 15 in 10 (arms 2/3/4 as 8/5/2),
+Let_else_block 14 in 8 (Some 9, Ok 4, array 1;
+diverge continue 6, return/break 3 each,
+anyhow::bail/ensure 1 each), Loop_block 10 in 7,
+While_block 9 in 7 (negated 6, let 3), Macro_block 8
+in 6 (select 7, allow_duplicates 1), Plain_block 4
+in 3, Unsafe_block 2 in 2, Impl_block 1 (Drop).
+42 distinct subjects, if 193 the mode, 21
+singletons; 62 distinct details, cond:plain 61 the
+mode; brace depth 0 holds 120, 1 holds 117, 2 holds
+54, 3 holds 23, 4 holds 33, 5 holds 20, 6/7 hold 6
+each, 8 holds 1.  Deepened in
+codex_cli_live_test_helper_block_surface (1,242
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,823 + 20 = 1,843 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli52).  Goldens pin every kind, subject
+and flag shape, the exact round-20/round-51 row-set
+and order equality and async agreement, per-domain
+splits and depths.
+
+Recheck of rounds 36/44/46/50/51 against this
+extractor (registered, earlier rounds not rewritten):
+the 487 opening braces reconcile exactly as 380
+block entries + 76 json! object braces + 27
+struct-literal braces + 1 struct-pattern brace + 1
+insta settings brace + 1 use-group brace + 1
+nested-fn brace; the 196 if keywords as 193 If_block
+plus round 36's 3 guard ifs, the 88 else keywords as
+41 Else_block + 33 else-if heads + 14 Let_else_block;
+round 36's If/For/While/Loop/Match/Let_else counts
+and every condition flag reproduce term for term,
+round 44/50's 28 struct owner spans as the excluded
+27 + 1 struct braces, round 46's 119 closures as 25
+Closure_block plus 94 expression bodies, round 51's
+39 match-arm and 14 select-arm patterns as the
+parents of the 6 + 10 Arm_block entries and its 19
+if-let patterns inside the 18 let-flagged If_block
+entries.  The漏登记 is the block layer itself: 380
+blocks no round registered as a surface, in
+particular the 41 else blocks, the 17 async blocks
+and the 16 arm blocks.  No production deviation
+found this round (test-only surface, no production
+cli code touched).  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper block data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Introducers, forms and counts only, no string or
+fixture values.
