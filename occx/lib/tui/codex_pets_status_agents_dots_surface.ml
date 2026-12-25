@@ -78,7 +78,12 @@ let compose_model_display model_name entries =
    | None -> ());
   (match find "reasoning summaries" with
    | Some summary ->
-       let summary = String.trim summary in
+       (* Rust str::trim (Unicode White_Space), not
+          OCaml String.trim (ASCII only), matching
+          status/helpers.rs compose_model_display. *)
+       let summary =
+         Codex_markdown_table_render.trim_whitespace summary
+       in
        let lowered = String.lowercase_ascii summary in
        if lowered = "none" || lowered = "off" then
          details := !details @ [ "summaries off" ]

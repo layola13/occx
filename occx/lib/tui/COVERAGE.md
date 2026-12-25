@@ -7742,3 +7742,51 @@ exactly as upstream.  selftest +1 check (attribute ide
 context markdown render surface; 585 checks ok).  ococ
 overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Attribute-occurrence round sixteen (tui line, 2026-12-25)
+
+Completeness deepening round fifty-four.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+fifty-three's markdown_render_tests.rs:1397 #[test]
+(markdown_render_tests.rs:1423 #[test] ..
+startup_draft_tests.rs:700 #[tokio::test]; test 366,
+tokio::test 169, cfg 124, path 39, derive 1,
+cfg_attr 1) in
+codex_attribute_markdown_render_to_startup_draft_surface
+(913 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry (the
+markdown_render_to_table_detect module goes
+1,039 -> 339).  It pins the 535 harness fn names
+(file_link_keeps_absolute_paths_outside_cwd ..
+startup_draft_does_not_turn_a_standalone_enter_into_a_newline_at_handoff),
+the 13 tokio runtime arguments (eight start_paused,
+five multi_thread with two worker threads), the cfg
+census (121 cfg(test) of which 16 inner #![cfg(test)],
+plus unix 2 and the all(test, target_os = "macos")
+gate), the 39 path redirects (the named-session,
+onboarding, pets, recap, resume-picker, session,
+sidebar and startup-draft test-module tables), the
+single derive trait list (Debug, on the pager-overlay
+transcript TestCell) and the single cfg_attr gate
+(the test-gated Debug/PartialEq derive on the
+resume-picker Row).  Attribute residual
+2,427 -> 1,727 of 11,877 (10,150 embodied).  Census
+registry pins updated (embodied/residual by head,
+residual module counts 0/0/0/0/0/339/1119/269).
+
+Production deviation fixed:
+Codex_pets_status_agents_dots_surface
+.compose_model_display trimmed the reasoning-summaries
+value with OCaml String.trim (ASCII whitespace only)
+-- it now follows status/helpers.rs
+compose_model_display, where Rust str::trim (Unicode
+White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+the none/off and emptiness checks, so an NBSP-only
+summaries value is dropped and NBSP / ideographic-space
+padding around none yields summaries off exactly as
+upstream.  selftest +1 check (attribute markdown
+render startup draft surface; 614 checks ok).  ococ
+overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

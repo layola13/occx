@@ -5083,6 +5083,9 @@ let () =
   check "attribute ide context markdown render surface"
     Codex_attribute_ide_context_to_markdown_render_surface
     .attribute_ide_context_markdown_render_pin;
+  check "attribute markdown render startup draft surface"
+    Codex_attribute_markdown_render_to_startup_draft_surface
+    .attribute_markdown_render_startup_draft_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
