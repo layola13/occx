@@ -3868,7 +3868,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2076 && V.blocked_count = 1343
+     (V.consistent_count = 2124 && V.blocked_count = 1295
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -22518,6 +22518,264 @@ for line in sys.stdin:
         "memory import requires at least one selected memory"
         memory_empty));
 
+
+  (* deepening round 39: mcp status/resource/resume core *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_mcp_status_resource_resume_semantics
+   in
+   check_eq "deepening39 modules transcribed" "6"
+     (string_of_int (List.length T.transcribed_modules));
+   check "status detail inventory calls codex_apps templates skip"
+     (T.effective_detail None = T.Full
+      && T.inventory_calls ~server_name:"widget"
+           (Some T.Tools_and_auth_only)
+         = [ "tools/list" ]
+      && T.inventory_calls ~server_name:"widget" None
+         = [ "tools/list"; "resources/list";
+             "resources/templates/list" ]
+      && T.inventory_calls ~server_name:"codex_apps" (Some T.Full)
+         = [ "tools/list"; "resources/list" ]
+      && T.status_resource_templates ~server_name:"codex_apps"
+           (Some T.Full) [ "t" ] = []
+      && T.status_resources ~server_name:"some-server"
+           (Some T.Tools_and_auth_only) [ "r" ] = []);
+   check "status connection reuse fixed auth vs stored oauth"
+     (T.status_initialize_delta ~fixed_authorization:true
+        ~server_name_selected:false = 0
+      && T.status_initialize_delta ~fixed_authorization:false
+           ~server_name_selected:false = 1
+      && T.status_initialize_delta ~fixed_authorization:false
+           ~server_name_selected:true = 0);
+   check "status pagination discovers only requested page"
+     (T.status_page [ "first"; "last" ] ~cursor:None ~limit:(Some 1)
+      = ([ "first" ], Some "1")
+      && T.status_page [ "first"; "last" ] ~cursor:(Some "1")
+           ~limit:(Some 1) = ([ "last" ], None)
+      && T.status_page [ "first"; "last" ] ~cursor:(Some "2")
+           ~limit:(Some 1) = ([], None)
+      && T.status_page [ "a"; "b" ] ~cursor:None ~limit:None
+         = ([ "a"; "b" ], None));
+   check "connector filter both meta spellings unknown empties"
+     (let tool name a b : T.status_tool =
+        { tool_name = name; connector_id_meta = a;
+          connector_id_camel_meta = b }
+      in
+      List.map
+        (fun (t : T.status_tool) -> t.tool_name)
+        (T.filter_tools_by_connector ~connector_id:(Some "finder")
+           [ tool "search" (Some "finder") None;
+             tool "open" None (Some "finder");
+             tool "send" (Some "mail") None; tool "other" None None ])
+      = [ "search"; "open" ]
+      && T.filter_tools_by_connector ~connector_id:(Some "unknown")
+           [ tool "search" (Some "finder") None ] = []);
+   check "desktop socket gate and header forwarding"
+     (T.desktop_socket_admitted ~server_name:"codex_app"
+        ~authorization:(Some "Bearer x")
+      && not
+           (T.desktop_socket_admitted ~server_name:"codex_app"
+              ~authorization:None)
+      && not
+           (T.desktop_socket_admitted ~server_name:"other"
+              ~authorization:(Some "Bearer x"))
+      && T.desktop_forwarded_headers
+           ~authorization:(Some "Bearer configured")
+           ~helper_headers:
+             [ ("Authorization", "Bearer helper");
+               ("X-Extra", "from-helper");
+               ("Proxy-Authorization", "Basic test-proxy") ]
+         = [ ("authorization", "Bearer configured");
+             ("x-extra", "from-helper") ]);
+   check "oauth managed gate and cimd selection completion"
+     (match T.oauth_login_gate ~disabled_by_managed_requirements:true with
+      | Error (_, msg) ->
+          msg = "MCP server is disabled by managed requirements"
+          && not (T.oauth_helper_runs
+                    ~disabled_by_managed_requirements:true)
+          && T.cimd_selected ~metadata_issuer:None
+               ~cimd_supported:true
+          && T.cimd_registrations ~metadata_issuer:None
+               ~cimd_supported:true = 0
+          && T.cimd_client_id "cb1"
+             = "https://chatgpt.com/oauth/codex/cb1/client.json"
+          && T.oauth_token_authorization ~auth_method_none:true = None
+          && (T.cimd_completion ~name:"cimd" ~login_id:"l1")
+               .T.completion_success
+          && T.reloaded_mcp_authorization "tok" = "Bearer tok"
+      | Ok () -> false);
+   check "status row raw names origin auth degraded capabilities"
+     (T.http_origin "http://127.0.0.1:9/mcp?mode=view"
+      = "http://127.0.0.1:9"
+      && T.auth_status_of ~fixed_authorization:true
+           ~stored_oauth:false = T.Bearer_token
+      && T.auth_status_of ~fixed_authorization:false
+           ~stored_oauth:false = T.Auth_unsupported
+      && T.plugin_id_of ~plugin_name:(Some "sample")
+           ~marketplace:(Some "debug") = Some "sample@debug"
+      && T.plugin_id_of ~plugin_name:None ~marketplace:None = None
+      && T.standalone_runtime_status = None
+      && (T.degraded_status
+            ~tools_error:"tool discovery unavailable")
+           .T.degraded_capabilities_retained
+      && T.startup_failed_tools_error "boom"
+         = "MCP startup failed: boom");
+   check "status config source runtime replacement disconnected"
+     (T.status_config_servers ~thread_id:None ~global_servers:[]
+        ~project_servers:[ "project-server" ] = []
+      && T.status_config_servers ~thread_id:(Some "t1")
+           ~global_servers:[] ~project_servers:[ "project-server" ]
+         = [ "project-server" ]
+      && T.thread_runtime_status ~enabled:true
+           ~same_registration:true ~connected:true = Some T.Connected
+      && T.thread_runtime_status ~enabled:false
+           ~same_registration:true ~connected:false = Some T.Disabled
+      && T.thread_runtime_status ~enabled:true
+           ~same_registration:false ~connected:true = None
+      && T.runtime_status_after_transport_exit T.Connected = T.Failed
+      && T.dormant_thread_runtime_status ~connected_thread:false
+         = Some T.Not_started
+      && T.dormant_thread_process_starts ~connected_threads:2 = 1
+      && T.fresh_server_runtime_status = None);
+   check "same named environment selection routing unknown"
+     (let regs : T.registration list =
+        [ { registration_name = "notes";
+            registration_environment_id = Some "env-a" };
+          { registration_name = "notes";
+            registration_environment_id = Some "env-b" } ]
+      in
+      (match
+         T.select_registration regs ~server_name:"notes"
+           ~environment_id:None
+       with
+       | Some r -> r.T.registration_environment_id = Some "env-a"
+       | None -> false)
+      && (match
+            T.environment_call_outcome regs ~server_name:"notes"
+              ~environment_id:(Some "env-b")
+          with
+          | Ok r -> r.T.registration_environment_id = Some "env-b"
+          | Error _ -> false)
+      && (match
+            T.environment_call_outcome regs ~server_name:"notes"
+              ~environment_id:(Some "missing")
+          with
+          | Error (-32603, msg) -> msg = "unknown MCP server 'notes'"
+          | _ -> false)
+      && T.selected_read_runtime_status = Some T.Connected);
+   check "resource meta target reserved keys elicitation thread"
+     (T.resource_read_meta ~caller_meta:[ ("example/trace", Some "v") ]
+        ~target:
+          (Some
+             { T.target_connector_id = "calendar";
+               target_link_id = None })
+      = [ ("example/trace", Some "v");
+          ("connector_id", Some "calendar"); ("link_id", None) ]
+      && T.resource_read_meta ~caller_meta:[] ~target:None = []
+      && (match T.validate_resource_meta_keys [ "connector_id" ] with
+          | Error (-32600, _) -> true
+          | _ -> false)
+      && (match T.validate_resource_meta_keys [ "_codex_apps" ] with
+          | Error (-32600, _) -> true
+          | _ -> false)
+      && T.validate_resource_meta_keys [ "example/trace" ] = Ok ()
+      && T.resource_elicitation_route ~thread_id:None
+         = T.Decline_without_thread
+      && (match
+            T.resource_read_thread_gate
+              ~thread_id:(Some "missing") ~thread_known:false
+          with
+          | Error (-32600, msg) -> msg = "thread not found: missing"
+          | _ -> false)
+      && T.resource_read_origin_call_id None = None);
+   check "resource protocol error preserved unknown server"
+     (let error : T.protocol_error =
+        { error_code = -32042;
+          error_message = "resource authorization required";
+          error_data_keys = [ "uri"; "protocolVersion"; "_meta" ] }
+      in
+      T.preserve_protocol_error error = error
+      && (match
+            T.resource_read_server_outcome ~known_server:false
+              ~server_name:"missing"
+          with
+          | Error (-32603, msg) ->
+              msg = "unknown MCP server 'missing'"
+          | _ -> false));
+   check "cloud skills gate local missing provider legacy"
+     (not
+        (T.cloud_skills_exposed ~local_executor:true
+           ~cloud_provider:true ~cloud_skills_enabled:true)
+      && not
+           (T.cloud_skills_exposed ~local_executor:false
+              ~cloud_provider:false ~cloud_skills_enabled:true)
+      && not
+           (T.cloud_skills_exposed ~local_executor:false
+              ~cloud_provider:true ~cloud_skills_enabled:false)
+      && T.cloud_skills_exposed ~local_executor:false
+           ~cloud_provider:true ~cloud_skills_enabled:true
+      && T.cloud_skills_resource_calls ~exposed:false = 0);
+   check "resume revalidation mutation matrix reloads loaded"
+     (T.resume_outcome T.Archive = T.Resume_rejected_removed
+      && T.resume_outcome T.Duplicate_resume
+         = T.Resume_rejoins_existing
+      && T.resume_config_loads T.Unchanged = 1
+      && T.resume_reloads_config T.Git_metadata
+      && T.resume_reloads_config T.Project_deletion
+      && T.resumed_project_id T.Project_deletion
+           ~project_id:(Some "p1") = None
+      && T.resumed_project_id T.Git_metadata ~project_id:(Some "p1")
+         = Some "p1"
+      && T.resumed_git_branch T.Git_metadata
+           ~updated_branch:(Some "feature/updated-during-resume")
+         = Some "feature/updated-during-resume"
+      && not (T.resume_recreates_rollout T.Delete)
+      && T.archived_rollout_exists T.Archive
+      && not (T.archived_rollout_exists T.Delete)
+      && T.loaded_threads_after_resume T.Archive ~thread_id:"t1" = []
+      && T.loaded_threads_after_resume T.Unchanged ~thread_id:"t1"
+         = [ "t1" ]
+      && T.resume_exclude_turns T.Paginated_history
+      && not (T.resume_exclude_turns T.Legacy_history)
+      && T.resumed_workspace_roots ~latest_saved_roots:[] = []));
+  (* deepening39 production feed: status pagination/filter and
+     resource/read reserved-meta + unknown-thread gates *)
+  (let session39 = S.create_session test_config in
+   ignore
+     (feed session39
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest","title":null,"version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session39 {|{"method":"initialized"}|});
+   let contains needle lines =
+     List.exists
+       (fun line ->
+         let rec go i =
+           i + String.length needle <= String.length line
+           && (String.sub line i (String.length needle) = needle
+               || go (i + 1))
+         in
+         go 0)
+       lines
+   in
+   let reserved =
+     feed session39
+       {|{"id":2,"method":"mcpServer/resource/read","params":{"server":"codex_apps","uri":"test://x","_meta":{"connector_id":"spoofed"}}}|}
+   in
+   let unknown_thread =
+     feed session39
+       {|{"id":3,"method":"mcpServer/resource/read","params":{"server":"codex_apps","uri":"test://x","threadId":"00000000-0000-4000-8000-000000000000"}}|}
+   in
+   let status_page =
+     feed session39
+       {|{"id":4,"method":"mcpServerStatus/list","params":{"cursor":"2","limit":1}}|}
+   in
+   check "resource read reserved meta rejected -32600 naming key"
+     (contains {|"code":-32600|} reserved
+      && contains "connector_id" reserved);
+   check "resource read unknown thread thread-not-found first"
+     (contains "thread not found" unknown_thread);
+   check "status list cursor past end empty page no next cursor"
+     (contains {|"data":[]|} status_page
+      && contains {|"nextCursor":null|} status_page));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

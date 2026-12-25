@@ -4357,25 +4357,96 @@ let dispatch ctx id wire raw_params =
       empty id
   (* --- MCP methods (mcp_processor.rs) --- *)
   | "mcpServerStatus/list" ->
-      let data =
-        List.map (Mcp_client.status_json ctx.mcp_registry)
+      (* mcp_processor.rs: serverName/environmentId select
+         registrations (same-named environments stay separate),
+         connectorId filters tools, cursor/limit page over
+         registrations with a decimal-offset nextCursor; only the
+         requested page is discovered. *)
+      let server_name = str_field params "serverName" in
+      let environment_id = str_field params "environmentId" in
+      let connector_id = str_field params "connectorId" in
+      let selected =
+        List.filter
+          (fun (name, (config : Mcp.mcp_server_config)) ->
+            (server_name = None || server_name = Some name)
+            && (environment_id = None
+               || environment_id = Some config.Mcp.environment_id))
           ctx.mcp_registry.Mcp_client.configs
       in
+      let offset =
+        match str_field params "cursor" with
+        | None -> 0
+        | Some cursor ->
+            Option.value (int_of_string_opt cursor) ~default:0
+      in
+      let remaining =
+        List.filteri (fun index _ -> index >= offset) selected
+      in
+      let page, next_cursor =
+        match int_field params "limit" with
+        | None -> (remaining, J.Null)
+        | Some limit ->
+            let page =
+              List.filteri (fun index _ -> index < limit) remaining
+            in
+            let next =
+              if offset + List.length page < List.length selected then
+                J.String (string_of_int (offset + List.length page))
+              else J.Null
+            in
+            (page, next)
+      in
+      let data =
+        List.map
+          (Mcp_client.status_json ?connector_id ctx.mcp_registry)
+          page
+      in
       ok id
-        (J.Object [ ("data", J.Array data); ("nextCursor", J.Null) ])
+        (J.Object [ ("data", J.Array data); ("nextCursor", next_cursor) ])
   | "mcpServer/resource/read" -> (
-      match (str_field params "server", str_field params "uri") with
-      | Some server, Some uri -> (
-          match Hashtbl.find_opt ctx.mcp_registry.Mcp_client.clients server with
-          | Some client -> (
-              match Mcp_client.read_resource client ~uri with
-              | Ok result -> ok id result
-              | Error e -> invalid id (Mcp_client.error_string e))
-          | None ->
-              [ respond_error id
-                  (R.internal_error
-                     (Printf.sprintf "unknown MCP server '%s'" server)) ])
-      | _ -> invalid id "missing field `server`/`uri`")
+      (* mcp_processor.rs: unknown threadId fails thread-not-found
+         before server lookup; reserved _meta keys (connector_id,
+         link_id, _codex_apps) are rejected -32600 naming the key
+         before dispatch. *)
+      let thread_gate =
+        match str_field params "threadId" with
+        | None -> Ok ()
+        | Some thread_id -> (
+            match Store.find ctx.store thread_id with
+            | Some _ -> Ok ()
+            | None ->
+                Error
+                  (Printf.sprintf "thread not found: %s" thread_id))
+      in
+      let reserved_meta_key =
+        match J.find "_meta" params with
+        | Some (J.Object fields) ->
+            List.find_opt
+              (fun key -> List.mem_assoc key fields)
+              [ "connector_id"; "link_id"; "_codex_apps" ]
+        | _ -> None
+      in
+      match (thread_gate, reserved_meta_key) with
+      | Error message, _ -> invalid id message
+      | Ok (), Some key ->
+          invalid id (Printf.sprintf "_meta key %s is reserved" key)
+      | Ok (), None -> (
+          match (str_field params "server", str_field params "uri") with
+          | Some server, Some uri -> (
+              match
+                Hashtbl.find_opt ctx.mcp_registry.Mcp_client.clients
+                  server
+              with
+              | Some client -> (
+                  match Mcp_client.read_resource client ~uri with
+                  | Ok result -> ok id result
+                  | Error e -> invalid id (Mcp_client.error_string e))
+              | None ->
+                  [ respond_error id
+                      (R.internal_error
+                         (Printf.sprintf "unknown MCP server '%s'"
+                            server)) ])
+          | _ -> invalid id "missing field `server`/`uri`"))
   | "mcpServer/tool/call" -> (
       match Mcp.mcp_server_tool_call_params_of_json raw_params with
       | Error message -> invalid id message

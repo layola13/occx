@@ -558,7 +558,32 @@ let close_all registry =
   Hashtbl.iter (fun _ client -> close client) registry.clients;
   Hashtbl.clear registry.clients
 
-let status_json registry (name, (config : Mcp.mcp_server_config)) =
+(* connectorId filter (mcp_processor.rs): keep only tools whose
+   _meta carries the connector under connector_id or connectorId;
+   an unknown connector empties the map, the row stays. *)
+let tool_matches_connector connector_id (t : Mcp.mcp_tool) =
+  match connector_id with
+  | None -> true
+  | Some connector_id -> (
+      match t.Mcp.meta with
+      | None -> false
+      | Some meta ->
+          J.string_field "connector_id" meta = Some connector_id
+          || J.string_field "connectorId" meta = Some connector_id)
+
+let http_origin_of_url url =
+  match String.index_opt url '/' with
+  | None -> url
+  | Some first -> (
+      let rest_start = first + 2 in
+      if rest_start > String.length url then url
+      else
+        match String.index_from_opt url rest_start '/' with
+        | Some slash -> String.sub url 0 slash
+        | None -> url)
+
+let status_json ?connector_id registry
+    (name, (config : Mcp.mcp_server_config)) =
   let client = Hashtbl.find_opt registry.clients name in
   let tools =
     match Hashtbl.find_opt registry.tools_cache name with
@@ -574,13 +599,25 @@ let status_json registry (name, (config : Mcp.mcp_server_config)) =
                        J.opt_string t.Mcp.description );
                      ("inputSchema", t.Mcp.input_schema);
                    ] ))
-             tools)
+             (List.filter (tool_matches_connector connector_id) tools))
     | None -> J.Object []
   in
-  let http_url =
+  let http_url, http_origin, auth_status =
     match config.Mcp.transport with
-    | Mcp.Streamable_http { url; _ } -> J.String url
-    | Mcp.Stdio _ -> J.Null
+    | Mcp.Streamable_http { url; http_headers; _ } ->
+        let has_authorization =
+          match http_headers with
+          | Some headers ->
+              List.exists
+                (fun (header, _) ->
+                  String.lowercase_ascii header = "authorization")
+                headers
+          | None -> false
+        in
+        ( J.String url,
+          J.String (http_origin_of_url url),
+          if has_authorization then "bearerToken" else "unsupported" )
+    | Mcp.Stdio _ -> (J.Null, J.Null, "unsupported")
   in
   J.Object
     [
@@ -595,7 +632,7 @@ let status_json registry (name, (config : Mcp.mcp_server_config)) =
            else if client = None then "notStarted"
            else "connected") );
       ("pluginId", J.Null);
-      ("httpOrigin", J.Null);
+      ("httpOrigin", http_origin);
       ("httpUrl", http_url);
       ( "serverInfo",
         match client with
@@ -610,5 +647,5 @@ let status_json registry (name, (config : Mcp.mcp_server_config)) =
       ("toolsError", J.Null);
       ("resources", J.Array []);
       ("resourceTemplates", J.Array []);
-      ("authStatus", J.String "unsupported");
+      ("authStatus", J.String auth_status);
     ]

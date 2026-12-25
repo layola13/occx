@@ -107,6 +107,7 @@
   codex_appserver_thread_sample_prediction_semantics
   codex_appserver_thread_turn_settings_metadata_semantics
   codex_appserver_external_import_thread_delete_project_semantics
+  codex_appserver_mcp_status_resource_resume_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

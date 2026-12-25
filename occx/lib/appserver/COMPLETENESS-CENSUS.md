@@ -423,3 +423,21 @@ all 300 inventory modules stay Partial, census verdicts advance
 blocked (46 blocked -> consistent, 0 real differences).  Live
 core turn/sqlite/rollout/model execution stays behind these
 decisions.
+Deepening round 39 (mcp status/resource/resume): executable
+decision core for 27 of 29 blocked mcp_server_status.rs and 21 of
+22 blocked mcp_resource.rs entries in
+`codex_appserver_mcp_status_resource_resume_semantics.ml` (detail/
+inventory calls, connection reuse, page-only discovery, connector
+filtering, desktop-socket and OAuth/CIMD gates, raw-name/origin/
+auth/degraded row projection, config source, runtime replacement/
+disconnect/dormant/fresh-server rules, same-named environment
+selection, resource meta/target/reserved-key/protocol-error/
+elicitation/thread gates, cloud-skills gate, resume revalidation
+matrix); generic-note modules stay 0, all 300 inventory modules
+stay Partial, census verdicts advance 2,076 consistent / 1,343
+blocked -> 2,124 consistent / 1,295 blocked (48 blocked ->
+consistent, 0 real differences).  The 3 live timing/concurrency
+entries (independent startup durations, live-stdio metadata wait,
+metadata/MCP during unrelated resume config load) stay blocked;
+live MCP/OAuth/stdio/executor/model/rollout execution stays behind
+these decisions.

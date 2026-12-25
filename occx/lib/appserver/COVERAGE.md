@@ -6332,3 +6332,80 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 16 new deepening38 pins (13 semantic + 3 production
   feed); full appserver selftest 976 checks, 0 failures (dune -j 2,
   unique build dir and TMPDIR under ~/workspace/.tmp-cache/appserver37).
+
+### Completeness deepening round 39 (mcp status/resource/resume; appserver round38 dispatch)
+
+- New `codex_appserver_mcp_status_resource_resume_semantics.ml`:
+  executable decision core for 48 blocked entries across
+  `mcp_server_status.rs` (27 of 29) and `mcp_resource.rs` (21 of
+  22): detail default Full, ToolsAndAuthOnly skipping
+  resources/templates inventory (slow-inventory), Full codex_apps
+  template skip with resources still listed, bulk-vs-named
+  connection reuse (fixed Authorization reuses, stored-OAuth
+  authority re-initializes per bulk read), cursor/limit paging
+  discovering only the requested page (decimal-offset nextCursor,
+  past-end empty), connectorId tool filtering over both
+  connector_id/connectorId _meta spellings with unknown-connector
+  emptying, desktop-socket gate (codex_app + configured
+  Authorization only, helper cannot authorize, other server
+  rejected before any socket request, configured Authorization
+  wins, Proxy-Authorization stripped), OAuth managed-requirements
+  rejection before the headers helper runs, issuerless CIMD
+  callback-specific client id with zero DCR registrations, S256,
+  token client_id/code_verifier without Authorization, completion
+  shape and Bearer reload, raw server/tool names, broken-row and
+  degraded-capabilities-retained projections, httpOrigin vs full
+  httpUrl with Debug redaction, pluginId, auth status derivation,
+  threadless-global vs thread project-local config source,
+  thread runtime connected/disabled with same-name replacement
+  dropping to none, disconnected stdio connected->failed,
+  dormant-thread notStarted reuse with one process start, fresh
+  server discovery during startup without restart, same-named
+  environment registrations keyed by (name, environmentId) with
+  first-registration default selection, unknown-environment
+  unknown-server error and selected-read connected runtime;
+  resource/read contents projection, caller _meta passthrough
+  with target connector_id/link_id injection (null link, verbatim
+  link spellings), reserved _meta keys rejected -32600 naming the
+  key before dispatch, protocol errors preserved verbatim under
+  both protocol versions, unknown server -32603, threadless
+  elicitation decline, unknown-thread thread-not-found first,
+  cloud-skills namespace gate (local executor / missing provider /
+  default-off / disabled / legacy orchestrator setting /
+  enabled-without-provider expose nothing, zero resource calls);
+  resume revalidation matrix across legacy/paginated history
+  (unchanged one config load, git/project/roots changes reload,
+  latest git/project/roots carried, archive/delete resume
+  rejected without recreating the rollout, archived copy only for
+  archive, loaded-list membership, duplicate resume rejoining,
+  path-alias canonical id).  The 3 entries whose core assertion is
+  live timing/concurrency stay blocked: independent required-server
+  startup durations, status/list waiting for live stdio metadata
+  before cached tools, and metadata/MCP requests completing while
+  an unrelated resume loads config.  Live MCP discovery, OAuth
+  endpoints, stdio processes, executor environments, model turns
+  and rollout stores stay behind these decisions.  ococ overlap
+  (JSON framing) registered only.
+- Production deviations fixed: `mcpServerStatus/list` ignored
+  serverName/environmentId/connectorId/cursor/limit and always
+  returned every row with nextCursor null; now registrations are
+  selected and paged with decimal-offset nextCursor, tools are
+  connector-filtered over both _meta spellings, and status rows
+  report derived httpOrigin and bearerToken auth status for a
+  fixed Authorization header (`codex_processors.ml`,
+  `codex_mcp_client.ml`, pinned by production feed).
+  `mcpServer/resource/read` dispatched regardless of thread or
+  _meta; now an unknown threadId fails thread-not-found first and
+  reserved _meta keys (connector_id/link_id/_codex_apps) are
+  rejected -32600 naming the key before dispatch (pinned by
+  production feed).
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,076 consistent / 1,343 blocked -> 2,124 consistent / 1,295
+  blocked (27 mcp_server_status + 21 mcp_resource entries blocked
+  -> consistent; 3 live timing/concurrency entries remain blocked,
+  0 real differences).
+- Selftest: 17 new deepening39 pins (14 semantic + 3 production
+  feed); full appserver selftest 993 checks, 0 failures (dune -j 2,
+  unique build dir and TMPDIR under ~/workspace/.tmp-cache/appserver38).
