@@ -7695,3 +7695,116 @@ upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.  Key and
 field names, owner types, value-head forms and counts
 only, no string or fixture values.
+
+## Completeness deepening round 51: live-test helper-body pattern surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-50 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator and named-entry surfaces, but no
+round extracted the patterns the 141 helper fns
+themselves spell outside a plain let binding --
+every for/if-let/while-let/let-else/match-arm/
+select-arm/matches! pattern, every closure parameter
+pattern and every destructuring let, each previously
+counted only as a shape or a subject head of its own
+round's taxonomy (round 39 kept the let forms, round
+36 the arm counts, round 46 the closure parameter
+subjects).  Independently re-extracted from upstream
+52baeae over all 67 live-test .rs files (string/
+comment/raw-string aware, nested fn bodies excluded
+from their parent and counted in their own row,
+closure bodies included, attribute spans excluded
+except the one cfg-gated match arm; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers, the
+row set and order equal the round-20 Helper_fn set
+and the round-50 rows with async agreement): 261
+entries in 48 helpers, the other 93 spelling no
+pattern beyond plain lets.  Async-led: 29 of 55 async
+helpers carry 197 entries against 19 of 86 sync
+carrying 64.  Domains integration 208/30, exec 48/14,
+support 2/1, doctor 3/3; 39 files define helpers, 22
+carry entries; max 70 in worktree_start_and_fork, then
+daemon_startup 56 -- the two hold 126 of the 261.
+Closure_param_pattern 107 in 26 (ident 92, typed 5,
+wildcard 5, tuple destructure 6; request/metric 9
+each; the 106 parameterised closures, 13 empty
+closures spelling no pattern), Match_arm_pattern 39
+in 10 (unit-path 20 plus the cfg(unix)-gated
+UnknownMethodVariant, or-pattern 8, string-literal 4,
+variant 4, wildcard/catch-all ident 1 each, no arm
+guard), For_pattern 25 in 14 (ident 15, tuple 9, the
+sole &byte ref pattern; impl Drop for excluded),
+Matches_pattern 23 in 6, all async (or-pattern 12
+incl. the 9-word command dispatch, unit-path 6,
+variant 5, one guard), If_let_pattern 19 in 10 (15
+head plus 4 let-chain, Some 16, Ok 3),
+Let_destructure_pattern 17 in 11 (tuple 16, the sole
+SpawnedProcess struct pattern fields:3+spread+mut),
+Let_else_pattern 14 in 8 (Some 9, Ok 4, the one
+[before, after] array), Select_arm_pattern 14 in 5,
+all async (ident-form 12, bytes 5, guards 2, wildcard
+and unit tuple 1 each, no else branch),
+While_let_pattern 3 in 3.  Forms ident 124, variant
+44 (every one elements:1; Some 27, Ok 15, Err 2),
+tuple 32, unit-path 27, or-pattern 20 holding 59
+alternatives, wildcard 7, string-literal 4,
+array/struct/ref 1 each.  87 distinct subjects, tuple
+32 the mode, 43 singletons; 29 distinct details,
+form:ident 119 the mode; brace depth 0 holds 86, 1
+holds 73, 2 holds 44, 3 holds 19, 4 holds 12, 5
+holds 10, 6 holds 4, 7 holds 9, 8 holds 4.  Deepened
+in codex_cli_live_test_helper_pattern_surface (1,215
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,799 + 24 = 1,823 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli51).  Goldens pin every form, subject
+and flag shape, the exact round-20/round-50 row-set
+and order equality and async agreement, per-domain
+splits and depths.
+
+Recheck of rounds 36/39/44/46/50 against this
+extractor (registered, earlier rounds not rewritten):
+the 588 let keywords reconcile exactly as round 39's
+535 plain bindings (419 plain + 98 mut + 18 wildcard,
+excluded here) plus 53 pattern entries (if-let 15,
+let-chain 4, while-let 3, let-else 14, destructure
+17), its Variant_binding 35 plus array let-else as
+the 36 refutable lets, its for 26 as 25 For_pattern
+plus the impl-for header; round 36's match 15 / 39
+arms, matches! 23, guard-if 3 (2 select guards + 1
+matches! guard) and => 54 (39 match + 14 select + 1
+insta settings arm spelling no pattern) reproduce;
+round 46's 119 closures reproduce as 107 parameter
+patterns + 13 empty - 1 two-parameter closure, its
+251 pipe tokens as 212 closure pipes + 39 or-pattern
+separators (59 alternatives of 20 or-patterns);
+round 44's tuple pattern-bind 35 sits inside the 32
+tuple patterns of all positions here against its
+let/for/closure-only census, round 50's Pattern_field
+4 as the fields:3+spread of the sole struct pattern.
+The漏登记 is the pattern layer itself: 261 patterns
+no round registered as a surface, in particular the
+39 match-arm patterns, the 20 or-patterns and the 14
+select-arm patterns.  No production deviation found
+this round (test-only surface, no production cli code
+touched).  Remaining untranscribed cli surface: none
+known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper pattern data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.  Pattern
+heads, forms and counts only, no string or fixture
+values.
