@@ -3562,6 +3562,13 @@ let () =
     (Live_test_helper_mut_surface
      .live_helper_mut_goldens_check ());
   List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper path separator surface: " ^ name)
+        ok)
+    (Live_test_helper_path_separator_surface
+     .live_helper_path_separator_goldens_check ());
+  List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;

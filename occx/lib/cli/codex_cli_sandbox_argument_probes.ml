@@ -745,4 +745,227 @@ let probes () =
         invalid_sandbox
       && is_error_with [ "-c"; "x=1"; "-a"; "bogus"; "hi" ]
            invalid_approval );
+
+    (* round 68 parameter differential probes, oracle-probed
+       against 0.164.0-alpha.9: mixed short/long duplicate
+       spellings are one occurrence, long-flag-then-flag is
+       missing value, exec rejects the long approval form,
+       unknown long/short suggestions, dash-led attached
+       values keep the dash, help/version precedence by
+       position, root help before the exec word stays root
+       help, and excess positional wording differs by level
+       (root unrecognized subcommand, exec unexpected
+       argument) *)
+    ( "sandbox short duplicate rejected",
+      is_error_with
+        [ "-s"; "read-only"; "-s"; "workspace-write"; "hi" ]
+        "the argument '--sandbox <SANDBOX_MODE>' cannot be \
+         used multiple times" );
+    ( "approval mixed duplicate rejected",
+      is_error_with
+        [ "-a"; "never"; "--ask-for-approval"; "on-request";
+          "hi" ]
+        "the argument '--ask-for-approval \
+         <APPROVAL_POLICY>' cannot be used multiple times"
+      && is_error_with [ "-a"; "never"; "-a=never"; "hi" ]
+           "cannot be used multiple times" );
+    ( "sandbox long then short duplicate rejected",
+      is_error_with
+        [ "--sandbox"; "read-only"; "-s"; "workspace-write";
+          "hi" ]
+        "cannot be used multiple times"
+      && is_error_with
+           [ "--sandbox"; "read-only"; "--sandbox=read-only";
+             "hi" ]
+           "cannot be used multiple times" );
+    ( "sandbox long then approval flag is missing sandbox",
+      is_error_with
+        [ "--sandbox"; "--ask-for-approval"; "never"; "hi" ]
+        missing_sandbox );
+    ( "approval long then sandbox flag is missing approval",
+      is_error_with
+        [ "--ask-for-approval"; "--sandbox"; "read-only";
+          "hi" ]
+        "a value is required for '--ask-for-approval \
+         <APPROVAL_POLICY>' but none was supplied" );
+    ( "exec sandbox missing value short and long",
+      is_error_with [ "exec"; "-s" ] missing_sandbox
+      && is_error_with [ "exec"; "--sandbox" ] missing_sandbox
+      && is_error_with [ "exec"; "-s"; "read-only"; "--sandbox" ]
+           missing_sandbox );
+    ( "exec long approval rejected with tip",
+      is_error_with
+        [ "exec"; "--ask-for-approval"; "never"; "hi" ]
+        "error: unexpected argument '--ask-for-approval' found"
+      && is_error_with
+           [ "exec"; "--ask-for-approval"; "never"; "hi" ]
+           "tip: to pass '--ask-for-approval' as a value, use \
+            '-- --ask-for-approval'" );
+    ( "root sandbox then exec long approval rejected",
+      is_error_with
+        [ "-s"; "read-only"; "exec"; "--ask-for-approval";
+          "never"; "hi" ]
+        "error: unexpected argument '--ask-for-approval' found" );
+    ( "unknown long suggestions sandbox config approve",
+      is_error_with [ "--sandboxx"; "read-only"; "hi" ]
+        "tip: a similar argument exists: '--sandbox'"
+      && is_error_with [ "--confi"; "a=1"; "hi" ]
+           "tip: a similar argument exists: '--config'"
+      && is_error_with [ "--approv"; "never"; "hi" ]
+           "tip: a similar argument exists: '--approve-for-me'" );
+    ( "unknown short root and exec rejected with tip",
+      is_error_with [ "-x"; "hi" ]
+        "error: unexpected argument '-x' found"
+      && is_error_with [ "exec"; "-x"; "hi" ]
+           "tip: to pass '-x' as a value, use '-- -x'" );
+    ( "attached dash sandbox approval invalid with tips",
+      is_error_with [ "-s-read-only"; "hi" ]
+        "error: invalid value '-read-only' for '--sandbox \
+         <SANDBOX_MODE>'"
+      && is_error_with [ "-s-read-only"; "hi" ]
+           "tip: a similar value exists: 'read-only'"
+      && is_error_with [ "-a-never"; "hi" ]
+           "error: invalid value '-never' for \
+            '--ask-for-approval <APPROVAL_POLICY>'"
+      && is_error_with [ "-a-never"; "hi" ]
+           "tip: a similar value exists: 'never'" );
+    ( "sandbox equal dash value invalid with tip",
+      is_error_with [ "--sandbox=-read-only"; "hi" ]
+        "error: invalid value '-read-only' for '--sandbox \
+         <SANDBOX_MODE>'"
+      && is_error_with [ "--sandbox=-read-only"; "hi" ]
+           "tip: a similar value exists: 'read-only'" );
+    ( "config second missing value root and exec",
+      is_error_with [ "-c"; "a=1"; "-c" ]
+        "error: a value is required for '--config <key=value>' \
+         but none was supplied"
+      && is_error_with [ "exec"; "-c"; "a=1"; "-c" ]
+           "error: a value is required for '--config \
+            <key=value>' but none was supplied" );
+    ( "invalid value before version or help is error",
+      is_error_with [ "-s"; "bogus"; "-V" ] invalid_sandbox
+      && is_error_with [ "-a"; "bogus"; "--help" ]
+           invalid_approval );
+    ( "help before invalid value wins root and exec",
+      help_contains [ "--help"; "-a"; "bogus" ]
+        "Usage: codex [OPTIONS] [PROMPT]"
+      && help_contains [ "exec"; "--help"; "-s"; "bogus" ]
+           "Usage: codex exec [OPTIONS] [PROMPT]" );
+    ( "root help before exec word stays root help",
+      help_contains [ "-h"; "exec" ]
+        "Usage: codex [OPTIONS] [PROMPT]"
+      && help_contains [ "--help"; "exec" ]
+           "Usage: codex [OPTIONS] [PROMPT]"
+      && not
+           (help_contains [ "-h"; "exec" ]
+              "Usage: codex exec") );
+    ( "excess positional wording differs by level",
+      is_error_with [ "-s"; "read-only"; "hi"; "extra" ]
+        "error: unrecognized subcommand 'extra'"
+      && is_error_with [ "exec"; "hi"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "separator exec prompt excess is unexpected",
+      is_error_with [ "--"; "exec"; "hi" ]
+        "error: unexpected argument 'hi' found" );
+    ( "config then defined flag is missing config",
+      is_error_with [ "-c"; "--sandbox"; "read-only"; "hi" ]
+        "error: a value is required for '--config <key=value>' \
+         but none was supplied"
+      && is_error_with [ "-c"; "-a"; "never"; "hi" ]
+           "error: a value is required for '--config \
+            <key=value>' but none was supplied" );
+    ( "all three overrides bind and each changes result",
+      one
+        [ "-s"; "workspace-write"; "-a"; "on-request"; "-c";
+          "model=x"; "hi" ]
+        "sandbox_mode"
+      = Some "workspace-write"
+      && one
+           [ "-s"; "workspace-write"; "-a"; "on-request"; "-c";
+             "model=x"; "hi" ]
+           "approval_policy"
+         = Some "on-request"
+      && one
+           [ "-s"; "read-only"; "-a"; "on-request"; "-c";
+             "model=x"; "hi" ]
+           "sandbox_mode"
+         <> one
+              [ "-s"; "workspace-write"; "-a"; "on-request";
+                "-c"; "model=x"; "hi" ]
+              "sandbox_mode"
+      && (match
+            ( parsed
+                [ "-s"; "workspace-write"; "-a"; "on-request";
+                  "-c"; "model=x"; "hi" ],
+              parsed
+                [ "-s"; "workspace-write"; "-a"; "on-request";
+                  "-c"; "model=y"; "hi" ] )
+          with
+          | Some m, Some n ->
+              Clap.get_all m "raw_overrides" = [ "model=x" ]
+              && Clap.get_all m "raw_overrides"
+                 <> Clap.get_all n "raw_overrides"
+          | _ -> false) );
+    ( "exec sandbox and config bind and change",
+      one
+        [ "exec"; "-s"; "danger-full-access"; "-c"; "a=1";
+          "hi" ]
+        "sandbox_mode"
+      = Some "danger-full-access"
+      && one [ "exec"; "-s"; "read-only"; "-c"; "a=1"; "hi" ]
+           "sandbox_mode"
+         <> one
+              [ "exec"; "-s"; "danger-full-access"; "-c"; "a=1";
+                "hi" ]
+              "sandbox_mode"
+      && (match
+            parsed
+              [ "exec"; "-s"; "danger-full-access"; "-c"; "a=1";
+                "hi" ]
+          with
+          | Some m -> Clap.get_all m "raw_overrides" = [ "a=1" ]
+          | None -> false) );
+    ( "long equal and attached forms bind same values",
+      one
+        [ "--sandbox=workspace-write";
+          "--ask-for-approval=on-request"; "hi" ]
+        "sandbox_mode"
+      = one [ "-sworkspace-write"; "-aon-request"; "hi" ]
+          "sandbox_mode"
+      && one
+           [ "--sandbox=workspace-write";
+             "--ask-for-approval=on-request"; "hi" ]
+           "approval_policy"
+         = one [ "-sworkspace-write"; "-aon-request"; "hi" ]
+             "approval_policy"
+      && one [ "-sworkspace-write"; "-aon-request"; "hi" ]
+           "sandbox_mode"
+         = Some "workspace-write" );
+    ( "root sandbox approval before exec parse and bind",
+      one [ "-s"; "read-only"; "-a"; "never"; "exec"; "hi" ]
+        "sandbox_mode"
+      = Some "read-only"
+      && one [ "-s"; "read-only"; "-a"; "never"; "exec"; "hi" ]
+           "approval_policy"
+         = Some "never"
+      && one
+           [ "-s"; "workspace-write"; "-a"; "never"; "exec";
+             "hi" ]
+           "sandbox_mode"
+         <> one
+              [ "-s"; "read-only"; "-a"; "never"; "exec"; "hi" ]
+              "sandbox_mode" );
+    ( "config short equal then separate accumulates",
+      (match parsed [ "-c=a=1"; "-c"; "b=2"; "hi" ] with
+       | Some m ->
+           Clap.get_all m "raw_overrides" = [ "a=1"; "b=2" ]
+       | None -> false)
+      && (match
+            ( parsed [ "-c=a=1"; "-c"; "b=2"; "hi" ],
+              parsed [ "-c=b=2"; "-c"; "a=1"; "hi" ] )
+          with
+          | Some m, Some n ->
+              Clap.get_all m "raw_overrides"
+              <> Clap.get_all n "raw_overrides"
+          | _ -> false) );
   ]

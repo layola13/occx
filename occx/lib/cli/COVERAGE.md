@@ -9571,3 +9571,164 @@ live-test surface); helper mut data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 68: live-test helper-body path-separator surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-67 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand,
+exclamation, angle-bracket, sigil, underscore,
+self/Self and mut surfaces, but no round registered
+the :: path separators the 141 helper fns themselves
+spell in-body -- round 58 entered the 302 single
+colons and counted the 1,206 separators outside its
+taxonomy.  This round transcribes that surface 1:1
+per helper, in body order, over all 67 live-test .rs
+files (string/comment/raw-string aware, nested fn
+bodies excluded from their parent and counted in
+their own row, closure bodies included, signature
+paths excluded; fn census reconciles exactly
+565 = 424 cases + 141 helpers, row set and order
+equal the round-20 Helper_fn set and the round-67
+rows with async agreement; extractor validated
+against known totals ? 580, ! 464, & 495, | 317,
+< 68, > 127, # 32, @ 1, 79 standalone underscores,
+57 self, 10 Self and 123 mut before use): 1,206
+entries in 125 helpers, the other 16 spelling no ::
+in-body.  Async-led by entries, sync-led by carriers:
+51 of 55 async helpers carry 800 entries against 74
+of 86 sync carrying 406.  Domains integration
+849/83, exec 241/28, support 68/9, doctor 48/5 --
+every support and doctor helper carries at least
+one; 39 files define helpers, 38 carry entries; max
+219 in worktree_start_and_fork, then 131 in
+daemon_startup -- the two hold 350 of the 1,206.
+Deepened in
+codex_cli_live_test_helper_path_separator_surface
+(1,983 lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,335 checks incl. 22 new goldens and 24 new
+parameter differential probes, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli68/tmp).  Goldens pin every kind,
+subject and shape, the exact round-20/round-67
+row-set and order equality and async agreement,
+per-domain splits and depths.  Call_separator 666 in
+119 (fs 135, String 58, Command 46; new 151, write
+63, from_utf8_lossy 38), Module_separator 204 in 58
+(std 115 -- every std separator is a module
+separator -- tokio 38; right fs 81, time 28),
+Type_separator 81 in 37 (assert_cmd 14, io 13;
+right Command 25, Error 11), Terminal_separator 104
+in 36 (anyhow 13, libc 9; following close-paren 29,
+comma 28, semi 13, gt 12), Macro_separator 44 in 14
+(serde_json::json 14, anyhow ensure/bail 14, tokio
+select 7), Pattern_separator 41 in 8 (seven enums:
+PatCredentialChange 19, WebSearchMode 8;
+fat-arrow 28, pipe 13), Turbofish_separator 35 in
+10 (collect 18, Ok 11), Variant_call_separator 22
+in 9, Struct_separator 8 in 6, Group_separator 1
+(the braced base64::{...} import; no glob ::*
+anywhere).  154 distinct subjects, fs 136 the mode;
+270 distinct details, new+next:open-paren 151 the
+mode.  Brace depth 0/1/2/3/4/5/6/7/8 as
+689/256/136/41/18/43/8/7/8, none deeper.  Kinds per
+helper: 41 one, 46 two, 14 three, 12 four, 6 five,
+3 six, daemon_startup all ten, worktree nine, 16
+none.
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes, oracle-probed
+against 0.164.0-alpha.9: mixed short/long duplicate
+-s/-a spellings are one occurrence (short-short,
+short-long, long-short, equal-form duplicates all
+cannot-be-used-multiple-times), long flag followed by
+the other defined flag is missing value both ways,
+exec sandbox missing value short and long (duplicate
+exec --sandbox missing-value precedence), exec
+rejects the long --ask-for-approval form with the
+separator tip (also after a root -s), unknown long
+suggestions --sandboxx/--confi/--approv (the last
+suggests --approve-for-me, not --ask-for-approval),
+unknown short -x root and exec with separator tip,
+dash-led attached -s-read-only/-a-never and equal
+--sandbox=-read-only keep the dash in the invalid
+value with similar-value tips, second -c missing
+value root and exec, invalid -s/-a before -V/--help
+is the error while --help first wins root and exec,
+root -h/--help before the exec word stays root help,
+excess positional wording differs by level (root
+unrecognized subcommand 'extra' against exec
+unexpected argument 'extra'), separator prompt exec
+excess is unexpected argument 'hi', -c followed by a
+defined flag is missing config, all three overrides
+bind with each value change changing the result,
+exec -s/-c bind and change, long-equal and attached
+forms bind the same -s/-a values, root -s/-a before
+exec bind, and -c=a=1 then separate -c accumulates
+in order with order-swap changing the result.
+No production deviation found this round: every
+probe matched the oracle wording, so the only
+production-adjacent change is the added probes
+pinning existing behaviour (test-only surface
+otherwise).
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 1,206 :: separators outside strings and
+comments and every one is entered -- 666 call, 285
+path-continuing (204 module + 81 type), 104 terminal,
+44 macro, 41 pattern, 35 turbofish, 22 variant call,
+8 struct, 1 group; the 889 maximal ident(::ident)+
+chains hold 1,170 of them (2 segments 650, 3
+segments 204, 4 segments 29, 5 segments 5, 6
+segments 1), the turbofish and group separators
+breaking the other 36.  No crate::, super::, self::
+or leading-:: path in-body; 24 separators sit inside
+the 12 in-body use declarations.  Recheck of rounds
+43/58/65/66/67 against this extractor (registered,
+earlier rounds not rewritten): 1,206 separators plus
+round 58's 302 single colons reproduce its 2,714
+colon characters exactly; 666 call separators plus
+the 4 path turbofish calls give 670 lowercase path
+calls against round 43's 669, the difference being a
+second serde_json::from_str turbofish call its
+extractor filed once -- registered as an
+extractor-boundary difference; the 11 Ok turbofish
+separators reproduce round 65's 11 Type_inference Ok
+entries (its prose 12 is a prose miscount, its golden
+15 = 11 type + 3 tuple + 1 variant stands); the 4
+Self subjects reproduce round 66's 2 path calls and
+2 variant patterns; row set, order and async flags
+reproduce round 67 exactly.  Extractor deviations
+found and fixed this round: pattern pipe first
+claimed the 4 wiremock::Request closure-parameter
+types, and struct brace first claimed the 7
+equality/for-loop block braces.  The path-separator
+layer is the unregistered surface: 1,206 separators
+no round registered as a surface, in particular the
+terminal type/const endings and the seven-enum
+pattern discipline.  Version drift registered, not a
+defect: the round-64 -c help-text drift (oracle
+Override a configuration value against source
+Deprecated/legacy) and the round-65/66 -c post-parse
+override validation still stand; no new drift this
+round.  Remaining untranscribed cli surface: none
+known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper path-separator data is
+upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.
