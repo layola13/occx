@@ -4451,6 +4451,13 @@ let dispatch ctx id wire raw_params =
       match Mcp.mcp_server_tool_call_params_of_json raw_params with
       | Error message -> invalid id message
       | Ok p -> (
+          (* mcp_processor.rs load_thread: unknown threadId fails
+             thread-not-found before any server lookup. *)
+          match Store.find ctx.store p.Mcp.thread_id with
+          | None ->
+              invalid id
+                (Printf.sprintf "thread not found: %s" p.Mcp.thread_id)
+          | Some _ -> (
           match
             Hashtbl.find_opt ctx.mcp_registry.Mcp_client.clients p.Mcp.server
           with
@@ -4505,7 +4512,7 @@ let dispatch ctx id wire raw_params =
                 | Error e -> invalid id (Mcp_client.error_string e))
           | None ->
               invalid id
-                (Printf.sprintf "mcp server `%s` is not connected" p.Mcp.server)))
+                (Printf.sprintf "mcp server `%s` is not connected" p.Mcp.server))))
   | "mcpServer/event/stream/start" -> (
       (* mcp_event_stream.rs (deep round): hosted-apps only,
          duplicate/limit checks with upstream wording + overload

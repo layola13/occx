@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2376 && V.blocked_count = 1043
+     (V.consistent_count = 2427 && V.blocked_count = 992
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -24069,6 +24069,186 @@ for line in sys.stdin:
       && T.round_trip_reason = "Select a workspace root"
       && T.round_trip_requested_writes = 2
       && T.resolved_arrives_before_completion));
+
+
+  (* deepening round 45: mcp elicitation/tool + dynamic tools *)
+  (let module T =
+     Codex_appserver.Codex_appserver_mcp_elicitation_tool_dynamic_semantics
+   in
+   check_eq "deepening45 modules transcribed" "3"
+     (string_of_int (List.length T.transcribed_modules));
+   check "elicitation form variants sep1034 openai capability"
+     (T.elicitation_request_kind T.Standard_form = "form"
+      && T.elicitation_request_kind T.Legacy_sep1034_form = "form"
+      && T.legacy_mode_defaults_to_form
+      && T.elicitation_request_kind T.Openai_form = "openaiForm"
+      && T.elicitation_request_kind T.Openai_elicitation_form
+         = "openaiElicitationForm"
+      && T.elicitation_server_name = "codex_apps"
+      && T.elicitation_message = "Allow this request?"
+      && T.standard_form_required_property = ("confirmed", "boolean")
+      && T.full_access_still_elicits
+      && List.length T.sep1034_defaults = 6
+      && List.assoc "reference" T.sep1034_defaults
+         = "9007199254740993"
+      && T.sep1034_required = []
+      && T.sep1034_tool_output = "legacy defaults accepted"
+      && T.openai_form_property_type = "openai/imagePicker"
+      && T.openai_form_accepted_content
+         = "{\"template\":\"monthly-review\"}"
+      && T.advertised_extension T.Openai_form
+         = Some ("openai/form", "{}")
+      && T.advertised_extension T.Openai_elicitation_form
+         = Some ("openai/elicitation", "{\"form\":{}}")
+      && T.advertised_extension T.Standard_form = None
+      && not T.openai_elicitation_also_advertises_openai_form
+      && T.capability_source = "turn_starting_connection"
+      && not T.resume_by_unsupported_client_strips_capability
+      && T.capability_follow_turn_requests = 3);
+   check "strict auto review matrix outcomes responses counts"
+     (List.length T.strict_scenarios = 16
+      && T.strict_review_outcomes T.Strict_approved = [ true ]
+      && T.strict_review_outcomes T.Strict_never = [ true ]
+      && T.strict_review_outcomes T.Strict_three_denials
+         = [ false; false; false ]
+      && T.strict_review_outcomes T.Strict_full_access = []
+      && T.strict_review_outcomes T.Strict_persistent = []
+      && T.strict_expects_user_confirmation T.Strict_approved
+      && T.strict_expects_user_confirmation T.Strict_approve_for_me
+      && not (T.strict_expects_user_confirmation T.Strict_never)
+      && not (T.strict_expects_user_confirmation T.Strict_full_access)
+      && T.strict_tool_output T.Strict_approved = "accepted"
+      && T.strict_tool_output T.Strict_app_reviewer_spoofed_id
+         = "declined"
+      && T.strict_response T.Strict_approved 0
+         = T.Strict_accept_auto_review
+      && T.strict_response T.Strict_three_denials 0
+         = T.Strict_decline_guardian_rationale
+      && T.strict_response T.Strict_full_access 0
+         = T.Strict_accept_auto_review
+      && T.strict_response T.Strict_guardian_disabled 0
+         = T.Strict_decline_unavailable
+      && T.strict_accept_meta
+         = "{\"approvals_reviewer\":\"auto_review\"}"
+      && String.length T.strict_decline_message > 50
+      && String.length T.guardian_decline_message > 100
+      && T.strict_approval_policy T.Strict_never = "never"
+      && T.strict_sandbox T.Strict_full_access
+         = "danger-full-access"
+      && not (T.strict_guardian_approval_feature
+                T.Strict_guardian_disabled)
+      && T.strict_connector_id T.Strict_app_reviewer_noncanonical_id
+         = "calendar "
+      && T.strict_connector_id T.Strict_app_reviewer_spoofed_id
+         = "another-connector"
+      && T.strict_tool_name T.Strict_app_reviewer_spoofed_action
+         = "calendar_harmless_action"
+      && not (T.strict_has_call_id_meta
+                T.Strict_app_reviewer_missing_call_id)
+      && T.strict_persist T.Strict_persistent = Some "session"
+      && T.strict_review_events T.Strict_approved = 2
+      && T.strict_review_events T.Strict_three_denials = 6
+      && T.strict_model_requests T.Strict_approved ~next_turn:false
+         = 4
+      && T.strict_model_requests T.Strict_approved ~next_turn:true
+         = 6
+      && T.strict_model_requests T.Strict_three_denials
+           ~next_turn:false = 5
+      && T.strict_turn_status T.Strict_three_denials = "interrupted"
+      && T.strict_turn_status T.Strict_never = "completed"
+      && T.strict_resolved_before_turn_completed
+      && List.assoc "connector_id" T.guardian_action_fields
+         = "calendar"
+      && List.assoc "read_only_hint" T.guardian_action_annotations);
+   check "mcp tool parallel sandbox result extensions gate"
+     (T.parallel_approval_count = 2 && T.parallel_replay_identical
+      && T.parallel_reverse_answer_routes
+      && T.parallel_echoed_ids = [ "first"; "second" ]
+      && T.sandbox_cwd_source = "thread_cwd"
+      && T.sandbox_state_keys_equal
+      && T.tool_result_content = "echo: hello from app"
+      && T.tool_result_is_error = Some false
+      && T.tool_result_meta_called_by = "mcp-app"
+      && T.session_client_extensions
+         = [ "openai/form"; "io.modelcontextprotocol/ui" ]
+      && T.session_extension_future_fields_preserved
+      && T.tool_call_unknown_thread_error "abc"
+         = "thread not found: abc"
+      && T.tool_call_thread_gate_before_server_lookup
+      && T.full_access_elicitation_round_trips ~source:T.Source_user
+           ~form_capability:true
+      && not (T.full_access_elicitation_round_trips
+                ~source:T.Source_user ~form_capability:false)
+      && not (T.full_access_elicitation_round_trips
+                ~source:T.Source_unspecified ~form_capability:true)
+      && not (T.full_access_elicitation_round_trips
+                ~source:T.Source_automation ~form_capability:true)
+      && not (T.full_access_elicitation_round_trips
+                ~source:T.Source_subagent ~form_capability:true)
+      && not T.non_full_access_elicitation_needs_capability
+      && T.elicitation_survives_runtime_refresh
+      && T.url_elicitation_id = "github-auth-123"
+      && T.url_elicitation_accept_content = None
+      && T.oversized_arguments_bytes = 262144
+      && T.persisted_mcp_arguments ~truncate_feature_enabled:true
+         = "null"
+      && T.persisted_mcp_arguments ~truncate_feature_enabled:false
+         = "verbatim"
+      && T.mid_call_read_only_hint = Some true
+      && T.mid_call_resume_item_identical
+      && T.completed_hint_preserved
+      && not T.interrupt_resume_replays_item_started
+      && T.interrupt_resume_count = 2);
+   check "dynamic isolated goal legacy hidden invalid"
+     (T.isolated_requires_developer_instructions
+      && not T.isolated_allows_environments
+      && T.isolated_review_error_code = -32600
+      && T.isolated_resume_error
+         = "cannot resume an explicitly isolated thread"
+      && T.isolated_instruction_sources = []
+      && T.isolated_reasoning_effort = None
+      && T.isolated_model_tools = [ "inspect_source" ]
+      && List.length T.isolated_developer_messages = 2
+      && not T.isolated_has_environment_context
+      && T.isolated_compaction_prompt = "builtin_summarization"
+      && T.goal_deferral_client_tool = ("function", "tool_search")
+      && List.length T.goal_deferral_namespace_tools = 4
+      && not T.goal_deferral_collision_error
+      && T.legacy_namespace_description "legacy_app"
+         = "Tools in the legacy_app namespace."
+      && not T.legacy_function_strict
+      && T.legacy_visible_tools = [ "lookup_ticket"; "lookup_status" ]
+      && T.legacy_hidden_tools = [ "update_ticket" ]
+      && T.dynamic_rejection_code = -32600
+      && T.hidden_tool_error "hidden_tool"
+         = "deferred dynamic tool must include a namespace: \
+            hidden_tool"
+      && List.length T.invalid_dynamic_tool_errors = 4);
+   check "dynamic content media code mode decoding"
+     (T.dynamic_started_status = "inProgress"
+      && T.dynamic_started_content_items = None
+      && T.dynamic_started_success = None
+      && T.dynamic_completed_success = Some true
+      && T.dynamic_completed_has_duration
+      && T.dynamic_content_model_types
+         = [ "input_text"; "input_image"; "input_audio" ]
+      && T.dynamic_image_detail = "high"
+      && T.dynamic_payload_success = None
+      && T.dynamic_media_outcome ~inline:false
+         = ("failed", Some false)
+      && T.dynamic_media_outcome ~inline:true
+         = ("completed", Some true)
+      && String.length T.remote_image_error > 30
+      && T.remote_audio_error
+         = "audio URLs must use an inline data URL"
+      && List.length T.code_mode_keys = 5
+      && not T.code_mode_native_is_error
+      && T.code_mode_dedup_drops_text_content
+      && T.code_mode_tool_error = "History unavailable"
+      && T.code_mode_request_error = "dynamic tool request failed"
+      && T.code_mode_malformed_error
+         = "dynamic tool response was invalid"
+      && T.code_mode_saved_native_success = Some true));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

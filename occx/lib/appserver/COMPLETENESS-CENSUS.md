@@ -575,3 +575,27 @@ thread/guardianReview load-thread-before-rootEvidence ordering and
 internal_error wrapping.  Live classifier/reviewer sessions, board
 database, MCP execution and sandbox enforcement stay behind these
 decisions.
+Deepening round 45 (mcp elicitation/tool, dynamic tools;
+appserver round44 dispatch): executable decision core for all 23
+blocked mcp_server_elicitation.rs, all 16 blocked mcp_tool.rs and
+all 12 blocked dynamic_tools.rs entries in
+`codex_appserver_mcp_elicitation_tool_dynamic_semantics.ml`
+(standard/legacy-SEP1034/openai-form/openai-elicitation-form round
+trips with capability advertisement and turn-starting-connection
+capability, 16-case strict-auto-review matrix with spoofed/
+disabled/forbidden/persistent decline, guardian action shape,
+review/event/request counts and three-denial interrupt, parallel
+approval replay, per-thread sandbox cwd, tool result and session
+extension shapes, full-access elicitation gate, environment-refresh
+survival, URL elicitation, oversized-argument truncation, mid-call
+hint survival, isolated dynamic tools, goal-deferral tool search,
+legacy normalization, hidden/invalid rejection, structured content
+mapping, remote-media errors, code-mode wire decoding with dedup);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 2,376 consistent / 1,043 blocked
+-> 2,427 consistent / 992 blocked (51 blocked -> consistent, 0 real
+differences).  Production deviation fixed: mcpServer/tool/call now
+loads the thread before server lookup (unknown threadId reports
+thread-not-found first).  Live MCP servers, guardian reviewer
+sessions, model turns, executor refresh and rollout persistence
+stay behind these decisions.

@@ -6682,3 +6682,49 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 9 new deepening44 pins; full appserver selftest
   1058 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/appserver43).
+
+## Deepening round 45 (mcp elicitation/tool, dynamic tools)
+
+- New `codex_appserver_mcp_elicitation_tool_dynamic_semantics.ml`
+  (3 transcribed modules): elicitation form variants (standard
+  required-boolean form in default and full access, legacy SEP-1034
+  omitted-mode defaults incl. the >2^53 reference bound, openai
+  imagePicker form, openai elicitation form with request/response
+  meta, initialize capability advertisement, openai/form capability
+  following the turn-starting connection across an unsupported
+  resume), the 16-case strict-auto-review matrix (approved/
+  approve-for-me user confirmation, never/full-access, three-denial
+  interrupt, guardian/managed disabled, managed reviewer forbidden,
+  app/tool/default reviewer-user, noncanonical/spoofed connector id,
+  spoofed action, missing call id, persistent; guardian action JSON,
+  decline messages, review-event and model-request counts), MCP tool
+  surface (parallel approval replay identical with reverse-order
+  answers, per-thread sandbox cwd replacing forged meta, direct tool
+  result shape, session client extensions with future fields,
+  full-access elicitation gate by thread source + form capability,
+  environment-runtime-refresh survival, URL elicitation, 256 KiB
+  argument truncation vs runtime opt-out, mid-call read-only hint
+  survival across read/resume and non-resurrection after interrupt),
+  and dynamic tools (isolated thread gates and ambient-instruction
+  exclusion, goal-deferral client tool_search preservation, legacy
+  normalization grouping/visibility, hidden-without-namespace and
+  invalid-input -32600 rejections, text/structured content mapping
+  with image detail high, remote image/audio model-visible errors,
+  code-mode five-key wire decoding with dedup).  Live MCP servers,
+  guardian reviewer sessions, model turns, executor refresh and
+  rollout persistence stay behind these decisions.  ococ overlap
+  (MCP client surface; no app-server elicitation/dynamic-tool
+  dispatch) registered only.
+- Production deviation fixed: `mcpServer/tool/call` now loads the
+  thread before server lookup, so an unknown threadId reports
+  invalid_request "thread not found: {id}" first, matching upstream
+  load_thread order (mirroring mcpServer/resource/read).
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,376 consistent / 1,043 blocked -> 2,427 consistent / 992
+  blocked (23 mcp_server_elicitation + 16 mcp_tool + 12
+  dynamic_tools entries blocked -> consistent, 0 real differences).
+- Selftest: 6 new deepening45 pins; full appserver selftest
+  1064 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/appserver44).
