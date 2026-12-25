@@ -2094,6 +2094,18 @@ let file_changes_of_json = function
         pairs
   | _ -> []
 
+(* Round 53 strict form: a malformed FileChange element is a
+   serde error, never silently dropped from the changes map. *)
+let file_changes_of_json_result = function
+  | J.Object pairs ->
+      map_result
+        (fun (k, v) ->
+          match Approvals.file_change_of_json v with
+          | Ok fc -> Ok (k, fc)
+          | Error e -> Error e)
+        pairs
+  | _ -> Error "file_changes: expected object"
+
 (* ---------- Request permissions / user input -------------------------- *)
 
 type permission_grant_scope = Grant_turn | Grant_session
@@ -2272,6 +2284,40 @@ let request_user_input_question_of_json j =
                     })
                   xs));
     }
+
+(* Round 53 strict form (request_user_input.rs): id/header/
+   question required strings, isOther/isSecret defaulted
+   bools, options required-but-nullable list of required
+   label/description pairs. *)
+let request_user_input_question_of_json_result j =
+  let ctx = "request_user_input_question" in
+  let* _ = req_string_r ctx j "id" in
+  let* _ = req_string_r ctx j "header" in
+  let* _ = req_string_r ctx j "question" in
+  let bool_default key =
+    match J.find key j with
+    | None -> Ok ()
+    | Some (J.Bool _) -> Ok ()
+    | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+  in
+  let* () = bool_default "isOther" in
+  let* () = bool_default "isSecret" in
+  let* options = req_field_r ctx j "options" in
+  let* () =
+    match options with
+    | J.Null -> Ok ()
+    | J.Array xs ->
+        let* _ =
+          map_result
+            (fun o ->
+              let* _ = req_string_r ctx o "label" in
+              req_string_r ctx o "description")
+            xs
+        in
+        Ok ()
+    | _ -> Error (ctx ^ ".options: expected array")
+  in
+  request_user_input_question_of_json j
 
 type request_user_input_args = {
   ruia_questions : request_user_input_question list;
@@ -2486,6 +2532,32 @@ let elicitation_request_of_json j =
            })
   | Some other -> Error (Printf.sprintf "unknown elicitation mode: %s" other)
   | None -> Error "elicitation_request: missing mode"
+
+(* Round 53 strict form (approvals.rs ElicitationRequest):
+   every variant field is a required string / JsonValue;
+   only _meta defaults. *)
+let elicitation_request_of_json_result j =
+  let ctx = "elicitation_request" in
+  let* mode = req_string_r ctx j "mode" in
+  let* () =
+    match mode with
+    | "openai/userVerification" ->
+        let* _ = req_string_r ctx j "title" in
+        let* _ = req_string_r ctx j "description" in
+        let* _ = req_string_r ctx j "challenge" in
+        Ok ()
+    | "form" | "openai/form" | "openaiForm" ->
+        let* _ = req_string_r ctx j "message" in
+        let* _ = req_field_r ctx j "requested_schema" in
+        Ok ()
+    | "url" ->
+        let* _ = req_string_r ctx j "message" in
+        let* _ = req_string_r ctx j "url" in
+        let* _ = req_string_r ctx j "elicitation_id" in
+        Ok ()
+    | other -> Error (Printf.sprintf "unknown elicitation mode: %s" other)
+  in
+  elicitation_request_of_json j
 
 type elicitation_action = Elicit_accept | Elicit_decline | Elicit_cancel
 
@@ -2800,6 +2872,80 @@ let guardian_assessment_action_of_json j =
       | Error e -> Error e)
   | Some other -> Error (Printf.sprintf "unknown guardian assessment action: %s" other)
   | None -> Error "guardian_assessment_action: missing type"
+
+(* Round 53 strict form (approvals.rs GuardianAssessmentAction):
+   source/protocol are closed enums, every variant field is
+   required; a near-miss source never degrades to shell and a
+   malformed network protocol never degrades to https. *)
+let guardian_assessment_action_of_json_result j =
+  let ctx = "guardian_assessment_action" in
+  let string_list key =
+    let* v = req_field_r ctx j key in
+    match v with
+    | J.Array xs ->
+        let* _ =
+          map_result
+            (function
+              | J.String s -> Ok s
+              | _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key))
+            xs
+        in
+        Ok ()
+    | _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+  in
+  let* tag = req_string_r ctx j "type" in
+  let* () =
+    match tag with
+    | "command" ->
+        let* _ = req_enum_r ctx j "source" guardian_command_source_of_string in
+        let* _ = req_string_r ctx j "command" in
+        let* _ = req_string_r ctx j "cwd" in
+        Ok ()
+    | "execve" ->
+        let* _ = req_enum_r ctx j "source" guardian_command_source_of_string in
+        let* _ = req_string_r ctx j "program" in
+        let* () = string_list "argv" in
+        let* _ = req_string_r ctx j "cwd" in
+        Ok ()
+    | "write_stdin" ->
+        let* _ = req_string_r ctx j "approval_id" in
+        let* _ = req_string_r ctx j "process_id" in
+        let* _ = req_string_r ctx j "stdin" in
+        let* _ = req_string_r ctx j "cwd" in
+        Ok ()
+    | "apply_patch" ->
+        let* _ = req_string_r ctx j "cwd" in
+        string_list "files"
+    | "network_access" ->
+        let* _ = req_string_r ctx j "target" in
+        let* _ = req_string_r ctx j "host" in
+        let* protocol = req_string_r ctx j "protocol" in
+        let* () =
+          match Approvals.network_approval_protocol_of_string protocol with
+          | Ok _ -> Ok ()
+          | Error e -> Error e
+        in
+        let* port = req_int64_r ctx j "port" in
+        if port < 0L || port > 65535L then
+          Error (ctx ^ ".port: expected u16")
+        else Ok ()
+    | "mcp_tool_call" ->
+        let* _ = req_string_r ctx j "server" in
+        let* _ = req_string_r ctx j "tool_name" in
+        let* _ = req_opt_string_r ctx j "connector_id" in
+        let* _ = req_opt_string_r ctx j "connector_name" in
+        let* _ = req_opt_string_r ctx j "tool_title" in
+        Ok ()
+    | "request_permissions" ->
+        let* _ = req_opt_string_r ctx j "reason" in
+        let* permissions = req_field_r ctx j "permissions" in
+        (match request_permission_profile_of_json permissions with
+         | Ok _ -> Ok ()
+         | Error e -> Error e)
+    | other ->
+        Error (Printf.sprintf "unknown guardian assessment action: %s" other)
+  in
+  guardian_assessment_action_of_json j
 
 (* ---------- Review (protocol.rs + review_format.rs) ------------------- *)
 

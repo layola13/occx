@@ -62,6 +62,87 @@ let strict_list_field_r ctx j key decode =
       go xs
   | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
 
+
+(* Round 53 strict validators for approval-shaped events
+   (request_permissions / request_user_input / elicitation /
+   guardian / patch_apply): total decoders fill fields only
+   after these pass, so malformed constraint payloads are
+   event_msg Errors instead of typed_or/enum_or defaults. *)
+let req_string_field_r ctx j key =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some (J.String s) -> Ok s
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let default_string_field_r ctx j key =
+  match J.find key j with
+  | None -> Ok ""
+  | Some (J.String s) -> Ok s
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let default_opt_string_field_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.String s) -> Ok (Some s)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let req_bool_field_r ctx j key =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some (J.Bool b) -> Ok b
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let req_int64_field_r ctx j key =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some v -> (
+      match J.as_int64 v with
+      | Some i -> Ok i
+      | None -> Error (Printf.sprintf "%s.%s: expected i64" ctx key))
+
+let default_int64_field_r ctx j key =
+  match J.find key j with
+  | None -> Ok 0L
+  | Some v -> (
+      match J.as_int64 v with
+      | Some i -> Ok i
+      | None -> Error (Printf.sprintf "%s.%s: expected i64" ctx key))
+
+let default_opt_int64_field_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some v -> (
+      match J.as_int64 v with
+      | Some i -> Ok (Some i)
+      | None -> Error (Printf.sprintf "%s.%s: expected i64" ctx key))
+
+let req_enum_field_r ctx j key of_string =
+  let* s = req_string_field_r ctx j key in
+  match of_string s with
+  | Some v -> Ok v
+  | None -> Error (Printf.sprintf "%s.%s: unknown variant `%s`" ctx key s)
+
+let default_opt_enum_field_r ctx j key of_string =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.String s) -> (
+      match of_string s with
+      | Some v -> Ok (Some v)
+      | None ->
+          Error (Printf.sprintf "%s.%s: unknown variant `%s`" ctx key s))
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let req_typed_field_r ctx j key decode =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some v -> decode v
+
+let default_opt_typed_field_r _ctx j key decode =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some v -> (
+      match decode v with Ok x -> Ok (Some x) | Error e -> Error e)
+
 let enum_or of_string j key default =
   match Option.bind (J.opt_string j key) of_string with
   | Some v -> v
@@ -2916,6 +2997,30 @@ let request_permissions_event_of_json j : request_permissions_event =
     extra = extra_fields j [ "call_id"; "turn_id"; "environmentId"; "environment_id"; "started_at_ms"; "reason"; "permissions"; "cwd"; "reply_id" ];
   }
 
+
+(* Round 53 strict form (request_permissions.rs): call_id /
+   started_at_ms / reason / permissions required, turn_id and
+   environmentId defaulted, alias duplicate is an error. *)
+let request_permissions_event_of_json_result j =
+  let ctx = "request_permissions" in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_string_field_r ctx j "turn_id" in
+  let* () =
+    if J.find "environmentId" j <> None && J.find "environment_id" j <> None
+    then Error "duplicate field `environment_id`"
+    else Ok ()
+  in
+  let* _ = default_opt_string_field_r ctx j "environmentId" in
+  let* _ = default_opt_string_field_r ctx j "environment_id" in
+  let* _ = req_int64_field_r ctx j "started_at_ms" in
+  let* _ = req_opt_string_field_r ctx j "reason" in
+  let* _ =
+    req_typed_field_r ctx j "permissions"
+      P.request_permission_profile_of_json
+  in
+  let* _ = default_opt_string_field_r ctx j "cwd" in
+  Ok (request_permissions_event_of_json j)
+
 (* RequestUserInputEvent (protocol/src/request_user_input.rs) *)
 type request_user_input_event = {
   reply_id : string option; (* serde(skip) upstream *)
@@ -2944,6 +3049,42 @@ let request_user_input_event_of_json j : request_user_input_event =
     auto_resolution_ms = J.opt_int64 j "autoResolutionMs";
     extra = extra_fields j [ "call_id"; "turn_id"; "questions"; "isBlocking"; "autoResolutionMs"; "reply_id" ];
   }
+
+
+(* Round 53 strict form (request_user_input.rs): questions
+   and isBlocking required, autoResolutionMs required-but-
+   nullable u64. *)
+let request_user_input_event_of_json_result j =
+  let ctx = "request_user_input" in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_string_field_r ctx j "turn_id" in
+  let* questions =
+    match J.find "questions" j with
+    | None -> Error (ctx ^ ": missing field `questions`")
+    | Some (J.Array xs) -> Ok xs
+    | Some _ -> Error (ctx ^ ".questions: expected array")
+  in
+  let* () =
+    let rec go = function
+      | [] -> Ok ()
+      | q :: rest -> (
+          match P.request_user_input_question_of_json_result q with
+          | Ok _ -> go rest
+          | Error e -> Error e)
+    in
+    go questions
+  in
+  let* _ = req_bool_field_r ctx j "isBlocking" in
+  let* () =
+    match J.find "autoResolutionMs" j with
+    | Some J.Null -> Ok ()
+    | Some v -> (
+        match J.as_int64 v with
+        | Some i when i >= 0L -> Ok ()
+        | _ -> Error (ctx ^ ".autoResolutionMs: expected u64"))
+    | None -> Error (ctx ^ ": missing field `autoResolutionMs`")
+  in
+  Ok (request_user_input_event_of_json j)
 
 (* DynamicToolCallRequest (protocol/src/dynamic_tools.rs) *)
 type dynamic_tool_call_request = {
@@ -3044,6 +3185,21 @@ let elicitation_request_event_of_json j : elicitation_request_event =
     extra = extra_fields j [ "turn_id"; "server_name"; "environment_id"; "id"; "request" ];
   }
 
+
+(* Round 53 strict form (approvals.rs): server_name / id /
+   request required; a malformed request never becomes a
+   fabricated empty form. *)
+let elicitation_request_event_of_json_result j =
+  let ctx = "elicitation_request" in
+  let* _ = default_opt_string_field_r ctx j "turn_id" in
+  let* _ = req_string_field_r ctx j "server_name" in
+  let* _ = default_opt_string_field_r ctx j "environment_id" in
+  let* _ = req_typed_field_r ctx j "id" P.request_id_of_json in
+  let* _ =
+    req_typed_field_r ctx j "request" P.elicitation_request_of_json_result
+  in
+  Ok (elicitation_request_event_of_json j)
+
 (* ElicitationAbandonedEvent (protocol/src/approvals.rs) *)
 type elicitation_abandoned_event = {
   server_name : string;
@@ -3061,6 +3217,13 @@ let elicitation_abandoned_event_of_json j : elicitation_abandoned_event =
     id = typed_or P.request_id_of_json j "id" (P.Request_id_string "");
     extra = extra_fields j [ "server_name"; "id" ];
   }
+
+
+let elicitation_abandoned_event_of_json_result j =
+  let ctx = "elicitation_abandoned" in
+  let* _ = req_string_field_r ctx j "server_name" in
+  let* _ = req_typed_field_r ctx j "id" P.request_id_of_json in
+  Ok (elicitation_abandoned_event_of_json j)
 
 (* GuardianAssessmentEvent (protocol/src/approvals.rs) *)
 type guardian_assessment_event = {
@@ -3117,6 +3280,47 @@ let guardian_assessment_event_of_json j : guardian_assessment_event =
     action = typed_or P.guardian_assessment_action_of_json j "action" (P.Guardian_command { source = P.Guardian_shell; command = ""; cwd = "" });
     extra = extra_fields j [ "review_reason"; "id"; "target_item_id"; "plugin_id"; "script_path"; "turn_id"; "started_at_ms"; "completed_at_ms"; "status"; "risk_level"; "user_authorization"; "rationale"; "decision_source"; "action" ];
   }
+
+
+(* Round 53 strict form (approvals.rs): status / action / id
+   required, closed enums strict; review_reason keeps its
+   upstream serde(other) Unknown arm, turn_id/started_at_ms
+   keep serde(default). *)
+let guardian_assessment_event_of_json_result j =
+  let ctx = "guardian_assessment" in
+  let* () =
+    match J.find "review_reason" j with
+    | None | Some J.Null -> Ok ()
+    | Some (J.String _) -> Ok ()
+    | Some _ -> Error (ctx ^ ".review_reason: expected string")
+  in
+  let* _ = req_string_field_r ctx j "id" in
+  let* _ = default_opt_string_field_r ctx j "target_item_id" in
+  let* _ = default_opt_string_field_r ctx j "plugin_id" in
+  let* _ = default_opt_string_field_r ctx j "script_path" in
+  let* _ = default_string_field_r ctx j "turn_id" in
+  let* _ = default_int64_field_r ctx j "started_at_ms" in
+  let* _ = default_opt_int64_field_r ctx j "completed_at_ms" in
+  let* _ =
+    req_enum_field_r ctx j "status" P.guardian_assessment_status_of_string
+  in
+  let* _ =
+    default_opt_enum_field_r ctx j "risk_level" P.guardian_risk_level_of_string
+  in
+  let* _ =
+    default_opt_enum_field_r ctx j "user_authorization"
+      P.guardian_user_authorization_of_string
+  in
+  let* _ = default_opt_string_field_r ctx j "rationale" in
+  let* _ =
+    default_opt_enum_field_r ctx j "decision_source"
+      P.guardian_assessment_decision_source_of_string
+  in
+  let* _ =
+    req_typed_field_r ctx j "action"
+      P.guardian_assessment_action_of_json_result
+  in
+  Ok (guardian_assessment_event_of_json j)
 
 (* DeprecationNoticeEvent (protocol/src/protocol.rs) *)
 type deprecation_notice_event = {
@@ -3184,6 +3388,23 @@ let patch_apply_begin_event_of_json j : patch_apply_begin_event =
     extra = extra_fields j [ "environment_cwd"; "call_id"; "turn_id"; "auto_approved"; "changes" ];
   }
 
+
+(* Round 53 strict forms (protocol.rs PatchApply events):
+   auto_approved / success / status required and strictly
+   typed; a near-miss failed never becomes completed and a
+   malformed change never drops out of the map. *)
+let patch_apply_begin_event_of_json_result j =
+  let ctx = "patch_apply_begin" in
+  let* _ =
+    default_opt_typed_field_r ctx j "environment_cwd"
+      P.registered_path_of_json
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_string_field_r ctx j "turn_id" in
+  let* _ = req_bool_field_r ctx j "auto_approved" in
+  let* _ = req_typed_field_r ctx j "changes" P.file_changes_of_json_result in
+  Ok (patch_apply_begin_event_of_json j)
+
 (* PatchApplyUpdatedEvent (protocol/src/protocol.rs) *)
 type patch_apply_updated_event = {
   environment_cwd : P.registered_path option;
@@ -3204,6 +3425,17 @@ let patch_apply_updated_event_of_json j : patch_apply_updated_event =
     changes = P.file_changes_of_json (Option.value (J.find "changes" j) ~default:(J.Object []));
     extra = extra_fields j [ "environment_cwd"; "call_id"; "changes" ];
   }
+
+
+let patch_apply_updated_event_of_json_result j =
+  let ctx = "patch_apply_updated" in
+  let* _ =
+    default_opt_typed_field_r ctx j "environment_cwd"
+      P.registered_path_of_json
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = req_typed_field_r ctx j "changes" P.file_changes_of_json_result in
+  Ok (patch_apply_updated_event_of_json j)
 
 (* PatchApplyEndEvent (protocol/src/protocol.rs) *)
 type patch_apply_end_event = {
@@ -3240,6 +3472,31 @@ let patch_apply_end_event_of_json j : patch_apply_end_event =
     status = enum_or P.patch_apply_status_of_string j "status" P.Patch_completed;
     extra = extra_fields j [ "environment_cwd"; "call_id"; "turn_id"; "stdout"; "stderr"; "success"; "changes"; "status" ];
   }
+
+
+let patch_apply_end_event_of_json_result j =
+  let ctx = "patch_apply_end" in
+  let* _ =
+    default_opt_typed_field_r ctx j "environment_cwd"
+      P.registered_path_of_json
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_string_field_r ctx j "turn_id" in
+  let* _ = req_string_field_r ctx j "stdout" in
+  let* _ = req_string_field_r ctx j "stderr" in
+  let* _ = req_bool_field_r ctx j "success" in
+  let* () =
+    match J.find "changes" j with
+    | None -> Ok ()
+    | Some v -> (
+        match P.file_changes_of_json_result v with
+        | Ok _ -> Ok ()
+        | Error e -> Error e)
+  in
+  let* _ =
+    req_enum_field_r ctx j "status" P.patch_apply_status_of_string
+  in
+  Ok (patch_apply_end_event_of_json j)
 
 (* TurnDiffEvent (protocol/src/protocol.rs) *)
 type turn_diff_event = {
@@ -4737,18 +4994,18 @@ let event_msg_of_json j =
   | Some "terminal_interaction" -> Ok (TerminalInteraction_event (terminal_interaction_event_of_json j))
   | Some "exec_command_end" -> Ok (ExecCommandEnd_event (exec_command_end_event_of_json j))
   | Some "view_image_tool_call" -> Ok (ViewImageToolCall_event (view_image_tool_call_event_of_json j))
-  | Some "request_permissions" -> Ok (RequestPermissions_event (request_permissions_event_of_json j))
-  | Some "request_user_input" -> Ok (RequestUserInput_event (request_user_input_event_of_json j))
+  | Some "request_permissions" -> (match request_permissions_event_of_json_result j with Ok e -> Ok (RequestPermissions_event e) | Error e -> Error e)
+  | Some "request_user_input" -> (match request_user_input_event_of_json_result j with Ok e -> Ok (RequestUserInput_event e) | Error e -> Error e)
   | Some "dynamic_tool_call_request" -> Ok (DynamicToolCallRequest_event (dynamic_tool_call_request_of_json j))
   | Some "dynamic_tool_call_response" -> Ok (DynamicToolCallResponse_event (dynamic_tool_call_response_event_of_json j))
-  | Some "elicitation_request" -> Ok (ElicitationRequest_event (elicitation_request_event_of_json j))
-  | Some "elicitation_abandoned" -> Ok (ElicitationAbandoned_event (elicitation_abandoned_event_of_json j))
-  | Some "guardian_assessment" -> Ok (GuardianAssessment_event (guardian_assessment_event_of_json j))
+  | Some "elicitation_request" -> (match elicitation_request_event_of_json_result j with Ok e -> Ok (ElicitationRequest_event e) | Error e -> Error e)
+  | Some "elicitation_abandoned" -> (match elicitation_abandoned_event_of_json_result j with Ok e -> Ok (ElicitationAbandoned_event e) | Error e -> Error e)
+  | Some "guardian_assessment" -> (match guardian_assessment_event_of_json_result j with Ok e -> Ok (GuardianAssessment_event e) | Error e -> Error e)
   | Some "deprecation_notice" -> Ok (DeprecationNotice_event (deprecation_notice_event_of_json j))
   | Some "stream_error" -> Ok (StreamError_event (stream_error_event_of_json j))
-  | Some "patch_apply_begin" -> Ok (PatchApplyBegin_event (patch_apply_begin_event_of_json j))
-  | Some "patch_apply_updated" -> Ok (PatchApplyUpdated_event (patch_apply_updated_event_of_json j))
-  | Some "patch_apply_end" -> Ok (PatchApplyEnd_event (patch_apply_end_event_of_json j))
+  | Some "patch_apply_begin" -> (match patch_apply_begin_event_of_json_result j with Ok e -> Ok (PatchApplyBegin_event e) | Error e -> Error e)
+  | Some "patch_apply_updated" -> (match patch_apply_updated_event_of_json_result j with Ok e -> Ok (PatchApplyUpdated_event e) | Error e -> Error e)
+  | Some "patch_apply_end" -> (match patch_apply_end_event_of_json_result j with Ok e -> Ok (PatchApplyEnd_event e) | Error e -> Error e)
   | Some "turn_diff" -> Ok (TurnDiff_event (turn_diff_event_of_json j))
   | Some "realtime_conversation_list_voices_response" -> Ok (RealtimeConversationListVoicesResponse_event (realtime_conversation_list_voices_response_event_of_json j))
   | Some "entered_review_mode" -> Ok (EnteredReviewMode_event (entered_review_mode_event_of_json j))

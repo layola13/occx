@@ -9417,3 +9417,50 @@ without it died on the 512M /tmp tmpfs in generate-export
 checks, unrelated): 2,669 ok / 1 FAIL (probe-count pin
 only, 197 vs actual 193); corrected rerun: 2,670 ok,
 0 FAIL, all self-checks passed (+26 over round 51). Remaining primary body occurrences 0 (unchanged).
+
+Round 53 (constraint negative probes extended to the
+approval-shaped event wire; primary occurrence already 0,
+unchanged): 21 new adversarial probes in the new sibling
+file codex_approval_event_negative_probes.ml (the round
+48-52 probe file is at the 2000-line cap), over
+request_permissions / request_user_input /
+elicitation_request+abandoned / guardian_assessment /
+patch_apply_begin+updated+end, each triggered valid and
+adversarial through event_msg_of_json (main path) plus the
+approval_event_gate sub-path re-exported from the binary
+protocol entry; wiring registry 9 points, every registered
+point has a caller. First run: 2,677 ok / 15 FAIL (the 6
+controls passed), all 15 real deviations, verified against
+upstream approvals.rs / request_permissions.rs /
+request_user_input.rs / protocol.rs: (1) request_permissions
+typed_or-defaulted a malformed permission profile to an
+empty request and fabricated call_id/started_at_ms/reason,
+accepted both environmentId spellings; (2) guardian
+near-miss denied degraded to in_progress, near-miss
+risk/authorization/decision_source cleared to None, and a
+malformed action became a fabricated shell command (source
+near-miss to shell, network protocol to https); (3) patch
+near-miss failed degraded to completed, success/auto_approved
+wrong types to false, malformed changes dropped from the
+map; (4) elicitation malformed request became a fabricated
+empty form, id/server fabricated; (5) user-input questions/
+isBlocking fabricated, malformed question elements dropped,
+negative autoResolutionMs accepted. All now strict
+serde-form errors via *_of_json_result forms in
+codex_protocol_types.ml + codex_event_payloads.ml
+(file_changes / question / elicitation / guardian action),
+wired into the eight event_msg arms; total decoders kept
+for other callers. Controls pin upstream defaults:
+guardian turn_id/started_at_ms default, review_reason
+serde(other) Unknown, patch-end changes default, question
+options/autoResolutionMs required-but-nullable. ococ
+overlap registered only; nothing reused.
+
+Selftest round 53: TMPDIR=~/workspace/.tmp-cache/proto53
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+proto53/build occx/lib/protocol/codex_protocol_selfcheck.exe;
+full protocol selfcheck: 2,692 ok, 0 FAIL, "all self-checks
+passed" (+22 over round 52's 2,670: 21 probes + count pin;
+first pre-fix run 2,677 ok / 15 FAIL, exactly the deviations
+above; runs CPU-starved by concurrent tracks). Remaining
+primary body occurrences 0 (unchanged).

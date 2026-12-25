@@ -113,6 +113,7 @@
   codex_turn_record_defaults
   codex_generate_export_io
   codex_constraint_negative_probes
+  codex_approval_event_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry
