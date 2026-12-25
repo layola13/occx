@@ -18728,6 +18728,16 @@ let () =
      && R.parse_header_i64 [ ("x-test", "0x10") ] "x-test" = None
      && X.production_agrees () && X.registry_count = 179);
 
+  check "r67 age kdf execution"
+    (let module X = P.Codex_provider_age_kdf_execution_semantics in
+     let module A = P.Codex_age in
+     Result.is_error (A.b64_decode_nopad "Zh")
+     && A.decrypt_with_passphrase ~passphrase:"pw"
+          ("age-encryption.org/v1\n-> scrypt AAAAAAAAAAAAAAAAAAAAAA 0x4\n"
+          ^ String.make 43 'A' ^ "\n--- " ^ String.make 43 'A' ^ "\n")
+        = Error A.Invalid_header
+     && X.production_agrees () && X.registry_count = 139);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

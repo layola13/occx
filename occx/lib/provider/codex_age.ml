@@ -79,11 +79,16 @@ let b64_decode_nopad s =
         end
         else if i + 3 = n then begin
           let a = v i and b = v (i + 1) and c = v (i + 2) in
+          (* canonical encoding: the unused low bits of the
+             final character must be zero (base64ct rejects
+             non-zero trailing bits) *)
+          if c land 3 <> 0 then raise (Invalid_argument "b64");
           Buffer.add_char buf (Char.chr ((a lsl 2) lor (b lsr 4)));
           Buffer.add_char buf (Char.chr (((b land 15) lsl 4) lor (c lsr 2)))
         end
         else if i + 2 = n then begin
           let a = v i and b = v (i + 1) in
+          if b land 15 <> 0 then raise (Invalid_argument "b64");
           Buffer.add_char buf (Char.chr ((a lsl 2) lor (b lsr 4)))
         end
       in
@@ -101,6 +106,9 @@ let hmac_sha256 ~key message =
   U.sha256 (opad ^ U.sha256 (ipad ^ message))
 
 let hkdf_sha256 ~salt ~ikm ~info len =
+  (* RFC 5869: L <= 255 * HashLen; the counter is one octet *)
+  if len < 0 || len > 255 * 32 then
+    invalid_arg "hkdf_sha256: length out of range";
   let salt = if salt = "" then String.make 32 '\x00' else salt in
   let prk = hmac_sha256 ~key:salt ikm in
   let rec go prev counter acc =
@@ -114,6 +122,8 @@ let hkdf_sha256 ~salt ~ikm ~info len =
   go "" 1 ""
 
 let pbkdf2_sha256 ~password ~salt ~iterations len =
+  if iterations < 1 then invalid_arg "pbkdf2_sha256: iterations";
+  if len < 0 then invalid_arg "pbkdf2_sha256: length";
   let block i =
     let idx =
       String.init 4 (fun k -> Char.chr ((i lsr (24 - (8 * k))) land 0xff))
@@ -200,6 +210,13 @@ let integerify (b : Bytes.t) r =
   !v
 
 let scrypt ~password ~salt ~log_n ~r ~p len =
+  (* RFC 7914: N = 2^log_n > 1; r, p positive.  The upper
+     bounds keep the shift and block-size products inside
+     OCaml int instead of wrapping to a small allocation. *)
+  if log_n < 1 || log_n > 30 then invalid_arg "scrypt: log_n";
+  if r < 1 || r > 1 lsl 20 then invalid_arg "scrypt: r";
+  if p < 1 || p > 1 lsl 20 then invalid_arg "scrypt: p";
+  if len < 0 then invalid_arg "scrypt: length";
   let n = 1 lsl log_n in
   let block_size = 128 * r in
   let b = Bytes.of_string (pbkdf2_sha256 ~password ~salt ~iterations:1 (p * block_size)) in
@@ -226,6 +243,8 @@ let scrypt ~password ~salt ~log_n ~r ~p len =
 (* ---------- ChaCha20-Poly1305 (RFC 8439) ---------- *)
 
 let chacha_block ~key ~nonce ~counter =
+  if String.length key <> 32 then invalid_arg "chacha_block: key";
+  if String.length nonce <> 12 then invalid_arg "chacha_block: nonce";
   let consts = "expand 32-byte k" in
   let st = Array.make 16 0l in
   let load s o =
@@ -275,6 +294,7 @@ let chacha20_xor ~key ~nonce ~counter data =
 
 (* Poly1305 with 26-bit limbs via Int64 *)
 let poly1305_mac ~key msg =
+  if String.length key <> 32 then invalid_arg "poly1305_mac: key";
   let r_bytes = String.sub key 0 16 and s_bytes = String.sub key 16 16 in
   let load26 s off bits =
     (* little-endian integer of [bits] bits starting at bit [off] *)
@@ -446,6 +466,8 @@ let default_log_n = 18
 let max_log_n = 22 (* age crate refuses excessive work beyond this *)
 
 let wrap_file_key ~passphrase ~salt ~log_n file_key =
+  if String.length file_key <> 16 then invalid_arg "wrap_file_key: file key";
+  if log_n < 1 || log_n > max_log_n then invalid_arg "wrap_file_key: log_n";
   let derived =
     scrypt ~password:passphrase ~salt:(scrypt_label ^ salt) ~log_n ~r:8 ~p:1 32
   in
@@ -484,6 +506,8 @@ let stream_nonce counter last =
   Bytes.to_string b
 
 let encrypt_with_passphrase ?(log_n = default_log_n) ~passphrase plaintext =
+  if log_n < 1 || log_n > max_log_n then
+    invalid_arg "encrypt_with_passphrase: log_n";
   let file_key = U.random_bytes 16 in
   let salt = U.random_bytes 16 in
   let wrapped = wrap_file_key ~passphrase ~salt ~log_n file_key in
@@ -545,6 +569,28 @@ let split_header ciphertext =
           let payload = String.sub ciphertext (eol + 1) (n - eol - 1) in
           Ok (prefix, footer, payload))
 
+(* Rust u8 FromStr grammar, as the age crate parses the scrypt
+   logN argument: optional leading '+', ASCII digits, <= 255.
+   No underscores, radix prefixes, spaces or sign-minus. *)
+let parse_log_n text =
+  let digits =
+    if U.starts_with ~prefix:"+" text then
+      String.sub text 1 (String.length text - 1)
+    else text
+  in
+  if digits = "" then None
+  else
+    let rec go i acc =
+      if i = String.length digits then Some acc
+      else
+        let c = digits.[i] in
+        if c < '0' || c > '9' then None
+        else
+          let acc = (acc * 10) + (Char.code c - Char.code '0') in
+          if acc > 255 then None else go (i + 1) acc
+    in
+    go 0 0
+
 let decrypt_with_passphrase ~passphrase ciphertext =
   if not (U.starts_with ~prefix:"age-encryption.org/v1\n" ciphertext) then
     Error Unknown_format
@@ -552,69 +598,191 @@ let decrypt_with_passphrase ~passphrase ciphertext =
     match split_header ciphertext with
     | Error e -> Error e
     | Ok (prefix, footer, payload) -> (
-        let lines = String.split_on_char '\n' (String.sub prefix 0 (String.length prefix - 3)) in
+        (* Header grammar (age v1): intro line, one or more
+           stanzas ("-> tag args" then base64 body lines wrapped
+           at 64 columns, the final body line shorter than 64),
+           footer "--- MAC".  Parse errors are Invalid_header;
+           Invalid_mac is reserved for a well-formed MAC that
+           does not verify. *)
+        let header_text =
+          String.sub prefix 0 (String.length prefix - 3)
+        in
+        let lines = String.split_on_char '\n' header_text in
+        let lines =
+          match List.rev lines with
+          | "" :: rest -> List.rev rest
+          | _ -> lines
+        in
+        let printable_token token =
+          token <> ""
+          && String.for_all (fun c -> c >= '\x21' && c <= '\x7e') token
+        in
+        let stanza_tokens line =
+          if U.starts_with ~prefix:"-> " line then
+            let tokens = String.split_on_char ' ' line in
+            if List.for_all printable_token tokens then Some tokens
+            else None
+          else None
+        in
+        let is_stanza_line line = U.starts_with ~prefix:"->" line in
+        let rec collect_stanzas acc = function
+          | [] -> Ok (List.rev acc)
+          | line :: rest -> (
+              match stanza_tokens line with
+              | None -> Error Invalid_header
+              | Some tokens ->
+                  let rec body acc = function
+                    | next :: _ as all when is_stanza_line next ->
+                        (List.rev acc, all)
+                    | next :: tail -> body (next :: acc) tail
+                    | [] -> (List.rev acc, [])
+                  in
+                  let body_lines, rest = body [] rest in
+                  let rec body_shape = function
+                    | [] -> true
+                    | [ last ] -> String.length last < 64
+                    | line :: tail ->
+                        String.length line = 64 && body_shape tail
+                  in
+                  if not (body_shape body_lines) then
+                    Error Invalid_header
+                  else
+                    match
+                      b64_decode_nopad (String.concat "" body_lines)
+                    with
+                    | Error _ -> Error Invalid_header
+                    | Ok body_bytes ->
+                        collect_stanzas
+                          ((tokens, body_bytes) :: acc)
+                          rest)
+        in
         match lines with
-        | _version :: stanza :: body_lines -> (
-            match String.split_on_char ' ' stanza with
-            | [ "->"; "scrypt"; salt_b64; log_n_s ] -> (
-                match (b64_decode_nopad salt_b64, int_of_string_opt log_n_s) with
-                | Ok salt, Some log_n ->
-                    if log_n > max_log_n then Error (Excessive_work log_n)
+        | _version :: stanza_lines -> (
+            match collect_stanzas [] stanza_lines with
+            | Error e -> Error e
+            | Ok [] -> Error Invalid_header
+            | Ok stanzas -> (
+                let tag_of (tokens, _) =
+                  match tokens with _ :: tag :: _ -> tag | _ -> ""
+                in
+                let scrypt_stanzas =
+                  List.filter (fun s -> tag_of s = "scrypt") stanzas
+                in
+                match scrypt_stanzas with
+                | [] -> Error No_matching_keys
+                | _ :: _ :: _ -> Error Invalid_header
+                | [ (tokens, wrapped) ] ->
+                    if List.length stanzas <> 1 then
+                      (* a scrypt stanza must be the only stanza *)
+                      Error Invalid_header
                     else
-                      let body = String.concat "" body_lines in
-                      (match b64_decode_nopad body with
-                       | Error _ -> Error Invalid_header
-                       | Ok wrapped -> (
-                           match unwrap_file_key ~passphrase ~salt ~log_n wrapped with
-                           | Error e -> Error e
-                           | Ok file_key -> (
-                               let mac_b64 =
-                                 if U.starts_with ~prefix:"--- " footer then
-                                   String.sub footer 4 (String.length footer - 4)
-                                 else ""
-                               in
-                               match b64_decode_nopad mac_b64 with
-                               | Ok mac when mac = header_mac ~file_key prefix ->
-                                   if String.length payload < 16 then
-                                     Error Decryption_failed
-                                   else
-                                     let payload_nonce = String.sub payload 0 16 in
-                                     let stream =
-                                       String.sub payload 16 (String.length payload - 16)
-                                     in
-                                     let stream_key =
-                                       hkdf_sha256 ~salt:payload_nonce ~ikm:file_key
-                                         ~info:"payload" 32
-                                     in
-                                     let chunk_wire = stream_chunk_size + 16 in
-                                     let total = String.length stream in
-                                     let buf = Buffer.create total in
-                                     let rec chunks off counter =
-                                       let remaining = total - off in
-                                       if remaining < 16 then Error Decryption_failed
-                                       else
-                                         let take = min chunk_wire remaining in
-                                         let last = remaining <= chunk_wire in
-                                         let ct_len = take - 16 in
-                                         (* non-final chunks must be full *)
-                                         if (not last) && ct_len <> stream_chunk_size then
-                                           Error Decryption_failed
-                                         else
-                                           match
-                                             aead_decrypt ~key:stream_key
-                                               ~nonce:(stream_nonce counter last) ~aad:""
-                                               (String.sub stream off ct_len)
-                                               (String.sub stream (off + ct_len) 16)
-                                           with
-                                           | Error _ -> Error Decryption_failed
-                                           | Ok pt ->
-                                               Buffer.add_string buf pt;
-                                               if last then Ok (Buffer.contents buf)
-                                               else chunks (off + take) (counter + 1)
-                                     in
-                                     chunks 0 0
-                               | _ -> Error Invalid_mac)))
-                | _ -> Error Invalid_header)
-            | "->" :: _ -> Error No_matching_keys
-            | _ -> Error Invalid_header)
+                      match tokens with
+                      | [ "->"; "scrypt"; salt_b64; log_n_s ] -> (
+                          match
+                            ( b64_decode_nopad salt_b64,
+                              parse_log_n log_n_s )
+                          with
+                          | Ok salt, Some log_n
+                            when String.length salt = 16 && log_n >= 1
+                                 && String.length wrapped = 32 -> (
+                              let mac =
+                                if
+                                  U.starts_with ~prefix:"--- " footer
+                                then
+                                  match
+                                    b64_decode_nopad
+                                      (String.sub footer 4
+                                         (String.length footer - 4))
+                                  with
+                                  | Ok mac when String.length mac = 32 ->
+                                      Some mac
+                                  | _ -> None
+                                else None
+                              in
+                              match mac with
+                              | None -> Error Invalid_header
+                              | Some mac ->
+                                  if log_n > max_log_n then
+                                    Error (Excessive_work log_n)
+                                  else
+                                    match
+                                      unwrap_file_key ~passphrase ~salt
+                                        ~log_n wrapped
+                                    with
+                                    | Error e -> Error e
+                                    | Ok file_key ->
+                                        if
+                                          mac
+                                          <> header_mac ~file_key prefix
+                                        then Error Invalid_mac
+                                        else if
+                                          String.length payload < 16
+                                        then Error Decryption_failed
+                                        else
+                                          let payload_nonce =
+                                            String.sub payload 0 16
+                                          in
+                                          let stream =
+                                            String.sub payload 16
+                                              (String.length payload - 16)
+                                          in
+                                          let stream_key =
+                                            hkdf_sha256
+                                              ~salt:payload_nonce
+                                              ~ikm:file_key ~info:"payload"
+                                              32
+                                          in
+                                          let chunk_wire =
+                                            stream_chunk_size + 16
+                                          in
+                                          let total =
+                                            String.length stream
+                                          in
+                                          let buf = Buffer.create total in
+                                          let rec chunks off counter =
+                                            let remaining = total - off in
+                                            if remaining < 16 then
+                                              Error Decryption_failed
+                                            else
+                                              let take =
+                                                min chunk_wire remaining
+                                              in
+                                              let last =
+                                                remaining <= chunk_wire
+                                              in
+                                              let ct_len = take - 16 in
+                                              if
+                                                (not last)
+                                                && ct_len
+                                                   <> stream_chunk_size
+                                              then Error Decryption_failed
+                                              else
+                                                match
+                                                  aead_decrypt
+                                                    ~key:stream_key
+                                                    ~nonce:
+                                                      (stream_nonce counter
+                                                         last)
+                                                    ~aad:""
+                                                    (String.sub stream off
+                                                       ct_len)
+                                                    (String.sub stream
+                                                       (off + ct_len) 16)
+                                                with
+                                                | Error _ ->
+                                                    Error Decryption_failed
+                                                | Ok pt ->
+                                                    Buffer.add_string buf
+                                                      pt;
+                                                    if last then
+                                                      Ok
+                                                        (Buffer.contents
+                                                           buf)
+                                                    else
+                                                      chunks (off + take)
+                                                        (counter + 1)
+                                          in
+                                          chunks 0 0)
+                          | _ -> Error Invalid_header)
+                      | _ -> Error Invalid_header))
         | _ -> Error Invalid_header)

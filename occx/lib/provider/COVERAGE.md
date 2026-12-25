@@ -8953,3 +8953,53 @@ not silently claimed). Overlap registered only: shaping
 from Codex_retry and the retry copies in the
 http-client-builder/remote-control/sentry modules;
 nothing replaced. ococ overlap unchanged.
+
+## Completeness deepening round 67: age/KDF execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_age_kdf_execution_semantics 701) executes
+the age/KDF surface earlier rounds left as shaping —
+HMAC-SHA256 (RFC 4231), HKDF (RFC 5869), PBKDF2, scrypt
+(RFC 7914 incl. p=16 and binary inputs), Poly1305 and
+ChaCha20-Poly1305 (RFC 8439) in the Codex_age copy,
+base64 no-pad canonical form, file-key wrap, header MAC,
+STREAM nonce/chunk framing at the 64 KiB boundary, and
+the age v1 header grammar (stanza shape, scrypt logN,
+salt, footer MAC, multi-stanza rule) with negative
+probes. 139 registry entries. Production deviations
+fixed: base64 header decoding accepted non-zero trailing
+bits in the final partial group; the scrypt logN argument
+was parsed with OCaml int_of_string grammar (hex/octal/
+binary/underscore spellings, unbounded) instead of the
+Rust u8 grammar the age crate uses, and logN 0 reached
+scrypt; salt length was unchecked; stanza body line
+shape (64-column wrap, final line shorter) was unchecked
+and extra stanzas were folded into the body; a malformed
+scrypt stanza reported No_matching_keys instead of
+Invalid_header; a missing/short/malformed footer MAC
+reported Invalid_mac instead of Invalid_header;
+excessive-work was reported before header grammar
+errors; HKDF lengths past 255*32 overflowed the counter
+octet, PBKDF2 with iterations < 1 looped forever, and
+scrypt/chacha/poly1305/wrap/encrypt parameter contracts
+wrapped or raised index errors instead of raising
+Invalid_argument. DEMO web_search/default tool supply
+and the permissions bridge untouched. Missing remains 0:
+no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider67
+dune build -j2 --build-dir
+~/workspace/.tmp-cache/build-provider-r67 (provider
+selftest target) passes; codex_provider_selftest 709 ok
+lines, all self-checks passed (1 new: age kdf
+hmac/hkdf/pbkdf2/scrypt/aead/b64/header grammar/stream
+framing). Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum
+field types remain Codex_json.t at the JSON boundary;
+encrypt-side scrypt work factor stays the fixed default
+logN 18 instead of the age crate's ~1s calibration, and
+non-scrypt recipient stanzas (X25519 etc.) remain
+No_matching_keys as upstream's passphrase identity does
+(registered, not silently claimed). Overlap registered
+only: shaping from Codex_age and Codex_secrets_local;
+nothing replaced. ococ overlap unchanged.
