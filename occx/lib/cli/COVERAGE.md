@@ -6556,3 +6556,106 @@ surface); helper binding data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Bound names, forms and counts
 only, no initializer or fixture values.
+
+## Completeness deepening round 40: live-test helper-body value-operator surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-39 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal and
+binding surfaces, but no round extracted the value
+operators the 141 helper fns themselves spell -- the
+command/backend equality dispatch, the negated
+exists/success/contains probes and the &&/|| chains
+gating each scenario arm, each previously counted
+only as a flag or argument of its own round's
+taxonomy.  Independently re-extracted from upstream
+52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers, the
+row set and order equal the round-20 Helper_fn set
+and the round-39 rows with async agreement): 338
+entries in 39 helpers, 102 spelling no value
+operator in-body.  Async-led: 23 of 55 async helpers
+carry entries (264) against 16 of 86 sync (74).
+Domains integration 306/25, exec 26/11, support 6/3,
+doctor 0/0; 39 files define helpers, 21 carry
+entries; max 148 in daemon_startup, then
+worktree_start_and_fork 66 -- the two hold 214 of
+the 338.  Comparison 149 (Equal 126 in 18, subject
+command 42, rhs:literal 86, rhs:Some 12; Not_equal
+14, rhs:Some 7; ordering only Less 1 now<deadline,
+Less_equal 1 abs_diff<=60, Greater 2, Greater_equal
+5), Logic 74 (And_and 54 in 12, rhs:contains 15,
+rhs:let: 4 let-chain; Or_or 20 in 7, the 13
+empty-closure || excluded, reconciling 33 tokens),
+Negation 75 in 21 (operand:call 57, exists 16,
+contains 14, success 9; operand:name 14;
+operand:macro 4, all !matches!; 464 ! tokens =
+375 macro + 75 negation + 14 !=), Deref 25 in 5
+(ready 7; context:comparison 15, argument 5,
+assignment 2, borrow 2, value 1; 31 * tokens = 25
+deref + 2 multiply + 4 pointer type), Range 7 in 6
+(rhs:open 3, one inclusive 43..=128; the one
+struct-rest .. excluded), Arithmetic 8 (Add 2 both
+now+from_secs, Subtract 1, Multiply 2, Unary_minus
+3 json_value JSON-RPC codes; no division, remainder,
+compound assignment, shift or bitwise anywhere).
+96 distinct subjects, 71 distinct details,
+rhs:literal 88 the mode; depth 0 holds 80, depth
+>= 4 holds 97, max depth 8.  Outside the taxonomy,
+counted: ? 580, single & 388, macro bang 375,
+empty-closure || 13, angle brackets (< 68 = Less 1
++ Less_equal 1 + turbofish 35 + generic 31; > 127 =
+Greater 2 + Greater_equal 5 + fat arrow 54 +
+generic closings 66), pointer types 4, dyn-bound
++ 1, struct-rest .. 1, await 191.  Deepened in
+codex_cli_live_test_helper_operator_surface (1,090
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,568 + 21 = 1,589 checks, 0 failures; dune build
+-j 2, TMPDIR=~/workspace/.tmp-cache/cli40).  Goldens
+pin every aggregate, the exact round-20/round-39
+row-set and order equality and async agreement,
+per-domain splits, subject/detail shapes, depths
+and overlaps.
+
+Recheck of rounds 26/29/32/36/38/39 against this
+extractor (registered, earlier rounds not rewritten):
+round 39's 4 let-chain bindings reproduce exactly as
+the 4 And_and rhs:let: entries (let:Ok 2, let:Some
+2); round 38's negated JSON-RPC codes reproduce as
+the 3 Unary_minus json_value entries; round 36's
+condition flags are per-condition, not per-operator
+-- If negated 23 and While negated 6 are the
+condition-position subset of the 75 negations, If
+and 34 / or 12 flags subset the 54 And_and and 20
+Or_or operators, its negated matches! spellings are
+the 4 operand:macro entries; round 29's expect(1..)
+bound is the literal:1 rhs:open Range; round 26's
+deadline shapes reproduce as Add now rhs:from_secs
+2 and the sole Less now rhs:deadline; round 32's ?
+census 580 reproduces exactly outside the taxonomy.
+The漏登记 is the operator layer itself: 338 value
+operators no round registered as a surface, in
+particular the 86 literal-rhs equalities, 57 call
+negations, 15 comparison-position derefs and the
+near-total absence of ordering/arithmetic (15 of
+338).  No production deviation found this round
+(test-only surface, no production cli code touched).
+Remaining untranscribed cli surface: none known; live
+replay of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper operator data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Operand heads, forms and
+counts only, no literal or fixture values beyond the
+numeric spellings the operators compare against.
