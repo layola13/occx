@@ -16,6 +16,38 @@
 
 module A = Codex_auth
 module J = Codex_json
+module U = Codex_encoding_utilities
+
+(* Rust str::trim: Unicode Pattern_White_Space. *)
+let unicode_trim s =
+  let is_ws cp =
+    List.mem cp
+      [
+        0x09; 0x0a; 0x0b; 0x0c; 0x0d; 0x20; 0x85; 0xa0; 0x1680; 0x2000;
+        0x2001; 0x2002; 0x2003; 0x2004; 0x2005; 0x2006; 0x2007; 0x2008;
+        0x2009; 0x200a; 0x2028; 0x2029; 0x202f; 0x205f; 0x3000;
+      ]
+  in
+  let n = String.length s in
+  let rec first i =
+    if i >= n then n
+    else
+      let cp, len = U.utf8_decode_at s i in
+      match cp with Some cp when is_ws cp -> first (i + len) | _ -> i
+  in
+  let start = first 0 in
+  let rec last i acc =
+    if i >= n then acc
+    else
+      let cp, len = U.utf8_decode_at s i in
+      match cp with
+      | Some cp when is_ws cp -> last (i + len) acc
+      | _ -> last (i + len) (i + len)
+  in
+  let stop = last start start in
+  if stop <= start then "" else String.sub s start (stop - start)
+
+let unicode_trim_is_empty s = unicode_trim s = ""
 
 (* ---------- config types: store modes ---------- *)
 
@@ -135,7 +167,7 @@ let whoami_endpoint authapi_base_url =
 let pat_authapi_base_url () =
   match Sys.getenv_opt codex_authapi_base_url_env_var with
   | Some v ->
-      let v = Codex_retry.trim_end_slashes (String.trim v) in
+      let v = Codex_retry.trim_end_slashes (unicode_trim v) in
       if v = "" then prod_authapi_base_url else v
   | None -> prod_authapi_base_url
 
@@ -428,8 +460,18 @@ let run_credential_export ~provider
    resolves via PATH at exec. *)
 let resolve_provider_auth_program ~command ~cwd =
   if String.length command > 0 && command.[0] = '/' then command
-  else if String.contains command '/' then Filename.concat cwd command
-  else command
+  else
+    (* Path::components: empty and interior "." components are
+       normalized away, a leading "./" keeps its CurDir, ".."
+       is kept; more than one component joins cwd. *)
+    let parts = String.split_on_char '/' command in
+    let components =
+      List.filteri
+        (fun i part -> part <> "" && (part <> "." || i = 0))
+        parts
+    in
+    if List.length components > 1 then Filename.concat cwd command
+    else command
 
 let valid_utf8 s =
   let n = String.length s in
@@ -556,7 +598,7 @@ let run_provider_auth_command_with_env ~env config =
                       stdout"
                      config.auth_command)
               else
-                let token = String.trim stdout in
+                let token = unicode_trim stdout in
                 if token = "" then
                   Error
                     (Printf.sprintf
@@ -1042,7 +1084,8 @@ let parse_oauth_source token =
     | Ok claims -> (
         match (J.get_string "iss" claims, J.get_string "session_id" claims) with
         | Some iss, Some session_id
-          when String.trim iss <> "" && String.trim session_id <> "" ->
+          when (not (unicode_trim_is_empty iss))
+               && not (unicode_trim_is_empty session_id) ->
             let identity =
               match J.get "https://api.openai.com/auth" claims with
               | Some (J.Obj fields) ->
@@ -1054,6 +1097,58 @@ let parse_oauth_source token =
                     oauth_identity_keys
               | _ -> []
             in
+            let strict_typed =
+              let opt_string_ok name =
+                match J.get name claims with
+                | None | Some J.Null | Some (J.Str _) -> true
+                | Some _ -> false
+              in
+              let identity_ok =
+                match J.get "https://api.openai.com/auth" claims with
+                | None -> true
+                | Some (J.Obj fields) ->
+                    List.for_all
+                      (fun key ->
+                        let occ =
+                          List.filter (fun (k, _) -> k = key) fields
+                        in
+                        match occ with
+                        | [] | [ (_, J.Null) ] -> true
+                        | [ (_, J.Str _) ] ->
+                            key <> "wif_runtime_authorization_version"
+                        | [ (_, J.Num raw) ] ->
+                            key = "wif_runtime_authorization_version"
+                            && raw <> ""
+                            && String.for_all
+                                 (fun c -> c >= '0' && c <= '9')
+                                 raw
+                            && (match Int64.of_string_opt raw with
+                               | Some v -> v <= 4294967295L
+                               | None -> false)
+                        | _ -> false)
+                      oauth_identity_keys
+                | Some _ -> false
+              in
+              let duplicate_known =
+                match claims with
+                | J.Obj fields ->
+                    List.exists
+                      (fun name ->
+                        List.length
+                          (List.filter (fun (k, _) -> k = name) fields)
+                        > 1)
+                      [
+                        "iss"; "session_id"; "sub"; "client_id"; "azp";
+                        "https://api.openai.com/auth";
+                      ]
+                | _ -> true
+              in
+              opt_string_ok "sub" && opt_string_ok "client_id"
+              && opt_string_ok "azp" && identity_ok
+              && not duplicate_known
+            in
+            if not strict_typed then None
+            else
             Some
               {
                 iss;
@@ -1150,12 +1245,12 @@ let same_source previous current =
 let agent_identity_endpoint_override ?(getenv = Sys.getenv_opt) name =
   match getenv name with
   | Some v ->
-      let v = Codex_retry.trim_end_slashes (String.trim v) in
+      let v = Codex_retry.trim_end_slashes (unicode_trim v) in
       if v = "" then None else Some v
   | None -> None
 
 let agent_identity_jwks_base_url_matches ~chatgpt_base_url ~jwks_base_url =
-  Codex_retry.trim_end_slashes (String.trim chatgpt_base_url) = jwks_base_url
+  Codex_retry.trim_end_slashes (unicode_trim chatgpt_base_url) = jwks_base_url
 
 (* agent_identity_authapi_base_url: an explicit override wins for
    a known environment; for an unknown environment it is only
@@ -1266,7 +1361,7 @@ let retry_registration operation =
 let record_needs_task_registration (record : agent_identity_record) =
   match record.task_id with
   | None -> true
-  | Some task_id -> String.trim task_id = ""
+  | Some task_id -> unicode_trim_is_empty task_id
 
 (* record_matches_managed_chatgpt_binding: account + user match
    and the stored private key parses (public key derivation). *)
@@ -1371,6 +1466,116 @@ let record_of_managed_binding ~runtime_id ~private_key ~account_id
     chatgpt_account_is_fedramp;
     task_id = None;
   }
+
+
+(* ---------- account_grant.rs ---------- *)
+
+(* AccountOAuthGrantRevision: SHA-256 over length-prefixed
+   (u64 BE) login_owner_id, account_id, chatgpt_user_id,
+   provenance issuer/client_id, refresh token; absent = "". *)
+let account_oauth_grant_revision (tokens : A.token_data) =
+  let provenance = tokens.A.oauth_provenance in
+  let values =
+    [
+      tokens.A.login_owner_id;
+      tokens.A.account_id;
+      tokens.A.id_token.A.chatgpt_user_id;
+      Option.map (fun p -> p.A.issuer) provenance;
+      Option.map (fun p -> p.A.client_id) provenance;
+      Some tokens.A.refresh_token;
+    ]
+  in
+  let buf = Buffer.create 256 in
+  List.iter
+    (fun value ->
+      let value = Option.value value ~default:"" in
+      let len = String.length value in
+      for i = 7 downto 0 do
+        Buffer.add_char buf (Char.chr ((len lsr (8 * i)) land 0xff))
+      done;
+      Buffer.add_string buf value)
+    values;
+  U.sha256 (Buffer.contents buf)
+
+let account_oauth_grant_revision_debug =
+  "AccountOAuthGrantRevision { .. }"
+
+let same_account_login (a : A.token_data) (b : A.token_data) =
+  a.A.login_owner_id = b.A.login_owner_id
+  && a.A.account_id = b.A.account_id
+  && a.A.id_token.A.chatgpt_user_id = b.A.id_token.A.chatgpt_user_id
+
+let same_account_grant (a : A.token_data) (b : A.token_data) =
+  a.A.oauth_provenance = b.A.oauth_provenance && same_account_login a b
+
+let grant_same_credential ~login_generation_a ~login_generation_b a b =
+  login_generation_a = login_generation_b
+  && account_oauth_grant_revision a = account_oauth_grant_revision b
+
+(* ---------- change_state.rs same_owner / same_login ---------- *)
+
+let login_owner_id_of_auth = function
+  | Some (Chatgpt_auth tokens) | Some (Chatgpt_auth_tokens_auth tokens) ->
+      tokens.A.login_owner_id
+  | _ -> None
+
+(* api_workload_identity is not carried by this CodexAuth
+   shape, so the WIF-subject arm is modelled in the round-38
+   execution module over a full descriptor. *)
+let same_owner previous current =
+  match (previous, current) with
+  | Some previous, Some current ->
+      if codex_auth_mode previous <> codex_auth_mode current then false
+      else
+        (match
+           ( codex_auth_chatgpt_user_id previous,
+             codex_auth_account_id previous )
+         with
+        | Some user, Some workspace ->
+            let current_login = login_owner_id_of_auth (Some current) in
+            (current_login = None
+            || login_owner_id_of_auth (Some previous) = current_login)
+            && (not (unicode_trim_is_empty user))
+            && (not (unicode_trim_is_empty workspace))
+            && codex_auth_chatgpt_user_id current = Some user
+            && codex_auth_account_id current = Some workspace
+        | _ -> false)
+  | _ -> false
+
+let same_login previous current =
+  same_owner previous current
+  && login_owner_id_of_auth previous = login_owner_id_of_auth current
+
+(* chatgpt_preference_key identity digest: SHA-256 hex of the
+   JSON tuple (api_auth_mode, user, workspace); generation /
+   currency gates are the caller's, as upstream. *)
+let chatgpt_preference_key_digest ~api_auth_mode ~user ~workspace =
+  let identity =
+    J.to_string
+      (J.arr [ J.str api_auth_mode; J.str user; J.str workspace ])
+  in
+  let digest = U.sha256 identity in
+  let buf = Buffer.create 64 in
+  String.iter
+    (fun c -> Buffer.add_string buf (Printf.sprintf "%02x" (Char.code c)))
+    digest;
+  Buffer.contents buf
+
+(* ---------- auth_headers.rs / bedrock Debug ---------- *)
+
+let auth_headers_debug = "AuthHeaders { headers: \"<redacted>\" }"
+
+let bedrock_api_key_auth_debug (auth : A.bedrock_api_key_auth) =
+  Printf.sprintf "BedrockApiKeyAuth { api_key: \"<redacted>\", region: %S }"
+    auth.A.region
+
+let bedrock_access_keys_auth_debug (auth : A.bedrock_access_keys_auth) =
+  Printf.sprintf
+    "BedrockAccessKeysAuth { access_key_id: \"<redacted>\", \
+     secret_access_key: \"<redacted>\", session_token: %s }"
+    (match auth.A.session_token with
+    | Some _ -> "Some(\"<redacted>\")"
+    | None -> "None")
 
 (* ---------- cli/src/login.rs run_login_status / run_logout
    storage effects ---------- *)

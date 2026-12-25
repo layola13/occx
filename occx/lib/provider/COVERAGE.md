@@ -7061,3 +7061,82 @@ Codex_auth, server/device execution from Codex_login_flow,
 enrollment/discovery shaping from Codex_gateway_discovery,
 provider validation from Codex_provider_info; nothing
 replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 38: agent-identity + login auth-modes execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_agent_identity_execution_semantics 662,
+codex_provider_login_auth_modes_execution_semantics 663)
+transcribe the executing layer earlier rounds left as shaping
+helpers over supplied state — agent-identity lib.rs whole
+(environment host/port/query/path ladder with scheme-default
+port, ABOM serde/build arms, strict JWT claims, assertion
+BTreeMap envelope + verify, register task/agent serde,
+registration error Display/retryable chain, authorization
+header, JWKS fetch strict shape, JWT payload/JWKS RS256 with
+kid/audience/issuer/60s leeway/nbf, sign-before-send task
+registration with body truncation, bearer/fedramp/ttl-null
+agent registration, task-id precedence, sealed decrypt,
+64-byte seed derivation, key projections, URL builders, ssh
+encode/decode, PKCS#8 strict parse) and login
+auth/agent_identity.rs whole (endpoint override, authapi
+override matrix, bootstrap error/downcast, from_record/
+from_jwt/accessors, managed registration retry/classify
+ladder, verified-record JWKS selection, needs-task, binding
+match, retry 3 attempts); login auth mod/error/api_key/
+access_token/auth_headers/util whole, bedrock api-key/access-
+keys strict serde/redacted Debug/session skip/login-only
+writes, source.rs same_source whole over a full descriptor
+(workload subject, agent record, token, WIF/ChatGPT arms,
+strict OAuthSource/Identity), personal_access_token whole
+(strict metadata, cached load, env fallback, whoami, hydrate
+wording, accessors), account_grant whole (revision digest,
+lease, same-credential, owner-current, current-tokens arms),
+change_state whole (owner/oauth/preference-key/changed/
+equality, compare_for_request, same_owner/same_login incl.
+WIF arm), external_bearer whole (cache interval/never,
+refresh-keeps-cache, program components, command wording,
+Unicode-trim token).  56+54 registry entries.  Production
+deviations fixed: environment_of_chatgpt_base_url in
+codex_agent_identity now uses the scheme-default port (http
+no longer defaults to 443); seed/decrypt there require
+canonical STANDARD base64 (was stripping every '=') and
+decrypt enforces UTF-8 plaintext; task-id response and JWT
+claims there are serde-strict (typed Option<String>/usize,
+duplicate known fields, typed email); retryable status is
+429 or 500-599 (was >=500); JWT verification gains the
+jsonwebtoken 60s leeway and nbf arm; codex_auth_modes gains
+Unicode (Pattern_White_Space) trim for endpoint/PAT/task-id/
+bearer-token/oauth-source arms (was ASCII String.trim),
+Path::components program resolution ("foo/" stays bare, was
+cwd-joined), strict OAuthSource typing (identity object,
+string fields, u32 version, duplicates) and strict PAT
+metadata duplicates, plus the missing account-grant
+revision/same-account, change-state same_owner/same_login/
+preference-key digest, and redacted AuthHeaders/Bedrock
+Debug surfaces.  Missing remains 0: no registry entry was
+removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider38 dune
+build -j 2 --build-dir ~/workspace/.tmp-cache/build-provider-r38
+(provider selftest target) passes; codex_provider_selftest
+647 ok lines, all self-checks passed (3 new: environment
+scheme-port/staging/query, assertion sign+verify, strict
+base64/task-response/retryable range/ssh decode, retry
+ladder; program components, same-source descriptor,
+Unicode trim, bedrock strict/session-skip; same-owner vs
+same-login, compare_for_request, bearer cache/refresh-keeps-
+cache/token trim, grant stale no-storage-read).  Remaining
+shallow surface: 0 registered functions run through the
+generic engine; struct/enum field types remain Codex_json.t
+at the JSON boundary; HTTP/clock/RNG/env/process are host
+callbacks with the same ordering, and the workload subject /
+manager state ride descriptors where upstream holds CodexAuth
+/ AuthManager.  Overlap registered only: key/signing/URL
+shaping from Codex_agent_identity, record/bootstrap/auth
+shapes and the command runner from Codex_auth_modes, token
+shapes from Codex_auth; nothing replaced.  ococ overlap
+unchanged.

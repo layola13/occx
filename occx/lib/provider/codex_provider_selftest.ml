@@ -16101,6 +16101,203 @@ let () =
      in
      serde_ok && challenge_ok && scopes_ok && G.registry_count = 54);
 
+
+  check "r38 agent identity execution"
+    (let module X = P.Codex_provider_agent_identity_execution_semantics in
+     let module AI = P.Codex_agent_identity in
+     let env_ok =
+       X.environment_of_chatgpt_base_url "http://chatgpt.com/backend-api"
+       |> Result.is_error
+       && X.environment_of_chatgpt_base_url
+            "https://chatgpt-staging.com/backend-api/"
+          = Ok X.Staging
+       && X.environment_of_chatgpt_base_url
+            "https://chatgpt.com/backend-api?x=1"
+          |> Result.is_error
+     in
+     let material =
+       match X.generate_key_material_from_seed_material (String.make 64 '\x01') with
+       | Ok m -> m
+       | Error _ -> failwith "material"
+     in
+     let key : X.key =
+       {
+         agent_runtime_id = "agent-1";
+         private_key_pkcs8_base64 = material.private_key_pkcs8_base64;
+       }
+     in
+     let header_ok =
+       match
+         X.authorization_header_for_agent_task_at ~now:1700000000.0 key
+           ~task_id:"task-1"
+       with
+       | Ok header -> (
+           match X.verifying_key_from_private_key material.private_key_pkcs8_base64 with
+           | Ok public_key -> (
+               match X.verify_authorization_header ~public_key header with
+               | Ok envelope -> envelope.AI.task_id = "task-1"
+               | Error _ -> false)
+           | Error _ -> false)
+       | Error _ -> false
+     in
+     let strict_ok =
+       (* unpadded / interior-padding STANDARD base64 rejected *)
+       AI.seed_of_pkcs8_base64
+         (String.sub material.private_key_pkcs8_base64 0
+            (String.length material.private_key_pkcs8_base64 - 1))
+       |> Result.is_error
+       && (match
+             X.task_id_from_response key
+               (P.Codex_json.Obj [ ("task_id", P.Codex_json.int 7) ])
+           with
+          | Error message ->
+              message = "failed to decode agent task registration response"
+          | Ok _ -> false)
+       && X.is_retryable_registration_status 503
+       && not (X.is_retryable_registration_status 600)
+       && X.decode_ssh_ed25519_public_key material.public_key_ssh
+          |> Result.is_ok
+     in
+     let retry_ok =
+       let calls = ref 0 in
+       let result =
+         X.retry_registration (fun () ->
+             incr calls;
+             if !calls < 3 then
+               Error (X.retryable_registration_error "boom")
+             else Ok "task")
+       in
+       result = Ok "task" && !calls = 3
+     in
+     env_ok && header_ok && strict_ok && retry_ok && X.registry_count = 56);
+
+  check "r38 login auth modes execution"
+    (let module Y = P.Codex_provider_login_auth_modes_execution_semantics in
+     let module M = P.Codex_auth_modes in
+     let program_ok =
+       Y.resolve_provider_auth_program ~command:"foo/" ~cwd:"/work" = "foo/"
+       && Y.resolve_provider_auth_program ~command:"./foo" ~cwd:"/work"
+          = "/work/./foo"
+       && Y.resolve_provider_auth_program ~command:"a/b" ~cwd:"/work"
+          = "/work/a/b"
+       && Y.resolve_provider_auth_program ~command:"/bin/foo" ~cwd:"/work"
+          = "/bin/foo"
+     in
+     let source_ok =
+       let descriptor token : Y.source_descriptor =
+         {
+           mode = "chatgpt";
+           account_id = Some "acct";
+           chatgpt_user_id = Some "user";
+           workload_subject = None;
+           agent_record = None;
+           token = Ok token;
+           is_chatgpt = true;
+         }
+       in
+       Y.same_source_descriptors (Some (descriptor "tok"))
+         (Some (descriptor "tok"))
+       && not
+            (Y.same_source_descriptors (Some (descriptor "tok"))
+               (Some
+                  {
+                    (descriptor "tok") with
+                    workload_subject = Some "subject";
+                  }))
+       && M.unicode_trim "\xc2\xa0hi\xe3\x80\x80" = "hi"
+     in
+     let bedrock_ok =
+       (match
+          Y.bedrock_access_keys_of_json
+            (P.Codex_json.Obj
+               [
+                 ("access_key_id", P.Codex_json.Str "id");
+                 ("secret_access_key", P.Codex_json.Str "secret");
+                 ("session_token", P.Codex_json.int 3);
+               ])
+        with
+       | Error _ -> true
+       | Ok _ -> false)
+       && Y.bedrock_access_keys_to_json
+            {
+              access_key_id = "id";
+              secret_access_key = "secret";
+              session_token = None;
+            }
+          = P.Codex_json.Obj
+              [
+                ("access_key_id", P.Codex_json.Str "id");
+                ("secret_access_key", P.Codex_json.Str "secret");
+              ]
+     in
+     program_ok && source_ok && bedrock_ok && Y.registry_count = 54);
+
+  check "r38 grant owner bearer execution"
+    (let module Y = P.Codex_provider_login_auth_modes_execution_semantics in
+     let module M = P.Codex_auth_modes in
+     let owner_ok =
+       let descriptor login : Y.owner_descriptor =
+         {
+           owner_mode = "chatgpt";
+           owner_workload_subject = None;
+           owner_user_id = Some "user";
+           owner_workspace_id = Some "ws";
+           owner_login_owner_id = login;
+         }
+       in
+       (* losing login metadata preserves the owner, not the login *)
+       Y.same_owner_descriptors (Some (descriptor (Some "owner-1")))
+         (Some (descriptor None))
+       && not
+            (Y.same_login_descriptors (Some (descriptor (Some "owner-1")))
+               (Some (descriptor None)))
+       && Y.compare_for_request
+            { Y.default_change_state with owner_generation = 2L }
+            ~expected_owner:1L ~prepared:Y.default_change_state
+          = Y.Stale_owner
+     in
+     let bearer_ok =
+       let calls = ref 0 in
+       let clock = ref 100.0 in
+       let refresher =
+         Y.bearer_refresher_create
+           ~run_command:(fun () ->
+             incr calls;
+             if !calls = 1 then Ok "token-1" else Error "down")
+           ~now:(fun () -> !clock)
+           ~refresh_interval_seconds:(Some 60.0)
+       in
+       Y.bearer_refresher_resolve refresher = Ok "token-1"
+       && Y.bearer_refresher_resolve refresher = Ok "token-1"
+       && !calls = 1
+       && Y.bearer_refresher_refresh refresher = Error "down"
+       (* failed refresh keeps the cached token *)
+       && Y.bearer_refresher_resolve refresher = Ok "token-1"
+       && Y.provider_auth_token_of_stdout ~command:"cmd"
+            "\xc2\xa0tok\xe3\x80\x80\n"
+          = Ok "tok"
+     in
+     let grant_ok =
+       M.account_oauth_grant_revision_debug
+       = "AccountOAuthGrantRevision { .. }"
+       && Y.grant_current_tokens ~owner_is_current:(fun () -> false)
+            ~read_stored:(fun () -> Error "must not read")
+            {
+              Y.grant_tokens =
+                {
+                  P.Codex_auth.id_token = P.Codex_auth.empty_id_token_info "";
+                  access_token = "a";
+                  refresh_token = "r";
+                  oauth_provenance = None;
+                  login_owner_id = None;
+                  account_id = None;
+                };
+              grant_login_generation = 1L;
+            }
+          = Ok None
+     in
+     owner_ok && bearer_ok && grant_ok);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

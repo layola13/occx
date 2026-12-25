@@ -38,7 +38,14 @@ let environment_of_chatgpt_base_url base_url =
   | Error e -> Error e
   | Ok url ->
       let host = Option.value url.Codex_http_client.host ~default:"" in
-      let port = Option.value url.Codex_http_client.port ~default:443 in
+      let port =
+        Option.value url.Codex_http_client.port
+          ~default:
+            (match String.lowercase_ascii url.Codex_http_client.scheme with
+            | "https" | "wss" -> 443
+            | "http" | "ws" -> 80
+            | _ -> -1)
+      in
       let path = U.trim_end_matches '/' url.Codex_http_client.path in
       if
         not
@@ -86,11 +93,37 @@ let build_abom ~version ~session_source =
 let pkcs8_prefix =
   "\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20"
 
+(* base64 STANDARD engine: canonical padding required, no
+   whitespace, no url-safe alphabet, zero trailing bits. *)
+let b64_standard_decode_strict s =
+  let n = String.length s in
+  let value c =
+    match c with
+    | 'A' .. 'Z' -> Char.code c - Char.code 'A'
+    | 'a' .. 'z' -> Char.code c - Char.code 'a' + 26
+    | '0' .. '9' -> Char.code c - Char.code '0' + 52
+    | '+' -> 62
+    | '/' -> 63
+    | _ -> -1
+  in
+  if n = 0 then Ok ""
+  else if n mod 4 <> 0 then Error "invalid base64 length"
+  else
+    let pad = if s.[n - 1] = '=' then if s.[n - 2] = '=' then 2 else 1 else 0 in
+    let rec check i =
+      i >= n - pad || (value s.[i] >= 0 && check (i + 1))
+    in
+    let trailing_ok =
+      if pad = 1 then value s.[n - 2] land 3 = 0
+      else if pad = 2 then value s.[n - 3] land 15 = 0
+      else true
+    in
+    if not (check 0 && trailing_ok) then Error "invalid base64"
+    else
+      Codex_age.b64_decode_nopad (String.sub s 0 (n - pad))
+
 let seed_of_pkcs8_base64 private_key_pkcs8_base64 =
-  match Codex_age.b64_decode_nopad
-          (String.concat ""
-             (String.split_on_char '=' private_key_pkcs8_base64))
-  with
+  match b64_standard_decode_strict private_key_pkcs8_base64 with
   | Error _ -> Error "stored agent identity private key is not valid base64"
   | Ok der ->
       if
@@ -238,7 +271,8 @@ let registration_http_error_to_string e =
     Printf.sprintf "%s failed with status %s: %s" e.operation
       (U.http_status_display e.status) e.body
 
-let is_retryable_registration_status status = status = 429 || status >= 500
+let is_retryable_registration_status status =
+  status = 429 || (status >= 500 && status <= 599)
 
 (* body.len() > 512 bytes triggers chars().take(512) + "..." *)
 let truncate_body body =
@@ -248,10 +282,7 @@ let decrypt_task_id_response (key : agent_identity_key) encrypted_task_id =
   match seed_of_pkcs8_base64 key.private_key_pkcs8_base64 with
   | Error e -> Error e
   | Ok seed -> (
-      let cleaned =
-        String.concat "" (String.split_on_char '=' encrypted_task_id)
-      in
-      match Codex_age.b64_decode_nopad cleaned with
+      match b64_standard_decode_strict encrypted_task_id with
       | Error _ -> Error "encrypted task id is not valid base64"
       | Ok ciphertext ->
           let secret = curve25519_secret_of_seed seed in
@@ -259,22 +290,49 @@ let decrypt_task_id_response (key : agent_identity_key) encrypted_task_id =
           (match
              C.sealed_box_open ~secret_key:secret ~public_key:public ciphertext
            with
-           | Ok plaintext -> Ok plaintext
+           | Ok plaintext ->
+               if U.utf8_is_valid plaintext then Ok plaintext
+               else Error "decrypted task id is not valid UTF-8"
            | Error _ -> Error "failed to decrypt encrypted task id"))
 
+(* RegisterTaskResponse serde: known fields are
+   Option<String> (missing/null -> None, other types and
+   duplicate known fields are decode errors); unknown fields
+   are ignored. *)
 let task_id_from_response (key : agent_identity_key) j =
-  match
-    (J.get_string "task_id" j, J.get_string "taskId" j)
-  with
-  | Some id, _ -> Ok id
-  | None, Some id -> Ok id
-  | None, None -> (
-      match
-        (J.get_string "encrypted_task_id" j, J.get_string "encryptedTaskId" j)
-      with
-      | Some enc, _ -> decrypt_task_id_response key enc
-      | None, Some enc -> decrypt_task_id_response key enc
-      | None, None -> Error "agent task registration response omitted task id")
+  let fields = match j with J.Obj fields -> fields | _ -> [] in
+  let known =
+    [ "task_id"; "taskId"; "encrypted_task_id"; "encryptedTaskId" ]
+  in
+  let strict =
+    match j with
+    | J.Obj _ ->
+        List.for_all
+          (fun name ->
+            let occurrences =
+              List.filter (fun (k, _) -> k = name) fields
+            in
+            match occurrences with
+            | [] | [ (_, J.Null) ] | [ (_, J.Str _) ] -> true
+            | _ -> false)
+          known
+    | _ -> false
+  in
+  if not strict then
+    Error "failed to decode agent task registration response"
+  else
+    match (J.get_string "task_id" j, J.get_string "taskId" j) with
+    | Some id, _ -> Ok id
+    | None, Some id -> Ok id
+    | None, None -> (
+        match
+          ( J.get_string "encrypted_task_id" j,
+            J.get_string "encryptedTaskId" j )
+        with
+        | Some enc, _ -> decrypt_task_id_response key enc
+        | None, Some enc -> decrypt_task_id_response key enc
+        | None, None ->
+            Error "agent task registration response omitted task id")
 
 let register_agent_task ~send ~authapi_base_url key =
   let timestamp = U.rfc3339_of_epoch (Unix.gettimeofday ()) in
@@ -360,17 +418,44 @@ type jwt_claims = {
   chatgpt_account_is_fedramp : bool;
 }
 
+let usize_of_json j name =
+  match J.get name j with
+  | Some (J.Num raw)
+    when raw <> ""
+         && String.for_all (fun c -> c >= '0' && c <= '9') raw ->
+      Int64.of_string_opt raw
+  | _ -> None
+
 let claims_of_json j =
+  let email_ok =
+    match J.get "email" j with
+    | None | Some J.Null | Some (J.Str _) -> true
+    | Some _ -> false
+  in
+  let duplicate_known =
+    match j with
+    | J.Obj fields ->
+        List.exists
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          [
+            "iss"; "aud"; "iat"; "exp"; "agent_runtime_id";
+            "agent_private_key"; "account_id"; "chatgpt_user_id"; "email";
+            "plan_type"; "chatgpt_account_is_fedramp";
+          ]
+    | _ -> true
+  in
   match
-    ( J.get_string "iss" j, J.get_string "aud" j, J.get_int64 "iat" j,
-      J.get_int64 "exp" j, J.get_string "agent_runtime_id" j,
+    ( J.get_string "iss" j, J.get_string "aud" j, usize_of_json j "iat",
+      usize_of_json j "exp", J.get_string "agent_runtime_id" j,
       J.get_string "agent_private_key" j, J.get_string "account_id" j,
       J.get_string "chatgpt_user_id" j, J.get_string "plan_type" j,
       J.get_bool "chatgpt_account_is_fedramp" j )
   with
   | ( Some iss, Some aud, Some iat, Some exp, Some agent_runtime_id,
       Some agent_private_key, Some account_id, Some chatgpt_user_id,
-      Some plan_type, Some fedramp ) ->
+      Some plan_type, Some fedramp )
+    when email_ok && not duplicate_known ->
       Some
         {
           iss; aud; iat; exp; agent_runtime_id; agent_private_key; account_id;
@@ -463,7 +548,26 @@ let decode_agent_identity_jwt ?(now = Int64.of_float (Unix.gettimeofday ())) jwt
                             alg <> Some "RS256"
                             || claims.iss <> agent_identity_jwt_issuer
                             || claims.aud <> agent_identity_jwt_audience
-                            || claims.exp <= now
+                            || claims.exp < Int64.sub now 60L
+                            || (match usize_of_json
+                                        (match decode_jwt_payload jwt with
+                                         | Ok _ -> (
+                                             match split_jwt jwt with
+                                             | Some (_, p, _) -> (
+                                                 match
+                                                   U.base64url_decode p
+                                                 with
+                                                 | Ok bytes -> (
+                                                     match J.of_string bytes with
+                                                     | Ok jj -> jj
+                                                     | Error _ -> J.null)
+                                                 | Error _ -> J.null)
+                                             | None -> J.null)
+                                         | Error _ -> J.null)
+                                        "nbf"
+                                with
+                               | Some nbf -> nbf > Int64.add now 60L
+                               | None -> false)
                             || not
                                  (C.rsa_verify_pkcs1_sha256
                                     ~modulus_be:jwk.modulus_be
