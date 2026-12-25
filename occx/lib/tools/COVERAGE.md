@@ -1,5 +1,136 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 43 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async
+move] blocks 417 round 35, success-constructor
+returns 463 round 36, empty returns 541 round 37,
+error-constructor returns 619 round 38, plain-value
+returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482
+round 40, let-match bindings 532 round 41, let
+conditional/block bindings 514 round 42, 57,447
+remaining); this round bodies the next coherent
+family, the remaining type-ascribed let bindings
+[let <pattern>: <type> = <initializer>;] -- the
+explicit-type partition of the [let] primary lens,
+where the annotation fixes the bound type and
+drives coercion, generic instantiation and
+deserialization target selection -- 457
+occurrences.  Masked census as in round 30
+(string/comment/char-literal masked for detection,
+original text kept for verbatim excerpts; 636
+files, hashless raw strings masked as raw strings
+as corrected in round 42), reproducing round 30's
+[matches!] 703, [while] 117, [loop] 101, [.await]
+6,995, [?] 5,795, [break] 135, [continue] 304,
+unsafe blocks 48 and [let] 21,822 exactly as census
+checks ([if] recounts 4,868, [match] 1,504 and the
+macro total 13,406 over 70 distinct paths after the
+3 [macro_rules!] definitions, each a few over the
+registered figure, so registered figures are kept
+for the lens arithmetic).  A type-ascribed let
+occurrence is a [let] statement (not an [if let] /
+[while let] / let-chain head) whose pattern carries
+a top-level [: <type>] ascription before the
+top-level [=]: 485 in all, of which 28 were already
+bodied under their right-hand-side head in rounds
+41-42 ([match]-headed 14, [if]-headed 12,
+block-headed 2); no type-ascribed let-else binding
+and no deferred-initialization [let x: T;] form
+exists, so this round bodies the remaining 457 and
+no occurrence is deducted twice.  Patterns: plain
+identifier 372, [mut] identifier 83, tuple
+destructuring 1, slice destructuring 1.  Ascribed
+types by head: named struct/enum 184, collection
+103, JSON value ([Value]/[JsonObject]) 97,
+[Option]/[Result] 25, [dyn] trait object 16,
+reference 8, smart pointer 8, scalar/string/path
+8, array 7, tuple 1; 166 carry generic arguments,
+56 a qualified path, 41 an inference placeholder
+[_].  Test-file 268, production-file 189; 17 of 18
+crates carry any: rmcp-client 160, core/tools 112,
+codex-mcp 40, shell-command 30, git-utils 25,
+exec-server-protocol 19, code-mode-runtime 18,
+tools 9, apply-patch 8, core/unified_exec 7,
+execpolicy 7, code-mode-protocol 5, code-mode-host
+4, file-search 4, file-watcher 4, ext/goal 3,
+code-mode 2; file-system none.  Contexts (what
+immediately precedes the binding): after [;] 251,
+block head after [{] 153, after [}] 33, after an
+attribute 19, file head 1.  Terminators: plain [;]
+367, the try operator [?;] 90.  Initializers: 102
+contain a macro invocation, 101 a [?] try operator,
+73 a [.collect()] whose container/element type the
+ascription selects, 14 an [.await] suspension.
+Bodies: 216 single-line, spans total 1,510 lines,
+longest 35.  Verbatim full-text presence in prior
+body text (OCaml-escaped, whitespace-normalised):
+4 of 457 already present inside earlier bodies and
+re-bodied here so the cluster denominator closes.
+This round bodies all 457 semantic 1:1 (source,
+line, end_line, pattern_kind, type_kind, context,
+terminator, binding text verbatim with whitespace
+outside string literals collapsed and comments
+dropped, since collapsing would let a line comment
+swallow the following code; shared core
+codex_body_let_typed_semantics.ml (535) derives
+[pattern], [type_ascription], [initializer_text],
+[type_head] / [type_category] (agreeing with every
+registry [type_kind]), [is_mutable],
+[has_placeholder_type], [has_await] /
+[has_question_mark] / [has_macro] / [has_collect]
+on the masked initializer; host effects via run's
+check callback):
+- codex_core_body_let_typed_semantics.ml (776):
+  core/tools + core/unified_exec 119 (test-file 71).
+- codex_mcp_body_let_typed_semantics.ml (335):
+  codex-mcp 40 (test-file 31).
+- codex_rmcp_client_body_let_typed_semantics.ml
+  (1137): rmcp-client 160 (test-file 137).
+- codex_tools_body_let_typed_semantics.ml (905):
+  remaining crates 138 (test-file 29;
+  shell-command 30, git-utils 25,
+  exec-server-protocol 19, code-mode-runtime 18,
+  tools 9, apply-patch 8, execpolicy 7,
+  code-mode-protocol 5, code-mode-host 4,
+  file-search 4, file-watcher 4, ext/goal 3,
+  code-mode 2).
+Recount after this round: remaining type-ascribed
+[let <pattern>: <type> = ..] absent 0 of 457; body
+primary-lens remaining 56,990 of 64,250 registered
+by lens (let 19,837 including the 334 other-pattern
+let-else bindings, macro 11,181, if 4,867, match
+1,502, for-loop 1,233, while 117, loop 101, return
+0, break 0, continue 0, [?] 5,795, [.await] 6,995,
+async block 302, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and the
+unpartitioned expression-statement layer from round
+30.  Note the macro remainder still contains the
+assert-family occurrences already bodied as test
+assertion steps in earlier rounds, not subtracted,
+since this census registers occurrences, not
+renamed-body equivalence; likewise the inner [let]/
+[match]/[.await]/[?] and other occurrences inside
+these 457 binding texts stay in their own lens
+remainders.  Sampled ascription decisions
+(apply-patch [&[String]] slice coercion from
+[&chunk.old_lines], [Vec<&str>] collect of patch
+lines, [BTreeMap<_, _>] sorted-properties collect,
+single-element [[block]: [Object; 1]] mcp-result
+destructuring, [McpServerConfig] from_value target
+over [json!]) match the bodied texts and the
+corresponding production surfaces; no production
+deviation found this round.  ococ overlap: OCaml
+spells this [let (x : t) = ..] with the annotation
+inside the pattern parentheses and has no [dyn]
+trait-object or [_] placeholder surface in this
+position; registered only, no replacement.
+Selftest +8 checks added (1,647 total).
+
 Completeness deepening round 42 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

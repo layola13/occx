@@ -15801,6 +15801,146 @@ let () =
          && Body42.has_else chain_occ
      | _ -> false)
 
+module Body43 = Codex_tools.Codex_body_let_typed_semantics
+module Body43_core =
+  Codex_tools.Codex_core_body_let_typed_semantics
+module Body43_mcp = Codex_tools.Codex_mcp_body_let_typed_semantics
+module Body43_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_typed_semantics
+module Body43_tools =
+  Codex_tools.Codex_tools_body_let_typed_semantics
+
+let body43_all =
+  Body43_core.all_occurrences @ Body43_mcp.all_occurrences
+  @ Body43_rmcp.all_occurrences @ Body43_tools.all_occurrences
+
+let () =
+  check "body43 let typed bodied occurrences total 457"
+    (Body43_core.bodied_occurrences + Body43_mcp.bodied_occurrences
+     + Body43_rmcp.bodied_occurrences
+     + Body43_tools.bodied_occurrences = 457
+     && List.length body43_all = 457
+     && List.length Body43_core.all_occurrences = 119
+     && List.length Body43_mcp.all_occurrences = 40
+     && List.length Body43_rmcp.all_occurrences = 160
+     && List.length Body43_tools.all_occurrences = 138
+     && Body43.count_pattern_kind "ident" body43_all = 372
+     && Body43.count_pattern_kind "ident-mut" body43_all = 83
+     && Body43.count_pattern_kind "tuple" body43_all = 1
+     && Body43.count_pattern_kind "slice" body43_all = 1);
+  check "body43 type kind totals and derivation agreement"
+    (Body43.count_type_kind "named-struct-enum" body43_all = 184
+     && Body43.count_type_kind "collection" body43_all = 103
+     && Body43.count_type_kind "json-value" body43_all = 97
+     && Body43.count_type_kind "option-result" body43_all = 25
+     && Body43.count_type_kind "dyn-trait-object" body43_all = 16
+     && Body43.count_type_kind "reference" body43_all = 8
+     && Body43.count_type_kind "smart-pointer" body43_all = 8
+     && Body43.count_type_kind "scalar-string-path" body43_all = 8
+     && Body43.count_type_kind "array" body43_all = 7
+     && Body43.count_type_kind "tuple" body43_all = 1
+     && Body43.count_type_kind_agree body43_all = 457);
+  check "body43 context terminator totals"
+    (Body43.count_context "after-semicolon" body43_all = 251
+     && Body43.count_context "block-head" body43_all = 153
+     && Body43.count_context "after-close-brace" body43_all = 33
+     && Body43.count_context "after-attribute" body43_all = 19
+     && Body43.count_context "file-head" body43_all = 1
+     && Body43.count_terminator "semicolon" body43_all = 367
+     && Body43.count_terminator "try-semicolon" body43_all = 90);
+  check "body43 ascription and initializer_text scan totals"
+    (Body43.count_mutable body43_all = 83
+     && Body43.count_test_source body43_all = 268
+     && Body43.count_single_line body43_all = 216
+     && Body43.count_placeholder_type body43_all = 41
+     && Body43.count_generic_type body43_all = 166
+     && Body43.count_qualified_type body43_all = 56
+     && Body43.count_with_macro body43_all = 102
+     && Body43.count_with_question_mark body43_all = 101
+     && Body43.count_with_collect body43_all = 73
+     && Body43.count_with_await body43_all = 14);
+  check "body43 reference coercion and collect ascription semantics"
+    (match
+       ( Body43.find ~source:"apply-patch/src/file_update.rs"
+           ~line:102 Body43_tools.all_occurrences,
+         Body43.find ~source:"apply-patch/src/parser.rs" ~line:190
+           Body43_tools.all_occurrences )
+     with
+     | Some pattern_occ, Some lines_occ ->
+         pattern_occ.text
+         = "let mut pattern: &[String] = &chunk.old_lines;"
+         && Body43.pattern pattern_occ = "mut pattern"
+         && Body43.type_ascription pattern_occ = "&[String]"
+         && Body43.initializer_text pattern_occ = "&chunk.old_lines"
+         && Body43.is_mutable pattern_occ
+         && Body43.type_category pattern_occ = "reference"
+         && pattern_occ.context = "file-head"
+         && Body43.pattern lines_occ = "lines"
+         && Body43.type_ascription lines_occ = "Vec<&str>"
+         && Body43.type_head lines_occ = "Vec"
+         && Body43.has_collect lines_occ
+         && not (Body43.has_placeholder_type lines_occ)
+         && Body43.is_single_line lines_occ
+     | _ -> false);
+  check "body43 slice and tuple destructuring ascription semantics"
+    (match
+       ( Body43.find
+           ~source:"code-mode-runtime/src/runtime/mcp_result.rs"
+           ~line:83 Body43_tools.all_occurrences,
+         Body43.find ~source:"git-utils/src/info/remotes.rs"
+           ~line:128 Body43_tools.all_occurrences )
+     with
+     | Some block_occ, Some partition_occ ->
+         Body43.is_slice block_occ
+         && Body43.pattern block_occ = "[block]"
+         && Body43.type_ascription block_occ = "[Object; 1]"
+         && block_occ.terminator = "try-semicolon"
+         && Body43.has_question_mark block_occ
+         && Body43.is_tuple partition_occ
+         && Body43.pattern partition_occ = "(known, ambiguous)"
+         && Body43.type_ascription partition_occ
+            = "(Vec<_>, Vec<_>)"
+         && Body43.has_placeholder_type partition_occ
+         && Body43.run
+              ~check:(fun o -> Body43.count_pattern_kind "tuple" [ o ] = 1)
+              partition_occ
+     | _ -> false);
+  check "body43 json target and placeholder collect semantics"
+    (match
+       ( Body43.find ~source:"codex-mcp/src/catalog_tests.rs"
+           ~line:147 Body43_mcp.all_occurrences,
+         Body43.find
+           ~source:"code-mode-protocol/src/json_schema_types.rs"
+           ~line:504 Body43_tools.all_occurrences )
+     with
+     | Some server_occ, Some sorted_occ ->
+         Body43.pattern server_occ = "server"
+         && Body43.type_ascription server_occ = "McpServerConfig"
+         && Body43.type_head server_occ = "McpServerConfig"
+         && Body43.has_macro server_occ
+         && Body43.is_test_source server_occ
+         && Body43.span_lines server_occ = 6
+         && Body43.pattern sorted_occ = "mut sorted_properties"
+         && Body43.type_ascription sorted_occ = "BTreeMap<_, _>"
+         && Body43.has_placeholder_type sorted_occ
+         && Body43.has_collect sorted_occ
+         && Body43.type_category sorted_occ = "collection"
+     | _ -> false);
+  check "body43 qualified await ascription semantics"
+    (match
+       Body43.find ~source:"codex-mcp/src/connection_manager.rs"
+         ~line:1718 Body43_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body43.pattern occ = "result"
+         && Body43.type_ascription occ
+            = "rmcp::model::CallToolResult"
+         && Body43.type_head occ = "CallToolResult"
+         && Body43.is_qualified_type occ
+         && Body43.has_await occ
+         && not (Body43.is_test_source occ)
+     | None -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
