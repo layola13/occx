@@ -18705,6 +18705,17 @@ let () =
      <> F.Head_accepted
      && X.production_agrees () && X.registry_count = 32);
 
+  check "r65 encoding strictness execution"
+    (let module X =
+       P.Codex_provider_encoding_strictness_execution_semantics
+     in
+     let module U = P.Codex_encoding_utilities in
+     U.base64url_decode "Zg==" |> Result.is_error
+     && U.percent_decode "%1_" = "%1_"
+     && U.sanitize_url_for_logging "https://127.1/"
+        = "https://127.0.0.1/"
+     && X.production_agrees () && X.registry_count = 131);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

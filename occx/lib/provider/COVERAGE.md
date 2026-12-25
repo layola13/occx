@@ -8861,3 +8861,49 @@ accepts them. Overlap registered only: shaping from
 Codex_otlp_wire_codec, Codex_cloud_wire_tcp_tunnel,
 Codex_websocket_client and Codex_engine_capability_frames;
 nothing replaced. ococ overlap unchanged.
+
+## Completeness deepening round 65: encoding strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_encoding_strictness_execution_semantics 509)
+executes the encoding-utilities strictness surface earlier
+rounds left as shaping — base64 crate URL_SAFE_NO_PAD,
+url crate form_urlencoded and Url::parse normalization
+(oauth diagnostics), chrono RFC 3339, uuid parse_str/v5/v7,
+http StatusCode Display, Rust str::trim/replace and
+from_utf8_lossy, SHA-1/256 padding boundaries. 131
+registry entries. Production deviations fixed: base64url
+decode tolerated '=' padding and non-zero trailing bits
+(r60's padded-accept asserts updated to the strict
+semantics); percent_decode accepted int_of_string
+underscores ("%1_" -> 0x01); decode_query returned raw
+bytes instead of lossy UTF-8; replace_all with an empty
+needle inserted between bytes, splitting multibyte chars;
+trim removed only ASCII whitespace instead of Unicode
+White_Space; uuid_parse_bytes stripped hyphens anywhere
+and rejected braced/urn forms; utf8_take_chars raised on
+a negative count; rfc3339_of_epoch printed unsigned years
+outside 0..=9999; sanitize_url_for_logging rejected
+tab/newline and surrounding space the url crate strips,
+kept non-numeric/over-range/leading-zero/empty ports,
+accepted an empty special-scheme host, and did not
+resolve dot-segments (including %2e spellings), backslash
+separators, special-scheme slash runs, file: paths,
+WHATWG IPv4 hosts, percent-decoded domains, or path
+percent-encoding. DEMO web_search/default tool supply and
+the permissions bridge untouched. Missing remains 0: no
+registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider65 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r65
+(provider selftest target) passes; codex_provider_selftest
+all self-checks passed (1 new: encoding strictness
+base64/percent/query/rfc3339/trim/replace/utf8/uuid/
+sanitize/redact). Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum
+field types remain Codex_json.t at the JSON boundary;
+sanitize IDNA/punycode and IPv6 canonical compression and
+chrono offset-without-colon leniency are registered, not
+silently claimed. Overlap registered only: shaping from
+Codex_encoding_utilities; nothing replaced. ococ overlap
+unchanged.

@@ -499,8 +499,9 @@ let production_agrees () =
   && U.base64url_encode "\xfb\xff" = "-_8"
   && U.base64url_decode "Zm9vYmFy" = Ok "foobar"
   && U.base64url_decode "Zg" = Ok "f"
-  && U.base64url_decode "Zg==" = Ok "f"
-  && U.base64url_decode "Zm8=" = Ok "fo"
+  (* round 65: URL_SAFE_NO_PAD rejects '=' padding *)
+  && (match U.base64url_decode "Zg==" with Error _ -> true | Ok _ -> false)
+  && (match U.base64url_decode "Zm8=" with Error _ -> true | Ok _ -> false)
   && U.base64url_decode "-_8" = Ok "\xfb\xff"
   (* the URL-safe alphabet is the contract: standard '+'
      and '/' are rejected, as URL_SAFE_NO_PAD does *)
@@ -632,7 +633,8 @@ let production_agrees () =
      = "http://example.com:8080/a?TOKEN=%3Credacted%3E&b=1"
   && U.sanitize_url_for_logging "not a url" = "<invalid-url>"
   && U.sanitize_url_for_logging "example.com/path" = "<invalid-url>"
-  && U.sanitize_url_for_logging "https:///path" = "<invalid-url>"
+  (* round 65: WHATWG special-scheme slash runs are skipped *)
+  && U.sanitize_url_for_logging "https:///path" = "https://path/"
   && U.redact_sensitive_query_value "Code" "abc" = "<redacted>"
   && U.redact_sensitive_query_value "next" "/home" = "/home"
   && U.redact_request_secrets
