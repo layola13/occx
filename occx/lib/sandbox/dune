@@ -94,7 +94,8 @@
   codex_guardian_prompt_budget_shadow_semantics
   codex_guardian_attached_recorded_config_semantics
   codex_guardian_review_session_setup_semantics
-  codex_guardian_host_fragment_semantics)
+  codex_guardian_host_fragment_semantics
+  codex_guardian_reviewer_outcome_evidence_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

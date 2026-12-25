@@ -14188,6 +14188,274 @@ let () =
              && String.sub elastic (String.length elastic - 29) 29
                 = ">>> SENDER USER MESSAGES END\n"));
 
+  check "guardian reviewer outcome round39"
+    (let module A = Codex_guardian_reviewer_outcome_evidence_semantics in
+     let module G = Codex_guardian_review in
+     let parse = A.parse_guardian_assessment in
+     (match parse "prose {\"outcome\":\"deny\"} tail"
+              ~deny_threshold_basis_points:None with
+      | Ok a ->
+          a.G.risk_level = G.High
+          && a.G.rationale
+             = "Auto-review returned a deny decision without a rationale."
+      | Error _ -> false)
+     && (match parse "{\"p_deny\":50,\"rationale\":\"\\u00a0\"}"
+                 ~deny_threshold_basis_points:(Some 5000) with
+         | Ok a ->
+             a.G.outcome = G.Deny && a.G.risk_level = G.Low
+             && a.G.rationale
+                = "Guardian estimated a 50% probability that policy \
+                   requires denial."
+         | Error _ -> false)
+     && Result.is_error
+          (parse "{\"outcome\":\"allow\",\"rationale\":3}"
+             ~deny_threshold_basis_points:None)
+     && Result.is_error
+          (parse "{\"outcome\":\"allow\",\"outcome\":\"deny\"}"
+             ~deny_threshold_basis_points:None)
+     && Result.is_error
+          (G.parse_guardian_assessment "{\"risk_level\":1,\"outcome\":\"allow\"}"
+             ~deny_threshold_basis_points:None)
+     && parse "no json" ~deny_threshold_basis_points:None
+        = Error "guardian assessment was not valid JSON"
+     && A.guardian_output_contract_prompt ~deny_threshold_basis_points:None
+        = G.guardian_output_contract_prompt ~deny_threshold_basis_points:None
+     && A.tool_assessment_prompt ~deny_threshold_basis_points:(Some 1)
+        = G.tool_assessment_prompt ~deny_threshold_basis_points:(Some 1)
+     && String.length
+          (A.guardian_output_schema_json ~deny_threshold_basis_points:None)
+        > 0
+     && A.max_review_attempts = 3 && A.review_timeout_ms = 90_000
+     && not A.platform_verified && A.deepened_count = 50);
+
+  check "guardian reviewer completion reconsideration feedback round39"
+    (let module A = Codex_guardian_reviewer_outcome_evidence_semantics in
+     let module G = Codex_guardian_review in
+     let analytics () : A.guardian_review_analytics =
+       {
+         A.analytics_decision = G.Analytics_denied;
+         A.analytics_terminal_status = G.Terminal_failed_closed;
+         A.analytics_failure_reason = Some G.Failure_parse_error;
+         A.analytics_risk_level = None;
+         A.analytics_user_authorization = None;
+         A.analytics_outcome = None;
+         A.analytics_guardian_response_id = None;
+         A.analytics_rest = "rest";
+       }
+     in
+     let event () : A.guardian_assessment_event =
+       {
+         A.event_id = "r1";
+         A.event_turn_id = "t1";
+         A.event_target_item_id = Some "i1";
+         A.event_completed_at_ms = Some 10;
+         A.event_status = G.Status_in_progress;
+         A.event_risk_level = None;
+         A.event_user_authorization = None;
+         A.event_rationale = Some "prior";
+         A.event_decision_source = Some "agent";
+         A.event_rest = "rest";
+       }
+     in
+     (* Cancelled keeps the prior event rationale; cached approval
+        clears decision_source. *)
+     let ev = event () in
+     let cancelled =
+       A.complete_review (A.Outcome_error G.Review_cancelled)
+         ~require_guardian:true ~event:(Some ev) ~analytics:(analytics ())
+         ~rejection_instructions:(fun () -> "no")
+     in
+     cancelled.A.completion_decision = Some Codex_approval.Abort
+     && ev.A.event_status = G.Status_aborted
+     && ev.A.event_rationale = Some "prior"
+     && (let ev2 = event () in
+         let cached =
+           A.complete_review A.Outcome_cached_approval
+             ~require_guardian:true ~event:(Some ev2)
+             ~analytics:(analytics ())
+             ~rejection_instructions:(fun () -> "no")
+         in
+         cached.A.completion_assessment_outcome = None
+         && ev2.A.event_decision_source = None
+         && ev2.A.event_rationale
+            = Some "Approved using a current low-risk async score.")
+     (* Input-budget without require_guardian asks the user. *)
+     && (A.complete_review
+           (A.Outcome_error G.Review_input_budget_exceeded)
+           ~require_guardian:false ~event:None ~analytics:(analytics ())
+           ~rejection_instructions:(fun () -> "no"))
+          .A.completion_decision
+        = None
+     (* Reconsideration: first denial retained when retry fails,
+        analytics id is the first response's, disposition rolls
+        back; a completed allow wins instead. *)
+     && (let clock = ref 100.0 in
+         let selection =
+           A.review_response_selection_new ~reconsider_denials:true
+             ~deny_threshold_basis_points:None
+             ~now_ms:(fun () -> !clock)
+         in
+         A.review_response_selection_record_completion selection
+           ~request_id:(Some "req1") ~response_id:"resp1"
+           ~candidate:(Some "{\"outcome\":\"deny\",\"rationale\":\"bad\"}")
+         && (clock := 160.0;
+             let result : A.review_turn_result =
+               {
+                 A.result_outcome = A.Session_timed_out;
+                 A.result_disposition = A.Disposition_reusable;
+                 A.result_turn_completed = false;
+               }
+             in
+             let analytics = analytics () in
+             let tags = ref [] in
+             let _ =
+               A.review_response_selection_finish selection result
+                 ~telemetry:
+                   (Some
+                      {
+                        A.telemetry_counter =
+                          (fun name inc t -> tags := (name, inc, t) :: !tags);
+                        A.telemetry_record_duration_ms =
+                          (fun _ _ _ -> ());
+                      })
+                 ~analytics
+             in
+             (match result.A.result_outcome with
+              | A.Session_completed (Ok (Some response)) ->
+                  response.A.response_recovered_denial
+                  && A.guardian_review_response_debug response
+                     = "GuardianReviewResponse { valid: true, .. }"
+              | _ -> false)
+             && result.A.result_disposition = A.Disposition_rollback
+             && analytics.A.analytics_guardian_response_id = Some "resp1"
+             && !tags
+                = [
+                    ( "codex.guardian.review.reconsideration",
+                      1,
+                      [ ("outcome", "timed_out") ] );
+                  ]))
+     (* Feedback: allow/stale produce none; denied record carries
+        raw decision and inference ids in declaration order. *)
+     && A.failed_review_feedback_for_outcome A.Session_stale_authorization
+          { A.settings_enabled = true; A.settings_ephemeral = false }
+        = None
+     && (let response =
+           A.guardian_review_response_new "{\"outcome\":\"deny\"}"
+             ~deny_threshold_basis_points:None
+         in
+         response.A.response_inference <-
+           Some
+             {
+               A.inference_request_id = Some "req";
+               A.inference_response_id = "resp";
+             };
+         match
+           A.failed_review_feedback_for_outcome
+             (A.Session_completed (Ok (Some response)))
+             { A.settings_enabled = true; A.settings_ephemeral = false }
+         with
+         | None -> false
+         | Some feedback -> (
+             match
+               A.failed_review_feedback_into_record feedback
+                 {
+                   A.context_review_id = Some "r1";
+                   A.context_reviewed_thread_id = "thread";
+                   A.context_reviewed_turn_id = "turn";
+                   A.context_target_item_id = None;
+                   A.context_reviewer_thread_id = "reviewer";
+                   A.context_model = "m";
+                   A.context_action = "act";
+                   A.context_action_truncated = false;
+                   A.context_instructions = None;
+                   A.context_history = [];
+                 }
+                 ~warn:(fun _ -> ())
+             with
+             | Some record ->
+                 record.A.record_reviewed_thread_id = "thread"
+                 && String.sub record.A.record_payload 0 15
+                    = "{\"review_id\":\"r"
+                 && (let needle = "\"status\":\"denied\"" in
+                     let rec find i =
+                       i + String.length needle
+                       <= String.length record.A.record_payload
+                       && (String.sub record.A.record_payload i
+                             (String.length needle)
+                           = needle
+                           || find (i + 1))
+                     in
+                     find 0)
+             | None -> false))
+     && not
+          (G.feedback_buffer_accepts
+             ~current_len:(G.max_feedback_record_bytes + 1) ~write_len:1));
+
+  check "guardian review evidence round39"
+    (let module A = Codex_guardian_reviewer_outcome_evidence_semantics in
+     let module G = Codex_guardian_review in
+     let evidence = A.guardian_review_evidence_new None in
+     A.guardian_review_evidence_record_trusted_skill evidence ~turn_id:"t1"
+       ~path:"/b";
+     A.guardian_review_evidence_record_trusted_skill evidence ~turn_id:"t1"
+       ~path:"/a";
+     A.guardian_review_evidence_record_trusted_skill evidence ~turn_id:"t1"
+       ~path:"/a";
+     A.guardian_review_evidence_trusted_skill_paths evidence ~turn_id:"t1"
+     = [ "/a"; "/b" ]
+     && A.guardian_review_evidence_trusted_skill_paths evidence
+          ~turn_id:"t2"
+        = []
+     && (A.guardian_review_evidence_user_input_snapshot evidence
+           {
+             A.history_retained_answers = None;
+             A.history_user_message_revision = 7;
+           })
+          .A.snapshot_authorization_version
+          .Codex_guardian_session.retained_context_complete
+     && (let version : A.guardian_authorization_version =
+           {
+             Codex_guardian_session.root_runtime_id = None;
+             user_message_revision = 1;
+             retained_context_complete = true;
+           }
+         in
+         let record_at ms id =
+           A.guardian_review_evidence_record evidence
+             ~assessment:
+               {
+                 A.event_id = id;
+                 A.event_turn_id = "t1";
+                 A.event_target_item_id = None;
+                 A.event_completed_at_ms = Some ms;
+                 A.event_status = G.Status_denied;
+                 A.event_risk_level = Some G.High;
+                 A.event_user_authorization = Some G.Auth_low;
+                 A.event_rationale = Some "why";
+                 A.event_decision_source = None;
+                 A.event_rest = "";
+               }
+             ~action:"{\"cmd\":\"ls\"}" ~authorization_version:version
+             ~review_context_revision:2 ~root_versions:None
+             ~next_delivery_id:(fun _ -> "d-" ^ id)
+         in
+         record_at 20 "r2";
+         record_at 10 "r1";
+         record_at 20 "r3";
+         List.map
+           (fun r -> r.A.evidence_delivery_id)
+           (A.guardian_review_evidence_snapshot evidence)
+         = [ "d-r1"; "d-r2"; "d-r3" ]
+         && (match A.guardian_review_evidence_snapshot evidence with
+             | first :: _ ->
+                 let rendered =
+                   A.review_evidence_record_render first
+                     ~budgeting:Codex_guardian_transcript.Budgeting_elastic
+                 in
+                 String.length rendered.Codex_guardian_transcript.body > 0
+                 && A.review_evidence_record_storage_bytes first > 256
+             | [] -> false)));
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

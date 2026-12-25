@@ -152,19 +152,59 @@ type guardian_assessment = {
   rationale : string;
 }
 
+(* Rust str::trim: Unicode White_Space at both ends (round 39;
+   was ASCII-only, so a rationale of e.g. U+00A0 survived as
+   non-empty where upstream defaults it). *)
 let trim s =
+  let is_ws cp =
+    (cp >= 0x09 && cp <= 0x0D)
+    || cp = 0x20 || cp = 0x85 || cp = 0xA0 || cp = 0x1680
+    || (cp >= 0x2000 && cp <= 0x200A)
+    || cp = 0x2028 || cp = 0x2029 || cp = 0x202F || cp = 0x205F
+    || cp = 0x3000
+  in
   let n = String.length s in
-  let i = ref 0 in
-  while !i < n && (s.[!i] = ' ' || s.[!i] = '\t' || s.[!i] = '\n'
-                   || s.[!i] = '\r') do
-    incr i
+  let codepoint_at i =
+    let b j = Char.code s.[j] in
+    if i >= n then None
+    else
+      let c = b i in
+      if c < 0x80 then Some (c, 1)
+      else if c >= 0xC2 && c < 0xE0 && i + 1 < n && b (i + 1) land 0xC0 = 0x80
+      then Some (((c land 0x1F) lsl 6) lor (b (i + 1) land 0x3F), 2)
+      else if
+        c >= 0xE0 && c < 0xF0 && i + 2 < n
+        && b (i + 1) land 0xC0 = 0x80
+        && b (i + 2) land 0xC0 = 0x80
+      then
+        Some
+          ( ((c land 0x0F) lsl 12)
+            lor ((b (i + 1) land 0x3F) lsl 6)
+            lor (b (i + 2) land 0x3F),
+            3 )
+      else None
+  in
+  let lo = ref 0 in
+  let rec advance () =
+    match codepoint_at !lo with
+    | Some (cp, len) when is_ws cp ->
+        lo := !lo + len;
+        advance ()
+    | _ -> ()
+  in
+  advance ();
+  let hi = ref !lo in
+  let i = ref !lo in
+  while !i < n do
+    match codepoint_at !i with
+    | Some (cp, len) ->
+        i := !i + len;
+        if not (is_ws cp) then hi := !i
+    | None ->
+        incr i;
+        hi := !i
   done;
-  let j = ref (n - 1) in
-  while !j >= !i && (s.[!j] = ' ' || s.[!j] = '\t' || s.[!j] = '\n'
-                     || s.[!j] = '\r') do
-    decr j
-  done;
-  if !j < !i then "" else String.sub s !i (!j - !i + 1)
+  String.sub s !lo (!hi - !lo)
 
 (* parse_guardian_assessment: strict JSON first, then the prose
    wrapper recovery (first '{' .. last '}'); non-JSON is a review
@@ -207,23 +247,60 @@ let parse_guardian_assessment text ~deny_threshold_basis_points =
   match payload with
   | Error _ as e -> e
   | Ok obj ->
+      (* Round 39: serde payload decode rejects non-string
+         enum/rationale fields and duplicate known fields; the
+         shallow version silently defaulted / took the first. *)
+      let fields = match obj with J.JObject fields -> fields | _ -> [] in
+      let duplicate =
+        let seen = ref [] in
+        List.find_opt
+          (fun (key, _) ->
+            if
+              List.mem key
+                [ "risk_level"; "user_authorization"; "outcome"; "p_deny";
+                  "rationale" ]
+              && List.mem key !seen
+            then true
+            else begin
+              seen := key :: !seen;
+              false
+            end)
+          fields
+      in
       let opt_enum key of_string =
-        match J.json_string_field obj key with
-        | None -> Ok None
-        | Some s -> (
+        match J.json_find key obj with
+        | None | Some J.JNull -> Ok None
+        | Some (J.JString s) -> (
             match of_string s with
             | Some v -> Ok (Some v)
             | None -> Error (Printf.sprintf "unknown variant `%s`" s))
+        | Some _ ->
+            Error
+              (Printf.sprintf "invalid type for field `%s`, expected a string"
+                 key)
       in
       let ( >>= ) = Result.bind in
+      (match duplicate with
+       | Some (key, _) -> Error (Printf.sprintf "duplicate field `%s`" key)
+       | None -> Ok ())
+      >>= fun () ->
       opt_enum "risk_level" guardian_risk_level_of_string >>= fun risk ->
       opt_enum "user_authorization" guardian_user_authorization_of_string
       >>= fun authorization ->
+      opt_enum "outcome"
+        (function "allow" -> Some Allow | "deny" -> Some Deny | _ -> None)
+      >>= fun outcome_field ->
+      (match J.json_find "rationale" obj with
+       | None | Some J.JNull -> Ok None
+       | Some (J.JString r) -> Ok (Some r)
+       | Some _ ->
+           Error "invalid type for field `rationale`, expected a string")
+      >>= fun rationale_field ->
       let user_authorization =
         Option.value authorization ~default:Auth_unknown
       in
       let rationale =
-        match J.json_string_field obj "rationale" with
+        match rationale_field with
         | Some r when trim r <> "" -> Some r
         | _ -> None
       in
@@ -260,10 +337,9 @@ let parse_guardian_assessment text ~deny_threshold_basis_points =
                                p);
                     })
        | None -> (
-           match J.json_string_field obj "outcome" with
+           match outcome_field with
            | None -> Error "missing field `outcome`"
-           | Some ("allow" | "deny" as o) ->
-               let outcome = if o = "allow" then Allow else Deny in
+           | Some outcome ->
                Ok
                  {
                    risk_level =
@@ -283,9 +359,7 @@ let parse_guardian_assessment text ~deny_threshold_basis_points =
                           | Deny ->
                               "Auto-review returned a deny decision \
                                without a rationale.");
-                 }
-           | Some other -> Error (Printf.sprintf "unknown variant `%s`" other)))
-
+                 }))
 let scored_schema =
   "{\n\
   \  \"type\": \"object\",\n\
@@ -1180,7 +1254,8 @@ let feedback_action_serialize_failure_log =
 
 (* BoundedBuffer: a write that would exceed the cap fails whole. *)
 let feedback_buffer_accepts ~current_len ~write_len =
-  write_len <= max_feedback_record_bytes - current_len
+  (* BoundedBuffer::write uses saturating_sub (round 39). *)
+  write_len <= max 0 (max_feedback_record_bytes - current_len)
 
 (* ---- blocking.rs interval accounting ---- *)
 

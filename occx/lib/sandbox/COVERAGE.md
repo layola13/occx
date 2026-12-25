@@ -6499,3 +6499,71 @@ Build: TMPDIR=~/workspace/.tmp-cache/sandbox38 dune build -j2
 --build-dir ~/workspace/.build-sandbox-r38 selftest exe green;
 selftest 411 checks, all pass (408 + 3 new).  Remaining: ext/
 guardian-reviewer residual next.  No push (integrator).
+
+## Completeness deepening round 39: guardian-reviewer residual (2026-12-25)
+
+Census at 240af40d vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 38 left the ext/guardian-reviewer
+residual: lib.rs, assessment.rs, outcome.rs, completion.rs,
+reconsideration.rs, feedback.rs and review_evidence.rs were named
+only by the early shallow transcription in codex_guardian_review /
+codex_guardian_session.  Deepened all seven, 50 bodies semantic
+1:1 in codex_guardian_reviewer_outcome_evidence_semantics.ml
+(1,569 lines, semantic name, <= 2,000): lib 2
+(MAX_REVIEW_ATTEMPTS 3, REVIEW_TIMEOUT 90s), assessment 6
+(parse factored {serde payload decode with field-type and
+duplicate-field rejection, extra fields ignored, p_deny any-Value
+with as_u64 integer-spelling gate, scored arm threshold/p_deny
+wordings verbatim + Unicode-whitespace rationale default,
+unscored arm outcome-required + risk/rationale defaults},
+guardian_output_schema scored literal vs unscored json! shape,
+contract/tool prompts recomposed from the verified literals),
+outcome 12 (error constructors + failure_reason matrix, response
+parse-once with raw/inference/truncated/recovered_denial mutable
+slots, Debug valid-only non-exhaustive, is_recovered_denial,
+into_assessment all nine arms, From session outcome), completion
+7 (complete_review factored {cached-approval decision_source
+clear + rationale, completed analytics risk/authorization/outcome
+stamping + warning + rejection rendering, input-budget
+optional-ask-user arm, timeout, cancelled keeping prior event
+rationale, failed-closed stale vs failure instructions}),
+reconsideration 6 (selection state, record_truncation overwrite,
+record_completion inference-then-provisional-denial taking its
+IDs, finish take/stamp/resolve/truncate+analytics-id order,
+resolve telemetry outcome tags + recovered-denial +
+reusable-to-rollback, cancellation still aborts), feedback 5
+(for_outcome status matrix with allow/stale/disabled/ephemeral
+none, record declaration-order JSON with inference ids, raw
+decision and TruncatedBytes BTreeMap section order, bounded
+4 MiB buffer whole-write failure, history/instructions-clearing
+fallback with context_omitted and warn wording), review_evidence
+9 (retention selected once from PreviousReviews entry cap,
+user_input_snapshot/authorization_version, trusted skills
+16-count/2,048-byte/turn-change notify semantics, record
+completed_at gate + correlation/decision JSON + elastic
+over-bound drop + fits_entry_limit + completed_at partition
+insert + fixed pop-one over 8 + elastic oversized-first
+eviction, snapshot oldest-first, render/storage_bytes), plus 3
+derived defaults.  Production deviations fixed in
+codex_guardian_review.ml: parse_guardian_assessment silently
+defaulted non-string risk_level/user_authorization/outcome/
+rationale and took the first duplicate field where serde decode
+fails both; rationale trim was ASCII-only where Rust trim is
+Unicode whitespace; feedback_buffer_accepts subtracted without
+saturation where BoundedBuffer uses saturating_sub.  Host effects
+(rejection instructions, telemetry, clocks, history snapshot,
+delivery-id minting, elastic budget) enter as injected callbacks;
+no platform arms, platform_verified = false.  Approximations in
+module header (anyhow Display strings, serde error wording
+without line/column, Instant as host-clock ms, Mutex poison
+identity, size_of projection constant, id/item projections).
+ococ overlap registered only: no ococ guardian reviewer
+outcome/evidence code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox39 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r39 selftest exe green; selftest 414
+checks, all pass (411 + 3 new).  Remaining: ext/guardian-reviewer
+production body-deepened across rounds 22-25 + 39; next sweep
+sandbox-adjacent crates (guardian-context, network-proxy,
+linux/windows sandbox, execpolicy) for shallow-only bodies.
+No push (integrator).
