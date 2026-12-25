@@ -26,6 +26,8 @@ module Catalog = Codex_appserver_catalog_registry
 module Config_origins = Codex_appserver_config_origins
 module Account_access =
   Codex_appserver_account_enterprise_access_semantics
+module Capability_policy =
+  Codex_appserver_capability_feature_policy_semantics
 
 
 type command_session = {
@@ -193,6 +195,64 @@ let user_config_json ctx =
   with
   | Some layer -> layer.Codex_appserver_config_origins.value
   | None -> J.Object []
+
+(* Feature resolution (capability/feature/policy deepening):
+   explicit [features] table of a parsed config value, bool or
+   {enabled = bool} shapes. *)
+let explicit_feature_fields config =
+  match J.find "features" config with
+  | Some (J.Object fields) -> fields
+  | _ -> []
+
+let explicit_feature_value fields key =
+  match List.assoc_opt key fields with
+  | Some (J.Bool b) -> Some b
+  | Some (J.Object inner) -> (
+      match List.assoc_opt "enabled" inner with
+      | Some (J.Bool b) -> Some b
+      | _ -> None)
+  | _ -> None
+
+(* Managed feature requirements: requirements.toml [features]
+   booleans, re-read fresh like the rest of requirements. *)
+let requirement_feature_fields ctx =
+  match
+    Account_access.read_file_opt
+      (Filename.concat ctx.codex_home "requirements.toml")
+  with
+  | None -> []
+  | Some text -> (
+      match Config_origins.parse_toml text with
+      | Ok value -> explicit_feature_fields value
+      | Error _ -> [])
+
+(* Trusted thread project config: <cwd>/.codex/config.toml
+   [features], only when the user config marks the cwd trusted
+   (projects."<cwd>".trust_level = "trusted"). *)
+let project_feature_fields ctx thread =
+  let user = user_config_json ctx in
+  let trusted =
+    match J.find "projects" user with
+    | Some (J.Object projects) -> (
+        match List.assoc_opt thread.Store.cwd projects with
+        | Some project ->
+            J.string_field "trust_level" project = Some "trusted"
+        | None -> false)
+    | _ -> false
+  in
+  if not trusted then []
+  else
+    match
+      Account_access.read_file_opt
+        (Filename.concat
+           (Filename.concat thread.Store.cwd ".codex")
+           "config.toml")
+    with
+    | None -> []
+    | Some text -> (
+        match Config_origins.parse_toml text with
+        | Ok value -> explicit_feature_fields value
+        | Error _ -> [])
 
 let thread_of ctx params =
   match str_field params "threadId" with
@@ -4234,131 +4294,207 @@ let dispatch ctx id wire raw_params =
                     [ ":read-only"; ":workspace"; ":danger-full-access" ]) );
              ("nextCursor", J.Null);
            ])
-  | "experimentalFeature/list" ->
+  | "experimentalFeature/list" -> (
       (* catalog_processor experimental_feature_list_response over
          the FEATURES registry (codex_appserver_catalog_registry):
          names filter, cursor/limit pagination algebra verbatim
          ("invalid cursor: {cursor}", "cursor {start} exceeds
          total feature flags {total}"), compact states tuples for
-         display-less features.  enabled = enablement/set overlay,
-         else config.toml [features], else spec default. *)
-      let config_features =
-        match Config_origins.load_user_layer ~codex_home:ctx.codex_home with
-        | Some layer -> (
-            match J.find "features" layer.Config_origins.value with
-            | Some (J.Object fields) -> fields
-            | _ -> [])
-        | None -> []
+         display-less features.  threadId resolves that thread
+         (unknown rejects thread-not-found) and its trusted
+         project config; enabled = managed feature requirement,
+         else explicit project/user config, else runtime
+         enablement, else spec default (capability/feature/policy
+         deepening). *)
+      match
+        match str_field params "threadId" with
+        | None -> Ok None
+        | Some thread_id -> (
+            match Store.find ctx.store thread_id with
+            | Some thread -> Ok (Some thread)
+            | None ->
+                Error
+                  (Capability_policy.feature_list_thread_error
+                     thread_id))
+      with
+      | Error message -> invalid id message
+      | Ok thread ->
+          let config_features =
+            explicit_feature_fields (user_config_json ctx)
+          in
+          let project_features =
+            match thread with
+            | Some thread -> project_feature_fields ctx thread
+            | None -> []
+          in
+          let requirement_features = requirement_feature_fields ctx in
+          let enabled_of (spec : Catalog.feature_spec) =
+            Capability_policy.effective_feature_enabled
+              ~requirement:
+                (explicit_feature_value requirement_features
+                   spec.Catalog.key)
+              ~explicit_config:
+                (match
+                   explicit_feature_value project_features
+                     spec.Catalog.key
+                 with
+                | Some _ as value -> value
+                | None ->
+                    explicit_feature_value config_features
+                      spec.Catalog.key)
+              ~runtime_enablement:
+                (Hashtbl.find_opt ctx.experimental spec.Catalog.key)
+              ~default_enabled:spec.Catalog.default_enabled
+          in
+          let names =
+            match J.find "names" params with
+            | Some (J.Array items) ->
+                Some
+                  (List.filter_map
+                     (function J.String s -> Some s | _ -> None)
+                     items)
+            | _ -> None
+          in
+          let data =
+            List.filter
+              (fun (spec : Catalog.feature_spec) ->
+                match names with
+                | None -> true
+                | Some names -> List.mem spec.Catalog.key names)
+              Catalog.features
+          in
+          let total = List.length data in
+          let effective_limit =
+            min total
+              (max 1
+                 (Option.value (int_field params "limit")
+                    ~default:total))
+          in
+          let start =
+            match str_field params "cursor" with
+            | None -> Ok 0
+            | Some cursor -> (
+                match int_of_string_opt cursor with
+                | Some n when n >= 0 -> Ok n
+                | _ ->
+                    Error
+                      (Printf.sprintf "invalid cursor: %s" cursor))
+          in
+          match start with
+          | Error message -> invalid id message
+          | Ok start when start > total ->
+              invalid id
+                (Printf.sprintf
+                   "cursor %d exceeds total feature flags %d" start
+                   total)
+          | Ok start ->
+              let page =
+                data
+                |> List.filteri (fun i _ ->
+                       i >= start && i < start + effective_limit)
+              in
+              let next_cursor =
+                if start + effective_limit < total then
+                  J.String (string_of_int (start + effective_limit))
+                else J.Null
+              in
+              if bool_field params "compact" = Some true then
+                let states =
+                  List.map
+                    (fun (spec : Catalog.feature_spec) ->
+                      match spec.Catalog.stage with
+                      | Catalog.Beta _ ->
+                          Catalog.feature_json
+                            ~enabled:(enabled_of spec) spec
+                      | _ ->
+                          J.Array
+                            [
+                              J.String spec.Catalog.key;
+                              J.String
+                                (Catalog.stage_wire spec.Catalog.stage);
+                              J.Bool (enabled_of spec);
+                              J.Bool spec.Catalog.default_enabled;
+                            ])
+                    page
+                in
+                ok id
+                  (J.Object
+                     [
+                       ("data", J.Array []);
+                       ("states", J.Array states);
+                       ("nextCursor", next_cursor);
+                     ])
+              else
+                ok id
+                  (J.Object
+                     [
+                       ( "data",
+                         J.Array
+                           (List.map
+                              (fun spec ->
+                                Catalog.feature_json
+                                  ~enabled:(enabled_of spec) spec)
+                              page) );
+                       ("nextCursor", next_cursor);
+                     ]))
+  | "experimentalFeature/enablement/set" -> (
+      (* config_processor set_experimental_feature_enablement:
+         keep only canonical supported keys, validate the
+         non-project config before storing (a malformed
+         config.toml rejects -32603 and stores nothing, so the
+         write can be retried), merge named features into the
+         runtime map, and return the filtered enablement. *)
+      let requested =
+        match J.find "enablement" params with
+        | Some (J.Object fields) ->
+            List.filter_map
+              (function k, J.Bool b -> Some (k, b) | _ -> None)
+              fields
+        | _ -> []
       in
-      let enabled_of (spec : Catalog.feature_spec) =
-        match Hashtbl.find_opt ctx.experimental spec.Catalog.key with
-        | Some b -> b
-        | None -> (
-            match List.assoc_opt spec.Catalog.key config_features with
-            | Some (J.Bool b) -> b
-            | Some (J.Object fields) -> (
-                match List.assoc_opt "enabled" fields with
-                | Some (J.Bool b) -> b
-                | _ -> spec.Catalog.default_enabled)
-            | _ -> spec.Catalog.default_enabled)
+      let kept, _invalid =
+        Capability_policy.filter_enablement
+          ~canonical_known:(fun key ->
+            List.exists
+              (fun (spec : Catalog.feature_spec) ->
+                spec.Catalog.key = key)
+              Catalog.features)
+          requested
       in
-      let names =
-        match J.find "names" params with
-        | Some (J.Array items) ->
-            Some
-              (List.filter_map
-                 (function J.String s -> Some s | _ -> None)
-                 items)
-        | _ -> None
+      let config_valid =
+        match
+          Account_access.read_file_opt
+            (Filename.concat ctx.codex_home "config.toml")
+        with
+        | None -> true
+        | Some text -> (
+            match Config_origins.parse_toml text with
+            | Ok _ -> true
+            | Error _ -> false)
       in
-      let data =
-        List.filter
-          (fun (spec : Catalog.feature_spec) ->
-            match names with
-            | None -> true
-            | Some names -> List.mem spec.Catalog.key names)
-          Catalog.features
-      in
-      let total = List.length data in
-      let effective_limit =
-        min total
-          (max 1
-             (Option.value (int_field params "limit") ~default:total))
-      in
-      let start =
-        match str_field params "cursor" with
-        | None -> Ok 0
-        | Some cursor -> (
-            match int_of_string_opt cursor with
-            | Some n when n >= 0 -> Ok n
-            | _ -> Error (Printf.sprintf "invalid cursor: %s" cursor))
-      in
-      (match start with
-       | Error message -> invalid id message
-       | Ok start when start > total ->
-           invalid id
-             (Printf.sprintf
-                "cursor %d exceeds total feature flags %d" start total)
-       | Ok start ->
-           let page =
-             data
-             |> List.filteri (fun i _ ->
-                    i >= start && i < start + effective_limit)
-           in
-           let next_cursor =
-             if start + effective_limit < total then
-               J.String (string_of_int (start + effective_limit))
-             else J.Null
-           in
-           if bool_field params "compact" = Some true then
-             let states =
-               List.map
-                 (fun (spec : Catalog.feature_spec) ->
-                   match spec.Catalog.stage with
-                   | Catalog.Beta _ ->
-                       Catalog.feature_json
-                         ~enabled:(enabled_of spec) spec
-                   | _ ->
-                       J.Array
-                         [
-                           J.String spec.Catalog.key;
-                           J.String (Catalog.stage_wire spec.Catalog.stage);
-                           J.Bool (enabled_of spec);
-                           J.Bool spec.Catalog.default_enabled;
-                         ])
-                 page
-             in
-             ok id
-               (J.Object
-                  [
-                    ("data", J.Array []);
-                    ("states", J.Array states);
-                    ("nextCursor", next_cursor);
-                  ])
-           else
-             ok id
-               (J.Object
-                  [
-                    ( "data",
-                      J.Array
-                        (List.map
-                           (fun spec ->
-                             Catalog.feature_json
-                               ~enabled:(enabled_of spec) spec)
-                           page) );
-                    ("nextCursor", next_cursor);
-                  ]))
-  | "experimentalFeature/enablement/set" ->
-      (match J.find "enablement" params with
-      | Some (J.Object fields) ->
+      match
+        Capability_policy.enablement_set_outcome ~kept ~config_valid
+      with
+      | `Rejected_internal_error ->
+          [
+            respond_error id
+              (R.internal_error
+                 "failed to reload config: invalid config.toml");
+          ]
+      | `No_op | `Applied ->
           List.iter
-            (fun (k, v) ->
-              match v with
-              | J.Bool b -> Hashtbl.replace ctx.experimental k b
-              | _ -> ())
-            fields
-      | _ -> ());
-      empty id
+            (fun (key, value) ->
+              Hashtbl.replace ctx.experimental key value)
+            kept;
+          ok id
+            (J.Object
+               [
+                 ( "enablement",
+                   J.Object
+                     (List.map
+                        (fun (key, value) -> (key, J.Bool value))
+                        kept) );
+               ]))
   | "modelProvider/list" ->
       ok id
         (J.Object
@@ -4482,15 +4618,32 @@ let dispatch ctx id wire raw_params =
                    ( "allowedLoginMethods",
                      J.Array (List.map (fun m -> J.String m) allowed) );
                  ]
+                @ (match
+                     Option.bind requirements_text (fun text ->
+                         Account_access.toml_bool_value text
+                           "allow_remote_control")
+                   with
+                  | Some allow ->
+                      [ ("allowRemoteControl", J.Bool allow) ]
+                  | None -> [])
                 @
-                match
-                  Option.bind requirements_text (fun text ->
-                      Account_access.toml_bool_value text
-                        "allow_remote_control")
-                with
-                | Some allow ->
-                    [ ("allowRemoteControl", J.Bool allow) ]
-                | None -> [])
+                let feature_requirements =
+                  List.filter_map
+                    (fun (key, value) ->
+                      match value with
+                      | J.Bool b -> Some (key, J.Bool b)
+                      | _ -> None)
+                    (requirement_feature_fields ctx)
+                in
+                if feature_requirements = [] then []
+                else
+                  [
+                    ( "featureRequirements",
+                      J.Object
+                        (List.sort
+                           (fun (a, _) (b, _) -> String.compare a b)
+                           feature_requirements) );
+                  ])
             else J.Null
           in
           ok id

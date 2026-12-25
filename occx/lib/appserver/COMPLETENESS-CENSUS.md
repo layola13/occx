@@ -814,3 +814,30 @@ session_meta-persisted instead of always null, with the upstream
 ephemeral -32600 rejection.  Live OAuth, keyrings, discovery,
 saved-login stores, usage backends, model turns, MCP servers and
 the relay stay behind these decisions.
+Deepening round 54 (code-mode host, selected capability stack,
+experimental features, history notes, misalignment/safety
+policy; appserver round53 dispatch): executable decision core
+for all 12 blocked code_mode_host.rs, all 11 blocked
+selected_capability_stack.rs, all 8 blocked
+experimental_feature_list.rs, all 7 blocked
+history_notes_extension.rs, all 6 blocked misalignment_policy.rs
+and all 5 blocked safety_check_downgrade.rs entries in
+`codex_appserver_capability_feature_policy_semantics.ml`
+(structured host timing header, shared/prewarmed flag host, goal
+block after repeated failures, explicit-mention MCP gate,
+managed plugins disable, environment resume/reattach tracking,
+enablement filter/precedence/retry, native-vs-bridge notes hint,
+control-tool analytics, misalignment terminal error, safety
+reroute/cyber/verification/moderation notifications);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 2,833 consistent / 586 blocked
+-> 2,882 consistent / 537 blocked (49 blocked -> consistent, 0
+real differences).  Production deviations fixed:
+experimentalFeature/enablement/set now filters, validates config
+before storing and returns the enablement map; runtime
+enablement no longer overrides explicit user config and reaches
+config/read; experimentalFeature/list honors threadId (unknown
+rejects, trusted project config resolves); configRequirements/
+read reports featureRequirements.  Live code-mode hosts,
+executors, MCP servers, model turns, notes backends and
+analytics exporters stay behind these decisions.

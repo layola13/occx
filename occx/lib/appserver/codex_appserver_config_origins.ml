@@ -642,7 +642,8 @@ let merge_tables base overlay =
    integrator are already reflected in session_values when the
    user layer is silent.  [resolved] is the integrator-supplied
    resolved_config overlay (config track), highest precedence. *)
-let effective_config ~user ~session_values ~resolved =
+let effective_config ~runtime_enablement ~user ~session_values
+    ~resolved =
   let user_fields =
     match user with Some (J.Object fields) -> fields | _ -> []
   in
@@ -685,7 +686,8 @@ let effective_config ~user ~session_values ~resolved =
   (* config_processor read: SUPPORTED_EXPERIMENTAL_FEATURE_
      ENABLEMENT (19 keys verbatim) injected into
      config.additional.features with the resolved enabled value
-     (user [features] override, else registry default from
+     (user [features] override, else runtime enablement, else
+     registry default from
      codex_appserver_catalog_registry). *)
   let supported_feature_enablement =
     [
@@ -728,6 +730,9 @@ let effective_config ~user ~session_values ~resolved =
           with
           | None -> None
           | Some spec ->
+              (* explicit user config wins over runtime
+                 enablement, which fills unset supported keys
+                 (config_processor read materialization) *)
               let enabled =
                 match List.assoc_opt key user_fields with
                 | Some (J.Bool b) -> b
@@ -735,7 +740,10 @@ let effective_config ~user ~session_values ~resolved =
                     match List.assoc_opt "enabled" fields with
                     | Some (J.Bool b) -> b
                     | _ -> spec.default_enabled)
-                | _ -> spec.default_enabled
+                | _ -> (
+                    match List.assoc_opt key runtime_enablement with
+                    | Some b -> b
+                    | None -> spec.default_enabled)
               in
               Some (key, J.Bool enabled))
         supported_feature_enablement

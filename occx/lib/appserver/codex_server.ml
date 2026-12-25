@@ -2589,8 +2589,16 @@ let handle_config_read session id params =
   let layer =
     Origins.load_user_layer ~codex_home:session.config.codex_home
   in
+  let runtime_enablement =
+    match session.processors with
+    | Some ctx ->
+        Hashtbl.fold
+          (fun key value acc -> (key, value) :: acc)
+          ctx.Processors.experimental []
+    | None -> []
+  in
   let config =
-    Origins.effective_config
+    Origins.effective_config ~runtime_enablement
       ~user:
         (Option.map
            (fun (l : Origins.user_layer) -> l.Origins.value)

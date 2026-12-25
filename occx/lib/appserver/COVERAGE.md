@@ -7171,3 +7171,61 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 16 new deepening53 checks; full appserver selftest
   1139 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/appserver52).
+
+## Deepening round 54 (code-mode host, selected capability stack, experimental features, history notes, misalignment/safety policy)
+
+- New `codex_appserver_capability_feature_policy_semantics.ml`
+  (6 transcribed modules): code-mode structured host timing
+  (exec/wait header over grpc/stdio, host-only tenths vs
+  overhead milliseconds, elicitation hold in handler timing),
+  flag-selected host shared across threads without config
+  rewrite, prewarm before first turn with stalled-prewarm
+  shutdown, goal blocked after three host failures; selected
+  plugin MCP startup gated by explicit mention (link/structured,
+  direct/batched) with skill catalog always available, managed
+  plugins=false disabling selected executor capabilities in both
+  discovery modes, environment selection/resume/reattach tracking
+  (absent/restored skill messages, skill injection counts, MCP
+  pid reuse vs fresh, executor env echo); experimental feature
+  enablement filter/precedence (supported 19 incl. remote_control,
+  invalid keys dropped, requirement > explicit config > runtime
+  > default), rejected-write retry and failed-thread-only reload
+  decisions, thread project config resolution; history-notes
+  native-vs-bridge hint routing (one native request, no bridge
+  fallback on 503, hint never in developer messages or as a model
+  tool) and control-tool analytics (12 calls, last two failed,
+  encrypted fields, no private payloads); misalignment policy
+  terminal error across streamed/HTTP 400/403 with resumable
+  details kept out of the rollout; safety reroute via HTTP or
+  response headers, cyber-policy typed error without reroute,
+  model verification and moderation metadata notifications.
+  Live code-mode hosts, executors, MCP servers, model turns,
+  notes backends and analytics exporters stay behind these
+  decisions.  ococ overlap (provider/MCP handling; no app-server
+  selected-capability roots, experimental-feature enablement,
+  history-notes control tools or misalignment/safety surface)
+  registered only.
+- Production deviations fixed: `experimentalFeature/enablement/set`
+  returned `{}` and stored every key; it now filters to the
+  supported set, validates config.toml before storing (malformed
+  config rejects -32603 and stores nothing, so the write can be
+  retried), merges only named features and returns the filtered
+  enablement map.  Runtime enablement overrode explicit user
+  config in `experimentalFeature/list` and never reached
+  `config/read`; explicit config and managed feature requirements
+  now win and runtime enablement fills unset supported keys in
+  both.  `experimentalFeature/list` ignored `threadId`; unknown
+  threads now reject -32600 thread-not-found and a trusted thread
+  project's `.codex/config.toml` features resolve.
+  `configRequirements/read` now reports `featureRequirements`.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,833 consistent / 586 blocked -> 2,882 consistent / 537
+  blocked (12 code_mode_host + 11 selected_capability_stack + 8
+  experimental_feature_list + 7 history_notes_extension + 6
+  misalignment_policy + 5 safety_check_downgrade entries blocked
+  -> consistent, 0 real differences).
+- Selftest: 13 new deepening54 checks; full appserver selftest
+  1154 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/appserver53).

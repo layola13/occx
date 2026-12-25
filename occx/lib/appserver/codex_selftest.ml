@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2833 && V.blocked_count = 586
+     (V.consistent_count = 2882 && V.blocked_count = 537
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -26143,6 +26143,397 @@ for line in sys.stdin:
          (J.find "daybreakEnabled" (thread_of forked)
           = Some (J.Bool false));
        true)));
+
+
+
+  (* deepening round 54: code-mode host, selected capability
+     stack, experimental features, history notes, misalignment
+     and safety policy *)
+  (let module C =
+     Codex_appserver.Codex_appserver_capability_feature_policy_semantics
+   in
+   check_eq "deepening54 modules transcribed" "6"
+     (string_of_int (List.length C.transcribed_modules));
+   check "code mode timing header table"
+     (C.code_mode_timing_header ~tool_name:"exec" ~show_overhead:false
+        ~handler_duration_ms:450 ~host_duration_ns:120_000_000
+      = "Script completed\nWall time 0.1 seconds\nOutput:\n"
+     && C.code_mode_timing_header ~tool_name:"wait"
+          ~show_overhead:false ~handler_duration_ms:450
+          ~host_duration_ns:50_000_000
+        = "Script failed\nWall time 0.1 seconds\nOutput:\n"
+     && C.code_mode_timing_header ~tool_name:"exec"
+          ~show_overhead:true ~handler_duration_ms:450
+          ~host_duration_ns:120_000_000
+        = "Script completed\nWall time 0.450 seconds (code-mode \
+           0.120 seconds; overhead 0.330 seconds)\nOutput:\n"
+     && C.code_mode_overhead_ns ~handler_duration_ms:450
+          ~host_duration_ns:120_000_000
+        >= C.code_mode_min_asserted_overhead_ns
+     && not (C.code_mode_follow_up_delivered
+               ~elicitation_outstanding:true)
+     && C.code_mode_follow_up_delivered ~elicitation_outstanding:false
+     && C.code_mode_handler_tool_source = "direct"
+     && C.code_mode_handler_execution_started);
+   check "code mode shared host prewarm and goal block"
+     (C.code_mode_shared_host_threads = 2
+     && C.code_mode_shared_host_model_requests = 4
+     && not C.code_mode_flag_rewrites_config
+     && C.code_mode_prewarm_contacts_host ~prewarm_enabled:true
+          ~host_flag:true
+     && not
+          (C.code_mode_prewarm_contacts_host ~prewarm_enabled:false
+             ~host_flag:true)
+     && not C.code_mode_stalled_prewarm_blocks_shutdown
+     && C.code_mode_goal_status_after_failures 2 = "active"
+     && C.code_mode_goal_status_after_failures 3 = "blocked"
+     && C.code_mode_blocked_goal_model_requests = 6);
+   check "selected plugin mention gates mcp startup"
+     (List.for_all
+        (fun (mention, visible) ->
+          C.selected_mcp_tool_visible ~mention
+            ~discovery_batched:false
+          = visible
+          && C.selected_mcp_tool_visible ~mention
+               ~discovery_batched:true
+             = visible
+          && C.selected_skill_catalog_available ~mention)
+        [ (C.Unmentioned, false); (C.Link, true); (C.Structured, true) ]
+     && C.selected_active_plugin_ids = [ "executor-demo@1" ]
+     && C.selected_optional_grace_seconds = 1);
+   check "managed plugins requirement disables selected capabilities"
+     (let disabled batched =
+        ignore batched;
+        C.selected_capabilities ~plugins_requirement:(Some false)
+          ~executor_selected:true ~mentioned:true
+      in
+      List.for_all
+        (fun caps ->
+          (not caps.C.skill_catalog) && (not caps.C.mcp_tool)
+          && (not caps.C.connector_plugin_named)
+          && caps.C.plugin_guidance_count = 0
+          && not caps.C.mcp_started)
+        [ disabled false; disabled true ]
+     && C.selected_host_connector_visible_when_absent
+     && (C.selected_capabilities ~plugins_requirement:None
+           ~executor_selected:false ~mentioned:true)
+          .C.mcp_tool
+        = false);
+   check "selected capability environment tracking"
+     (C.capability_phase_outcome C.Local_only
+      = (false, false, 0, None, 0)
+     && C.capability_phase_outcome C.Executor_selected
+        = (true, true, 1, None, 0)
+     && C.capability_phase_outcome C.Resumed_unavailable
+        = ( false, false, 0,
+            Some "No selected-environment skills are currently \
+                  available.", 0 )
+     && C.capability_phase_outcome C.Reattached
+        = ( true, true, 2,
+            Some
+              "The previously listed selected-environment skills \
+               are available again.", 1 )
+     && C.selected_mcp_pid_reused C.Executor_unchanged
+     && not (C.selected_mcp_pid_reused C.Reattached)
+     && not C.selected_local_skill_body_injected
+     && C.selected_tracking_model_requests = 6);
+   check "experimental enablement filter and precedence"
+     (let kept, invalid =
+        C.filter_enablement
+          ~canonical_known:(fun key -> key <> "unknown_feature")
+          [
+            ("apps", false);
+            ("auth_elicitation", true);
+            ("connectors", false);
+            ("personality", false);
+            ("plugins", false);
+            ("remote_control", false);
+            ("tool_call_mcp_elicitation", false);
+            ("unknown_feature", true);
+          ]
+      in
+      kept = [ ("auth_elicitation", true); ("remote_control", false) ]
+      && List.length invalid = 6
+      && List.length C.supported_experimental_feature_enablement = 19
+      && C.effective_feature_enabled ~requirement:(Some false)
+           ~explicit_config:(Some true) ~runtime_enablement:(Some true)
+           ~default_enabled:true
+         = false
+      && C.effective_feature_enabled ~requirement:None
+           ~explicit_config:(Some false)
+           ~runtime_enablement:(Some true) ~default_enabled:false
+         = false
+      && C.effective_feature_enabled ~requirement:None
+           ~explicit_config:None ~runtime_enablement:(Some true)
+           ~default_enabled:false
+         = true
+      && C.merge_enablement
+           [ ("mentions_v2", true) ]
+           [ ("memories", true) ]
+         |> List.sort compare
+         = [ ("memories", true); ("mentions_v2", true) ]);
+   check "enablement rejected write and failed thread retry"
+     (C.enablement_set_outcome ~kept:[] ~config_valid:false = `No_op
+     && C.enablement_set_outcome ~kept:[ ("mentions_v2", true) ]
+          ~config_valid:false
+        = `Rejected_internal_error
+     && C.enablement_rejected_error_code = -32603
+     && C.threads_to_retry ~repair_via_batch:false
+          [
+            { C.thread = "affected"; applied = false; failed = true };
+            { C.thread = "healthy"; applied = true; failed = false };
+          ]
+        = [ "affected" ]
+     && C.threads_to_retry ~repair_via_batch:true
+          [
+            { C.thread = "affected"; applied = false; failed = true };
+            { C.thread = "healthy"; applied = true; failed = false };
+          ]
+        = [ "affected" ]
+     && not
+          (C.duplicate_enablement_reloads
+             [
+               { C.thread = "affected"; applied = true; failed = false };
+             ])
+     && C.feature_list_thread_error "t-1" = "thread not found: t-1");
+   check "history notes backend routing"
+     (let native =
+        C.notes_backend_outcome ~use_extension:true ~hint_status:200
+      in
+      let failed =
+        C.notes_backend_outcome ~use_extension:true ~hint_status:503
+      in
+      let bridge =
+        C.notes_backend_outcome ~use_extension:false ~hint_status:200
+      in
+      native.C.native_hint_requests = 1 && native.C.bridge_calls = 0
+      && native.C.thread_hints = 1
+      && not native.C.bridge_hint_in_developer
+      && not native.C.native_hint_in_developer
+      && not native.C.thread_hint_tool_exposed
+      && native.C.hint_status = Some "succeeded"
+      && failed.C.hint_status = Some "failed"
+      && failed.C.bridge_calls = 0
+      && bridge.C.bridge_calls = 1
+      && bridge.C.bridge_hint_in_developer
+      && bridge.C.thread_hints = 0
+      && List.length C.history_notes_tools = 9
+      && C.native_hint_present ~use_extension:true ~hint_status:200
+           ~hint_text:C.history_notes_thread_hint_text
+      && not
+           (C.native_hint_present ~use_extension:true ~hint_status:200
+              ~hint_text:""));
+   check "history notes control tool analytics"
+     (C.control_tool_call_count = 12
+     && List.init 12 C.control_tool_terminal_status
+        = List.init 10 (fun _ -> "completed") @ [ "failed"; "failed" ]
+     && List.length C.control_tool_encrypted_fields = 4
+     && not C.control_tool_event_contains_private
+     && C.control_tool_turn_total = 12
+     && C.control_tool_turn_dynamic = 0
+     && C.async_message_accepted_output = "{\"accepted\":true}"
+     && C.control_tool_backend_path "notes" "read_file"
+        = "/backend-api/codex/alpha/notes/v2/read_file");
+   check "misalignment policy terminal error"
+     (List.for_all
+        (fun outcome ->
+          outcome.C.turn_status = "failed"
+          && not outcome.C.will_retry
+          && outcome.C.codex_error_info
+             = "misalignmentPolicyViolation"
+          && outcome.C.additional_details = None
+          && outcome.C.model_requests = 1
+          && not outcome.C.rollout_contains_details)
+        [
+          C.policy_violation_outcome ~transport:"streamed"
+            ~http_status:None;
+          C.policy_violation_outcome ~transport:"http"
+            ~http_status:(Some 400);
+          C.policy_violation_outcome ~transport:"http"
+            ~http_status:(Some 403);
+        ]
+     && C.resumable_misalignment_details.C.error_type
+        = Some "unauthorized_data_transfer"
+     && C.classification_only_details.C.steer_message = None
+     && C.classification_only_details.C.review_target = None);
+   check "safety reroute cyber verification moderation"
+     (C.safety_reroute_outcome ~requested:"gpt-5.5"
+        ~http_header_model:(Some "gpt-5.3-codex")
+        ~response_header_model:None
+      = C.Model_rerouted
+          ("gpt-5.5", "gpt-5.3-codex", "highRiskCyberActivity")
+     && C.safety_reroute_outcome ~requested:"gpt-5.5"
+          ~http_header_model:(Some "gpt-5.5")
+          ~response_header_model:(Some "gpt-5.3-codex")
+        = C.Model_rerouted
+            ("gpt-5.5", "gpt-5.3-codex", "highRiskCyberActivity")
+     && C.safety_reroute_outcome ~requested:"gpt-5.5"
+          ~http_header_model:(Some "gpt-5.5")
+          ~response_header_model:None
+        = C.No_notification
+     && C.cyber_policy_outcome ~http_status:400 ~code:"cyber_policy"
+        = C.Cyber_policy_error
+     && not C.cyber_policy_emits_reroute
+     && C.model_verification_outcome [ "trusted_access_for_cyber" ]
+        = C.Model_verification [ "trustedAccessForCyber" ]
+     && not C.verification_emits_warning
+     && not C.verification_emits_reroute
+     && not C.safety_warning_item_emitted
+     && C.moderation_metadata_method = "turn/moderationMetadata");
+   check "experimental features in production"
+     (let home54 =
+        Filename.concat (Filename.get_temp_dir_name ())
+          (Printf.sprintf "occx-appserver-selftest54-%d"
+             (Unix.getpid ()))
+      in
+      let workspace54 = Filename.concat home54 "workspace" in
+      let project54 = Filename.concat workspace54 ".codex" in
+      List.iter
+        (fun dir ->
+          try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ())
+        [ home54; workspace54; project54 ];
+      let write54 dir name text =
+        let oc = open_out (Filename.concat dir name) in
+        output_string oc text;
+        close_out oc
+      in
+      let config54 =
+        Printf.sprintf
+          "[projects.%S]\ntrust_level = \"trusted\"\n\n[features]\n\
+           memories = false\n"
+          workspace54
+      in
+      write54 home54 "config.toml" config54;
+      write54 home54 "requirements.toml"
+        "[features]\nin_app_voice = false\n";
+      write54 project54 "config.toml" "[features]\nmemories = true\n";
+      let session54 =
+        S.create_session { test_config with codex_home = home54 }
+      in
+      ignore
+        (feed session54
+           {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest54","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+      ignore (feed session54 {|{"method":"initialized"}|});
+      let ask54 line =
+        List.find_map
+          (fun l ->
+            let json = parse_exn l in
+            if J.find "id" json <> None then Some json else None)
+          (feed session54 line)
+        |> Option.value ~default:J.Null
+      in
+      let result54 json =
+        Option.value (J.find "result" json) ~default:J.Null
+      in
+      let error54 json =
+        Option.value (J.find "error" json) ~default:J.Null
+      in
+      let feature54 json name =
+        match J.find "data" (result54 json) with
+        | Some (J.Array items) ->
+            List.find_map
+              (fun item ->
+                if J.string_field "name" item = Some name then
+                  J.find "enabled" item
+                else None)
+              items
+        | _ -> None
+      in
+      let config_feature54 json name =
+        match J.find "config" (result54 json) with
+        | Some config -> (
+            match J.find "features" config with
+            | Some features -> J.find name features
+            | None -> None)
+        | None -> None
+      in
+      let set1 =
+        ask54
+          {|{"id":2,"method":"experimentalFeature/enablement/set","params":{"enablement":{"memories":true,"daybreak_program_propagation":true,"remote_control":false,"apps":false,"unknown_feature":true}}}|}
+      in
+      let read1 =
+        ask54 {|{"id":3,"method":"config/read","params":{}}|}
+      in
+      let list1 =
+        ask54
+          {|{"id":4,"method":"experimentalFeature/list","params":{"names":["memories","in_app_voice"]}}|}
+      in
+      let started =
+        ask54
+          (Printf.sprintf
+             {|{"id":5,"method":"thread/start","params":{"cwd":%S}}|}
+             workspace54)
+      in
+      let thread_id =
+        match J.find "thread" (result54 started) with
+        | Some thread ->
+            Option.value (J.string_field "id" thread) ~default:""
+        | None -> ""
+      in
+      let list_thread =
+        ask54
+          (Printf.sprintf
+             {|{"id":6,"method":"experimentalFeature/list","params":{"threadId":%S,"names":["memories"]}}|}
+             thread_id)
+      in
+      let list_unknown =
+        ask54
+          {|{"id":7,"method":"experimentalFeature/list","params":{"threadId":"00000000-0000-4000-8000-000000000001"}}|}
+      in
+      let requirements =
+        ask54
+          {|{"id":8,"method":"configRequirements/read","params":{}}|}
+      in
+      ignore
+        (ask54
+           {|{"id":9,"method":"experimentalFeature/enablement/set","params":{"enablement":{"mentions_v2":false}}}|});
+      write54 home54 "config.toml" "[";
+      let rejected =
+        ask54
+          {|{"id":10,"method":"experimentalFeature/enablement/set","params":{"enablement":{"mentions_v2":true}}}|}
+      in
+      write54 home54 "config.toml" config54;
+      let read2 =
+        ask54 {|{"id":11,"method":"config/read","params":{}}|}
+      in
+      ignore
+        (ask54
+           {|{"id":12,"method":"experimentalFeature/enablement/set","params":{"enablement":{"mentions_v2":true}}}|});
+      let read3 =
+        ask54 {|{"id":13,"method":"config/read","params":{}}|}
+      in
+      (match J.find "enablement" (result54 set1) with
+       | Some (J.Object fields) ->
+           List.sort compare fields
+           = [
+               ("daybreak_program_propagation", J.Bool true);
+               ("memories", J.Bool true);
+               ("remote_control", J.Bool false);
+             ]
+       | _ -> false)
+      && config_feature54 read1 "memories" = Some (J.Bool false)
+      && config_feature54 read1 "daybreak_program_propagation"
+         = Some (J.Bool true)
+      && feature54 list1 "memories" = Some (J.Bool false)
+      && feature54 list1 "in_app_voice" = Some (J.Bool false)
+      && thread_id <> ""
+      && feature54 list_thread "memories" = Some (J.Bool true)
+      && J.find "code" (error54 list_unknown)
+         = Some (J.Number "-32600")
+      && J.string_field "message" (error54 list_unknown)
+         = Some
+             "thread not found: \
+              00000000-0000-4000-8000-000000000001"
+      && (match J.find "requirements" (result54 requirements) with
+          | Some req -> (
+              match J.find "featureRequirements" req with
+              | Some features ->
+                  J.find "in_app_voice" features = Some (J.Bool false)
+              | None -> false)
+          | None -> false)
+      && J.find "code" (error54 rejected) = Some (J.Number "-32603")
+      && config_feature54 read2 "mentions_v2" = Some (J.Bool false)
+      && config_feature54 read3 "mentions_v2" = Some (J.Bool true)));
 
 
   (* Negative probe (lion severity 2026-12-25): app-server

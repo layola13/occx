@@ -122,6 +122,7 @@
   codex_appserver_gateway_model_analytics_semantics
   codex_appserver_connection_transport_logging_semantics
   codex_appserver_account_enterprise_access_semantics
+  codex_appserver_capability_feature_policy_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 
