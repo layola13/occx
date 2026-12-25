@@ -7818,5 +7818,202 @@ all "inv" (fun src -> err src = gateway_err)
                    HomeDirectory.Kind_not_found
                    "Could not find home directory")));
 
+  (* round 44: sandbox-summary category scan + writable-root
+     listing (utils/sandbox-summary sandbox_summary.rs; only
+     one shape pin before).  60 exact pins: 10 early/external/
+     full-disk/network-policy, 22 read-only/custom scan arms,
+     17 workspace-write listing, 11 access predicates and
+     constructor entry shapes. *)
+  check "round44 sandbox summary scan and listing"
+    (let open SandboxSummary in
+     let facts ?(full = false) ?(opaque = false)
+         ?(conv = Some Convention_posix) ?(can = fun _ -> true)
+         ?(native = fun path -> path) () =
+       { has_full_disk_write_access = full;
+         can_write_path = can; cwd_is_opaque = opaque;
+         cwd_convention = conv;
+         inferred_native_path_string = native }
+     in
+     let sum ?full ?opaque ?conv ?can ?native ?(roots = [ "/repo" ])
+         profile =
+       summarize_permission_profile
+         (facts ?full ?opaque ?conv ?can ?native ()) profile
+         "/repo" roots
+     in
+     let cat ?full ?opaque ?conv ?can ?native ?(roots = [ "/repo" ])
+         profile =
+       summarize_permission_profile_category
+         (facts ?full ?opaque ?conv ?can ?native ()) profile
+         "/repo" roots
+     in
+     let e path access = sandbox_entry path access in
+     let sp special access = e (Path_special special) access in
+     let managed entries network = managed_profile entries network in
+     let r = Network_restricted and en = Network_enabled in
+     (* early returns carry no network suffix *)
+     sum Profile_disabled = "danger-full-access"
+     && cat Profile_disabled = "danger-full-access"
+     && sum (Profile_external r) = "external-sandbox"
+     && sum (Profile_external en)
+        = "external-sandbox (network access enabled)"
+     && cat (Profile_external en)
+        = "external-sandbox (network access enabled)"
+     && sum ~full:true (managed [] en) = "danger-full-access"
+     && sum ~full:true (managed [] r) = "external-sandbox"
+     && cat ~full:true (managed [] en) = "danger-full-access"
+     && profile_network_policy Profile_disabled = en
+     && network_is_enabled en && not (network_is_enabled r)
+     (* read-only / custom scan arms *)
+     && sum (managed [] r) = "read-only"
+     && sum (managed [] en) = "read-only (network access enabled)"
+     && sum (managed [ sp Special_root Access_read ] r)
+        = "read-only"
+     && sum (managed [ sp Special_root Access_deny ] r)
+        = "read-only"
+     && sum (managed [ sp Special_root Access_write ] r)
+        = "custom permissions"
+     && sum (managed [ sp Special_root Access_write ] en)
+        = "custom permissions (network access enabled)"
+     && sum (managed [ sp Special_minimal Access_write ] r)
+        = "read-only"
+     && sum
+          (managed
+             [ sp (Special_inherited_metadata "/repo/.codex")
+                 Access_write ]
+             r)
+        = "read-only"
+     && sum (managed [ sp (Special_unknown (":future", None))
+                         Access_write ] r)
+        = "read-only"
+     && sum
+          (managed
+             [ sp (Special_unknown (":future", Some "sub"))
+                 Access_write ]
+             r)
+        = "read-only"
+     && sum (managed [ e (Path_glob_pattern "/repo/**")
+                         Access_write ] r)
+        = "read-only"
+     && sum
+          (managed
+             [ sp (Special_project_roots (Some "src")) Access_write ]
+             r)
+        = "custom permissions"
+     && sum
+          (managed
+             [ sp (Special_project_roots (Some "")) Access_write ] r)
+        = "custom permissions"
+     && sum
+          (managed
+             [ sp (Special_project_roots (Some ".")) Access_write ]
+             r)
+        = "custom permissions"
+     && sum (managed [ e (Path_concrete "/other") Access_write ] r)
+        = "custom permissions"
+     && sum (managed [ e (Path_concrete "/repo") Access_read ] r)
+        = "read-only"
+     && sum (managed [ e (Path_concrete "/repo") Access_deny ] r)
+        = "read-only"
+     && sum (managed [ sp Special_tmpdir Access_write ] r)
+        = "custom permissions"
+     && sum (managed [ sp Special_slash_tmp Access_write ] r)
+        = "custom permissions"
+     && sum ~conv:(Some Convention_windows)
+          (managed [ sp Special_slash_tmp Access_write ] r)
+        = "read-only"
+     && sum ~conv:None
+          (managed [ sp Special_slash_tmp Access_write ] r)
+        = "read-only"
+     && sum (managed [ sp Special_tmpdir Access_read ] r)
+        = "read-only"
+     (* workspace-write listing *)
+     && (let ws extra =
+           managed
+             (sp (Special_project_roots None) Access_write :: extra) r
+         in
+         sum (ws []) = "workspace-write [workdir]"
+         && cat (ws []) = "workspace-write"
+         && sum
+              (managed
+                 [ sp (Special_project_roots None) Access_write ] en)
+            = "workspace-write [workdir] (network access enabled)"
+         && sum
+              (ws
+                 [ sp Special_tmpdir Access_write;
+                   sp Special_slash_tmp Access_write ])
+            = "workspace-write [workdir, /tmp, $TMPDIR]"
+         && sum (ws [ sp Special_slash_tmp Access_write ])
+            = "workspace-write [workdir, /tmp]"
+         && sum (ws [ sp Special_tmpdir Access_write ])
+            = "workspace-write [workdir, $TMPDIR]"
+         && sum ~can:(fun path -> path <> "/blocked")
+              ~roots:[ "/repo"; "/extra"; "/blocked"; "/extra" ]
+              (ws [])
+            = "workspace-write [workdir, /extra, /extra]"
+         && sum ~roots:[ "/repo"; "/repo" ] (ws [])
+            = "workspace-write [workdir]"
+         && sum
+              ~native:(fun _ -> "/shared files")
+              ~roots:[ "/repo"; "/shared%20files" ] (ws [])
+            = "workspace-write [workdir, /shared files]"
+         && sum ~opaque:true ~can:(fun _ -> false)
+              ~roots:[ "/repo"; "/extra" ] (ws [])
+            = "workspace-write [workdir]"
+         && sum ~can:(fun _ -> false) (ws [])
+            = "custom permissions"
+         && sum
+              (managed [ e (Path_concrete "/repo") Access_write ] r)
+            = "workspace-write [workdir]"
+         && sum ~can:(fun _ -> false)
+              (managed [ e (Path_concrete "/repo") Access_write ] r)
+            = "custom permissions"
+         && sum (ws [ e (Path_concrete "/other") Access_write ])
+            = "workspace-write [workdir]")
+     && sum
+          (workspace_write_profile ~exclude_tmpdir_env_var:true
+             ~exclude_slash_tmp:true r)
+        = "workspace-write [workdir]"
+     && sum
+          (workspace_write_profile ~exclude_tmpdir_env_var:false
+             ~exclude_slash_tmp:false r)
+        = "workspace-write [workdir, /tmp, $TMPDIR]"
+     && sum
+          (workspace_write_profile ~exclude_tmpdir_env_var:false
+             ~exclude_slash_tmp:true r)
+        = "workspace-write [workdir, $TMPDIR]"
+     (* access predicates and constructor shapes *)
+     && not (access_can_write Access_read)
+     && access_can_write Access_write
+     && not (access_can_write Access_deny)
+     && access_can_read Access_read
+     && access_can_read Access_write
+     && not (access_can_read Access_deny)
+     && read_only_profile r
+        = managed [ sp Special_root Access_read ] r
+     && workspace_write_profile ~exclude_tmpdir_env_var:true
+          ~exclude_slash_tmp:true r
+        = managed
+            ([ sp Special_root Access_read;
+               sp (Special_project_roots None) Access_write ]
+             @ List.map
+                 (fun sub ->
+                   sp (Special_project_roots (Some sub)) Access_read)
+                 [ ".git"; ".agents"; ".codex"; ".aws" ])
+            r
+     && workspace_write_profile ~exclude_tmpdir_env_var:false
+          ~exclude_slash_tmp:false en
+        = managed
+            ([ sp Special_root Access_read;
+               sp (Special_project_roots None) Access_write;
+               sp Special_slash_tmp Access_write;
+               sp Special_tmpdir Access_write ]
+             @ List.map
+                 (fun sub ->
+                   sp (Special_project_roots (Some sub)) Access_read)
+                 [ ".git"; ".agents"; ".codex"; ".aws" ])
+            en
+     && profile_network_policy (Profile_external en) = en
+     && profile_network_policy (managed [] r) = r);
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

@@ -7929,3 +7929,72 @@ differ; serde_json Number Debug for exponent-range f64 follows
 ryu_format_finite rather than a fresh crate golden; async
 transport / OAuth session manager / production-loader timing
 stay with their owning tracks.
+
+## Completeness deepening round 44 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: sandbox-summary category scan + writable-root listing
+(utils/sandbox-summary sandbox_summary.rs, previously one shape
+pin).  60 new exact pins in one new check (10 early/external/
+full-disk/network-policy, 22 read-only/custom scan arms incl.
+ignored Minimal/InheritedMetadata/Unknown/GlobPattern writes and
+the POSIX-only slash-tmp arm, 17 workspace-write listing incl.
+entry-order-independent /tmp-before-$TMPDIR, duplicate extra
+roots kept, cwd roots dropped, opaque-cwd arm, 11 access
+predicates and constructor entry shapes).
+
+Production fixes from the deepened pins:
+- Special_unknown carried only the token; upstream
+  FileSystemSpecialPath::Unknown is { path, subpath }, so the
+  arm now carries string * string option (the scan ignores
+  both spellings, as upstream).
+- workspace_write_profile stopped after the tmp entries;
+  upstream workspace_write_template appends the protected
+  project subpaths .git/.agents/.codex/.aws as ProjectRoots
+  Read entries (no earlier entry shares their target, so the
+  if-no-explicit-rule guard always fires).  Summary wording
+  is unchanged; the constructor shape now matches.
+- access_can_write's comment invented a
+  WriteWithAllowlistedGlobs variant that does not exist at
+  baseline (only Write writes); corrected, and the sibling
+  access_can_read (Deny cannot) transcribed.
+
+ococ overlap registration (registration only, no linking):
+ococ lib has no danger-full-access / external-sandbox /
+custom-permissions summary rendering; nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 258, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: full-disk-write and can_write_path policy
+evaluation and PathUri inferred native spelling stay behind
+the injected facts (protocol track, platform capture);
+duplicate keys in a programmatically built raw table are not
+modeled as serde duplicate-field errors; the datetime
+Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; BTreeMap-valued
+fields other than application domains and mcp_servers/plugins
+have no post-deserialize semantic pass to order;
+Windows-convention deny_read resolution stays with the
+supplied-facts modules; dirs::home_dir passwd fallback and
+the Windows "~\" expansion arm are platform capture, and a
+cwd-lookup failure renders the OCaml error_message without
+std's " (os error N)" suffix; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; Windows WTF-8 OsStr Debug (unpaired surrogates)
+is platform capture; the grapheme-extend and general-category
+tables are Unicode 15.1.0 while the Rust std and
+unicode-general-category tables track their own Unicode
+versions, so codepoints added or recategorized after 15.1 may
+differ; serde_json Number Debug for exponent-range f64 follows
+ryu_format_finite rather than a fresh crate golden; async
+transport / OAuth session manager / production-loader timing
+stay with their owning tracks.

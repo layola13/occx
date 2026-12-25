@@ -52,8 +52,8 @@ let network_is_enabled = function
   | Network_enabled -> true
   | Network_restricted -> false
 
-(* FileSystemAccessMode::can_write: Write and
-   WriteWithAllowlistedGlobs write; Read and Deny do not. *)
+(* FileSystemAccessMode (protocol permissions.rs): only
+   Write can_write; Read and Write can_read, Deny cannot. *)
 type file_system_access_mode =
   | Access_read
   | Access_write
@@ -62,6 +62,10 @@ type file_system_access_mode =
 let access_can_write = function
   | Access_write -> true
   | Access_read | Access_deny -> false
+
+let access_can_read = function
+  | Access_deny -> false
+  | Access_read | Access_write -> true
 
 (* FileSystemSpecialPath arms the summary distinguishes.
    InheritedMetadata and Unknown payloads are carried as
@@ -73,7 +77,7 @@ type file_system_special_path =
   | Special_tmpdir
   | Special_slash_tmp
   | Special_inherited_metadata of string
-  | Special_unknown of string
+  | Special_unknown of string * string option
 
 type file_system_path =
   | Path_concrete of string
@@ -253,6 +257,18 @@ let workspace_write_profile ~exclude_tmpdir_env_var ~exclude_slash_tmp
     else
       entries
       @ [ sandbox_entry (Path_special Special_tmpdir) Access_write ]
+  in
+  (* workspace_write_template appends the protected project
+     subpaths as Read entries; no earlier entry shares their
+     target, so the if-no-explicit-rule guard always fires. *)
+  let entries =
+    entries
+    @ List.map
+        (fun subpath ->
+          sandbox_entry
+            (Path_special (Special_project_roots (Some subpath)))
+            Access_read)
+        [ ".git"; ".agents"; ".codex"; ".aws" ]
   in
   Profile_managed
     { managed_entries = entries; managed_network = network }
