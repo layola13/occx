@@ -307,27 +307,72 @@ let tools_disk_cache_to_json snapshot =
   in
   J.obj fields
 
-let tools_disk_cache_of_json ~modified_at json =
-  match (J.get_int "schema_version" json, J.get_list "tools" json) with
-  | Some schema_version, Some tools ->
-      let model_scoped =
-        schema_version = model_scoped_tools_cache_schema_version
-      in
-      if model_scoped || schema_version = codex_apps_tools_cache_schema_version
-      then
-        Some
-          { tools;
-            tool_list_meta = J.get "tool_list_meta" json;
-            discovery_scope =
-              (match J.get_list "discovery_scope" json with
-               | Some items -> List.filter_map J.as_string items
-               | None -> []);
-            model_scoped;
-            refreshed_at = modified_at;
-            generation = 0;
-            tools_version = 0 }
-      else None
+(* Strict serde derive decode: known fields may not repeat,
+   schema_version is u8, tools is required, discovery_scope
+   defaults only when absent and must be a string array,
+   tool_list_meta is Option (null is None); unknown fields
+   are ignored, as serde does without deny_unknown_fields. *)
+let strict_fields json known =
+  match json with
+  | J.Obj fields ->
+      if
+        List.exists
+          (fun key ->
+            List.length (List.filter (fun (k, _) -> k = key) fields) > 1)
+          known
+      then None
+      else Some fields
   | _ -> None
+
+let u8_of_json = function
+  | Some (J.Num text) -> (
+      match int_of_string_opt text with
+      | Some value when 0 <= value && value <= 255 -> Some value
+      | _ -> None)
+  | _ -> None
+
+let tools_disk_cache_of_json ~modified_at json =
+  match
+    strict_fields json
+      [ "tool_list_meta"; "discovery_scope"; "schema_version"; "tools" ]
+  with
+  | None -> None
+  | Some _ -> (
+      let discovery_scope =
+        match J.get "discovery_scope" json with
+        | None -> Some []
+        | Some (J.Arr items) ->
+            if List.for_all (fun item -> J.as_string item <> None) items
+            then Some (List.filter_map J.as_string items)
+            else None
+        | Some _ -> None
+      in
+      match
+        ( u8_of_json (J.get "schema_version" json),
+          J.get_list "tools" json,
+          discovery_scope )
+      with
+      | Some schema_version, Some tools, Some discovery_scope ->
+          let model_scoped =
+            schema_version = model_scoped_tools_cache_schema_version
+          in
+          if
+            model_scoped
+            || schema_version = codex_apps_tools_cache_schema_version
+          then
+            Some
+              { tools;
+                tool_list_meta =
+                  (match J.get "tool_list_meta" json with
+                   | None | Some J.Null -> None
+                   | Some meta -> Some meta);
+                discovery_scope;
+                model_scoped;
+                refreshed_at = modified_at;
+                generation = 0;
+                tools_version = 0 }
+          else None
+      | _ -> None)
 
 (* load_cached_connector_runtime_for_identity: any failure is a
    miss (ok()? chains), never an error surface. *)
@@ -352,8 +397,9 @@ let load_cached_server_info identity =
       | Error _ -> None
       | Ok json ->
           if
-            J.get_int "schema_version" json
-            = Some codex_apps_server_info_cache_schema_version
+            strict_fields json [ "schema_version"; "server_info" ] <> None
+            && u8_of_json (J.get "schema_version" json)
+               = Some codex_apps_server_info_cache_schema_version
           then J.get "server_info" json
           else None)
 
@@ -361,16 +407,24 @@ let load_cached_server_info identity =
    NamedTempFile in the parent, persist (atomic rename) over
    the destination. Error wording verbatim. *)
 let write_codex_apps_cache_file cache_path cache_name bytes =
+  (* Path::parent: "/" and "" have none; "x.json" has the
+     empty parent (create_dir_all("") succeeds upstream, the
+     temp file in "" then fails); "/x.json" has "/". *)
   let parent =
-    match String.rindex_opt cache_path '/' with
-    | Some i -> String.sub cache_path 0 i
-    | None -> ""
+    if cache_path = "" || String.for_all (fun c -> c = '/') cache_path
+    then None
+    else
+      match String.rindex_opt cache_path '/' with
+      | Some 0 -> Some "/"
+      | Some i -> Some (String.sub cache_path 0 i)
+      | None -> Some ""
   in
-  if parent = "" then
+  match parent with
+  | None ->
     Error
       (Printf.sprintf "Codex Apps %s cache path `%s` has no parent"
          cache_name cache_path)
-  else
+  | Some parent ->
     let rec mkdir_all dir =
       if dir = "" || dir = "/" then Ok ()
       else if Sys.file_exists dir then Ok ()
@@ -400,10 +454,11 @@ let write_codex_apps_cache_file cache_path cache_name bytes =
              cache_name parent)
     | Ok () -> (
         let temp_path =
-          try
-            Ok
-              (Filename.temp_file ~temp_dir:parent ".tmp" ".json")
-          with Sys_error _ -> Error ()
+          if parent = "" then Error ()
+          else
+            try
+              Ok (Filename.temp_file ~temp_dir:parent ".tmp" ".json")
+            with Sys_error _ -> Error ()
         in
         match temp_path with
         | Error () ->
@@ -524,7 +579,9 @@ type fetch_ticket = {
 type snapshot_state =
   | State_empty
   | State_initial of
-      apps_discovery_revision * (unit -> connector_runtime_snapshot option)
+      apps_discovery_revision
+      * (unit -> connector_runtime_snapshot option)
+      * (unit -> connector_runtime_snapshot option option)
   | State_live of connector_runtime_snapshot
 
 type connector_runtime_entry = {
@@ -569,7 +626,9 @@ let entry_create identity mcp persistence =
               memo := Some result;
               result
         in
-        State_initial (revision, load)
+        (* peek never runs the load: Shared::peek is None
+           until the future completes. *)
+        State_initial (revision, load, fun () -> !memo)
   in
   { entry_identity = identity;
     entry_mcp = mcp;
@@ -597,7 +656,7 @@ let entry_load_snapshot entry ~changed_during_load =
   match entry.entry_snapshot with
   | State_empty -> None
   | State_live snapshot -> Some snapshot
-  | State_initial (revision, load) ->
+  | State_initial (revision, load, _peek) ->
       if entry_discovery_revision entry <> Some revision then
         entry_live_snapshot entry
       else
@@ -741,12 +800,12 @@ let context_published_catalog_snapshot context =
   Option.bind context.live_catalog (fun catalog -> catalog.updates)
 
 (* has_current_tools: Empty false; Initial peeks the shared
-   load (Some(Some _)); Live true. Peeking runs the memoized
-   load here, matching peek on a completed future. *)
+   load (Some(Some _)) without running it; Live true. *)
 let context_has_current_tools context =
   match context.context_entry.entry_snapshot with
   | State_empty -> false
-  | State_initial (_, load) -> Option.is_some (load ())
+  | State_initial (_, _load, peek) -> (
+      match peek () with Some (Some _) -> true | _ -> false)
   | State_live _ -> true
 
 (* begin_fetch: revision captured only when a live catalog
@@ -1354,12 +1413,37 @@ let sanitize_name name =
 (* 4. App tool policy (app_tool_policy.rs)                             *)
 (* ================================================================== *)
 
-type app_tool_approval = Approval_auto | Approval_prompt | Approval_approve
+(* AppToolApproval serde snake_case, default Auto. *)
+type app_tool_approval =
+  | Approval_auto
+  | Approval_prompt
+  | Approval_writes
+  | Approval_approve
 
 let app_tool_approval_name = function
   | Approval_auto -> "auto"
   | Approval_prompt -> "prompt"
+  | Approval_writes -> "writes"
   | Approval_approve -> "approve"
+
+let app_tool_approval_of_name = function
+  | "auto" -> Some Approval_auto
+  | "prompt" -> Some Approval_prompt
+  | "writes" -> Some Approval_writes
+  | "approve" -> Some Approval_approve
+  | _ -> None
+
+(* restrict_to: Prompt dominates; Approve is identity; Auto
+   and Writes are incomparable, their intersection is
+   Prompt. *)
+let app_tool_approval_restrict_to self requested =
+  match (self, requested) with
+  | Approval_prompt, _ | _, Approval_prompt -> Approval_prompt
+  | Approval_approve, mode | mode, Approval_approve -> mode
+  | Approval_auto, Approval_auto -> Approval_auto
+  | Approval_writes, Approval_writes -> Approval_writes
+  | Approval_auto, Approval_writes | Approval_writes, Approval_auto ->
+      Approval_prompt
 
 type approvals_reviewer = Reviewer_user | Reviewer_auto_review
 
@@ -1708,35 +1792,60 @@ let apps_config_origins overlay_prefixes source_origins =
 
 (* _default.enabled=false inheritance: plugin-only apps with
    no explicit enabled inherit false; top-level apps do not. *)
+(* Rows carry whether [enabled] was explicit in the merged
+   table: upstream entry().or_insert(false) never overrides
+   an explicit plugin enabled=true. *)
 let inherit_default_disabled ~top_level_ids ~default_enabled apps =
-  if default_enabled <> Some false then apps
-  else
-    List.map
-      (fun (id, app) ->
-        if List.mem id top_level_ids then (id, app)
-        else (id, { app with app_enabled = false }))
-      apps
+  List.map
+    (fun (id, explicit_enabled, app) ->
+      if
+        default_enabled = Some false
+        && (not (List.mem id top_level_ids))
+        && not explicit_enabled
+      then (id, { app with app_enabled = false })
+      else (id, app))
+    apps
 
 (* remove_tool_preapprovals when app_tool_preapproval_disabled:
-   approval modes that preapprove are cleared (provider view:
-   Approve cleared, Auto/Prompt kept). *)
+   Approve normalizes to Some Auto (never cleared, so it no
+   longer inherits) in the _default, per-app default, per-tool
+   and per-link modes; Auto/Prompt/Writes/absent stand. *)
 let remove_tool_preapprovals apps_config =
-  { apps_config with
+  let normalize = function
+    | Some Approval_approve -> Some Approval_auto
+    | other -> other
+  in
+  { apps_default =
+      Option.map
+        (fun defaults ->
+          { defaults with
+            default_tools_approval_mode =
+              normalize defaults.default_tools_approval_mode })
+        apps_config.apps_default;
     apps =
       List.map
         (fun (id, app) ->
           ( id,
             { app with
+              app_default_tools_approval_mode =
+                normalize app.app_default_tools_approval_mode;
               app_tools =
                 Option.map
                   (List.map (fun (name, tool) ->
                        ( name,
                          { tool with
                            tool_approval_mode =
-                             (match tool.tool_approval_mode with
-                              | Some Approval_approve -> None
-                              | other -> other) } )))
-                  app.app_tools } ))
+                             normalize tool.tool_approval_mode } )))
+                  app.app_tools;
+              app_links =
+                Option.map
+                  (List.map (fun (name, link) ->
+                       ( name,
+                         { link with
+                           link_default_tools_approval_mode =
+                             normalize
+                               link.link_default_tools_approval_mode } )))
+                  app.app_links } ))
         apps_config.apps }
 
 (* ================================================================== *)

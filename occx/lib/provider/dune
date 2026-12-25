@@ -226,9 +226,13 @@
   codex_provider_message_board_mcp_execution_semantics
   codex_provider_board_host_trace_websocket_execution_semantics
   codex_provider_message_history_execution_semantics
-  codex_provider_graph_attachment_headers_execution_semantics))
+  codex_provider_graph_attachment_headers_execution_semantics
+  codex_provider_connector_runtime_policy_execution_semantics
+  codex_provider_otel_session_telemetry_execution_semantics))
 
 (executable
  (name codex_provider_selftest)
  (libraries codex_provider)
  (modules codex_provider_selftest))
+
+

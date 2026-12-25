@@ -18464,6 +18464,34 @@ let () =
         = O.Headers_helper_ok [ ("Authorization", "secret") ]
      && X.production_agrees () && X.registry_count = 69);
 
+  check "r54 connector runtime policy execution"
+    (let module X =
+       P.Codex_provider_connector_runtime_policy_execution_semantics
+     in
+     let module R = P.Codex_connector_runtime in
+     R.app_tool_approval_restrict_to R.Approval_auto R.Approval_writes
+     = R.Approval_prompt
+     && R.tools_disk_cache_of_json ~modified_at:0.0
+          (P.Codex_json.obj
+             [ ("schema_version", P.Codex_json.int 5);
+               ("tools", P.Codex_json.arr []);
+               ("tool_list_meta", P.Codex_json.null) ])
+        <> None
+     && R.write_codex_apps_cache_file "x.json" "runtime" "{}"
+        = Error
+            "failed to create temporary Codex Apps runtime cache in ``"
+     && X.production_agrees () && X.registry_count = 75);
+
+  check "r54 otel session telemetry execution"
+    (let module X =
+       P.Codex_provider_otel_session_telemetry_execution_semantics
+     in
+     let module A = P.Codex_analytics_events_traces in
+     A.bounded_product_sku (Some "partner") = Some "other"
+     && A.turn_cost_microusd "1.2345678" = Some 1234568L
+     && A.websocket_connect_success None false
+     && X.production_agrees () && X.registry_count = 61);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -1482,12 +1482,186 @@ let responses_timing_fields =
     "engine_service_total_ms"; "engine_iapi_ttft_total_ms";
     "engine_service_ttft_total_ms"; "engine_iapi_tbt_across_engine_calls_ms";
     "engine_service_tbt_across_engine_calls_ms" ]
-(* bounded_product_sku: only known SKUs pass; anything else is
-   None (never an unbounded tag value). *)
+(* bounded_product_sku: absent/empty is None; a known SKU
+   passes verbatim; anything else bounds to "other" (never an
+   unbounded tag value, and never dropped). *)
 let known_product_skus = [ "codex" ]
 let bounded_product_sku = function
-  | Some sku when List.mem sku known_product_skus -> Some sku
+  | None | Some "" -> None
+  | Some sku ->
+      Some
+        (match List.find_opt (fun known -> known = sku) known_product_skus with
+         | Some known -> known
+         | None -> "other")
+
+(* events/shared.rs tool_namespace: a present non-empty
+   namespace wins, otherwise the default function namespace. *)
+let tool_namespace = function
+  | Some namespace when namespace <> "" -> namespace
+  | _ -> "functions"
+
+(* record_turn_cost micro-USD parse: split_once('.'), dollars
+   parse::<u64> (leading '+' accepted, no sign/space/grouping),
+   fractional must be all ASCII digits, first six digits scale
+   to micro, a seventh digit >= '5' rounds up, checked u64
+   arithmetic, result must fit i64. *)
+let turn_cost_microusd estimated_usd =
+  let dollars_text, fractional =
+    match String.index_opt estimated_usd '.' with
+    | Some i ->
+        ( String.sub estimated_usd 0 i,
+          String.sub estimated_usd (i + 1)
+            (String.length estimated_usd - i - 1) )
+    | None -> (estimated_usd, "")
+  in
+  let parse_u64 text =
+    let text =
+      if String.length text > 0 && text.[0] = '+' then
+        String.sub text 1 (String.length text - 1)
+      else text
+    in
+    if text = "" then None
+    else
+      let rec go i acc =
+        if i = String.length text then Some acc
+        else
+          let c = text.[i] in
+          if c < '0' || c > '9' then None
+          else
+            let digit = Int64.of_int (Char.code c - Char.code '0') in
+            (* checked mul/add on the u64 bit pattern *)
+            if
+              Int64.unsigned_compare acc
+                (Int64.unsigned_div (-1L) 10L)
+              > 0
+              || (Int64.unsigned_compare acc
+                    (Int64.unsigned_div (-1L) 10L)
+                  = 0
+                  && Int64.unsigned_compare digit
+                       (Int64.unsigned_rem (-1L) 10L)
+                     > 0)
+            then None
+            else go (i + 1) (Int64.add (Int64.mul acc 10L) digit)
+      in
+      go 0 0L
+  in
+  match parse_u64 dollars_text with
+  | None -> None
+  | Some dollars ->
+      let frac_len = String.length fractional in
+      let rec all_digits i =
+        i = frac_len
+        || (fractional.[i] >= '0' && fractional.[i] <= '9'
+            && all_digits (i + 1))
+      in
+      if not (all_digits 0) then None
+      else
+        let take = min 6 frac_len in
+        let rec fold i acc =
+          if i = take then acc
+          else
+            fold (i + 1)
+              (Int64.add (Int64.mul acc 10L)
+                 (Int64.of_int (Char.code fractional.[i] - Char.code '0')))
+        in
+        let scale =
+          let rec pow n = if n = 0 then 1L else Int64.mul 10L (pow (n - 1)) in
+          pow (6 - take)
+        in
+        let fractional_microusd = Int64.mul (fold 0 0L) scale in
+        let round_up =
+          if frac_len > 6 && fractional.[6] >= '5' then 1L else 0L
+        in
+        (* checked: dollars * 1_000_000 + fractional + round_up,
+           then i64::try_from (so <= i64::MAX). *)
+        if
+          Int64.unsigned_compare dollars
+            (Int64.unsigned_div Int64.max_int 1_000_000L)
+          > 0
+        then None
+        else
+          let total =
+            Int64.add
+              (Int64.add (Int64.mul dollars 1_000_000L) fractional_microusd)
+              round_up
+          in
+          if total < 0L then None else Some total
+
+(* f64_ms_value / duration_from_ms_value: any JSON number,
+   finite and non-negative, clamped to u64::MAX as f64;
+   duration rounds half away from zero to whole ms. *)
+let f64_ms_value = function
+  | Some (Codex_json.Num text) -> (
+      match float_of_string_opt text with
+      | Some ms when ms = ms && ms <> infinity && ms >= 0.0 ->
+          Some (min ms 18446744073709551616.0)
+      | _ -> None)
   | _ -> None
+
+let duration_ms_from_value value =
+  Option.map
+    (fun ms -> floor (ms +. 0.5))
+    (f64_ms_value value)
+
+(* record_api_request success: a 2xx status and no error;
+   record_websocket_connect success: no error and a 2xx or
+   absent status. *)
+let api_request_success status error_present =
+  (match status with Some code -> 200 <= code && code <= 299 | None -> false)
+  && not error_present
+
+let websocket_connect_success status error_present =
+  (not error_present)
+  &&
+  match status with
+  | Some code -> 200 <= code && code <= 299
+  | None -> true
+
+(* responses_type / responses_item_type otel.name spellings. *)
+let responses_item_type = function
+  | "AdditionalTools" -> "additional_tools"
+  | "AgentMessage" -> "agent_message"
+  | "Reasoning" -> "reasoning"
+  | "LocalShellCall" -> "local_shell_call"
+  | "FunctionCall" -> "function_call"
+  | "ToolSearchCall" -> "tool_search_call"
+  | "FunctionCallOutput" -> "function_call_output"
+  | "ToolSearchOutput" -> "tool_search_output"
+  | "CustomToolCall" -> "custom_tool_call"
+  | "CustomToolCallOutput" -> "custom_tool_call_output"
+  | "WebSearchCall" -> "web_search_call"
+  | "ImageGenerationCall" -> "image_generation_call"
+  | "Compaction" -> "compaction"
+  | "ConfigurationUpdate" -> "configuration_update"
+  | "CompactionTrigger" -> "compaction_trigger"
+  | "ContextCompaction" -> "context_compaction"
+  | _ -> "other"
+
+let responses_type event item_kind role =
+  match event with
+  | "Created" -> "created"
+  | "OutputItemDone" | "OutputItemAdded" -> (
+      match item_kind with
+      | Some "Message" -> "message_from_" ^ Option.value role ~default:""
+      | Some kind -> responses_item_type kind
+      | None -> "other")
+  | "Completed" -> "completed"
+  | "OutputTextDelta" -> "text_delta"
+  | "ToolCallInputDelta" -> "tool_input_delta"
+  | "ReasoningSummaryDelta" -> "reasoning_summary_delta"
+  | "ReasoningSummaryDone" -> "reasoning_summary_done"
+  | "ReasoningContentDelta" -> "reasoning_content_delta"
+  | "ReasoningSummaryPartAdded" -> "reasoning_summary_part_added"
+  | "ServerModel" -> "server_model"
+  | "ModelVerifications" -> "model_verifications"
+  | "TurnModerationMetadata" -> "turn_moderation_metadata"
+  | "GuardianAssessment" -> "guardian_assessment"
+  | "SafetyBuffering" -> "safety_buffering"
+  | "ServerReasoningIncluded" -> "server_reasoning_included"
+  | "RateLimits" -> "rate_limits"
+  | "ModelsEtag" -> "models_etag"
+  | "ModelEtag" -> "model_etag"
+  | other -> other
 let session_telemetry_surface =
   [ "counter"; "histogram"; "histogram_with_boundaries"; "record_duration";
     "record_world_state_wait"; "record_multi_agent_spawn_phase";

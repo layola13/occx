@@ -8169,3 +8169,77 @@ Codex_agent_graph_model_ids, attachment shaping from
 Codex_attachment_diagnostics_timing, headers shaping from
 Codex_analytics_statsig_otel; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 54: connector runtime/policy + otel session-telemetry execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_connector_runtime_policy_execution_semantics
+675, codex_provider_otel_session_telemetry_execution_semantics
+673) transcribe the executing layer earlier rounds left as
+shaping over supplied state — connectors connector_runtime/
+{mod,catalog_persistence,disk_persistence,noop_persistence}.rs
+whole (payload/context-key/identity, snapshot age, manager
+constructors and sharing/enabled verdicts, shared-vs-private
+context binding, live-scope refinement with dead-catalog
+pruning, discovery-model scope, without-live-scope opt-out,
+fetch_startup_tools peer/exact-tools/unavailable ladders,
+has_current_tools peek without running the load, begin_fetch
+revision gating and generation order, publish newest-accepted
+with equal-tools version retention, stale metric and
+persist-only-with-revision, entry initial scope-hash gate and
+revision/changed rechecks, bounded atomic disk cache schema
+4/5 + server-info schema 1, trait defaults, noop backend)
+plus connectors app_tool_policy.rs whole (empty encrypted-
+arguments registry, approval/reviewer/enablement precedence,
+plugin overlay reverse-name order with _default removal,
+origin projection, _default-disabled inheritance,
+requirements constraints, destructive/open-world gates,
+installed runtime projection) plus otel events/
+session_telemetry.rs + shared.rs whole (metadata/builders,
+bounded product SKU, counter/histogram/duration warn ladders,
+world-state/spawn/startup/TTFT/turn-cost/plugin-install
+recording, timer/shutdown/snapshot/reset/summary ladders,
+metadata tag order and validation, new() agent-name ladder,
+record_responses and reasoning-removal report,
+conversation_starts log/trace split, api/websocket/auth
+success ladders, websocket text kind/timing/parse-error,
+timing f64/duration extraction, SSE/user-prompt/tool-decision/
+sandbox/tool-result field splits, responses/item type
+spellings, shared log/trace macro field sets).  75+61 registry
+entries.  Production deviations fixed: AppToolApproval gains
+the missing writes variant with restrict_to (Auto/Writes
+intersection is Prompt), remove_tool_preapprovals normalizes
+Approve to Some Auto at default/app/tool/link scopes (was
+tool-only clearing to None, losing inheritance semantics),
+_default-disabled inheritance no longer overrides an explicit
+plugin enabled=true, tools/server-info disk-cache decode is
+strict serde (u8 schema, duplicate known fields rejected,
+discovery_scope strict string array, tool_list_meta null is
+None; were lenient), cache-file parent ladders match
+Path::parent ("/" parent, empty parent temp-create wording,
+no-parent only for "/" itself), has_current_tools peeks
+without running the initial load (was executing it),
+bounded_product_sku bounds unknown SKUs to "other" (was
+dropping them), and turn-cost micro-USD parse, timing
+f64/duration extraction, api/websocket success ladders,
+tool_namespace and responses/item type spellings are now
+production functions.  DEMO web_search/default tool supply
+wiring and the permissions bridge untouched.  Missing remains
+0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider54 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r54
+(provider selftest target) passes; codex_provider_selftest
+686 ok lines, all self-checks passed (2 new: writes/restrict
++ strict disk serde + parent ladder; bounded SKU + turn-cost
+parse + websocket success).  Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; lock/watch/clock/metric-sink primitives are host
+callbacks with the same ordering.  Overlap registered only:
+shaping from Codex_connector_runtime, Codex_connectors,
+Codex_analytics_events_traces and Codex_string_truncation;
+nothing replaced.  ococ overlap unchanged.
