@@ -1,5 +1,155 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 45 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async
+move] blocks 417 round 35, success-constructor
+returns 463 round 36, empty returns 541 round 37,
+error-constructor returns 619 round 38, plain-value
+returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482
+round 40, let-match bindings 532 round 41, let
+conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43,
+discard-pattern let bindings 453 round 44, 56,537
+remaining); this round bodies the next coherent
+family, the remaining struct-literal let bindings
+[let <name> = <Path> { <fields> };] -- the
+initializer-head partition of the [let] primary lens
+where the bound value is constructed field by field
+in place, so the statement fixes the whole
+record/variant shape at the binding site -- 534
+occurrences.  Masked census as in round 30
+(string/comment/char-literal masked for detection,
+original text kept for verbatim excerpts; 636 files,
+hashless raw strings masked as raw strings as
+corrected in round 42), reproducing round 30's
+[matches!] 703, [while] 117, [loop] 101, [.await]
+6,995, [?] 5,795, [break] 135, [continue] 304,
+unsafe blocks 48 and [let] 21,822 exactly as census
+checks ([if] recounts 4,868, [match] 1,504 and the
+macro total 13,406 over 70 distinct paths after the
+3 [macro_rules!] definitions, each a few over the
+registered figure, so registered figures are kept
+for the lens arithmetic).  A struct-literal let
+occurrence is a [let] statement (not an [if let] /
+[while let] / let-chain head) whose initializer head
+is a struct or struct-variant literal path
+[<Path> { .. }] (one turbofish [Buffer::<8> { .. }]),
+keyword heads ([loop]/[async]/[unsafe] blocks)
+excluded: 537 in all, of which 3 were already bodied
+under their pattern in rounds 43-44 (the type-ascribed
+[let mut output: Buffer = Buffer { .. }] and the
+discard guards [let _pending_request =
+ElicitationRequestGuard { .. }] / [let _lease =
+CredentialLease { .. }]); this round bodies the
+remaining 534 and no occurrence is deducted twice.
+Patterns: plain identifier 493, [mut] identifier 41;
+no destructuring, discard, type-ascribed or let-else
+form remains in the family.  Heads: plain path 396,
+qualified path 128, [Self] 9, turbofish 1, over 244
+distinct paths (ToolPayload::Function 20, ToolCall
+16, ToolCallSource::CodeMode 14, ResponsesApiTool
+14, ExecCommandToolOutput 11, ToolInvocation 11,
+StoredOAuthTokens 11, ToolDefinition 10, Self 9,
+HostApprovalKey 9, ApplyGitRequest 9).  Fields:
+2,401 top-level entries (named-value 2,098,
+shorthand 239, spread [..] 64; 120 bindings use
+shorthand, 64 use a spread, 49 are single-field, the
+widest 20 fields); 6 bindings chain a postfix call
+after the literal ([.to_response_item(..)],
+[.code_mode_result(..)], [.handle(..).await],
+[.deserialize(..)?],
+[.refresh_if_needed().await.expect_err(..)]).
+Initializers: 127 contain a macro invocation, 113 a
+[.clone()], 19 a [?] try operator, 5 an [.await]
+suspension.  Test-file 315, production-file 219; 17
+of 18 crates carry any: core/tools 229, codex-mcp
+60, rmcp-client 50, core/unified_exec 33, tools 28,
+code-mode-runtime 24, code-mode 24,
+exec-server-protocol 20, code-mode-host 17,
+git-utils 15, code-mode-protocol 10, file-watcher 7,
+apply-patch 6, file-search 5, ext/goal 4, execpolicy
+1, shell-command 1; file-system none.  Contexts
+(what immediately precedes the binding): after [;]
+373, block head after [{] 145, after [}] 16.
+Terminators: plain [;] 533, the try operator [?;]
+1.  Bodies: 6 single-line, spans total 4,590 lines,
+longest 36.  Verbatim full-text presence in prior
+body text (OCaml-escaped, whitespace-normalised): 1
+of 534 already present inside earlier bodies and
+re-bodied here so the cluster denominator closes.
+This round bodies all 534 semantic 1:1 (source,
+line, end_line, pattern_kind, head_kind, context,
+terminator, binding text verbatim with whitespace
+outside string literals collapsed and comments
+dropped, since collapsing would let a line comment
+swallow the following code; shared core
+codex_body_let_struct_literal_semantics.ml (690)
+derives [pattern], [binding_name],
+[initializer_text], [struct_path] / [struct_name] /
+[head_kind] (agreeing with every registry
+[head_kind]), [field_entries] / [field_names] /
+[field_count] / [named_count] / [shorthand_count] /
+[spread_count] / [has_spread] / [has_postfix_chain],
+[is_mutable], [has_await] / [has_question_mark] /
+[has_macro] / [has_clone] on the masked initializer;
+host effects via run's check callback):
+- codex_core_handlers_body_let_struct_literal_
+  semantics.ml (589): core/tools handlers 72
+  (test-file 28).
+- codex_core_body_let_struct_literal_semantics.ml
+  (1,461): remaining core 190 (test-file 123;
+  core/tools 157, core/unified_exec 33).
+- codex_mcp_body_let_struct_literal_semantics.ml
+  (473): codex-mcp 60 (test-file 42).
+- codex_rmcp_client_body_let_struct_literal_
+  semantics.ml (358): rmcp-client 50 (test-file 27).
+- codex_tools_body_let_struct_literal_semantics.ml
+  (1,149): remaining crates 162 (test-file 95; tools
+  28, code-mode-runtime 24, code-mode 24,
+  exec-server-protocol 20, code-mode-host 17,
+  git-utils 15, code-mode-protocol 10, file-watcher
+  7, apply-patch 6, file-search 5, ext/goal 4,
+  execpolicy 1, shell-command 1).
+Recount after this round: remaining struct-literal
+[let <name> = <Path> { .. }] absent 0 of 534; body
+primary-lens remaining 56,003 of 64,250 registered
+by lens (let 18,850 including the 334 other-pattern
+let-else bindings, macro 11,181, if 4,867, match
+1,502, for-loop 1,233, while 117, loop 101, return
+0, break 0, continue 0, [?] 5,795, [.await] 6,995,
+async block 302, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and the
+unpartitioned expression-statement layer from round
+30.  Note the macro remainder still contains the
+assert-family occurrences already bodied as test
+assertion steps in earlier rounds, not subtracted,
+since this census registers occurrences, not
+renamed-body equivalence; likewise the inner [let]/
+[match]/[.await]/[?] and other occurrences inside
+these 534 binding texts stay in their own lens
+remainders.  Sampled construction decisions
+(apply-patch [GetMetadataOptions { follow_symlinks:
+false }] invocation options, [ExecToolCallOutput {
+exit_code: 1, ..Default::default() }] failure output,
+[ExecToolCallOutput { exit_code: -1, .., timed_out:
+false }] async-watcher failure, [ApplyGitRequest]
+revert/preflight combinations, [StoredOAuthTokens]
+issuer carried from the previous credentials,
+[ResponsesApiTool] strict/defer_loading spec fields)
+match the bodied texts and the corresponding
+production surfaces; no production deviation found
+this round.  ococ overlap: OCaml record construction
+[{ field = value; .. }] has no struct-update spread
+(the functional update [{ base with .. }] copies
+rather than partially moves) and no struct-variant
+literal; registered only, no replacement.  Selftest
++8 checks added (1,663 total).
+
 Completeness deepening round 44 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

@@ -16092,6 +16092,142 @@ let () =
      | _ -> false)
 
 
+module Body45 = Codex_tools.Codex_body_let_struct_literal_semantics
+module Body45_handlers =
+  Codex_tools.Codex_core_handlers_body_let_struct_literal_semantics
+module Body45_core =
+  Codex_tools.Codex_core_body_let_struct_literal_semantics
+module Body45_mcp =
+  Codex_tools.Codex_mcp_body_let_struct_literal_semantics
+module Body45_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_struct_literal_semantics
+module Body45_tools =
+  Codex_tools.Codex_tools_body_let_struct_literal_semantics
+
+let body45_all =
+  Body45_handlers.all_occurrences @ Body45_core.all_occurrences
+  @ Body45_mcp.all_occurrences @ Body45_rmcp.all_occurrences
+  @ Body45_tools.all_occurrences
+
+let () =
+  check "body45 let struct literal bodied occurrences total 534"
+    (Body45_handlers.bodied_occurrences
+     + Body45_core.bodied_occurrences + Body45_mcp.bodied_occurrences
+     + Body45_rmcp.bodied_occurrences
+     + Body45_tools.bodied_occurrences = 534
+     && List.length body45_all = 534
+     && List.length Body45_handlers.all_occurrences = 72
+     && List.length Body45_core.all_occurrences = 190
+     && List.length Body45_mcp.all_occurrences = 60
+     && List.length Body45_rmcp.all_occurrences = 50
+     && List.length Body45_tools.all_occurrences = 162
+     && Body45.count_pattern_kind "ident" body45_all = 493
+     && Body45.count_pattern_kind "mut-ident" body45_all = 41);
+  check "body45 head kind totals and derivation agreement"
+    (Body45.count_head_kind "plain" body45_all = 396
+     && Body45.count_head_kind "qualified" body45_all = 128
+     && Body45.count_head_kind "self" body45_all = 9
+     && Body45.count_head_kind "turbofish" body45_all = 1
+     && Body45.count_head_kind_agree body45_all = 534);
+  check "body45 context terminator totals"
+    (Body45.count_context "after-semicolon" body45_all = 373
+     && Body45.count_context "block-head" body45_all = 145
+     && Body45.count_context "after-close-brace" body45_all = 16
+     && Body45.count_terminator "semicolon" body45_all = 533
+     && Body45.count_terminator "try-semicolon" body45_all = 1);
+  check "body45 field totals"
+    (Body45.count_total_fields body45_all = 2401
+     && Body45.count_total_named body45_all = 2098
+     && Body45.count_total_shorthand body45_all = 239
+     && Body45.count_total_spread body45_all = 64
+     && Body45.count_with_spread body45_all = 64
+     && Body45.count_with_shorthand body45_all = 120
+     && Body45.count_with_postfix_chain body45_all = 6);
+  check "body45 scan totals"
+    (Body45.count_mutable body45_all = 41
+     && Body45.count_test_source body45_all = 315
+     && Body45.count_single_line body45_all = 6
+     && Body45.count_with_await body45_all = 5
+     && Body45.count_with_question_mark body45_all = 19
+     && Body45.count_with_macro body45_all = 127
+     && Body45.count_with_clone body45_all = 113);
+  check "body45 turbofish and postfix try semantics"
+    (match
+       ( Body45.find
+           ~source:"core/src/unified_exec/async_watcher_tests.rs"
+           ~line:452 Body45_core.all_occurrences,
+         Body45.find ~source:"exec-server-protocol/src/rpc.rs"
+           ~line:67 Body45_tools.all_occurrences )
+     with
+     | Some buffer_occ, Some seed_occ ->
+         Body45.binding_name buffer_occ = "output"
+         && Body45.is_mutable buffer_occ
+         && Body45.struct_path buffer_occ = "Buffer"
+         && Body45.struct_name buffer_occ = "Buffer"
+         && Body45.has_turbofish buffer_occ
+         && Body45.head_kind buffer_occ = "turbofish"
+         && Body45.field_names buffer_occ = [ "pending"; "emitter" ]
+         && Body45.is_test_source buffer_occ
+         && seed_occ.text
+            = "let value = BoundedValueSeed { remaining: &mut \
+               remaining, } .deserialize(deserializer)?;"
+         && Body45.struct_path seed_occ = "BoundedValueSeed"
+         && Body45.field_names seed_occ = [ "remaining" ]
+         && Body45.has_postfix_chain seed_occ
+         && Body45.has_question_mark seed_occ
+         && seed_occ.terminator = "try-semicolon"
+     | _ -> false);
+  check "body45 spread and qualified variant semantics"
+    (match
+       ( Body45.find ~source:"core/src/tools/events.rs" ~line:726
+           Body45_core.all_occurrences,
+         Body45.find ~source:"core/src/tools/context_tests.rs"
+           ~line:34 Body45_core.all_occurrences )
+     with
+     | Some output_occ, Some payload_occ ->
+         output_occ.text
+         = "let output = ExecToolCallOutput { exit_code: 1, \
+            ..Default::default() };"
+         && Body45.field_count output_occ = 2
+         && Body45.named_count output_occ = 1
+         && Body45.spread_count output_occ = 1
+         && Body45.has_spread output_occ
+         && Body45.field_names output_occ = [ "exit_code" ]
+         && Body45.struct_path payload_occ = "ToolPayload::Function"
+         && Body45.struct_name payload_occ = "Function"
+         && Body45.is_qualified payload_occ
+         && Body45.field_names payload_occ = [ "arguments" ]
+         && not (Body45.has_postfix_chain payload_occ)
+     | _ -> false);
+  check "body45 self head shorthand and options semantics"
+    (match
+       ( Body45.find
+           ~source:"code-mode-runtime/src/output/output_collection.rs"
+           ~line:245 Body45_tools.all_occurrences,
+         Body45.find ~source:"code-mode-host/src/grpc/mod.rs"
+           ~line:329 Body45_tools.all_occurrences,
+         Body45.find ~source:"apply-patch/src/invocation.rs"
+           ~line:358 Body45_tools.all_occurrences )
+     with
+     | Some self_occ, Some wait_occ, Some options_occ ->
+         Body45.is_self_head self_occ
+         && Body45.head_kind self_occ = "self"
+         && Body45.is_mutable self_occ
+         && Body45.field_count self_occ = 7
+         && Body45.field_names wait_occ
+            = [ "cell_id"; "yield_time_ms"; "max_output_tokens" ]
+         && Body45.shorthand_count wait_occ = 1
+         && Body45.has_shorthand wait_occ
+         && options_occ.text
+            = "let options = GetMetadataOptions { \
+               follow_symlinks: false, };"
+         && Body45.field_names options_occ = [ "follow_symlinks" ]
+         && Body45.run
+              ~check:(fun o -> Body45.head_kind o = "plain")
+              options_occ
+     | _ -> false)
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
