@@ -5920,3 +5920,94 @@ surface); helper assertion/failure data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Secret-shaped wording in
 messages is flag names only, no fixture values.
+
+## Completeness deepening round 33: live-test helper-body text surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Round 6 transcribed
+the expected-output literals of the 424 live case
+bodies and rounds 20/22/24/26-32 the helper
+definitions, imports, attributes and helper-body
+async/time, filesystem, JSON, network, environment/
+configuration, process-launch and assertion/failure
+surfaces, but no round extracted how the 141 helper
+fns themselves build and inspect text -- the format!
+config/snapshot templates the scenario builders seed,
+the contains checks that poll daemon/worktree output
+until it is ready, and the to_string conversions that
+turn paths and ids into argv and env values.
+Independently re-extracted from upstream 52baeae over
+all 67 live-test .rs files (string/comment/raw-string
+aware, nested fn bodies excluded from their parent
+and counted in their own row; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers, the
+row set and order equal the round-20 Helper_fn set
+and the round-32 rows with async agreement, and the
+same extractor over case bodies reproduces round 6
+entry for entry except the char-literal
+classification below): 296 entries in 66 helpers, 75
+building and inspecting no text in-body.  Async-led:
+34 of 55 async helpers carry entries against 32 of
+86 sync.  Domains integration 234/42, exec 49/18,
+support 10/4, doctor 3/2; 39 files define helpers,
+26 carry entries; max 67 in worktree_start_and_fork,
+then daemon_startup 58 and the mcp_login no-browser
+helper 17 -- the three scenario helpers hold 142 of
+the 296.  To_string 76/24 (literal receiver 35,
+chain 26), Format 70/31 (every template carries a
+{capture}, 66 distinct, 50 extra arguments, longest
+581), Contains 68/17 (48 literal, 20 dynamic, 14
+negated; receivers stderr 24, output 20; 8 predicate
+contains resolved to their channel).  Lines 14/9,
+Starts_with 12/7 (9 literal, 4 negated), Push_str
+11/5 (10 dynamic, mostly the from_utf8_lossy output-
+accumulation idiom), To_string_lossy 11/10, Replace
+10/3 (6 literal pairs incl. credential-store
+file=>ephemeral), Split 8/2 (split_once 5,
+split_whitespace 2, split 1), Strip_prefix 7/2
+(worktree x5), Trim 6/6, Ends_with 3/3 all literal.
+148 literal arguments (129 distinct, 20 newline-
+bearing, 5 ESC-bearing, 2 non-ASCII, none empty or
+tab-bearing) against 37 dynamic.  Receivers chain
+52, literal 37, output 30, stderr 24, line 11,
+stdout 6.  Outside the taxonomy, counted: as_str
+27/11, clone 28/13, join 192/41 (path joins, round
+28), String::from_utf8 48/26, len 20/10, is_empty
+17/8, into_owned 10/9, chars 7/3, eprintln! 7/6,
+to_owned 5, to_str 4, parse 3/2, repeat 3,
+writeln! 2, concat! 1; zero census strip_suffix,
+trim_start/trim_end, to_lowercase/to_uppercase,
+println!/print!, write!.  Deepened in
+codex_cli_live_test_helper_text_surface (968 lines,
+typed kind/domain variants, wired into
+codex_cli_selftest; selftest total 1,405 + 26 =
+1,431 checks, 0 failures; dune build -j 2, isolated
+build dir + TMPDIR=~/workspace/.tmp-cache/cli33).
+Goldens pin every aggregate, the exact round-20/
+round-32 row-set and order equality and async
+agreement, per-domain splits, literal shapes,
+overlaps and detail shapes.
+
+Recheck of round 6 against this extractor
+(registered, round 6 not rewritten): its 301 literal
+entries and 71 dynamic counts reproduce in all 424
+cases except 2 char-literal arguments --
+starts_with('Z') on the ps stat column and
+starts_with('{') on stdout -- which round 6 counted
+dynamic and this taxonomy counts literal (303
+literal + 69 dynamic here); receiver and negation
+agree everywhere once chain/expr naming is
+normalized.  No other漏登记 found.  No production
+deviation found this round (literal expected-output
+strings spot-checked against production wording
+match).  Remaining untranscribed cli surface: none
+known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper text data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Secret-shaped wording is
+flag/key names and redaction markers only, no fixture
+credential values.
