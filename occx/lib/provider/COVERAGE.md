@@ -7356,3 +7356,69 @@ Codex_http_client, draft replay from the round-40 module,
 platform proxy shaping from Codex_platform_proxy, redirect/
 TLS shaping from Codex_http_engine; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 42: http platform proxy + api guardian/timing/headers execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_http_platform_proxy_execution_semantics 887,
+codex_provider_api_guardian_timing_headers_execution_semantics
+788) transcribe the executing layer earlier rounds left as
+decision plans over supplied state — outbound_proxy/macos.rs
+whole (resolve/configuration/manual-disabled ladders, CFNetwork
+failover array, entry arms incl. HTTPS-tunnel-to-http and SOCKS,
+concrete host/port/IPv6 bracketing, PAC run-loop 5s/50ms with
+invalidate-on-timeout, cf downcast arms), outbound_proxy/
+windows.rs whole (IE config FILE_NOT_FOUND WPAD fallback, empty
+wide string None, PAC/auto-detect/static ladder, bypass
+<local> split, WinHTTP options/access arms, wide UTF-16 lossy,
+error classification), windows_proxy_auth.rs + pipe.rs whole
+(parse/can-authenticate, curl loopback SPN plan, expected-peer
+and reconnect arms, authenticated selection, prefix drain,
+connect/TLS arms, pipe id/options/TLS-choice/timeout/listener),
+windows_tls.rs whole; guardian_assessment.rs whole,
+engine_timing.rs whole (tracker independent scopes, completed
+gates with Duration bounds, pre-visible strict EngineTiming
+serde camelCase+aliases/duplicate/boundary/version/complete
+arms), responses_headers.rs whole (refresh-hint first-value
+precedence, json header insert/replace/number-bool/drop arms),
+provider.rs azure whole, requests/headers.rs + Compression
+whole, images.rs whole (generation/edit field order, flattened
+GIF, background/quality, GifOptions schema, strict response
+decode, metadata 1MiB/depth-24 collapse).  56+54 registry
+entries.  Production deviations fixed: is_allowed_chatgpt_host
+in codex_http_client now matches the bare subdomain suffix like
+upstream ends_with; windows_resolve in codex_platform_proxy
+treats ERROR_FILE_NOT_FOUND as WPAD auto-detect (was Resolver
+error), proxy_bypass split covers VT/FF whitespace, and
+pipe_proxy_tls propagates the proxy-URL parse error (was
+Default); model_refresh_hint in codex_sse reads the first value
+only with to_str visibility (was skipping empty to later
+occurrences), parse_engine_pre_visible there is serde-strict
+(camelCase/aliases, duplicate, boundary, required complete/u32
+fields; was snake-only lenient), parse_engine_completed bounds
+the Duration conversion; codex_api_endpoints gains
+image_edit_request_to_json with untagged ImageReference.
+DEMO web_search CLI coverage wiring and sandbox/approval
+bridge untouched.  Missing remains 0: no registry entry was
+removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider42 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r42
+(provider selftest target) passes; codex_provider_selftest
+656 ok lines, all self-checks passed (2 new: macos failover/
+configuration/PAC timeout + windows WPAD/bypass/pipe-TLS +
+auth selection/prefix/pipe listener; guardian + strict timing
+camelCase/duplicate + refresh-hint first-value/json headers +
+image edit order/azure).  Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; CFNetwork/WinHTTP/curl/named-pipe/platform-verifier
+primitives are host callbacks with the same ordering.
+Overlap registered only: decision shaping from
+Codex_platform_proxy, guardian/timing shaping from Codex_sse,
+header shaping from Codex_api_endpoints, azure markers from
+Codex_provider_runtime; nothing replaced.  ococ overlap
+unchanged.

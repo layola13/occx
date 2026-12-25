@@ -16933,6 +16933,220 @@ let () =
      proxy_ok && policy_ok && redirect_ok && tls_ok
      && Y.registry_count = 74);
 
+  check "r42 http platform proxy execution"
+    (let module X =
+       P.Codex_provider_http_platform_proxy_execution_semantics
+     in
+     let module PP = P.Codex_platform_proxy in
+     let entry ty host port =
+       [
+         (X.cf_type_key, X.Cf_string ty);
+         (X.cf_host_key, X.Cf_string host);
+         (X.cf_port_key, X.Cf_number port);
+       ]
+     in
+     let macos_ok =
+       X.proxy_array_decision ~cf_url_ok:(fun _ -> true)
+         ~execute_pac:(fun _ -> Error P.Codex_http_client.Connect_timeout)
+         [
+           entry X.cf_type_socks "socks.example" 1080;
+           entry X.cf_type_https "proxy.example" 8080;
+         ]
+       = X.Proxy "http://proxy.example:8080"
+       && X.proxy_array_decision ~cf_url_ok:(fun _ -> true)
+            ~execute_pac:(fun _ -> Ok [])
+            [ entry X.cf_type_socks "socks.example" 1080 ]
+          = X.Unavailable P.Codex_http_client.Unsupported_proxy_scheme
+       && X.macos_configuration_of_entries
+            [
+              entry X.cf_type_socks "socks.example" 1080;
+              entry X.cf_type_none "" 0;
+            ]
+          = X.Configuration_direct
+       && (let pac =
+             X.execute_pac ~create_source:(fun () -> true)
+               ~run_slice:(fun () -> X.Pac_pending)
+           in
+           pac.X.pac_result = Error P.Codex_http_client.Connect_timeout
+           && pac.X.pac_slices_run = 100 && pac.X.pac_source_invalidated)
+       && X.production_agrees ()
+     in
+     let windows_ok =
+       let origin =
+         { X.origin_scheme = "https"; X.origin_host = "example.com" }
+       in
+       (* ERROR_FILE_NOT_FOUND is WPAD auto-detect, in both the
+          execution module and production windows_resolve. *)
+       X.windows_resolve ~ie_config:(Error 2)
+         ~winhttp_resolve:(fun _ options _ ->
+           if options.X.options_auto_detect_flags = 3 then X.Direct
+           else X.Unavailable P.Codex_http_client.Resolver_error)
+         "https://example.com/" origin
+       = X.Direct
+       && PP.windows_resolve ~ie_config:(Error 2)
+            ~winhttp_resolve:(fun _ options _ ->
+              if options.PP.auto_detect_flags = 3 then PP.Sp_direct
+              else PP.Sp_unavailable P.Codex_http_client.Resolver_error)
+            "https://example.com/"
+            { PP.scheme = "https"; host = "example.com"; port = 443 }
+          = PP.Sp_direct
+       && X.proxy_bypass_matches_origin "<local>\011example.com"
+            { X.origin_scheme = "https"; X.origin_host = "intranet" }
+       && PP.proxy_bypass_matches_origin "<local>\012example.com"
+            { PP.scheme = "https"; host = "intranet"; port = 443 }
+       && PP.pipe_proxy_tls "not a url" = Error "relative URL without a base"
+       && PP.pipe_proxy_tls "https://proxy.example"
+          = Ok PP.Proxy_tls_custom
+       && X.wide_units_to_string (X.wide_null "a\xc3\xa9") = "a\xc3\xa9"
+     in
+     let auth_ok =
+       X.can_authenticate_route "https://example.com/"
+         (Some "http://proxy.example:8080")
+       && not
+            (X.can_authenticate_route "http://example.com/"
+               (Some "http://proxy.example:8080"))
+       && X.select_authenticated ~curl_local_port:5000 [ 4000; 5000 ]
+          = Ok 5000
+       && X.drain_prefix ~readiness_present:true
+            [ X.Prefix_again; X.Prefix_bytes "ab"; X.Prefix_eof ]
+          = Ok ("ab", 1)
+       && X.pipe_listener_steps ~accepts:2 ~next_create_ok:(fun _ -> true)
+          = [ X.Pipe_serve_first_reuse; X.Pipe_serve_reauthenticate ]
+     in
+     macos_ok && windows_ok && auth_ok && X.registry_count = 56);
+
+  check "r42 api guardian timing headers execution"
+    (let module X =
+       P.Codex_provider_api_guardian_timing_headers_execution_semantics
+     in
+     let module J = P.Codex_json in
+     let guardian_ok =
+       match
+         X.parse_guardian_assessment ~response_id:(Some "resp")
+           ~metadata:
+             (Some
+                (J.obj
+                   [
+                     ( "guardian",
+                       J.obj
+                         [
+                           ("item_id", J.str "item");
+                           ("requires_review", J.bool false);
+                         ] );
+                   ]))
+       with
+       | Some assessment ->
+           not assessment.X.guardian_requires_review
+           && X.parse_guardian_assessment ~response_id:(Some "")
+                ~metadata:None
+              = None
+       | None -> false
+     in
+     let timing_ok =
+       let pre_visible =
+         J.obj
+           [
+             ("version", J.int 1);
+             ("complete", J.bool true);
+             ("boundary", J.str "response_end");
+             ("numEngineCalls", J.int 2);
+             ("engineServiceTtftMs", J.Num "12.5");
+             ("engine_service_sampling_ms", J.Num "30");
+           ]
+       in
+       X.parse_pre_visible pre_visible <> None
+       && P.Codex_sse.parse_engine_pre_visible pre_visible <> None
+       && P.Codex_sse.parse_engine_pre_visible
+            (J.obj [ ("version", J.int 1) ])
+          = None
+       && X.parse_pre_visible
+            (J.obj
+               [
+                 ("version", J.int 1);
+                 ("complete", J.bool false);
+                 ("boundary", J.str "response_end");
+                 ("numEngineCalls", J.int 1);
+                 ("num_engine_calls", J.int 1);
+               ])
+          = None
+       && (match
+             X.parse_completed
+               (J.obj
+                  [
+                    ("scope", J.str "response");
+                    ("num_engine_calls", J.int 1);
+                    ("engine_iapi_total_ms", J.Num "100");
+                    ("sampling_and_stream_total_ms", J.Num "40");
+                  ])
+           with
+          | Some durations -> durations.X.ttft_ms = 60.0
+          | None -> false)
+     in
+     let headers_ok =
+       X.model_refresh_hint
+         [ ("x-models-etag", ""); ("x-models-etag", "late") ]
+       = None
+       && X.model_refresh_hint
+            [ ("x-models-etag", ""); ("x-model-etag", "m") ]
+          = Some (X.Model_etag "m")
+       && X.json_headers_to_http_headers
+            [
+              ("X-Count", J.Num "1e2");
+              ("x-count", J.int 3);
+              ("bad name", J.str "v");
+              ("x-flag", J.bool true);
+              ("x-obj", J.obj []);
+            ]
+          = [ ("x-count", "3"); ("x-flag", "true") ]
+       && X.production_agrees ()
+     in
+     let images_ok =
+       let edit =
+         X.image_edit_request_to_json
+           {
+             X.edit_images = [ X.Image_file "file_1" ];
+             edit_prompt = "p";
+             edit_output =
+               Some
+                 {
+                   X.gif_frame_count = Some 9;
+                   gif_frame_duration_ms = None;
+                 };
+             edit_background = Some X.Background_auto;
+             edit_model = "m";
+             edit_n = None;
+             edit_quality = None;
+             edit_size = None;
+           }
+       in
+       J.to_string edit
+       = "{\"images\":[{\"file_id\":\"file_1\"}],\"prompt\":\"p\",\
+          \"output_format\":\"gif\",\"frame_count\":9,\
+          \"background\":\"auto\",\"model\":\"m\"}"
+       && J.to_string
+            (P.Codex_api_endpoints.image_edit_request_to_json
+               {
+                 P.Codex_api_endpoints.edit_images =
+                   [ P.Codex_api_endpoints.Image_inline "data:x" ];
+                 edit_prompt = "p";
+                 edit_output_gif = None;
+                 edit_background = None;
+                 edit_model = "m";
+                 edit_n = None;
+                 edit_quality = None;
+                 edit_size = None;
+               })
+          = "{\"images\":[{\"image_url\":\"data:x\"}],\"prompt\":\"p\",\
+             \"model\":\"m\"}"
+       && X.is_azure_responses_provider "test"
+            (Some "https://foo.OPENAI.AZURE.com/openai")
+       && not
+            (X.is_azure_responses_provider "test"
+               (Some "https://myproxy.azurewebsites.net/openai"))
+     in
+     guardian_ok && timing_ok && headers_ok && images_ok
+     && X.registry_count = 54);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

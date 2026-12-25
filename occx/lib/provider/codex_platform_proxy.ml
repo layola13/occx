@@ -692,8 +692,9 @@ let proxy_bypass_matches_origin proxy_bypass origin =
   let entries =
     proxy_bypass
     |> String.map (fun c ->
-           if c = ';' || c = ',' || c = ' ' || c = '\t' || c = '\n'
-              || c = '\r'
+           if
+             c = ';' || c = ',' || c = ' ' || c = '\t' || c = '\n'
+             || c = '\r' || c = '\011' || c = '\012'
            then ','
            else c)
     |> String.split_on_char ','
@@ -714,7 +715,10 @@ let proxy_bypass_matches_origin proxy_bypass origin =
    Direct. [winhttp_resolve] is WinHttpGetProxyForUrl. *)
 let windows_resolve ~(ie_config : (ie_proxy_config, int) result) ~winhttp_resolve
     request_url origin =
-  match ie_config with
+  (* ERROR_FILE_NOT_FOUND is the WPAD fallback, not a failure:
+     upstream current_user_ie_proxy_config already converted
+     it before resolve sees the config. *)
+  match ie_config_of_winhttp_result ie_config with
   | Error code -> Sp_unavailable (classify_winhttp_error code)
   | Ok config ->
       let try_options options =
@@ -799,12 +803,14 @@ let can_authenticate_route target route =
 
 type windows_proxy_tls = Proxy_tls_default | Proxy_tls_custom
 
-(* pipe_for TLS choice: an https proxy reuses the caller's
-   TLS config; http uses Default. *)
+(* pipe_for TLS choice: the proxy URL parses first and a
+   parse failure propagates; an https proxy reuses the
+   caller's TLS config, anything else uses Default. *)
 let pipe_proxy_tls proxy_url =
   match H.parse_url proxy_url with
-  | Some u when u.H.scheme = "https" -> Proxy_tls_custom
-  | _ -> Proxy_tls_default
+  | None -> Error "relative URL without a base"
+  | Some u when u.H.scheme = "https" -> Ok Proxy_tls_custom
+  | Some _ -> Ok Proxy_tls_default
 
 (* connect_windows_proxy plan: curl is pointed at a loopback
    listener under the real proxy hostname (resolve override

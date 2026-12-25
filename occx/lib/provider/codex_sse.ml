@@ -453,7 +453,9 @@ let parse_engine_completed path =
   with
   | Some "response", Some 1L, Some total_ms, Some generation_ms
     when Float.is_finite total_ms
-         && generation_ms >= 0.0 && generation_ms <= total_ms ->
+         && generation_ms >= 0.0 && generation_ms <= total_ms
+         (* Duration::try_from_secs_f64 bounds both conversions *)
+         && total_ms /. 1000.0 < 1.8446744073709552e19 ->
       Some
         {
           ttft_ms = total_ms -. generation_ms;
@@ -461,22 +463,70 @@ let parse_engine_completed path =
         }
   | _ -> None
 
+(* EngineTiming serde is strict: camelCase names with
+   snake_case aliases, duplicate known fields fail, version
+   and num_engine_calls are u32, complete is a required bool,
+   boundary is the snake_case enum, measurements are
+   Option<f64>.  Version must be 1; a complete timing needs a
+   nonzero call count and finite non-negative measurements. *)
 let parse_engine_pre_visible value =
-  match J.get_int64 "version" value with
-  | Some 1L ->
-      let complete = Option.value (J.get_bool "complete" value) ~default:false in
-      let nonneg_finite name =
-        match Option.bind (J.get name value) json_float with
-        | Some ms -> Float.is_finite ms && ms >= 0.0
-        | None -> false
+  match value with
+  | J.Obj fields ->
+      let field_once names =
+        let found =
+          List.concat_map
+            (fun name ->
+              List.filter_map
+                (fun (key, v) -> if key = name then Some v else None)
+                fields)
+            names
+        in
+        match found with
+        | [] -> `Absent
+        | [ v ] -> `Value v
+        | _ -> `Duplicate
       in
-      if
-        complete
-        && (J.get_int64 "num_engine_calls" value = Some 0L
-           || not (nonneg_finite "engine_service_ttft_ms")
-           || not (nonneg_finite "engine_service_sampling_ms"))
-      then None
-      else Some value
+      let u32 = function
+        | `Value (J.Num n) -> (
+            match Int64.of_string_opt n with
+            | Some v when v >= 0L && v <= 4294967295L -> Some v
+            | _ -> None)
+        | _ -> None
+      in
+      let opt_ms = function
+        | `Absent | `Value J.Null -> Some None
+        | `Value v -> Option.map Option.some (json_float v)
+        | `Duplicate -> None
+      in
+      (match
+         ( u32 (field_once [ "version" ]),
+           field_once [ "complete" ],
+           field_once [ "boundary" ],
+           u32 (field_once [ "numEngineCalls"; "num_engine_calls" ]),
+           opt_ms
+             (field_once
+                [ "engineServiceTtftMs"; "engine_service_ttft_ms" ]),
+           opt_ms
+             (field_once
+                [ "engineServiceSamplingMs"; "engine_service_sampling_ms" ])
+         )
+       with
+      | Some 1L, `Value (J.Bool complete), `Value (J.Str boundary),
+        Some calls, Some ttft_ms, Some sampling_ms
+        when boundary = "first_output_text_or_refusal"
+             || boundary = "response_end" ->
+          let measurement_ok = function
+            | Some ms -> Float.is_finite ms && ms >= 0.0
+            | None -> false
+          in
+          if
+            complete
+            && (calls = 0L
+               || not (measurement_ok ttft_ms)
+               || not (measurement_ok sampling_ms))
+          then None
+          else Some value
+      | _ -> None)
   | _ -> None
 
 let parse_engine_timing value =
@@ -1009,18 +1059,24 @@ let json_headers_to_http_headers = function
       |> List.rev
   | _ -> []
 
-(* Prefer the full catalog hint when both scopes are sent. *)
+(* Prefer the full catalog hint when both scopes are sent.
+   headers.get reads the first value only, and to_str rejects
+   non-visible bytes; an empty/unreadable first value falls
+   through to the other scope, not to later occurrences. *)
 let model_refresh_hint headers =
   let read name =
     match
-      List.find_map
-        (fun (k, v) ->
-          if String.lowercase_ascii k = name && v <> "" then Some v
-          else None)
-        headers
+      List.find_opt (fun (k, _) -> String.lowercase_ascii k = name) headers
     with
-    | Some _ as v -> v
-    | None -> None
+    | Some (_, v)
+      when v <> ""
+           && String.for_all
+                (fun c ->
+                  let code = Char.code c in
+                  code = 9 || (code >= 32 && code <= 126))
+                v ->
+        Some v
+    | _ -> None
   in
   match read "x-models-etag" with
   | Some etag -> Some (Models_etag etag)

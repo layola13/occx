@@ -295,11 +295,13 @@ let openai_project_header = "openai-project"
 
 (* ---------- chatgpt_hosts.rs ---------- *)
 
+(* chatgpt_hosts.rs: exact hosts, or ends_with a subdomain
+   suffix (the bare suffix itself also ends with it). *)
 let is_allowed_chatgpt_host host =
   List.mem host [ "chatgpt.com"; "chat.openai.com"; "chatgpt-staging.com" ]
   || List.exists
        (fun suffix ->
-         String.length host > String.length suffix
+         String.length host >= String.length suffix
          && String.sub host
               (String.length host - String.length suffix)
               (String.length suffix)

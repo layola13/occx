@@ -228,6 +228,44 @@ let image_request_to_json (r : image_generation_request) =
   in
   J.obj fields
 
+(* ImageEditRequest: images first (untagged ImageReference
+   {image_url} / {file_id}), then the same flattened output
+   and tail fields as generation. *)
+type image_reference = Image_inline of string | Image_file of string
+
+let image_reference_to_json = function
+  | Image_inline url -> J.obj [ ("image_url", J.str url) ]
+  | Image_file file_id -> J.obj [ ("file_id", J.str file_id) ]
+
+type image_edit_request = {
+  edit_images : image_reference list;
+  edit_prompt : string;
+  edit_output_gif : gif_options option;
+  edit_background : image_background option;
+  edit_model : string;
+  edit_n : int64 option;
+  edit_quality : image_quality option;
+  edit_size : string option;
+}
+
+let image_edit_request_to_json r =
+  image_request_to_json
+    {
+      prompt = r.edit_prompt;
+      output_gif = r.edit_output_gif;
+      background = r.edit_background;
+      model = r.edit_model;
+      n = r.edit_n;
+      quality = r.edit_quality;
+      size = r.edit_size;
+    }
+  |> function
+  | J.Obj fields ->
+      J.obj
+        (("images", J.Arr (List.map image_reference_to_json r.edit_images))
+        :: fields)
+  | other -> other
+
 type image_data = {
   b64_json : string;
   generation_id : string option;
