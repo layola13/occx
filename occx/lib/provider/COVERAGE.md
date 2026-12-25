@@ -7292,3 +7292,67 @@ Codex_http_client, cookie/draft shaping from the round-32
 pool/transport modules, PEM/DER shaping from
 Codex_provider_root_tls_semantics; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 41: http client/builder + proxy/policy execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_http_client_builder_execution_semantics 1,500,
+codex_provider_http_proxy_policy_execution_semantics 1,418)
+transcribe the executing layer earlier rounds left as policy
+shaping over supplied state — header_map.rs whole (first-value
+text, unreadable/empty IDs absent, preferred ladder, summary
+Display/Debug omitting sensitive/unreadable, copy grouped by
+REQUEST_IDS), client.rs whole (direct/routed backend, logging
+suppression preserving routing, default-header equality and
+append-if-absent, execute log arms, trace injector skip),
+request_builder.rs whole (error short-circuit, same-origin
+gate wording, bearer sensitive, json content-type detection
+across queued updates, query empty removal, Debug redaction),
+client_builder.rs whole (defaults/setters, factory arms,
+build_with_tls/macos ALPN, build_respecting ladder, resolved-
+route explicit roots, direct/legacy terminals, custom-CA
+fallback reuse marking, base option ordering), request.rs
+whole (EncodedJsonBody private/omit/trace, prepare/into_
+prepared), response.rs whole (permit-checked consumption,
+error_for_status, bytes_stream, PolicyBody revocation),
+error.rs + retry_after.rs whole; outbound_proxy.rs whole
+(factory equality/Debug/with_* arms, reuse-key gates, sync/
+async cache-first resolution, env ladder, ws rewrite, build
+error io conversion, origin parse, decision cache TTL/evict/
+sha256 key, no-proxy wildcard, PAC list parsing),
+network_policy.rs whole (exact secure hosts, publish/
+unavailable revision gates, endpoint intersection, account
+binding, invalidate, acquire/permit arms),
+route_aware_redirect.rs whole (location join, method/body
+rewrite, sensitive removal, referer), tls_backend_fallback.rs
+whole (16-entry destination cache, per-route client, source-
+chain retry classification with certificate veto).  80+74
+registry entries.  Production deviations fixed in
+codex_http_client: header_text now treats an unreadable
+(non-visible-ASCII) first value as absent (was returning it),
+and copy_request_id_headers groups all occurrences in
+REQUEST_IDS order under canonical names (was input order and
+case).  DEMO web_search CLI coverage wiring and sandbox/
+approval bridge untouched.  Missing remains 0: no registry
+entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider41 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r41
+(provider selftest target) passes; codex_provider_selftest
+654 ok lines, all self-checks passed (2 new: header summary/
+copy grouping + same-origin gate + json/query/bearer +
+custom-CA fallback reuse mark; proxy env/PAC/no-proxy +
+policy publish/invalidate revocation + redirect rewrite/
+referer + TLS protocol-vs-certificate classification).
+Remaining shallow surface: 0 registered functions run through
+the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; transport/clock/span/
+platform resolvers are host callbacks with the same ordering.
+Overlap registered only: header/proxy policy from
+Codex_http_client, draft replay from the round-40 module,
+platform proxy shaping from Codex_platform_proxy, redirect/
+TLS shaping from Codex_http_engine; nothing replaced.  ococ
+overlap unchanged.

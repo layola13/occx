@@ -565,11 +565,22 @@ let request_id_headers =
     ("cf_ray", "cf-ray");
   ]
 
+(* HeaderValue::to_str: only visible ASCII is readable; an
+   unreadable first value is absent, not skipped for a later
+   occurrence (header_map.rs text()). *)
 let header_text headers name =
-  List.find_map
-    (fun (k, v) ->
-      if String.lowercase_ascii k = name then Some v else None)
-    headers
+  match
+    List.find_map
+      (fun (k, v) ->
+        if String.lowercase_ascii k = name then Some v else None)
+      headers
+  with
+  | Some v
+    when String.for_all
+           (fun c -> let code = Char.code c in code >= 33 && code <= 126)
+           v ->
+      Some v
+  | _ -> None
 
 let request_id_value headers name =
   match header_text headers name with
@@ -602,12 +613,16 @@ let request_id_summary headers =
   in
   match entries with [] -> "none" | _ -> String.concat ", " entries
 
+(* copy_request_id_headers: all occurrences retained, grouped
+   in REQUEST_IDS order under the canonical name. *)
 let copy_request_id_headers headers =
-  List.filter
-    (fun (k, _) ->
-      List.exists (fun (_, name) -> String.lowercase_ascii k = name)
-        request_id_headers)
-    headers
+  List.concat_map
+    (fun (_, name) ->
+      List.filter_map
+        (fun (k, v) ->
+          if String.lowercase_ascii k = name then Some (name, v) else None)
+        headers)
+    request_id_headers
 
 (* ---------- custom_ca.rs ---------- *)
 

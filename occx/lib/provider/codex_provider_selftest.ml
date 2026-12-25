@@ -16748,6 +16748,191 @@ let () =
      bundle_ok && empty_ok && coalesce_ok && probe_ok
      && Y.registry_count = 52);
 
+  check "r41 http client builder execution"
+    (let module X =
+       P.Codex_provider_http_client_builder_execution_semantics
+     in
+     let module H = P.Codex_http_client in
+     let headers =
+       [
+         ("cf-ray", X.header_value "ray");
+         ("x-request-id", X.header_value "\xff");
+         ("x-oai-request-id", X.sensitive_header_value "secret");
+         ("x-ms-request-id", X.header_value "ms");
+         ("X-Request-Id", X.header_value "second");
+       ]
+     in
+     let header_ok =
+       X.preferred_request_id headers = Some "secret"
+       && X.request_id_summary_to_string headers
+          = "x-ms-request-id: ms, cf-ray: ray"
+       && X.copy_request_id_headers headers
+          = [
+              ("x-request-id", X.header_value "\xff");
+              ("x-request-id", X.header_value "second");
+              ("x-oai-request-id", X.sensitive_header_value "secret");
+              ("x-ms-request-id", X.header_value "ms");
+              ("cf-ray", X.header_value "ray");
+            ]
+       && H.header_text [ ("x-request-id", "\xff") ] "x-request-id" = None
+       && H.copy_request_id_headers
+            [ ("cf-ray", "ray"); ("X-Request-Id", "id") ]
+          = [ ("x-request-id", "id"); ("cf-ray", "ray") ]
+     in
+     let builder_ok =
+       let pool : X.routed_pool =
+         {
+           X.pool_id = "pool";
+           pool_logging = X.Logging_enabled;
+           pool_default_headers = [];
+           pool_protects_sensitive = false;
+         }
+       in
+       let request =
+         X.request_builder_routed pool "GET" "https://example.com"
+         |> X.request_builder_same_origin_redirects_only
+       in
+       (match request.X.builder_request with
+       | Error
+           (X.Http_build_error
+              "same-origin redirects require sensitive header protection") ->
+           true
+       | _ -> false)
+       && X.production_builder_agrees
+     in
+     let json_ok =
+       let client = X.http_client_new "inner" in
+       let request =
+         X.http_client_post client "https://example.com/v1?x=1"
+         |> (fun r -> X.request_builder_query r [ ("q", "a b") ])
+         |> (fun r ->
+              X.request_builder_json r
+                (P.Codex_json.obj [ ("a", P.Codex_json.int 1) ]))
+         |> (fun r -> X.request_builder_bearer_auth r "tok")
+       in
+       match request.X.builder_request with
+       | Ok draft ->
+           let built = X.request_draft_build draft in
+           built.X.wire_url = "https://example.com/v1?x=1&q=a+b"
+           && X.header_map_get built.X.wire_headers "content-type"
+              = Some (X.header_value "application/json")
+           && (match
+                 X.header_map_get built.X.wire_headers "authorization"
+               with
+              | Some value -> value.X.value_sensitive
+              | None -> false)
+       | Error _ -> false
+     in
+     let fallback_ok =
+       let fallback = ref false in
+       let state =
+         X.builder_with_reuse_key (X.builder_new ())
+           ("direct", fallback)
+       in
+       let host : X.builder_host =
+         {
+           X.host_build_with_custom_ca = (fun _ -> Error "bad ca");
+           host_build_plain = (fun _ -> Ok "plain");
+           host_new_client = (fun () -> "new");
+           host_warn = (fun _ -> ());
+         }
+       in
+       let client = X.builder_build_direct_with_fallback state host in
+       !fallback && not (X.http_client_request_logging_enabled client = false)
+     in
+     header_ok && builder_ok && json_ok && fallback_ok
+     && X.registry_count = 80);
+
+  check "r41 http proxy policy execution"
+    (let module Y =
+       P.Codex_provider_http_proxy_policy_execution_semantics
+     in
+     let getenv = function
+       | "HTTPS_PROXY" -> Some "http://proxy.example:8080"
+       | "NO_PROXY" -> Some ".example.com"
+       | _ -> None
+     in
+     let proxy_ok =
+       Y.production_agrees getenv Y.Policy_respect_system_proxy
+         "wss://example.com/socket"
+       && Y.parse_proxy_list "SOCKS5 proxy.example:1080; DIRECT" "https"
+          = Y.Parsed_direct
+       && Y.parse_proxy_list "https=proxy.example:8443" "https"
+          = Y.Parsed_proxy "http://proxy.example:8443"
+       && (match Y.request_origin_parse "https://EXAMPLE.com/path" with
+          | Some origin ->
+              Y.no_proxy_matches_origin ".example.com" origin
+              && not (Y.no_proxy_matches_origin "other.example" origin)
+          | None -> false)
+     in
+     let policy_ok =
+       let controller = Y.network_policy_controller_default () in
+       let policy = Y.controller_policy controller in
+       let published =
+         Y.controller_publish controller (Y.network_policy_revision policy)
+           Y.Destination_unrestricted
+       in
+       let account = Y.network_policy_for_current_account policy in
+       let permit =
+         match Y.network_policy_acquire account "https://example.com/a" with
+         | Ok permit -> Some permit
+         | Error _ -> None
+       in
+       Y.network_policy_invalidate policy;
+       published
+       && (match permit with
+          | Some permit ->
+              Y.network_permit_check permit = Error Y.Denied_revoked
+          | None -> false)
+       && Y.network_policy_acquire account "https://example.com/a"
+          = Error Y.Denied_revoked
+     in
+     let redirect_ok =
+       let headers =
+         [
+           Y.redirect_header "authorization" "Bearer x";
+           Y.redirect_header "content-type" "application/json";
+           {
+             (Y.redirect_header "x-secret" "s") with
+             Y.redirect_sensitive = true;
+           };
+         ]
+       in
+       let next =
+         Y.redirect_request_next ~status:302 ~meth:"POST" ~headers
+           ~version:"HTTP/1.1" ~timeout_ms:None ~replay:None
+           ~next_url:"https://other.example/next"
+       in
+       (match next with
+       | Some request ->
+           request.Y.redirect_method = "GET"
+           && Y.remove_sensitive_headers request.Y.redirect_headers
+                "https://example.com/a" "https://other.example/next" true
+              = []
+       | None -> false)
+       && Y.redirect_url "https://example.com/a/b?x=1"
+            [ Y.redirect_header "location" "../c" ]
+          = Some "https://example.com/c"
+       && Y.insert_referer [] "https://user@example.com/a?x=1#frag"
+            "https://other.example/"
+          = [ Y.redirect_header "referer" "https://example.com/" ]
+     in
+     let tls_ok =
+       Y.should_retry_with_rustls ~is_connect:true ~is_timeout:false
+         [ { Y.source_message = "tlsv1 alert protocol version";
+             source_os_error = None } ]
+       && not
+            (Y.should_retry_with_rustls ~is_connect:true ~is_timeout:false
+               [
+                 { Y.source_message = "bad protocol version";
+                   source_os_error = None };
+                 { Y.source_message = "certificate expired";
+                   source_os_error = None };
+               ])
+     in
+     proxy_ok && policy_ok && redirect_ok && tls_ok
+     && Y.registry_count = 74);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

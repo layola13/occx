@@ -200,7 +200,9 @@
   codex_provider_api_bridge_common_execution_semantics
   codex_provider_api_files_media_execution_semantics
   codex_provider_http_host_endpoint_execution_semantics
-  codex_provider_http_tls_root_execution_semantics))
+  codex_provider_http_tls_root_execution_semantics
+  codex_provider_http_client_builder_execution_semantics
+  codex_provider_http_proxy_policy_execution_semantics))
 
 (executable
  (name codex_provider_selftest)
