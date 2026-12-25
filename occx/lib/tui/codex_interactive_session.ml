@@ -1197,6 +1197,13 @@ let key_spec_of_event (ev : Codex_key.event) =
     | Page_down -> "page-down"
     | Insert -> "insert"
     | F n -> "f" ^ string_of_int n
+    | Null -> "null"
+    | Modifier name -> String.lowercase_ascii name
+    | Caps_lock -> "capslock"
+    | Menu -> "menu"
+    | Print_screen -> "printscreen"
+    | Scroll_lock -> "scrolllock"
+    | Pause -> "pause"
   in
   let parts =
     (if ev.modifiers.ctrl then [ "ctrl" ] else [])

@@ -7951,3 +7951,61 @@ selftest +1 check (attribute ui tree test backend
 surface; 617 checks ok).  ococ overlap registered
 only; no replacement.  Only occx/lib/tui/ files
 changed; not pushed.
+
+### Key-code occurrence round one (tui line, 2026-12-25)
+
+Completeness deepening round fifty-eight.  The
+attribute-occurrence residual cleared to zero in round
+fifty-seven, so this round opens the next census layer:
+key-event branch occurrences.  Definition: every
+named-variant occurrence of crossterm KeyCode (regex
+(?<![A-Za-z0-9_])KeyCode::([A-Za-z]+); ModifierKeyCode::
+and glob imports KeyCode::* excluded) in .rs files under
+upstream codex-rs/tui (src + tests) at 52baeae, ordered
+by path, then line, then column: 7,416 occurrences in
+399 files across 24 variants (Char 2,893, Enter 1,357,
+Esc 837, Down 352, Tab 323, Up 323, F 287, Left 208,
+Right 203, Backspace 137, Home 91, End 90, PageDown 86,
+BackTab 66, PageUp 62, Delete 42, Insert 23, Modifier
+19, Null 12, CapsLock/Menu/PrintScreen/ScrollLock/Pause
+1 each).  First chunk embodied: the first 700
+(src/activation_key_guard_tests.rs:8 KeyCode::Enter ..
+src/app/dots/reader_tests.rs:2031 KeyCode::Char('u');
+Char 268, Enter 103, Esc 93, Tab 42, Down 42, Right 23,
+F 23, BackTab 20, Left 18, Home 15, End 12, Up 12,
+PageDown 12, Backspace 10, PageUp 5, Delete 1, Modifier
+1) across 39 files in
+codex_key_code_activation_to_dots_reader_surface (926
+lines), each entry carrying source, line, variant,
+parenthesised argument and trimmed source line, with a
+semantic category classifier (character/confirm/cancel/
+navigation/editing/focus/function/modifier/system/
+placeholder) and a mapping onto Codex_key.code.
+codex_key_code_census_registry pins the per-variant
+ledger: embodied 700, residual 6,716 of 7,416 (next
+occurrence src/app/dots/reader_tests.rs:2034
+KeyCode::Char(ch)); no cross-track sums.
+
+Gap found and fixed by opening the census: Null,
+Modifier, CapsLock, Menu, PrintScreen, ScrollLock and
+Pause (36 upstream occurrences: Null is the placeholder
+key synthesised for restricted/reconnect input, Modifier
+drives the app.rs modifier-only ignore and the shortcut
+overlay keyboard caps, the rest are overlay caps) had no
+variant in Codex_key.code at all; all seven are now
+modelled there.
+
+Production deviation fixed:
+Codex_async_question_picker_usage_surface
+.advance_or_submit trimmed freeform draft text and choice
+labels with OCaml String.trim (ASCII whitespace only) --
+it now follows bottom_pane/async_questions/state.rs
+advance_or_submit, where Rust str::trim (Unicode
+White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides, so
+NBSP / ideographic-space padding around an answer is
+removed in the submitted reply exactly as upstream.
+selftest +2 checks (key code activation dots reader
+surface; key code census registry pins; 619 checks ok).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

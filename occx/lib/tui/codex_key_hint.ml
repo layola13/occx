@@ -35,6 +35,15 @@ let key_label = function
   | F n -> "f" ^ string_of_int n
   | Char c -> String.lowercase_ascii (String.make 1 c)
   | Text s -> String.lowercase_ascii s
+  (* display_label fallback arm: key.to_string()
+     .to_ascii_lowercase() *)
+  | Null -> "null"
+  | Modifier name -> String.lowercase_ascii name
+  | Caps_lock -> "capslock"
+  | Menu -> "menu"
+  | Print_screen -> "printscreen"
+  | Scroll_lock -> "scrolllock"
+  | Pause -> "pause"
 
 let display_label ev =
   let ev =

@@ -5097,4 +5097,9 @@ let () =
     .attribute_ui_tree_test_backend_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
+  check "key code activation dots reader surface"
+    Codex_key_code_activation_to_dots_reader_surface
+    .key_code_activation_dots_reader_pin;
+  check "key code census registry pins"
+    Codex_key_code_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

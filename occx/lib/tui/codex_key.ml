@@ -37,6 +37,22 @@ type code =
   | Page_down
   | Insert
   | F of int
+  (* Remaining crossterm KeyCode variants (key-code census,
+     round fifty-eight): Null is the placeholder key
+     upstream synthesises for restricted/reconnect input
+     (bottom_pane/chat_composer/reconnect.rs), Modifier
+     carries the ModifierKeyCode name (app.rs ignores
+     modifier-only events; shortcut_overlay lights its
+     keyboard caps from them), and CapsLock/Menu/
+     PrintScreen/ScrollLock/Pause appear as shortcut
+     overlay keyboard caps. *)
+  | Null
+  | Modifier of string
+  | Caps_lock
+  | Menu
+  | Print_screen
+  | Scroll_lock
+  | Pause
 
 type event = { code : code; modifiers : modifiers }
 

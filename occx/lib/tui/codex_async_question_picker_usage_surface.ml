@@ -196,11 +196,18 @@ let advance_or_submit ~render_reply ~char_count q =
           | Answer_empty | Answer_unread_choice -> None
           | Answer_freeform ->
               queued := !queued || page.queue_answer;
-              Some (String.trim page.draft_text, page.title,
-                    page.question_id)
+              (* Rust str::trim (Unicode White_Space), not
+                 OCaml String.trim (ASCII only). *)
+              Some
+                ( Codex_markdown_table_render.trim_whitespace
+                    page.draft_text,
+                  page.title, page.question_id )
           | Answer_choice label ->
               queued := !queued || page.queue_answer;
-              Some (String.trim label, page.title, page.question_id))
+              Some
+                ( Codex_markdown_table_render.trim_whitespace
+                    label,
+                  page.title, page.question_id ))
         q.state.pending
     in
     if answers = [] then
