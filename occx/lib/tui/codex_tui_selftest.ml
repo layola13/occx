@@ -4706,6 +4706,9 @@ let () =
   check "attribute long question app server surface"
     Codex_attribute_long_question_to_app_server_surface
     .attribute_long_question_app_server_pin;
+  check "attribute app server questions surface"
+    Codex_attribute_app_server_to_questions_surface
+    .attribute_app_server_questions_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

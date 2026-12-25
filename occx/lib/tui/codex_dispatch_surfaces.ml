@@ -1550,8 +1550,15 @@ let handle_key state panel (ev : Codex_key.event) :
   | Rename_thread ->
       if ev.code = Esc then close Close
       else if ev.code = Enter then
-        if String.trim panel.input = "" then stay panel
-        else (state, None, Rename_to (String.trim panel.input))
+        (* chatwidget.rs normalize_thread_name: Rust
+           str::trim (Unicode White_Space), not OCaml
+           String.trim (ASCII only). *)
+        let name =
+          Codex_markdown_table_render.trim_whitespace
+            panel.input
+        in
+        if name = "" then stay panel
+        else (state, None, Rename_to name)
       else if ev.code = Backspace then
         stay { panel with input = backspace panel.input }
       else

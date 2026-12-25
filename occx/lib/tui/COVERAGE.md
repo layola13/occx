@@ -7553,3 +7553,51 @@ exactly as upstream.  selftest +1 check (attribute
 long question app server surface; 581 checks ok).
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Attribute-occurrence round twelve (tui line, 2026-12-25)
+
+Completeness deepening round fifty.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+forty-nine's chatwidget/tests/app_server.rs:544
+#[tokio::test]
+(chatwidget/tests/app_server.rs:587 #[tokio::test] ..
+chatwidget/tests/questions_tests.rs:1625
+#[tokio::test]; tokio::test 658, cfg 30, test 9,
+track_caller 1, serial 1, derive 1) in
+codex_attribute_app_server_to_questions_surface
+(910 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry (the
+feedback_view_to_copy_export_picker_tests module goes
+183 -> 0, exhausted, and the
+copy_export_picker_tests_to_daybreak module goes
+1402 -> 885).  It pins the 667 harness fn names
+(safety_buffering_without_retry_shows_short_app_message
+.. question_next_waits_for_a_new_frame_even_when_the_footer_is_clipped),
+the 3 tokio runtime arguments (one start_paused, two
+multi_thread), the cfg census (2 inner #![cfg(test)]
+file gates plus the Windows permission-test gates:
+target_os = "windows" 26, not(target_os = "windows")
+2), the single #[track_caller] helpers assertion, the
+single keyless #[serial] Windows degraded-sandbox
+snapshot, and the single derive trait list (Debug, on
+the questions_tests Path enum).  Attribute residual
+5,227 -> 4,527 of 11,877 (7,350 embodied).  Census
+registry pins updated (embodied/residual by head,
+residual module counts 0/0/0/885/1106/1148/1119/269;
+the residual track_caller head is exhausted).
+
+Production deviation fixed:
+Codex_dispatch_surfaces Rename_thread panel Enter
+trimmed with OCaml String.trim (ASCII whitespace
+only) -- it now follows chatwidget.rs
+normalize_thread_name, where Rust str::trim (Unicode
+White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+emptiness, so an NBSP-only thread name stays in the
+panel instead of renaming, and NBSP / ideographic-space
+padding is removed exactly as upstream.  selftest +1
+check (attribute app server questions surface; 582
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
