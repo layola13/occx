@@ -1,5 +1,140 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 66 (2026-12-26, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, literal-value let bindings 476 round 52, plain place-
+expression let bindings 495 round 53, panic-variant extraction let
+bindings 517 round 54, error-supplying combinator let bindings 501
+round 55, value-combinator let bindings 486 round 56, zero-argument
+associated-constructor let bindings 603 round 57, argument-carrying
+associated-constructor let bindings 562 round 58, single-binding zero-
+argument associated-factory let bindings 517 round 59, remaining zero-
+argument call let bindings 525 round 60, non-plain-pattern await let
+bindings 504 round 61, plain-call await let bindings 633 round 62,
+receiver-expression await let bindings 757 round 63 closing the
+plain-identifier await lens, await-chain let bindings 517 round 64,
+plain/path-call message-extraction let bindings 482 round 65, 45,373
+remaining); this round bodies the next coherent family, the remaining
+message-annotated extraction let bindings whose receiver is a chained
+expression -- a [let] statement whose initializer ends in
+[.expect(msg)] (351, panics with the message on the opposite variant),
+[.context(msg)?] (54, annotates and propagates; 1 binds the annotated
+error itself with no [?]) or [.with_context(|| format!(..))?] (5,
+lazily builds the message only on the error path), where the receiver
+is a method call [let x = recv.method(..).expect(msg);] (319, turbofish
+method calls included), a fallible receiver [let x = recv()?.expect(msg);]
+(56, the inner [?] propagates before the extraction runs), a field
+[let x = recv.field.expect(msg);] (18), a plain place
+[let x = value.expect(msg);] (12), a macro call
+[let x = tokio::try_join!(..).expect(msg);] (3) or a turbofish
+associated call [let x = Path::f::<T>(..).expect(msg);] (2), 410
+occurrences, closing the message-extraction family.  Masked census as
+in round 30 (string/comment/char-literal masked for detection, original
+text kept for verbatim excerpts; 636 files, reproducing round 30's
+[let] 21,822 exactly as a census check); if-let / while-let /
+let-chain heads excluded from this family as in earlier rounds, and a
+plain or path call receiver (round 65) or an [.await] receiver (the
+await families) is not this family.  The shape occurs 1,573 times as a
+statement binding; 1,163 were already bodied in rounds 40-65 under
+their pattern, await or plain/path-call initializer partitions, so
+this round bodies the remaining 410 and no occurrence is deducted
+twice (checked by source and line against every earlier registry).
+Three lookalikes stay unbodied: [cache.context(identity, config)?] in
+connection_manager.rs (2) and its test (1) call an ordinary [context]
+method with several arguments, not anyhow's single-message [context],
+so the family requires exactly one message argument.  Patterns: plain
+identifier 379, [mut] identifier 22, tuple 9.  Bound names led by
+[output] 23, [stored] 15, [method] 12, [requests] 11, [properties] 10;
+receiver leaves led by [output] 29, [as_ref] 23, [lock] 18,
+[prepare_call] 17, [load_oauth_tokens_from_file] 14.  Message kinds:
+string literal 404, [with_context] closure 5, annotated-error value 1.
+Test-file 306, production-file 104; 14 of 18 crates carry any:
+rmcp-client 126, core/tools 96, codex-mcp 81, code-mode-host 29,
+git-utils 28, core/unified_exec 15, file-watcher 9, code-mode-runtime
+7, exec-server-protocol 4, ext/goal 4, file-search 4, apply-patch 3,
+tools 3, code-mode 1.  Contexts: after [;] 340, block head after [{]
+51, after [}] 16, after an attribute [#[expect(..)]] 3.  Terminator
+[;] throughout; 58 end in a fallible [?;] tail, 140 single-line, spans
+total 1,528 lines, longest 26.  This round bodies all 410 semantic 1:1
+(source, line, end_line, pattern_kind, receiver_kind, tail_kind,
+context, terminator, binding text verbatim with whitespace outside
+string literals collapsed and comments dropped, since collapsing would
+let a line comment swallow the following code; shared core
+codex_body_let_chained_message_extraction_semantics.ml derives
+[pattern] / [binding_name] / [initializer_text], [pattern_kind] /
+[receiver_kind] / [tail_kind] (agreeing with every registry field),
+[receiver_text] / [receiver_leaf] / [message_text] / [message_kind] /
+[message_argument_count] / [try_tail_count] /
+[is_chained_message_extraction] / [expect_count] /
+[has_closure_argument] and the kind predicates on the bodied text,
+with string literals (raw strings included) masked before any bracket
+scan; host effects via run's check callback):
+
+- codex_core_body_let_chained_message_extraction_semantics.ml: core 111
+  (core/tools 96, core/unified_exec 15).
+
+- codex_mcp_body_let_chained_message_extraction_semantics.ml: codex-mcp
+  81.
+
+- codex_rmcp_client_body_let_chained_message_extraction_semantics.ml:
+  rmcp-client 126.
+
+- codex_tools_body_let_chained_message_extraction_semantics.ml:
+  remaining crates 92 (apply-patch 3, code-mode 1, code-mode-host 29,
+  exec-server-protocol 4, ext/goal 4, file-search 4, file-watcher 9,
+  git-utils 28, tools 3).
+
+Recount after this round: remaining chained-receiver
+message-extraction [let x = recv.method(..).expect(msg);] /
+[recv()?.context(msg)?;] absent 0 of 410, and the message-extraction
+family closed; body primary-lens remaining 44,963 of 64,250 registered
+by lens (let 7,810, macro 11,181, if 4,867, match 1,502, for-loop
+1,233, while 117, loop 101, return 0, break 0, continue 0, [?] 5,795,
+[.await] 6,995, async block 302, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and the unpartitioned
+expression-statement layer from round 30.  Note the macro remainder
+still contains the assert-family occurrences already bodied as test
+assertion steps in earlier rounds, not subtracted, since this census
+registers occurrences, not renamed-body equivalence; likewise the
+inner [let]/[match]/[.await]/[?] and other occurrences inside these
+410 binding texts stay in their own lens remainders.  Sampled
+extraction decisions (MCP network-policy capture
+[self.network_policy_metadata.as_ref().context("MCP network policy
+metadata source is unavailable")?] and [permission_profile.context("MCP
+server has no captured permission authority")?] in network_policy.rs,
+both propagating rather than binding a default permission profile;
+OAuth store update [read_fallback_file_unlocked()?.context("OAuth file
+disappeared")?] in resolved_store.rs, propagating rather than
+recreating a vanished credential file) match the bodied texts; no
+production deviation found this round.  Negative probes added: a plain
+call receiver, a path call receiver, an [.await] receiver, an ordinary
+multi-argument [cache.context(identity, config)?] method, an [unwrap]
+tail, an [expect] that is not the tail, a let-else form and a message
+mentioning [.expect] are rejected by [is_chained_message_extraction],
+[with_context] is not read as [context], a [context] tail without [?]
+binds the annotated error itself, a turbofish method receiver stays a
+method call while a turbofish associated call is its own receiver
+kind, and the production [checked_directory] yields its value only on
+success, with a missing directory an error before the name is bound
+(sandbox/approval standing probe).  ococ overlap: OCaml
+[let x = f ()] binds a synchronously produced value and raises or
+returns a result explicitly; there is no [.expect(msg)] / anyhow
+[context] extraction convention; registered only, no replacement.
+Selftest +10 checks added (1,894 total).
+
 Completeness deepening round 65 (2026-12-26, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509

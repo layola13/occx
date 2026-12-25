@@ -20165,6 +20165,272 @@ let () =
          | Ok _ -> false))
 
 
+
+
+module Body66 =
+  Codex_tools.Codex_body_let_chained_message_extraction_semantics
+module Body66_core =
+  Codex_tools.Codex_core_body_let_chained_message_extraction_semantics
+module Body66_mcp =
+  Codex_tools.Codex_mcp_body_let_chained_message_extraction_semantics
+module Body66_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_let_chained_message_extraction_semantics
+module Body66_tools =
+  Codex_tools.Codex_tools_body_let_chained_message_extraction_semantics
+
+let body66_all =
+  Body66_core.all_occurrences @ Body66_mcp.all_occurrences
+  @ Body66_rmcp.all_occurrences @ Body66_tools.all_occurrences
+
+let () =
+  check "body66 chained message extraction let bodied occurrences total 410"
+    (Body66_core.bodied_occurrences + Body66_mcp.bodied_occurrences
+     + Body66_rmcp.bodied_occurrences
+     + Body66_tools.bodied_occurrences = 410
+     && List.length body66_all = 410
+     && List.length Body66_core.all_occurrences = 111
+     && List.length Body66_mcp.all_occurrences = 81
+     && List.length Body66_rmcp.all_occurrences = 126
+     && List.length Body66_tools.all_occurrences = 92
+     && Body66.count_pattern_kind_agree body66_all = 410
+     && Body66.count_receiver_kind_agree body66_all = 410
+     && Body66.count_tail_kind_agree body66_all = 410
+     && Body66.count_chained_message_extraction body66_all = 410
+     && Body66.count_message_argument_count 1 body66_all = 410);
+  check "body66 pattern kind totals"
+    (Body66.count_pattern_kind "ident" body66_all = 379
+     && Body66.count_pattern_kind "mut-ident" body66_all = 22
+     && Body66.count_pattern_kind "tuple" body66_all = 9
+     && Body66.count_mutable body66_all = 22);
+  check "body66 receiver and tail kind totals"
+    (Body66.count_receiver_kind "method-call" body66_all = 319
+     && Body66.count_receiver_kind "try" body66_all = 56
+     && Body66.count_receiver_kind "field" body66_all = 18
+     && Body66.count_receiver_kind "place" body66_all = 12
+     && Body66.count_receiver_kind "macro-call" body66_all = 3
+     && Body66.count_receiver_kind "turbofish-call" body66_all = 2
+     && Body66.count_method_call_receiver body66_all = 319
+     && Body66.count_try_receiver body66_all = 56
+     && Body66.count_field_receiver body66_all = 18
+     && Body66.count_place_receiver body66_all = 12
+     && Body66.count_tail_kind "expect" body66_all = 351
+     && Body66.count_tail_kind "context" body66_all = 54
+     && Body66.count_tail_kind "with_context" body66_all = 5
+     && Body66.count_expect_tail body66_all = 351
+     && Body66.count_context_tail body66_all = 54
+     && Body66.count_with_context_tail body66_all = 5);
+  check "body66 context terminator fallible totals"
+    (Body66.count_context "after-semicolon" body66_all = 340
+     && Body66.count_context "block-head" body66_all = 51
+     && Body66.count_context "after-close-brace" body66_all = 16
+     && Body66.count_context "after-attribute" body66_all = 3
+     && Body66.count_terminator "semicolon" body66_all = 410
+     && Body66.count_fallible_tail body66_all = 58
+     && Body66.count_try_tail 0 body66_all = 352
+     && Body66.count_try_tail 1 body66_all = 58);
+  check "body66 scan totals"
+    (Body66.count_test_source body66_all = 306
+     && Body66.count_single_line body66_all = 140
+     && Body66.count_binding_name "output" body66_all = 23
+     && Body66.count_binding_name "stored" body66_all = 15
+     && Body66.count_binding_name "method" body66_all = 12
+     && Body66.count_receiver_leaf "output" body66_all = 29
+     && Body66.count_receiver_leaf "as_ref" body66_all = 23
+     && Body66.count_receiver_leaf "lock" body66_all = 18
+     && Body66.count_receiver_leaf "prepare_call" body66_all = 17
+     && Body66.count_message_kind "string" body66_all = 404
+     && Body66.count_message_kind "closure" body66_all = 5
+     && Body66.count_message_kind "value" body66_all = 1
+     && Body66.count_closure_argument body66_all = 28
+     && List.fold_left
+          (fun acc o -> acc + Body66.expect_count o)
+          0 body66_all
+        = 372);
+  check "body66 network policy fail closed extraction semantics"
+    ((match
+        Body66.find
+          ~source:"codex-mcp/src/connection_manager/network_policy.rs"
+          ~line:60 Body66_mcp.all_occurrences
+      with
+      | Some occ ->
+          Body66.binding_name occ = "provider"
+          && Body66.receiver_kind occ = "method-call"
+          && Body66.receiver_leaf occ = "as_ref"
+          && Body66.tail_kind occ = "context"
+          && Body66.message_text occ
+             = "\"MCP network policy metadata source is unavailable\""
+          && Body66.is_fallible_tail occ
+          && not (Body66.is_test_source occ)
+          && Body66.run ~check:Body66.is_chained_message_extraction
+               occ
+      | None -> false)
+     && (match
+           Body66.find
+             ~source:"codex-mcp/src/connection_manager/network_policy.rs"
+             ~line:64 Body66_mcp.all_occurrences
+         with
+         | Some occ ->
+             Body66.binding_name occ = "permission_profile"
+             && Body66.receiver_kind occ = "place"
+             && Body66.message_text occ
+                = "\"MCP server has no captured permission authority\""
+             && Body66.is_context_tail occ
+             && Body66.try_tail_count occ = 1
+         | None -> false));
+  check "body66 oauth store and catalog extraction semantics"
+    ((match
+        Body66.find ~source:"rmcp-client/src/oauth/resolved_store.rs"
+          ~line:216 Body66_rmcp.all_occurrences
+      with
+      | Some occ ->
+          Body66.binding_name occ = "store"
+          && Body66.is_mutable occ
+          && Body66.receiver_kind occ = "try"
+          && Body66.receiver_leaf occ
+             = "read_fallback_file_unlocked"
+          && Body66.message_text occ = "\"OAuth file disappeared\""
+          && Body66.is_fallible_tail occ
+          && not (Body66.is_test_source occ)
+      | None -> false)
+     && (match
+           Body66.find ~source:"codex-mcp/src/catalog.rs" ~line:887
+             Body66_mcp.all_occurrences
+         with
+         | Some occ ->
+             occ.context = "after-attribute"
+             && Body66.binding_name occ = "previous"
+             && Body66.receiver_leaf occ = "server_by_name"
+             && Body66.is_expect_tail occ
+             && not (Body66.is_fallible_tail occ)
+         | None -> false));
+  check "body66 span totals"
+    (List.fold_left (fun acc o -> acc + Body66.span_lines o) 0 body66_all
+     = 1528
+     && List.fold_left
+          (fun acc o -> max acc (Body66.span_lines o))
+          0 body66_all
+        = 26);
+  (* Negative probes: the chained message-extraction shape must
+     actually constrain -- a plain or path call receiver (round
+     65), an [.await] receiver (the await families), an ordinary
+     multi-argument [.context(..)] method such as
+     [cache.context(identity, config)?], an [unwrap] tail, an
+     [expect] that is not the tail, a let-else form and a message
+     merely mentioning [.expect] are not this family;
+     [with_context] must not be read as [context], a [context]
+     tail without [?] binds the annotated error itself rather
+     than propagating, and a turbofish method receiver stays a
+     method call.  A forbidden shape slipping through as a value
+     is the fail-open this probe guards. *)
+  check "body66 negative probe shape rejected"
+    (let probe text =
+       { Body66.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; receiver_kind = "method-call";
+         tail_kind = "expect"; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body66.is_chained_message_extraction
+          (probe "let dir = tempdir().expect(\"tempdir\");"))
+     && not
+          (Body66.is_chained_message_extraction
+             (probe
+                "let parsed = Url::parse(url).context(\"invalid\")?;"))
+     && not
+          (Body66.is_chained_message_extraction
+             (probe "let tools = client.list_tools().await.expect(\"t\");"))
+     && not
+          (Body66.is_chained_message_extraction
+             (probe
+                "let context = cache.context(identity, config)?;"))
+     && Body66.message_argument_count
+          (probe "let context = cache.context(identity, config)?;")
+        = 2
+     && not
+          (Body66.is_chained_message_extraction
+             (probe "let tools = client.list_tools(params).unwrap();"))
+     && not
+          (Body66.is_chained_message_extraction
+             (probe
+                "let tools = client.list_tools(params).expect(\"t\").len();"))
+     && not
+          (Body66.is_chained_message_extraction
+             (probe
+                "let Some(tools) = client.list_tools(params).expect(\"t\") \
+                 else { return };"))
+     && not
+          (Body66.is_chained_message_extraction
+             (probe "let msg = client.fetch(\"x.expect(y)\");"))
+     && Body66.is_chained_message_extraction
+          (probe
+             "let tools = client.list_tools(params).expect(\"tools\");")
+     && Body66.is_chained_message_extraction
+          (probe
+             "let mut store = read_store()?.context(\"disappeared\")?;")
+     && Body66.receiver_kind
+          (probe
+             "let mut store = read_store()?.context(\"disappeared\")?;")
+        = "try"
+     && Body66.is_chained_message_extraction
+          (probe
+             "let body = request.body_json::<Value>().expect(\"probe\");")
+     && Body66.receiver_kind
+          (probe
+             "let body = request.body_json::<Value>().expect(\"probe\");")
+        = "method-call"
+     && Body66.receiver_leaf
+          (probe
+             "let body = request.body_json::<Value>().expect(\"probe\");")
+        = "body_json"
+     && Body66.is_chained_message_extraction
+          (probe
+             "let globals = serde_json::from_str::<Vec<String>>(text) \
+              .expect(\"array\");")
+     && Body66.receiver_kind
+          (probe
+             "let globals = serde_json::from_str::<Vec<String>>(text) \
+              .expect(\"array\");")
+        = "turbofish-call"
+     && Body66.tail_kind
+          (probe
+             "let tree = repo.find_tree(oid).with_context(|| \
+              format!(\"load {oid}\"))?;")
+        = "with_context"
+     && Body66.is_chained_message_extraction
+          (probe
+             "let error = save_error.context(Detail::new(\"failed\"));")
+     && Body66.try_tail_count
+          (probe
+             "let error = save_error.context(Detail::new(\"failed\"));")
+        = 0
+     && Body66.message_kind
+          (probe
+             "let error = save_error.context(Detail::new(\"failed\"));")
+        = "value");
+  (* Sandbox/approval constraint probe (standing): the network
+     policy and OAuth extractions above propagate a missing
+     permission authority and a disappeared credential file
+     before any name binds, never a default profile or a
+     recreated file; likewise the production directory check
+     yields its value only on success, and a missing directory
+     is an error before any name is bound -- a forbidden path
+     must not slip through as a value. *)
+  check "body66 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body66-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
