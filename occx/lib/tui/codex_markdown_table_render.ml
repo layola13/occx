@@ -540,10 +540,12 @@ let first_non_empty_only_text row =
   | [] -> None
   | first :: rest ->
       let first_text = plain_text first in
-      if String.trim first_text = "" then None
+      (* Upstream str::trim is Unicode White_Space, not
+         OCaml String.trim (ASCII only). *)
+      if trim_whitespace first_text = "" then None
       else if
         List.for_all
-          (fun cell -> String.trim (plain_text cell) = "")
+          (fun cell -> trim_whitespace (plain_text cell) = "")
           rest
       then Some first_text
       else None

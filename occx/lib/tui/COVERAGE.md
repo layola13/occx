@@ -8479,3 +8479,46 @@ semantics untouched.  selftest +2 checks (app event
 occurrence surface + census registry; 631 checks ok).
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### AppEvent occurrence round two (tui line, 2026-12-26)
+
+Completeness deepening round seventy.  Second chunk of
+the AppEvent occurrence census opened round sixty-nine
+(denominator 3,599 occurrences in 393 files across all
+391 variants, path-component order): occurrences
+701..1,400 embodied (src/app/event_dispatch.rs:1276
+AppEvent::McpInventoryLoaded ..
+src/app/tests/mcp_login_tests.rs:297
+AppEvent::McpLoginStarted; struct-payload 439,
+tuple-payload 185, unit/reference 76; InsertHistoryCell
+45, CodexOp 19, RateLimitsLoaded 15) across 83 files in
+codex_app_event_occurrence_event_dispatch_to_mcp_login_
+tests_surface (835 lines), each entry carrying source,
+line, variant, payload-form head character and trimmed
+source line.  Census registry pins updated: embodied
+1,400 (134 files), residual 2,199 of 3,599; next
+occurrence src/app/tests/mcp_login_tests.rs:315
+AppEvent::InsertHistoryCell.  No cross-track sums.
+
+Production deviations fixed, all OCaml String.trim
+(ASCII whitespace only) where upstream uses Rust
+str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace):
+Codex_stream_controller_core.push_delta against
+streaming/controller.rs line 154 (an NBSP/ideographic-
+space-only first delta counted as text instead of
+returning false with has_text unset);
+Codex_markdown_table_render.first_non_empty_only_text
+against markdown_render.rs lines 2419/2424 (NBSP-only
+first cell counted as content, NBSP-only rest cell
+blocked the spillover verdict);
+Codex_markdown_render_writer.style_link_label and
+pop_link has_label against markdown_render.rs lines
+2510/2563 (NBSP-only link label counted as visible,
+suppressing the target-label fallback).  Negative
+probes pin the first two.  Working spinner, approval
+overlay and bottom-pane semantics untouched.  selftest
++1 check (app event occurrence event dispatch mcp login
+tests surface; 632 checks ok).  ococ overlap registered
+only; no replacement.  Only occx/lib/tui/ files changed;
+not pushed.

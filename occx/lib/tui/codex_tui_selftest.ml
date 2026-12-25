@@ -5135,6 +5135,9 @@ let () =
   check "app event occurrence account status event dispatch surface"
     Codex_app_event_occurrence_account_status_to_event_dispatch_surface
     .app_event_account_status_event_dispatch_pin;
+  check "app event occurrence event dispatch mcp login tests surface"
+    Codex_app_event_occurrence_event_dispatch_to_mcp_login_tests_surface
+    .app_event_event_dispatch_mcp_login_tests_pin;
   check "app event occurrence census registry pins"
     Codex_app_event_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

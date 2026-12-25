@@ -727,7 +727,7 @@ let style_link_label writer (span_value : span) =
     when link.style_label
          || markdown_destination link.destination <> None ->
       if
-        String.trim span_value.Wrapping.text <> ""
+        Table.trim_whitespace span_value.Wrapping.text <> ""
         && Wrapping.display_width span_value.Wrapping.text > 0
       then link.has_visible_label <- true;
       { span_value with
@@ -1042,7 +1042,8 @@ let pop_link writer =
       in
       let has_label =
         List.exists
-          (fun (s : span) -> String.trim s.Wrapping.text <> "")
+          (fun (s : span) ->
+            Table.trim_whitespace s.Wrapping.text <> "")
           link.local_label
       in
       let label_is_target =

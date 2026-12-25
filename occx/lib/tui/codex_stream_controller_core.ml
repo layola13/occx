@@ -363,7 +363,12 @@ let rebuild_stable_queue_from_render core =
 let push_delta core delta =
   collector_push_delta core.state.collector delta;
   let first_text = not core.state.has_text in
-  if first_text && String.trim delta = "" then false
+  (* Upstream delta.trim() is Unicode White_Space, not
+     OCaml String.trim (ASCII only). *)
+  if
+    first_text
+    && Codex_markdown_table_render.trim_whitespace delta = ""
+  then false
   else (
     core.state.has_text <- true;
     if String.contains delta '\n' then
