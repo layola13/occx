@@ -970,12 +970,14 @@ let effective_input_token_limit model configured_window =
     if model.model_origin_synthetic then min supported default_max_input_tokens
     else supported
   in
-  let limit =
-    min (Option.value configured_window ~default:supported) supported
-    * max 0 (min 100 model.effective_context_window_percent)
-    / 100
-  in
-  max 0 limit
+  (* Round 35 production fix: upstream saturating_mul then /100,
+     max(0); a plain OCaml multiplication wraps for huge windows.
+     Divide-first is exact for positive capped/percent and cannot
+     overflow; non-positive arms are the upstream max(0) result. *)
+  let capped = min (Option.value configured_window ~default:supported) supported in
+  let percent = max 0 (min 100 model.effective_context_window_percent) in
+  if capped <= 0 || percent = 0 then 0
+  else (capped / 100) * percent + (capped mod 100) * percent / 100
 
 type request_budget = {
   max_input_tokens : int;

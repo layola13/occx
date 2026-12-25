@@ -13237,6 +13237,433 @@ let () =
      && !shadow_events = [ "finish:completed:allow" ]);
 
 
+  check "round35 guardian prompt collect planned filtered profile"
+    (let module P = Codex_guardian_prompt_budget_shadow_semantics in
+     let item id tokens =
+       { (P.response_item_empty id) with P.item_tokens = tokens }
+     in
+     let guardian_msg =
+       { (item "ctx" 1) with P.item_kind = P.Message_item;
+         P.item_role = Some "user"; P.item_contextual_fragment = true }
+     in
+     let history =
+       { P.history_snapshot_empty with
+         P.hs_retained_context = Some "retained";
+         P.hs_review_items_with_sources =
+           [ (guardian_msg, Some "s", None); (item "real" 2, None, None) ];
+         P.hs_history_version = 7; P.hs_review_history_version = 9;
+         P.hs_review_context_revision = 3 }
+     in
+     let config =
+       { (P.guardian_config_empty "cfg") with
+         P.cfg_native_multi_agent_history_enabled = true;
+         P.cfg_multi_agent_v2_runtime = true;
+         P.cfg_tool_namespace = Some "";
+         P.cfg_transcript_mode = "json" }
+     in
+     let context =
+       { P.ctx_config = config; P.ctx_evidence_mode = P.Evidence_text_only;
+         P.ctx_encrypted_mcp_call = Some "call-1";
+         P.ctx_enclosing_invocation_id = Some "enc-1";
+         P.ctx_root_evidence = Some "root-ev" }
+     in
+     let build request _reason enclosing _elastic =
+       if request.P.req_arguments = None && enclosing = None then
+         Ok { P.pa_kind = P.Planned_command_json "{\"mcp\":1}" }
+       else Ok { P.pa_kind = P.Planned_other_kind }
+     in
+     let request =
+       { P.req_is_mcp_tool_call = true; P.req_arguments = Some "args";
+         P.req_target_environment_id = Some "local" }
+     in
+     let planned = P.planned_action build request None (Some context) None in
+     let planned_bad =
+       P.planned_action build { request with P.req_is_mcp_tool_call = false }
+         None (Some context) None
+     in
+     let seen_input = ref None in
+     let host =
+       { P.ch_check_environment_id = (fun _ -> Ok ());
+         P.ch_get_config = (fun () -> config);
+         P.ch_root_candidates = (fun () -> Ok (Some "candidates"));
+         P.ch_session_id_is_thread_id = true; P.ch_thread_id = "thread-1";
+         P.ch_collect_verified_answers = (fun retained -> [ retained ]);
+         P.ch_build_planned_action = build;
+         P.ch_permissions_for_request = (fun _ _ -> Ok (Some "perms"));
+         P.ch_node_repl_snapshot =
+           (fun _ ->
+             Some
+               { P.nrs_sequence = 42;
+                 P.nrs_context = (fun _ -> "node-repl-ctx") });
+         P.ch_root_messages = (fun evidence -> [ evidence ]);
+         P.ch_prepare_sections =
+           (fun input ->
+             seen_input := Some input;
+             Ok (P.composed_context_empty "sections")) }
+     in
+     let collected =
+       P.collect_guardian_prompt_items_with_parent_turn host
+         (P.Retained_history history) (Some context)
+         { P.reasons_approval = Some "approval"; P.reasons_retry = None }
+         request true 5
+     in
+     let actor_missing =
+       P.collect_guardian_prompt_items_with_parent_turn host
+         (P.Actor_history (history, P.Actor_scope "actor")) None
+         { P.reasons_approval = None; P.reasons_retry = None }
+         request false 0
+     in
+     P.deepened_count = 50 && not P.platform_verified
+     && P.native_agent_history_enabled context
+     && P.node_repl_review_evidence_mode
+          ~computer_use_review_required:false ~enhanced_transcripts:true
+          ~transcript_images:true
+        = P.Evidence_multimodal
+     && planned
+        = Ok { P.pa_kind = P.Planned_encrypted_mcp ("call-1", "{\"mcp\":1}") }
+     && planned_bad = Error "Encrypted review requires an MCP action"
+     && actor_missing = Error "missing actor turn"
+     && (match collected with
+         | Ok collected ->
+             collected.P.cp_history_version = 9
+             && collected.P.cp_node_repl_evidence_sequence = 42
+             && collected.P.cp_profile.P.prof_node_repl_output_tokens = 6_000
+             && collected.P.cp_profile.P.prof_native_namespace
+                = Some "functions"
+             && collected.P.cp_profile.P.prof_frame_native_agent_actions
+             && collected.P.cp_profile.P.prof_transcript_format = "json"
+         | Error _ -> false)
+     && (match !seen_input with
+         | Some input ->
+             input.P.si_trusted_user_answers = [ "retained" ]
+             && input.P.si_root_conversation = [ "root-ev" ]
+             && input.P.si_node_repl = Some "node-repl-ctx"
+             && List.map
+                  (fun (entry, _, _) -> entry.P.item_id)
+                  (input.P.si_history.P.sh_items_with_sources ())
+                = [ "real" ]
+         | None -> false));
+
+  check "round35 guardian input budget select compact finalize"
+    (let module P = Codex_guardian_prompt_budget_shadow_semantics in
+     let module B = Codex_guardian_context_composition_budget_semantics in
+     let item id tokens =
+       { (P.response_item_empty id) with P.item_tokens = tokens }
+     in
+     let model =
+       { B.resolved_context_window = Some 100_000;
+         B.model_origin_synthetic = false;
+         B.effective_context_window_percent = 100 }
+     in
+     let optional =
+       { P.oi_items = [ item "a" 5; item "b" 5; item "c" 5 ];
+         P.oi_has_more = false }
+     in
+     let context = P.composed_context_empty "ctx" in
+     let all_fit = P.optional_select optional 15 P.Preserve context in
+     let preserve_retry = P.optional_select optional 12 P.Preserve context in
+     let allow_partial =
+       P.optional_select { optional with P.oi_has_more = true } 200 P.Allow
+         context in
+     let attachments = P.attachments_empty () in
+     let requested = ref false in
+     attachments.P.att_recovery <-
+       Some
+         { P.cr_fresh_parent_checkpoint = false; P.cr_history_version = 1;
+           P.cr_requested = requested };
+     let compact = P.should_compact attachments in
+     attachments.P.att_recovery <-
+       Some
+         { P.cr_fresh_parent_checkpoint = true; P.cr_history_version = 1;
+           P.cr_requested = requested };
+     let fresh_compact = P.should_compact attachments in
+     let prepare_host =
+       { P.ph_prepare_elastic_entries = (fun ctx _ -> Ok ctx);
+         P.ph_prepare_delivery_elastic = (fun ctx _ -> Ok ctx);
+         P.ph_prepare_sync_delivery = (fun ctx _ -> Ok ctx);
+         P.ph_enforce_fixed = (fun ctx _ _ _ -> Ok ctx);
+         P.ph_enforce_elastic = (fun ctx _ _ -> Ok ctx) }
+     in
+     let existing_host =
+       { P.eth_build_request =
+           (fun items ->
+             Ok
+               { P.rq_input = items; P.rq_tools = None;
+                 P.rq_tools_text_serialized_len = Some 8 });
+         P.eth_guardian_replay_declaration = None;
+         P.eth_guardian_replay_tools = (fun _ _ -> Ok "tools");
+         P.eth_total_token_usage = 3;
+         P.eth_current_time_reminder_enabled = true;
+         P.eth_current_time_reminder_configured = true;
+         P.eth_current_time_reminder_message = (fun () -> Ok (item "time" 4));
+         P.eth_is_controller = true;
+         P.eth_pending_budget_reminder = (fun () -> Some "budget");
+         P.eth_budget_reminder_item = (fun _ -> item "budget-item" 6) }
+     in
+     let existing =
+       P.existing_review_tokens existing_host [ item "h" 10 ] None
+     in
+     let pending_context =
+       { (P.composed_context_empty "pending") with
+         P.comp_estimated_tokens = 10;
+         P.comp_delivery =
+           P.Annotated_inputs ([ P.Text_input "hi" ], None) }
+     in
+     attachments.P.att_recovery <- None;
+     attachments.P.att_pending <-
+       Some
+         { P.pend_optional =
+             { P.oi_items = [ item "opt-1" 5; item "opt-2" 5 ];
+               P.oi_has_more = true };
+           P.pend_context = pending_context; P.pend_elastic = None };
+     let retained_slot = ref None in
+     let finalize_host =
+       { P.fh_prepare = prepare_host; P.fh_existing = existing_host;
+         P.fh_history_version = 2; P.fh_history_annotated = [];
+         P.fh_response_item_from_user_input =
+           (fun _ ->
+             { (item "framing" 100) with P.item_kind = P.Message_item;
+               P.item_empty_content_tokens = 3 });
+         P.fh_telemetry = P.telemetry_noop;
+         P.fh_retained_slot = retained_slot }
+     in
+     let input = ref [ P.User_turn_input [ P.Text_input "orig" ] ] in
+     let finalized =
+       P.finalize attachments finalize_host model (Some 100_000) input
+         P.Preserve
+     in
+     all_fit = Ok (3, None)
+     && preserve_retry = Error P.Context_window_exceeded
+     && (match allow_partial with
+         | Ok (3, Some notice) ->
+             notice.P.item_content_kinds
+             = Some [ P.guardian_budget_omission_kind ]
+         | _ -> false)
+     && compact
+        = Error
+            (P.Invalid_request
+               "Guardian needs compaction; restart from the parent \
+                checkpoint")
+     && !requested && fresh_compact = Ok false
+     && existing = Ok 22
+     && P.estimate_request_tokens
+          { P.rq_input = [ item "neg" (-5) ]; P.rq_tools = None;
+            P.rq_tools_text_serialized_len = Some 8 }
+        = max_int
+     && finalized = Ok ()
+     && attachments.P.att_admitted = Some 2
+     && attachments.P.att_pending = None
+     && List.length !input = 4
+     && (match !retained_slot with
+         | Some retained -> retained.P.ret_history_version = 2
+         | None -> false));
+
+  check "round35 guardian shadow mail request session prompt"
+    (let module P = Codex_guardian_prompt_budget_shadow_semantics in
+     let module B = Codex_guardian_context_composition_budget_semantics in
+     let item id tokens =
+       { (P.response_item_empty id) with P.item_tokens = tokens }
+     in
+     let model =
+       { B.resolved_context_window = Some 100_000;
+         B.model_origin_synthetic = false;
+         B.effective_context_window_percent = 100 }
+     in
+     let profile =
+       { P.prof_target = "sync"; P.prof_node_repl_output_tokens = 1_000;
+         P.prof_native_namespace = None;
+         P.prof_frame_native_agent_actions = false;
+         P.prof_transcript_format = "line" }
+     in
+     let capture version entries revision =
+       { P.cp_sections =
+           { (P.composed_context_empty "cap") with
+             P.comp_transcript_entry_count = entries };
+         P.cp_profile = profile; P.cp_history_version = version;
+         P.cp_review_context_revision = revision; P.cp_session_id = "t";
+         P.cp_node_repl_evidence_sequence = 0 }
+     in
+     let state =
+       { P.rs_transcript_mode = (fun _ -> P.Transcript_full);
+         P.rs_transcript_source = None;
+         P.rs_record_transcript = (fun _ _ _ _ -> ()) }
+     in
+     let older =
+       { P.st_capture = capture 1 5 1; P.st_state = state }
+     in
+     let newer =
+       { P.st_capture = capture 1 6 1; P.st_state = state }
+     in
+     let mail =
+       [ { P.mail_author = "author"; P.mail_id = Some "x";
+           P.mail_item = item "mx" 3 };
+         { P.mail_author = "other"; P.mail_id = Some "y";
+           P.mail_item = item "my" 3 };
+         { P.mail_author = "author"; P.mail_id = Some "y";
+           P.mail_item = item "my2" 4 } ]
+     in
+     let latest =
+       P.shadow_transcript_latest_for_mail mail "author"
+         [ ("x", older); ("y", newer) ]
+     in
+     let attachments = P.attachments_empty () in
+     attachments.P.att_recorded_posts <- Some 2;
+     let recorded = ref [] in
+     let source =
+       { P.src_has_unread = (fun _ -> true);
+         P.src_transcript = (fun _ -> None);
+         P.src_unread =
+           (fun _ _ ->
+             Ok
+               { P.oi_items = [ item "post" 5 ]; P.oi_has_more = false }) }
+     in
+     let prepare_host =
+       { P.ph_prepare_elastic_entries = (fun ctx _ -> Ok ctx);
+         P.ph_prepare_delivery_elastic = (fun ctx _ -> Ok ctx);
+         P.ph_prepare_sync_delivery = (fun ctx _ -> Ok ctx);
+         P.ph_enforce_fixed = (fun ctx _ _ _ -> Ok ctx);
+         P.ph_enforce_elastic = (fun ctx _ _ -> Ok ctx) }
+     in
+     let existing_host =
+       { P.eth_build_request =
+           (fun items ->
+             Ok
+               { P.rq_input = items; P.rq_tools = None;
+                 P.rq_tools_text_serialized_len = Some 0 });
+         P.eth_guardian_replay_declaration = None;
+         P.eth_guardian_replay_tools = (fun _ _ -> Ok "tools");
+         P.eth_total_token_usage = 0;
+         P.eth_current_time_reminder_enabled = false;
+         P.eth_current_time_reminder_configured = false;
+         P.eth_current_time_reminder_message = (fun () -> Ok (item "t" 0));
+         P.eth_is_controller = false;
+         P.eth_pending_budget_reminder = (fun () -> None);
+         P.eth_budget_reminder_item = (fun _ -> item "b" 0) }
+     in
+     let mail_state =
+       { P.mi_transcript = None; P.mi_mail_tokens = 7; P.mi_posts = None }
+     in
+     let mail_finalized =
+       P.guardian_input_finalize_mail attachments
+         { P.gif_source = Some source;
+           P.gif_admit =
+             { P.amh_prepare = prepare_host; P.amh_existing = existing_host;
+               P.amh_window_history_version = 1;
+               P.amh_window_has_full_transcript = false;
+               P.amh_history_annotated = []; P.amh_elastic_budget = None;
+               P.amh_compose_prompt =
+                 (fun _ _ -> Error "unused");
+               P.amh_record_items = (fun _ -> ()) };
+           P.gif_annotate_agent_message = (fun item -> item);
+           P.gif_record_items = (fun items -> recorded := items) }
+         model (Some 100_000) mail_state P.Allow
+     in
+     let retained_slot =
+       ref
+         (Some
+            { P.ret_context =
+                { (P.composed_context_empty "retained") with
+                  P.comp_annotated_messages =
+                    [ P.envelope_new
+                        { (item "old" 5) with P.item_kind = P.Message_item;
+                          P.item_role = Some "user";
+                          P.item_content = [ P.Input_text "old text" ] } ] };
+              P.ret_elastic = None; P.ret_history_version = 1 })
+     in
+     attachments.P.att_exhausted <- Some P.Exhausted_detected;
+     let observed = ref false in
+     let prompt = ref [ item "prompt" 10 ] in
+     let prepared_prompt =
+       P.prepare_prompt attachments
+         { P.pph_prepare = prepare_host; P.pph_history_version = 2;
+           P.pph_history_annotated = [];
+           P.pph_build_request =
+             (fun items ->
+               Ok
+                 { P.rq_input = items; P.rq_tools = None;
+                   P.rq_tools_text_serialized_len = Some 0 });
+           P.pph_retained_instructions_render =
+             (fun text ->
+               Ok
+                 { P.ac_text = text;
+                   P.ac_kind = P.guardian_retained_instructions_kind;
+                   P.ac_metadata = "harness" });
+           P.pph_set_annotated_content = (fun item _ -> Some item);
+           P.pph_prepare_conversation_items = (fun items -> items);
+           P.pph_record_items = (fun items -> recorded := items);
+           P.pph_retained_slot = retained_slot;
+           P.pph_insert_observed =
+             (fun () ->
+               if !observed then false
+               else begin observed := true; true end);
+           P.pph_telemetry = P.telemetry_noop }
+         model (Some 100_000) prompt
+     in
+     let seen_preparation = ref None in
+     let composed =
+       P.compose_prompt
+         { P.cph2_elastic = None; P.cph2_reviewer_history = [];
+           P.cph2_supports_images = true; P.cph2_base_instructions = "base";
+           P.cph2_estimate_with_base = (fun _ -> Some 123);
+           P.cph2_total_token_usage = 100;
+           P.cph2_compose_with_preparation =
+             (fun _ _ _ _ _ _ preparation ->
+               seen_preparation := Some preparation;
+               Ok "composed") }
+         (Some 100_000)
+         { model with B.resolved_context_window = Some 200_000;
+           B.effective_context_window_percent = 50 }
+         { (capture 1 1 1) with
+           P.cp_sections =
+             { (P.composed_context_empty "imgs") with
+               P.comp_has_images = true } }
+         "full"
+     in
+     let image_prepared, image_detail =
+       P.review_image_preparer_prepare (fun _ -> Some P.Detail_low)
+         (fun _ _ _ -> Ok (Some "data:prepared")) (fun _ -> ())
+         { P.ipm_unified_budget = false } (P.Inline_image "data:orig") None
+     in
+     let collect_seen = ref None in
+     let collected =
+       P.collect_prompt
+         { P.cph_selected_exec_tools = [];
+           P.cph_exec_output_matches = (fun _ _ -> false);
+           P.cph_collect =
+             (fun has_predicate _ ->
+               collect_seen := Some has_predicate;
+               Ok (capture 1 1 1));
+           P.cph_spawn_transcript_mode = "json" }
+         0
+     in
+     (match latest with Some transcript -> transcript == newer | None -> false)
+     && mail_finalized = Ok ()
+     && attachments.P.att_recorded_posts = Some 3
+     && List.length !recorded = 1
+     && prepared_prompt = Ok ()
+     && attachments.P.att_exhausted = None
+     && List.length !prompt = 2
+     && (match !retained_slot with
+         | Some retained -> retained.P.ret_history_version = 2
+         | None -> false)
+     && composed = Ok "composed"
+     && (match !seen_preparation with
+         | Some preparation ->
+             preparation.P.sp_context_window = Some 50_000
+             && preparation.P.sp_history_tokens = 123
+         | None -> false)
+     && image_prepared = Some (P.Inline_image "data:prepared")
+     && image_detail = Some P.Detail_high
+     && !collect_seen = Some false
+     && (match collected with
+         | Ok collected ->
+             collected.P.cp_profile.P.prof_transcript_format = "json"
+         | Error _ -> false)
+     && B.effective_input_token_limit
+          { model with B.resolved_context_window = Some max_int } None
+        > max_int / 2);
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

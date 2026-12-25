@@ -6193,3 +6193,72 @@ attached_review, input_budget, prompt, recorded_tool_call,
 request_budget, review, review_request, review_session family,
 reviewer_config, shadow_transcript; next sweep candidates those
 files.  No push (integrator).
+
+## Completeness deepening round 35: core guardian prompt/budget/shadow (2026-12-25)
+
+Census at 2b7b6a71 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 34 left attached_review, input_budget,
+prompt, recorded_tool_call, request_budget, review,
+review_request, the review_session family, reviewer_config and
+shadow_transcript; deepened the prompt/budget/shadow cluster, 50
+bodies semantic 1:1 in
+codex_guardian_prompt_budget_shadow_semantics.ml (1,996 lines,
+semantic name, <= 2,000): prompt.rs 21
+(native_agent_history_enabled, cfg(test) build_guardian_prompt_items,
+planned_action plain + encrypted-MCP arms with both bail wordings,
+collect_guardian_prompt_items_with_parent_turn factored
+history/scope/evidence/config/root + profile (node-repl 6,000 vs
+tool 1,000 entry limit, empty namespace -> "functions", transcript
+format source) + sections/result (checkpoint vs review history
+version, node-repl sequence), collect_guardian_context,
+GuardianReviewHistory and FilteredGuardianHistory SectionHistory
+impls 7+7 incl. parent-checkpoint source-metadata drop and
+guardian-context-message filtering), input_budget.rs 12
+(OptionalReviewInputs::select fitting-prefix + shared omission
+notice charged first + Preserve-only retry, PreparedReviewContext
+prepare/enforce fixed-vs-elastic, should_compact fresh-checkpoint
+vs restart-request wording, check_pending feasibility-only with
+exhausted marking, existing_review_tokens replay-schema reserve +
+max(estimate, usage) + both reminder reserves, finalize
+pending/shape/recovery-version gates + framing reserve +
+fresh-checkpoint Allow + optional select + section-cost telemetry
++ annotated/unsupported-delivery conversion + truncation
+accounting sorted by component/disposition + retained capture +
+evidence splice + admitted/pending/exhausted transitions),
+request_budget.rs 4 (estimate_request_tokens saturating sum +
+tools/text byte budget + failure/negative saturation,
+prepare_prompt restore-only-on-version-move + annotation arms
+verbatim + total check before recording + retained version
+refresh + once-per-step observed metric), shadow_transcript.rs 9
+(latest_for_mail mailbox-order/position/revision max with
+duplicate-id overwrite and last-maximum ties, position,
+recorded_posts, GuardianInput::mail source/unread gates +
+saturating mail tokens, finalize posts read-once across retries +
+has_more refusal + required charge + record/advance, admit_mail
+skip-update delta rule + compose/prepare + Allow-vs-Preserve
+budget arms + record + cursor record not-completed),
+review_session_prompt.rs 4 (build/collect with selected-exec
+predicate only when tools named + spawn transcript-format
+override, compose context-window cap/scale/filter + image-only
+history-token measurement, ReviewImagePreparer detail
+normalization unified-Original/Low-to-High + inline resize
+owned/borrowed/warn-drop + file borrowed).  Production deviation
+fixed in round-22 module: effective_input_token_limit multiplied
+before dividing, wrapping for huge windows where upstream
+saturating_mul then /100 with max(0); now divide-first exact,
+non-positive arms 0.  Host effects (session/history stores,
+attachments, model-client request building, section registry,
+telemetry, image resize) enter as injected callbacks invoked in
+upstream order; no platform arms, platform_verified = false.
+Approximations in module header (synchronous async boundary,
+OCaml int for usize/i64 saturation, opaque item/context/config
+projections, omission-notice token cost from rendered byte
+length).  ococ overlap registered only: no ococ core-guardian
+prompt/budget/shadow code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox35 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r35 selftest exe green; selftest 402
+checks, all pass (399 + 3 new).  Remaining core guardian:
+attached_review, recorded_tool_call, review, review_request,
+review_session + context/setup, reviewer_config; next sweep
+candidates those files.  No push (integrator).
