@@ -16350,6 +16350,158 @@ let () =
      | _ -> false)
 
 
+module Body47 = Codex_tools.Codex_body_let_from_conversion_semantics
+module Body47_core =
+  Codex_tools.Codex_core_body_let_from_conversion_semantics
+module Body47_mcp =
+  Codex_tools.Codex_mcp_body_let_from_conversion_semantics
+module Body47_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_from_conversion_semantics
+module Body47_tools =
+  Codex_tools.Codex_tools_body_let_from_conversion_semantics
+
+let body47_all =
+  Body47_core.all_occurrences @ Body47_mcp.all_occurrences
+  @ Body47_rmcp.all_occurrences @ Body47_tools.all_occurrences
+
+let () =
+  check "body47 let from conversion bodied occurrences total 490"
+    (Body47_core.bodied_occurrences + Body47_mcp.bodied_occurrences
+     + Body47_rmcp.bodied_occurrences
+     + Body47_tools.bodied_occurrences = 490
+     && List.length body47_all = 490
+     && List.length Body47_core.all_occurrences = 196
+     && List.length Body47_mcp.all_occurrences = 58
+     && List.length Body47_rmcp.all_occurrences = 72
+     && List.length Body47_tools.all_occurrences = 164
+     && Body47.count_pattern_kind "ident" body47_all = 415
+     && Body47.count_pattern_kind "mut-ident" body47_all = 71
+     && Body47.count_pattern_kind "tuple" body47_all = 3
+     && Body47.count_pattern_kind "struct-pattern" body47_all = 1);
+  check "body47 ctor kind totals and derivation agreement"
+    (Body47.count_ctor_kind "named-from" body47_all = 166
+     && Body47.count_ctor_kind "plain-from" body47_all = 161
+     && Body47.count_ctor_kind "path" body47_all = 48
+     && Body47.count_ctor_kind "utf8" body47_all = 40
+     && Body47.count_ctor_kind "duration-unit" body47_all = 34
+     && Body47.count_ctor_kind "json-deserialize" body47_all = 26
+     && Body47.count_ctor_kind "utf8-lossy" body47_all = 15
+     && Body47.count_ctor_kind_agree body47_all = 490);
+  check "body47 context terminator postfix totals"
+    (Body47.count_context "after-semicolon" body47_all = 346
+     && Body47.count_context "block-head" body47_all = 109
+     && Body47.count_context "after-close-brace" body47_all = 35
+     && Body47.count_terminator "semicolon" body47_all = 490
+     && Body47.count_postfix_kind "none" body47_all = 325
+     && Body47.count_postfix_kind "method-chain" body47_all = 57
+     && Body47.count_postfix_kind "expect" body47_all = 39
+     && Body47.count_postfix_kind "question" body47_all = 39
+     && Body47.count_postfix_kind "unwrap" body47_all = 25
+     && Body47.count_postfix_kind "question-chain" body47_all = 3
+     && Body47.count_postfix_kind "arithmetic" body47_all = 2
+     && Body47.count_with_postfix body47_all = 165);
+  check "body47 argument kind and scan totals"
+    (Body47.count_argument_kind "array-literal" body47_all = 121
+     && Body47.count_argument_kind "expression" body47_all = 105
+     && Body47.count_argument_kind "bare-path" body47_all = 82
+     && Body47.count_argument_kind "reference" body47_all = 70
+     && Body47.count_argument_kind "call" body47_all = 44
+     && Body47.count_argument_kind "macro" body47_all = 25
+     && Body47.count_argument_kind "numeric" body47_all = 19
+     && Body47.count_argument_kind "literal" body47_all = 13
+     && Body47.count_argument_kind "struct-literal" body47_all = 10
+     && Body47.count_argument_kind "paren" body47_all = 1
+     && Body47.count_mutable body47_all = 71
+     && Body47.count_test_source body47_all = 287
+     && Body47.count_single_line body47_all = 272
+     && Body47.count_with_await body47_all = 14
+     && Body47.count_with_question_mark body47_all = 83
+     && Body47.count_with_macro body47_all = 54
+     && Body47.count_with_clone body47_all = 41);
+  check "body47 utf8 lossy into owned semantics"
+    (match
+       Body47.find ~source:"core/src/tools/runtimes/apply_patch.rs"
+         ~line:199 Body47_core.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let stdout = String::from_utf8_lossy(&stdout).into_owned();"
+         && Body47.binding_name occ = "stdout"
+         && Body47.head_path occ = "String"
+         && Body47.ctor_name occ = "from_utf8_lossy"
+         && Body47.ctor_kind occ = "utf8-lossy"
+         && Body47.argument_text occ = "&stdout"
+         && Body47.argument_kind occ = "reference"
+         && Body47.postfix_text occ = ".into_owned()"
+         && Body47.postfix_kind occ = "method-chain"
+         && not (Body47.is_test_source occ)
+     | None -> false);
+  check "body47 duration unit and json deserialize semantics"
+    (match
+       ( Body47.find ~source:"code-mode-runtime/src/service.rs" ~line:359
+           Body47_tools.all_occurrences,
+         Body47.find ~source:"code-mode-host/src/grpc/conversions.rs"
+           ~line:101 Body47_tools.all_occurrences )
+     with
+     | Some dur_occ, Some json_occ ->
+         dur_occ.text
+         = "let yield_time = Duration::from_millis(yield_time_ms);"
+         && Body47.ctor_kind dur_occ = "duration-unit"
+         && Body47.argument_kind dur_occ = "bare-path"
+         && Body47.postfix_kind dur_occ = "none"
+         && Body47.head_path json_occ = "serde_json"
+         && Body47.ctor_name json_occ = "from_slice"
+         && Body47.ctor_kind json_occ = "json-deserialize"
+         && Body47.has_question_mark json_occ
+         && Body47.has_macro json_occ
+     | _ -> false);
+  check "body47 tuple and struct pattern semantics"
+    (match
+       ( Body47.find ~source:"core/src/tools/handlers/dynamic.rs"
+           ~line:357 Body47_core.all_occurrences,
+         Body47.find ~source:"codex-mcp/src/agent_plugin_config.rs"
+           ~line:86 Body47_mcp.all_occurrences )
+     with
+     | Some tuple_occ, Some struct_occ ->
+         tuple_occ.text
+         = "let (output, content_items) = \
+            DynamicToolOutput::from_response(response);"
+         && tuple_occ.pattern_kind = "tuple"
+         && Body47.ctor_kind tuple_occ = "named-from"
+         && struct_occ.text
+            = "let AgentPluginMcpFile { schema, mcp_servers, } = \
+               serde_json::from_str(contents)?;"
+         && struct_occ.pattern_kind = "struct-pattern"
+         && Body47.ctor_kind struct_occ = "json-deserialize"
+         && Body47.postfix_kind struct_occ = "question"
+     | _ -> false);
+  check "body47 map from array and path expect semantics"
+    (match
+       ( Body47.find ~source:"apply-patch/src/lib.rs" ~line:203
+           Body47_tools.all_occurrences,
+         Body47.find ~source:"apply-patch/src/file_update_tests.rs"
+           ~line:39 Body47_tools.all_occurrences )
+     with
+     | Some map_occ, Some path_occ ->
+         map_occ.text
+         = "let changes = HashMap::from([(path.clone(), \
+            ApplyPatchFileChange::Add { content })]);"
+         && Body47.ctor_kind map_occ = "plain-from"
+         && Body47.argument_kind map_occ = "array-literal"
+         && Body47.has_clone map_occ
+         && path_occ.text
+            = "let path_uri = \
+               PathUri::from_host_native_path(&path).expect(\"absolute \
+               test path\");"
+         && Body47.ctor_kind path_occ = "path"
+         && Body47.postfix_kind path_occ = "expect"
+         && Body47.is_test_source path_occ
+         && Body47.run
+              ~check:(fun o -> Body47.ctor_kind o = "path")
+              path_occ
+     | _ -> false)
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

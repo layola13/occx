@@ -1,5 +1,116 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 47 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, 55,456 remaining); this round bodies the next
+coherent family, the remaining conversion-constructor let bindings
+[let <pat> = <Path>::from..(<args>);] -- the initializer-head partition
+of the [let] primary lens where the bound value is produced by a
+[from]-family associated constructor, so the binding site is where one
+representation is converted into the bound type -- 490 occurrences.
+Masked census as in round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim excerpts; 636 files,
+hashless raw strings masked as raw strings as corrected in round 42),
+reproducing round 30's [matches!] 703, [while] 117, [loop] 101,
+[.await] 6,995, [break] 135, [continue] 304, unsafe blocks 48 and [if]
+4,867 exactly as census checks ([let] recounts 21,815, [?] 5,797 and
+[match] 1,504, each a few off the registered figure, so registered
+figures are kept for the lens arithmetic). A conversion-constructor
+let occurrence is a [let] statement (not an [if let] / [while let] /
+let-chain head) whose initializer head is [<Path>::from..(] with
+constructor name [from] or [from_<suffix>]: 674 in all, of which 184
+were already bodied under their pattern in rounds 40-46 (chiefly the
+type-ascribed [let config: McpServerConfig = serde_json::from_value(..)]
+bindings of round 43); this round bodies the remaining 490 and no
+occurrence is deducted twice. Patterns: plain identifier 415, [mut]
+identifier 71, tuple 3, struct-pattern 1; no discard, type-ascribed or
+let-else form remains in the family. Constructor families: named domain
+[from_<suffix>] 166, plain [From::from] 161 (HashMap::from 62,
+BTreeMap::from 45, PathBuf forms 8, OsString::from 8, usize::from 4),
+path constructors 48 (PathUri::from_host_native_path 30, from_abs_path
+9, from_absolute_path 7), [from_utf8] 40 (String::from_utf8 36,
+std::str::from_utf8 4), duration units 34 (from_secs 20, from_millis
+13, from_nanos 1), serde_json deserialisation 26 (from_value 18,
+from_slice 4, from_str 4), [from_utf8_lossy] 15; 117 distinct heads
+over 95 type paths. Arguments (masked): array literal 121 (the
+map-from-array entries), expression 105, bare path 82, reference 70,
+call 44, macro 25, numeric 19, string/byte literal 13, struct literal
+10, parenthesised 1. Postfix after the constructor call: none 325,
+method chain 57, [.expect(..)] 39, [?] 39, [.unwrap()] 25,
+[?]-then-chain 3, arithmetic 2. Initializers: 54 contain a macro
+invocation, 41 a [.clone()], 83 a [?] try operator, 14 an [.await]
+suspension. Binding names are led by [properties] 32, [cwd] 25, [env]
+18 and [original] 13. Test-file 287, production-file 203; 17 of 18
+crates carry any: core/tools 177, rmcp-client 72, codex-mcp 58,
+shell-command 49, apply-patch 30, tools 20, core/unified_exec 19,
+git-utils 16, exec-server-protocol 13, code-mode 11, code-mode-host 9,
+code-mode-protocol 4, code-mode-runtime 4, ext/goal 3, file-search 2,
+file-system 2, execpolicy 1; file-watcher none. Contexts (what
+immediately precedes the binding): after [;] 346, block head after [{]
+109, after [}] 35. Terminators: plain [;] 490. Bodies: 272
+single-line, spans total 1,961 lines, longest 75 (a HashMap::from
+server table). Verbatim full-text presence in prior body text
+(OCaml-escaped, whitespace-normalised): 1 of 490 already present inside
+earlier bodies and re-bodied here so the cluster denominator closes.
+This round bodies all 490 semantic 1:1 (source, line, end_line,
+pattern_kind, ctor_kind, context, terminator, binding text verbatim
+with whitespace outside string literals collapsed and comments
+dropped, since collapsing would let a line comment swallow the
+following code; shared core
+codex_body_let_from_conversion_semantics.ml (624) derives [pattern],
+[binding_name], [initializer_text], [head_path] / [ctor_name] /
+[ctor_kind] (agreeing with every registry [ctor_kind]),
+[argument_text] / [argument_kind], [postfix_text] / [postfix_kind],
+[is_mutable], [has_await] / [has_question_mark] / [has_macro] /
+[has_clone] on the masked initializer; host effects via run's check
+callback):
+- codex_core_body_let_from_conversion_semantics.ml (1,230): core 196
+  (test-file 127; core/tools 177, core/unified_exec 19).
+- codex_mcp_body_let_from_conversion_semantics.ml (373): codex-mcp 58
+  (test-file 44).
+- codex_rmcp_client_body_let_from_conversion_semantics.ml (395):
+  rmcp-client 72 (test-file 37).
+- codex_tools_body_let_from_conversion_semantics.ml (880): remaining
+  crates 164 (test-file 79; shell-command 49, apply-patch 30, tools 20,
+  git-utils 16, exec-server-protocol 13, code-mode 11, code-mode-host
+  9, code-mode-protocol 4, code-mode-runtime 4, ext/goal 3, file-search
+  2, file-system 2, execpolicy 1).
+Recount after this round: remaining conversion-constructor
+[let <pat> = <Path>::from..(..)] absent 0 of 490; body primary-lens
+remaining 54,966 of 64,250 registered by lens (let 17,813 including
+the 334 other-pattern let-else bindings, macro 11,181, if 4,867, match
+1,502, for-loop 1,233, while 117, loop 101, return 0, break 0,
+continue 0, [?] 5,795, [.await] 6,995, async block 302, closure
+approx 5,012, unsafe block 48), plus the secondary expression lenses
+and the unpartitioned expression-statement layer from round 30. Note
+the macro remainder still contains the assert-family occurrences
+already bodied as test assertion steps in earlier rounds, not
+subtracted, since this census registers occurrences, not renamed-body
+equivalence; likewise the inner [let]/[match]/[.await]/[?] and other
+occurrences inside these 490 binding texts stay in their own lens
+remainders. Sampled conversion decisions (apply-patch runtime
+[String::from_utf8_lossy(&stdout).into_owned()] output capture,
+code-mode-runtime [Duration::from_millis(yield_time_ms)] yield timeout
+with grace saturating-add, code-mode-host serde_json::from_slice
+[map_err] invalid code-mode tool output JSON wording, HashMap::from
+tool-spec [properties] tables, PathUri::from_host_native_path
+absolute-path expectation) match the bodied texts and the
+corresponding production surfaces; no production deviation found this
+round. ococ overlap: OCaml conversions are plain functions with no
+[From] trait, [from_utf8] error type or [::from..] constructor
+convention to transcribe; registered only, no replacement. Selftest
++8 checks added (1,679 total).
+
+
 Completeness deepening round 46 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
