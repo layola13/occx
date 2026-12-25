@@ -20656,6 +20656,229 @@ let () =
          | Error _ -> true
          | Ok _ -> false))
 
+
+module Body68 =
+  Codex_tools.Codex_body_let_ident_receiver_method_call_semantics
+module Body68_core =
+  Codex_tools.Codex_core_body_let_ident_receiver_method_call_semantics
+module Body68_mcp =
+  Codex_tools.Codex_mcp_body_let_ident_receiver_method_call_semantics
+module Body68_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_ident_receiver_method_call_semantics
+module Body68_tools =
+  Codex_tools.Codex_tools_body_let_ident_receiver_method_call_semantics
+
+let body68_all =
+  Body68_core.all_occurrences @ Body68_mcp.all_occurrences
+  @ Body68_rmcp.all_occurrences @ Body68_tools.all_occurrences
+
+let () =
+  check "body68 ident receiver method call let bodied total 496"
+    (Body68_core.bodied_occurrences + Body68_mcp.bodied_occurrences
+     + Body68_rmcp.bodied_occurrences
+     + Body68_tools.bodied_occurrences = 496
+     && List.length body68_all = 496
+     && List.length Body68_core.all_occurrences = 144
+     && List.length Body68_mcp.all_occurrences = 96
+     && List.length Body68_rmcp.all_occurrences = 82
+     && List.length Body68_tools.all_occurrences = 174
+     && Body68.count_pattern_kind_agree body68_all = 496
+     && Body68.count_ident_receiver_method_call body68_all = 496);
+  check "body68 pattern kind totals"
+    (Body68.count_pattern_kind "ident" body68_all = 454
+     && Body68.count_pattern_kind "tuple" body68_all = 25
+     && Body68.count_pattern_kind "mut-ident" body68_all = 17
+     && Body68.count_mutable body68_all = 17);
+  check "body68 context terminator totals"
+    (Body68.count_context "after-semicolon" body68_all = 388
+     && Body68.count_context "block-head" body68_all = 87
+     && Body68.count_context "after-close-brace" body68_all = 20
+     && Body68.count_context "after-close-bracket" body68_all = 1
+     && Body68.count_terminator "semicolon" body68_all = 496);
+  check "body68 scan totals"
+    (Body68.count_test_source body68_all = 265
+     && Body68.count_single_line body68_all = 365
+     && Body68.count_binding_name "sender" body68_all = 14
+     && Body68.count_binding_name "remaining" body68_all = 12
+     && Body68.count_binding_name "evaluation" body68_all = 11
+     && Body68.count_receiver "policy" body68_all = 23
+     && Body68.count_receiver "root" body68_all = 19
+     && Body68.count_receiver "manager" body68_all = 19
+     && Body68.count_method_leaf "join" body68_all = 72
+     && Body68.count_method_leaf "make_sender" body68_all = 19
+     && Body68.count_method_leaf "get_or_create_pending_approval"
+          body68_all
+        = 15
+     && Body68.count_method_leaf "check" body68_all = 14
+     && Body68.count_argument_count 0 body68_all = 0
+     && Body68.count_argument_count 1 body68_all = 321
+     && Body68.count_argument_count 2 body68_all = 111
+     && Body68.count_argument_count 3 body68_all = 26
+     && Body68.count_argument_count 4 body68_all = 24
+     && Body68.count_closure_argument body68_all = 52
+     && List.fold_left
+          (fun acc o -> acc + Body68.question_count o)
+          0 body68_all
+        = 6
+     && List.fold_left
+          (fun acc o -> acc + Body68.await_count o)
+          0 body68_all
+        = 7);
+  check "body68 execpolicy check fail closed semantics"
+    ((match
+        Body68.find ~source:"execpolicy/tests/basic.rs" ~line:183
+          Body68_tools.all_occurrences
+      with
+      | Some occ ->
+          Body68.pattern_kind occ = "ident"
+          && Body68.binding_name occ = "evaluation"
+          && Body68.receiver_text occ = "policy"
+          && Body68.method_leaf occ = "check"
+          && Body68.argument_count occ = 2
+          && Body68.is_test_source occ
+          && Body68.run ~check:Body68.is_ident_receiver_method_call
+               occ
+      | None -> false)
+     && (match
+           Body68.find
+             ~source:"core/src/tools/handlers/apply_patch.rs"
+             ~line:547 Body68_core.all_occurrences
+         with
+         | Some occ ->
+             Body68.binding_name occ = "sandbox"
+             && Body68.receiver_text occ = "turn_environment"
+             && Body68.method_leaf occ = "sandbox_context"
+             && Body68.argument_count occ = 1
+             && not (Body68.is_test_source occ)
+         | None -> false));
+  check "body68 pending approval tuple semantics"
+    (match
+       Body68.find ~source:"core/src/tools/network_approval_tests.rs"
+         ~line:308 Body68_core.all_occurrences
+     with
+     | Some occ ->
+         Body68.pattern_kind occ = "tuple"
+         && Body68.binding_name occ = ""
+         && Body68.receiver_text occ = "service"
+         && Body68.method_leaf occ
+            = "get_or_create_pending_approval"
+         && Body68.argument_count occ = 1
+     | None -> false);
+  check "body68 span totals"
+    (List.fold_left (fun acc o -> acc + Body68.span_lines o) 0 body68_all
+     = 1097
+     && List.fold_left
+          (fun acc o -> max acc (Body68.span_lines o))
+          0 body68_all
+        = 24);
+  (* Negative probes: the ident-receiver argument-carrying
+     shape must actually constrain -- a zero-argument call, a
+     chained receiver, a field receiver, a [self] receiver
+     (round 50), a plain call, a path call, a fallible [?]
+     tail (its own later family), an [.await] tail, a
+     let-else form and a string argument merely mentioning a
+     method call are not this family; a string-literal
+     argument, a [mut] pattern, a tuple pattern and a
+     closure argument are.  A forbidden shape slipping
+     through as a value is the fail-open this probe guards. *)
+  check "body68 negative probe shape rejected"
+    (let probe text =
+       { Body68.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body68.is_ident_receiver_method_call
+          (probe "let tools = client.list_tools();"))
+     && not
+          (Body68.is_ident_receiver_method_call
+             (probe "let path = dir.path().join(name);"))
+     && not
+          (Body68.is_ident_receiver_method_call
+             (probe "let path = session.cwd.join(name);"))
+     && not
+          (Body68.is_ident_receiver_method_call
+             (probe "let config = self.get_config(mode);"))
+     && not
+          (Body68.is_ident_receiver_method_call
+             (probe "let parsed = parse_arguments(arguments);"))
+     && not
+          (Body68.is_ident_receiver_method_call
+             (probe "let parsed = Url::parse(url);"))
+     && not
+          (Body68.is_ident_receiver_method_call
+             (probe "let tools = client.list_tools(params)?;"))
+     && not
+          (Body68.is_ident_receiver_method_call
+             (probe "let tools = client.list_tools(params).await;"))
+     && not
+          (Body68.is_ident_receiver_method_call
+             (probe
+                "let Some(path) = root.join(name) else { return };"))
+     && not
+          (Body68.is_ident_receiver_method_call
+             (probe "let msg = fetch(\"client.list_tools(params)\");"))
+     && Body68.is_ident_receiver_method_call
+          (probe "let path = root.join(\"escaped\");")
+     && Body68.argument_count (probe "let path = root.join(\"x\");")
+        = 1
+     && Body68.is_ident_receiver_method_call
+          (probe "let mut evaluation = policy.check(&cmd, &allow);")
+     && Body68.receiver_text
+          (probe "let mut evaluation = policy.check(&cmd, &allow);")
+        = "policy"
+     && Body68.method_leaf
+          (probe "let mut evaluation = policy.check(&cmd, &allow);")
+        = "check"
+     && Body68.is_ident_receiver_method_call
+          (probe
+             "let (first, owner) = \
+              service.get_or_create_pending_approval(key);")
+     && Body68.is_ident_receiver_method_call
+          (probe "let value = cache.get_or_init(|| compute());"));
+  (* Sandbox/approval constraint probe (standing, tied to
+     this family's [policy.check] leaf): a forbidden prefix
+     rule must deny the destructive command even when the
+     heuristic callback allows everything -- the evaluation
+     binds [Forbidden], never an allow the heuristic tried
+     to grant; likewise the production directory check
+     yields its value only on success, and a missing
+     directory is an error before any name is bound.  A
+     forbidden command or path slipping through as a value
+     is the fail-open this probe guards. *)
+  check "body68 negative probe forbidden policy check denies"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body68 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body68-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
