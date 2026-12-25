@@ -1,5 +1,109 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 52 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, 52,948 remaining); this round bodies the next coherent family,
+the remaining literal-value let bindings [let <pat> = <literal>;] -- the
+initializer partition of the [let] primary lens where the bound value is
+spelled out at the binding site as a string, byte-string, array, tuple,
+numeric or boolean literal, with no call, operator or macro producing it
+(the round 49 literal-macro family is the macro-spelled sibling) -- 476
+occurrences. Masked census as in round 30 (string/comment/char-literal
+masked for detection, original text kept for verbatim excerpts; 636
+files, hashless raw strings masked as raw strings as corrected in round
+42), reproducing round 30's [matches!] 703, [loop] 101, [break] 135,
+[continue] 304 and unsafe blocks 48 exactly as census checks ([let]
+recounts 21,821, [while] 120, [if] 4,875, [match] 1,504, [.await] 6,990
+and [?] 5,794, each a few off the registered figure, so registered
+figures are kept for the lens arithmetic). A literal-value let
+occurrence is a [let] statement (not an [if let] / [while let] /
+let-chain head) whose whole initializer is one literal: a string or
+byte-string literal alone (masked initializer empty), an array literal
+[[..]] (repeat form [[value; count]] included), a tuple literal
+[(a, b, ..)] with a top-level comma and a non-closure head, a numeric
+literal, or [true] / [false]: 493 in all, of which 17 were already
+bodied in rounds 40-51 under their pattern or initializer partitions;
+this round bodies the remaining 476 and no occurrence is deducted twice.
+Literal kinds: string 240 (raw strings 56 of them), array 116 (repeat
+form 10, empty 1), numeric 54 (led by [0] 40 and [0usize] 6), bool 47
+([false] 40, [true] 7), tuple 15, byte-string 4. Patterns: plain
+identifier 327, [mut] identifier 148, tuple destructure 1; no
+type-ascribed, discard or let-else form remains in the family. Binding
+names led by [inner] 33, [patch] 16, [real] 14, [policy_src] 13,
+[source] 11. Test-file 273, production-file 203; 17 of 18 crates carry
+any: core/tools 111, shell-command 101, rmcp-client 76, apply-patch 41,
+codex-mcp 33, code-mode-runtime 26, execpolicy 16, git-utils 15,
+code-mode-host 13, code-mode-protocol 10, core/unified_exec 10, tools 9,
+file-search 5, code-mode 3, exec-server-protocol 3, ext/goal 3,
+file-system 1; file-watcher none. Contexts: after [;] 293, block head
+after [{] 154, after [}] 24, after an attribute 5. Terminator [;]
+throughout. Bodies: 379 single-line, spans total 1,699 lines, longest
+96. Verbatim full-text presence in prior body text (OCaml-escaped,
+whitespace-normalised): 15 of 476 already present inside earlier bodies
+and re-bodied here so the cluster denominator closes. This round bodies
+all 476 semantic 1:1 (source, line, end_line, pattern_kind,
+literal_kind, context, terminator, binding text verbatim with
+whitespace outside string literals collapsed and comments dropped, since
+collapsing would let a line comment swallow the following code; shared
+core codex_body_let_literal_value_semantics.ml (509) derives [pattern] /
+[binding_name], [initializer_text], [literal_kind] (agreeing with every
+registry [literal_kind]), [is_raw_string] / [is_repeat_array] /
+[array_element_count] / [tuple_arity] / [bool_value] / [numeric_text] on
+the masked initializer; host effects via run's check callback):
+- codex_core_body_let_literal_value_semantics.ml (595): core 121
+  (test-file 82; core/tools 111, core/unified_exec 10).
+- codex_mcp_body_let_literal_value_semantics.ml (200): codex-mcp 33
+  (test-file 21).
+- codex_rmcp_client_body_let_literal_value_semantics.ml (416):
+  rmcp-client 76 (test-file 54).
+- codex_tools_body_let_literal_value_semantics.ml (1,363): remaining
+  crates 246 (test-file 116; shell-command 101, apply-patch 41,
+  code-mode-runtime 26, execpolicy 16, git-utils 15, code-mode-host 13,
+  code-mode-protocol 10, tools 9, file-search 5, code-mode 3,
+  exec-server-protocol 3, ext/goal 3, file-system 1).
+Recount after this round: remaining literal-value
+[let <pat> = <literal>] absent 0 of 476; body primary-lens
+remaining 52,472 of 64,250 registered by lens (let 15,319, macro
+11,181, if 4,867, match 1,502, for-loop 1,233, while 117, loop 101,
+return 0, break 0, continue 0, [?] 5,795, [.await] 6,995, async block
+302, closure approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned expression-statement layer from
+round 30. Note the macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps in earlier rounds,
+not subtracted, since this census registers occurrences, not
+renamed-body equivalence; likewise the inner [let]/[match]/[.await]/[?]
+and other occurrences inside these 476 binding texts stay in their own
+lens remainders. Sampled literal-value decisions (execpolicy raw-string
+[policy_src] network rules with [blocked.example.com] denied, shell-
+snapshot byte-string startup marker
+[b"\0CODEX_SNAPSHOT_POSIX_STARTUP\0"] with its NUL framing,
+[let mut generation = [0; 32];] zeroed epoch array, elicitation
+[let key = (server_name, id);] composite map key) match the bodied texts
+and the corresponding production surfaces; no production deviation found
+this round. Negative probes added: the bodied network policy literal
+compiles to allowed [google.com; api.github.com] and denied
+[blocked.example.com] with the prompt-only host in neither list, a
+wildcard allow host [network_rule(host="*", ..)] is rejected with
+"wildcards are not allowed", and a forbidden [rm] prefix-rule literal
+evaluates [rm -rf ..] to Forbidden even under an allow-all heuristic.
+ococ overlap: OCaml spells these values with its own string, array,
+tuple, numeric and boolean literals and has no Rust byte-string or
+raw-string surface; registered only, no replacement. Selftest +11
+checks added (1,724 total).
+
 Completeness deepening round 51 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509

@@ -17064,6 +17064,194 @@ let () =
           0 body51_all
         = 14)
 
+module Body52 = Codex_tools.Codex_body_let_literal_value_semantics
+module Body52_core =
+  Codex_tools.Codex_core_body_let_literal_value_semantics
+module Body52_mcp =
+  Codex_tools.Codex_mcp_body_let_literal_value_semantics
+module Body52_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_literal_value_semantics
+module Body52_tools =
+  Codex_tools.Codex_tools_body_let_literal_value_semantics
+
+let body52_all =
+  Body52_core.all_occurrences @ Body52_mcp.all_occurrences
+  @ Body52_rmcp.all_occurrences @ Body52_tools.all_occurrences
+
+let () =
+  check "body52 literal value let bodied occurrences total 476"
+    (Body52_core.bodied_occurrences + Body52_mcp.bodied_occurrences
+     + Body52_rmcp.bodied_occurrences
+     + Body52_tools.bodied_occurrences = 476
+     && List.length body52_all = 476
+     && List.length Body52_core.all_occurrences = 121
+     && List.length Body52_mcp.all_occurrences = 33
+     && List.length Body52_rmcp.all_occurrences = 76
+     && List.length Body52_tools.all_occurrences = 246
+     && Body52.count_literal_kind "string" body52_all = 240
+     && Body52.count_literal_kind "array" body52_all = 116
+     && Body52.count_literal_kind "numeric" body52_all = 54
+     && Body52.count_literal_kind "bool" body52_all = 47
+     && Body52.count_literal_kind "tuple" body52_all = 15
+     && Body52.count_literal_kind "byte-string" body52_all = 4
+     && Body52.count_literal_kind_agree body52_all = 476
+     && Body52.count_literal_value body52_all = 476);
+  check "body52 pattern context terminator totals"
+    (Body52.count_pattern_kind "ident" body52_all = 327
+     && Body52.count_pattern_kind "mut-ident" body52_all = 148
+     && Body52.count_pattern_kind "tuple" body52_all = 1
+     && Body52.count_mutable body52_all = 148
+     && Body52.count_context "block-head" body52_all = 154
+     && Body52.count_context "after-semicolon" body52_all = 293
+     && Body52.count_context "after-close-brace" body52_all = 24
+     && Body52.count_context "after-attribute" body52_all = 5
+     && Body52.count_terminator "semicolon" body52_all = 476);
+  check "body52 scan totals"
+    (Body52.count_test_source body52_all = 273
+     && Body52.count_single_line body52_all = 379
+     && Body52.count_raw_string body52_all = 56
+     && Body52.count_repeat_array body52_all = 10
+     && Body52.count_empty_array body52_all = 1);
+  check "body52 raw string policy literal semantics"
+    (match
+       Body52.find ~source:"execpolicy/tests/basic.rs" ~line:106
+         Body52_tools.all_occurrences
+     with
+     | Some occ ->
+         Body52.binding_name occ = "policy_src"
+         && Body52.literal_kind occ = "string"
+         && Body52.is_raw_string occ
+         && contains (Body52.initializer_text occ)
+              "blocked.example.com"
+         && Body52.run ~check:Body52.is_literal_value occ
+     | None -> false);
+  check "body52 byte string marker semantics"
+    (match
+       Body52.find
+         ~source:"shell-command/src/shell_snapshot_capture.rs"
+         ~line:308 Body52_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let startup_marker = \
+            b\"\\0CODEX_SNAPSHOT_POSIX_STARTUP\\0\";"
+         && Body52.literal_kind occ = "byte-string"
+         && not (Body52.is_raw_string occ)
+         && not (Body52.is_test_source occ)
+     | None -> false);
+  check "body52 repeat array and bool flag semantics"
+    (match
+       ( Body52.find
+           ~source:"rmcp-client/src/oauth/enterprise_generation.rs"
+           ~line:75 Body52_rmcp.all_occurrences,
+         Body52.find ~source:"rmcp-client/src/oauth/refresh_lock.rs"
+           ~line:70 Body52_rmcp.all_occurrences )
+     with
+     | Some generation_occ, Some flag_occ ->
+         generation_occ.text = "let mut generation = [0; 32];"
+         && Body52.is_repeat_array generation_occ
+         && Body52.array_element_count generation_occ = None
+         && Body52.is_mutable_literal generation_occ
+         && flag_occ.text
+            = "let mut reported_contention = false;"
+         && Body52.bool_value flag_occ = Some false
+         && Body52.literal_kind flag_occ = "bool"
+     | _ -> false);
+  check "body52 numeric counter and tuple key semantics"
+    (match
+       ( Body52.find ~source:"apply-patch/src/file_update.rs"
+           ~line:128 Body52_tools.all_occurrences,
+         Body52.find ~source:"codex-mcp/src/elicitation.rs"
+           ~line:317 Body52_mcp.all_occurrences )
+     with
+     | Some counter_occ, Some key_occ ->
+         counter_occ.text = "let mut old_start = 0;"
+         && Body52.numeric_text counter_occ = Some "0"
+         && counter_occ.context = "block-head"
+         && key_occ.text = "let key = (server_name, id);"
+         && Body52.tuple_arity key_occ = Some 2
+         && Body52.literal_kind key_occ = "tuple"
+     | _ -> false);
+  check "body52 span totals"
+    (List.fold_left (fun acc o -> acc + Body52.span_lines o) 0
+       body52_all
+     = 1699
+     && List.fold_left
+          (fun acc o -> max acc (Body52.span_lines o))
+          0 body52_all
+        = 96);
+  (* Negative probe: the literal network policy bodied
+     above must actually constrain -- the deny host lands
+     in the denied list and never in the allowed list, a
+     wildcard allow host is rejected outright, and a
+     forbidden prefix rule denies the command it names. *)
+  check "body52 negative probe network deny literal constrains"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV =
+       Codex_tools.Codex_starlark_policy_evaluator
+     in
+     let policy_src =
+       "\nnetwork_rule(host = \"google.com\", protocol = \"http\", \
+        decision = \"allow\")\n\
+        network_rule(host = \"api.github.com\", protocol = \
+        \"https\", decision = \"allow\")\n\
+        network_rule(host = \"blocked.example.com\", protocol = \
+        \"https\", decision = \"deny\")\n\
+        network_rule(host = \"prompt-only.example.com\", \
+        protocol = \"https\", decision = \"prompt\")\n    "
+     in
+     match
+       EV.parse_policy ~windows:false
+         ~identifier:"network.rules" ~contents:policy_src
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let allowed, denied =
+           EP.policy_compiled_network_domains policy
+         in
+         allowed = [ "google.com"; "api.github.com" ]
+         && denied = [ "blocked.example.com" ]
+         && not (List.mem "blocked.example.com" allowed)
+         && not (List.mem "prompt-only.example.com" allowed)
+         && not (List.mem "prompt-only.example.com" denied));
+  check "body52 negative probe wildcard allow host rejected"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV =
+       Codex_tools.Codex_starlark_policy_evaluator
+     in
+     match
+       EV.parse_policy ~windows:false
+         ~identifier:"network.rules"
+         ~contents:
+           "network_rule(host=\"*\", protocol=\"http\", \
+            decision=\"allow\")"
+     with
+     | Ok _ -> false
+     | Error error ->
+         contains
+           (EP.execpolicy_error_display error)
+           "wildcards are not allowed");
+  check "body52 negative probe forbidden prefix literal denies"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV =
+       Codex_tools.Codex_starlark_policy_evaluator
+     in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/tmp/example" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
