@@ -372,7 +372,10 @@ let objective_text_for_edit ~attachment_dir ~read_file objective codex_home =
    and writes attachments; effects record the write order. *)
 let materialize_goal_draft ~max_chars ~expanded_objective draft
     ~output_dir =
-  if String.trim expanded_objective = "" then
+  if Codex_markdown_table_render.trim_whitespace
+       expanded_objective
+     = ""
+  then
     Error "Goal objective must not be empty."
   else
     let active = ref draft.placeholders in
@@ -413,7 +416,9 @@ let materialize_goal_draft ~max_chars ~expanded_objective draft
               String.sub text 0 i ^ replacement
               ^ String.sub text (i + String.length placeholder)
                   (String.length text - i - String.length placeholder))
-        (String.trim expanded_objective) !replacements
+        (Codex_markdown_table_render.trim_whitespace
+           expanded_objective)
+        !replacements
     in
     let objective =
       append_section objective "Referenced image files:" !image_lines

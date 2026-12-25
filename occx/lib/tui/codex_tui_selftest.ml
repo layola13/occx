@@ -5118,6 +5118,9 @@ let () =
   check "key code app server review mode tests surface"
     Codex_key_code_app_server_to_review_mode_tests_surface
     .key_code_app_server_review_mode_tests_pin;
+  check "key code review mode keymap chords surface"
+    Codex_key_code_review_mode_to_keymap_chords_surface
+    .key_code_review_mode_keymap_chords_pin;
   check "key code census registry pins"
     Codex_key_code_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

@@ -8247,3 +8247,44 @@ bottom-pane semantics untouched.  selftest +1 check
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Key-code occurrence round eight (tui line, 2026-12-26)
+
+Completeness deepening round sixty-five.  Next chunk
+embodied: occurrences 4,901..5,600 of the key-event
+branch census in path-component order
+(src/chatwidget/tests/review_mode.rs:505 KeyCode::Enter ..
+src/keymap/chords_tests.rs:514 KeyCode::Home;
+Char 252, Enter 192, Esc 75, Down 46, Up 39, F 20,
+Right 19, Tab 17, BackTab 8, Left 8, Home 6, Insert 5,
+Backspace 4, End 3, PageDown 2, PageUp 2, Delete 1,
+Null 1) across 34 files in
+codex_key_code_review_mode_to_keymap_chords_surface
+(822 lines), each entry carrying source, line, variant,
+parenthesised argument and trimmed source line, reusing
+the round fifty-eight semantic category classifier and
+Codex_key.code mapping.  This chunk exhausts the Null
+head (12/12).  Census registry pins updated:
+embodied 5,600, residual 1,816 of 7,416 (308 embodied
+files; next occurrence
+src/keymap/chords_tests.rs:541 KeyCode::Char('x'));
+no cross-track sums; key-code sequence kept separate
+from the cleared attribute sequence.
+
+Production deviation fixed:
+Codex_git_goal_status_format_surface
+.materialize_goal_draft tested goal-objective blankness
+and trimmed the expanded objective with OCaml
+String.trim (ASCII whitespace only) -- it now follows
+goal_files.rs materialize_goal_draft (blank check line
+46, trim line 84), where Rust str::trim (Unicode
+White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides,
+so an NBSP-only or ideographic-space-only objective is
+rejected as empty and Unicode padding is stripped from
+a real objective exactly as upstream.  Working spinner,
+approval overlay and bottom-pane semantics untouched.
+selftest +1 check (key code review mode keymap chords
+surface; 626 checks ok).  ococ overlap registered only;
+no replacement.  Only occx/lib/tui/ files changed; not
+pushed.
