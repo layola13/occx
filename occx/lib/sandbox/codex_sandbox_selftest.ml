@@ -16305,7 +16305,7 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
   check "interception probes not platform verified round49"
     (not Codex_sandbox_negative_interception_probes.platform_verified
-     && List.length suite49.probes = 61
+     && List.length suite49.probes = 77
         || suite49.variant
            = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16328,7 +16328,7 @@ let () =
      && not Sc.platform_verified);
   check "sandbox negative interception probes expanded round50"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 61
+     && List.length suite49.probes = 77
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16377,7 +16377,7 @@ let () =
      && not Pa.platform_verified);
   check "sandbox negative interception probes expanded round52"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 61
+     && List.length suite49.probes = 77
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16415,7 +16415,7 @@ let () =
         = Some "v");
   check "sandbox negative interception probes expanded round53"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 61
+     && List.length suite49.probes = 77
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16452,7 +16452,57 @@ let () =
      = (Some [], true, Some [ "/w" ], [ "/dr" ], [ "/dw" ]));
   check "sandbox negative interception probes expanded round54"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 61
+     && List.length suite49.probes = 77
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+
+  (* --- round55 guardian/bwrap/execpolicy launch boundary --- *)
+  let module Lb = Codex_sandbox_launch_boundary_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Lb.probe_passed then
+        Printf.printf "  launch-boundary probe FAILED: %s\n" probe.Lb.probe_name)
+    Lb.negative_probes;
+  check "launch boundary negative probes round55"
+    (List.for_all (fun probe -> probe.Lb.probe_passed) Lb.negative_probes
+     && Lb.negative_probes_pass);
+  check "launch boundary counts round55"
+    (Lb.deepened_count = 48
+     && List.length Lb.negative_probes = 45
+     && not Lb.platform_verified);
+  check "encode denied-read no root append round55"
+    (Codex_sandbox_launch.linux_helper_encode_entries
+       [ { Codex_sandbox_launch.path =
+             Codex_sandbox_launch.Fs_special Codex_sandbox_launch.Root;
+           access = Codex_sandbox_integrity.Write };
+         { Codex_sandbox_launch.path =
+             Codex_sandbox_launch.Fs_path "/secret";
+           access = Codex_sandbox_integrity.Deny } ]
+       (Some
+          { Codex_sandbox_launch.command_cwd = None;
+            ceiling = Some Codex_sandbox_integrity.Read;
+            implicit_tmpdir_root = None;
+            original_legacy = None })
+       ~legacy_equivalent:(fun _ _ -> Ok true)
+     = Ok
+         (Some
+            [ { Codex_sandbox_launch.path =
+                  Codex_sandbox_launch.Fs_path "/";
+                access = Codex_sandbox_integrity.Write };
+              { Codex_sandbox_launch.path =
+                  Codex_sandbox_launch.Fs_path "/secret";
+                access = Codex_sandbox_integrity.Deny } ]));
+  check "migration unicode escape round55"
+    (Codex_execpolicy_check_migration.should_remove_rule
+       "prefix_rule(pattern=[\"\\u0067it\"], decision=\"allow\")"
+       [ [ "git" ] ]
+     && not
+          (Codex_execpolicy_check_migration.should_remove_rule
+             "prefix_rule(pattern=[\"git\",], decision=\"allow\")"
+             [ [ "git" ] ]));
+  check "sandbox negative interception probes expanded round55"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     && List.length suite49.probes = 77
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 

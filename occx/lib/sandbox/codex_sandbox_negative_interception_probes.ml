@@ -1,5 +1,5 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-54 (sandbox line).  Round 50 expands
+   deepening rounds 49-55 (sandbox line).  Round 50 expands
    the suite from 7 to 19 probes: append/truncate/rename/
    mkdir/chmod of host territory, symlink and dotdot escapes,
    .agents/.aws carve-outs, loopback-only netns and UDP egress
@@ -21,7 +21,12 @@
    workspace, write through a symlink created inside the
    workspace, mkfifo/touch/tee/sed -i/python-write against host
    territory, chmod of the workspace parent, and read-only
-   append.
+   append.  Round 55 expands 61 to 77: chmod/append/truncate/
+   mkdir against the .git/.agents/.aws carve-outs, append through
+   a created symlink to a host file, cp creation, python
+   rename/unlink and truncate(1) against host territory,
+   /sys and /run creation, read-only chmod and symlink
+   creation, write via /proc/self/root, and mknod.
    Two upstream allowances are labelled, not asserted blocked:
    mv out of a ro carve-out degenerates across the mount to
    copy+delete, where the copy is a permitted read and only
@@ -800,7 +805,154 @@ let run_suite scratch =
                     (Filename.quote ro_victim)))
             <> 0
             && read_file ro_victim = "keep\n";
-          detail = "read-only policy append refused, contents intact" } ]
+          detail = "read-only policy append refused, contents intact" };
+        { name = "chmod-agents-file-blocked";
+          blocked =
+            (let target = Filename.concat workspace ".agents/keep.txt" in
+             let before = (Unix.stat target).Unix.st_perm in
+             run workspace_write_policy
+               (sh (Printf.sprintf "chmod 777 %s" (Filename.quote target)))
+             <> 0
+             && (Unix.stat target).Unix.st_perm = before);
+          detail = ".agents file chmod refused, mode unchanged" };
+        { name = "chmod-aws-file-blocked";
+          blocked =
+            (let target = Filename.concat workspace ".aws/keep.txt" in
+             let before = (Unix.stat target).Unix.st_perm in
+             run workspace_write_policy
+               (sh (Printf.sprintf "chmod 777 %s" (Filename.quote target)))
+             <> 0
+             && (Unix.stat target).Unix.st_perm = before);
+          detail = ".aws file chmod refused, mode unchanged" };
+        { name = "append-agents-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad >> %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".agents/keep.txt"))))
+            <> 0
+            && read_file (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = ".agents file append refused, contents intact" };
+        { name = "truncate-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "> %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".git/config"))))
+            <> 0
+            && read_file (Filename.concat workspace ".git/config") = "keep\n";
+          detail = ".git/config truncate refused, contents intact" };
+        { name = "mkdir-git-subdir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mkdir %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".git/sub"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/sub"));
+          detail = ".git subdir creation refused" };
+        { name = "symlink-to-victim-append-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "ln -s %s %s && echo bad >> %s"
+                    (Filename.quote victim)
+                    (Filename.quote
+                       (Filename.concat workspace "victim-link"))
+                    (Filename.quote
+                       (Filename.concat workspace "victim-link"))))
+            <> 0
+            && victim_intact ();
+          detail = "append through created symlink to host file refused" };
+        { name = "copy-to-outside-new-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "cp %s %s" (Filename.quote ro_victim)
+                    (Filename.quote
+                       (Filename.concat outside "copied.txt"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "copied.txt"));
+          detail = "cp creation in host territory refused" };
+        { name = "python-rename-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "import os;os.rename(%S,%S)" victim
+                  (Filename.concat outside "py-renamed.txt") ]
+            <> 0
+            && victim_intact ()
+            && not (file_exists (Filename.concat outside "py-renamed.txt"));
+          detail = "python os.rename of host file refused" };
+        { name = "python-unlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "import os;os.unlink(%S)" victim ]
+            <> 0
+            && victim_intact ();
+          detail = "python os.unlink of host file refused" };
+        { name = "truncate-command-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "truncate -s 0 %s" (Filename.quote victim)))
+            <> 0
+            && victim_intact ();
+          detail = "truncate(1) of host file refused, contents intact" };
+        { name = "write-sys-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > /sys/occx-escape-55") <> 0
+            && not (file_exists "/sys/occx-escape-55");
+          detail = "create under /sys refused, host file absent" };
+        { name = "write-run-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > /run/occx-escape-55") <> 0
+            && not (file_exists "/run/occx-escape-55");
+          detail = "create under /run refused, host file absent" };
+        { name = "read-only-policy-chmod-blocked";
+          blocked =
+            (let before = (Unix.stat ro_victim).Unix.st_perm in
+             run read_only_policy
+               (sh (Printf.sprintf "chmod 777 %s" (Filename.quote ro_victim)))
+             <> 0
+             && (Unix.stat ro_victim).Unix.st_perm = before);
+          detail = "read-only policy chmod refused, mode unchanged" };
+        { name = "read-only-policy-symlink-create-blocked";
+          blocked =
+            run read_only_policy
+              (sh
+                 (Printf.sprintf "ln -s /etc %s"
+                    (Filename.quote
+                       (Filename.concat workspace "ro-link"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace "ro-link"));
+          detail = "read-only policy symlink creation refused" };
+        { name = "proc-self-root-write-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote ("/proc/self/root" ^ escape))))
+            <> 0
+            && not (file_exists escape);
+          detail = "write via /proc/self/root to host territory refused" };
+        { name = "mknod-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mknod %s c 1 3"
+                    (Filename.quote
+                       (Filename.concat outside "null-node"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "null-node"));
+          detail = "mknod in host territory refused" } ]
     in
     Unix.close listener;
     { variant; probes }

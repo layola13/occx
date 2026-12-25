@@ -899,45 +899,67 @@ let linux_binding_for_policy binding policy =
 
 let linux_binding_needs_encoding binding = binding.ceiling <> None
 
+let linux_legacy_grants_changed =
+  "binding this Linux policy would change legacy Landlock grants"
+
 (* linux_helper_permissions decision: encode a real root grant as
    a Linux path if binding would enable the helper's full-disk
    shortcut. Keep this representation at the helper boundary:
    legacy policies distinguish a writable [/] from the symbolic
-   :root grant. *)
-let linux_helper_encode_entries (entries : fs_entry list) binding =
+   :root grant.  [full_read] is has_full_disk_read_access (a
+   denied-read restriction defeats it, so no :root Read entry is
+   appended then).  The legacy equivalence check runs whenever an
+   original legacy policy was captured, even when the ceiling is
+   gone and nothing is encoded: an unrepresentable original must
+   stay unrepresentable (Unsupported), never silently pass.
+   [legacy_equivalent original encoded] is the injected
+   legacy_grants comparison (to_legacy + rebind + semantic
+   equivalence upstream); its errors propagate. *)
+let linux_helper_encode_entries (entries : fs_entry list) binding
+    ~legacy_equivalent =
   match binding with
-  | None -> None
+  | None -> Ok None
   | Some binding ->
       if (not (linux_binding_needs_encoding binding))
          && binding.original_legacy = None
-      then None
+      then Ok None
       else
-        match binding.ceiling with
-        | None -> None
-        | Some ceiling ->
-            let full_read =
-              List.exists
-                (fun (entry : fs_entry) ->
-                  is_root_entry entry && I.access_can_read entry.access)
-                entries
-            in
-            let entries =
-              List.map
-                (fun (entry : fs_entry) ->
-                  if is_root_entry entry && I.access_can_read entry.access
-                  then { entry with path = Fs_path "/" }
-                  else entry)
-                entries
-            in
-            let entries =
+        let encoded =
+          match binding.ceiling with
+          | None -> entries
+          | Some ceiling ->
+              let full_read =
+                has_full_disk_read_access
+                  { kind = Restricted;
+                    entries;
+                    glob_scan_max_depth = None }
+              in
+              let entries =
+                List.map
+                  (fun (entry : fs_entry) ->
+                    if is_root_entry entry && I.access_can_read entry.access
+                    then { entry with path = Fs_path "/" }
+                    else entry)
+                  entries
+              in
               if full_read && I.access_can_read ceiling then
                 entries @ [ { path = Fs_special Root; access = I.Read } ]
               else entries
-            in
-            Some entries
-
-let linux_legacy_grants_changed =
-  "binding this Linux policy would change legacy Landlock grants"
+        in
+        (match binding.original_legacy with
+         | None -> Ok ()
+         | Some original -> (
+             match legacy_equivalent original encoded with
+             | Error _ as error -> error
+             | Ok true -> Ok ()
+             | Ok false -> Error linux_legacy_grants_changed))
+        |> (function
+             | Error _ as error -> error
+             | Ok () ->
+                 Ok
+                   (match binding.ceiling with
+                    | None -> None
+                    | Some _ -> Some encoded))
 
 (* bind_linux_paths: give the Linux helper the paths selected by
    the original launch environment. In particular, a relative
@@ -948,6 +970,63 @@ let home_relative_suffix value =
     Some (String.sub value 1 (String.length value - 1))
   else if value = "~" then Some ""
   else None
+
+(* PathUri::validate_config_path_text (Posix arm): only a NUL is
+   rejected.  Wording is LegacyAppPathStringError::
+   UnsupportedConfigPath with Rust Debug quoting. *)
+let unsupported_config_path_error path =
+  let buf = Buffer.create (String.length path + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\x00' -> Buffer.add_string buf "\\0"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | c when Char.code c < 0x20 ->
+          Buffer.add_string buf (Printf.sprintf "\\u{%x}" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    path;
+  Buffer.add_char buf '"';
+  Printf.sprintf "unsupported configuration path %s using POSIX path syntax"
+    (Buffer.contents buf)
+
+let validate_config_path_text_posix path =
+  if String.contains path '\x00' then
+    Error (unsupported_config_path_error path)
+  else Ok ()
+
+(* PathUri::validate_glob_directory (Posix): a literal directory
+   inserted into a glob must carry no glob metacharacters and no
+   backslash (which would escape the next pattern character). *)
+let validate_glob_directory_posix directory =
+  let directory = normalize_lexical_path directory in
+  match validate_config_path_text_posix directory with
+  | Error _ as error -> error
+  | Ok () ->
+      if
+        String.exists
+          (fun c ->
+            c = '*' || c = '?' || c = '[' || c = ']' || c = '{' || c = '}'
+            || c = '\\')
+          directory
+      then Error (unsupported_config_path_error directory)
+      else Ok directory
+
+(* bind_linux_paths resolve(): validate the text, then
+   PathUri::from_host_native_path absolutizes lexically (`.`/`..`/
+   duplicate separators collapse, `..` clamps at the root) and
+   rejects a relative result. *)
+let resolve_bound_path path =
+  match validate_config_path_text_posix path with
+  | Error _ as error -> error
+  | Ok () ->
+      if not (is_absolute path) then
+        Error (Printf.sprintf "path is not absolute: %s" path)
+      else Ok (normalize_lexical_path path)
 
 let bind_linux_paths (entries : fs_entry list) ~command_cwd ~env ~policy_cwd ~home =
   let env_home =
@@ -1012,12 +1091,15 @@ let bind_linux_paths (entries : fs_entry list) ~command_cwd ~env ~policy_cwd ~ho
                 in
                 match path_result with
                 | Error e -> Error e
-                | Ok path ->
-                    if I.access_can_write entry.access then begin
-                      incr tmpdir_writes;
-                      implicit_tmpdir_root := Some path
-                    end;
-                    go ({ entry with path = Fs_path path } :: acc) rest)
+                | Ok path -> (
+                    match resolve_bound_path path with
+                    | Error e -> Error e
+                    | Ok path ->
+                        if I.access_can_write entry.access then begin
+                          incr tmpdir_writes;
+                          implicit_tmpdir_root := Some path
+                        end;
+                        go ({ entry with path = Fs_path path } :: acc) rest))
         | Fs_glob pattern when entry.access = I.Deny -> (
             match home_relative_suffix pattern with
             | None -> go (entry :: acc) rest
@@ -1041,14 +1123,23 @@ let bind_linux_paths (entries : fs_entry list) ~command_cwd ~env ~policy_cwd ~ho
                       in
                       trim suffix
                     in
-                    go
-                      ({ entry with
-                         path =
-                           Fs_glob
-                             (if suffix = "" then directory
-                              else join directory suffix) }
-                       :: acc)
-                      rest))
+                    (* The home directory is inserted into the glob
+                       literally: validate_glob_directory rejects
+                       metacharacters/backslashes in it, and the
+                       joined pattern absolutizes lexically. *)
+                    match validate_glob_directory_posix directory with
+                    | Error e -> Error e
+                    | Ok directory -> (
+                        match
+                          resolve_bound_path
+                            (if suffix = "" then directory
+                             else join directory suffix)
+                        with
+                        | Error e -> Error e
+                        | Ok pattern ->
+                            go
+                              ({ entry with path = Fs_glob pattern } :: acc)
+                              rest)))
         | _ -> go (entry :: acc) rest)
   in
   match go [] entries with
@@ -1066,7 +1157,9 @@ let bind_linux_paths (entries : fs_entry list) ~command_cwd ~env ~policy_cwd ~ho
                   I.access_can_write entry.access
                   &&
                   match entry.path with
-                  | Fs_path path -> path = tmpdir
+                  | Fs_path path ->
+                      is_absolute path
+                      && normalize_lexical_path path = tmpdir
                   | Fs_special Root -> tmpdir = "/"
                   | _ -> false)
                 entries
@@ -1336,6 +1429,87 @@ let linux_mode_ensure_supported_on_wsl1 mode policy =
 
 let codex_linux_sandbox_arg0 = "codex-linux-sandbox"
 
+(* Rust Path::file_name: the last Normal component; a trailing
+   `.` is skipped, a trailing `..` or a bare root yields None. *)
+let rust_file_name path =
+  let parts =
+    String.split_on_char '/' path |> List.filter (fun part -> part <> "")
+  in
+  let rec last = function
+    | [] -> None
+    | [ ".." ] -> None
+    | [ "." ] -> None
+    | [ part ] -> Some part
+    | _ :: rest -> last rest
+  in
+  (* `a/b/.` has file_name `b`: drop trailing `.` components,
+     but a lone `.`/`..` stays None via [last]. *)
+  let rec drop_trailing_dots = function
+    | [] -> []
+    | [ "." ] as single -> single
+    | parts -> (
+        match List.rev parts with
+        | "." :: rest -> drop_trailing_dots (List.rev rest)
+        | _ -> parts)
+  in
+  last (drop_trailing_dots parts)
+
+(* Path::to_str: None unless the bytes are valid UTF-8. *)
+let path_is_valid_utf8 s =
+  let n = String.length s in
+  let cont i = i < n && Char.code s.[i] land 0xC0 = 0x80 in
+  let rec go i =
+    if i >= n then true
+    else
+      let c = Char.code s.[i] in
+      if c < 0x80 then go (i + 1)
+      else if c >= 0xC2 && c <= 0xDF then cont (i + 1) && go (i + 2)
+      else if c = 0xE0 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0xA0
+        && Char.code s.[i + 1] <= 0xBF
+        && cont (i + 2) && go (i + 3)
+      else if (c >= 0xE1 && c <= 0xEC) || c = 0xEE || c = 0xEF then
+        cont (i + 1) && cont (i + 2) && go (i + 3)
+      else if c = 0xED then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x80
+        && Char.code s.[i + 1] <= 0x9F
+        && cont (i + 2) && go (i + 3)
+      else if c = 0xF0 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x90
+        && Char.code s.[i + 1] <= 0xBF
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c >= 0xF1 && c <= 0xF3 then
+        cont (i + 1) && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c = 0xF4 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x80
+        && Char.code s.[i + 1] <= 0x8F
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else false
+  in
+  go 0
+
+(* Linux::prepare arg0: the exe path itself only when it is valid
+   UTF-8 and its file_name is the helper basename. *)
+let linux_helper_arg0 exe =
+  if
+    path_is_valid_utf8 exe
+    && rust_file_name exe = Some codex_linux_sandbox_arg0
+  then exe
+  else codex_linux_sandbox_arg0
+
+(* --transparent-tcp is emitted only with a managed route whose
+   context requests it or when the manager flag is set on a routed
+   launch: route.is_some_and(|ctx| ctx.transparent_tcp || flag).
+   Without a route the flag alone emits nothing. *)
+let transparent_tcp_emitted ~route_transparent_tcp ~manager_transparent_tcp =
+  match route_transparent_tcp with
+  | None -> false
+  | Some context_flag -> context_flag || manager_transparent_tcp
+
 (* create_linux_sandbox_command_args_for_permission_profile: the
    profile JSON flag is emitted before helper feature flags so the
    argv order matches the helper's CLI shape. A managed context
@@ -1385,11 +1559,7 @@ let linux_prepare_argv ~sandbox_exe ~command ~command_cwd
       in
       (* Without bwrap --argv0, the Linux helper uses its own
          argv[0] as the inner executable. *)
-      let arg0 =
-        if Filename.basename exe = codex_linux_sandbox_arg0 then exe
-        else codex_linux_sandbox_arg0
-      in
-      Ok (exe :: args, arg0)
+      Ok (exe :: args, linux_helper_arg0 exe)
 
 (* pinned::prepare self-helper rewrite (gate: codex_linux_pin_
    sandbox_helpers): command[0] becomes /proc/self/exe with the
@@ -1423,6 +1593,28 @@ let pinned_prepare_argv command ~saved_exe ~sealed ~route_report_fd =
       (* upstream inserts bundle/route flags at index 2, so the
          last inserted ends up first *)
       "/proc/self/exe" :: flags @ route_flag @ bundle_flag @ rest
+
+(* pinned::prepare attached fds: the sealed bundle fd is pushed
+   before the route-report fd, even though the route flag is
+   inserted ahead of the bundle flag in argv.  native_program is
+   cleared on every gated rewrite. *)
+let pinned_prepare command ~saved_exe ~sealed ~route_report_fd =
+  let argv = pinned_prepare_argv command ~saved_exe ~sealed ~route_report_fd in
+  let attached_fds =
+    (match sealed with Sealed_ready (Some fd) -> [ fd ] | _ -> [])
+    @ (match route_report_fd with Some fd -> [ fd ] | None -> [])
+  in
+  (argv, attached_fds, None)
+
+(* SealedBwrap transition on a Pending seal attempt: Ok settles
+   Ready, InvalidData settles Rejected, Unsupported settles
+   Unsupported, and any other error stays Pending so the next
+   gated launch retries the seal. *)
+let pinned_seal_transition = function
+  | Ok file -> Sealed_ready file
+  | Error `Invalid_data -> Sealed_rejected
+  | Error `Unsupported -> Sealed_unsupported
+  | Error `Other -> Sealed_pending
 
 let pinned_seal_outcome = function
   | Ok (Some _) -> Some "sealed"

@@ -7544,3 +7544,96 @@ selftest 465 checks, all pass (5 new round-54 checks),
 interception probes 61/61 blocked.  Remaining absent-by-name
 0, guardian absent-by-name 0, plan-only 0.  No push
 (integrator).
+
+## Completeness deepening round 55: guardian/bwrap/execpolicy launch boundary (2026-12-25)
+
+Census at d97d5003 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the shallow
+production projections at the guardian/bwrap/execpolicy launch
+boundaries under upstream names in
+codex_sandbox_launch_boundary_semantics.ml (semantic name, 916
+lines): 48 bodies -- linux.rs 16 (register_self_helper once-cell,
+seal metric outcome, pinned prepare gate/alias/UTF-8, rewrite
+with native_program cleared and insert-at-2 flag order,
+attached-fd push order, seal transition with other-error retry,
+mode resolve, uses_legacy_landlock, WSL1 gate, ambient_tmpdir
+profile JSON with serde_json sorted Map keys, prepare argv
+insert order, transparent-tcp route gate, helper arg0 Rust
+file_name + UTF-8, command args), linux_policy.rs 13 (binding
+for_policy/needs_encoding, linux_helper_permissions root
+encoding + legacy check, bind environment ceiling/check-legacy/
+returned decisions, bind paths tmpdir/deny-glob arms, implicit
+tmpdir filter, home suffix, config-text and glob-directory
+validation, bound-path resolve), execpolicy migration/check 12
+(should_remove_rule, strip_banned_allow_rules, strict serde
+Vec<String> parse, migration/clean/marker decisions, marker
+filename/contents, format_matches_json, decision max,
+load_policies, check run), guardian boundary 7 (environment-id
+byte limit, executor no-id-check allowance, host vs executor
+glob sort, feedback status table, bounded buffer exact cap,
+score authorization equality).  45 negative/constraint probes,
+all pass; platform_verified = false.  Upstream allowances kept
+exactly, never tightened: executor guardian permissions skip
+the environment-id bound, a non-InvalidData/Unsupported seal
+error stays Pending and retries next launch, host denied globs
+keep policy order, --transparent-tcp without a managed route
+emits nothing, and /dev/shm is writable inside the bwrap argv
+(observed this round; not asserted blocked).
+
+Production deviations fixed: (1) linux_helper_encode_entries
+computed full_read as any readable :root entry, appending a
+:root Read entry even under a denied-read restriction where
+has_full_disk_read_access is false, and dropped the legacy
+equivalence check entirely when the ceiling was gone (upstream
+still errors Unsupported for an unrepresentable original); both
+now exact, with the legacy comparison injected.  (2)
+bind_linux_paths kept TMPDIR/deny-glob paths un-normalized
+(/a/b/../c stayed literal, implicit-root matching missed
+normalized explicit grants), accepted NUL in bound paths, and
+inserted a home directory containing glob metacharacters or a
+backslash into deny globs unvalidated; now lexical absolutize,
+config-text validation, and validate_glob_directory, all with
+upstream wording.  (3) linux_prepare_argv arg0 used
+Filename.basename, so /opt/codex-linux-sandbox/. fell back to
+the bare name where Rust file_name returns the component, and
+non-UTF-8 exe paths were returned where to_str fails; pinned
+prepare modelled neither attached fds nor native_program
+clearing nor the seal retry transition.  (4) execpolicy
+should_remove_rule scanned pattern JSON loosely: tab whitespace
+and \u escapes were missed (banned rules survived), trailing
+commas and missing commas were accepted (rules removed that
+serde_json keeps); now a strict Vec<String> parser with
+surrogate pairs.  prefix_rule_migration swallowed every policy
+read error (permission, invalid UTF-8), truncated the policy
+file in place via open_out, created codex_home single-level
+with errors swallowed, and wrote the marker check-then-create;
+now NotFound-only tolerance, read/write seek+set_len rewrite,
+create_dir_all, noclobber marker, try_exists errors propagate.
+(5) The duplicate check module rendered heuristics matches
+under a "heuristics" tag (upstream heuristicsRuleMatch),
+pretty-printed only the top level, missed \b/\f escapes, and
+load_policies merged per-file overlays with invented error
+wording; now serde shape, full pretty indent, one parser across
+files, anyhow wording, invalid-UTF-8 read failure.
+
+Negative interception probes expanded 61 to 77 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host):
+chmod/append/truncate/mkdir against the .git/.agents/.aws
+carve-outs, append through a created symlink to a host file, cp
+creation, python rename/unlink and truncate(1) against host
+territory, /sys and /run creation, read-only chmod and symlink
+creation, write via /proc/self/root, and mknod, on top of the
+round-49/50/52/53/54 sixty-one.  All 77 blocked in this VM
+under the labelled proc-omitted variant (nested VM refuses the
+/proc mount); environment-unavailable stays an explicit skip,
+never a pass, and platform_verified stays false.  ococ overlap
+registered only: no ococ guardian/bwrap/execpolicy
+launch-boundary code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox55 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r55 selftest exe green;
+selftest 470 checks, all pass (465 + 5 new round-55 checks),
+interception probes 77/77 blocked.  Remaining absent-by-name 0,
+guardian absent-by-name 0, plan-only 0.  No push (integrator).
