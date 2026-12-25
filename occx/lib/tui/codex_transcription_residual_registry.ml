@@ -944,22 +944,40 @@
    codex_cloud_rows_config_connector_width_disconnect_checks,
    codex_disconnect_fork_sparkle_history_hydration_checks.
    Residual is 744.
+   Body round thirty-nine (completeness deepening
+   round thirty-eight): final 744 (app/tests key_chords
+   RUSSIAN_CTRL_C..warnings_tests, the whole remaining
+   realtime tail 120 + new_session registry 624) moved
+   to semantic 1:1 bodies; tui inline-test residual
+   cleared to zero.  Modules
+   codex_key_chords_layout_vim_sidebar_checks,
+   codex_local_command_mcp_model_catalog_checks,
+   codex_new_session_pagination_patch_permission_checks,
+   codex_plugin_projectless_rate_limits_realtime_checks,
+   codex_reasoning_recap_safety_buffering_saved_chat_checks,
+   codex_session_lifecycle_cloud_recovery_question_checks,
+   codex_session_lifecycle_resume_archive_pagination_checks,
+   codex_side_chat_sidebar_startup_checks,
+   codex_startup_defaults_warnings_transcript_turn_checks,
+   codex_unavailable_verification_view_routing_thread_events_checks,
+   codex_thread_goal_title_export_verification_warnings_checks.
+   Residual is 0.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 12906
-let declarations_registered_residual = 744
+let declarations_body_implemented_after_registry = 13650
+let declarations_registered_residual = 0
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (12906 implemented):
-   fn 692, const 31, struct 1, enum 16, mod 1, type 3,
+(* Residual by kind after body rounds (13650 implemented):
+   fn 0, const 0, struct 0, enum 0, mod 0, type 0,
    static 0, trait 0. *)
 let residual_kinds =
-  [ ("fn", 692); ("const", 31); ("struct", 1);
-    ("enum", 16); ("mod", 1); ("type", 3);
+  [ ("fn", 0); ("const", 0); ("struct", 0);
+    ("enum", 0); ("mod", 0); ("type", 0);
     ("static", 0); ("trait", 0) ]
 
 let residual_modules =
@@ -972,8 +990,8 @@ let residual_modules =
     ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 0);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 0);
     ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 0);
-    ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 120);
-    ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 624);
+    ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 0);
+    ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 0);
     ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 0);
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 0);
     ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 0);

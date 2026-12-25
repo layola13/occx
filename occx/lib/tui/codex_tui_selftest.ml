@@ -4627,6 +4627,50 @@ let () =
      List.length M.all_scenarios = 35
      && M.disconnect_fork_sparkle_history_hydration_pin
      && M.stack_size_decl <> "");
+  check "body key chords layout vim sidebar checks"
+    (let module M = Codex_key_chords_layout_vim_sidebar_checks in
+     List.length M.all_scenarios = 48
+     && M.key_chords_layout_vim_sidebar_pin);
+  check "body local command mcp model catalog checks"
+    (let module M = Codex_local_command_mcp_model_catalog_checks in
+     List.length M.all_scenarios = 70
+     && M.local_command_mcp_model_catalog_pin);
+  check "body new session pagination patch permission checks"
+    (let module M = Codex_new_session_pagination_patch_permission_checks in
+     List.length M.all_scenarios = 72
+     && M.new_session_pagination_patch_permission_pin);
+  check "body plugin projectless rate limits realtime checks"
+    (let module M = Codex_plugin_projectless_rate_limits_realtime_checks in
+     List.length M.all_scenarios = 66
+     && M.plugin_projectless_rate_limits_realtime_pin);
+  check "body reasoning recap safety buffering saved chat checks"
+    (let module M = Codex_reasoning_recap_safety_buffering_saved_chat_checks in
+     List.length M.all_scenarios = 50
+     && M.reasoning_recap_safety_buffering_saved_chat_pin);
+  check "body session lifecycle cloud recovery question checks"
+    (let module M = Codex_session_lifecycle_cloud_recovery_question_checks in
+     List.length M.all_scenarios = 41
+     && M.session_lifecycle_cloud_recovery_question_pin);
+  check "body session lifecycle resume archive pagination checks"
+    (let module M = Codex_session_lifecycle_resume_archive_pagination_checks in
+     List.length M.all_scenarios = 50
+     && M.session_lifecycle_resume_archive_pagination_pin);
+  check "body side chat sidebar startup checks"
+    (let module M = Codex_side_chat_sidebar_startup_checks in
+     List.length M.all_scenarios = 70
+     && M.side_chat_sidebar_startup_pin);
+  check "body startup defaults warnings transcript turn checks"
+    (let module M = Codex_startup_defaults_warnings_transcript_turn_checks in
+     List.length M.all_scenarios = 68
+     && M.startup_defaults_warnings_transcript_turn_pin);
+  check "body unavailable verification view routing thread events checks"
+    (let module M = Codex_unavailable_verification_view_routing_thread_events_checks in
+     List.length M.all_scenarios = 77
+     && M.unavailable_verification_view_routing_thread_events_pin);
+  check "body thread goal title export verification warnings checks"
+    (let module M = Codex_thread_goal_title_export_verification_warnings_checks in
+     List.length M.all_scenarios = 80
+     && M.thread_goal_title_export_verification_warnings_pin);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

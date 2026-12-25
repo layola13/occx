@@ -6944,3 +6944,65 @@ inline-test declarations.  ococ overlap registered
 only (mini/tui_input/tui_dialog/tui_notty shapes named
 in module headers); no replacement.  Only
 occx/lib/tui/ files changed; not committed, not pushed.
+
+### Body-implementation round thirty-nine (tui line, 2026-12-25)
+
+Completeness deepening round thirty-eight: the final
+744 registered declarations moved to semantic 1:1
+bodies -- the whole remaining realtime registry tail
+(120, app/tests key_chords RUSSIAN_CTRL_C..
+navigation_reconnect_tests) plus the whole
+new_session registry (624, app/tests
+new_session_tests..warnings_tests) -- transcribed as
+ordered setup/act/check/snapshot step scenarios over
+the already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow
+upstream), with const/enum/struct/type/mod
+declarations as verbatim detail pins; registry
+entries removed, residual 744 -> 0 of 25,710
+(12,060 name-present before + 13,650 body + 0
+residual).  The tui inline-test residual is cleared
+to zero.  New modules (semantic names, each
+<= 2000 lines, 8,064 lines total):
+
+- codex_key_chords_layout_vim_sidebar_checks
+  (564; 50 declarations: const 2, fn 48;
+  48 scenarios).
+- codex_local_command_mcp_model_catalog_checks
+  (802; 70 declarations: fn 70;
+  70 scenarios).
+- codex_new_session_pagination_patch_permission_checks
+  (824; 74 declarations: const 2, fn 72;
+  72 scenarios).
+- codex_plugin_projectless_rate_limits_realtime_checks
+  (762; 68 declarations: enum 1, fn 66, mod 1;
+  66 scenarios).
+- codex_reasoning_recap_safety_buffering_saved_chat_checks
+  (622; 65 declarations: const 11, enum 3, fn 50, type 1;
+  50 scenarios).
+- codex_session_lifecycle_cloud_recovery_question_checks
+  (525; 56 declarations: const 8, enum 5, fn 41, type 2;
+  41 scenarios).
+- codex_session_lifecycle_resume_archive_pagination_checks
+  (588; 55 declarations: const 4, enum 1, fn 50;
+  50 scenarios).
+- codex_side_chat_sidebar_startup_checks
+  (804; 74 declarations: enum 3, fn 70, struct 1;
+  70 scenarios).
+- codex_startup_defaults_warnings_transcript_turn_checks
+  (777; 69 declarations: const 1, fn 68;
+  68 scenarios).
+- codex_unavailable_verification_view_routing_thread_events_checks
+  (879; 80 declarations: const 3, fn 77;
+  77 scenarios).
+- codex_thread_goal_title_export_verification_warnings_checks
+  (917; 83 declarations: enum 3, fn 80;
+  80 scenarios).
+
+Both residual registries are now empty (entry_count
+0); residual by kind: fn 0, const 0, struct 0,
+enum 0, mod 0, type 0, static 0, trait 0.
+selftest +11 body checks (569 total).  ococ overlap
+registered only (mini/tui_input/tui_dialog/tui_notty
+shapes named in module headers); no replacement.
+Only occx/lib/tui/ files changed.
