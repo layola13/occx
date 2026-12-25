@@ -194,10 +194,23 @@ let is_browser_executable name =
     [ "chrome"; "chrome.exe"; "msedge"; "msedge.exe"; "firefox";
       "firefox.exe"; "iexplore"; "iexplore.exe" ]
 
-(* looks_like_url: strip PowerShell punctuation, take the
-   substring from the first http(s):// prefix, require a
-   parseable http/https URL with a host. *)
-let looks_like_url token =
+(* looks_like_url: upstream regex capture
+   ^[ "'\(\s]*([^\s"'\);]+)[\s;\)]*$ over the substring
+   starting at the first http(s):// prefix (or the whole token),
+   then Url::parse with scheme http/https.  The capture only
+   succeeds when the token is punctuation around one
+   whitespace-free core; otherwise the whole urlish string is
+   parsed, so embedded spaces reach the URL parser (space in
+   the authority fails, space in the path is encoded).  The
+   parser below mirrors the WHATWG special-scheme rules that
+   decide acceptance: tab/LF/CR are stripped everywhere,
+   leading C0/space trimmed, backslash is a slash, the scheme
+   colon need not be followed by slashes (http:example.com,
+   http:///example.com both parse), userinfo ends at the last
+   @, the port must be empty or <= 65535, bracketed hosts must
+   be valid IPv6, and a host ending in a number must be a
+   valid IPv4 address. *)
+let url_candidate token =
   let lower = lowercase token in
   let find needle =
     let ln = String.length needle in
@@ -208,34 +221,252 @@ let looks_like_url token =
     in
     go 0
   in
-  let start =
+  let urlish =
     match (find "https://", find "http://") with
-    | Some i, _ -> i
-    | None, Some i -> i
-    | None, None -> -1
+    | Some i, _ -> String.sub token i (String.length token - i)
+    | None, Some i -> String.sub token i (String.length token - i)
+    | None, None -> token
   in
-  if start < 0 then false
-  else
-    let rest =
-      String.sub token start (String.length token - start)
-    in
-    let stop =
-      let rec go i =
-        if i >= String.length rest then i
-        else if List.mem rest.[i] [ ' '; '\t'; '"'; '\''; ';'; ')'; '(' ]
-        then i
-        else go (i + 1)
+  let n = String.length urlish in
+  let is_space c =
+    List.mem c [ ' '; '\t'; '\n'; '\r'; '\x0b'; '\x0c' ]
+  in
+  let lead = ref 0 in
+  while
+    !lead < n
+    && (urlish.[!lead] = ' ' || urlish.[!lead] = '\''
+       || urlish.[!lead] = '(' || is_space urlish.[!lead])
+  do
+    incr lead
+  done;
+  let core_end = ref !lead in
+  while
+    !core_end < n
+    && (not (is_space urlish.[!core_end]))
+    && (not (List.mem urlish.[!core_end] [ '"'; '\''; ')'; ';' ]))
+  do
+    incr core_end
+  done;
+  let trail = ref !core_end in
+  while
+    !trail < n
+    && (is_space urlish.[!trail] || urlish.[!trail] = ';'
+       || urlish.[!trail] = ')')
+  do
+    incr trail
+  done;
+  if !core_end > !lead && !trail = n then
+    String.sub urlish !lead (!core_end - !lead)
+  else urlish
+
+let parse_http_url candidate =
+  (* Strip ASCII tab/LF/CR everywhere, trim leading/trailing
+     C0 control or space (WHATWG input preprocessing). *)
+  let stripped =
+    String.concat ""
+      (List.filter_map
+         (fun c ->
+           if List.mem c [ '\t'; '\n'; '\r' ] then None
+           else Some (String.make 1 c))
+         (List.of_seq (String.to_seq candidate)))
+  in
+  let n0 = String.length stripped in
+  let lo = ref 0 and hi = ref n0 in
+  while !lo < !hi && stripped.[!lo] <= ' ' do incr lo done;
+  while !hi > !lo && stripped.[!hi - 1] <= ' ' do decr hi done;
+  let s = String.sub stripped !lo (!hi - !lo) in
+  let n = String.length s in
+  let lower = lowercase s in
+  let scheme_len =
+    if n >= 6 && String.sub lower 0 6 = "https:" then Some 6
+    else if n >= 5 && String.sub lower 0 5 = "http:" then Some 5
+    else None
+  in
+  match scheme_len with
+  | None -> false
+  | Some scheme_len ->
+      let rest = String.sub s scheme_len (n - scheme_len) in
+      (* Special scheme: slashes and backslashes before the
+         authority are all separators and are skipped in any
+         number (http:example.com, http:\\example.com,
+         http:///example.com). *)
+      let i = ref 0 in
+      while
+        !i < String.length rest
+        && (rest.[!i] = '/' || rest.[!i] = '\\')
+      do
+        incr i
+      done;
+      let authority_and_path =
+        String.sub rest !i (String.length rest - !i)
       in
-      go 0
-    in
-    let candidate = String.sub rest 0 stop in
-    let scheme_len =
-      if contains_substring (lowercase candidate) "https://" then 8
-      else 7
-    in
-    String.length candidate > scheme_len
-    && candidate.[scheme_len] <> '/'
-    && candidate.[scheme_len] <> '.'
+      let authority_end =
+        let rec go j =
+          if j >= String.length authority_and_path then j
+          else if
+            List.mem authority_and_path.[j] [ '/'; '\\'; '?'; '#' ]
+          then j
+          else go (j + 1)
+        in
+        go 0
+      in
+      let authority =
+        String.sub authority_and_path 0 authority_end
+      in
+      if authority = "" then false
+      else
+        (* Userinfo ends at the last @; forbidden host code
+           points in what remains fail the parse. *)
+        let host_port =
+          match String.rindex_opt authority '@' with
+          | Some at ->
+              String.sub authority (at + 1)
+                (String.length authority - at - 1)
+          | None -> authority
+        in
+        let valid_port port =
+          port = ""
+          || (String.for_all
+                (fun c -> c >= '0' && c <= '9')
+                port
+              && (match int_of_string_opt port with
+                  | Some value -> value <= 65535
+                  | None -> false))
+        in
+        let valid_ipv6 host =
+          (* Bracketed host: hex groups, at most one ::, an
+             optional trailing IPv4 part. *)
+          let inner =
+            String.sub host 1 (String.length host - 2)
+          in
+          inner <> ""
+          && String.for_all
+               (fun c ->
+                 (c >= '0' && c <= '9')
+                 || (c >= 'a' && c <= 'f')
+                 || (c >= 'A' && c <= 'F')
+                 || List.mem c [ ':'; '.' ])
+               inner
+          && contains_substring inner ":"
+          && (let rec count_double j acc =
+                if j + 1 >= String.length inner then acc
+                else if inner.[j] = ':' && inner.[j + 1] = ':' then
+                  count_double (j + 2) (acc + 1)
+                else count_double (j + 1) acc
+              in
+              count_double 0 0 <= 1)
+          && List.for_all
+               (fun group ->
+                 String.length group <= 4
+                 && (group = ""
+                     || String.for_all
+                          (fun c ->
+                            (c >= '0' && c <= '9')
+                            || (c >= 'a' && c <= 'f')
+                            || (c >= 'A' && c <= 'F'))
+                          group
+                     || contains_substring group "."))
+               (String.split_on_char ':' inner)
+        in
+        let valid_host host =
+          if host = "" then false
+          else if host.[0] = '[' then
+            String.length host >= 3
+            && host.[String.length host - 1] = ']'
+            && valid_ipv6 host
+          else if
+            String.exists
+              (fun c ->
+                c <= ' ' || List.mem c [ '#'; '/'; ':'; '<'; '>'; '?';
+                                         '@'; '['; '\\'; ']'; '^';
+                                         '|'; '%' ])
+              host
+          then false
+          else
+            (* A host whose last label is numeric (decimal or
+               0x hex) must parse as IPv4: 1-4 parts, each in
+               range for its position. *)
+            let labels = String.split_on_char '.' host in
+            let labels =
+              match List.rev labels with
+              | "" :: rest -> List.rev rest
+              | _ -> labels
+            in
+            if labels = [] || List.exists (fun l -> l = "") labels
+            then false
+            else
+              let numeric_label label =
+                label <> ""
+                && (String.for_all
+                      (fun c -> c >= '0' && c <= '9')
+                      label
+                    || (String.length label > 2
+                        && label.[0] = '0'
+                        && (label.[1] = 'x' || label.[1] = 'X')
+                        && String.for_all
+                             (fun c ->
+                               (c >= '0' && c <= '9')
+                               || (c >= 'a' && c <= 'f')
+                               || (c >= 'A' && c <= 'F'))
+                             (String.sub label 2
+                                (String.length label - 2))))
+              in
+              let last = List.hd (List.rev labels) in
+              if not (numeric_label last) then true
+              else if List.length labels > 4 then false
+              else
+                let value label =
+                  if
+                    String.length label > 2 && label.[0] = '0'
+                    && (label.[1] = 'x' || label.[1] = 'X')
+                  then
+                    int_of_string_opt
+                      ("0x"
+                      ^ String.sub label 2 (String.length label - 2))
+                  else int_of_string_opt label
+                in
+                let count = List.length labels in
+                List.for_all
+                  (fun (index, label) ->
+                    numeric_label label
+                    &&
+                    match value label with
+                    | None -> false
+                    | Some v ->
+                        if index = count - 1 then
+                          v < 256 lsl (8 * (4 - count))
+                        else v <= 255)
+                  (List.mapi (fun i l -> (i, l)) labels)
+        in
+        if host_port <> "" && host_port.[0] = '[' then
+          match String.index_opt host_port ']' with
+          | None -> false
+          | Some close ->
+              let host = String.sub host_port 0 (close + 1) in
+              let after =
+                String.sub host_port (close + 1)
+                  (String.length host_port - close - 1)
+              in
+              valid_host host
+              && (after = ""
+                  || (String.length after >= 1 && after.[0] = ':'
+                      && valid_port
+                           (String.sub after 1
+                              (String.length after - 1))))
+        else
+          (match String.rindex_opt host_port ':' with
+           | Some colon ->
+               let host = String.sub host_port 0 colon in
+               let port =
+                 String.sub host_port (colon + 1)
+                   (String.length host_port - colon - 1)
+               in
+               (* A second colon would be inside the host and
+                  fails valid_host. *)
+               valid_host host && valid_port port
+           | None -> valid_host host_port)
+
+let looks_like_url token = parse_http_url (url_candidate token)
 
 let args_have_url args = List.exists looks_like_url args
 
@@ -427,7 +658,7 @@ let parse_powershell_invocation args =
                       Some { tokens; script = Some script }
                   | None -> None)
               | _ -> None)
-          | _ when String.length lower > 9
+          | _ when String.length lower >= 9
                    && (String.sub lower 0 9 = "-command:"
                        || String.sub lower 0 9 = "/command:") ->
               if rest <> [] then None
@@ -453,11 +684,25 @@ let is_dangerous_powershell command =
   | exe :: rest when is_powershell_executable exe -> (
       match parse_powershell_invocation rest with
       | None -> false
-      | Some parsed ->
-          (* Structured lowering is powershell_tree_sitter's;
-             without it the opaque word classification is the
-             upstream fallback path. *)
-          is_dangerous_powershell_words parsed.tokens)
+      | Some parsed -> (
+          (* Structured lowering first: independently lowered
+             literal commands are classified per command, so a
+             dangerous word in a non-head position (echo start
+             <url>) is not flagged; anything else keeps the
+             opaque word classification. *)
+          match parsed.script with
+          | Some script -> (
+              match
+                Codex_shell_lowering.try_parse_powershell_commands
+                  script
+              with
+              | Some commands
+                when powershell_commands_are_independent script
+                       commands ->
+                  List.exists is_dangerous_powershell_literal_words
+                    commands
+              | _ -> is_dangerous_powershell_words parsed.tokens)
+          | None -> is_dangerous_powershell_words parsed.tokens))
   | _ -> false
 
 let split_embedded_cmd_operators token =

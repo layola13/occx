@@ -16305,7 +16305,7 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
   check "interception probes not platform verified round49"
     (not Codex_sandbox_negative_interception_probes.platform_verified
-     && List.length suite49.probes = 77
+     && List.length suite49.probes = 93
         || suite49.variant
            = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16328,7 +16328,7 @@ let () =
      && not Sc.platform_verified);
   check "sandbox negative interception probes expanded round50"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 77
+     && List.length suite49.probes = 93
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16377,7 +16377,7 @@ let () =
      && not Pa.platform_verified);
   check "sandbox negative interception probes expanded round52"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 77
+     && List.length suite49.probes = 93
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16415,7 +16415,7 @@ let () =
         = Some "v");
   check "sandbox negative interception probes expanded round53"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 77
+     && List.length suite49.probes = 93
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16452,7 +16452,7 @@ let () =
      = (Some [], true, Some [ "/w" ], [ "/dr" ], [ "/dw" ]));
   check "sandbox negative interception probes expanded round54"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 77
+     && List.length suite49.probes = 93
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16502,7 +16502,43 @@ let () =
              [ [ "git" ] ]));
   check "sandbox negative interception probes expanded round55"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 77
+     && List.length suite49.probes = 93
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+
+  (* --- round56 dangerous-command boundary --- *)
+  let module Db = Codex_dangerous_command_boundary_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Db.probe_passed then
+        Printf.printf "  dangerous-boundary probe FAILED: %s\n"
+          probe.Db.probe_name)
+    Db.negative_probes;
+  check "dangerous boundary negative probes round56"
+    (List.for_all (fun probe -> probe.Db.probe_passed) Db.negative_probes
+     && Db.negative_probes_pass);
+  check "dangerous boundary counts round56"
+    (Db.deepened_count = 48
+     && List.length Db.negative_probes = 44
+     && not Db.platform_verified);
+  check "structured powershell echo start not dangerous round56"
+    (not
+       (Codex_mount_projection_policy.is_dangerous_command_windows
+          [ "powershell"; "-Command";
+            "echo start https://example.com" ])
+     && Codex_mount_projection_policy.is_dangerous_command_windows
+          [ "powershell"; "-Command"; "start https://example.com" ]);
+  check "url parse acceptance round56"
+    (Codex_mount_projection_policy.looks_like_url "http:example.com"
+     && not
+          (Codex_mount_projection_policy.looks_like_url
+             "https://example.com:99999")
+     && not
+          (Codex_mount_projection_policy.looks_like_url
+             "https://999.999.999.999"));
+  check "sandbox negative interception probes expanded round56"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     && List.length suite49.probes = 93
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 

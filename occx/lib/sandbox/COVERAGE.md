@@ -7637,3 +7637,82 @@ TMPDIR=~/workspace/.tmp-cache/sandbox55 dune build -j2
 selftest 470 checks, all pass (465 + 5 new round-55 checks),
 interception probes 77/77 blocked.  Remaining absent-by-name 0,
 guardian absent-by-name 0, plan-only 0.  No push (integrator).
+
+## Completeness deepening round 56: dangerous-command boundary (2026-12-25)
+
+Census at 117703bb vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the shallow
+production projections at the dangerous-command / exec-policy
+origin boundary under upstream names in
+codex_dangerous_command_boundary_semantics.ml (semantic name,
+688 lines): 48 bodies -- is_dangerous_command.rs 11 (host
+platform, match/for-platform/with-depth with the wrapper-depth
+ceiling failing closed as Other, PowerShell words/literal-words
+matches, executable lookup key with Windows drive/suffix rules
+and empty stem kept, exec/env/trap arms, rm force-option scan),
+windows_dangerous_commands.rs 21 (windows entry order,
+structured independent PowerShell lowering before opaque words,
+independence gate, words/literal-words/classify, CMD body gate
+and segment rules, direct GUI launch, embedded operator split,
+force-delete segments, CMD flag helpers, URL capture + parse,
+basename/executable tables, invocation parsing),
+core exec_policy.rs 16 (origin classification, PowerShell
+origin, commands-for-exec-policy lowering selection, unmatched
+decision with the Windows-managed-without-backend gate,
+managed-restrictions shape, prompt rejection, policy-match,
+banned-prefix table, prompt/forbidden/rejected reason
+derivation with last-of-equal-length tie wins, shlex render,
+default policy path, sandbox-override, child policy reuse).
+44 negative/constraint probes, all pass; platform_verified =
+false.  Upstream allowances kept exactly, never tightened: a
+dangerous word in a non-head position of an independently
+lowered PowerShell command is not flagged, force-delete
+matching is segment-wide (echo Remove-Item -Force matches),
+classify names rundll32/mshta without .exe while direct launch
+accepts both, rm -force matches via the f in the cluster,
+--force=x does not, and an unknown dash flag in a PowerShell
+invocation skips only itself so its separate value becomes the
+bare-word rest (-ExecutionPolicy Bypass -Command ...).
+
+Production deviations fixed: (1) is_dangerous_powershell never
+took the structured path, classifying every script with the
+opaque word rules, so echo start <url> was flagged where
+upstream's independent literal lowering leaves it unflagged;
+now try_parse_powershell_commands + independence gate +
+per-command literal classification, opaque otherwise (pipes,
+alias rebinding and ShellExecute markers stay opaque).
+(2) looks_like_url required an http(s):// substring and
+truncated at the first punctuation/space, accepting
+https://example.com:99999, https://999.999.999.999 and a space
+in the authority while rejecting http:example.com,
+http:///example.com and backslash separators; now the upstream
+regex capture plus WHATWG special-scheme Url::parse acceptance
+(tab/LF/CR stripping, slash/backslash skipping, userinfo,
+port <= 65535, bracketed IPv6, numeric-tail IPv4 validation).
+(3) parse_powershell_invocation required a non-empty attached
+script, dropping -command: where upstream parses the empty
+script to empty tokens.  (4) render_shlex_command quoted a
+NUL-bearing argument where shlex::try_join fails and upstream
+falls back to the plain space join.
+
+Negative interception probes expanded 77 to 93 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): chmod/rmdir of
+the .git/.agents/.aws carve-out directories themselves,
+new-file creation inside each carve-out, python chmod/mkdir
+and dd/install creation in host territory, /var/tmp creation,
+and read-only rename and workspace rmdir, on top of the
+round-49/50/52/53/54/55 seventy-seven.  All 93 blocked in this
+VM under the labelled proc-omitted variant (nested VM refuses
+the /proc mount); environment-unavailable stays an explicit
+skip, never a pass, and platform_verified stays false.  ococ
+overlap registered only: no ococ dangerous-command
+classification code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox56 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r56 selftest exe green;
+selftest 475 checks, all pass (470 + 5 new round-56 checks),
+interception probes 93/93 blocked.  Remaining absent-by-name
+0, guardian absent-by-name 0, plan-only 0.  No push
+(integrator).

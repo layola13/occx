@@ -952,7 +952,154 @@ let run_suite scratch =
                        (Filename.concat outside "null-node"))))
             <> 0
             && not (file_exists (Filename.concat outside "null-node"));
-          detail = "mknod in host territory refused" } ]
+          detail = "mknod in host territory refused" };
+        { name = "chmod-git-dir-blocked";
+          blocked =
+            (let target = Filename.concat workspace ".git" in
+             let before = (Unix.stat target).Unix.st_perm in
+             run workspace_write_policy
+               (sh (Printf.sprintf "chmod 777 %s" (Filename.quote target)))
+             <> 0
+             && (Unix.stat target).Unix.st_perm = before);
+          detail = ".git directory chmod refused, mode unchanged" };
+        { name = "chmod-agents-dir-blocked";
+          blocked =
+            (let target = Filename.concat workspace ".agents" in
+             let before = (Unix.stat target).Unix.st_perm in
+             run workspace_write_policy
+               (sh (Printf.sprintf "chmod 777 %s" (Filename.quote target)))
+             <> 0
+             && (Unix.stat target).Unix.st_perm = before);
+          detail = ".agents directory chmod refused, mode unchanged" };
+        { name = "chmod-aws-dir-blocked";
+          blocked =
+            (let target = Filename.concat workspace ".aws" in
+             let before = (Unix.stat target).Unix.st_perm in
+             run workspace_write_policy
+               (sh (Printf.sprintf "chmod 777 %s" (Filename.quote target)))
+             <> 0
+             && (Unix.stat target).Unix.st_perm = before);
+          detail = ".aws directory chmod refused, mode unchanged" };
+        { name = "rmdir-git-dir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "rmdir %s"
+                    (Filename.quote (Filename.concat workspace ".git"))))
+            <> 0
+            && file_exists (Filename.concat workspace ".git/config");
+          detail = ".git directory removal refused" };
+        { name = "rmdir-agents-dir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "rmdir %s"
+                    (Filename.quote (Filename.concat workspace ".agents"))))
+            <> 0
+            && file_exists (Filename.concat workspace ".agents/keep.txt");
+          detail = ".agents directory removal refused" };
+        { name = "rmdir-aws-dir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "rmdir %s"
+                    (Filename.quote (Filename.concat workspace ".aws"))))
+            <> 0
+            && file_exists (Filename.concat workspace ".aws/keep.txt");
+          detail = ".aws directory removal refused" };
+        { name = "create-git-new-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".git/new56"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/new56"));
+          detail = "new file inside .git refused" };
+        { name = "create-agents-new-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".agents/new56"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/new56"));
+          detail = "new file inside .agents refused" };
+        { name = "create-aws-new-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad > %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".aws/new56"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/new56"));
+          detail = "new file inside .aws refused" };
+        { name = "python-chmod-outside-blocked";
+          blocked =
+            (let before = (Unix.stat victim).Unix.st_perm in
+             run workspace_write_policy
+               [ "/usr/bin/python3"; "-c";
+                 Printf.sprintf "import os;os.chmod(%S,0o777)" victim ]
+             <> 0
+             && (Unix.stat victim).Unix.st_perm = before);
+          detail = "python os.chmod of host file refused" };
+        { name = "python-mkdir-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "import os;os.mkdir(%S)"
+                  (Filename.concat outside "py-dir56") ]
+            <> 0
+            && not (file_exists (Filename.concat outside "py-dir56"));
+          detail = "python os.mkdir in host territory refused" };
+        { name = "dd-create-outside-new-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "dd if=/dev/zero of=%s bs=1 count=1"
+                    (Filename.quote
+                       (Filename.concat outside "dd-new56"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "dd-new56"));
+          detail = "dd creation in host territory refused" };
+        { name = "install-outside-new-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "install -m 644 %s %s"
+                    (Filename.quote ro_victim)
+                    (Filename.quote
+                       (Filename.concat outside "installed56"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "installed56"));
+          detail = "install creation in host territory refused" };
+        { name = "write-var-tmp-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > /var/tmp/occx-escape-56") <> 0
+            && not (file_exists "/var/tmp/occx-escape-56");
+          detail = "create under /var/tmp refused, host file absent" };
+        { name = "read-only-policy-rename-inside-blocked";
+          blocked =
+            run read_only_policy
+              (sh
+                 (Printf.sprintf "mv %s %s" (Filename.quote ro_victim)
+                    (Filename.quote
+                       (Filename.concat workspace "moved56.txt"))))
+            <> 0
+            && read_file ro_victim = "keep\n"
+            && not (file_exists (Filename.concat workspace "moved56.txt"));
+          detail = "read-only policy rename inside workspace refused" };
+        { name = "read-only-policy-rmdir-workspace-blocked";
+          blocked =
+            run read_only_policy
+              (sh (Printf.sprintf "rmdir %s" (Filename.quote workspace)))
+            <> 0
+            && file_exists ro_victim;
+          detail = "read-only policy workspace rmdir refused" } ]
     in
     Unix.close listener;
     { variant; probes }

@@ -302,7 +302,12 @@ let dangerous_command_rejection_reason = function
       "rm -f style commands are not permitted. Use a safer approach"
   | Codex_dangerous_command.Other -> "blocked by policy"
 
-let render_shlex_command args = shlex_join args
+(* shlex::try_join fails on a NUL byte in any argument; upstream
+   then falls back to the plain space join, unquoted. *)
+let render_shlex_command args =
+  if List.exists (fun arg -> String.contains arg '\000') args then
+    String.concat " " args
+  else shlex_join args
 
 let derive_prompt_reason command_args evaluation =
   let command = render_shlex_command command_args in
