@@ -71,7 +71,18 @@ let sqrequest_candidates () =
     | Some p when p <> "" -> [ p ]
     | _ -> []
   in
-  from_env @ [ Filename.concat exe_dir "sqrequest"; "sqrequest" ]
+  (* ococ distribution rule: sqrequest stays a separate
+     program; discovery recognises the plain name and the
+     platform-suffixed name, next to the executable first,
+     then PATH. *)
+  let names =
+    [ "sqrequest"; "sqrequest-linux-x64"; "sqrequest-linux-arm64";
+      "sqrequest-darwin-arm64"; "sqrequest-darwin-x64";
+      "sqrequest-windows-x64.exe" ]
+  in
+  from_env
+  @ List.map (Filename.concat exe_dir) names
+  @ names
 
 let find_sqrequest () =
   let executable p =
@@ -193,8 +204,9 @@ module Sqrequest_transport : TRANSPORT = struct
     | None ->
         Error
           (Transport_error
-             "sqrequest companion binary not found (looked next to the \
-              codex executable, OCCX_SQREQUEST_PATH, PATH)")
+             "sqrequest companion binary not found: place sqrequest \
+              (or sqrequest-linux-x64) next to the codex executable, \
+              put it on PATH, or set OCCX_SQREQUEST_PATH to its path")
     | Some prog -> (
         let stdin_r, stdin_w = Unix.pipe () in
         let stdout_r, stdout_w = Unix.pipe () in

@@ -218,8 +218,9 @@ let connect_sqrequest ~url ~headers =
   | None ->
       Error
         (Codex_api_error.Transport
-           "sqrequest companion binary not found (looked next to the codex \
-            executable, OCCX_SQREQUEST_PATH, PATH)")
+           "sqrequest companion binary not found: place sqrequest \
+            (or sqrequest-linux-x64) next to the codex executable, \
+            put it on PATH, or set OCCX_SQREQUEST_PATH to its path")
   | Some prog -> (
       match to_websocket_url url with
       | None ->

@@ -187,10 +187,17 @@ let feature_enabled ~key ~default =
 (* Top-level web_search (WebSearchMode, default cached):
    disabled/cached/indexed/live spellings only. *)
 let web_search_mode () =
-  match string_value ~section:"" ~key:"web_search" with
+  (* Fully resolved mode bridged by the root config loader
+     (config + -c + --web-search/--search) wins over the raw
+     config.toml spelling. *)
+  match Sys.getenv_opt "OCCX_RESOLVED_WEB_SEARCH" with
   | Some (("disabled" | "cached" | "indexed" | "live") as mode) ->
       Some mode
-  | _ -> None
+  | _ -> (
+      match string_value ~section:"" ~key:"web_search" with
+      | Some (("disabled" | "cached" | "indexed" | "live") as mode) ->
+          Some mode
+      | _ -> None)
 
 (* Top-level developer_instructions: prepended as its own
    part of the second developer message (pass 14 oracle

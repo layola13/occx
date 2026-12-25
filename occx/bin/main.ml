@@ -83,6 +83,8 @@ let session_overrides (m : Clap.matches) =
     | None -> []
   in
   opt "model" "model" @ opt "sandbox_mode" "sandbox_mode"
+  @ opt "web_search" "web_search"
+  @ (if Clap.get_flag m "web_search" then [ ("web_search", Toml.String "live") ] else [])
   @ List.map
       (fun feature -> ("features." ^ feature, Toml.Boolean true))
       (Clap.get_all m "enable")
@@ -109,7 +111,51 @@ let exec_surface path =
   | "codex" :: "exec" :: _ -> true
   | _ -> false
 
+
+(* CLI web-search overrides must reach the provider default
+   tool supply even when config was already cached by an
+   earlier load with different matches: --web-search MODE,
+   --search (live), and -c web_search="MODE" (last wins in
+   that order of specificity: dedicated flag over -c). *)
+let apply_web_search_cli_override (m : Clap.matches) =
+  let valid = function
+    | "disabled" | "cached" | "indexed" | "live" -> true
+    | _ -> false
+  in
+  let from_raw =
+    List.fold_left
+      (fun acc raw ->
+        match String.index_opt raw '=' with
+        | Some i
+          when String.trim (String.sub raw 0 i) = "web_search" ->
+            let v =
+              String.trim
+                (String.sub raw (i + 1) (String.length raw - i - 1))
+            in
+            let v =
+              if
+                String.length v >= 2
+                && (v.[0] = '"' || v.[0] = '\'')
+              then String.sub v 1 (String.length v - 2)
+              else v
+            in
+            if valid v then Some v else acc
+        | _ -> acc)
+      None (Clap.get_all m "raw_overrides")
+  in
+  let mode =
+    match Clap.get_one m "web_search" with
+    | Some v when valid v -> Some v
+    | _ ->
+        if Clap.get_flag m "web_search" then Some "live"
+        else from_raw
+  in
+  match mode with
+  | Some v -> Unix.putenv "OCCX_RESOLVED_WEB_SEARCH" v
+  | None -> ()
+
 let load_config_result (m : Clap.matches) =
+  apply_web_search_cli_override m;
   match !config_cache with
   | Some cached -> cached
   | None ->
@@ -130,6 +176,17 @@ let load_config_result (m : Clap.matches) =
             in
             (match Loader.load_detailed options with
             | Ok result ->
+                (* Bridge the fully resolved web_search mode
+                   (config file + -c overrides + --web-search /
+                   --search session overrides) to the provider
+                   default tool supply, which otherwise only
+                   reads config.toml. Covers exec/TUI/appserver:
+                   all load config through here before a turn. *)
+                (match result.Loader.config.Cfg.web_search with
+                | Some mode ->
+                    Unix.putenv "OCCX_RESOLVED_WEB_SEARCH"
+                      (Cfg.web_search_mode_to_string mode)
+                | None -> ());
                 Ok { home; result; warnings = result.Loader.warnings }
             | Error err ->
                 Error
@@ -959,7 +1016,7 @@ let run_exec (m : Clap.matches) =
   let loaded_ref = ref None in
   let exec_effects : Driver.exec_effects =
     {
-      print_err = (fun s -> prerr_string s);
+      print_err = (fun s -> prerr_string s; flush stderr);
       stdin_is_terminal = (fun () -> Unix.isatty Unix.stdin);
       read_stdin =
         (fun () ->
