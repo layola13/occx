@@ -14792,6 +14792,102 @@ let () =
          && Body33.inner_expression poll_occ = "decision.as_mut()"
      | _ -> false)
 
+module Body34 = Codex_tools.Codex_body_loop_transfer_semantics
+module Body34_core =
+  Codex_tools.Codex_core_body_loop_transfer_semantics
+module Body34_mcp =
+  Codex_tools.Codex_mcp_body_loop_transfer_semantics
+module Body34_tools =
+  Codex_tools.Codex_tools_body_loop_transfer_semantics
+
+let body34_all =
+  Body34_core.all_occurrences @ Body34_mcp.all_occurrences
+  @ Body34_tools.all_occurrences
+
+let () =
+  check "body34 loop-transfer bodied occurrences total 439"
+    (Body34_core.bodied_occurrences
+     + Body34_mcp.bodied_occurrences
+     + Body34_tools.bodied_occurrences = 439
+     && List.length body34_all = 439
+     && List.length Body34_core.all_occurrences = 108
+     && List.length Body34_mcp.all_occurrences = 104
+     && List.length Body34_tools.all_occurrences = 227);
+  check "body34 kind test-file form totals"
+    (Body34.count_kind "break" body34_all = 135
+     && Body34.count_kind "continue" body34_all = 304
+     && Body34.count_test_source body34_all = 57
+     && Body34.count_form "bare" body34_all = 402
+     && Body34.count_form "label" body34_all = 2
+     && Body34.count_form "value" body34_all = 35
+     && Body34.count_with_label body34_all = 2
+     && Body34.count_with_value body34_all = 35);
+  check "body34 labelled break semantics"
+    (match
+       Body34.find
+         ~source:"core/src/tools/executed_tool_calls/seen_ids.rs"
+         ~line:65 Body34_core.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "break 'history" && Body34.is_break occ
+         && Body34.exits_loop occ
+         && not (Body34.next_iteration occ)
+         && Body34.label occ = Some "'history"
+         && Body34.value_expression occ = None
+         && Body34.form occ = "label"
+         && not (Body34.is_test_source occ)
+     | None -> false);
+  check "body34 break value semantics"
+    (match
+       Body34.find
+         ~source:"core/src/unified_exec/process_manager.rs"
+         ~line:1716 Body34_core.all_occurrences
+     with
+     | Some occ ->
+         Body34.is_break occ && Body34.has_value occ
+         && Body34.label occ = None
+         && Body34.value_expression occ
+            = Some "StopReason::OutputClosed"
+         && Body34.form occ = "value"
+         && Body34.run
+              ~check:(fun o -> Body34.count_kind "break" [ o ] = 1)
+              occ
+     | None -> false);
+  check "body34 bare continue skip semantics"
+    (match
+       Body34.find ~source:"rmcp-client/src/utils.rs" ~line:116
+         Body34_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "continue" && Body34.is_continue occ
+         && Body34.next_iteration occ
+         && not (Body34.exits_loop occ)
+         && Body34.is_bare occ && Body34.form occ = "bare"
+         && Body34.value_expression occ = None
+     | None -> false);
+  check "body34 struct-value break semantics"
+    (match
+       Body34.find ~source:"rmcp-client/src/oauth/store_lock.rs"
+         ~line:205 Body34_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body34.value_expression occ
+         = Some
+             "Err(OAuthStoreLockFailure::Timeout { store, path, \
+              acquire_timeout, })"
+     | None -> false);
+  check "body34 default-headers invalid-name continue skip"
+    (let module Http = Codex_tools.Codex_mcp_http_client in
+     let config =
+       Http.server_config ~url:"http://127.0.0.1/mcp"
+         ~http_headers:
+           [ ("x-good", "1"); ("bad name", "2"); ("x:bad", "3");
+             ("", "4"); ("x-bad-value", "a\rb") ]
+         ()
+     in
+     Http.build_default_headers ~client_version:"1.2" config
+     = [ ("user-agent", "codex-mcp-client/1.2"); ("x-good", "1") ])
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

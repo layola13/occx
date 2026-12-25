@@ -1285,12 +1285,11 @@ let is_closed client = client.closed
 (* build_default_headers: user-agent first, then static
    headers, then env headers (blank env values skipped,
    invalid names/values skipped). *)
-let default_headers client =
-  let headers =
-    [ ("user-agent", "codex-mcp-client/" ^ client.client_version) ]
-  in
+let build_default_headers ~client_version config =
+  let headers = [ ("user-agent", "codex-mcp-client/" ^ client_version) ] in
   let add headers (name, value) =
-    if Adapter.header_value_valid value && name <> "" then
+    if Adapter.header_name_valid name && Adapter.header_value_valid value
+    then
       Adapter.headers_insert
         (List.map
            (fun (n, v) -> { Adapter.header_name = n; header_value = v })
@@ -1299,13 +1298,16 @@ let default_headers client =
       |> List.map (fun h -> (h.Adapter.header_name, h.Adapter.header_value))
     else headers
   in
-  let headers = List.fold_left add headers client.config.http_headers in
+  let headers = List.fold_left add headers config.http_headers in
   List.fold_left
     (fun headers (name, env_var) ->
       match Sys.getenv_opt env_var with
       | Some value when trim value <> "" -> add headers (name, value)
       | _ -> headers)
-    headers client.config.env_http_headers
+    headers config.env_http_headers
+
+let default_headers client =
+  build_default_headers ~client_version:client.client_version client.config
 
 let bearer_token client =
   match client.config.bearer_token_env_var with

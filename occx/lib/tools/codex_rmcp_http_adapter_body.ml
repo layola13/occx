@@ -148,6 +148,19 @@ let is_streamable_http_content_type content_type =
   starts_with event_stream_mime_type content_type
   || starts_with json_mime_type content_type
 
+(* HeaderName::from_bytes: a non-empty RFC 7230 token.
+   build_default_headers skips (continue) any static or
+   env header whose name fails this, before the value
+   is even looked at. *)
+let header_name_valid name =
+  name <> ""
+  && String.for_all
+       (fun c ->
+         (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9')
+         || String.contains "!#$%&'*+-.^_`|~" c)
+       name
+
 (* insert_header validates the value as a HeaderValue;
    invalid bytes surface as the mapped client error. *)
 let header_value_valid value =

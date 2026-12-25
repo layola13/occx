@@ -1,5 +1,89 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 34 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, 62,028 remaining); this round bodies the next
+coherent family, the loop-transfer keywords
+[break]/[continue] -- the whole abrupt-transfer
+sub-lens for loops, [return] staying its own lens --
+439 occurrences (break 135, continue 304), exactly
+the round-30 census sub-counts.  Masked census as in
+round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim excerpts;
+636 files), reproducing round 30's [matches!] 703
+and the 70 distinct macro paths exactly as census
+checks.  Test-file 57, production-file 382; 13 of 18
+crates carry any: shell-command 95, core/tools 77,
+rmcp-client 62, git-utils 46, codex-mcp 42,
+code-mode-runtime 34, core/unified_exec 31,
+code-mode-host 16, tools 11, file-watcher 10,
+apply-patch 7, code-mode-protocol 5, file-search 3;
+code-mode, exec-server-protocol, execpolicy,
+ext/goal and file-system none.  Forms: bare 402,
+[break] with a value expression 35 ([continue]
+never carries one), labelled 2 (both
+[break 'history] in seen_ids.rs, the census's only
+labelled loop); terminators [;] 388, match/select
+arm [,] 48, block-end [}] 3.  Verbatim full-text
+presence in prior body text: 412 of 439 already
+present, but 402 of those are the bare keywords
+themselves, present trivially, and re-bodied here
+so the cluster denominator closes.  This round
+bodies all 439 semantic 1:1 (source, line, kind,
+transfer text verbatim with whitespace collapsed,
+terminator excluded; shared core
+codex_body_loop_transfer_semantics.ml derives
+[label]/[value_expression]/[form],
+[exits_loop]/[next_iteration]; host effects via
+run's check callback):
+- codex_core_body_loop_transfer_semantics.ml (139):
+  core/tools + core/unified_exec 108 (break 36,
+  continue 72, test-file 9).
+- codex_mcp_body_loop_transfer_semantics.ml (136):
+  codex-mcp + rmcp-client 104 (break 30, continue
+  74, test-file 14).
+- codex_tools_body_loop_transfer_semantics.ml
+  (257): remaining crates 227 (break 69, continue
+  158, test-file 34; shell-command 95, git-utils
+  46, code-mode-runtime 34, code-mode-host 16,
+  tools 11, file-watcher 10, apply-patch 7,
+  code-mode-protocol 5, file-search 3).
+Recount after this round: break/continue absent 0
+of 439; body primary-lens remaining 61,589 of
+64,250 registered by lens (let 21,822, macro
+11,181, if 4,867, match 1,502, for-loop 1,233,
+while 117, loop 101, return 2,197, break 0,
+continue 0, [?] 5,795, [.await] 6,995, async
+block 719, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and the
+unpartitioned expression-statement layer from
+round 30.  Note the macro remainder still contains
+the assert-family occurrences already bodied as
+test assertion steps in earlier rounds, not
+subtracted, since this census registers
+occurrences, not renamed-body equivalence.
+Production deviation found and fixed: rmcp-client
+utils.rs build_default_headers [continue]-skips any
+static/env header whose name fails
+HeaderName::from_bytes (utils.rs:116,141) before
+checking the value -- codex_mcp_http_client
+default_headers only rejected the empty name, so
+names with spaces/colons were inserted and sent;
+Adapter.header_name_valid (RFC 7230 token) now
+gates the insert, and the pure
+build_default_headers is split out of
+default_headers for the selftest.  Sampled transfer
+decisions (seen_ids 'history budget break,
+process_manager StopReason break values,
+file-watcher channel-closed breaks) already match
+production bodies.  ococ overlap: ococ is OCaml
+with no Rust [break]/[continue] surface;
+registered only, no replacement.  Selftest +7
+checks added (1,575 total).
+
 Completeness deepening round 33 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769
