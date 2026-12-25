@@ -6189,3 +6189,87 @@ copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Literal details are key names,
 argv words and counts only, one fixture test-token
 value redacted.
+
+## Completeness deepening round 36: live-test helper-body control-flow/branching surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-35 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator and conversion/ownership
+surfaces, but no round extracted how the 141 helper
+fns themselves branch -- the command/backend dispatch
+chains of the two scenario helpers, the polling loops
+that wait for socket/output, and the let-else early
+exits that skip unparseable lines.  Independently
+re-extracted from upstream 52baeae over all 67
+live-test .rs files (string/comment/raw-string aware,
+nested fn bodies excluded from their parent and
+counted in their own row, closure bodies included;
+the fn census reconciles exactly 565 = 424 cases +
+141 helpers, the row set and order equal the round-20
+Helper_fn set and the round-35 rows with async
+agreement): 343 entries in 47 helpers, 94 branching
+nowhere in-body.  Async-led: 30 of 55 async helpers
+carry entries against 17 of 86 sync.  Domains
+integration 285/30, exec 46/10, support 8/4, doctor
+4/3; 39 files define helpers, 21 carry entries; max
+120 in daemon_startup, then worktree_start_and_fork
+64 -- the two scenario helpers hold 184 of the 343.
+If 193 in 34 (subject command 36, matches 15, Some
+14, backend 8, cfg 6; flags has-else 74, and 34,
+else-if 33, negated 23, let 15, or 12; else
+reconciles 88 = 74 has-else + 14 let-else), For 25
+in 14 (17 array-literal iterables, 9 tuple patterns),
+While 9 in 7 (negated polls, 3 while-let drains),
+Loop 10 in 7 none labelled, Continue 24 in 5, Break
+4 in 2 none labelled/valued, Match 15 in 10 (39 arms,
+2/3/4 split 8/5/2), Matches_macro 23 in 6
+(literal+alt 11, Ok 4, one Ok+guard), Guard_if 3 in 2
+(2 select! branch guards, 1 matches! pattern guard;
+no match arm guard), Return 23 in 18 (Ok 18, none at
+depth 0), Let_else 14 in 8 (Some 9, Ok 4, one
+array-pattern; diverge continue 6, return/break 3
+each).  Subjects command 47, empty 38, Some 27, Ok
+24, array-literal 17, matches 15; 83 distinct
+subjects, 58 distinct details, detail empty 126;
+brace depths 0/1/2 = 96/107/55, >=4 x64, max 8.
+Outside the taxonomy, counted: [?] 580 in 100 (80
+[.await?], round 32 prose census), else 88 (encoded),
+&& 54 / || 33, => 54 (39 match arms, 14 select!
+branches, 1 insta settings), let 588 in 113, one
+impl-for header (impl Drop for StopDaemon inside
+worktree_start_and_fork, excluded -- not a loop);
+zero census labelled loop/break/continue, match arm
+guard, return at depth 0.  Deepened in
+codex_cli_live_test_helper_control_flow_surface (885
+lines, typed kind/domain variants, wired into
+codex_cli_selftest; selftest total 1,482 + 22 = 1,504
+checks, 0 failures; dune build -j 2, isolated build
+dir + TMPDIR=~/workspace/.tmp-cache).  Goldens pin
+every aggregate, the exact round-20/round-35 row-set
+and order equality and async agreement, per-domain
+splits, flag shapes, depth distribution and overlaps.
+
+Recheck of rounds 26/32 against this extractor
+(registered, earlier rounds not rewritten): every
+count they registered for this surface reproduces
+exactly -- round 32's [?] 580 in 100, [.await?] 80,
+early return 23 in 18, matches! 23 in 6, is_some 1,
+is_none 2, is_empty 17 in 8, map_err 5 in 3, and
+round 26's select! 7 in 5 (whose 2 branch guards this
+round registers as Guard_if).  The one form earlier
+prose did not separate is let-else 14, previously
+inside the else total.  No漏登记 found.  No
+production deviation found this round.  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper control-flow data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Subjects/details are
+identifier heads, flags and counts only.

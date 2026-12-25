@@ -3337,5 +3337,12 @@ let () =
         ok)
     (Live_test_helper_conversion_surface
      .live_helper_conversion_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper control flow surface: " ^ name)
+        ok)
+    (Live_test_helper_control_flow_surface
+     .live_helper_control_flow_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
