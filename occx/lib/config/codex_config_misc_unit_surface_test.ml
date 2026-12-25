@@ -289,7 +289,8 @@ let () =
         in
         [
           ( "[application.network]\nenabled = 'true'\n",
-            "invalid type for `application.network.enabled`" );
+            "invalid type: string \"true\", expected a boolean for \
+             `application.network.enabled`" );
           ( "[application.network]\nallowed_domains = ['example.com']\n",
             "unknown field `allowed_domains` in application.network" );
           ( "[application.network.domains]\n'example.com' = 'prompt'\n",
@@ -572,7 +573,8 @@ let () =
            "application.storage.projectless_workspace_root must be an \
             absolute path" );
          ( "[application.storage]\ndefault_project_parent = false\n",
-           "invalid type for `application.storage.default_project_parent`" );
+           "invalid type: boolean `false`, expected a string for \
+            `application.storage.default_project_parent`" );
          ( "[application.storage]\ndefault_project_parent = \
             '${HOME}/Codex'\n",
            "application.storage.default_project_parent must be an \
@@ -751,7 +753,7 @@ let () =
        "[in_app_browser]\nallow_external_browser_settings_import = true\n"
      in
      List.for_all
-       (fun invalid ->
+       (fun (invalid, unexpected) ->
          let contents =
            "[in_app_browser]\nallow_external_browser_settings_import = "
            ^ invalid ^ "\n"
@@ -759,9 +761,9 @@ let () =
          (match Typed.validate_requirements_toml (parse contents) with
          | Error e ->
              e
-             = "invalid type for \
-                `in_app_browser.allow_external_browser_settings_import`, \
-                expected a boolean"
+             = "invalid type: " ^ unexpected
+               ^ ", expected a boolean for \
+                  `in_app_browser.allow_external_browser_settings_import`"
          | Ok () -> false)
          &&
          match
@@ -784,11 +786,17 @@ let () =
          | Error e ->
              Req.composition_error_to_string e
              = "failed to parse requirements layer enterprise-managed \
-                requirements Invalid (invalid): invalid type for \
-                `in_app_browser.allow_external_browser_settings_import`, \
-                expected a boolean"
+                requirements Invalid (invalid): invalid type: "
+               ^ unexpected
+               ^ ", expected a boolean for \
+                  `in_app_browser.allow_external_browser_settings_import`"
          | Ok _ -> false)
-       [ "'false'"; "1"; "[]"; "{}" ])
+       [
+         ("'false'", "string \"false\"");
+         ("1", "integer `1`");
+         ("[]", "sequence");
+         ("{}", "map");
+       ])
 
 
 (* ---------- browser/computer/bedrock ---------- *)
@@ -815,27 +823,27 @@ let () =
 
   check "webmcp_requirements_reject_non_booleans"
     (List.for_all
-       (fun value ->
+       (fun (value, unexpected) ->
          match
            Typed.validate_requirements_toml
              (parse ("[browser_use]\nallow_webmcp = " ^ value ^ "\n"))
          with
          | Error e ->
              e
-             = "invalid type for `browser_use.allow_webmcp`, expected a \
-                boolean"
+             = "invalid type: " ^ unexpected
+               ^ ", expected a boolean for `browser_use.allow_webmcp`"
          | Ok () -> false)
-       [ "\"true\""; "1"; "[]" ]
+       [ ("\"true\"", "string \"true\""); ("1", "integer `1`"); ("[]", "sequence") ]
      && valid "[browser_use]\nallow_webmcp = true\n"
      && valid "[browser_use]\nallow_webmcp = false\n"
      && invalid_exact "browser_use = true\n"
-          "invalid type for `browser_use`, expected a table"
+          "invalid type: boolean `true`, expected a table for `browser_use`"
      && List.for_all
           (fun key ->
             invalid_exact
               ("[browser_use]\n" ^ key ^ " = 'yes'\n")
-              ("invalid type for `browser_use." ^ key
-             ^ "`, expected a boolean"))
+              ("invalid type: string \"yes\", expected a boolean for \
+                `browser_use." ^ key ^ "`"))
           [
             "bypass_network_sandbox_policy";
             "allow_history_access";
@@ -993,14 +1001,12 @@ let () =
                `browser_use.origins.https://example.com.access`, \
                expected `allow` or `deny`" );
             ( "[browser_use.default_origin_policy]\ndownloads = 1\n",
-              "invalid type for \
-               `browser_use.default_origin_policy.downloads`, expected \
-               a string" );
+              "invalid type: integer `1`, expected a string for \
+               `browser_use.default_origin_policy.downloads`" );
             ( "[browser_use.default_origin_policy]\n\
                access_approval_lifetime = 1\n",
-              "invalid type for \
-               `browser_use.default_origin_policy.\
-               access_approval_lifetime`, expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `browser_use.default_origin_policy.access_approval_lifetime`" );
           ]
      && valid
           "[browser_use.default_origin_policy]\nfuture_key = 'x'\n");

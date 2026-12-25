@@ -274,11 +274,11 @@ let () =
           [
             ( "[otel]\ntypo = true\n", "unknown field `typo` in otel" );
             ( "otel = 1\n",
-              "invalid type for `otel`, expected a table" );
+              "invalid type: integer `1`, expected a table for `otel`" );
             ( "[otel]\nheaders_helper = 1\n",
-              "invalid type for `otel.headers_helper`, expected a string" );
+              "invalid type: integer `1`, expected a string for `otel.headers_helper`" );
             ( "[otel]\nenvironment = 1\n",
-              "invalid type for `otel.environment`, expected a string" );
+              "invalid type: integer `1`, expected a string for `otel.environment`" );
             ( "[otel]\nheaders_helper_refresh_interval_ms = 0\n",
               "invalid value: integer `0`, expected a nonzero u64 for \
                `otel.headers_helper_refresh_interval_ms`" );
@@ -290,15 +290,16 @@ let () =
                `otel.headers_helper_refresh_interval_ms`, expected a \
                nonzero u64" );
             ( "[otel]\nlog_sse_deltas = 'yes'\n",
-              "invalid type for `otel.log_sse_deltas`, expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `otel.log_sse_deltas`" );
             ( "[otel]\nlog_user_prompt = 1\n",
-              "invalid type for `otel.log_user_prompt`, expected a boolean" );
+              "invalid type: integer `1`, expected a boolean for `otel.log_user_prompt`" );
             ( "[otel]\nlog_agent_responses = 'yes'\n",
-              "invalid type for `otel.log_agent_responses`, expected a \
-               boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `otel.log_agent_responses`" );
             ( "[otel]\nlog_guardian_assessments = 1\n",
-              "invalid type for `otel.log_guardian_assessments`, expected \
-               a boolean" );
+              "invalid type: integer `1`, expected a boolean for \
+               `otel.log_guardian_assessments`" );
             ( "[otel]\nexporter = 'bogus'\n",
               "unknown variant `bogus` for `otel.exporter`, expected \
                `none`, `gateway`, `statsig`, `otlp-http` or `otlp-grpc`" );
@@ -323,16 +324,16 @@ let () =
                `otel.metrics_exporter.otlp-http.headers.auth`, expected a \
                string" );
             ( "[otel]\nspan_attributes = { k = 1 }\n",
-              "invalid type for `otel.span_attributes.k`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `otel.span_attributes.k`" );
             ( "[otel]\nresource_attributes = 'x'\n",
-              "invalid type for `otel.resource_attributes`, expected a \
-               table" );
+              "invalid type: string \"x\", expected a table for \
+               `otel.resource_attributes`" );
             ( "[otel.tracestate.managed]\ntenant = 1\n",
-              "invalid type for `otel.tracestate.managed.tenant`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `otel.tracestate.managed.tenant`" );
             ( "[otel]\ntool_result = 1\n",
-              "invalid type for `otel.tool_result`, expected a table" );
+              "invalid type: integer `1`, expected a table for `otel.tool_result`" );
             ( "[otel.tool_result]\nmax_bytes = -1\n",
               "invalid type for `otel.tool_result.max_bytes`, expected a \
                nonnegative integer" );
@@ -377,21 +378,21 @@ let () =
                   `cli_auth_credentials_store`, expected `file`, \
                   `keyring`, `auto`, `ephemeral`" );
                ( "cli_auth_credentials_store = 1\n",
-                 "invalid type for `cli_auth_credentials_store`, expected \
-                  a string" );
+                 "invalid type: integer `1`, expected a string for \
+                  `cli_auth_credentials_store`" );
                ( "enforce_residency = 'eu'\n",
                  "unknown variant `eu` for `enforce_residency`, expected \
                   `us`" );
                ( "enforce_residency = 1\n",
-                 "invalid type for `enforce_residency`, expected a string" );
+                 "invalid type: integer `1`, expected a string for `enforce_residency`" );
                ( "allowed_login_methods = ['sso']\n",
                  "unknown variant `sso` for `allowed_login_methods`" );
                ( "allowed_login_methods = [1]\n",
-                 "invalid type for `allowed_login_methods`, expected a \
-                  list of strings" );
+                 "invalid type: integer `1`, expected a string for \
+                  `allowed_login_methods`" );
                ( "allowed_login_methods = 'chatgpt'\n",
-                 "invalid type for `allowed_login_methods`, expected a \
-                  list of strings" );
+                 "invalid type: string \"chatgpt\", expected a list of strings for \
+                  `allowed_login_methods`" );
              ]
     | Error _ -> false);
   check "allow_managed_hooks_only_false_is_still_configured"
@@ -428,20 +429,22 @@ let () =
      && List.for_all
           (fun (src, message) -> invalid_exact src message)
           [
-            ("permissions = 7\n", "invalid type for `permissions`, expected a table");
+            ("permissions = 7\n", "invalid type: integer `7`, expected a table for \
+                                   `permissions`");
             ( "[permissions]\nbuild = 7\n",
-              "invalid type for `permissions.build`, expected a table" );
+              "invalid type: integer `7`, expected a table for `permissions.build`" );
             ( "[permissions.build]\ndescription = 1\n",
-              "invalid type for `permissions.build.description`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.build.description`" );
             ( "[permissions.build]\nextends = true\n",
-              "invalid type for `permissions.build.extends`, expected a string" );
+              "invalid type: boolean `true`, expected a string for \
+               `permissions.build.extends`" );
             ( "[permissions.build.workspace_roots]\n'/work' = 'yes'\n",
               "invalid type for `permissions.build.workspace_roots./work`, \
                expected a boolean" );
             ( "[permissions.build]\nworkspace_roots = 7\n",
-              "invalid type for `permissions.build.workspace_roots`, expected \
-               a table" );
+              "invalid type: integer `7`, expected a table for \
+               `permissions.build.workspace_roots`" );
             ( "[permissions.build.filesystem]\n'/work' = 'execute'\n",
               "unknown variant `execute` for \
                `permissions.build.filesystem./work`, expected one of `read`, \
@@ -455,11 +458,11 @@ let () =
                `permissions.build.filesystem.glob_scan_max_depth`, expected a \
                nonnegative integer" );
             ( "[permissions.build.network]\nenabled = 'yes'\n",
-              "invalid type for `permissions.build.network.enabled`, expected \
-               a boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `permissions.build.network.enabled`" );
             ( "[permissions.build.network]\nproxy_url = 7\n",
-              "invalid type for `permissions.build.network.proxy_url`, \
-               expected a string" );
+              "invalid type: integer `7`, expected a string for \
+               `permissions.build.network.proxy_url`" );
             ( "[permissions.build.network]\nmode = 'open'\n",
               "unknown variant `open` for `permissions.build.network.mode`, \
                expected `limited`, `full`" );
@@ -468,9 +471,8 @@ let () =
                `permissions.build.network.domains.a.test`, expected one of \
                `allow`, `deny`" );
             ( "[permissions.build.network.unix_sockets]\n'/tmp/x' = 1\n",
-              "invalid type for \
-               `permissions.build.network.unix_sockets./tmp/x`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.build.network.unix_sockets./tmp/x`" );
             ( "[permissions.build.network.mitm]\nversion = 256\n",
               "invalid value: integer `256`, expected u8 for \
                `permissions.build.network.mitm.version`" );
@@ -480,9 +482,8 @@ let () =
                permissions.build.network.mitm.hooks.h" );
             ( "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\n\
                methods = 'GET'\npath_prefixes = ['/']\naction = ['a']\n",
-              "invalid type for \
-               `permissions.build.network.mitm.hooks.h.methods`, expected a \
-               list of strings" );
+              "invalid type: string \"GET\", expected a list of strings for \
+               `permissions.build.network.mitm.hooks.h.methods`" );
             ( "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\n\
                methods = ['GET']\npath_prefixes = ['/']\nports = [70000]\n\
                action = ['a']\n",
@@ -499,22 +500,20 @@ let () =
                permissions.build.network.mitm.actions.a" );
             ( "[permissions.build.network.mitm.actions.a]\n\
                strip_request_headers = 'x-a'\n",
-              "invalid type for \
-               `permissions.build.network.mitm.actions.a.\
-               strip_request_headers`, expected a list of strings" );
+              "invalid type: string \"x-a\", expected a list of strings for \
+               `permissions.build.network.mitm.actions.a.strip_request_headers`" );
             ( "[[permissions.build.network.mitm.actions.a.\
                inject_request_headers]]\nname = 7\n",
-              "invalid type for \
-               `permissions.build.network.mitm.actions.a.\
-               inject_request_headers.name`, expected a string" );
+              "invalid type: integer `7`, expected a string for \
+               `permissions.build.network.mitm.actions.a.inject_request_headers.name`" );
             ( "[[permissions.build.network.mitm.actions.a.\
                inject_request_headers]]\nbogus = 1\n",
               "unknown field `bogus` in \
                permissions.build.network.mitm.actions.a.\
                inject_request_headers" );
             ( "[permissions.credentials]\nmask_files = 'yes'\n",
-              "invalid type for `permissions.credentials.mask_files`, \
-               expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `permissions.credentials.mask_files`" );
             ( "[permissions.credentials]\nfiles = {path = '/t'}\n",
               "invalid type for `permissions.credentials.files`, expected a \
                list" );
@@ -527,14 +526,14 @@ let () =
               "unknown field `bogus` in permissions.credentials.files" );
             ( "[permissions.build.credentials]\n\
                files = [{path = '/t', extract = 7, url_prefixes = []}]\n",
-              "invalid type for `permissions.build.credentials.files.extract`, \
-               expected a string" );
+              "invalid type: integer `7`, expected a string for \
+               `permissions.build.credentials.files.extract`" );
             ( "[permissions.filesystem]\ndeny_read = '/secret'\n",
-              "invalid type for `permissions.filesystem.deny_read`, expected \
-               a list of strings" );
+              "invalid type: string \"/secret\", expected a list of strings for \
+               `permissions.filesystem.deny_read`" );
             ( "[permissions.filesystem]\ndeny_read = [7]\n",
-              "invalid type for `permissions.filesystem.deny_read`, expected \
-               a list of strings" );
+              "invalid type: integer `7`, expected a string for \
+               `permissions.filesystem.deny_read`" );
             (* round 22 mitm payload pin *)
             ("[permissions.build.network.mitm]\nversion = 1\n",
               "unsupported network.mitm.version 1" );
@@ -551,7 +550,8 @@ let () =
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\n",
               "missing field `region` in permissions.build.network.mitm.actions.a.aws_sigv4" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 7\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\n",
-              "invalid type for `permissions.build.network.mitm.actions.a.aws_sigv4.placeholder_access_key_id`, expected a string" );
+              "invalid type: integer `7`, expected a string for \
+               `permissions.build.network.mitm.actions.a.aws_sigv4.placeholder_access_key_id`" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\nbogus = 1\n",
               "unknown field `bogus` in permissions.build.network.mitm.actions.a.aws_sigv4" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = 'AK'\nsecret_access_key = {file = '/trusted/secret'}\n",
@@ -569,7 +569,8 @@ let () =
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\nmax_body_bytes = -1\n",
               "invalid type for `permissions.build.network.mitm.actions.a.aws_sigv4.max_body_bytes`, expected a nonnegative integer" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a]\naws_sigv4 = 42\n",
-              "invalid type for `permissions.build.network.mitm.actions.a.aws_sigv4`, expected a table" );
+              "invalid type: integer `42`, expected a table for \
+               `permissions.build.network.mitm.actions.a.aws_sigv4`" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\n",
               "missing field `replacements` in permissions.build.network.mitm.actions.a.body_secret_substitution" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nbogus = 1\nreplacements = [{placeholder = 'codex-secret-0123456789abcdef', secret = {env_var = 'S'}}]\n",
@@ -579,7 +580,8 @@ let () =
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'p'}]\n",
               "missing field `secret` in permissions.build.network.mitm.actions.a.body_secret_substitution.replacements" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 7, secret = {env_var = 'S'}}]\n",
-              "invalid type for `permissions.build.network.mitm.actions.a.body_secret_substitution.replacements.placeholder`, expected a string" );
+              "invalid type: integer `7`, expected a string for \
+               `permissions.build.network.mitm.actions.a.body_secret_substitution.replacements.placeholder`" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'p', secret = {env_var = 'S'}, bogus = 1}]\n",
               "unknown field `bogus` in permissions.build.network.mitm.actions.a.body_secret_substitution.replacements" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'p', secret = {file = 7}}]\n",
@@ -587,7 +589,8 @@ let () =
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nport = -1\nreplacements = [{placeholder = 'codex-secret-0123456789abcdef', secret = {env_var = 'S'}}]\n",
               "invalid value: integer `-1`, expected u16 for `permissions.build.network.mitm.actions.a.body_secret_substitution.port`" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a]\nbody_secret_substitution = 42\n",
-              "invalid type for `permissions.build.network.mitm.actions.a.body_secret_substitution`, expected a table" );
+              "invalid type: integer `42`, expected a table for \
+               `permissions.build.network.mitm.actions.a.body_secret_substitution`" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a', 'b']\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\n[permissions.build.network.mitm.actions.b.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\n",
               "network.mitm.hooks.h must select at most one AWS signing action" );
             ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a', 'b']\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'codex-secret-0123456789abcdef', secret = {env_var = 'S'}}]\n[permissions.build.network.mitm.actions.b.body_secret_substitution]\nreplacements = [{placeholder = 'codex-secret-0123456789abcdef', secret = {env_var = 'S'}}]\n",
@@ -640,16 +643,15 @@ let () =
             );
             ( "[otel.exporter.otlp-http]\nendpoint = 'https://x'\n\
                tls = {ca-certificate = 1}\n",
-              "invalid type for \
-               `otel.exporter.otlp-http.tls.ca-certificate`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `otel.exporter.otlp-http.tls.ca-certificate`" );
             ( "[otel.exporter.otlp-http]\n",
               "missing field `endpoint` in `otel.exporter.otlp-http`" );
             ( "[gateway]\nname = 1\n",
-              "invalid type for `gateway.name`, expected a string" );
+              "invalid type: integer `1`, expected a string for `gateway.name`" );
             ( "[gateway]\nrequires_openai_auth = 'yes'\n",
-              "invalid type for `gateway.requires_openai_auth`, expected \
-               a boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `gateway.requires_openai_auth`" );
             ( "[gateway]\nauth = 1\n",
               "invalid type: integer `1`, expected struct GatewayAuth" );
             ( "[config_server]\noauth = 1\n",
@@ -662,8 +664,8 @@ let () =
                expected a nonnegative integer" );
             ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'mcp_tool'\n\
                tool = 't'\ninput = 1\n",
-              "invalid type for `hooks.PreToolUse.hooks.input`, expected \
-               a table" );
+              "invalid type: integer `1`, expected a table for \
+               `hooks.PreToolUse.hooks.input`" );
             ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'mcp_tool'\n\
                server = 's'\nonFailure = 'bogus'\n",
               "unknown variant `bogus` for \
@@ -680,8 +682,8 @@ let () =
               "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[network_proxy]\nheader_injections = \
                [{methods = 'GET', path_prefixes = [], headers = {}}]\n",
-              "invalid type for `network_proxy.header_injections.methods`, \
-               expected a list of strings" );
+              "invalid type: string \"GET\", expected a list of strings for \
+               `network_proxy.header_injections.methods`" );
             ( "[network_proxy]\nheader_injections = \
                [{host = 'a.test', path_prefixes = [], \
                headers = {x = 1}}]\n",
@@ -690,16 +692,16 @@ let () =
                string" );
             ( "[network_proxy]\nheader_injections = [{host = 1, \
                methods = [], path_prefixes = []}]\n",
-              "invalid type for `network_proxy.header_injections.host`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `network_proxy.header_injections.host`" );
             ( "[network_proxy]\nheader_injections = [{}]\n",
               "missing field `host` in network_proxy.header_injections" );
             ( "[permissions.credentials]\nfiles = [{extract = 1}]\n",
-              "invalid type for `permissions.credentials.files.extract`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.credentials.files.extract`" );
             ( "[permissions.credentials]\nfiles = [{path = 1}]\n",
-              "invalid type for `permissions.credentials.files.path`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.credentials.files.path`" );
             ( "[permissions.build.network.mitm]\nversion = 2\n\
                [permissions.build.network.mitm.actions.a.aws_sigv4]\n\
                placeholder_access_key_id = 'M'\nport = 70000\n",
@@ -728,8 +730,8 @@ let () =
                `permissions.build.network.mitm.hooks.h.query.q`, \
                expected a list of strings" );
             ( "[model_providers.p.auth]\nargs = 'x'\n",
-              "invalid type for `model_providers.p.auth.args`, expected a \
-               list of strings" );
+              "invalid type: string \"x\", expected a list of strings for \
+               `model_providers.p.auth.args`" );
             ( "[model_providers.p.aws.credential_export]\n\
                timeout_ms = 0\n",
               "invalid type for \
@@ -741,17 +743,17 @@ let () =
             ( "[model_providers.p.gateway_oauth]\n\
                authorization_url = 'https://a'\n\
                token_url = 'https://t'\nscopes = 'x'\n",
-              "invalid type for `model_providers.p.gateway_oauth.scopes`, \
-               expected a list of strings" );
+              "invalid type: string \"x\", expected a list of strings for \
+               `model_providers.p.gateway_oauth.scopes`" );
             ( "allowed_approval_policies = [{granular = \
                {rules = true, skill_approval = 'x'}}]\n",
-              "invalid type for `granular.skill_approval`, expected a \
-               boolean" );
+              "invalid type: string \"x\", expected a boolean for \
+               `granular.skill_approval`" );
             ( "allowed_approval_policies = [{granular = \
                {sandbox_approval = true, rules = true, \
                request_permissions = 1}}]\n",
-              "invalid type for `granular.request_permissions`, expected \
-               a boolean" );
+              "invalid type: integer `1`, expected a boolean for \
+               `granular.request_permissions`" );
             ( "remote_sandbox_config = [{allowed_sandbox_modes = \
                ['bogus']}]\n",
               "unknown variant `bogus` for `allowed_sandbox_modes`" );
@@ -779,37 +781,38 @@ let () =
           [
             ( "allow_appshots = 'yes'\nnetwork_proxy = {}\n\
                experimental_network = {}\n",
-              "invalid type for `allow_appshots`, expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for `allow_appshots`" );
             ( "network_proxy = {}\nexperimental_network = {}\n\
                allow_appshots = 'yes'\n",
               "duplicate field `network` in requirements.toml \
                (network_proxy / experimental_network)" );
             ( "network_proxy = {enabled = 'yes'}\n\
                experimental_network = {}\n",
-              "invalid type for `network_proxy.enabled`, expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `network_proxy.enabled`" );
             ( "network_proxy = {}\n\
                experimental_network = {enabled = 'yes'}\n",
               "duplicate field `network` in requirements.toml \
                (network_proxy / experimental_network)" );
             ( "[features]\nx = 'y'\n[feature_requirements]\n",
-              "invalid type for `features.x`, expected a boolean" );
+              "invalid type: string \"y\", expected a boolean for `features.x`" );
             ( "features = {}\nfeature_requirements = {}\n\
                allow_appshots = 'yes'\n",
               "duplicate field `features` in requirements.toml" );
             ( "allowed_approval_policies = [{granular = {rules = 'x', \
                sandbox_approval = 'y', mcp_elicitations = true}}]\n",
-              "invalid type for `granular.rules`, expected a boolean" );
+              "invalid type: string \"x\", expected a boolean for `granular.rules`" );
             ( "allowed_approval_policies = [{granular = \
                {sandbox_approval = 'y', rules = 'x', \
                mcp_elicitations = true}}]\n",
-              "invalid type for `granular.sandbox_approval`, expected a \
-               boolean" );
+              "invalid type: string \"y\", expected a boolean for \
+               `granular.sandbox_approval`" );
             ( "[auto_review]\nrequired_on_models = 'x'\nignore_rules = 'y'\n",
-              "invalid type for `auto_review.required_on_models`, expected \
-               a list of strings" );
+              "invalid type: string \"x\", expected a list of strings for \
+               `auto_review.required_on_models`" );
             ( "[auto_review]\nignore_rules = 'y'\nrequired_on_models = 'x'\n",
-              "invalid type for `auto_review.ignore_rules`, expected a \
-               list of strings" );
+              "invalid type: string \"y\", expected a list of strings for \
+               `auto_review.ignore_rules`" );
             ( "remote_sandbox_config = [{allowed_sandbox_modes = \
                ['bogus'], hostname_patterns = 'x'}]\n",
               "unknown variant `bogus` for `allowed_sandbox_modes`" );
@@ -822,14 +825,17 @@ let () =
               "unknown field `bogus` in application" );
             ( "[application.network]\nenabled = 'yes'\n[application]\n\
                bogus = 1\n",
-              "invalid type for `application.network.enabled`" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `application.network.enabled`" );
             ( "[application.network]\nbogus = 1\nenabled = 'yes'\n",
               "unknown field `bogus` in application.network" );
             ( "[application.network]\nenabled = 'yes'\nbogus = 1\n",
-              "invalid type for `application.network.enabled`" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `application.network.enabled`" );
             ( "[application.network]\nenabled = 'yes'\n\
                domains = {'a.test' = 'bogus'}\n",
-              "invalid type for `application.network.enabled`" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `application.network.enabled`" );
             ( "[application.network]\ndomains = {'a.test' = 'bogus'}\n\
                enabled = 'yes'\n",
               "unknown variant `bogus` for \
@@ -848,24 +854,25 @@ let () =
               "unknown field `bogus` in application.storage" );
             ( "[application.storage]\ndefault_project_parent = 1\n\
                bogus = 1\n",
-              "invalid type for `application.storage.default_project_parent`" );
+              "invalid type: integer `1`, expected a string for \
+               `application.storage.default_project_parent`" );
             ( "application = {storage = 1}\n",
-              "invalid type for `application.storage`, expected a table" );
+              "invalid type: integer `1`, expected a table for `application.storage`" );
             ( "[browser_use]\nallow_webmcp = 'x'\n\
                allow_history_access = 'y'\n",
-              "invalid type for `browser_use.allow_webmcp`, expected a \
-               boolean" );
+              "invalid type: string \"x\", expected a boolean for \
+               `browser_use.allow_webmcp`" );
             ( "[browser_use]\nallow_history_access = 'y'\n\
                allow_webmcp = 'x'\n",
-              "invalid type for `browser_use.allow_history_access`, \
-               expected a boolean" );
+              "invalid type: string \"y\", expected a boolean for \
+               `browser_use.allow_history_access`" );
             ( "[browser_use.extension]\nrequest_headers = 'x'\n\
                [browser_use]\nallow_webmcp = 'x'\n",
               "invalid type for `browser_use.extension.request_headers`" );
             ( "[browser_use]\nallow_webmcp = 'x'\n\
                [browser_use.extension]\nrequest_headers = 'x'\n",
-              "invalid type for `browser_use.allow_webmcp`, expected a \
-               boolean" );
+              "invalid type: string \"x\", expected a boolean for \
+               `browser_use.allow_webmcp`" );
             ( "[browser_use]\ndefault_origin_policy = {access = 'bogus'}\n\
                origins = {'https://a.test' = {access = 'bogus2'}}\n",
               "unknown variant `bogus` for \
@@ -879,8 +886,8 @@ let () =
                `allow` or `deny`" );
             ( "[computer_use]\nallow_locked_computer_use = 'x'\n\
                default_app_access = 'bogus'\n",
-              "invalid type for \
-               `computer_use.allow_locked_computer_use`, expected a boolean" );
+              "invalid type: string \"x\", expected a boolean for \
+               `computer_use.allow_locked_computer_use`" );
             ( "[computer_use]\ndefault_app_access = 'bogus'\n\
                allow_locked_computer_use = 'x'\n",
               "unknown variant `bogus` for \
@@ -893,7 +900,7 @@ let () =
               "invalid type for `computer_use.windows.exes`" );
             ( "[apps.a]\nenabled = 'x'\n[apps.a.tools.t]\n\
                approval_mode = 'bogus'\n",
-              "invalid type for `apps.a.enabled`, expected a boolean" );
+              "invalid type: string \"x\", expected a boolean for `apps.a.enabled`" );
             ( "[apps.a.tools.t]\napproval_mode = 'bogus'\n[apps.a]\n\
                enabled = 'x'\n",
               "unknown variant `bogus`, expected one of `auto`, `prompt`, \
@@ -918,33 +925,32 @@ let () =
                `detailed_message_search_v1`" );
             ( "[apps.a.tools.t]\nanalytics_result_source = \
                {format = 'detailed_message_search_v1', type = 1}\n",
-              "invalid type for `analytics_result_source.type`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `analytics_result_source.type`" );
             ( "[apps.a.tools.t]\n\
                analytics_result_source = {format = 1, type = 'x'}\n",
               "invalid type for `analytics_result_source.format`, expected \
                a string" );
             ( "[windows]\nallow_mxc = 'x'\n\
                allowed_sandbox_implementations = ['bogus']\n",
-              "invalid type for `windows.allow_mxc`, expected a boolean" );
+              "invalid type: string \"x\", expected a boolean for `windows.allow_mxc`" );
             ( "[windows]\nallowed_sandbox_implementations = ['bogus']\n\
                allow_mxc = 'x'\n",
               "unknown variant `bogus` for \
                `windows.allowed_sandbox_implementations`" );
             ( "[models.new_thread]\nmodel = 1\nservice_tier = 2\n",
-              "invalid type for `models.new_thread.model`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `models.new_thread.model`" );
             ( "[models.new_thread]\nservice_tier = 2\nmodel = 1\n",
-              "invalid type for `models.new_thread.service_tier`, expected \
-               a string" );
+              "invalid type: integer `2`, expected a string for \
+               `models.new_thread.service_tier`" );
             ( "[marketplaces]\nbogus = 1\n\
                restrict_to_allowed_sources = 'x'\n",
               "unknown field `bogus` in marketplaces" );
             ( "[marketplaces]\nrestrict_to_allowed_sources = 'x'\n\
                bogus = 1\n",
-              "invalid type for \
-               `marketplaces.restrict_to_allowed_sources`, expected a \
-               boolean" );
+              "invalid type: string \"x\", expected a boolean for \
+               `marketplaces.restrict_to_allowed_sources`" );
             ( "[marketplaces.allowed_sources.s]\nbogus = 1\n\
                source = 'bogus'\n",
               "unknown field `bogus` in marketplaces.allowed_sources" );
@@ -954,24 +960,25 @@ let () =
                `marketplaces.allowed_sources.s.source`, expected `git`, \
                `host_pattern`, `local`" );
             ( "[marketplaces.allowed_sources.s]\nurl = 1\nref = 2\n",
-              "invalid type for `marketplaces.allowed_sources.s.url`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `marketplaces.allowed_sources.s.url`" );
             ( "[marketplaces.allowed_sources.s]\nref = 2\nurl = 1\n",
-              "invalid type for `marketplaces.allowed_sources.s.ref`, \
-               expected a string" );
+              "invalid type: integer `2`, expected a string for \
+               `marketplaces.allowed_sources.s.ref`" );
             ( "[otel]\nbogus = 1\nheaders_helper = 1\n",
               "unknown field `bogus` in otel" );
             ( "[otel]\nheaders_helper = 1\nbogus = 1\n",
-              "invalid type for `otel.headers_helper`, expected a string" );
+              "invalid type: integer `1`, expected a string for `otel.headers_helper`" );
             ( "[otel]\nenvironment = 1\nheaders_helper = 2\n",
-              "invalid type for `otel.environment`, expected a string" );
+              "invalid type: integer `1`, expected a string for `otel.environment`" );
             ( "[otel]\nheaders_helper = 2\nenvironment = 1\n",
-              "invalid type for `otel.headers_helper`, expected a string" );
+              "invalid type: integer `2`, expected a string for `otel.headers_helper`" );
             ( "[otel]\nexporter = 'bogus'\nlog_user_prompt = 'x'\n",
               "unknown variant `bogus` for `otel.exporter`, expected \
                `none`, `gateway`, `statsig`, `otlp-http` or `otlp-grpc`" );
             ( "[otel]\nlog_user_prompt = 'x'\nexporter = 'bogus'\n",
-              "invalid type for `otel.log_user_prompt`, expected a boolean" );
+              "invalid type: string \"x\", expected a boolean for \
+               `otel.log_user_prompt`" );
             ( "[otel.exporter.otlp-http]\nprotocol = 'xml'\nendpoint = 1\n",
               "unknown variant `xml` for \
                `otel.exporter.otlp-http.protocol`, expected `binary`, \
@@ -982,38 +989,37 @@ let () =
             ( "[otel.exporter.otlp-http]\nendpoint = 'https://x'\n\
                protocol = 'binary'\n\
                tls = {client-certificate = 2, ca-certificate = 1}\n",
-              "invalid type for \
-               `otel.exporter.otlp-http.tls.client-certificate`, expected \
-               a string" );
+              "invalid type: integer `2`, expected a string for \
+               `otel.exporter.otlp-http.tls.client-certificate`" );
             ( "[gateway]\nbogus = 1\nname = 1\n",
               "unknown field `bogus`, expected `name`, `base_url`, \
                `requires_openai_auth` or `auth`" );
             ( "[gateway]\nname = 1\nbogus = 1\n",
-              "invalid type for `gateway.name`, expected a string" );
+              "invalid type: integer `1`, expected a string for `gateway.name`" );
             ( "[gateway]\nrequires_openai_auth = 'x'\nname = 1\n",
-              "invalid type for `gateway.requires_openai_auth`, expected a \
-               boolean" );
+              "invalid type: string \"x\", expected a boolean for \
+               `gateway.requires_openai_auth`" );
             ( "[gateway]\nbase_url = 1\nname = 2\n",
               "invalid type: integer `1`, expected a string for key `base_url`" );
             ( "[gateway]\nname = 2\nbase_url = 1\n",
-              "invalid type for `gateway.name`, expected a string" );
+              "invalid type: integer `2`, expected a string for `gateway.name`" );
             ( "[[hooks.PreToolUse]]\nmatcher = 1\n[hooks]\n\
                managed_dir = 1\n",
-              "invalid type for `hooks.managed_dir`, expected a string" );
+              "invalid type: integer `1`, expected a string for `hooks.managed_dir`" );
             ( "[[hooks.Stop]]\nmatcher = 1\n[[hooks.PreToolUse]]\n\
                matcher = 2\n",
-              "invalid type for `hooks.Stop.matcher`, expected a string" );
+              "invalid type: integer `1`, expected a string for `hooks.Stop.matcher`" );
             ( "[[hooks.PreToolUse]]\nmatcher = 2\n[[hooks.Stop]]\n\
                matcher = 1\n",
-              "invalid type for `hooks.PreToolUse.matcher`, expected a \
-               string" );
+              "invalid type: integer `2`, expected a string for \
+               `hooks.PreToolUse.matcher`" );
             ( "[hooks]\nwindows_managed_dir = 1\nmanaged_dir = 2\n",
-              "invalid type for `hooks.windows_managed_dir`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `hooks.windows_managed_dir`" );
             ( "[[hooks.PreToolUse]]\nmatcher = 1\n\
                hooks = [{type = 'command', command = 'x', timeout = -1}]\n",
-              "invalid type for `hooks.PreToolUse.matcher`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `hooks.PreToolUse.matcher`" );
             ( "[[hooks.PreToolUse]]\n\
                hooks = [{type = 'command', command = 'x', timeout = -1}]\n\
                matcher = 1\n",
@@ -1021,23 +1027,23 @@ let () =
                a nonnegative integer" );
             ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
                command = 'x'\nstatusMessage = 1\ntimeout = -1\n",
-              "invalid type for `hooks.PreToolUse.hooks.statusMessage`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `hooks.PreToolUse.hooks.statusMessage`" );
             ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
                command = 'x'\ntimeout = -1\nstatusMessage = 1\n",
               "invalid type for `hooks.PreToolUse.hooks.timeout`, expected \
                a nonnegative integer" );
             ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
                command = 'x'\ncommandWindows = 1\ncommand_windows = 'b'\n",
-              "invalid type for `hooks.PreToolUse.hooks.commandWindows`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `hooks.PreToolUse.hooks.commandWindows`" );
             ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
                command = 'x'\ncommandWindows = 'a'\ncommand_windows = 1\n",
               "duplicate field `commandWindows` in hooks.PreToolUse.hooks" );
             ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
                command = 'x'\ncommand_windows = 1\ncommandWindows = 'a'\n",
-              "invalid type for `hooks.PreToolUse.hooks.command_windows`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `hooks.PreToolUse.hooks.command_windows`" );
             ( "[mcp_servers.docs.identity]\n\
                url = {match = 'exact', bogus = 1, value = 1}\n",
               "data did not match any variant of untagged enum RawMcpServerIdentity" );
@@ -1059,22 +1065,22 @@ let () =
                expected `allow`, `prompt`, `prompt-user`, `forbidden`" );
             ( "[rules]\nprefix_rules = [{canonical_matching = 'x', \
                decision = 'bogus', pattern = []}]\n",
-              "invalid type for `rules.prefix_rules.canonical_matching`, \
-               expected a boolean" );
+              "invalid type: string \"x\", expected a boolean for \
+               `rules.prefix_rules.canonical_matching`" );
             ( "[rules]\nprefix_rules = [{pattern = [{any_of = 'x', \
                token = 1}]}]\n",
-              "invalid type for `rules.prefix_rules.pattern.any_of`, \
-               expected a list of strings" );
+              "invalid type: string \"x\", expected a list of strings for \
+               `rules.prefix_rules.pattern.any_of`" );
             ( "[rules]\nprefix_rules = [{pattern = [{token = 1, \
                any_of = 'x'}]}]\n",
-              "invalid type for `rules.prefix_rules.pattern.token`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `rules.prefix_rules.pattern.token`" );
             ( "[network_proxy]\nhttp_port = 70000\nenabled = 'yes'\n",
               "invalid value: integer `70000`, expected u16 for \
                `network_proxy.http_port`" );
             ( "[network_proxy]\nenabled = 'yes'\nhttp_port = 70000\n",
-              "invalid type for `network_proxy.enabled`, expected a \
-               boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `network_proxy.enabled`" );
             ( "[network_proxy]\ndomains = {'a.test' = 'bogus'}\n\
                enabled = 'yes'\n",
               "unknown variant `bogus` for `network_proxy.domains.a.test`, \
@@ -1083,12 +1089,12 @@ let () =
                allowed_domains = ['a.test']\n\
                header_injections = [{host = 1, methods = [], \
                path_prefixes = [], headers = {}}]\n",
-              "invalid type for `network_proxy.header_injections.host`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `network_proxy.header_injections.host`" );
             ( "[network_proxy]\nheader_injections = [{methods = 'GET', \
                host = 1, path_prefixes = [], headers = {}}]\n",
-              "invalid type for `network_proxy.header_injections.methods`, \
-               expected a list of strings" );
+              "invalid type: string \"GET\", expected a list of strings for \
+               `network_proxy.header_injections.methods`" );
             ( "[network_proxy]\nsocks_port = 70000\n\
                unix_sockets = {'/tmp/x' = 'allow'}\n\
                allow_unix_sockets = ['/tmp/x']\n",
@@ -1098,21 +1104,20 @@ let () =
               "invalid type for `permissions.credentials.files`, expected \
                a list" );
             ( "[permissions.credentials]\nmask_files = 'yes'\nfiles = 'x'\n",
-              "invalid type for `permissions.credentials.mask_files`, \
-               expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `permissions.credentials.mask_files`" );
             ( "[permissions.credentials]\n\
                files = [{bogus = 1, path = 1, url_prefixes = []}]\n",
               "unknown field `bogus` in permissions.credentials.files" );
             ( "[permissions.credentials]\n\
                files = [{path = 1, bogus = 1, url_prefixes = []}]\n",
-              "invalid type for `permissions.credentials.files.path`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.credentials.files.path`" );
             ( "[permissions.build.network.mitm]\nversion = 2\n\
                [permissions.build.network.mitm.actions.a.aws_sigv4]\n\
                region = 1\nplaceholder_access_key_id = 2\n",
-              "invalid type for \
-               `permissions.build.network.mitm.actions.a.aws_sigv4.region`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.build.network.mitm.actions.a.aws_sigv4.region`" );
             ( "[permissions.build.network.mitm]\nversion = 2\n\
                [permissions.build.network.mitm.actions.a.aws_sigv4]\n\
                bogus = 1\nport = 70000\n",
@@ -1143,9 +1148,8 @@ let () =
                [permissions.build.network.mitm]\nversion = 300\n\
                [permissions.build.network.mitm.actions.a]\n\
                strip_request_headers = ['x']\n",
-              "invalid type for \
-               `permissions.build.network.mitm.hooks.h.host`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.build.network.mitm.hooks.h.host`" );
             ( "[permissions.build.network.mitm]\nversion = 300\n\
                [permissions.build.network.mitm.hooks.h]\nhost = 1\n\
                methods = []\npath_prefixes = []\naction = ['a']\n",
@@ -1153,19 +1157,16 @@ let () =
                `permissions.build.network.mitm.version`" );
             ( "[permissions.build.network.mitm.hooks.h]\nschemes = 'x'\n\
                host = 1\nmethods = []\npath_prefixes = []\naction = ['a']\n",
-              "invalid type for \
-               `permissions.build.network.mitm.hooks.h.schemes`, expected \
-               a list of strings" );
+              "invalid type: string \"x\", expected a list of strings for \
+               `permissions.build.network.mitm.hooks.h.schemes`" );
             ( "[permissions.build.network.mitm.actions.a]\n\
                strip_request_headers = 'x'\naws_sigv4 = 42\n",
-              "invalid type for \
-               `permissions.build.network.mitm.actions.a.\
-               strip_request_headers`, expected a list of strings" );
+              "invalid type: string \"x\", expected a list of strings for \
+               `permissions.build.network.mitm.actions.a.strip_request_headers`" );
             ( "[[permissions.build.network.mitm.actions.a.\
                inject_request_headers]]\nplaceholder = 1\nname = 2\n",
-              "invalid type for \
-               `permissions.build.network.mitm.actions.a.\
-               inject_request_headers.placeholder`, expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.build.network.mitm.actions.a.inject_request_headers.placeholder`" );
             ( "[permissions.build.network]\nmode = 'bogus'\n\
                enabled = 'yes'\n",
               "unknown variant `bogus` for \
@@ -1173,15 +1174,15 @@ let () =
                `full`" );
             ( "[permissions.build.network]\nenabled = 'yes'\n\
                mode = 'bogus'\n",
-              "invalid type for `permissions.build.network.enabled`, \
-               expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `permissions.build.network.enabled`" );
             ( "[permissions.build.network]\nproxy_url = 1\n\
                domains = {'a.test' = 'bogus'}\n",
-              "invalid type for `permissions.build.network.proxy_url`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.build.network.proxy_url`" );
             ( "[permissions.build]\nextends = 1\ndescription = 2\n",
-              "invalid type for `permissions.build.extends`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.build.extends`" );
             ( "[permissions.build]\nworkspace_roots = {'/w' = 'x'}\n\
                filesystem = {'/w' = 'bogus'}\n",
               "invalid type for \
@@ -1193,16 +1194,16 @@ let () =
                `write`, `deny`" );
             ( "[permissions.build]\ndescription = 1\n\
                [permissions.network]\nenabled = 'yes'\n",
-              "invalid type for `permissions.network.enabled`, expected a \
-               boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `permissions.network.enabled`" );
             ( "[permissions.build]\ndescription = 1\n\
                [permissions.filesystem]\ndescription = 'x'\n",
               "`permissions.filesystem` is reserved for requirements-level \
                filesystem constraints and cannot define a profile" );
             ( "[permissions.filesystem]\ndescription = 'x'\n\
                deny_read = 'x'\n",
-              "invalid type for `permissions.filesystem.deny_read`, \
-               expected a list of strings" );
+              "invalid type: string \"x\", expected a list of strings for \
+               `permissions.filesystem.deny_read`" );
             ( "[permissions.network]\ndescription = 'x'\nenabled = 'yes'\n",
               "`permissions.network` in requirements.toml is reserved for \
                shared network constraints; rename the managed profile \
@@ -1211,15 +1212,15 @@ let () =
                `extends`; check saved session profile references. \
                Profiles named `network` in config.toml remain valid" );
             ( "permissions = {network = 1}\n",
-              "invalid type for `permissions.network`, expected a table" );
+              "invalid type: integer `1`, expected a table for `permissions.network`" );
             ( "[permissions.build]\ndescription = 1\n\
                [permissions.alpha]\ndescription = 2\n",
-              "invalid type for `permissions.build.description`, expected \
-               a string" );
+              "invalid type: integer `1`, expected a string for \
+               `permissions.build.description`" );
             ( "[permissions.alpha]\ndescription = 2\n\
                [permissions.build]\ndescription = 1\n",
-              "invalid type for `permissions.alpha.description`, expected \
-               a string" );
+              "invalid type: integer `2`, expected a string for \
+               `permissions.alpha.description`" );
             ( "[model_providers.p.gateway_oauth.credential_export]\n\
                timeout_ms = 0\ncommand = 1\n",
               "invalid type for \
@@ -1233,15 +1234,13 @@ let () =
             ( "[model_providers.p.gateway_oauth]\n\
                credential_export = {command = 'get'}\n\
                delivery = {kind = 'header', name = 1, bogus = 1}\n",
-              "invalid type for \
-               `model_providers.p.gateway_oauth.delivery.name`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `model_providers.p.gateway_oauth.delivery.name`" );
             ( "[model_providers.p.gateway_oauth]\n\
                credential_export = {command = 'get'}\n\
                delivery = {kind = 'cookie', name = 1}\n",
-              "invalid type for \
-               `model_providers.p.gateway_oauth.delivery.name`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `model_providers.p.gateway_oauth.delivery.name`" );
             ( "[model_providers.p.gateway_oauth]\n\
                credential_export = {command = 'get'}\n\
                openai_delivery = {bogus = 1, kind = 'cookie', name = 's'}\n",
@@ -1255,30 +1254,29 @@ let () =
                expected `header`" );
             ( "[model_providers.p.gateway_oauth]\nscopes = 'x'\n\
                redirect_port = 70000\n",
-              "invalid type for `model_providers.p.gateway_oauth.scopes`, \
-               expected a list of strings" );
+              "invalid type: string \"x\", expected a list of strings for \
+               `model_providers.p.gateway_oauth.scopes`" );
             ( "[model_providers.p.gateway_oauth]\nredirect_port = 70000\n\
                scopes = 'x'\n",
               "invalid value: integer `70000`, expected u16 for \
                `model_providers.p.gateway_oauth.redirect_port`" );
             ( "[model_providers.p]\nbase_url = 1\nname = 2\n",
-              "invalid type for `model_providers.p.base_url`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `model_providers.p.base_url`" );
             ( "[model_providers.p]\nwire_api = 'bogus'\n\
                requires_openai_auth = 'x'\n",
               "unknown variant `bogus` for \
                `model_providers.p.wire_api`, expected `responses`" );
             ( "[model_providers.p]\nrequires_openai_auth = 'x'\n\
                wire_api = 'bogus'\n",
-              "invalid type for \
-               `model_providers.p.requires_openai_auth`, expected a \
-               boolean" );
+              "invalid type: string \"x\", expected a boolean for \
+               `model_providers.p.requires_openai_auth`" );
             ( "[model_providers.p.auth]\ntimeout_ms = 0\nargs = 'x'\n",
               "invalid type for `model_providers.p.auth.timeout_ms`, \
                expected a nonzero integer" );
             ( "[model_providers.p.aws]\nregion = 1\nprofile = 2\n",
-              "invalid type for `model_providers.p.aws.region`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `model_providers.p.aws.region`" );
             ( "[model_providers.p.capabilities]\n\
                remote_compaction = 'bogus'\ncyber_access_programs = 'x'\n",
               "unknown variant `bogus` for \
@@ -1294,7 +1292,7 @@ let () =
      = Some (T.Boolean true)
     && not (empty "allow_appshots = true\n")
     && invalid_exact "allow_appshots = 'yes'\n"
-         "invalid type for `allow_appshots`, expected a boolean");
+         "invalid type: string \"yes\", expected a boolean for `allow_appshots`");
   check "filesystem_requirements_table_cannot_define_a_permission_profile"
     (List.for_all
        (fun field ->
@@ -1438,8 +1436,8 @@ let () =
            `computer_use.default_app_access`, expected `allow` or \
            `deny`"
      && invalid_exact "[computer_use]\ndefault_app_access = 1\n"
-          "invalid type for `computer_use.default_app_access`, \
-           expected a string"
+          "invalid type: integer `1`, expected a string for \
+           `computer_use.default_app_access`"
      && invalid_exact
           "[browser_use.default_origin_policy]\n\
            access_approval_lifetime = 'forever'\n"
@@ -1449,9 +1447,8 @@ let () =
      && invalid_exact
           "[browser_use.default_origin_policy]\n\
            persistent_approval = 'yes'\n"
-          "invalid type for \
-           `browser_use.default_origin_policy.persistent_approval`, \
-           expected a boolean"
+          "invalid type: string \"yes\", expected a boolean for \
+           `browser_use.default_origin_policy.persistent_approval`"
      (* no deny_unknown_fields on these requirement tables *)
      && List.for_all valid
           [
@@ -1466,27 +1463,26 @@ let () =
           (fun (src, expected) -> invalid_exact src expected)
           [
             ( "browser_use = 1\n",
-              "invalid type for `browser_use`, expected a table" );
+              "invalid type: integer `1`, expected a table for `browser_use`" );
             ( "computer_use = 'x'\n",
-              "invalid type for `computer_use`, expected a table" );
+              "invalid type: string \"x\", expected a table for `computer_use`" );
             ( "[browser_use]\nextension = 1\n",
-              "invalid type for `browser_use.extension`, expected a \
-               table" );
+              "invalid type: integer `1`, expected a table for `browser_use.extension`" );
             ( "[browser_use]\norigins = 1\n",
-              "invalid type for `browser_use.origins`, expected a table" );
+              "invalid type: integer `1`, expected a table for `browser_use.origins`" );
             ( "[browser_use]\ndefault_origin_policy = 1\n",
-              "invalid type for `browser_use.default_origin_policy`, \
-               expected a table" );
+              "invalid type: integer `1`, expected a table for \
+               `browser_use.default_origin_policy`" );
             ( "[computer_use]\nmacos = 1\n",
-              "invalid type for `computer_use.macos`, expected a table" );
+              "invalid type: integer `1`, expected a table for `computer_use.macos`" );
             ( "[computer_use]\nwindows = 1\n",
-              "invalid type for `computer_use.windows`, expected a table" );
+              "invalid type: integer `1`, expected a table for `computer_use.windows`" );
             ( "[computer_use.macos]\nbundle_ids = 'x'\n",
-              "invalid type for `computer_use.macos.bundle_ids`, \
-               expected a table" );
+              "invalid type: string \"x\", expected a table for \
+               `computer_use.macos.bundle_ids`" );
             ( "[computer_use.windows]\naumids = []\n",
-              "invalid type for `computer_use.windows.aumids`, expected \
-               a table" );
+              "invalid type: sequence, expected a table for \
+               `computer_use.windows.aumids`" );
             ( "[[computer_use.windows.exes]]\npublisher_name = 'P'\n\
                product_name = 'Q'\nbinary_name = 1\naccess = 'allow'\n",
               "computer_use.windows.exes entries require \
@@ -1546,63 +1542,61 @@ let () =
      && invalid_exact "[models.new_thread]\nmodel_reasoning_effort = ''\n"
           "reasoning_effort must not be empty"
      && invalid_exact "[models.new_thread]\nmodel_reasoning_effort = 1\n"
-          "invalid type for `models.new_thread.model_reasoning_effort`, \
-           expected a string"
+          "invalid type: integer `1`, expected a string for \
+           `models.new_thread.model_reasoning_effort`"
      && List.for_all
           (fun (src, expected) -> invalid_exact src expected)
           [
             ( "[models.new_thread]\nmodel = 1\n",
-              "invalid type for `models.new_thread.model`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `models.new_thread.model`" );
             ( "[models.new_thread]\nservice_tier = 1\n",
-              "invalid type for `models.new_thread.service_tier`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `models.new_thread.service_tier`" );
             ( "[computer_use]\nallow_locked_computer_use = 'yes'\n",
-              "invalid type for \
-               `computer_use.allow_locked_computer_use`, expected a \
-               boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `computer_use.allow_locked_computer_use`" );
             ( "[computer_use]\nallow_persistent_approval = 1\n",
-              "invalid type for \
-               `computer_use.allow_persistent_approval`, expected a \
-               boolean" );
+              "invalid type: integer `1`, expected a boolean for \
+               `computer_use.allow_persistent_approval`" );
             ( "[windows]\nallow_mxc = 'yes'\n",
-              "invalid type for `windows.allow_mxc`, expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for `windows.allow_mxc`" );
             ( "[windows]\nrequire_mxc = 'yes'\n",
-              "invalid type for `windows.require_mxc`, expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `windows.require_mxc`" );
             ( "[feedback]\nenabled = 'yes'\n",
-              "invalid type for `feedback.enabled`, expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for `feedback.enabled`" );
             ( "[auto_review]\nrequired_on_models = 'x'\n",
-              "invalid type for `auto_review.required_on_models`, \
-               expected a list of strings" );
+              "invalid type: string \"x\", expected a list of strings for \
+               `auto_review.required_on_models`" );
             ( "[auto_review]\nignore_rules = [1]\n",
-              "invalid type for `auto_review.ignore_rules`, expected a \
-               list of strings" );
+              "invalid type: integer `1`, expected a string for \
+               `auto_review.ignore_rules`" );
             ( "[marketplaces]\nrestrict_to_allowed_sources = 'yes'\n",
-              "invalid type for \
-               `marketplaces.restrict_to_allowed_sources`, expected a \
-               boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `marketplaces.restrict_to_allowed_sources`" );
             ( "models = 1\n",
-              "invalid type for `models`, expected a table" );
+              "invalid type: integer `1`, expected a table for `models`" );
             ( "[models]\nnew_thread = 1\n",
-              "invalid type for `models.new_thread`, expected a table" );
+              "invalid type: integer `1`, expected a table for `models.new_thread`" );
             ( "windows = 1\n",
-              "invalid type for `windows`, expected a table" );
+              "invalid type: integer `1`, expected a table for `windows`" );
             ( "feedback = 1\n",
-              "invalid type for `feedback`, expected a table" );
+              "invalid type: integer `1`, expected a table for `feedback`" );
             ( "auto_review = 1\n",
-              "invalid type for `auto_review`, expected a table" );
+              "invalid type: integer `1`, expected a table for `auto_review`" );
             ( "in_app_browser = 1\n",
-              "invalid type for `in_app_browser`, expected a table" );
+              "invalid type: integer `1`, expected a table for `in_app_browser`" );
             ( "application = 1\n",
-              "invalid type for `application`, expected a table" );
+              "invalid type: integer `1`, expected a table for `application`" );
             ( "features = 1\n",
-              "invalid type for `features`, expected a table" );
+              "invalid type: integer `1`, expected a table for `features`" );
             ( "allowed_permission_profiles = 1\n",
-              "invalid type for `allowed_permission_profiles`, expected \
-               a table" );
-            ( "apps = 1\n", "invalid type for `apps`, expected a table" );
+              "invalid type: integer `1`, expected a table for \
+               `allowed_permission_profiles`" );
+            ( "apps = 1\n", "invalid type: integer `1`, expected a table for `apps`" );
             ( "marketplaces = 1\n",
-              "invalid type for `marketplaces`, expected a table" );
+              "invalid type: integer `1`, expected a table for `marketplaces`" );
           ]
      (* no deny_unknown_fields on these tables upstream *)
      && List.for_all valid
@@ -1875,16 +1869,16 @@ let () =
                 ( "allowed_approval_policies = [{ granular = { \
                    sandbox_approval = 'yes', rules = true, \
                    mcp_elicitations = true } }]\n",
-                  "invalid type for `granular.sandbox_approval`, \
-                   expected a boolean" );
+                  "invalid type: string \"yes\", expected a boolean for \
+                   `granular.sandbox_approval`" );
                 ( "allowed_approval_policies = [{ bogus = {} }]\n",
                   "unknown variant `bogus` for \
                    `allowed_approval_policies`, expected one of \
                    `untrusted`, `on-failure`, `on-request`, `granular`, \
                    `never`" );
                 ( "allowed_approval_policies = [1]\n",
-                  "invalid type for `allowed_approval_policies`, \
-                   expected a string" );
+                  "invalid type: integer `1`, expected a string for \
+                   `allowed_approval_policies`" );
               ]
      | None -> false);
   check "deserialize_allowed_windows_sandbox_implementations"
@@ -2254,17 +2248,17 @@ let () =
      && List.for_all
           (fun (src, message) -> invalid_exact src message)
           [
-            ("hooks = 7\n", "invalid type for `hooks`, expected a table");
+            ("hooks = 7\n", "invalid type: integer `7`, expected a table for `hooks`");
             ( "[hooks]\nmanaged_dir = 1\n",
-              "invalid type for `hooks.managed_dir`, expected a string" );
+              "invalid type: integer `1`, expected a string for `hooks.managed_dir`" );
             ( "[hooks]\nwindows_managed_dir = true\n",
-              "invalid type for `hooks.windows_managed_dir`, expected a \
-               string" );
+              "invalid type: boolean `true`, expected a string for \
+               `hooks.windows_managed_dir`" );
             ( "[hooks]\nPreToolUse = 'x'\n",
               "invalid type for `hooks.PreToolUse`, expected a list" );
             ( "[[hooks.PreToolUse]]\nmatcher = 1\n",
-              "invalid type for `hooks.PreToolUse.matcher`, expected a \
-               string" );
+              "invalid type: integer `1`, expected a string for \
+               `hooks.PreToolUse.matcher`" );
             ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'bogus'\n",
               "unknown variant `bogus` for `hooks.PreToolUse.hooks.type`, \
                expected one of `command`, `mcp_tool`, `prompt`, `agent`" );
@@ -2289,8 +2283,8 @@ let () =
               "missing field `tool` in hooks.PreToolUse.hooks" );
             ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'mcp_tool'\n\
                server = 's'\ntool = 't'\ninput = 7\n",
-              "invalid type for `hooks.PreToolUse.hooks.input`, expected a \
-               table" );
+              "invalid type: integer `7`, expected a table for \
+               `hooks.PreToolUse.hooks.input`" );
           ]
      && List.for_all valid
           [
@@ -2427,7 +2421,8 @@ let () =
           (fun (src, message) -> invalid_exact src message)
           [
             ( "[network_proxy]\nenabled = 'yes'\n",
-              "invalid type for `network_proxy.enabled`, expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `network_proxy.enabled`" );
             ( "[experimental_network]\nhttp_port = 70000\n",
               "invalid value: integer `70000`, expected u16 for \
                `experimental_network.http_port`" );
@@ -2440,13 +2435,13 @@ let () =
               "unknown variant `maybe` for `network_proxy.domains.a.test`, \
                expected one of `allow`, `deny`" );
             ( "[network_proxy]\ndomains = 7\n",
-              "invalid type for `network_proxy.domains`, expected a table" );
+              "invalid type: integer `7`, expected a table for `network_proxy.domains`" );
             ( "[network_proxy]\nreview_domains = [1]\n",
-              "invalid type for `network_proxy.review_domains`, expected a \
-               list of strings" );
+              "invalid type: integer `1`, expected a string for \
+               `network_proxy.review_domains`" );
             ( "[network_proxy.unix_sockets]\n'/tmp/x.sock' = 1\n",
-              "invalid type for `network_proxy.unix_sockets./tmp/x.sock`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `network_proxy.unix_sockets./tmp/x.sock`" );
             ( "[[network_proxy.header_injections]]\nmethods = ['GET']\n\
                path_prefixes = ['/']\n\
                [network_proxy.header_injections.headers]\n'x-a' = 'b'\n",
@@ -2454,14 +2449,14 @@ let () =
             ( "[[network_proxy.header_injections]]\nhost = 'a.test'\n\
                methods = 'GET'\npath_prefixes = ['/']\n\
                [network_proxy.header_injections.headers]\n'x-a' = 'b'\n",
-              "invalid type for `network_proxy.header_injections.methods`, \
-               expected a list of strings" );
+              "invalid type: string \"GET\", expected a list of strings for \
+               `network_proxy.header_injections.methods`" );
             ( "[[network_proxy.header_injections]]\nhost = 'a.test'\n\
                methods = ['GET']\npath_prefixes = ['/']\n",
               "missing field `headers` in network_proxy.header_injections" );
             ( "[permissions.network]\nenabled = 'yes'\n",
-              "invalid type for `permissions.network.enabled`, expected a \
-               boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `permissions.network.enabled`" );
             ( "[permissions.network]\nhttp_port = 65536\n",
               "invalid value: integer `65536`, expected u16 for \
                `permissions.network.http_port`" );
@@ -3059,7 +3054,7 @@ let () =
                ])
      && get [ "apps"; "connector_123123"; "tools" ] src = None
      && invalid_exact "[apps.gmail]\nenabled = 'no'\n"
-          "invalid type for `apps.gmail.enabled`, expected a boolean"
+          "invalid type: string \"no\", expected a boolean for `apps.gmail.enabled`"
      && List.for_all valid
           [
             "[apps.gmail]\nfuture_key = true\n";
@@ -3069,12 +3064,12 @@ let () =
           (fun (src, expected) -> invalid_exact src expected)
           [
             ( "[apps]\ngmail = 1\n",
-              "invalid type for `apps.gmail`, expected a table" );
+              "invalid type: integer `1`, expected a table for `apps.gmail`" );
             ( "[apps.gmail]\ntools = 1\n",
-              "invalid type for `apps.gmail.tools`, expected a table" );
+              "invalid type: integer `1`, expected a table for `apps.gmail.tools`" );
             ( "[apps.gmail.tools]\nsearch = 1\n",
-              "invalid type for `apps.gmail.tools.search`, expected a \
-               table" );
+              "invalid type: integer `1`, expected a table for \
+               `apps.gmail.tools.search`" );
             ( "[apps.gmail.tools.search.analytics_result_source]\n\
                format = 'bogus'\ntype = 'message_room'\n",
               "unknown variant `bogus` for \
@@ -3686,40 +3681,41 @@ let () =
   && List.for_all
        (fun (src, message) -> invalid_exact src message)
        [
-         ("rules = 7\n", "invalid type for `rules`, expected a table");
+         ("rules = 7\n", "invalid type: integer `7`, expected a table for `rules`");
          ("[rules]\n", "missing field `prefix_rules` in rules");
          ( "[rules]\nprefix_rules = 7\n",
            "invalid type for `rules.prefix_rules`, expected a list" );
          ( "[rules]\nprefix_rules = [7]\n",
-           "invalid type for `rules.prefix_rules`, expected a table" );
+           "invalid type: integer `7`, expected a table for `rules.prefix_rules`" );
          ( "[rules]\nprefix_rules = [{decision = 'forbidden'}]\n",
            "missing field `pattern` in rules.prefix_rules" );
          ( "[rules]\nprefix_rules = [{pattern = 'rm'}]\n",
            "invalid type for `rules.prefix_rules.pattern`, expected a list" );
          ( "[rules]\nprefix_rules = [{pattern = [7]}]\n",
-           "invalid type for `rules.prefix_rules.pattern`, expected a table" );
+           "invalid type: integer `7`, expected a table for \
+            `rules.prefix_rules.pattern`" );
          ( "[rules]\nprefix_rules = [{pattern = [{token = 7}]}]\n",
-           "invalid type for `rules.prefix_rules.pattern.token`, expected \
-            a string" );
+           "invalid type: integer `7`, expected a string for \
+            `rules.prefix_rules.pattern.token`" );
          ( "[rules]\nprefix_rules = [{pattern = [{any_of = [1]}]}]\n",
-           "invalid type for `rules.prefix_rules.pattern.any_of`, expected \
-            a list of strings" );
+           "invalid type: integer `1`, expected a string for \
+            `rules.prefix_rules.pattern.any_of`" );
          ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
             canonical_matching = 'yes'}]\n",
-           "invalid type for `rules.prefix_rules.canonical_matching`, \
-            expected a boolean" );
+           "invalid type: string \"yes\", expected a boolean for \
+            `rules.prefix_rules.canonical_matching`" );
          ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
             justification = 7}]\n",
-           "invalid type for `rules.prefix_rules.justification`, expected \
-            a string" );
+           "invalid type: integer `7`, expected a string for \
+            `rules.prefix_rules.justification`" );
          ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
             decision = 'bogus'}]\n",
            "unknown variant `bogus` for `rules.prefix_rules.decision`, \
             expected `allow`, `prompt`, `prompt-user`, `forbidden`" );
          ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
             decision = 7}]\n",
-           "invalid type for `rules.prefix_rules.decision`, expected a \
-            string" );
+           "invalid type: integer `7`, expected a string for \
+            `rules.prefix_rules.decision`" );
        ]
   && List.for_all valid
        [
@@ -4605,14 +4601,18 @@ let () =
          ("allow_local = false\n", Some false, false) ]);
   check "allow_local_rejects_non_boolean_requirements"
     (Typed.validate_requirements_toml (parse "allow_local = 'yes'\n")
-     = Error "invalid type for `allow_local`, expected a boolean"
+     = Error
+         "invalid type: string \"yes\", expected a boolean for \
+          `allow_local`"
     && Typed.validate_requirements_toml (parse "allow_local = 1\n")
-       = Error "invalid type for `allow_local`, expected a boolean"
+       = Error
+           "invalid type: integer `1`, expected a boolean for \
+            `allow_local`"
     && composed_err_exact
          [ named_layer "invalid" "Invalid" "allow_local = \"false\"\n" ]
          "failed to parse requirements layer enterprise-managed \
-          requirements Invalid (invalid): invalid type for \
-          `allow_local`, expected a boolean"
+          requirements Invalid (invalid): invalid type: string \
+          \"false\", expected a boolean for `allow_local`"
     (* strip_cloud_auth_requirements runs before the per-layer
        deserialize: ill-typed local-only auth fields in an
        enterprise layer are ignored, not parse errors *)
@@ -5024,17 +5024,17 @@ let () =
           (fun (src, message) -> invalid_exact src message)
           [
             ( "[model_providers]\ncompany = 7\n",
-              "invalid type for `model_providers.company`, expected a table" );
+              "invalid type: integer `7`, expected a table for \
+               `model_providers.company`" );
             ( "[model_providers.company]\nname = 7\n",
-              "invalid type for `model_providers.company.name`, expected a \
-               string" );
+              "invalid type: integer `7`, expected a string for \
+               `model_providers.company.name`" );
             ( "[model_providers.company]\nbase_url = true\n",
-              "invalid type for `model_providers.company.base_url`, expected \
-               a string" );
+              "invalid type: boolean `true`, expected a string for \
+               `model_providers.company.base_url`" );
             ( "[model_providers.company]\nrequires_openai_auth = 'yes'\n",
-              "invalid type for \
-               `model_providers.company.requires_openai_auth`, expected a \
-               boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `model_providers.company.requires_openai_auth`" );
             ( "[model_providers.company]\nrequest_max_retries = -1\n",
               "invalid type for \
                `model_providers.company.request_max_retries`, expected a \
@@ -5054,14 +5054,14 @@ let () =
               "invalid type for \
                `model_providers.company.http_headers.x-a`, expected a string" );
             ( "[model_providers.company]\nquery_params = 'a=b'\n",
-              "invalid type for `model_providers.company.query_params`, \
-               expected a table" );
+              "invalid type: string \"a=b\", expected a table for \
+               `model_providers.company.query_params`" );
             ( "[model_providers.company.auth]\ncommand = 7\n",
-              "invalid type for `model_providers.company.auth.command`, \
-               expected a string" );
+              "invalid type: integer `7`, expected a string for \
+               `model_providers.company.auth.command`" );
             ( "[model_providers.company.auth]\ncommand = 'get'\nargs = 'x'\n",
-              "invalid type for `model_providers.company.auth.args`, expected \
-               a list of strings" );
+              "invalid type: string \"x\", expected a list of strings for \
+               `model_providers.company.auth.args`" );
             ( "[model_providers.company.auth]\ncommand = 'get'\n\
                timeout_ms = 0\n",
               "invalid type for `model_providers.company.auth.timeout_ms`, \
@@ -5072,11 +5072,11 @@ let () =
                `model_providers.company.auth.refresh_interval_ms`, expected a \
                nonnegative integer" );
             ( "[model_providers.company.auth]\ncommand = 'get'\ncwd = 7\n",
-              "invalid type for `model_providers.company.auth.cwd`, expected \
-               a string" );
+              "invalid type: integer `7`, expected a string for \
+               `model_providers.company.auth.cwd`" );
             ( "[model_providers.company.aws]\nprofile = 7\n",
-              "invalid type for `model_providers.company.aws.profile`, \
-               expected a string" );
+              "invalid type: integer `7`, expected a string for \
+               `model_providers.company.aws.profile`" );
             ( "[model_providers.company.aws.credential_export]\nargs = []\n",
               "missing field `command`" );
             ( "[model_providers.company.aws.auth_refresh]\ncommand = 'aws'\n\
@@ -5086,9 +5086,8 @@ let () =
                expected a nonzero integer" );
             ( "[model_providers.company.capabilities]\n\
                cyber_access_programs = 'yes'\n",
-              "invalid type for \
-               `model_providers.company.capabilities.cyber_access_programs`, \
-               expected a boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `model_providers.company.capabilities.cyber_access_programs`" );
             ( "[model_providers.company.capabilities]\n\
                remote_compaction = 'v3'\n",
               "unknown variant `v3` for \
@@ -5453,17 +5452,17 @@ let () =
            (prefix ^ message))
        [
          ( "allowed_approval_policies = [1]\n",
-           "invalid type for `allowed_approval_policies`, expected a \
-            string" );
+           "invalid type: integer `1`, expected a string for \
+            `allowed_approval_policies`" );
          ( "default_permissions = 7\n",
-           "invalid type for `default_permissions`, expected a string" );
+           "invalid type: integer `7`, expected a string for `default_permissions`" );
          ( "enforce_residency = 'eu'\n",
            "unknown variant `eu` for `enforce_residency`, expected `us`" );
          ( "allowed_sandbox_modes = ['bogus']\n",
            "unknown variant `bogus` for `allowed_sandbox_modes`" );
          ( "allowed_web_search_modes = 'live'\n",
-           "invalid type for `allowed_web_search_modes`, expected a list \
-            of strings" );
+           "invalid type: string \"live\", expected a list of strings for \
+            `allowed_web_search_modes`" );
          ( "allowed_approval_policies = [{granular = \
             {sandbox_approval = true}}]\n",
            "missing field `rules` in granular approval config" );
@@ -5471,26 +5470,27 @@ let () =
            "invalid type for `allowed_permission_profiles.a`, expected a \
             boolean" );
          ( "computer_use = 7\n",
-           "invalid type for `computer_use`, expected a table" );
+           "invalid type: integer `7`, expected a table for `computer_use`" );
          ( "[features]\na = true\n[feature_requirements]\nb = false\n",
            "duplicate field `features` in requirements.toml" );
          ( "[otel]\nbogus = 1\n", "unknown field `bogus` in otel" );
          ( "[windows]\nallow_mxc = 'yes'\n",
-           "invalid type for `windows.allow_mxc`, expected a boolean" );
+           "invalid type: string \"yes\", expected a boolean for `windows.allow_mxc`" );
          ( "[models.new_thread]\nmodel = 7\n",
-           "invalid type for `models.new_thread.model`, expected a string" );
+           "invalid type: integer `7`, expected a string for `models.new_thread.model`" );
          ( "workspace_announcements = [{id = 'x'}]\n",
            "workspace_announcements[0].message must be a string" );
          ( "[auto_review]\nrequired_on_models = [1]\n",
-           "invalid type for `auto_review.required_on_models`, expected \
-            a list of strings" );
+           "invalid type: integer `1`, expected a string for \
+            `auto_review.required_on_models`" );
          ( "[feedback]\nenabled = 'yes'\n",
-           "invalid type for `feedback.enabled`, expected a boolean" );
+           "invalid type: string \"yes\", expected a boolean for `feedback.enabled`" );
          (* round 20: nested domain shapes name their layer too *)
          ( "[network_proxy]\nenabled = 'yes'\n",
-           "invalid type for `network_proxy.enabled`, expected a boolean" );
+           "invalid type: string \"yes\", expected a boolean for \
+            `network_proxy.enabled`" );
          ( "[hooks]\nmanaged_dir = 1\n",
-           "invalid type for `hooks.managed_dir`, expected a string" );
+           "invalid type: integer `1`, expected a string for `hooks.managed_dir`" );
          ( "[mcp_servers.docs]\ndescription = 'x'\n",
            "missing field `identity`" );
          ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
@@ -5499,7 +5499,7 @@ let () =
             expected `allow`, `prompt`, `prompt-user`, `forbidden`" );
          ("plugins = 7\n", "invalid type: integer `7`, expected a map");
          ( "permissions = 7\n",
-           "invalid type for `permissions`, expected a table" );
+           "invalid type: integer `7`, expected a table for `permissions`" );
        ]
      (* a higher layer overriding the field does not rescue an
         ill-typed lower layer *)
@@ -5510,7 +5510,8 @@ let () =
               "default_permissions = 'safe'\n";
           ]
           (prefix
-         ^ "invalid type for `default_permissions`, expected a string")
+         ^ "invalid type: integer `7`, expected a string for \
+            `default_permissions`")
      (* unknown top-level keys stay ignored per layer *)
      && composed_get [ "allow_login_shell" ]
           [
@@ -5591,23 +5592,22 @@ let () =
                `marketplaces.allowed_sources.a.source`, expected `git`, \
                `host_pattern`, `local`" );
             ( "[marketplaces.allowed_sources.a]\nurl = 1\n",
-              "invalid type for `marketplaces.allowed_sources.a.url`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `marketplaces.allowed_sources.a.url`" );
             ( "[marketplaces.allowed_sources.a]\nref = 1\n",
-              "invalid type for `marketplaces.allowed_sources.a.ref`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `marketplaces.allowed_sources.a.ref`" );
             ( "[marketplaces.allowed_sources.a]\nhost_pattern = 1\n",
-              "invalid type for \
-               `marketplaces.allowed_sources.a.host_pattern`, expected \
-               a string" );
+              "invalid type: integer `1`, expected a string for \
+               `marketplaces.allowed_sources.a.host_pattern`" );
             ( "[marketplaces.allowed_sources.a]\npath = 1\n",
-              "invalid type for `marketplaces.allowed_sources.a.path`, \
-               expected a string" );
+              "invalid type: integer `1`, expected a string for \
+               `marketplaces.allowed_sources.a.path`" );
             ( "[marketplaces]\nallowed_sources = []\n",
               "invalid type for `marketplaces.allowed_sources`" );
             ( "[marketplaces.allowed_sources]\na = 1\n",
-              "invalid type for `marketplaces.allowed_sources.a`, \
-               expected a table" );
+              "invalid type: integer `1`, expected a table for \
+               `marketplaces.allowed_sources.a`" );
           ]);
   check "provider_auth_fragments_merge_without_losing_source_paths_or_explicit_values"
     (List.for_all
@@ -5959,10 +5959,10 @@ let () =
                `requires_openai_auth` or `auth`" );
             ( "[gateway]\nbase_url = 'https://gateway.example'\n\
                requires_openai_auth = 'yes'\n",
-              "invalid type for `gateway.requires_openai_auth`, expected a \
-               boolean" );
+              "invalid type: string \"yes\", expected a boolean for \
+               `gateway.requires_openai_auth`" );
             ( "[gateway]\nbase_url = 'https://gateway.example'\nname = 7\n",
-              "invalid type for `gateway.name`, expected a string" );
+              "invalid type: integer `7`, expected a string for `gateway.name`" );
             ( "[gateway]\nbase_url = 'https://gateway.example'\nauth = 7\n",
               "invalid type: integer `7`, expected struct GatewayAuth" );
             ( "[gateway]\nbase_url = 'http://gateway.example'\n",
@@ -5975,11 +5975,11 @@ let () =
                bogus = 1\n",
               "unknown field `bogus`, expected `base_url` or `oauth`" );
             ( "permissions = 7\n",
-              "invalid type for `permissions`, expected a table" );
+              "invalid type: integer `7`, expected a table for `permissions`" );
             ( "model_providers = 7\n",
-              "invalid type for `model_providers`, expected a table" );
+              "invalid type: integer `7`, expected a table for `model_providers`" );
             ( "[model_providers]\nacme = 7\n",
-              "invalid type for `model_providers.acme`, expected a table" );
+              "invalid type: integer `7`, expected a table for `model_providers.acme`" );
           ]
      && List.for_all valid
           [

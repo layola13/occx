@@ -6564,5 +6564,177 @@ all "inv" (fun src -> err src = gateway_err)
                     ModelsResponse at line 1 column 3"
                    path)));
 
+
+  (* round 36: requirements-validator field errors spell the serde
+     Unexpected value (round 35's long-tail item; rounds 33-35 did
+     the config TOML/JSON sides): central bool/string/string-list/
+     enum-list/table helpers, top-level fields and a batch of
+     direct arms (features, browser/apps, application/storage/
+     in-app-browser, lists, granular, otel string maps, reasoning
+     effort) reported "invalid type for `x`, expected ..." or no
+     expected type at all; string-list fields now report their
+     first non-string element, as serde's Vec<String> does.
+     70 exact pins. *)
+  check "round36 requirements validator unexpected values"
+    (let invalid src expected =
+       match T.parse src with
+       | Ok v -> Req.validate_requirements_toml v = Error expected
+       | Error _ -> false
+     in
+     (* top-level bool fields (6) *)
+        invalid "allow_local = 1.5\n"
+          "invalid type: floating point `1.5`, expected a boolean for `allow_local`"
+     && invalid "allow_remote_control = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean for `allow_remote_control`"
+     && invalid "check_for_update_on_startup = []\n"
+          "invalid type: sequence, expected a boolean for `check_for_update_on_startup`"
+     && invalid "allow_login_shell = {}\n"
+          "invalid type: map, expected a boolean for `allow_login_shell`"
+     && invalid "allow_appshots = 2026-12-25\n"
+          "invalid type: string \"2026-12-25\", expected a boolean for `allow_appshots`"
+     && invalid "unsafe_enforce_sqlite_journal_mode = -3\n"
+          "invalid type: integer `-3`, expected a boolean for `unsafe_enforce_sqlite_journal_mode`"
+     (* top-level string fields (6) *)
+     && invalid "chatgpt_base_url = 7\n"
+          "invalid type: integer `7`, expected a string for `chatgpt_base_url`"
+     && invalid "model_provider = true\n"
+          "invalid type: boolean `true`, expected a string for `model_provider`"
+     && invalid "default_permissions = []\n"
+          "invalid type: sequence, expected a string for `default_permissions`"
+     && invalid "guardian_policy_config = 1.5\n"
+          "invalid type: floating point `1.5`, expected a string for `guardian_policy_config`"
+     && invalid "sqlite_home = {}\n"
+          "invalid type: map, expected a string for `sqlite_home`"
+     && invalid "log_dir = [1]\n"
+          "invalid type: sequence, expected a string for `log_dir`"
+     (* top-level string-list fields (4) *)
+     && invalid "allowed_chatgpt_workspaces = 'ws'\n"
+          "invalid type: string \"ws\", expected a list of strings for `allowed_chatgpt_workspaces`"
+     && invalid "allowed_model_providers = [7]\n"
+          "invalid type: integer `7`, expected a string for `allowed_model_providers`"
+     && invalid "allowed_model_providers = ['a', true]\n"
+          "invalid type: boolean `true`, expected a string for `allowed_model_providers`"
+     && invalid "allowed_chatgpt_workspaces = {}\n"
+          "invalid type: map, expected a list of strings for `allowed_chatgpt_workspaces`"
+     (* enum / enum-list fields (4) *)
+     && invalid "cli_auth_credentials_store = 7\n"
+          "invalid type: integer `7`, expected a string for `cli_auth_credentials_store`"
+     && invalid "enforce_residency = []\n"
+          "invalid type: sequence, expected a string for `enforce_residency`"
+     && invalid "allowed_login_methods = 7\n"
+          "invalid type: integer `7`, expected a list of strings for `allowed_login_methods`"
+     && invalid "allowed_login_methods = [true]\n"
+          "invalid type: boolean `true`, expected a string for `allowed_login_methods`"
+     (* otel table/string/bool (5) *)
+     && invalid "otel = 'x'\n"
+          "invalid type: string \"x\", expected a table for `otel`"
+     && invalid "[otel]\nenvironment = []\n"
+          "invalid type: sequence, expected a string for `otel.environment`"
+     && invalid "[otel]\nheaders_helper = true\n"
+          "invalid type: boolean `true`, expected a string for `otel.headers_helper`"
+     && invalid "[otel]\nlog_user_prompt = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean for `otel.log_user_prompt`"
+     && invalid "[otel]\nspan_attributes = 7\n"
+          "invalid type: integer `7`, expected a table for `otel.span_attributes`"
+     (* windows (5) *)
+     && invalid "windows = 7\n"
+          "invalid type: integer `7`, expected a table for `windows`"
+     && invalid "[windows]\nallow_mxc = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean for `windows.allow_mxc`"
+     && invalid "[windows]\nrequire_mxc = 1\n"
+          "invalid type: integer `1`, expected a boolean for `windows.require_mxc`"
+     && invalid "[windows]\nallowed_sandbox_implementations = 'elevated'\n"
+          "invalid type: string \"elevated\", expected a list of strings for `windows.allowed_sandbox_implementations`"
+     && invalid "[windows]\nallowed_sandbox_implementations = [7]\n"
+          "invalid type: integer `7`, expected a string for `windows.allowed_sandbox_implementations`"
+     (* models/marketplaces/browser/computer/apps/hooks tables (7) *)
+     && invalid "models = 7\n"
+          "invalid type: integer `7`, expected a table for `models`"
+     && invalid "[models.new_thread]\nmodel = 7\n"
+          "invalid type: integer `7`, expected a string for `models.new_thread.model`"
+     && invalid "[models.new_thread]\nservice_tier = true\n"
+          "invalid type: boolean `true`, expected a string for `models.new_thread.service_tier`"
+     && invalid "marketplaces = 7\n"
+          "invalid type: integer `7`, expected a table for `marketplaces`"
+     && invalid "browser_use = 7\n"
+          "invalid type: integer `7`, expected a table for `browser_use`"
+     && invalid "computer_use = 'x'\n"
+          "invalid type: string \"x\", expected a table for `computer_use`"
+     && invalid "apps = 7\n"
+          "invalid type: integer `7`, expected a table for `apps`"
+     (* hooks/gateway/rules/application (8) *)
+     && invalid "hooks = 7\n"
+          "invalid type: integer `7`, expected a table for `hooks`"
+     && invalid "[hooks]\nmanaged_dir = 7\n"
+          "invalid type: integer `7`, expected a string for `hooks.managed_dir`"
+     && invalid "[hooks]\nwindows_managed_dir = true\n"
+          "invalid type: boolean `true`, expected a string for `hooks.windows_managed_dir`"
+     && invalid "[gateway]\nname = 7\n"
+          "invalid type: integer `7`, expected a string for `gateway.name`"
+     && invalid "[gateway]\nrequires_openai_auth = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean for `gateway.requires_openai_auth`"
+     && invalid "rules = 7\n"
+          "invalid type: integer `7`, expected a table for `rules`"
+     && invalid "application = 7\n"
+          "invalid type: integer `7`, expected a table for `application`"
+     && invalid "[application.network]\ndomains = 7\n"
+          "invalid type: integer `7`, expected a table for `application.network.domains`"
+     (* remote sandbox enum list (2) *)
+     && invalid "remote_sandbox_config = [{hostname_patterns = [], allowed_sandbox_modes = 'read-only'}]\n"
+          "invalid type: string \"read-only\", expected a list of strings for `allowed_sandbox_modes`"
+     && invalid "remote_sandbox_config = [{hostname_patterns = [], allowed_sandbox_modes = [7]}]\n"
+          "invalid type: integer `7`, expected a string for `allowed_sandbox_modes`"
+     (* allowed approval policies (2) *)
+     && invalid "allowed_approval_policies = [7]\n"
+          "invalid type: integer `7`, expected a string for `allowed_approval_policies`"
+     && invalid "allowed_approval_policies = [{granular = 7}]\n"
+          "invalid type: integer `7`, expected a table for `allowed_approval_policies.granular`"
+     (* direct arms: features/browser/apps/origin (6) *)
+     && invalid "[features]\nx = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean for `features.x`"
+     && invalid "[features]\ny = 1.5\n"
+          "invalid type: floating point `1.5`, expected a boolean for `features.y`"
+     && invalid "[browser_use]\nallow_webmcp = 1\n"
+          "invalid type: integer `1`, expected a boolean for `browser_use.allow_webmcp`"
+     && invalid "[browser_use]\nallow_history_access = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean for `browser_use.allow_history_access`"
+     && invalid "[apps.docs]\nenabled = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean for `apps.docs.enabled`"
+     && invalid "[browser_use.default_origin_policy]\npersistent_approval = 1\n"
+          "invalid type: integer `1`, expected a boolean for `browser_use.default_origin_policy.persistent_approval`"
+     (* direct arms: application/storage/in-app (5) *)
+     && invalid "[application.network]\nenabled = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean for `application.network.enabled`"
+     && invalid "[application.storage]\ndefault_project_parent = 1\n"
+          "invalid type: integer `1`, expected a string for `application.storage.default_project_parent`"
+     && invalid "[application.storage]\nprojectless_workspace_root = true\n"
+          "invalid type: boolean `true`, expected a string for `application.storage.projectless_workspace_root`"
+     && invalid "[in_app_browser]\nallow_external_browser_settings_import = 1\n"
+          "invalid type: integer `1`, expected a boolean for `in_app_browser.allow_external_browser_settings_import`"
+     && invalid "[application.network.domains]\n'example.com' = 7\n"
+          "invalid type: integer `7`, expected a string for `application.network.domains.example.com`"
+     (* direct arms: lists/granular/string-map/effort (7) *)
+     && invalid "workspace_announcements = 7\n"
+          "invalid type: integer `7`, expected a list for `workspace_announcements`"
+     && invalid "remote_sandbox_config = 'x'\n"
+          "invalid type: string \"x\", expected a list for `remote_sandbox_config`"
+     && invalid "remote_sandbox_config = [{hostname_patterns = [7], allowed_sandbox_modes = []}]\n"
+          "invalid type: integer `7`, expected a string for `hostname_patterns`"
+     && invalid "remote_sandbox_config = [{hostname_patterns = 7, allowed_sandbox_modes = []}]\n"
+          "invalid type: integer `7`, expected a list of strings for `hostname_patterns`"
+     && invalid "allowed_approval_policies = [{granular = {sandbox_approval = 'yes', rules = true, mcp_elicitations = true}}]\n"
+          "invalid type: string \"yes\", expected a boolean for `granular.sandbox_approval`"
+     && invalid "[otel.span_attributes]\nk = true\n"
+          "invalid type: boolean `true`, expected a string for `otel.span_attributes.k`"
+     && invalid "[models.new_thread]\nmodel_reasoning_effort = 7\n"
+          "invalid type: integer `7`, expected a string for `models.new_thread.model_reasoning_effort`"
+     (* features table / otel tracestate map (3) *)
+     && invalid "features = 'x'\n"
+          "invalid type: string \"x\", expected a table for `features`"
+     && invalid "[otel]\ntracestate = 7\n"
+          "invalid type: integer `7`, expected a table for `otel.tracestate`"
+     && invalid "[otel.tracestate.managed]\ntenant = true\n"
+          "invalid type: boolean `true`, expected a string for `otel.tracestate.managed.tenant`");
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

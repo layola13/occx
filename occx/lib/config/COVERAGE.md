@@ -7366,3 +7366,71 @@ HOME="" is treated as no home; valid/decode_ok boolean helpers
 remain where the exact value is already pinned by sibling
 assertions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 36 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: requirements-validator field-level Unexpected value
+spelling (round 35's long-tail item; rounds 33-35 did the config
+TOML/JSON sides).  70 new exact pins in one new check (top-level
+bool/string/string-list/enum fields, otel/windows/models/
+marketplaces/browser/computer/apps/hooks/gateway/rules/
+application tables, remote-sandbox enum list, granular, and the
+direct arms below), plus 216 existing pins in the requirements
+and misc unit-surface files updated from "invalid type for `x`,
+expected ..." to the exact spelling.
+
+Production fixes from the deepened pins:
+- New invalid_type / string_list_error helpers in
+  codex_config_requirements.ml; the central validate_bool_field /
+  validate_string_field / validate_string_list_field /
+  validate_enum_list / require_table / unknown_variant helpers
+  and the top-level bool/string/string-list arms now spell the
+  value (T.unexpected) instead of naming only the field.
+- A string-list field reports its first non-string element
+  ("invalid type: integer `7`, expected a string for `x`"), as
+  serde's Vec<String> does, not the whole sequence.
+- Direct arms fixed the same way: features, browser_use bool
+  fields and origin-policy persistent_approval, apps enabled,
+  application.network.enabled / domains / storage (both the
+  typed validator and validate_and_normalize_application_layer),
+  in_app_browser import flag (both validators),
+  workspace_announcements / remote_sandbox_config list arms,
+  hostname_patterns, granular approval bools, otel string maps
+  (span/resource/tracestate), models.new_thread reasoning
+  effort.  Arms that carried no expected type at all
+  (application.network.enabled, application.storage.*) now name
+  a boolean / a string.
+
+ococ overlap registration (registration only, no linking):
+serde Unexpected spelling has no verified ococ counterpart
+(round 33 registration stands).  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune build/runtest
+-j 2, separate build dir to avoid the shared lock): config_test
+250, upstream 147 (146 consistent / 1 drift / 0 blocked),
+requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: 36 direct arms in codex_config_requirements
+still report "invalid type for `x`, expected ..." with no
+Unexpected value (network-proxy/permissions/hooks/rules/mcp/
+marketplace/otel-exporter shapes), plus the guardian-policy,
+loader-state and loader-blocked surfaces (10 arms) and the
+typed-surface rules arms (2); duplicate keys in a
+programmatically built raw table are not modeled as serde
+duplicate-field errors; Rust Debug grapheme-extend (combining
+mark) escaping and the datetime Unexpected spelling follow the
+config-decode convention rather than a verified toml-crate
+probe; BTreeMap-valued fields other than application domains
+and mcp_servers/plugins have no post-deserialize semantic pass
+to order; Windows-convention deny_read resolution stays with
+the supplied-facts modules; HOME="" is treated as no home;
+valid/decode_ok boolean helpers remain where the exact value is
+already pinned by sibling assertions; async transport / OAuth
+session manager / production-loader timing stay with their
+owning tracks.

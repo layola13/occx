@@ -3057,7 +3057,12 @@ let validate_and_normalize_application_layer value =
     let* () =
       match T.get "enabled" network with
       | None | Some (T.Boolean _) -> Ok ()
-      | Some _ -> Error "invalid type for `application.network.enabled`"
+      | Some v ->
+          Error
+            (Printf.sprintf
+               "invalid type: %s, expected a boolean for \
+                `application.network.enabled`"
+               (T.unexpected v))
     in
     match T.get "domains" network with
     | None -> Ok network
@@ -3106,13 +3111,12 @@ let validate_and_normalize_application_layer value =
                           `application.network.domains.%s`, expected \
                           `allow` or `deny`"
                          v domain)
-                | _ ->
+                | v ->
                     Error
                       (Printf.sprintf
-                         "invalid type for \
-                          `application.network.domains.%s`, expected a \
-                          string"
-                         domain)))
+                         "invalid type: %s, expected a string for \
+                          `application.network.domains.%s`"
+                         (T.unexpected v) domain)))
             (Ok []) (entries_of domains)
         in
         (* enabled defaults true only after layer merging: a
@@ -3153,10 +3157,12 @@ let validate_and_normalize_application_layer value =
                         (Printf.sprintf
                            "application.storage.%s must be an absolute path"
                            key)
-                  | _ ->
+                  | v ->
                       Error
                         (Printf.sprintf
-                           "invalid type for `application.storage.%s`" key))
+                           "invalid type: %s, expected a string for \
+                            `application.storage.%s`"
+                           (T.unexpected v) key))
                 (Ok ()) (entries_of storage)
         in
         Ok (table_set_key "application" application value)
@@ -3170,11 +3176,12 @@ let validate_and_normalize_application_layer value =
       in
       (match T.get "allow_external_browser_settings_import" in_app with
       | None | Some (T.Boolean _) -> Ok value
-      | Some _ ->
+      | Some v ->
           Error
-            "invalid type for \
-             `in_app_browser.allow_external_browser_settings_import`, \
-             expected a boolean")
+            (Printf.sprintf
+               "invalid type: %s, expected a boolean for \
+                `in_app_browser.allow_external_browser_settings_import`"
+               (T.unexpected v)))
 
 
 (* Typed ConfigRequirementsToml validation, moved here from
@@ -3263,23 +3270,43 @@ let allow_deny = [ "allow"; "deny" ]
 
 let err fmt = Printf.ksprintf (fun s -> Error s) fmt
 
+(* Round 36: requirements-validator field errors spell the serde
+   Unexpected value (rounds 33-35 did the config TOML/JSON sides);
+   the "for `path`" suffix is the convention those rounds kept.
+   A string-list field reports its first non-string element, as
+   serde's Vec<String> does, not the whole sequence. *)
+let invalid_type value expected path =
+  err "invalid type: %s, expected %s for `%s`" (T.unexpected value)
+    expected path
+
+let string_list_error path = function
+  | T.Array items -> (
+      match
+        List.find_opt
+          (function T.String _ -> false | _ -> true)
+          items
+      with
+      | Some bad -> invalid_type bad "a string" path
+      | None -> invalid_type (T.Array items) "a list of strings" path)
+  | value -> invalid_type value "a list of strings" path
+
 (* serde-style unknown-variant diagnostic: the offending value and
    the expected variants, not just the field name.  Non-string
    values are a type error, as serde reports them. *)
 let unknown_variant context expected = function
   | T.String v ->
       err "unknown variant `%s` for `%s`, expected %s" v context expected
-  | _ -> err "invalid type for `%s`, expected a string" context
+  | v -> invalid_type v "a string" context
 
 let validate_bool_field context value key =
   match get key value with
   | None | Some (T.Boolean _) -> Ok ()
-  | Some _ -> err "invalid type for `%s.%s`, expected a boolean" context key
+  | Some v -> invalid_type v "a boolean" (context ^ "." ^ key)
 
 let validate_string_field context value key =
   match get key value with
   | None | Some (T.String _) -> Ok ()
-  | Some _ -> err "invalid type for `%s.%s`, expected a string" context key
+  | Some v -> invalid_type v "a string" (context ^ "." ^ key)
 
 let validate_string_list_field context value key =
   match get key value with
@@ -3287,13 +3314,11 @@ let validate_string_list_field context value key =
   | Some v -> (
       match string_list_of_value v with
       | Some _ -> Ok ()
-      | None ->
-          err "invalid type for `%s.%s`, expected a list of strings" context
-            key)
+      | None -> string_list_error (context ^ "." ^ key) v)
 
 let validate_enum_list field allowed value =
   match string_list_of_value value with
-  | None -> err "invalid type for `%s`, expected a list of strings" field
+  | None -> string_list_error field value
   | Some xs -> (
       match List.find_opt (fun x -> not (List.mem x allowed)) xs with
       | Some bad -> err "unknown variant `%s` for `%s`" bad field
@@ -3351,7 +3376,7 @@ let validate_fields_in_document_order ?unknown value checks =
    alone would silently treat them as empty tables. *)
 let require_table context = function
   | T.Table _ -> Ok ()
-  | _ -> err "invalid type for `%s`, expected a table" context
+  | v -> invalid_type v "a table" context
 
 let validate_enum_field context allowed = function
   | T.String v when List.mem v allowed -> Ok ()
@@ -3429,7 +3454,7 @@ let validate_workspace_announcements value =
                     go (index + 1) (id :: ids) rest)
       in
       go 0 [] items
-  | _ -> err "invalid type for `workspace_announcements`, expected a list"
+  | v -> invalid_type v "a list" "workspace_announcements"
 
 let validate_remote_sandbox_config value =
   match value with
@@ -3450,9 +3475,7 @@ let validate_remote_sandbox_config value =
                     | Some patterns -> (
                         match string_list_of_value patterns with
                         | None ->
-                            err
-                              "invalid type for `hostname_patterns`, \
-                               expected a list"
+                            string_list_error "hostname_patterns" patterns
                         | Some _ -> Ok ())
                     | None -> Ok () );
                 ( "allowed_sandbox_modes",
@@ -3471,7 +3494,7 @@ let validate_remote_sandbox_config value =
                  remote_sandbox_config"
           else Ok ())
         (Ok ()) items
-  | _ -> err "invalid type for `remote_sandbox_config`, expected a list"
+  | v -> invalid_type v "a list" "remote_sandbox_config"
 
 let validate_application_network value =
   let* () = require_table "application.network" value in
@@ -3491,7 +3514,8 @@ let validate_application_network value =
           fun () ->
             match get "enabled" value with
             | None | Some (T.Boolean _) -> Ok ()
-            | Some _ -> err "invalid type for `application.network.enabled`" );
+            | Some v ->
+                invalid_type v "a boolean" "application.network.enabled" );
         ( "domains",
           fun () ->
             match get "domains" value with
@@ -3593,9 +3617,10 @@ let validate_application value =
                                "application.storage.%s must be an absolute \
                                 path"
                                key
-                         | _ ->
-                             err "invalid type for `application.storage.%s`"
-                               key ))
+                         | Some v ->
+                             invalid_type v "a string"
+                               ("application.storage." ^ key)
+                         | None -> Ok () ))
                    [ "default_project_parent"; "projectless_workspace_root" ]) );
     ]
 
@@ -3622,9 +3647,7 @@ let validate_origin_policy context value =
       | "persistent_approval" -> (
           match v with
           | T.Boolean _ -> Ok ()
-          | _ ->
-              err "invalid type for `%s.%s`, expected a boolean" context
-                key)
+          | v -> invalid_type v "a boolean" (context ^ "." ^ key))
       | "access_approval_lifetime" -> (
           match v with
           | T.String ("turn" | "thread") -> Ok ()
@@ -3648,9 +3671,8 @@ let validate_browser_use value =
            fun () ->
              match get key value with
              | None | Some (T.Boolean _) -> Ok ()
-             | Some _ ->
-                 err "invalid type for `browser_use.%s`, expected a boolean"
-                   key ))
+             | Some v ->
+                 invalid_type v "a boolean" ("browser_use." ^ key) ))
        [
          "allow_webmcp";
          "bypass_network_sandbox_policy";
@@ -3807,9 +3829,8 @@ let validate_apps value =
             fun () ->
               match get "enabled" app with
               | None | Some (T.Boolean _) -> Ok ()
-              | Some _ ->
-                  err "invalid type for `apps.%s.enabled`, expected a boolean"
-                    app_id );
+              | Some v ->
+                  invalid_type v "a boolean" ("apps." ^ app_id ^ ".enabled") );
           ( "tools",
             fun () ->
               match get "tools" app with
@@ -3919,8 +3940,7 @@ let validate_feature_requirements value =
       match v with
       | T.Boolean _ -> Ok ()
       | T.Table _ when key = "runtime_agent_instances" -> Ok ()
-      | _ ->
-          err "invalid type for `features.%s`, expected a boolean" key)
+      | v -> invalid_type v "a boolean" ("features." ^ key))
     (Ok ()) (entries_of value)
 
 let validate_windows value =
@@ -3965,11 +3985,9 @@ let validate_models value =
               | None -> Ok ()
               | Some (T.String effort) when effort <> "" -> Ok ()
               | Some (T.String "") -> err "reasoning_effort must not be empty"
-              | Some _ ->
-                  err
-                    "invalid type for \
-                     `models.new_thread.model_reasoning_effort`, expected a \
-                     string" );
+              | Some v ->
+                  invalid_type v "a string"
+                    "models.new_thread.model_reasoning_effort" );
         ]
 
 let validate_marketplaces value =
@@ -4111,8 +4129,7 @@ let validate_otel value =
             let* () = acc in
             match v with
             | T.String _ -> Ok ()
-            | _ ->
-                err "invalid type for `%s.%s`, expected a string" context name)
+            | v -> invalid_type v "a string" (context ^ "." ^ name))
           (Ok ()) (entries_of table)
   in
   validate_fields_in_document_order
@@ -5878,7 +5895,7 @@ let validate_requirements_toml raw =
           | k when List.mem k bool_fields -> (
               match value with
               | T.Boolean _ -> Ok ()
-              | _ -> err "invalid type for `%s`, expected a boolean" k)
+              | v -> invalid_type v "a boolean" k)
           | k when List.mem k string_fields -> (
               match value with
               | T.String s
@@ -5889,12 +5906,11 @@ let validate_requirements_toml raw =
                      validate_config_path_text *)
                   Error (unsupported_config_path s)
               | T.String _ -> Ok ()
-              | _ -> err "invalid type for `%s`, expected a string" k)
+              | v -> invalid_type v "a string" k)
           | k when List.mem k string_list_fields -> (
               match string_list_of_value value with
               | Some _ -> Ok ()
-              | None ->
-                  err "invalid type for `%s`, expected a list of strings" k)
+              | None -> string_list_error k value)
           | "cli_auth_credentials_store" ->
               validate_enum_field key
                 [ "file"; "keyring"; "auto"; "ephemeral" ] value
@@ -5937,12 +5953,9 @@ let validate_requirements_toml raw =
                                      fun () ->
                                        match get field config with
                                        | None | Some (T.Boolean _) -> Ok ()
-                                       | Some _ ->
-                                           err
-                                             "invalid type for \
-                                              `granular.%s`, expected a \
-                                              boolean"
-                                             field ))
+                                       | Some v ->
+                                           invalid_type v "a boolean"
+                                             ("granular." ^ field) ))
                                  fields)
                           in
                           List.fold_left
@@ -6001,11 +6014,9 @@ let validate_requirements_toml raw =
                  get "allow_external_browser_settings_import" value
                with
               | None | Some (T.Boolean _) -> Ok ()
-              | Some _ ->
-                  err
-                    "invalid type for \
-                     `in_app_browser.allow_external_browser_settings_import`, \
-                     expected a boolean")
+              | Some v ->
+                  invalid_type v "a boolean"
+                    "in_app_browser.allow_external_browser_settings_import")
           | "windows" -> validate_windows value
           | "feature_requirements" -> validate_feature_requirements value
           | "apps" -> validate_apps value
