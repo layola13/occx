@@ -107,10 +107,31 @@ let mb_page_to_json item_to_json page =
    limit clamps to 50; one extra row decides has_more;
    offset overflow is its own wording. Shared by in_memory
    page() and local Window (identical semantics). *)
+(* BASE64_URL_SAFE_NO_PAD decode_slice is strict: a 4-byte
+   offset is exactly 6 chars, no padding, and the final char
+   carries only 2 significant bits (low 4 bits zero). *)
 let mb_cursor_decode = function
   | None -> Ok 0
   | Some cursor -> (
-      match U.base64url_decode cursor with
+      let canonical =
+        String.length cursor = 6
+        &&
+        let last = cursor.[5] in
+        let value =
+          match last with
+          | 'A' .. 'Z' -> Char.code last - Char.code 'A'
+          | 'a' .. 'z' -> Char.code last - Char.code 'a' + 26
+          | '0' .. '9' -> Char.code last - Char.code '0' + 52
+          | '-' -> 62
+          | '_' -> 63
+          | _ -> -1
+        in
+        value >= 0 && value land 0x0f = 0
+      in
+      match
+        if canonical then U.base64url_decode cursor
+        else Error "invalid cursor"
+      with
       | Ok bytes when String.length bytes = 4 ->
           Ok
             ((Char.code bytes.[0] lsl 24)
@@ -126,7 +147,9 @@ let mb_paginate request results =
   match mb_cursor_decode request.mb_cursor with
   | Error e -> Error e
   | Ok offset ->
-      let limit = min request.mb_limit mb_page_max_limit in
+      let limit =
+        min (max request.mb_limit 1) mb_page_max_limit
+      in
       let rec drop n = function
         | [] -> []
         | _ :: rest when n > 0 -> drop (n - 1) rest
@@ -613,15 +636,17 @@ let mb_tool_arguments_verdict raw_len =
 (* page_limit: default 20, clamp 50. preview_limit: default
    1000, clamp 20_000. read_post limit_chars: default and
    clamp 20_000. direction: recent_first default true. *)
+(* Arguments are NonZeroU32 upstream (0 fails to deserialize);
+   this int surface floors at 1 like the scaled nonzero(). *)
 let mb_page_limit = function
   | None -> 20
-  | Some n -> min n 50
+  | Some n -> min (max n 1) 50
 let mb_preview_limit = function
   | None -> 1000
-  | Some n -> min n 20_000
+  | Some n -> min (max n 1) 20_000
 let mb_read_limit_chars = function
   | None -> 20_000
-  | Some n -> min n 20_000
+  | Some n -> min (max n 1) 20_000
 let mb_direction_of_recent_first = function
   | Some false -> Mb_oldest_first
   | Some true | None -> Mb_newest_first
@@ -739,15 +764,54 @@ let mb_arguments_unknown_field tool fields =
 (* ================================================================== *)
 (* 5. in_memory.rs + queries.rs: executable state machine             *)
 (* ================================================================== *)
-(* Case folding is caseless default_case_fold_str upstream;
-   ASCII + Latin-1 fold here, search is substring on folded
-   text for both channel names and post bodies. *)
+(* Case folding is caseless default_case_fold_str upstream:
+   full case folding (CaseFolding C+F).  The F expansions
+   below (104, Unicode 15) win over the simple mapping;
+   every other codepoint goes through the simple-fold table
+   in Codex_unicode_case_folding.  Search is substring on
+   folded text for both channel names and post bodies, so
+   sharp-s matches "ss" and the fi ligature matches "fi". *)
+let mb_case_fold_expansions =
+  [
+    (0xdf,[0x73;0x73]); (0x130,[0x69;0x307]); (0x149,[0x2bc;0x6e]); (0x1f0,[0x6a;0x30c]);
+    (0x390,[0x3b9;0x308;0x301]); (0x3b0,[0x3c5;0x308;0x301]); (0x587,[0x565;0x582]); (0x1e96,[0x68;0x331]);
+    (0x1e97,[0x74;0x308]); (0x1e98,[0x77;0x30a]); (0x1e99,[0x79;0x30a]); (0x1e9a,[0x61;0x2be]);
+    (0x1e9e,[0x73;0x73]); (0x1f50,[0x3c5;0x313]); (0x1f52,[0x3c5;0x313;0x300]); (0x1f54,[0x3c5;0x313;0x301]);
+    (0x1f56,[0x3c5;0x313;0x342]); (0x1f80,[0x1f00;0x3b9]); (0x1f81,[0x1f01;0x3b9]); (0x1f82,[0x1f02;0x3b9]);
+    (0x1f83,[0x1f03;0x3b9]); (0x1f84,[0x1f04;0x3b9]); (0x1f85,[0x1f05;0x3b9]); (0x1f86,[0x1f06;0x3b9]);
+    (0x1f87,[0x1f07;0x3b9]); (0x1f88,[0x1f00;0x3b9]); (0x1f89,[0x1f01;0x3b9]); (0x1f8a,[0x1f02;0x3b9]);
+    (0x1f8b,[0x1f03;0x3b9]); (0x1f8c,[0x1f04;0x3b9]); (0x1f8d,[0x1f05;0x3b9]); (0x1f8e,[0x1f06;0x3b9]);
+    (0x1f8f,[0x1f07;0x3b9]); (0x1f90,[0x1f20;0x3b9]); (0x1f91,[0x1f21;0x3b9]); (0x1f92,[0x1f22;0x3b9]);
+    (0x1f93,[0x1f23;0x3b9]); (0x1f94,[0x1f24;0x3b9]); (0x1f95,[0x1f25;0x3b9]); (0x1f96,[0x1f26;0x3b9]);
+    (0x1f97,[0x1f27;0x3b9]); (0x1f98,[0x1f20;0x3b9]); (0x1f99,[0x1f21;0x3b9]); (0x1f9a,[0x1f22;0x3b9]);
+    (0x1f9b,[0x1f23;0x3b9]); (0x1f9c,[0x1f24;0x3b9]); (0x1f9d,[0x1f25;0x3b9]); (0x1f9e,[0x1f26;0x3b9]);
+    (0x1f9f,[0x1f27;0x3b9]); (0x1fa0,[0x1f60;0x3b9]); (0x1fa1,[0x1f61;0x3b9]); (0x1fa2,[0x1f62;0x3b9]);
+    (0x1fa3,[0x1f63;0x3b9]); (0x1fa4,[0x1f64;0x3b9]); (0x1fa5,[0x1f65;0x3b9]); (0x1fa6,[0x1f66;0x3b9]);
+    (0x1fa7,[0x1f67;0x3b9]); (0x1fa8,[0x1f60;0x3b9]); (0x1fa9,[0x1f61;0x3b9]); (0x1faa,[0x1f62;0x3b9]);
+    (0x1fab,[0x1f63;0x3b9]); (0x1fac,[0x1f64;0x3b9]); (0x1fad,[0x1f65;0x3b9]); (0x1fae,[0x1f66;0x3b9]);
+    (0x1faf,[0x1f67;0x3b9]); (0x1fb2,[0x1f70;0x3b9]); (0x1fb3,[0x3b1;0x3b9]); (0x1fb4,[0x3ac;0x3b9]);
+    (0x1fb6,[0x3b1;0x342]); (0x1fb7,[0x3b1;0x342;0x3b9]); (0x1fbc,[0x3b1;0x3b9]); (0x1fc2,[0x1f74;0x3b9]);
+    (0x1fc3,[0x3b7;0x3b9]); (0x1fc4,[0x3ae;0x3b9]); (0x1fc6,[0x3b7;0x342]); (0x1fc7,[0x3b7;0x342;0x3b9]);
+    (0x1fcc,[0x3b7;0x3b9]); (0x1fd2,[0x3b9;0x308;0x300]); (0x1fd3,[0x3b9;0x308;0x301]); (0x1fd6,[0x3b9;0x342]);
+    (0x1fd7,[0x3b9;0x308;0x342]); (0x1fe2,[0x3c5;0x308;0x300]); (0x1fe3,[0x3c5;0x308;0x301]); (0x1fe4,[0x3c1;0x313]);
+    (0x1fe6,[0x3c5;0x342]); (0x1fe7,[0x3c5;0x308;0x342]); (0x1ff2,[0x1f7c;0x3b9]); (0x1ff3,[0x3c9;0x3b9]);
+    (0x1ff4,[0x3ce;0x3b9]); (0x1ff6,[0x3c9;0x342]); (0x1ff7,[0x3c9;0x342;0x3b9]); (0x1ffc,[0x3c9;0x3b9]);
+    (0xfb00,[0x66;0x66]); (0xfb01,[0x66;0x69]); (0xfb02,[0x66;0x6c]); (0xfb03,[0x66;0x66;0x69]);
+    (0xfb04,[0x66;0x66;0x6c]); (0xfb05,[0x73;0x74]); (0xfb06,[0x73;0x74]); (0xfb13,[0x574;0x576]);
+    (0xfb14,[0x574;0x565]); (0xfb15,[0x574;0x56b]); (0xfb16,[0x57e;0x576]); (0xfb17,[0x574;0x56d]);
+  ]
+
 let mb_case_fold s =
-  String.map
-    (fun c ->
-      if c >= 'A' && c <= 'Z' then Char.chr (Char.code c + 32)
-      else c)
-    s
+  let buf = Buffer.create (String.length s) in
+  List.iter
+    (fun cp ->
+      match List.assoc_opt cp mb_case_fold_expansions with
+      | Some cps -> List.iter (U.utf8_encode_into buf) cps
+      | None ->
+          U.utf8_encode_into buf
+            (Codex_unicode_case_folding.simple_fold_codepoint cp))
+    (mb_codepoints s);
+  Buffer.contents buf
 type mb_post_behavior = Mb_discussion | Mb_silent_append
 type mb_stored_post = {
   mb_sp_metadata : mb_post_metadata;
@@ -1500,7 +1564,22 @@ let mb_json_pointer value pointer =
         | None -> None
         | Some (J.Obj fields) -> List.assoc_opt part fields
         | Some (J.Arr items) -> (
-            match int_of_string_opt part with
+            (* serde_json pointer index: digits only, no sign,
+               no leading zero unless the index is exactly 0. *)
+            let valid_index =
+              part <> ""
+              && (part = "0" || part.[0] <> '0')
+              &&
+              let rec digits i =
+                i >= String.length part
+                || (part.[i] >= '0' && part.[i] <= '9'
+                    && digits (i + 1))
+              in
+              digits 0
+            in
+            match
+              if valid_index then int_of_string_opt part else None
+            with
             | Some i when i >= 0 && i < List.length items ->
                 Some (List.nth items i)
             | _ -> None)

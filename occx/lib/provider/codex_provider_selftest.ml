@@ -17980,6 +17980,36 @@ let () =
         = (1, 1)
      && X.production_agrees () && X.registry_count = 48);
 
+  check "r48 message board execution"
+    (let module X =
+       P.Codex_provider_message_board_execution_semantics
+     in
+     let module B = P.Codex_message_board in
+     B.mb_case_fold "Stra\xc3\x9fe" = "strasse"
+     && B.mb_cursor_decode (Some "AAAAA=") = Error "invalid cursor"
+     && B.mb_page_limit (Some 0) = 1
+     && X.recipients ~behavior:B.Mb_discussion ~caller:"a"
+          ~explicit:[ "b"; "a" ] ~subscribers:[ "c"; "b" ]
+        = [ "b"; "c" ]
+     && X.production_agrees () && X.registry_count = 66);
+
+  check "r48 skills selection execution"
+    (let module X =
+       P.Codex_provider_skills_selection_execution_semantics
+     in
+     let module C = P.Codex_skills_catalog in
+     C.parse_frontmatter ~folder:"demo"
+       "---\nname: my  skill\ndescription: does  things\n---\n"
+     = Some ("my skill", "does things")
+     && C.implicit_invocation_allowed_of_yaml
+          "allow_implicit_invocation: false\n"
+     && not
+          (C.implicit_invocation_allowed_of_yaml
+             "policy:\n  allow_implicit_invocation: false\n")
+     && X.script_run_token [ "python3"; "-u"; "run.py" ]
+        = Some "run.py"
+     && X.production_agrees () && X.registry_count = 56);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

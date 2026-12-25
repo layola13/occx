@@ -37,6 +37,43 @@ type entry = {
 
 let trim = String.trim
 
+(* parser sanitize_single_line: split_whitespace (Unicode
+   White_Space) joined with single spaces. *)
+let sanitize_single_line value =
+  let module U = Codex_encoding_utilities in
+  let is_space cp =
+    List.mem cp
+      [ 0x09; 0x0a; 0x0b; 0x0c; 0x0d; 0x20; 0x85; 0xa0; 0x1680;
+        0x2000; 0x2001; 0x2002; 0x2003; 0x2004; 0x2005; 0x2006;
+        0x2007; 0x2008; 0x2009; 0x200a; 0x2028; 0x2029; 0x202f;
+        0x205f; 0x3000 ]
+  in
+  let n = String.length value in
+  let rec go i current acc =
+    if i >= n then
+      List.rev
+        (match current with
+         | [] -> acc
+         | cps -> (let buf = Buffer.create 16 in
+               List.iter (U.utf8_encode_into buf) (List.rev cps);
+               Buffer.contents buf) :: acc)
+    else
+      let cp, used = U.utf8_decode_at value i in
+      let cp = match cp with Some c -> c | None -> 0xfffd in
+      if is_space cp then
+        go (i + used) []
+          (match current with
+           | [] -> acc
+           | cps -> (let buf = Buffer.create 16 in
+               List.iter (U.utf8_encode_into buf) (List.rev cps);
+               Buffer.contents buf) :: acc)
+      else go (i + used) (cp :: current) acc
+  in
+  String.concat " " (go 0 [] [])
+
+let char_count value =
+  Codex_encoding_utilities.utf8_char_count value
+
 let unquote value =
   let value = trim value in
   let len = String.length value in
@@ -60,7 +97,25 @@ let unquote value =
     done;
     Buffer.contents buf
   else if len >= 2 && value.[0] = '\'' && value.[len - 1] = '\'' then
-    String.sub value 1 (len - 2)
+    (* YAML single-quoted scalar: '' is an escaped quote. *)
+    let inner = String.sub value 1 (len - 2) in
+    let buf = Buffer.create len in
+    let i = ref 0 in
+    while !i < String.length inner do
+      if
+        inner.[!i] = '\''
+        && !i + 1 < String.length inner
+        && inner.[!i + 1] = '\''
+      then begin
+        Buffer.add_char buf '\'';
+        i := !i + 2
+      end
+      else begin
+        Buffer.add_char buf inner.[!i];
+        incr i
+      end
+    done;
+    Buffer.contents buf
   else value
 
 (* Frontmatter between the opening and closing --- lines:
@@ -116,6 +171,26 @@ let parse_frontmatter ~folder contents =
                             if value.[0] = '>' then " " else "\n"
                           in
                           (String.concat joiner parts, tail)
+                        else if
+                          value <> "" && value.[0] <> '"'
+                          && value.[0] <> '\''
+                        then
+                          (* YAML plain scalar: indented
+                             continuation lines fold in with a
+                             single space. *)
+                          let rec continuation acc = function
+                            | l :: t
+                              when String.length l > 0
+                                   && (l.[0] = ' ' || l.[0] = '\t')
+                                   && trim l <> "" ->
+                                continuation (trim l :: acc) t
+                            | t -> (List.rev acc, t)
+                          in
+                          let parts, tail =
+                            continuation [] tail
+                          in
+                          ( String.concat " " (value :: parts),
+                            tail )
                         else (unquote value, tail)
                       in
                       if key = "name" then name := Some value
@@ -124,16 +199,54 @@ let parse_frontmatter ~folder contents =
                   | _ -> scan tail)
            in
            scan block;
-           (match !description with
-            | Some description when trim description <> "" ->
+           (* parser.rs: name/description are sanitize_single_line;
+              the resolved name (frontmatter or folder fallback)
+              must be 1..=64 chars or the skill is rejected. *)
+           let description =
+             Option.map sanitize_single_line !description
+           in
+           (match description with
+            | Some description when description <> "" ->
                 let name =
-                  match !name with
-                  | Some name when trim name <> "" -> trim name
+                  match Option.map sanitize_single_line !name with
+                  | Some name when name <> "" -> name
                   | _ -> folder
                 in
-                Some (name, trim description)
+                if char_count name >= 1 && char_count name <= 64
+                then Some (name, description)
+                else None
             | _ -> None))
   | _ -> None
+
+(* metadata.rs Policy is nested under top-level `policy:` only;
+   a top-level or interface-level allow_implicit_invocation is
+   not the policy field.  Trailing comments are YAML comments. *)
+let implicit_invocation_allowed_of_yaml yaml =
+  let strip_comment line =
+    match String.index_opt line '#' with
+    | Some i when i = 0 || line.[i - 1] = ' ' || line.[i - 1] = '\t'
+      ->
+        trim (String.sub line 0 i)
+    | _ -> trim line
+  in
+  let rec go in_policy = function
+    | [] -> true
+    | line :: rest ->
+        let indented =
+          String.length line > 0
+          && (line.[0] = ' ' || line.[0] = '\t')
+        in
+        let text = strip_comment line in
+        if not indented then
+          go (text = "policy:" || text = "policy: {}") rest
+        else if
+          in_policy
+          && (text = "allow_implicit_invocation: false"
+              || text = "allow_implicit_invocation:false")
+        then false
+        else go in_policy rest
+  in
+  go false (String.split_on_char '\n' yaml)
 
 let read_file path =
   try
@@ -172,13 +285,7 @@ let scan_root ~root ~scope ~root_order =
               with
               | None -> true
               | Some yaml ->
-                  not
-                    (List.exists
-                       (fun line ->
-                         let line = trim line in
-                         line = "allow_implicit_invocation: false"
-                         || line = "allow_implicit_invocation:false")
-                       (String.split_on_char '\n' yaml))
+                  implicit_invocation_allowed_of_yaml yaml
             in
             (match parse_frontmatter ~folder contents with
              | Some (name, description) when implicit_allowed ->

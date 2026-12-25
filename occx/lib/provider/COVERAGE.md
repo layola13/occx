@@ -7763,3 +7763,62 @@ callbacks with the same ordering.  Overlap registered only:
 shaping from Codex_connectors, Codex_connector_runtime,
 Codex_analytics_events_traces and Codex_analytics_statsig_otel;
 nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 48: message-board + skills selection execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_message_board_execution_semantics 282,
+codex_provider_skills_selection_execution_semantics 688)
+transcribe the executing layer earlier rounds left as shaping
+over supplied state — message-board api.rs trait defaults and
+request shapes, types.rs flatten/skip wire, permissions.rs
+model budget loop, tools.rs bounded_read executed over a fetch
+callback plus mutation-budget/argument ladder, selection/spec/
+arguments deny-unknown and NonZero arms, in_memory.rs write
+path (limits, retry identity, recipient union minus author,
+subscription or_insert, newest tracking) and queries.rs
+ordering/preview splits, local paging/json_search/subscriptions
+statement pairs/options/catalog/export, host install/notify;
+skills/src whole (lib.rs install marker/fingerprint, model.rs
+policy/product, name_counts.rs exact/lower disabled-excluded,
+parser.rs extract/sanitize/repair/64-char name, metadata.rs
+dependency limits and oauth alias, interface.rs asset/color
+resolve incl. plugin-shared, mentions.rs linked/plain/env-var/
+question-quote sections, selection.rs structured-first blocked
+plain names and path-before-plain ambiguity, invocation.rs
+runner/extension script token, loading.rs snapshot identity).
+66+56 registry entries.  Production deviations fixed:
+mb_case_fold is full case folding (was ASCII-only: sharp-s now
+matches ss, fi ligature matches fi, dotted capital I expands,
+final sigma folds), mb_cursor_decode is canonical
+BASE64_URL_SAFE_NO_PAD (6 chars, no padding, trailing bits
+zero; was padding-tolerant), page/preview/read limits floor at
+1 (0 previously produced a non-advancing cursor), JSON pointer
+array indices reject leading zeros/signs; skills catalog
+frontmatter name/description are sanitize_single_line (was
+trim-only), resolved name over 64 chars rejects the skill,
+single-quoted '' unescapes, plain scalars fold indented
+continuation lines, and allow_implicit_invocation:
+false only counts under top-level policy: (was any line, so
+top-level/interface-level false wrongly hid the skill, and a
+trailing comment wrongly kept it).  DEMO web_search CLI
+coverage wiring and sandbox/approval bridge untouched.
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider48 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r48
+(provider selftest target) passes; codex_provider_selftest
+668 ok lines, all self-checks passed (2 new: full case fold +
+canonical cursor + limit floor + recipient union; sanitize +
+policy-scoped implicit + script token).  Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; transport/clock/filesystem/SQLite primitives
+are host callbacks with the same ordering.  Overlap registered
+only: shaping from Codex_message_board,
+Codex_message_board_mcp_remote, Codex_skills_catalog and
+Codex_system_skills_installer; nothing replaced.  ococ
+overlap unchanged.
