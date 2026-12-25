@@ -622,4 +622,127 @@ let probes () =
         "error: unexpected argument '-a' found"
       && is_error_with [ "exec"; "-a=never"; "hi" ]
            "tip: to pass '-a' as a value, use '-- -a'" );
+
+    (* round 67 parameter differential probes, oracle-probed
+       against 0.164.0-alpha.9: short equal forms, flags after
+       the prompt still parse, root and exec sandbox are
+       separate occurrences (exec wins, not a duplicate),
+       missing-value precedence over duplicate, and unknown
+       abbreviation/short suggestions *)
+    ( "sandbox short equal form parses and changes",
+      one [ "-s=read-only"; "hi" ] "sandbox_mode"
+      = Some "read-only"
+      && one [ "-s=workspace-write"; "hi" ] "sandbox_mode"
+         = Some "workspace-write" );
+    ( "config short equal form keeps override",
+      match parsed [ "-c=a=1"; "hi" ] with
+      | Some m -> Clap.get_all m "raw_overrides" = [ "a=1" ]
+      | None -> false );
+    ( "approval abbreviation rejected with suggestion",
+      is_error_with [ "--ask"; "never"; "hi" ]
+        "error: unexpected argument '--ask' found"
+      && is_error_with [ "--ask"; "never"; "hi" ]
+           "tip: a similar argument exists: \
+            '--ask-for-approval'" );
+    ( "unknown short rejected with separator tip",
+      is_error_with [ "-z"; "hi" ]
+        "error: unexpected argument '-z' found"
+      && is_error_with [ "-z"; "hi" ]
+           "tip: to pass '-z' as a value, use '-- -z'" );
+    ( "prompt then invalid sandbox is invalid value",
+      is_error_with [ "hi"; "-s"; "bogus" ] invalid_sandbox
+      && is_error_with [ "exec"; "hi"; "-s"; "bogus" ]
+           invalid_sandbox );
+    ( "prompt then sandbox flag still parses",
+      (match parsed [ "hi"; "-s"; "read-only" ] with
+       | Some m ->
+           Clap.get_one m "sandbox_mode" = Some "read-only"
+           && Clap.get_positionals m "prompt" = [ "hi" ]
+       | None -> false)
+      && one [ "hi"; "-s"; "workspace-write" ]
+           "sandbox_mode"
+         <> one [ "hi"; "-s"; "read-only" ] "sandbox_mode" );
+    ( "root sandbox then exec sandbox exec wins",
+      one
+        [ "-s"; "read-only"; "exec"; "-s"; "workspace-write";
+          "hi" ]
+        "sandbox_mode"
+      = Some "workspace-write"
+      && one
+           [ "-s"; "workspace-write"; "exec"; "-s";
+             "read-only"; "hi" ]
+           "sandbox_mode"
+         = Some "read-only" );
+    ( "valid overrides then version wins",
+      match
+        parse
+          [ "-s"; "read-only"; "-a"; "never"; "-c"; "x=1";
+            "--version" ]
+      with
+      | Version -> true
+      | _ -> false );
+    ( "duplicate sandbox missing value precedence",
+      is_error_with [ "--sandbox=read-only"; "--sandbox" ]
+        missing_sandbox );
+    ( "duplicate approval missing value precedence",
+      is_error_with [ "-a"; "never"; "-a" ]
+        "error: a value is required for '--ask-for-approval \
+         <APPROVAL_POLICY>' but none was supplied" );
+    ( "sandbox then approval flag is missing sandbox",
+      is_error_with [ "-s"; "-a"; "never"; "hi" ]
+        missing_sandbox );
+    ( "approval then sandbox flag is missing approval",
+      is_error_with [ "-a"; "-s"; "read-only"; "hi" ]
+        "error: a value is required for '--ask-for-approval \
+         <APPROVAL_POLICY>' but none was supplied" );
+    ( "attached sandbox keeps inner equals",
+      is_error_with [ "-sread-only=extra"; "hi" ]
+        "error: invalid value 'read-only=extra' for \
+         '--sandbox <SANDBOX_MODE>'"
+      && is_error_with [ "-sread-only=extra"; "hi" ]
+           "tip: a similar value exists: 'read-only'" );
+    ( "attached approval keeps inner equals",
+      is_error_with [ "-anever=extra"; "hi" ]
+        "error: invalid value 'never=extra' for \
+         '--ask-for-approval <APPROVAL_POLICY>'"
+      && is_error_with [ "-anever=extra"; "hi" ]
+           "tip: a similar value exists: 'never'" );
+    ( "short help first wins over invalid sandbox",
+      help_contains [ "-h"; "-s"; "bogus" ]
+        "Usage: codex [OPTIONS] [PROMPT]"
+      && help_contains [ "exec"; "-h"; "-s"; "bogus" ]
+           "Usage: codex exec [OPTIONS] [PROMPT]" );
+    ( "exec version and version before exec",
+      (match parse [ "exec"; "-V" ] with
+       | Version -> true
+       | _ -> false)
+      && (match parse [ "-V"; "exec" ] with
+          | Version -> true
+          | _ -> false) );
+    ( "exec sandbox equal invalid value",
+      is_error_with [ "exec"; "--sandbox=bogus"; "hi" ]
+        invalid_sandbox );
+    ( "sandbox separator value is missing value",
+      is_error_with [ "--sandbox"; "--"; "read-only" ]
+        missing_sandbox );
+    ( "config duplicate key accumulates in order",
+      (match
+         parsed [ "-c"; "a=1"; "-c"; "a=2"; "hi" ]
+       with
+       | Some m ->
+           Clap.get_all m "raw_overrides" = [ "a=1"; "a=2" ]
+       | None -> false)
+      && (match
+            ( parsed [ "-c"; "a=1"; "-c"; "a=2"; "hi" ],
+              parsed [ "-c"; "a=2"; "-c"; "a=1"; "hi" ] )
+          with
+          | Some m, Some n ->
+              Clap.get_all m "raw_overrides"
+              <> Clap.get_all n "raw_overrides"
+          | _ -> false) );
+    ( "config then invalid sandbox is invalid sandbox",
+      is_error_with [ "-c"; "x=1"; "-s"; "bogus"; "hi" ]
+        invalid_sandbox
+      && is_error_with [ "-c"; "x=1"; "-a"; "bogus"; "hi" ]
+           invalid_approval );
   ]

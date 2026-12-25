@@ -9442,3 +9442,132 @@ live-test surface); helper self data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 67: live-test helper-body mut surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-66 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand, exclamation,
+angle-bracket, sigil, underscore and self/Self
+surfaces, but no round registered the mut keyword the
+141 helper fns themselves spell in-body.  This round
+transcribes that surface 1:1 per helper, in body
+order, over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included, signature mut excluded;
+fn census reconciles exactly 565 = 424 cases + 141
+helpers, row set and order equal the round-20
+Helper_fn set and the round-66 rows with async
+agreement; extractor validated against known totals
+? 580, ! 464, & 495, | 317, < 68, > 127, # 32, @ 1,
+79 standalone underscores, 57 self and 10 Self
+before use): 123 entries in 59 helpers, the other 82
+spelling no in-body mut.  Async-led by entries,
+sync-led by carriers: 25 of 55 async helpers carry
+81 entries against 34 of 86 sync carrying 42.
+Domains integration 93/41, exec 25/13, support 3/3,
+doctor 2/2; 39 files define helpers, 32 carry
+entries; max 16 in worktree_start_and_fork, then 10
+in daemon_startup and 7 in mcp_login start -- the
+three hold 33 of the 123.  Deepened in
+codex_cli_live_test_helper_mut_surface (927 lines,
+typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,289 checks incl. 22 new goldens and 20 new
+parameter differential probes, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli67/tmp).  Goldens pin every kind,
+subject and shape, the exact round-20/round-66
+row-set and order equality and async agreement,
+per-domain splits and depths.  Let_mut 98 in 56
+(cmd 15, command 10, stdout/output/child 5 each;
+plain 93 against annotated 5; rhs heads
+assert_cmd::Command::new 14, Command::new and
+String::new 8 each, array 5), Mut_borrow 14 in 11
+(call-arg 12 sink discipline, for-iter &mut queries
+and select-arm &mut exit 1 each; none stored or
+returned), Tuple_pattern_mut 4 (second-position
+channel receivers 3, first-position timeout output
+1), Variant_pattern_mut 2 (both child: if-let Some,
+let-else Ok), For_pattern_mut 1 (reply),
+Struct_pattern_mut 1 (stdout_rx), Mut_borrow_type 1
+(the lone dyn AsyncRead annotation),
+Mut_raw_pointer 2 (both as *mut libc::c_void); no
+static mut, mut closure parameter or ref mut
+in-body.  63 distinct subjects, cmd 15 the mode; 61
+distinct details, plain+rhs:assert_cmd::Command::new
+14 the mode.  Brace depth 0/1/2/3 as 81/31/5/6, none
+deeper.  Kinds per helper: 43 one, 15 two, 1 three,
+82 none.
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes, oracle-probed
+against 0.164.0-alpha.9: short equal forms
+-s=read-only/-c=a=1 parse with value change changing
+the result, --ask abbreviation and -z unknown-short
+suggestions, prompt-then-flag still parses at root
+and exec (invalid -s after the prompt is the invalid
+value, valid -s binds), root -s then exec -s is not
+a duplicate and the exec value wins in both orders,
+valid -s/-a/-c then --version wins, duplicate
+--sandbox/-a with no value reports missing value
+first, -s/-a followed by the other defined flag is
+missing value, attached -sread-only=extra and
+-anever=extra keep inner equals with tips, -h first
+wins over invalid -s at root and exec, exec -V and
+-V exec both version, exec --sandbox=bogus invalid,
+--sandbox -- read-only missing value, duplicate -c
+key accumulates in order with order-swap changing
+the result, and -c before invalid -s/-a reports the
+invalid value.  No production deviation found this
+round: every probe matched the oracle wording, so
+the only production-adjacent change is the added
+probes pinning existing behaviour (test-only surface
+otherwise).
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 123 mut tokens outside strings and comments
+and every one is entered -- 98 let-mut, 8 pattern
+mut, 14 &mut borrows, 1 &mut type and 2 *mut casts;
+signature mut is outside the body and excluded.
+Recheck of rounds 39/57/66 against this extractor
+(registered, earlier rounds not rewritten): the row
+set, order and async flags reproduce round 66
+exactly; the 98 let-mut sit inside round 39's
+binding census; the 15 &mut forms sit inside round
+57's borrow census; the self.transcript borrow
+reproduces round 66's lone mut-borrow.  Extractor
+deviations found and fixed this round: pattern-mut
+rhs heads first read as none until pattern-closing
+parens were allowed before the equals, and the
+struct-pattern mut first read as unclassified until
+the let head was searched in the preceding window.
+The mut layer is the unregistered surface: 123
+tokens no round registered as a surface, in
+particular the channel-receiver tuple discipline
+and the sink-only &mut rule.  Version drift
+registered, not a defect: the round-64 -c help-text
+drift (oracle Override a configuration value against
+source Deprecated/legacy) and the round-65/66 -c
+post-parse override validation still stand; no new
+drift this round.  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper mut data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.
