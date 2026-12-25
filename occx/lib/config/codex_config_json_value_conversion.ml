@@ -488,7 +488,7 @@ let cached_str_equal a b =
   cached_str_as_str a = cached_str_as_str b
 let cached_str_compare a b =
   String.compare (cached_str_as_str a) (cached_str_as_str b)
-let cached_str_debug (Cached s) = Printf.sprintf "%S" s
+let cached_str_debug (Cached s) = Codex_toml.rust_debug_string s
 let cached_str_display (Cached s) = s
 let cached_str_serialize (Cached s) = s
 let cached_str_deserialize s = cached_str_of_string s

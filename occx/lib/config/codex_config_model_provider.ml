@@ -187,8 +187,8 @@ type credential_export_config = {
    RedactedString, whose Debug is the literal <redacted> marker *)
 let credential_export_debug (c : credential_export_config) =
   Printf.sprintf
-    "CredentialExportConfig { command: %S, args: [%s], timeout_ms: %Ld }"
-    c.command
+    "CredentialExportConfig { command: %s, args: [%s], timeout_ms: %Ld }"
+    (T.rust_debug_string c.command)
     (String.concat ", " (List.map (fun _ -> "<redacted>") c.args))
     c.timeout_ms
 
@@ -315,7 +315,10 @@ let default_provider =
    query_params/http_headers values, auth/aws args) render as the
    literal <redacted> marker, never the secret. *)
 let provider_debug (p : model_provider_info) =
-  let opt_str = function None -> "None" | Some v -> Printf.sprintf "Some(%S)" v in
+  let opt_str = function
+    | None -> "None"
+    | Some v -> Printf.sprintf "Some(%s)" (T.rust_debug_string v)
+  in
   let opt_redacted = function
     | None -> "None"
     | Some _ -> "Some(<redacted>)"
@@ -330,7 +333,8 @@ let provider_debug (p : model_provider_info) =
         Printf.sprintf "Some({%s})"
           (String.concat ", "
              (List.map
-                (fun (k, _) -> Printf.sprintf "%S: <redacted>" k)
+                (fun (k, _) ->
+                   Printf.sprintf "%s: <redacted>" (T.rust_debug_string k))
                 (List.sort compare entries)))
   in
   let map_plain = function
@@ -339,16 +343,18 @@ let provider_debug (p : model_provider_info) =
         Printf.sprintf "Some({%s})"
           (String.concat ", "
              (List.map
-                (fun (k, v) -> Printf.sprintf "%S: %S" k v)
+                (fun (k, v) ->
+                   Printf.sprintf "%s: %s" (T.rust_debug_string k)
+                     (T.rust_debug_string v))
                 (List.sort compare entries)))
   in
   let auth_debug = function
     | None -> "None"
     | Some (a : model_provider_auth_info) ->
         Printf.sprintf
-          "Some(ModelProviderAuthInfo { command: %S, args: [%s], \
+          "Some(ModelProviderAuthInfo { command: %s, args: [%s], \
            timeout_ms: %Ld, refresh_interval_ms: %Ld, cwd: %s })"
-          a.command
+          (T.rust_debug_string a.command)
           (String.concat ", " (List.map (fun _ -> "<redacted>") a.args))
           a.timeout_ms a.refresh_interval_ms (opt_str a.cwd)
   in
@@ -366,15 +372,15 @@ let provider_debug (p : model_provider_info) =
           | None -> "None"
           | Some r ->
               Printf.sprintf
-                "Some(AwsAuthRefreshConfig { command: %S, args: [%s], \
+                "Some(AwsAuthRefreshConfig { command: %s, args: [%s], \
                  timeout_ms: %Ld })"
-                r.command
+                (T.rust_debug_string r.command)
                 (String.concat ", "
                    (List.map (fun _ -> "<redacted>") r.args))
                 r.timeout_ms)
   in
   Printf.sprintf
-    "ModelProviderInfo { name: %S, base_url: %s, model_catalog_url: %s, \
+    "ModelProviderInfo { name: %s, base_url: %s, model_catalog_url: %s, \
      usage_url: %s, env_key: %s, env_key_instructions: %s, \
      experimental_bearer_token: %s, auth: %s, gateway_oauth: %s, aws: %s, \
      project_id: %s, location: %s, credential_file: %s, wire_api: %s, \
@@ -383,7 +389,7 @@ let provider_debug (p : model_provider_info) =
      stream_idle_timeout_ms: %s, websocket_connect_timeout_ms: %s, \
      requires_openai_auth: %b, supports_websockets: %b, \
      supports_standalone_web_search: %b }"
-    p.name (opt_str p.base_url) (opt_redacted p.model_catalog_url)
+    (T.rust_debug_string p.name) (opt_str p.base_url) (opt_redacted p.model_catalog_url)
     (opt_redacted p.usage_url) (opt_str p.env_key)
     (opt_str p.env_key_instructions)
     (opt_redacted p.experimental_bearer_token)

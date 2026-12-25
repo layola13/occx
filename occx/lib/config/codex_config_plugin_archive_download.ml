@@ -162,7 +162,8 @@ let archive_download_debug d =
   let release =
     match d.release_id with
     | None -> "None"
-    | Some id -> Printf.sprintf "Some(PluginReleaseId(%S))" id
+    | Some id ->
+        Printf.sprintf "Some(PluginReleaseId(%s))" (Codex_toml.rust_debug_string id)
   in
   Printf.sprintf
     "RemotePluginArchiveDownload { release_id: %s, signing: %s, .. }" release
@@ -2001,10 +2002,11 @@ type validated_remote_plugin_bundle = {
 (* ValidatedRemotePluginBundle Debug: id/version/remote id only. *)
 let validated_bundle_debug b =
   Printf.sprintf
-    "ValidatedRemotePluginBundle { plugin_id: PluginId { plugin_name: %S, \
-     marketplace_name: %S }, plugin_version: %S, remote_plugin_id: %S, .. }"
-    b.bundle_plugin_id.plugin_name b.bundle_plugin_id.marketplace_name
-    b.bundle_plugin_version b.bundle_remote_plugin_id
+    "ValidatedRemotePluginBundle { plugin_id: PluginId { plugin_name: %s, \
+     marketplace_name: %s }, plugin_version: %s, remote_plugin_id: %s, .. }"
+    (Codex_toml.rust_debug_string b.bundle_plugin_id.plugin_name)
+    (Codex_toml.rust_debug_string b.bundle_plugin_id.marketplace_name)
+    (Codex_toml.rust_debug_string b.bundle_plugin_version) (Codex_toml.rust_debug_string b.bundle_remote_plugin_id)
 
 (* validate_remote_plugin_bundle guard order:
    1. trimmed remote id over 1024 bytes -> store-invalid error

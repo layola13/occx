@@ -548,8 +548,8 @@ let decode_application_network raw =
               Error
                 (Printf.sprintf
                    "duplicate application.network domain after \
-                    normalization: %S"
-                   domain)
+                    normalization: %s"
+                   (T.rust_debug_string domain))
             else go ((normalized, permission) :: acc) rest
         | (domain, v) :: _ ->
             Error

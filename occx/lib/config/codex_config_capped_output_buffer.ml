@@ -179,10 +179,21 @@ let capped_buffer_equal left right =
   && left.buffer_tail = right.buffer_tail
   && left.buffer_omitted_bytes = right.buffer_omitted_bytes
 
+(* Round 38: head is Vec<u8> and tail VecDeque<u8> upstream, so
+   derived Debug renders byte lists ([104, 105]), not quoted
+   strings; the %S spelling was a production deviation. *)
 let capped_buffer_debug buffer =
+  let byte_list s =
+    "["
+    ^ String.concat ", "
+        (List.init (String.length s) (fun i ->
+             string_of_int (Char.code s.[i])))
+    ^ "]"
+  in
   Printf.sprintf
-    "HeadTailBuffer { head: %S, tail: %S, omitted_bytes: %d }"
-    buffer.buffer_head buffer.buffer_tail buffer.buffer_omitted_bytes
+    "HeadTailBuffer { head: %s, tail: %s, omitted_bytes: %d }"
+    (byte_list buffer.buffer_head) (byte_list buffer.buffer_tail)
+    buffer.buffer_omitted_bytes
 
 (* ---------- background_command (utils/process) ---------- *)
 

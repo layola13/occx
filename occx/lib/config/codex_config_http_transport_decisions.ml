@@ -177,19 +177,22 @@ let encoded_json_trace_bytes body =
   else Option.value body.ej_trace_bytes ~default:body.ej_bytes
 
 (* Debug: private or omit collapses to byte_len + non-exhaustive;
-   otherwise bytes/trace_bytes/prepared are shown (Bytes Debug
-   is a quoted byte string). *)
+   otherwise bytes/trace_bytes/prepared are shown.  Round 38:
+   Bytes Debug is b"..." with ascii::escape_default per byte; the
+   %S spelling dropped the b prefix and octal-escaped non-ASCII. *)
 let encoded_json_debug body =
   if body.ej_private || body.ej_omit_from_logs then
     Printf.sprintf "EncodedJsonBody { byte_len: %d, .. }"
       (String.length body.ej_bytes)
   else
     Printf.sprintf
-      "EncodedJsonBody { bytes: %S, trace_bytes: %s, prepared: %b }"
-      body.ej_bytes
+      "EncodedJsonBody { bytes: %s, trace_bytes: %s, prepared: %b }"
+      (Codex_toml.rust_debug_bytes body.ej_bytes)
       (match body.ej_trace_bytes with
        | None -> "None"
-       | Some b -> Printf.sprintf "Some(%S)" b)
+       | Some b ->
+          Printf.sprintf "Some(%s)"
+            (Codex_toml.rust_debug_bytes b))
       body.ej_prepared
 
 type request_body =

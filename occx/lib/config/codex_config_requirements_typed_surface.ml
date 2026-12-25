@@ -474,7 +474,7 @@ let managed_hooks_handler_count events =
 
 let managed_hooks_debug m =
   let opt = function
-    | Some s -> Printf.sprintf "Some(%S)" s
+    | Some s -> Printf.sprintf "Some(%s)" (T.rust_debug_string s)
     | None -> "None"
   in
   Printf.sprintf
@@ -1249,9 +1249,10 @@ let header_injection_debug injection =
    the header name is shown, the value is always [REDACTED], and
    the parent requirements Debug inherits the redaction. *)
 let request_header_debug header =
-  Printf.sprintf "RequestHeaderToml { name: %S, value: \"[REDACTED]\" }"
-    (Option.value (Option.bind (get "name" header) string_of_value)
-       ~default:"")
+  Printf.sprintf "RequestHeaderToml { name: %s, value: \"[REDACTED]\" }"
+    (T.rust_debug_string
+       (Option.value (Option.bind (get "name" header) string_of_value)
+          ~default:""))
 
 let rec redact_request_headers = function
   | T.Table entries ->

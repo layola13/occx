@@ -346,7 +346,10 @@ let request_id_summary_debug map =
   let entries = request_id_summary_entries map in
   "{"
   ^ String.concat ", "
-      (List.map (fun (_, name, id) -> Printf.sprintf "%S: %S" name id) entries)
+      (List.map
+       (fun (_, name, id) ->
+         Printf.sprintf "%s: %s" (Codex_toml.rust_debug_string name) (Codex_toml.rust_debug_string id))
+       entries)
   ^ "}"
 
 (* ---------- URL facts (shared by hosts/endpoints/cookies) ---------- *)

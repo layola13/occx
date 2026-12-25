@@ -344,9 +344,9 @@ let mcp_check_parts ~config ~env_present ~cwd_exists
                   | Error err ->
                       push invalid_config
                         (Printf.sprintf
-                           "%s: stdio command %S is not \
+                           "%s: stdio command %s is not \
                             resolvable (%s)"
-                           name command err)
+                           name (Toml.rust_debug_string command) err)
               end
               else begin
                 match server.cwd with

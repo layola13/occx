@@ -6980,5 +6980,288 @@ all "inv" (fun src -> err src = gateway_err)
          | Error _ -> false));
 
 
+  (* round 38: Rust Debug string/bytes exactness (round 37's
+     grapheme-extend long-tail item).  rust_debug_string now escapes
+     grapheme-extend codepoints as \u{..} (char::escape_debug_ext),
+     the two byte-wise copies delegate to it, and every production
+     %S (OCaml octal escaping) became the Rust spelling -- except
+     HeaderValue, whose http-crate quoting stays a crate golden.
+     Two byte-typed renderers were outright deviations:
+     HeadTailBuffer head/tail are Vec<u8>/VecDeque<u8> (byte lists)
+     and EncodedJsonBody bytes are bytes::Bytes (b"..." with
+     ascii::escape_default).  75 exact pins. *)
+  check "round38 rust debug string and bytes exactness"
+    (let module Callback = Codex_config.Codex_config_callback_boundaries in
+     let module Capped = Codex_config.Codex_config_capped_output_buffer in
+     let module Gauges = Codex_config.Codex_config_diagnostics_gauges in
+     let module HttpSurface = Codex_config.Codex_config_http_client_surface in
+     let module JsonConv = Codex_config.Codex_config_json_value_conversion in
+     let module Plugin = Codex_config.Codex_config_plugin_archive_download in
+     let module Guardian =
+       Codex_config.Codex_config_guardian_policy_refresh
+     in
+     let module LoaderState =
+       Codex_config.Codex_config_loader_state_surface
+     in
+     let module Blocked =
+       Codex_config.Codex_config_loader_blocked_surfaces
+     in
+     let module Typed =
+       Codex_config.Codex_config_requirements_typed_surface
+     in
+     let module LS = Codex_config.Codex_config_layer_source in
+     let d = T.rust_debug_string in
+     let b = T.rust_debug_bytes in
+     (* escape_debug_ext codepoint classes (33) *)
+     d "plain" = "\"plain\""
+     && d "a\"b\\c" = "\"a\\\"b\\\\c\""
+     && d "it's" = "\"it's\""
+     && d "a\nb\rc\td" = "\"a\\nb\\rc\\td\""
+     && d "\x00" = "\"\\0\""
+     && d "\x01\x0b\x0c\x1f" = "\"\\u{1}\\u{b}\\u{c}\\u{1f}\""
+     && d "\x7f\xc2\x80\xc2\x9f" = "\"\\u{7f}\\u{80}\\u{9f}\""
+     && d "a\xc2\xa0b" = "\"a\xc2\xa0b\""
+     && d "a\xc2\xadb" = "\"a\xc2\xadb\""
+     && d "e\xcc\x81" = "\"e\\u{301}\""
+     && d "\xcc\x81" = "\"\\u{301}\""
+     && d "a\xe2\x80\x8cb" = "\"a\\u{200c}b\""
+     && d "a\xe2\x80\x8db" = "\"a\xe2\x80\x8db\""
+     && d "\xe2\x9d\xa4\xef\xb8\x8f" = "\"\xe2\x9d\xa4\\u{fe0f}\""
+     && d "a\xf3\xa0\x81\x81" = "\"a\\u{e0041}\""
+     && d "1\xe2\x83\xa3" = "\"1\\u{20e3}\""
+     && d "\xe0\xa4\xb9\xe0\xa4\xbe" = "\"\xe0\xa4\xb9\xe0\xa4\xbe\""
+     && d "\xe0\xa4\x95\xe0\xa5\x8d" = "\"\xe0\xa4\x95\\u{94d}\""
+     && d "\xd7\xa9\xd6\xb0" = "\"\xd7\xa9\\u{5b0}\""
+     && d "\xd8\xa8\xd9\x8b" = "\"\xd8\xa8\\u{64b}\""
+     && d "\xe0\xb8\x81\xe0\xb8\xb1" = "\"\xe0\xb8\x81\\u{e31}\""
+     && d "\xf0\x9f\x98\x80" = "\"\xf0\x9f\x98\x80\""
+     && d "\xe4\xb8\xad\xe6\x96\x87" = "\"\xe4\xb8\xad\xe6\x96\x87\""
+     && d "\xee\x80\x80" = "\"\xee\x80\x80\""
+     && d "\xcd\xb8" = "\"\xcd\xb8\""
+     && d "a\xe2\x80\xa8b" = "\"a\xe2\x80\xa8b\""
+     && d "\xef\xbb\xbfx" = "\"\xef\xbb\xbfx\""
+     && d "a\xf0\x9d\x85\xa5" = "\"a\\u{1d165}\""
+     && d "a\xf3\xa0\x84\x80" = "\"a\\u{e0100}\""
+     && d "\xe3\x81\x8b\xe3\x82\x99" = "\"\xe3\x81\x8b\\u{3099}\""
+     && d "\xef\xbe\x8a\xef\xbe\x9e" = "\"\xef\xbe\x8a\\u{ff9e}\""
+     && d "a\xe1\xa0\x8b" = "\"a\\u{180b}\""
+     && d "a\xe3\x80\xaa" = "\"a\\u{302a}\""
+     (* Bytes Debug: b"..." escape_default (7) *)
+     && b "" = "b\"\""
+     && b "{\"a\":1}" = "b\"{\\\"a\\\":1}\""
+     && b "a'b\"c\\d" = "b\"a\\'b\\\"c\\\\d\""
+     && b "a\tb\nc\rd" = "b\"a\\tb\\nc\\rd\""
+     && b "\x00\x1f\x7f" = "b\"\\x00\\x1f\\x7f\""
+     && b "\xc3\xa9" = "b\"\\xc3\\xa9\""
+     && b " ~\x80\xff" = "b\" ~\\x80\\xff\""
+     (* Unexpected / decoder errors carry the spelling (8) *)
+     && T.unexpected (T.String "e\xcc\x81") = "string \"e\\u{301}\""
+     && T.unexpected (T.String "a\"\xc2\x80")
+        = "string \"a\\\"\\u{80}\""
+     && (match T.parse "[network_proxy]\nhttp_port = 'e\xcc\x81'\n" with
+         | Ok v ->
+             Req.validate_requirements_toml v
+             = Error
+                 "invalid type: string \"e\\u{301}\", expected u16 for \
+                  `network_proxy.http_port`"
+         | Error _ -> false)
+     && (match
+           T.parse "[browser_use.extension]\nrequest_headers = 'e\xcc\x81'\n"
+         with
+         | Ok v ->
+             Req.validate_requirements_toml v
+             = Error
+                 "invalid type: string \"e\\u{301}\", expected a list for \
+                  `browser_use.extension.request_headers`"
+         | Error _ -> false)
+     && (match T.parse "[hooks]\nPreToolUse = 'e\xcc\x81'\n" with
+         | Ok v ->
+             Req.validate_requirements_toml v
+             = Error
+                 "invalid type: string \"e\\u{301}\", expected a list for \
+                  `hooks.PreToolUse`"
+         | Error _ -> false)
+     && (match T.parse "[tui]\nanimations = 'e\xcc\x81'\n" with
+         | Ok v ->
+             LoaderState.decode_tui_config v
+             = Error
+                 "invalid type: string \"e\\u{301}\", expected a boolean \
+                  for `animations`"
+         | Error _ -> false)
+     && (match T.parse "auto_review = 'e\xcc\x81'\n" with
+         | Ok v ->
+             Guardian.guardian_config
+               (Guardian.make_stack
+                  ~layers:
+                    [
+                      LS.make_layer
+                        (LS.Enterprise_managed { id = "w"; name = "W" })
+                        v;
+                    ]
+                  ~requirements:(T.Table []))
+             = Error
+                 "invalid type: string \"e\\u{301}\", expected a table for \
+                  `auto_review`"
+         | Error _ -> false)
+     && (match T.parse "memories = 'e\xcc\x81'\n" with
+         | Ok v ->
+             Blocked.memories_table_of_effective v
+             = Error
+                 "invalid type: string \"e\\u{301}\", expected struct \
+                  MemoriesToml for `memories`"
+         | Error _ -> false)
+     (* Debug renderers (27) *)
+     && Callback.transport_error_message
+          (Callback.Transport_http
+             { status = 500; url = None; headers = None;
+               body = Some "e\xcc\x81\xc2\x80"; retry_after_secs = None })
+        = "http 500: Some(\"e\\u{301}\\u{80}\")"
+     && Callback.transport_error_message
+          (Callback.Transport_http
+             { status = 404; url = None; headers = None; body = None;
+               retry_after_secs = None })
+        = "http 404: None"
+     && Capped.capped_buffer_debug
+          { Capped.buffer_max_bytes = 10; buffer_head = "hi";
+            buffer_tail = "\xe4\xb8\xad"; buffer_omitted_bytes = 3 }
+        = "HeadTailBuffer { head: [104, 105], tail: [228, 184, 173], \
+           omitted_bytes: 3 }"
+     && Capped.capped_buffer_debug (Capped.capped_buffer_new 10)
+        = "HeadTailBuffer { head: [], tail: [], omitted_bytes: 0 }"
+     && Capped.capped_buffer_debug
+          { Capped.buffer_max_bytes = 4; buffer_head = "\x00\xff";
+            buffer_tail = "\n"; buffer_omitted_bytes = 0 }
+        = "HeadTailBuffer { head: [0, 255], tail: [10], omitted_bytes: 0 }"
+     && CB.backend_client_debug
+          (CB.backend_client_with_chatgpt_account_id
+             (CB.backend_client_new "https://x.test") "acct\xcc\x81")
+        = "Client { base_url: \"https://x.test\", auth: \"<provider>\", \
+           user_agent: None, chatgpt_account_id: Some(\"acct\\u{301}\"), \
+           chatgpt_account_is_fedramp: false, path_style: \
+           CodexApi, .. }"
+     && CB.backend_client_debug
+          (CB.backend_client_new "https://e\xcc\x81.test")
+        = "Client { base_url: \"https://e\\u{301}.test\", auth: \
+           \"<provider>\", user_agent: None, chatgpt_account_id: None, \
+           chatgpt_account_is_fedramp: false, path_style: \
+           CodexApi, .. }"
+     && Gauges.header_map_debug20
+          [ ("X-Test", { HttpSurface.hv_bytes = "v"; hv_sensitive = false });
+            ("x-secret", { HttpSurface.hv_bytes = "s"; hv_sensitive = true })
+          ]
+        = "{\"x-test\": \"v\", \"x-secret\": Sensitive}"
+     && HttpSurface.request_id_summary_debug
+          (HttpSurface.hm_append HttpSurface.hm_empty "x-request-id"
+             { HttpSurface.hv_bytes = "a\"b\\c"; hv_sensitive = false })
+        = "{\"x-request-id\": \"a\\\"b\\\\c\"}"
+     && Body.encoded_json_debug (Body.encoded_json_encode "{\"a\":1}")
+        = "EncodedJsonBody { bytes: b\"{\\\"a\\\":1}\", trace_bytes: \
+           None, prepared: false }"
+     && Body.encoded_json_debug
+          { Body.ej_bytes = "wire"; ej_trace_bytes = Some "orig";
+            ej_prepared = true; ej_private = false;
+            ej_omit_from_logs = false }
+        = "EncodedJsonBody { bytes: b\"wire\", trace_bytes: \
+           Some(b\"orig\"), prepared: true }"
+     && Body.encoded_json_debug
+          (Body.encoded_json_encode "\xc3\xa9\x00")
+        = "EncodedJsonBody { bytes: b\"\\xc3\\xa9\\x00\", trace_bytes: \
+           None, prepared: false }"
+     && Body.encoded_json_debug
+          (Body.encoded_json_with_private_json
+             (Body.encoded_json_encode "orig") "wire!")
+        = "EncodedJsonBody { byte_len: 5, .. }"
+     && JsonConv.cached_str_debug (JsonConv.Cached "e\xcc\x81")
+        = "\"e\\u{301}\""
+     && JsonConv.cached_str_debug (JsonConv.Cached "\xe4\xb8\xad")
+        = "\"\xe4\xb8\xad\""
+     && (match
+           Mcp.decode_mcp_server "s"
+             (parse_exn "command = 'e\xcc\x81'\nargs = ['a\xcc\x81']\n")
+         with
+         | Ok server ->
+             Mcp.mcp_server_debug server
+             = "McpServerConfig { transport: Stdio { command: \
+                \"e\\u{301}\", args: [\"a\\u{301}\"] }, enabled: true, \
+                required: false, supports_parallel_tool_calls: false, \
+                oauth: None, upstream_url: None }"
+         | Error _ -> false)
+     && (match
+           Mcp.decode_mcp_server "s"
+             (parse_exn
+                "url = 'https://e.test'\n[oauth]\nclient_id = \
+                 'id\xcc\x81'\n")
+         with
+         | Ok server ->
+             Mcp.mcp_server_debug server
+             = "McpServerConfig { transport: StreamableHttp { url: \
+                \"https://e.test\" }, enabled: true, required: false, \
+                supports_parallel_tool_calls: false, oauth: \
+                Some(McpServerOAuthConfig { client_id: \
+                Some(\"id\\u{301}\"), client_secret: None }), \
+                upstream_url: None }"
+         | Error _ -> false)
+     && Prov.credential_export_debug
+          { Prov.command = "e\xcc\x81"; args = [ "x" ]; timeout_ms = 30_000L }
+        = "CredentialExportConfig { command: \"e\\u{301}\", args: \
+           [<redacted>], timeout_ms: 30000 }"
+     && (match Prov.decode_provider (parse_exn "name = 'e\xcc\x81'\n") with
+         | Ok p ->
+             String.length (Prov.provider_debug p) > 0
+             && String.sub (Prov.provider_debug p) 0 37
+                = "ModelProviderInfo { name: \"e\\u{301}\","
+         | Error _ -> false)
+     && Plugin.archive_download_debug
+          { Plugin.empty_archive_download with
+            Plugin.release_id = Some "rel\xcc\x81" }
+        = "RemotePluginArchiveDownload { release_id: \
+           Some(PluginReleaseId(\"rel\\u{301}\")), signing: Absent, .. }"
+     && Plugin.validated_bundle_debug
+          { Plugin.bundle_plugin_id =
+              { Plugin.plugin_name = "p\xcc\x81";
+                marketplace_name = "m\xe4\xb8\xad" };
+            bundle_plugin_version = "1\xcc\x81"; bundle_scope = Plugin.Scope_user;
+            bundle_remote_plugin_id = "r\xcc\x81"; bundle_app_manifest = None;
+            bundle_download_url = "https://e.test";
+            bundle_archive_download = Plugin.empty_archive_download }
+        = "ValidatedRemotePluginBundle { plugin_id: PluginId { \
+           plugin_name: \"p\\u{301}\", marketplace_name: \
+           \"m\xe4\xb8\xad\" }, plugin_version: \"1\\u{301}\", \
+           remote_plugin_id: \"r\\u{301}\", .. }"
+     && Req.network_header_injection_debug
+          { Req.host = "h\xcc\x81.test"; methods = [ "GET" ];
+            path_prefixes = [ "/e\xcc\x81" ];
+            headers = [ ("x-a\xcc\x81", "v") ] }
+        = "NetworkHeaderInjectionToml { host: \"h\\u{301}.test\", \
+           methods: [\"GET\"], path_prefixes: [\"/e\\u{301}\"], \
+           header_names: [\"x-a\\u{301}\"] }"
+     && Typed.managed_hooks_debug
+          { Typed.managed_dir = Some "/e\xcc\x81"; windows_managed_dir = None;
+            hook_events = T.Table [] }
+        = "ManagedHooksRequirementsToml { managed_dir: \
+           Some(\"/e\\u{301}\"), windows_managed_dir: None, hooks:  }"
+     && Typed.request_header_debug
+          (T.Table [ ("name", T.String "x-e\xcc\x81"); ("value", T.String "v") ])
+        = "RequestHeaderToml { name: \"x-e\\u{301}\", value: \
+           \"[REDACTED]\" }"
+     && LT.legacy_app_path_string_error_to_string
+          (LT.Unsupported_config_path
+             { path = "e\xcc\x81\xc2\x80"; convention = LT.Posix })
+        = "unsupported configuration path \"e\\u{301}\\u{80}\" using \
+           POSIX path syntax"
+     && Req.unsupported_config_path "e\xcc\x81"
+        = "unsupported configuration path \"e\\u{301}\" using POSIX \
+           path syntax"
+     && (match
+           Thread.decode_model_provider_auth
+             (Thread.proto_uint64_field 3 1000L
+              ^ Thread.proto_string_field 5 "rel\xcc\x81")
+         with
+         | Error e ->
+             e.Thread.message
+             = "remote thread config returned invalid auth cwd \
+                \"rel\\u{301}\": path is not absolute"
+         | Ok _ -> false));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

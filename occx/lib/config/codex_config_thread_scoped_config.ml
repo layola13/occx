@@ -506,9 +506,9 @@ let decode_model_provider_auth payload =
           Error
             (thread_config_parse_error
                (Printf.sprintf
-                  "remote thread config returned invalid auth cwd %S: \
+                  "remote thread config returned invalid auth cwd %s: \
                    path is not absolute"
-                  cwd))
+                  (T.rust_debug_string cwd)))
         else
           Ok
             {

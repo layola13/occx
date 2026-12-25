@@ -3409,10 +3409,11 @@ let mcp_server_debug server =
   let transport =
     match server.transport with
     | Stdio { command; args; _ } ->
-        Printf.sprintf "Stdio { command: %S, args: [%s] }" command
-          (String.concat ", " (List.map (Printf.sprintf "%S") args))
+        Printf.sprintf "Stdio { command: %s, args: [%s] }"
+          (T.rust_debug_string command)
+          (String.concat ", " (List.map T.rust_debug_string args))
     | Streamable_http { url; _ } ->
-        Printf.sprintf "StreamableHttp { url: %S }" url
+        Printf.sprintf "StreamableHttp { url: %s }" (T.rust_debug_string url)
   in
   let oauth =
     match server.oauth with
@@ -3421,7 +3422,7 @@ let mcp_server_debug server =
         Printf.sprintf
           "Some(McpServerOAuthConfig { client_id: %s, client_secret: %s })"
           (match oauth.client_id with
-          | Some id -> Printf.sprintf "Some(%S)" id
+          | Some id -> Printf.sprintf "Some(%s)" (T.rust_debug_string id)
           | None -> "None")
           (match oauth.client_secret with
           | Some _ -> "Some(<redacted>)"

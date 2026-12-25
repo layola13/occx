@@ -171,25 +171,10 @@ type legacy_app_path_string_error =
     }
   | Invalid_file_uri_path of { path : string }
 
-(* Rust {:?} for a string: double-quoted with escapes. *)
-let rust_debug_string s =
-  let buf = Buffer.create (String.length s + 2) in
-  Buffer.add_char buf '"';
-  String.iter
-    (fun c ->
-      match c with
-      | '"' -> Buffer.add_string buf "\\\""
-      | '\\' -> Buffer.add_string buf "\\\\"
-      | '\n' -> Buffer.add_string buf "\\n"
-      | '\r' -> Buffer.add_string buf "\\r"
-      | '\t' -> Buffer.add_string buf "\\t"
-      | '\x00' -> Buffer.add_string buf "\\0"
-      | c when Char.code c < 0x20 || Char.code c = 0x7f ->
-          Buffer.add_string buf (Printf.sprintf "\\u{%x}" (Char.code c))
-      | c -> Buffer.add_char buf c)
-    s;
-  Buffer.add_char buf '"';
-  Buffer.contents buf
+(* Rust {:?} for a string (round 38: delegate to the shared
+   spelling in Codex_toml -- grapheme-extend and C1 controls
+   escape as \u{..}; the byte-wise copy kept both verbatim). *)
+let rust_debug_string = T.rust_debug_string
 
 let legacy_app_path_string_error_to_string = function
   | Opaque_fallback { path } ->

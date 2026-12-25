@@ -62,9 +62,15 @@ let type_name = function
   | Table _ -> "table"
 
 (* Rust `{:?}` for a string, as serde::de::Unexpected::Str reports it
-   ("string \"yes\""): quotes and backslash escaped, \n \r \t \0 named,
-   other control codepoints as \u{..}, printable Unicode kept verbatim.
-   Combining-mark (grapheme-extend) escaping is not modeled. *)
+   ("string \"yes\"") and every derived Debug String field renders it:
+   char::escape_debug_ext with grapheme-extended escaping on and
+   single-quote escaping off.  Quote and backslash escaped, \n \r \t
+   \0 named, other control (Cc) and grapheme-extend codepoints as
+   \u{..} (lowercase hex, no padding), everything else -- printable
+   Unicode, NBSP, soft hyphen, ZWJ, format chars, private use,
+   unassigned -- kept verbatim.  The grapheme-extend table is the
+   Unicode 15.1.0 one already transcribed in Codex_config_unicode
+   (round 38; earlier rounds kept combining marks verbatim). *)
 let rust_debug_string s =
   let buf = Buffer.create (String.length s + 2) in
   Buffer.add_char buf '"';
@@ -96,11 +102,39 @@ let rust_debug_string s =
     | 0x0d -> Buffer.add_string buf "\\r"
     | 0x09 -> Buffer.add_string buf "\\t"
     | 0x00 -> Buffer.add_string buf "\\0"
-    | _ when cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) ->
+    | _ when
+        cp < 0x20
+        || (cp >= 0x7f && cp <= 0x9f)
+        || Codex_config_unicode.in_ranges
+             Codex_config_unicode.prop_graphemeextend cp ->
         Buffer.add_string buf (Printf.sprintf "\\u{%x}" cp)
     | _ -> Buffer.add_substring buf s !i width);
     i := !i + width
   done;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+(* Rust `{:?}` for a byte string (bytes::Bytes Debug, as
+   EncodedJsonBody renders it): b"..." with std ascii::escape_default
+   per byte -- \t \n \r named, both quotes and backslash escaped,
+   printable ASCII (0x20..0x7e) verbatim, every other byte \xNN
+   (lowercase hex, two digits).  No \0 spelling here. *)
+let rust_debug_bytes s =
+  let buf = Buffer.create (String.length s + 3) in
+  Buffer.add_string buf "b\"";
+  String.iter
+    (fun c ->
+      match c with
+      | '\t' -> Buffer.add_string buf "\\t"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\'' -> Buffer.add_string buf "\\'"
+      | '"' -> Buffer.add_string buf "\\\""
+      | c when Char.code c >= 0x20 && Char.code c <= 0x7e ->
+          Buffer.add_char buf c
+      | c -> Buffer.add_string buf (Printf.sprintf "\\x%02x" (Char.code c)))
+    s;
   Buffer.add_char buf '"';
   Buffer.contents buf
 

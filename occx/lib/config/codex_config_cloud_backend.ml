@@ -579,15 +579,15 @@ let backend_client_with_path_style client style =
    hidden by finish_non_exhaustive. *)
 let backend_client_debug client =
   Printf.sprintf
-    "Client { base_url: %S, auth: \"<provider>\", user_agent: %s, \
+    "Client { base_url: %s, auth: \"<provider>\", user_agent: %s, \
      chatgpt_account_id: %s, chatgpt_account_is_fedramp: %b, \
      path_style: %s, .. }"
-    client.client_base_url
+    (Codex_toml.rust_debug_string client.client_base_url)
     (match client.client_user_agent with
-     | Some ua -> Printf.sprintf "Some(%S)" ua
+     | Some ua -> Printf.sprintf "Some(%s)" (Codex_toml.rust_debug_string ua)
      | None -> "None")
     (match client.client_chatgpt_account_id with
-     | Some id -> Printf.sprintf "Some(%S)" id
+     | Some id -> Printf.sprintf "Some(%s)" (Codex_toml.rust_debug_string id)
      | None -> "None")
     client.client_chatgpt_account_is_fedramp
     (path_style_to_string client.client_path_style)

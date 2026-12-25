@@ -589,7 +589,8 @@ let header_map_debug20 entries =
       if value.Exec_http.hv_sensitive then "Sensitive"
       else Printf.sprintf "%S" value.Exec_http.hv_bytes
     in
-    Printf.sprintf "%S: %s" (String.lowercase_ascii name)
+    Printf.sprintf "%s: %s"
+      (Codex_toml.rust_debug_string (String.lowercase_ascii name))
       value_text
   in
   "{" ^ String.concat ", " (List.map render entries) ^ "}"

@@ -887,15 +887,14 @@ type network_header_injection = {
 (* Debug impl upstream prints header names only, never values. *)
 let network_header_injection_debug injection =
   Printf.sprintf
-    "NetworkHeaderInjectionToml { host: %S, methods: [%s], \
+    "NetworkHeaderInjectionToml { host: %s, methods: [%s], \
      path_prefixes: [%s], header_names: [%s] }"
-    injection.host
+    (T.rust_debug_string injection.host)
+    (String.concat ", " (List.map T.rust_debug_string injection.methods))
     (String.concat ", "
-       (List.map (Printf.sprintf "%S") injection.methods))
+       (List.map T.rust_debug_string injection.path_prefixes))
     (String.concat ", "
-       (List.map (Printf.sprintf "%S") injection.path_prefixes))
-    (String.concat ", "
-       (List.map (fun (name, _) -> Printf.sprintf "%S" name)
+       (List.map (fun (name, _) -> T.rust_debug_string name)
           injection.headers))
 
 type network_requirements = {
@@ -2874,27 +2873,10 @@ let resolve_requirements_path ~base_dir path =
     in
     "/" ^ String.concat "/" segments
 
-(* Rust {:?} string spelling, for UnsupportedConfigPath wording. *)
-let rust_debug_string s =
-  let buf = Buffer.create (String.length s + 2) in
-  Buffer.add_char buf '"';
-  String.iter
-    (fun c ->
-      match c with
-      | '"' -> Buffer.add_string buf "\\\""
-      | '\\' -> Buffer.add_string buf "\\\\"
-      | '\n' -> Buffer.add_string buf "\\n"
-      | '\r' -> Buffer.add_string buf "\\r"
-      | '\t' -> Buffer.add_string buf "\\t"
-      | '\x00' -> Buffer.add_string buf "\\0"
-      | c when Char.code c < 0x20 || Char.code c = 0x7f ->
-          Buffer.add_string
-            buf
-            (Printf.sprintf "\\u{%x}" (Char.code c))
-      | c -> Buffer.add_char buf c)
-    s;
-  Buffer.add_char buf '"';
-  Buffer.contents buf
+(* Rust {:?} for a string (round 38: delegate to the shared
+   spelling in Codex_toml -- grapheme-extend and C1 controls
+   escape as \u{..}; the byte-wise copy kept both verbatim). *)
+let rust_debug_string = T.rust_debug_string
 
 let unsupported_config_path path =
   Printf.sprintf "unsupported configuration path %s using POSIX path syntax"
@@ -3102,8 +3084,8 @@ let validate_and_normalize_application_layer value =
                 Error
                   (Printf.sprintf
                      "duplicate application.network domain after \
-                      normalization: %S"
-                     domain)
+                      normalization: %s"
+                     (T.rust_debug_string domain))
               else (
                 seen := normalized :: !seen;
                 match permission with
@@ -3579,8 +3561,8 @@ let validate_application_network value =
                names without URLs, ports, or wildcards"
           else if List.mem normalized !seen then
             err
-              "duplicate application.network domain after normalization: %S"
-              domain
+              "duplicate application.network domain after normalization: %s"
+              (T.rust_debug_string domain)
           else (
             seen := normalized :: !seen;
             Ok ()))

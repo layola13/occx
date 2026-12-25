@@ -7507,3 +7507,82 @@ HOME="" is treated as no home; valid/decode_ok boolean helpers
 remain where the exact value is already pinned by sibling
 assertions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 38 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: Rust Debug string/bytes exactness (round 37's
+grapheme-extend long-tail item).  75 new exact pins in one new
+check (33 escape_debug_ext codepoint classes, 7 Bytes Debug,
+8 Unexpected/decoder-error spellings, 27 Debug renderers).
+
+Production fixes from the deepened pins:
+- rust_debug_string (codex_toml) now escapes grapheme-extend
+  codepoints as \u{..}, per char::escape_debug_ext with
+  grapheme-extended escaping on and single-quote escaping off;
+  the table is the Unicode 15.1.0 prop_graphemeextend already
+  transcribed in Codex_config_unicode.  Combining marks, ZWNJ,
+  variation selectors, tag chars and keycap sequences escape;
+  ZWJ, NBSP, soft hyphen, U+2028, FEFF, private use and
+  unassigned codepoints stay verbatim; Cc (incl. C1) and the
+  named \n \r \t \0 spellings were already exact.  This flows
+  into every serde Unexpected string spelling (rounds 33-37).
+- The two byte-wise rust_debug_string copies (path_and_shell_env,
+  requirements) delegate to the shared spelling; they kept C1
+  controls and grapheme-extend verbatim.
+- Every production %S (OCaml octal escaping of non-ASCII) became
+  rust_debug_string: transport error body, cloud Client debug,
+  doctor stdio command, duplicate-domain errors (extensions +
+  requirements x2), RequestIdSummary debug, CachedStr debug,
+  McpServerConfig debug, ModelProviderInfo / credential-export /
+  auth / aws debug, plugin archive + validated bundle debug,
+  NetworkHeaderInjectionToml debug, ManagedHooksRequirementsToml
+  managed dirs, RequestHeaderToml debug, thread-config auth cwd
+  error, HeaderMap debug names.  The one remaining %S is the
+  HeaderValue value in header_map_debug20 (see long tail).
+- Two byte-typed renderers were outright deviations, not just
+  escaping: HeadTailBuffer head/tail are Vec<u8>/VecDeque<u8>
+  upstream, so capped_buffer_debug now renders byte lists
+  ([104, 105]) instead of quoted strings; EncodedJsonBody
+  bytes/trace_bytes are bytes::Bytes, so encoded_json_debug now
+  renders b"..." via new Codex_toml.rust_debug_bytes
+  (ascii::escape_default per byte: both quotes escaped, \xNN
+  for non-printable, no \0 spelling) instead of a bare quoted
+  string.
+
+ococ overlap registration (registration only, no linking):
+ococ lib/unicode_norm.ml carries decomposition/case tables but
+no grapheme-extend property table; the UCD table already in
+Codex_config_unicode was reused.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir to avoid the shared lock; toolchain restored
+from cache mid-round after another VM-layer disappearance):
+config_test 252, upstream 147 (146 consistent / 1 drift /
+0 blocked), requirements 160/160, loader 92/92, misc 135/135,
+cloud 59/59, model-provider 47/47.  Remaining: 0 unregistered,
+0 blocked.
+Long tail, honestly: duplicate keys in a programmatically built
+raw table are not modeled as serde duplicate-field errors; the
+datetime Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; BTreeMap-valued fields
+other than application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; HeaderValue Debug quoting for obs-text bytes stays
+%S pending an http-crate golden (names are exact); managed_hooks
+debug renders the hooks field as TOML text, not the derived
+HookEventsToml/MatcherGroup Debug struct; PathBuf Debug for
+non-UTF8 paths (byte \xNN escapes) is not modeled -- the shared
+spelling assumes valid UTF-8, as String fields guarantee; the
+grapheme-extend table is Unicode 15.1.0 while the Rust std table
+tracks its toolchain's Unicode version, so codepoints added
+after 15.1 may differ; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

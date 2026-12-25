@@ -126,7 +126,7 @@ let transport_error_message = function
       Printf.sprintf "http %d: %s" status
         (match body with
         | None -> "None"
-        | Some body -> Printf.sprintf "Some(%S)" body)
+        | Some body -> Printf.sprintf "Some(%s)" (Codex_toml.rust_debug_string body))
   | Transport_retry_limit -> "retry limit reached"
   | Transport_timeout -> "timeout"
   | Transport_connection message ->
