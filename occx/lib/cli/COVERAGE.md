@@ -8752,3 +8752,110 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Pattern, key and head names and counts only, no
 fixture values.
+
+## Completeness deepening round 61: live-test helper-body ampersand surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-60 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals and pipe surfaces, but no
+round registered the ampersand characters the 141
+helper fns themselves spell -- the single borrows
+round 45 counted from the operand side and the two
+halves of every logical-and round 40 counted as one
+operator.  Independently re-extracted from upstream
+52baeae over all 67 live-test .rs files (string/
+comment/raw-string aware, nested fn bodies excluded
+from their parent and counted in their own row, the
+nested StopDaemon drop signature's &mut self staying
+in the parent row, closure bodies included; the fn
+census reconciles exactly 565 = 424 cases + 141
+helpers, the row set and order equal the round-20
+Helper_fn set and the round-60 rows with async
+agreement): 496 entries in 78 helpers, the other 63
+spelling none.  Async-led: 40 of 55 async helpers
+carry 380 entries against 38 of 86 sync carrying 116.
+Domains integration 414/51, exec 42/16, support 21/7,
+doctor 19/4; 39 files define helpers, 28 carry
+entries; max 155 in worktree_start_and_fork, then
+daemon_startup 105 -- the two hold 260 of the 496.
+Shared_ampersand 333 in 68 (prev open-paren 252,
+comma 70, equals 9; next ident 220, field-chain 70,
+path-call 17), Slice_ampersand 27 in 10 (array 21,
+empty slice 6), Mutable_ampersand 15 in 12 (prev
+open-paren 12; 16 &mut spellings with the dyn type),
+Reference_type_ampersand 12 in 6 and every one async
+(wiremock::Request and str 4 each, [u8] 3, dyn 1; no
+lifetime ever spelled), Reference_pattern_ampersand 1
+(for &byte in feed), Logical_and_left_ampersand 54
+and Logical_and_right_ampersand 54 in the same 12
+(daemon_startup 24, worktree_start_and_fork 13; left
+head literal 12, rhs:contains 15, let-chain
+rhs:let:Some/Ok 2 each; no bitwise-and or and-assign
+anywhere).  147 distinct subjects, literal 26 the
+mode; 58 distinct details,
+prev:open-paren/next:ident 163 the mode.  Preceding
+tokens over the 388 singles: open-paren 272, comma
+92, equals 10, colon 10, word:in/pipe/word:for/
+open-bracket 1 each.  Brace depth 0 holds 212, 1
+holds 102, 2 holds 73, 3 holds 32, 4 holds 23, 5
+holds 30, 6 holds 6, 7 holds 16, 8 none, 9 the
+deepest 2.  Deepened in
+codex_cli_live_test_helper_ampersand_surface (1,575
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,083 checks incl. 22 new, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli61/tmp).  Goldens pin every kind,
+subject and shape, the exact round-20/round-60
+row-set and order equality and async agreement, the
+single-kind totals against the round-45 registry and
+the logical-and total against round 40's And_and
+entries, per-domain splits and depths.
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 496 ampersand characters outside strings and
+comments and every one is entered -- 388 singles and
+108 inside the 54 logical-and operators; the 196
+ampersand spellings in the helper signatures
+themselves (104 helpers, round 45's count) sit
+outside the body.  Recheck of rounds 40/45/60 against
+this extractor (registered, earlier rounds not
+rewritten): the row set, order and async flags
+reproduce round 60 exactly; the 388 singles reproduce
+round 45 entry for entry (kind, subject and depth
+agree on all 388); the 54 logical-ands reproduce
+round 40's And_and count, helper set, left/right
+heads and depths exactly, entered here as two halves
+where it entered one operator.  Extractor deviations
+found and fixed this round: the
+&String::from_utf8_lossy path first read as a
+string-literal borrow until the masked-string
+placeholder was required to stand alone, and the
+nested drop signature first lost its &mut self until
+nested bodies were excluded without their signatures.
+The 漏登记 is the ampersand layer itself: 496
+characters no round registered as a surface, in
+particular the 108 logical-and halves and the 272
+open-paren-led argument borrows.  No production
+deviation found this round (test-only surface, no
+production cli code touched).  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper ampersand data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.
