@@ -3508,6 +3508,22 @@ let () =
     (Codex_protocol.Codex_inherent_body_loop_transfer_census
      .check_count
      = 10);
+  List.iter
+    (fun (name, ok) ->
+      check ("inherent body effect surface: " ^ name) ok)
+    Codex_protocol.Codex_inherent_body_effect_surface.checks;
+  check "inherent body effect surface pin count"
+    (Codex_protocol.Codex_inherent_body_effect_surface
+     .check_count
+     = 22);
+  List.iter
+    (fun (name, ok) ->
+      check ("inherent body effect census: " ^ name) ok)
+    Codex_protocol.Codex_inherent_body_effect_census.checks;
+  check "inherent body effect census pin count"
+    (Codex_protocol.Codex_inherent_body_effect_census
+     .check_count
+     = 12);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

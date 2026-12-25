@@ -8347,3 +8347,110 @@ protocol selfcheck run (not a subset): 2,151 ok,
 0 FAIL, "all self-checks passed" (+34 over round 38's
 2,117: 22 surface pins + 10 census pins + 2 pin-count
 checks).
+
+## Round 40 — inherent-body effect cluster (2026-12-25)
+
+Third bodied cluster of the round-38 body occurrence
+layer: three primary lenses cleared whole as one
+cluster -- the async-effect family (await 557, async
+block 8) and the unsafe-effect lens (unsafe 4), 569
+occurrences in 230 of the 1,458 inherent bodies (per
+keyword bodies: await 230, async block 8, unsafe 2;
+per crate: state 488, rollout 81, and none in
+protocol, app-server-protocol, history, prompts or
+the named utils subcrates -- the async surface of the
+owned crates is concentrated in the SQLite runtime
+and the rollout recorder).  Every occurrence is
+registered verbatim (whitespace outside string
+literals collapsed, comments removed) in
+`codex_inherent_body_effect_registry.ml` (608 lines /
+569 entries) with per-method agreement against the
+round-38 body registry lens counts; semantics in
+`codex_inherent_body_effect_surface.ml` (22 pins),
+counts in `codex_inherent_body_effect_census.ml` (12
+pins).  For await the registered text is the awaited
+receiver expression plus `.await` (receiver recovered
+by backward postfix parsing, so chained
+`x.await?.y().await` and async-block receivers are
+whole) and the form is what follows the site; for an
+async or unsafe block the text is the whole block.
+
+Corpus shape, audited occurrence by occurrence: every
+await is postfix `.await`; following forms are
+question 363 (the `await?` idiom, whose `?` also sits
+in the question lens and is not deducted from it),
+close brace 66, semicolon 55, chained call 43
+(map_err 27, context 6, map 3, is_ok/is_ok_and 2
+each, cloned/take/insert 1 each), open brace 23
+(match/if scrutinee), comma 3, close paren 2, else 2.
+Receivers are a call 547, an async block 3, or a bare
+identifier 7 (rx 3, result/rx_done/done/handle 1
+each); roots are local 203, sqlx:: 155, self 136,
+other path 23, Self:: 20, tokio:: 17, async block 3.
+Final call names over 153 distinct names are led by
+execute 50, execute_with_busy_retry 46, commit 42,
+fetch_optional 35, fetch_all 28, close 27,
+begin_immediate 21, fetch_one 18, rollback 12 -- the
+transaction lifecycle and the sqlx query verbs
+dominate; the busiest body awaits 17 times
+(StateRuntime::init_inner).  The 8 async blocks split
+plain 5 / move 3 and by disposition: all 3 move
+blocks are spawned (rollout writer, logs maintenance,
+SQLite reclamation), 3 plain blocks are awaited in
+place (compression reader, two NFS-migration
+inspections), 2 are closure factories (get_or_try_init
+v2 memory store, the connect closure handed to
+retry_on_busy).  18 awaits and all 4 unsafe blocks sit
+inside async blocks; no await sits inside an unsafe
+block.  The 4 unsafe blocks are all in
+state/src/nfs_migration.rs in 2 bodies, each
+immediately preceded by a SAFETY comment: two
+libsqlite3_sys FFI calls (sqlite3_file_control,
+sqlite3_db_config), one raw dereference (the pMethods
+field read), one xRead function-pointer call.
+Semantics bodied: await-site/async-block/unsafe-block
+parsing, receiver shape/root and final-call naming
+(string- and raw-string-aware, so SQL receivers parse
+whole), capture and disposition semantics (move =
+by-value capture for spawned 'static tasks; plain =
+borrowed, awaited or factory-called), unsafe proof
+obligations per content class, and the future
+execution model (async block lazy until first poll;
+await suspends on Pending and resumes with the Ready
+value; `await?` propagates Err as an early return;
+a chained call applies only to the Ready value;
+dropping a suspended future cancels it; polling after
+Ready is a contract violation).
+
+No production deviation found this round; the one
+extraction discrepancy (chained `x.await?.y().await`
+receivers initially truncated at the inner `?`) was
+an audit-tool parsing bug, fixed before registration
+-- the registry counts agreed with the round-38 lens
+counts throughout.  ococ overlap registered only;
+nothing reused.
+
+Remaining: primary body occurrences 3,905 of 5,457
+(macro 324, loop/transfer 659 and effect 569 bodied;
+let 1,738, if 840, match 366, question 961 remain,
+registered by lens), a raw occurrence sum across
+lenses including already-bodied assert occurrences
+with no equivalent deduction, plus the secondary
+overlapping lenses; absent pub/private/variant/
+field-name/field-type/derive-set/cfg-arm/serde-
+attribute/generator-attribute/manual-impl/method-
+signature 0; shallow pins 0.  Next cluster: the
+let/if/match binding and branch lenses, or the
+question lens.
+
+Selftest round 40: `TMPDIR=~/workspace/.tmp-cache/
+protocol40 dune build -j 2 --build-dir
+~/workspace/.tmp-cache/protocol40/build occx/lib/
+protocol/codex_protocol_selfcheck.exe` clean (one
+nested-comment syntax error in a variant comment,
+fixed; a first selfcheck run died on the full /tmp
+tmpfs and was rerun with TMPDIR in the workspace);
+full protocol selfcheck run (not a subset): 2,187 ok,
+0 FAIL, "all self-checks passed" (+36 over round 39's
+2,151: 22 surface pins + 12 census pins + 2 pin-count
+checks).
