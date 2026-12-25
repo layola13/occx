@@ -66,7 +66,9 @@ let provider_input_new = { value = ""; cursor = 0 }
 let provider_input_of text = { value = text; cursor = String.length text }
 
 let provider_input_value i =
-  let v = String.trim i.value in
+  (* provider_setup.rs value: Rust str::trim
+     (Unicode White_Space), not OCaml String.trim. *)
+  let v = Codex_markdown_table_render.trim_whitespace i.value in
   if v = "" then None else Some v
 
 let provider_input_insert i text =

@@ -4703,6 +4703,9 @@ let () =
   check "attribute warning notice long question surface"
     Codex_attribute_warning_notice_to_long_question_surface
     .attribute_warning_notice_long_question_pin;
+  check "attribute long question app server surface"
+    Codex_attribute_long_question_to_app_server_surface
+    .attribute_long_question_app_server_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

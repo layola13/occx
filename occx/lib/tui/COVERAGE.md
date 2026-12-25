@@ -7507,3 +7507,49 @@ upstream.  selftest +1 check (attribute warning
 notice long question surface; 580 checks ok).  ococ
 overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Attribute-occurrence round eleven (tui line, 2026-12-25)
+
+Completeness deepening round forty-nine.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+forty-eight's
+bottom_pane/request_user_input/tests/long_question_tests.rs:1
+#![cfg(test)]
+(bottom_pane/request_user_input/tests/long_question_tests.rs:56
+#[test] .. chatwidget/tests/app_server.rs:544
+#[tokio::test]; test 374, tokio::test 177, cfg 70,
+cfg_attr 45, path 31, derive 3) in
+codex_attribute_long_question_to_app_server_surface
+(950 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry (the
+feedback_view_to_copy_export_picker_tests module goes
+883 -> 183).  It pins the 551 harness fn names
+(long_question_can_be_read_and_answered_in_a_short_terminal
+.. safety_buffering_retry_confirmation_closes_when_response_starts),
+the 16 tokio runtime arguments (all start_paused), the
+cfg census (65 cfg(test) of which 5 inner
+#![cfg(test)], plus target_os linux 3, not(windows) 1
+and windows 1), the 31 path redirects, the 45 cfg_attr
+gates (all test-gated ts_rs TypeScript exports for the
+status-line accent and statusline_state shapes, 22
+deriving ts_rs::TS with an export_to .d.ts) and the 3
+derive trait lists (all Debug, on test-local history
+cells).  Attribute residual 5,927 -> 5,227 of 11,877
+(6,650 embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+0/0/183/1402/1106/1148/1119/269).
+
+Production deviation fixed:
+Codex_onboarding_auth_trust.provider_input_value
+trimmed with OCaml String.trim (ASCII whitespace only)
+-- it now follows onboarding/provider_setup.rs
+ProviderInput::value, where Rust str::trim (Unicode
+White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+emptiness, so an NBSP-only provider value returns None
+and NBSP / ideographic-space padding is removed
+exactly as upstream.  selftest +1 check (attribute
+long question app server surface; 581 checks ok).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
