@@ -17329,6 +17329,165 @@ let () =
      && not (Sys.file_exists (Filename.concat dir ".git/occx-probe")));
   denied2.Assembly.close ()
 
+
+module Body53 = Codex_tools.Codex_body_let_place_semantics
+module Body53_core =
+  Codex_tools.Codex_core_body_let_place_semantics
+module Body53_mcp =
+  Codex_tools.Codex_mcp_body_let_place_semantics
+module Body53_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_place_semantics
+module Body53_tools =
+  Codex_tools.Codex_tools_body_let_place_semantics
+
+let body53_all =
+  Body53_core.all_occurrences @ Body53_mcp.all_occurrences
+  @ Body53_rmcp.all_occurrences @ Body53_tools.all_occurrences
+
+let () =
+  check "body53 place let bodied occurrences total 495"
+    (Body53_core.bodied_occurrences + Body53_mcp.bodied_occurrences
+     + Body53_rmcp.bodied_occurrences
+     + Body53_tools.bodied_occurrences = 495
+     && List.length body53_all = 495
+     && List.length Body53_core.all_occurrences = 257
+     && List.length Body53_mcp.all_occurrences = 56
+     && List.length Body53_rmcp.all_occurrences = 84
+     && List.length Body53_tools.all_occurrences = 98
+     && Body53.count_place_kind "plain-ident" body53_all = 162
+     && Body53.count_place_kind "plain-field" body53_all = 129
+     && Body53.count_place_kind "ref-field" body53_all = 108
+     && Body53.count_place_kind "ref-index" body53_all = 43
+     && Body53.count_place_kind "plain-path" body53_all = 28
+     && Body53.count_place_kind_agree body53_all = 495
+     && Body53.count_pattern_kind_agree body53_all = 495
+     && Body53.count_place body53_all = 495);
+  check "body53 pattern context terminator totals"
+    (Body53.count_pattern_kind "ident" body53_all = 339
+     && Body53.count_pattern_kind "struct" body53_all = 77
+     && Body53.count_pattern_kind "mut-ident" body53_all = 67
+     && Body53.count_pattern_kind "tuple" body53_all = 9
+     && Body53.count_pattern_kind "ctor" body53_all = 2
+     && Body53.count_pattern_kind "slice" body53_all = 1
+     && Body53.count_mutable body53_all = 67
+     && Body53.count_context "after-semicolon" body53_all = 273
+     && Body53.count_context "block-head" body53_all = 190
+     && Body53.count_context "after-close-brace" body53_all = 30
+     && Body53.count_context "after-attribute" body53_all = 2
+     && Body53.count_terminator "semicolon" body53_all = 495);
+  check "body53 scan totals"
+    (Body53.count_test_source body53_all = 129
+     && Body53.count_single_line body53_all = 426
+     && Body53.count_prefix "plain" body53_all = 322
+     && Body53.count_prefix "ref" body53_all = 157
+     && Body53.count_prefix "ref-mut" body53_all = 6
+     && Body53.count_prefix "reborrow" body53_all = 6
+     && Body53.count_prefix "deref" body53_all = 4
+     && Body53.count_borrow body53_all = 169
+     && Body53.count_shape "field" body53_all = 245
+     && Body53.count_shape "ident" body53_all = 173
+     && Body53.count_shape "index" body53_all = 49
+     && Body53.count_shape "path" body53_all = 28
+     && Body53.count_self_place body53_all = 36
+     && Body53.count_shadow_rebind body53_all = 20
+     && Body53.count_slice_index body53_all = 12
+     && Body53.count_tuple_field body53_all = 11);
+  check "body53 heredoc inner slice place semantics"
+    (match
+       Body53.find ~source:"apply-patch/src/parser.rs" ~line:241
+         Body53_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let inner_lines = \
+            &original_lines[1..original_lines.len() - 1];"
+         && Body53.binding_name occ = "inner_lines"
+         && Body53.place_kind occ = "ref-index"
+         && Body53.is_ref occ && Body53.is_slice_index occ
+         && Body53.root_name occ = "original_lines"
+         && Body53.run ~check:Body53.is_place occ
+     | None -> false);
+  check "body53 output eviction tail suffix place semantics"
+    (match
+       ( Body53.find
+           ~source:"code-mode-runtime/src/output/output_collection.rs"
+           ~line:59 Body53_tools.all_occurrences,
+         Body53.find
+           ~source:"code-mode-runtime/src/output/output_collection.rs"
+           ~line:61 Body53_tools.all_occurrences )
+     with
+     | Some tail_occ, Some suffix_occ ->
+         tail_occ.text = "let tail = &text[prefix_len..];"
+         && Body53.is_slice_index tail_occ
+         && suffix_occ.text = "let mut suffix = &tail[omitted..];"
+         && Body53.is_mutable suffix_occ
+         && Body53.root_name suffix_occ = "tail"
+         && Body53.segment_count suffix_occ = 1
+     | _ -> false);
+  check "body53 reborrow tuple and shadow rebind semantics"
+    (match
+       ( Body53.find
+           ~source:"code-mode-runtime/src/ui/watchdog.rs" ~line:73
+           Body53_tools.all_occurrences,
+         Body53.find ~source:"core/src/tools/handlers/mcp.rs"
+           ~line:975 Body53_core.all_occurrences )
+     with
+     | Some lock_occ, Some turn_occ ->
+         lock_occ.text = "let (lock, changed) = &*self.observer.0;"
+         && Body53.is_reborrow lock_occ
+         && Body53.has_tuple_field lock_occ
+         && Body53.is_self_place lock_occ
+         && turn_occ.text = "let mut turn = turn;"
+         && Body53.is_shadow_rebind turn_occ
+         && Body53.is_plain turn_occ
+     | _ -> false);
+  check "body53 struct destructure self place semantics"
+    (match
+       Body53.find ~source:"core/src/tools/registry.rs" ~line:333
+         Body53_core.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let Self { call_id, payload, result, .. } = self;"
+         && Body53.pattern_kind occ = "struct"
+         && Body53.place_kind occ = "plain-ident"
+         && Body53.is_self_place occ
+         && not (Body53.is_shadow_rebind occ)
+     | None -> false);
+  check "body53 span totals"
+    (List.fold_left (fun acc o -> acc + Body53.span_lines o) 0
+       body53_all
+     = 929
+     && List.fold_left
+          (fun acc o -> max acc (Body53.span_lines o))
+          0 body53_all
+        = 21);
+  (* Negative probes: the bodied heredoc slice place must
+     actually constrain -- only a wrapper whose last line
+     ends in [EOF] is stripped, so a trailing junk line
+     keeps the strict boundary error, while the upstream
+     [ends_with] quirk accepts [xxEOF]; and the bodied
+     [&args[idx]] scan must reject a [-Command] script
+     with a trailing argument instead of flagging it. *)
+  check "body53 negative probe heredoc wrapper slice constrains"
+    (let body = "*** Begin Patch\n*** End Patch" in
+     (match Patch.parse_patch ("<<EOF\n" ^ body ^ "\nxxEOF\n") with
+      | Ok args -> args.Patch.hunks = []
+      | Error _ -> false)
+     && (match
+           Patch.parse_patch ("<<EOF\n" ^ body ^ "\nEOFjunk\n")
+         with
+         | Ok _ -> false
+         | Error _ -> true));
+  check "body53 negative probe command trailing arg not flagged"
+    (let module Win = Codex_tools.Codex_windows_dangerous_commands in
+     Win.is_dangerous_command_windows
+       [ "powershell"; "-Command"; "Remove-Item -Recurse -Force C:\\x" ]
+     && not
+          (Win.is_dangerous_command_windows
+             [ "powershell"; "-Command";
+               "Remove-Item -Recurse -Force C:\\x"; "extra" ]))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

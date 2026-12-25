@@ -1,5 +1,114 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 53 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, literal-value let bindings 476 round 52, 52,472 remaining);
+this round bodies the next coherent family, the remaining plain
+place-expression let bindings [let <pat> = <place>;] -- the initializer
+partition of the [let] primary lens where the bound value is read
+straight out of an existing place (a bare identifier, a [::] path, a
+field chain, or an index/slice place), optionally under a [&] / [&mut]
+borrow, a [&*] reborrow or a [*] dereference, with no call, operator,
+macro or literal producing it -- 495 occurrences. Masked census as in
+round 30 (string/comment/char-literal masked for detection, original
+text kept for verbatim excerpts; 636 files, hashless raw strings and
+byte-char literals masked as corrected in rounds 42/53), reproducing
+round 30's [matches!] 703, [loop] 101, [break] 135, [continue] 304,
+[let] 21,822, [while] 117, [.await] 6,995, [?] 5,795 and unsafe blocks
+48 exactly as census checks ([if] recounts 4,868 and [match] 1,504,
+each a few off the registered figure, so registered figures are kept
+for the lens arithmetic). A place-expression let occurrence is a [let]
+statement (not an [if let] / [while let] / let-chain head) whose whole
+initializer matches the place grammar [(&mut | &* | & | *)? ident
+(::ident | .field | .0 | [index])*] on the masked text, excluding the
+unit constructor [None] (46 remaining, its own family) and [.await]
+tails (a future poll, not a field): 577 in all, of which 82 were
+already bodied in rounds 40-52 under their pattern or initializer
+partitions; this round bodies the remaining 495 and no occurrence is
+deducted twice. Prefixes: plain 322, [&] borrow 157, [&mut] borrow 6,
+[&*] reborrow 6, [*] dereference 4. Shapes: field chain 245, bare
+identifier 173, index/slice place 49 (slice range 12, index expression
+itself calling 7, tuple field [.0] 11), [::] path 28. Patterns: plain
+identifier 339, struct destructure 77, [mut] identifier 67, tuple
+destructure 9, constructor destructure 2, slice destructure 1; no
+type-ascribed, discard or let-else form remains in the family. Binding
+names led by [manager] 13, [turn] 10, [expected] 8, [agent_id] 8,
+[process_id] 8; same-name shadow rebinds [let mut x = x;] 20, [self]
+places 36. Test-file 129, production-file 366; 16 of 18 crates carry
+any: core/tools 203, rmcp-client 84, codex-mcp 56, core/unified_exec
+54, code-mode-runtime 27, shell-command 25, ext/goal 7,
+exec-server-protocol 6, apply-patch 5, code-mode 5, file-search 5,
+file-watcher 5, tools 5, code-mode-host 4, git-utils 3, file-system 1;
+code-mode-protocol and execpolicy none. Contexts: after [;] 273, block
+head after [{] 190, after [}] 30, after an attribute 2. Terminator [;]
+throughout. Bodies: 426 single-line, spans total 929 lines, longest
+21. Verbatim full-text presence in prior body text (OCaml-escaped,
+whitespace-normalised): 43 of 495 already present inside earlier
+bodies and re-bodied here so the cluster denominator closes. This
+round bodies all 495 semantic 1:1 (source, line, end_line,
+pattern_kind, place_kind, context, terminator, binding text verbatim
+with whitespace outside string literals collapsed and comments
+dropped, since collapsing would let a line comment swallow the
+following code; shared core codex_body_let_place_semantics.ml (560)
+derives [pattern] / [binding_name], [initializer_text], [pattern_kind]
+and [place_kind] (agreeing with every registry field), [prefix_kind] /
+[shape_kind] / [root_name] / [is_self_place] / [is_shadow_rebind] /
+[has_index] / [is_slice_index] / [has_tuple_field] / [segment_count] on
+the masked initializer; host effects via run's check callback):
+- codex_core_body_let_place_semantics.ml (1,121): core 257
+  (test-file 77; core/tools 203, core/unified_exec 54).
+- codex_mcp_body_let_place_semantics.ml (273): codex-mcp 56
+  (test-file 11).
+- codex_rmcp_client_body_let_place_semantics.ml (371): rmcp-client 84
+  (test-file 30).
+- codex_tools_body_let_place_semantics.ml (443): remaining crates 98
+  (test-file 11; code-mode-runtime 27, shell-command 25, ext/goal 7,
+  exec-server-protocol 6, apply-patch 5, code-mode 5, file-search 5,
+  file-watcher 5, tools 5, code-mode-host 4, git-utils 3, file-system
+  1).
+Recount after this round: remaining plain place-expression
+[let <pat> = <place>] absent 0 of 495; body primary-lens remaining
+51,977 of 64,250 registered by lens (let 14,824, macro 11,181, if
+4,867, match 1,502, for-loop 1,233, while 117, loop 101, return 0,
+break 0, continue 0, [?] 5,795, [.await] 6,995, async block 302,
+closure approx 5,012, unsafe block 48), plus the secondary expression
+lenses and the unpartitioned expression-statement layer from round 30.
+Note the macro remainder still contains the assert-family occurrences
+already bodied as test assertion steps in earlier rounds, not
+subtracted, since this census registers occurrences, not renamed-body
+equivalence; likewise the inner [let]/[match]/[.await]/[?] and other
+occurrences inside these 495 binding texts stay in their own lens
+remainders. Sampled place decisions (apply-patch heredoc
+[let inner_lines = &original_lines[1..len - 1];] wrapper slice,
+code-mode output eviction [let tail = &text[prefix_len..];] /
+[let mut suffix = &tail[omitted..];] pair, watchdog
+[let (lock, changed) = &*self.observer.0;] reborrow, registry
+[let Self { .. } = self;] ownership destructure, windows
+dangerous-command [let arg = &args[idx];] scan) match the bodied texts
+and the corresponding production surfaces; no production deviation
+found this round. Negative probes added: a heredoc wrapper whose last
+line is [EOFjunk] keeps the strict boundary error while the upstream
+[ends_with] quirk accepts [xxEOF] and strips the wrapper, and a
+powershell [-Command] dangerous script with a trailing argument is
+not flagged while the same script as the final argument is. ococ
+overlap: OCaml rebinds values and record fields with [let] too but has
+no Rust place/borrow distinction, [&mut] exclusive reborrow or
+index-place surface; registered only, no replacement. Selftest +10
+checks added (1,737 total).
+
 Completeness deepening round 52 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
