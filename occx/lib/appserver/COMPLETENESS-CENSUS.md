@@ -645,3 +645,36 @@ file); fs/watch now returns the path field.  Live
 process/pty/sandbox/network-proxy execution, HTTPS bundle
 endpoints, auth and kernel file watching stay behind these
 decisions.
+Deepening round 48 (thread unsubscribe/revert/read/inject/
+read-state, remote thread store; appserver round47 dispatch):
+executable decision core for all 13 blocked
+thread_unsubscribe.rs, all 9 blocked thread_revert.rs, all 8
+blocked thread_read.rs, all 7 blocked thread_inject_items.rs,
+all 5 blocked thread_read_state.rs and all 7 blocked
+remote_thread_store.rs entries in
+`codex_appserver_thread_unsubscribe_revert_read_inject_semantics.ml`
+(per-thread unload-delay override both directions, unsubscribe
+status sequence, idle-unload gate with active-turn and
+resubscribe cancellation, cached-status preservation, v2 child
+idle eviction with queue-only mail and direct-resume rejection,
+revert ephemeral/missing-turn rejection, kept-prefix truncation,
+fork-cutoff and multi-agent-version preservation, active-turn
+interrupt with settings restore, file-id/root-turn preservation
+across restart and turns/list, 6-case provider-error table,
+inject retention mapping, wake gate, input ordering,
+configuration_update forgery rejection, delegation sender
+metadata, read-state experimental gate/broadcast audience/
+terminal receipts/revision conflicts/revert retirement,
+non-local store section/attachment/attached gates, legacy
+default vs paginated rejection, repeated-cursor internal error,
+ephemeral read lookup skip, delete without local persistence,
+cold-resume history recheck); generic-note modules stay 0, all
+300 inventory modules stay Partial, census verdicts advance
+2,528 consistent / 891 blocked -> 2,577 consistent / 842
+blocked (49 blocked -> consistent, 0 real differences).
+Production deviation fixed: thread/readState/update now honors
+expectedRevision (stale writers get -32600 "read state changed"
+with readStateConflict data and change nothing; previously the
+receipt was silently overwritten).  Live listener timers, core
+history truncation/injection, sqlite/rollout persistence, model
+turns and the remote store stay behind these decisions.

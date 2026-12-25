@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2528 && V.blocked_count = 891
+     (V.consistent_count = 2577 && V.blocked_count = 842
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -24639,6 +24639,185 @@ for line in sys.stdin:
               && Unix.readlink (Filename.concat dst "nested-link")
                  = "nested"
               && not (Sys.file_exists (Filename.concat dst "named-pipe"))))));
+
+
+  (* deepening round 48: thread unsubscribe/revert/read/inject/
+     read-state/remote-store *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_thread_unsubscribe_revert_read_inject_semantics
+   in
+   check_eq "deepening48 modules transcribed" "6"
+     (string_of_int (List.length T.transcribed_modules));
+   check "unsubscribe delay status idle unload child eviction"
+     (List.for_all
+        (fun (_, root, per_thread, expected) ->
+          T.effective_unload_delay ~root ~per_thread = expected)
+        T.unsubscribe_delay_cases
+      && T.unsubscribe_status ~loaded:true ~was_subscribed:true
+         = "unsubscribed"
+      && T.unsubscribe_status ~loaded:true ~was_subscribed:false
+         = "notSubscribed"
+      && T.unsubscribe_status ~loaded:false ~was_subscribed:false
+         = "notLoaded"
+      && not
+           (T.idle_unload_due ~subscribers:1 ~turn_active:false
+              ~idle_secs:99 ~delay_secs:0)
+      && not
+           (T.idle_unload_due ~subscribers:0 ~turn_active:true
+              ~idle_secs:99 ~delay_secs:0)
+      && not
+           (T.idle_unload_due ~subscribers:0 ~turn_active:false
+              ~idle_secs:1 ~delay_secs:2)
+      && T.idle_unload_due ~subscribers:0 ~turn_active:false
+           ~idle_secs:2 ~delay_secs:2
+      && T.resubscribe_cancels_pending_unload
+      && T.cached_status_preserved ~cached:T.cached_status_case
+         = "systemError"
+      && T.cold_resume_turn_count = 1
+      && T.cold_resume_uses_server_default_delay
+      && T.child_loaded_list_after_eviction = [ "parent" ]
+      && T.child_requests_after_queue_only_mail = 2
+      && T.child_requests_total = 4
+      && List.length T.child_reloaded_messages = 3
+      && T.child_trace_bundles = 1 && T.child_trace_runtime_cells = 2);
+   check "thread revert gates truncation preservation interrupt"
+     (T.revert_ephemeral_error
+      = (-32600, "ephemeral threads do not support thread/revert")
+      && T.revert_missing_turn_error "missing-turn"
+         = "turn not found: missing-turn"
+      && T.revert_kept_turns [ "t1"; "t2"; "t3" ] "t2" = Some [ "t1" ]
+      && T.revert_kept_turns [ "t1" ] "missing" = None
+      && T.revert_response_turns_empty && T.revert_items_cursor_present
+      && T.revert_notification = "thread/reverted"
+      && T.revert_preserves_fork_cutoff
+      && T.revert_preserves_multi_agent_version false
+      && T.revert_preserves_multi_agent_version true
+      && T.revert_active_turn_status = "interrupted"
+      && T.revert_keeps_thread_loaded
+      && T.revert_restored_approval_policy = "never"
+      && T.revert_notification_order
+         = [ "thread/settings/updated"; "turn/completed" ]
+      && List.length T.revert_stale_path_error_contains = 2);
+   check "thread read file root provider error preservation"
+     (T.read_preserved_file_id = "file_123"
+      && T.read_preserved_root_turn_id = "causal-root"
+      && T.read_preserves_across_restart
+      && T.read_turns_list_root_preserved
+      && List.length T.provider_error_cases = 6
+      && List.for_all
+           (fun (c : T.provider_error_case) ->
+             c.expected_message <> "" && c.error_info <> "")
+           T.provider_error_cases
+      && not T.provider_error_will_retry
+      && T.provider_error_turn_status = "failed"
+      && T.provider_error_thread_status = "systemError"
+      && T.provider_error_request_count = 1
+      && T.provider_error_next_turn_completes);
+   check "inject items retention wake ordering forgery delegation"
+     (not T.injected_client_authored
+      && T.retain_across_windows T.Bare_item = None
+      && T.retain_across_windows T.Retention_default = Some false
+      && T.retain_across_windows T.Always_in_thread = Some true
+      && T.retain_across_windows T.Always_in_children = Some false
+      && not T.inject_starts_request
+      && T.inject_memory_mode = "polluted"
+      && T.agent_mail_wakes ~wake_feature:true
+      && not (T.agent_mail_wakes ~wake_feature:false)
+      && T.inject_expected_requests ~wake_feature:true = 2
+      && T.inject_expected_requests ~wake_feature:false = 1
+      && T.inject_input_order
+         = [ "environment_context"; "injected"; "user_prompt" ]
+      && not T.inject_metadata_in_provider_request
+      && T.inject_named_tool_output_sent
+      && T.forged_configuration_update_error_contains
+         = "configuration_update"
+      && not T.forged_item_reaches_model
+      && T.inject_after_turn_metadata = (5, 3)
+      && T.delegation_always_retained
+      && T.delegation_model_output
+         = ("function_call_output", "send_message_to_thread", "codex_app"));
+   check "read state gate broadcast receipts conflict revert"
+     (T.read_state_requires_experimental
+      && T.read_state_broadcast_recipient ~experimental:true
+           ~opted_out:false
+      && not
+           (T.read_state_broadcast_recipient ~experimental:false
+              ~opted_out:false)
+      && not
+           (T.read_state_broadcast_recipient ~experimental:true
+              ~opted_out:true)
+      && T.read_state_after_terminal "turn-1" = T.Turn "turn-1"
+      && not T.read_state_snapshot_acknowledges
+      && T.read_state_unread_operation = T.Thread_start
+      && T.read_state_read_operation = T.Read
+      && T.read_state_conflict ~expected_revision:"old"
+           ~current_revision:"new"
+      && not
+           (T.read_state_conflict ~expected_revision:"same"
+              ~current_revision:"same")
+      && T.read_state_conflict_error = (-32600, "read state changed")
+      && T.read_state_conflict_reason = "readStateConflict"
+      && T.read_state_after_revert = T.Read
+      && T.read_state_revert_changes_revision);
+   check "remote thread store gates cursor delete cold resume"
+     (T.section_unavailable_error "thread/section/create"
+      = (-32601, "thread/section/create is unavailable without sqlite state")
+      && T.attachment_unsupported_error "thread/attachment/add"
+         = ( -32601,
+             "thread/attachment/add is not supported by the configured \
+              thread store" )
+      && T.attached_threads_error_code = -32601
+      && not T.non_local_writes_local_persistence
+      && T.start_default_history_mode ~list_support:false = "legacy"
+      && fst T.paginated_without_list_support_error = -32600
+      && T.repeated_cursor_error
+         = (-32603, "thread listing returned a repeated cursor")
+      && T.ephemeral_read_stored_lookups = 0
+      && T.non_local_delete_calls = (2, 1, 2)
+      && T.non_local_thread_path = None
+      && T.non_local_append_and_flush
+      && T.cold_resume_extra_history_reads = 2);
+   check "readState update stale revision conflicts in production"
+     (let session48 = S.create_session test_config in
+      ignore
+        (feed session48
+           {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest48","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+      ignore (feed session48 {|{"method":"initialized"}|});
+      let ask48 line =
+        List.find_map
+          (fun l ->
+            let json = parse_exn l in
+            if J.find "id" json <> None then Some json else None)
+          (feed session48 line)
+        |> Option.value ~default:J.Null
+      in
+      let started =
+        ask48
+          {|{"id":2,"method":"thread/start","params":{"cwd":"/tmp"}}|}
+      in
+      let tid =
+        match J.find "result" started with
+        | Some r -> (
+            match J.find "thread" r with
+            | Some thread ->
+                Option.value (J.string_field "id" thread) ~default:""
+            | None -> "")
+        | None -> ""
+      in
+      let stale =
+        ask48
+          (Printf.sprintf
+             {|{"id":3,"method":"thread/readState/update","params":{"threadId":"%s","expectedRevision":"stale-revision","operation":{"type":"unread"}}}|}
+             tid)
+      in
+      let error = Option.value (J.find "error" stale) ~default:J.Null in
+      let data = Option.value (J.find "data" error) ~default:J.Null in
+      tid <> ""
+      && J.find "code" error = Some (J.Number "-32600")
+      && J.string_field "message" error = Some "read state changed"
+      && J.string_field "reason" data = Some "readStateConflict"
+      && J.find "readState" data <> None));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

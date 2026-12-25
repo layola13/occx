@@ -6833,3 +6833,57 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 7 new deepening47 pins; full appserver selftest
   1078 checks, 0 failures (dune -j 2, unique build dir
   and TMPDIR under ~/workspace/.tmp-cache/app46).
+
+## Deepening round 48 (thread unsubscribe/revert/read/inject/read-state, remote store)
+
+- New `codex_appserver_thread_unsubscribe_revert_read_inject_semantics.ml`
+  (6 transcribed modules): per-thread unload-delay override in
+  both directions, unsubscribe/notSubscribed/notLoaded sequence,
+  idle-unload gate (subscribers, active turn, fresh countdown,
+  resubscribe cancellation), cached systemError preservation,
+  cold resume with server-default delay, v2 child idle eviction
+  (queue-only mail starts no turn, direct resume rejected,
+  loaded list parent-only, follow-up reloads mail/context),
+  revert ephemeral -32600 with context kept, missing-turn
+  wording, kept-prefix truncation with cursor and reverted
+  notification, stale-path resume wording, fork-cutoff and
+  multi-agent-version preservation (live/cold), active-turn
+  interrupt keeping the thread loaded with settings restored,
+  file-id/root-turn preservation (legacy/paginated, restart,
+  turns/list), 6-case provider-error preservation table, inject
+  retention mapping (bare/default/alwaysInThread/
+  alwaysInChildren), memory pollution, agent-mail wake gate,
+  environment<injected<user ordering with no harness metadata in
+  the provider request, configuration_update forgery rejection
+  before/after resume, after-turn sequence metadata, delegation
+  always-retained sender metadata, read-state experimental gate,
+  broadcast audience (experimental, not opted out, unsubscribed
+  included), terminal-activity receipt without snapshot ack,
+  unread/read operations, stale-revision conflict data, revert
+  receipt retirement, non-local store section/attachment/
+  attached -32601 gates, legacy default vs paginated -32600,
+  repeated-cursor -32603, ephemeral read lookup skip, delete
+  routing through the store with no local artifacts, and
+  cold-resume history recheck (+2 reads).  Live listener timers,
+  core history truncation/injection, sqlite/rollout persistence,
+  model turns and the remote store stay behind these decisions.
+  ococ overlap (thread/session handling; no app-server
+  thread/unsubscribe, thread/revert, thread/readState or
+  thread/injectItems dispatch) registered only.
+- Production deviation fixed: `thread/readState/update` now
+  honors `expectedRevision`: a stale writer reports -32600
+  "read state changed" with data `{reason: "readStateConflict",
+  readState: <current>}` and changes neither marker nor
+  revision; previously expectedRevision was ignored and the
+  receipt silently overwritten.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,528 consistent / 891 blocked -> 2,577 consistent / 842
+  blocked (13 thread_unsubscribe + 9 thread_revert + 8
+  thread_read + 7 thread_inject_items + 5 thread_read_state + 7
+  remote_thread_store entries blocked -> consistent, 0 real
+  differences).
+- Selftest: 8 new deepening48 pins; full appserver selftest
+  1086 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/app47).

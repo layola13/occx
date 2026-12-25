@@ -3377,6 +3377,29 @@ let dispatch ctx id wire raw_params =
                  ]))
   | "thread/readState/update" ->
       with_thread ctx id params (fun thread ->
+          (* thread_read_state_update: a stale expectedRevision
+             conflicts (-32600 "read state changed", data
+             {reason: readStateConflict, readState: current})
+             and changes neither marker nor revision *)
+          match str_field params "expectedRevision" with
+          | Some expected
+            when expected <> thread.Store.read_revision ->
+              [
+                respond_error id
+                  {
+                    (R.invalid_request "read state changed") with
+                    R.data =
+                      Some
+                        (J.Object
+                           [
+                             ( "reason",
+                               J.String "readStateConflict" );
+                             ( "readState",
+                               Store.read_state_json thread );
+                           ]);
+                  };
+              ]
+          | _ ->
           let operation =
             match J.find "operation" params with
             | Some op -> J.string_field "type" op
