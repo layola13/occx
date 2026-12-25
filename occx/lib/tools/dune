@@ -303,7 +303,11 @@
   codex_body_async_move_block_semantics
   codex_core_body_async_move_block_semantics
   codex_mcp_body_async_move_block_semantics
-  codex_tools_body_async_move_block_semantics)
+  codex_tools_body_async_move_block_semantics
+  codex_body_success_return_semantics
+  codex_core_body_success_return_semantics
+  codex_mcp_body_success_return_semantics
+  codex_tools_body_success_return_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

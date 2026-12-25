@@ -15002,6 +15002,136 @@ let () =
                       J.String "approvalUnavailable" ) ]) }
      && G.sender_decision (input true) = G.Route_user_verification)
 
+module Body36 = Codex_tools.Codex_body_success_return_semantics
+module Body36_core =
+  Codex_tools.Codex_core_body_success_return_semantics
+module Body36_mcp =
+  Codex_tools.Codex_mcp_body_success_return_semantics
+module Body36_tools =
+  Codex_tools.Codex_tools_body_success_return_semantics
+
+let body36_all =
+  Body36_core.all_occurrences @ Body36_mcp.all_occurrences
+  @ Body36_tools.all_occurrences
+
+let () =
+  check "body36 success-return bodied occurrences total 463"
+    (Body36_core.bodied_occurrences
+     + Body36_mcp.bodied_occurrences
+     + Body36_tools.bodied_occurrences = 463
+     && List.length body36_all = 463
+     && List.length Body36_core.all_occurrences = 56
+     && List.length Body36_mcp.all_occurrences = 221
+     && List.length Body36_tools.all_occurrences = 186
+     && Body36.count_kind "Ok" body36_all = 372
+     && Body36.count_kind "Some" body36_all = 91);
+  check "body36 context terminator totals"
+    (Body36.count_context "block-head" body36_all = 306
+     && Body36.count_context "after-semicolon" body36_all = 94
+     && Body36.count_context "arm" body36_all = 41
+     && Body36.count_context "after-close-brace" body36_all = 22
+     && Body36.count_terminator "semicolon" body36_all = 422
+     && Body36.count_terminator "comma" body36_all = 41);
+  check "body36 payload form totals"
+    (Body36.count_payload_form "ident" body36_all = 150
+     && Body36.count_payload_form "unit" body36_all = 139
+     && Body36.count_payload_form "call" body36_all = 62
+     && Body36.count_payload_form "ctor" body36_all = 59
+     && Body36.count_payload_form "struct" body36_all = 28
+     && Body36.count_payload_form "path" body36_all = 21
+     && Body36.count_payload_form "string" body36_all = 2
+     && Body36.count_payload_form "other" body36_all = 2
+     && Body36.count_unit_payload body36_all = 139
+     && Body36.count_turbofish body36_all = 2);
+  check "body36 body scan totals"
+    (Body36.count_test_source body36_all = 51
+     && Body36.count_single_line body36_all = 406
+     && Body36.count_with_question_mark body36_all = 4
+     && Body36.count_with_await body36_all = 4);
+  check "body36 ema account sign-in-again semantics"
+    (match
+       Body36.find ~source:"codex-mcp/src/ema_account.rs" ~line:104
+         Body36_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body36.is_some occ && Body36.is_arm occ = false
+         && Body36.payload_form occ = "string"
+         && Body36.payload occ
+            = "\"Sign in to your Codex account again to enable this \
+               enterprise MCP server\""
+         && not (Body36.is_test_source occ)
+     | None -> false);
+  check "body36 elicitation strict decline arm semantics"
+    (match
+       Body36.find ~source:"codex-mcp/src/elicitation.rs" ~line:624
+         Body36_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "return Ok(strict_auto_review_decline())"
+         && Body36.is_ok occ && Body36.is_arm occ
+         && occ.terminator = "comma"
+         && Body36.payload occ = "strict_auto_review_decline()"
+         && Body36.payload_form occ = "call"
+         && Body36.run
+              ~check:(fun o -> Body36.count_kind "Ok" [ o ] = 1)
+              occ
+     | None -> false);
+  check "body36 oauth missing-store false arm semantics"
+    (match
+       Body36.find ~source:"rmcp-client/src/oauth.rs" ~line:1195
+         Body36_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "return Ok(false)" && Body36.is_arm occ
+         && Body36.payload occ = "false"
+         && Body36.payload_form occ = "ident"
+     | None -> false);
+  check "body36 turbofish unit semantics"
+    (match
+       Body36.find ~source:"code-mode-host/tests/grpc.rs" ~line:1329
+         Body36_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "return Ok::<_, anyhow::Error>(())"
+         && Body36.has_turbofish occ && Body36.is_unit_payload occ
+         && Body36.payload_form occ = "unit"
+         && Body36.is_test_source occ
+     | None -> false);
+  check "body36 account configuration issue upstream order"
+    (let module E = Codex_tools.Codex_rmcp_ema_auth_body in
+     let issue = E.account_configuration_issue in
+     issue ~has_token_data:false ~has_login_owner:false
+       ~provenance_issuer:None ~idp_issuer:"https://idp.example"
+       ~oidc_issuer_hint:true
+     = None
+     && issue ~has_token_data:true ~has_login_owner:false
+          ~provenance_issuer:(Some "https://idp.example")
+          ~idp_issuer:"https://idp.example" ~oidc_issuer_hint:false
+        = Some
+            "Sign in to your Codex account again to enable this \
+             enterprise MCP server"
+     && issue ~has_token_data:true ~has_login_owner:false
+          ~provenance_issuer:None ~idp_issuer:"https://idp.example"
+          ~oidc_issuer_hint:true
+        = Some
+            "Sign in to your Codex account again to enable this \
+             enterprise MCP server"
+     && issue ~has_token_data:true ~has_login_owner:true
+          ~provenance_issuer:(Some "https://idp.example/")
+          ~idp_issuer:"https://idp.example" ~oidc_issuer_hint:false
+        = Some
+            "Codex sign-in and enterprise MCP issuer strings differ \
+             by a trailing slash; align their OIDC issuer \
+             configuration"
+     && issue ~has_token_data:true ~has_login_owner:true
+          ~provenance_issuer:(Some "https://other.example")
+          ~idp_issuer:"https://idp.example" ~oidc_issuer_hint:false
+        = None
+     && issue ~has_token_data:true ~has_login_owner:true
+          ~provenance_issuer:(Some "https://idp.example")
+          ~idp_issuer:"https://idp.example" ~oidc_issuer_hint:false
+        = None)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

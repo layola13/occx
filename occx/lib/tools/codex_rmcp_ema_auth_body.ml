@@ -895,17 +895,37 @@ let strip_resource_from_token_body ~method_is_post ~content_type
 
 (* ---------- codex-mcp EMA ---------- *)
 
-(* ema_account: grant usable when issuer/client/token
-   bindings hold; configuration issue distinguishes
-   trailing-slash issuer mismatch from sign-in again. *)
-let account_configuration_issue ~issuer_matches ~trailing_slash_only =
-  if issuer_matches then None
-  else if trailing_slash_only then
-    Some
-      "Codex sign-in and enterprise MCP issuer strings differ by a \
-       trailing slash; align their OIDC issuer configuration"
-  else
+(* ema_account account_configuration_issue
+   (ema_account.rs:92): no token data -> None; a
+   missing login owner whose provenance issuer matches
+   the IdP issuer (or whose ID token hints at it) ->
+   sign in again; otherwise a provenance issuer that
+   differs from the IdP issuer only by trailing
+   slashes -> align the issuer strings; anything else
+   (owner present, unrelated issuer, no provenance)
+   -> None. *)
+let account_configuration_issue ~has_token_data ~has_login_owner
+    ~provenance_issuer ~idp_issuer ~oidc_issuer_hint =
+  let trim_trailing_slashes s =
+    let rec last i = if i >= 0 && s.[i] = '/' then last (i - 1) else i in
+    String.sub s 0 (last (String.length s - 1) + 1)
+  in
+  if not has_token_data then None
+  else if
+    (not has_login_owner)
+    && (provenance_issuer = Some idp_issuer || oidc_issuer_hint)
+  then
     Some "Sign in to your Codex account again to enable this enterprise MCP server"
+  else
+    match provenance_issuer with
+    | Some issuer
+      when issuer <> idp_issuer
+           && trim_trailing_slashes issuer
+              = trim_trailing_slashes idp_issuer ->
+        Some
+          "Codex sign-in and enterprise MCP issuer strings differ by a \
+           trailing slash; align their OIDC issuer configuration"
+    | _ -> None
 
 let ema_state_debug = "EmaState { .. }"
 

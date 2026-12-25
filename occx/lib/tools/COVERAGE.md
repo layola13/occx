@@ -1,5 +1,110 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 36 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async
+move] blocks 417 round 35, 61,172 remaining); this
+round bodies the next coherent family, the
+success-constructor early returns [return Ok(..)]
+and [return Some(..)] -- the success/present half of
+the abrupt-transfer [return] lens (2,197), the
+[return Err(..)] (619), [return None] (277), bare
+[return;] (245) and plain-value returns staying
+their own remainder -- 463 occurrences (Ok 372, Some
+91).  Masked census as in round 30 (string/comment/
+char-literal masked for detection, original text
+kept for verbatim excerpts; 636 files), reproducing
+round 30's [matches!] 703, the 70 distinct macro
+paths, the async-block total 719, [while] 117,
+[loop] 101, unsafe blocks 48, [return] 2,197,
+[.await] 6,995 and [?] 5,795 exactly as census
+checks.  Test-file 51 (all [Ok]; every [Some] is
+production), production-file 412; all 18 crates
+carry any: rmcp-client 151, codex-mcp 70, core/tools
+48, shell-command 41, apply-patch 29,
+code-mode-runtime 24, ext/goal 24, code-mode 21,
+git-utils 17, code-mode-host 9, core/unified_exec 8,
+execpolicy 6, file-watcher 4, code-mode-protocol 3,
+exec-server-protocol 3, file-search 3, file-system
+1, tools 1.  Contexts (what immediately precedes the
+return): block head after [{] 306, after [;] 94,
+match/select arm after [=>] 41, after [}] 22.
+Terminators: [;] 422, match-arm [,] 41; no return is
+terminated by the enclosing [}].  Payload forms:
+plain identifier 150, unit [()] 139, call/method
+expression 62, constructor call 59, struct literal
+28, path/field 21, string literal 2, other 2
+([Some(124)], [Some(*process_id)]); 2 carry a
+turbofish (both test-file).  Bodies: 406
+single-line, 4 contain a [?] try operator, 4 an
+[.await], 6 a [format!], 8 a [json!] and 6 a closure
+bar.  Verbatim full-text presence in prior body
+text: 222 of 463 already present inside earlier
+bodies (mostly the short [return Ok(())]/[return
+Ok(x)] forms) and re-bodied here so the cluster
+denominator closes.  This round bodies all 463
+semantic 1:1 (source, line, end_line, kind, context,
+terminator, return text verbatim with whitespace
+outside string literals collapsed; shared core
+codex_body_success_return_semantics.ml (395) derives
+[payload] (turbofish-aware), [payload_form],
+[is_unit_payload]/[has_turbofish]/
+[has_question_mark]/[has_await] over the masked
+text; host effects via run's check callback):
+- codex_core_body_success_return_semantics.ml (214):
+  core/tools + core/unified_exec 56 (test-file 2).
+- codex_mcp_body_success_return_semantics.ml (764):
+  codex-mcp + rmcp-client 221 (test-file 38).
+- codex_tools_body_success_return_semantics.ml
+  (605): remaining crates 186 (test-file 11;
+  shell-command 41, apply-patch 29,
+  code-mode-runtime 24, ext/goal 24, code-mode 21,
+  git-utils 17, code-mode-host 9, execpolicy 6,
+  file-watcher 4, code-mode-protocol 3,
+  exec-server-protocol 3, file-search 3, file-system
+  1, tools 1).
+Recount after this round: [return Ok]/[return Some]
+absent 0 of 463; body primary-lens remaining 60,709
+of 64,250 registered by lens (let 21,822, macro
+11,181, if 4,867, match 1,502, for-loop 1,233,
+while 117, loop 101, return 1,734, break 0, continue
+0, [?] 5,795, [.await] 6,995, async block 302,
+closure approx 5,012, unsafe block 48), plus the
+secondary expression lenses and the unpartitioned
+expression-statement layer from round 30.  Note the
+macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps
+in earlier rounds, not subtracted, since this census
+registers occurrences, not renamed-body equivalence.
+Production deviation found and fixed:
+ema_account.rs account_configuration_issue's two
+[return Some(..)] points (lines 104/110) fire only
+for a missing login owner with matching provenance
+issuer or OIDC hint (sign-in-again), resp. a
+provenance issuer differing only by trailing slashes
+(align-issuers), with no token data, an owner
+present, an unrelated issuer or no provenance all
+returning None -- codex_rmcp_ema_auth_body
+account_configuration_issue collapsed this to
+issuer-matches/trailing-slash-only booleans, which
+returned sign-in-again for unrelated issuers and
+None for the missing-owner matching case; it now
+takes has_token_data/has_login_owner/
+provenance_issuer/idp_issuer/oidc_issuer_hint and
+follows the upstream order.  Sampled success-return
+decisions (elicitation strict-auto-review decline
+arm, oauth missing-store [return Ok(false)],
+code-mode CallbackAdmission::Rejected reasons,
+auth-status LoggedOut(Reauthentication)) already
+match production bodies.  ococ overlap: ococ is
+OCaml with no Rust [Result]/[Option]
+constructor-return surface; registered only, no
+replacement.  Selftest +9 checks added (1,591 total,
+green 1591/1591).
+
 Completeness deepening round 35 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769
