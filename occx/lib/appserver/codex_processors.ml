@@ -34,6 +34,8 @@ module Project_wiring =
   Codex_appserver_project_production_wiring_semantics
 module Env_wiring =
   Codex_appserver_environment_production_wiring_semantics
+module Catalog_list_wiring =
+  Codex_appserver_catalog_list_production_wiring_semantics
 
 
 type command_session = {
@@ -591,6 +593,25 @@ let thread_id_parse_error thread_id =
              "invalid thread id: invalid length: expected length \
               36 for hyphenated format, found %d"
              (String.length body))
+
+(* Catalog list thread load (deepening72): ThreadId parse
+   first, then the store lookup under the normalized
+   hyphenated form; the not-found wording prints the
+   parsed id, matching hooks/list and app/{list,installed}
+   load_thread upstream. *)
+let catalog_thread ctx thread_id =
+  match thread_id_parse_error thread_id with
+  | Some message -> Error message
+  | None -> (
+      let normalized =
+        Option.value
+          (Catalog_list_wiring.normalize_thread_id thread_id)
+          ~default:thread_id
+      in
+      match Store.find ctx.store normalized with
+      | Some thread -> Ok thread
+      | None ->
+          Error (Printf.sprintf "thread not found: %s" normalized))
 
 let thread_json ctx thread =
   Store.thread_json ~cli_version:ctx.cli_version thread
@@ -6193,45 +6214,51 @@ let dispatch ctx id wire raw_params =
   | "process/kill" | "process/resizePty" ->
       command_dispatch ctx id wire params
   (* --- catalog-ish lists (empty local catalogs, upstream shapes) --- *)
-  | "skills/list" ->
-      let cwds =
-        match J.find "cwds" params with
-        | Some (J.Array (_ :: _ as items)) ->
-            List.filter_map
-              (function J.String s -> Some s | _ -> None)
-              items
-        | _ -> [ ctx.cwd ]
-      in
-      let home_skills = Filename.concat ctx.codex_home "skills" in
-      Codex_appserver_system_skills_installer.install_system_skills
-        ~codex_home:ctx.codex_home;
-      ok id
-        (J.Object
-           [
-             ( "data",
-               J.Array
-                 (List.map
-                    (fun cwd ->
-                      let roots =
-                        [
-                          (Filename.concat home_skills ".system", "system");
-                          (home_skills, "user");
-                          ( Filename.concat
-                              (Filename.concat cwd ".codex") "skills",
-                            "repo" );
-                        ]
-                        @ List.map
-                            (fun root -> (root, "user"))
-                            ctx.extra_skill_roots
-                      in
-                      J.Object
-                        [
-                          ("cwd", J.String cwd);
-                          ("skills", J.Array (scan_skills roots));
-                          ("errors", J.Array []);
-                        ])
-                    cwds) );
-           ])
+  | "skills/list" -> (
+      (* skills_list_response (deepening72): cwds is
+         Vec<PathBuf> (relative allowed, non-string entries
+         reject instead of being dropped), forceReload is a
+         plain bool; an empty cwds list defaults to the
+         session cwd, one entry per requested cwd. *)
+      match
+        ( Catalog_list_wiring.path_list_default params "cwds",
+          Catalog_list_wiring.bool_default params "forceReload" )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok cwds, Ok _force_reload ->
+          let cwds = if cwds = [] then [ ctx.cwd ] else cwds in
+          let home_skills = Filename.concat ctx.codex_home "skills" in
+          Codex_appserver_system_skills_installer
+          .install_system_skills ~codex_home:ctx.codex_home;
+          ok id
+            (J.Object
+               [
+                 ( "data",
+                   J.Array
+                     (List.map
+                        (fun cwd ->
+                          let roots =
+                            [
+                              ( Filename.concat home_skills ".system",
+                                "system" );
+                              (home_skills, "user");
+                              ( Filename.concat
+                                  (Filename.concat cwd ".codex")
+                                  "skills",
+                                "repo" );
+                            ]
+                            @ List.map
+                                (fun root -> (root, "user"))
+                                ctx.extra_skill_roots
+                          in
+                          J.Object
+                            [
+                              ("cwd", J.String cwd);
+                              ("skills", J.Array (scan_skills roots));
+                              ("errors", J.Array []);
+                            ])
+                        cwds) );
+               ]))
   | "skills/extraRoots/set" -> (
       (* extraRoots is Vec<AbsolutePathBuf>: a relative/tilde
          root rejects -32600 before registration or the
@@ -6252,48 +6279,204 @@ let dispatch ctx id wire raw_params =
              skills/changed on every set (catalog_processor.rs) *)
           ctx.notify "skills/changed" (J.Object []) @ empty id)
   | "skills/config/write" -> skills_config_write ctx id params
-  | "hooks/list" ->
-      (* one entry per requested cwd (hooks_processor list) *)
-      let cwds =
-        match J.find "cwds" params with
-        | Some (J.Array (_ :: _ as items)) ->
-            List.filter_map
-              (function J.String s -> Some s | _ -> None)
-              items
-        | _ -> [ ctx.cwd ]
-      in
-      ok id
-        (J.Object
-           [
-             ( "data",
-               J.Array
-                 (List.map
-                    (fun cwd ->
-                      J.Object
-                        [
-                          ("cwd", J.String cwd);
-                          ("hooks", J.Array []);
-                          ("warnings", J.Array []);
-                          ("errors", J.Array []);
-                        ])
-                    cwds) );
-           ])
-  | "plugin/list" ->
-      ok id
-        (J.Object
-           [
-             ("marketplaces", J.Array []);
-             ("marketplaceLoadErrors", J.Array []);
-             ("featuredPluginIds", J.Array []);
-           ])
-  | "plugin/search" ->
-      ok id (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ])
-  | "plugin/installed" ->
-      ok id
-        (J.Object
-           [ ("marketplaces", J.Array []); ("marketplaceLoadErrors", J.Array []) ])
-  | "app/list" | "app/installed" ->
-      ok id (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ])
+  | "hooks/list" -> (
+      (* hooks_list_response (deepening72): threadId and
+         non-empty cwds together reject "specify either
+         threadId or cwds"; a named thread is parsed and
+         loaded (unknown rejects) and its cwd is the single
+         entry, instead of fabricating a session-cwd entry.
+         Live hook listing stays behind the entry shape. *)
+      match
+        ( Catalog_list_wiring.path_list_default params "cwds",
+          Catalog_list_wiring.optional_string params "threadId" )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok cwds, Ok thread_id -> (
+          match
+            Catalog_list_wiring.hooks_mode ~thread_id ~cwds
+          with
+          | Error message -> invalid id message
+          | Ok () -> (
+              let entry cwd =
+                J.Object
+                  [
+                    ("cwd", J.String cwd);
+                    ("hooks", J.Array []);
+                    ("warnings", J.Array []);
+                    ("errors", J.Array []);
+                  ]
+              in
+              match thread_id with
+              | Some thread_id -> (
+                  match catalog_thread ctx thread_id with
+                  | Error message -> invalid id message
+                  | Ok thread ->
+                      ok id
+                        (J.Object
+                           [
+                             ( "data",
+                               J.Array [ entry thread.Store.cwd ] );
+                           ]))
+              | None ->
+                  let cwds =
+                    if cwds = [] then [ ctx.cwd ] else cwds
+                  in
+                  ok id
+                    (J.Object
+                       [ ("data", J.Array (List.map entry cwds)) ]))))
+  | "plugin/list" -> (
+      (* plugin/list decode (deepening72): cwds are
+         AbsolutePathBuf (relative/tilde rejects),
+         marketplaceKinds the five-kind enum, forceRefetch
+         a plain bool; the live marketplace catalog stays
+         behind the empty response. *)
+      match
+        ( Catalog_list_wiring.optional_absolute_paths params "cwds",
+          Catalog_list_wiring.optional_enum_list params
+            "marketplaceKinds"
+            Catalog_list_wiring.plugin_marketplace_kinds,
+          Catalog_list_wiring.bool_default params "forceRefetch" )
+      with
+      | Error message, _, _ | _, Error message, _
+      | _, _, Error message ->
+          invalid id message
+      | Ok _cwds, Ok _kinds, Ok _force_refetch ->
+          ok id
+            (J.Object
+               [
+                 ("marketplaces", J.Array []);
+                 ("marketplaceLoadErrors", J.Array []);
+                 ("featuredPluginIds", J.Array []);
+               ]))
+  | "plugin/search" -> (
+      (* plugin_search_response (deepening72): searchTerm is
+         required, scope the global/workspace/personal enum,
+         cwds AbsolutePathBuf, limit Option<u32> clamped
+         1..=1000 (default 16); all decode before the
+         whitespace-term empty short-circuit.  Local/remote
+         catalog search stays behind the empty page. *)
+      match
+        ( Catalog_list_wiring.required_string params "searchTerm",
+          Catalog_list_wiring.optional_enum params "scope"
+            Catalog_list_wiring.plugin_search_scopes,
+          Catalog_list_wiring.optional_absolute_paths params "cwds",
+          Catalog_list_wiring.optional_string params "cursor",
+          Catalog_list_wiring.optional_u32 params "limit" )
+      with
+      | Error message, _, _, _, _ | _, Error message, _, _, _
+      | _, _, Error message, _, _ | _, _, _, Error message, _
+      | _, _, _, _, Error message ->
+          invalid id message
+      | Ok search_term, Ok _scope, Ok _cwds, Ok _cursor, Ok limit ->
+          let _limit =
+            Catalog_list_wiring.plugin_search_limit limit
+          in
+          let _term = Catalog_list_wiring.trim search_term in
+          ok id
+            (J.Object
+               [ ("data", J.Array []); ("nextCursor", J.Null) ]))
+  | "plugin/installed" -> (
+      (* plugin/installed decode (deepening72): cwds are
+         AbsolutePathBuf, installSuggestionPluginNames a
+         string sequence; the live installed catalog stays
+         behind the empty response. *)
+      match
+        ( Catalog_list_wiring.optional_absolute_paths params "cwds",
+          Catalog_list_wiring.optional_strings params
+            "installSuggestionPluginNames" )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok _cwds, Ok _names ->
+          ok id
+            (J.Object
+               [
+                 ("marketplaces", J.Array []);
+                 ("marketplaceLoadErrors", J.Array []);
+               ]))
+  | "app/list" -> (
+      (* apps_list_inner (deepening72): decode first, then
+         the named thread loads before the apps gate
+         (unknown rejects even with the gate closed); cursor
+         pagination runs in paginate_apps after the
+         apps_enabled_for_auth gate, so with no ChatGPT
+         backend auth the empty response short-circuits
+         before cursor parsing. *)
+      match
+        ( Catalog_list_wiring.optional_string params "cursor",
+          Catalog_list_wiring.optional_u32 params "limit",
+          Catalog_list_wiring.optional_string params "threadId",
+          Catalog_list_wiring.bool_default params "forceRefetch" )
+      with
+      | Error message, _, _, _ | _, Error message, _, _
+      | _, _, Error message, _ | _, _, _, Error message ->
+          invalid id message
+      | Ok cursor, Ok limit, Ok thread_id, Ok _force_refetch -> (
+          let thread_ok =
+            match thread_id with
+            | None -> Ok ()
+            | Some thread_id -> (
+                match catalog_thread ctx thread_id with
+                | Ok _thread -> Ok ()
+                | Error message -> Error message)
+          in
+          match thread_ok with
+          | Error message -> invalid id message
+          | Ok () ->
+              let mode, _token = stored_auth ctx in
+              let gate_open =
+                match mode with
+                | Some
+                    ( Account_mcp_runtime.Chatgpt
+                    | Account_mcp_runtime.Chatgpt_auth_tokens
+                    | Account_mcp_runtime.Personal_access_token ) ->
+                    true
+                | _ -> false
+              in
+              if not gate_open then
+                ok id
+                  (J.Object
+                     [
+                       ("data", J.Array []); ("nextCursor", J.Null);
+                     ])
+              else
+                match
+                  Catalog_list_wiring.paginate ~noun:"apps"
+                    ~total:0 ~cursor ~limit
+                with
+                | Error message -> invalid id message
+                | Ok (_start, _end, next_cursor) ->
+                    ok id
+                      (J.Object
+                         [
+                           ("data", J.Array []);
+                           ( "nextCursor",
+                             match next_cursor with
+                             | Some cursor -> J.String cursor
+                             | None -> J.Null );
+                         ])))
+  | "app/installed" -> (
+      (* apps_installed (deepening72): the named thread
+         loads first (unknown rejects); the response shape
+         is {apps: [...]}, not the app/list page shape.
+         The committed connector snapshot stays behind the
+         empty list. *)
+      match
+        ( Catalog_list_wiring.optional_string params "threadId",
+          Catalog_list_wiring.bool_default params "forceRefresh" )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok thread_id, Ok _force_refresh -> (
+          let thread_ok =
+            match thread_id with
+            | None -> Ok ()
+            | Some thread_id -> (
+                match catalog_thread ctx thread_id with
+                | Ok _thread -> Ok ()
+                | Error message -> Error message)
+          in
+          match thread_ok with
+          | Error message -> invalid id message
+          | Ok () -> ok id (J.Object [ ("apps", J.Array []) ])))
   | "collaborationMode/list" ->
       ok id
         (J.Object
@@ -6317,23 +6500,57 @@ let dispatch ctx id wire raw_params =
                      ];
                  ] );
            ])
-  | "permissionProfile/list" ->
-      ok id
-        (J.Object
-           [
-             ( "data",
-               J.Array
-                 (List.map
-                    (fun profile_id ->
-                      J.Object
-                        [
-                          ("id", J.String profile_id);
-                          ("description", J.Null);
-                          ("allowed", J.Bool true);
-                        ])
-                    [ ":read-only"; ":workspace"; ":danger-full-access" ]) );
-             ("nextCursor", J.Null);
-           ])
+  | "permissionProfile/list" -> (
+      (* permission_profile_list_response (deepening72):
+         cursor/limit pagination over the profile catalog
+         (limit defaults to the total, clamped at least 1;
+         "invalid cursor: {cursor}" and "cursor {start}
+         exceeds total permission profiles {total}" reject),
+         limit Option<u32> and cwd Option<String> at decode.
+         Config-layer profile resolution for cwd stays
+         behind the built-in catalog. *)
+      match
+        ( Catalog_list_wiring.optional_string params "cursor",
+          Catalog_list_wiring.optional_u32 params "limit",
+          Catalog_list_wiring.optional_string params "cwd" )
+      with
+      | Error message, _, _ | _, Error message, _
+      | _, _, Error message ->
+          invalid id message
+      | Ok cursor, Ok limit, Ok _cwd -> (
+          let profiles =
+            [ ":read-only"; ":workspace"; ":danger-full-access" ]
+          in
+          let total = List.length profiles in
+          match
+            Catalog_list_wiring.paginate
+              ~noun:"permission profiles" ~total ~cursor ~limit
+          with
+          | Error message -> invalid id message
+          | Ok (start, end_, next_cursor) ->
+              let page =
+                profiles
+                |> List.filteri (fun i _ -> i >= start && i < end_)
+              in
+              ok id
+                (J.Object
+                   [
+                     ( "data",
+                       J.Array
+                         (List.map
+                            (fun profile_id ->
+                              J.Object
+                                [
+                                  ("id", J.String profile_id);
+                                  ("description", J.Null);
+                                  ("allowed", J.Bool true);
+                                ])
+                            page) );
+                     ( "nextCursor",
+                       match next_cursor with
+                       | Some cursor -> J.String cursor
+                       | None -> J.Null );
+                   ])))
   | "experimentalFeature/list" -> (
       (* catalog_processor experimental_feature_list_response over
          the FEATURES registry (codex_appserver_catalog_registry):

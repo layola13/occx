@@ -1426,3 +1426,28 @@ stay Partial, census verdicts unchanged 3,405 consistent
 / 14 blocked (0 conversions, 0 real differences).  Live
 executor connections, capability-root selection and native
 windows/macOS arms stay behind these decisions.
+Deepening round 72 (blocked-arm re-audit + catalog list
+production wiring; appserver round71 dispatch): re-audited
+the 14 blocked entries per arm against upstream cfg
+provenance; all stay blocked (13 windows / 1 macOS), none
+fake-converted, rescan criteria unchanged in the verdict
+registry (basis deepening66+67+68+69+70+71+72).  Next wiring
+layer: the catalog list production arms in
+`codex_appserver_catalog_list_production_wiring_semantics.ml`
+-- permissionProfile/list cursor/limit pagination with
+invalid/over-total cursor rejection and nextCursor minting;
+plugin/search required searchTerm, scope enum,
+AbsolutePathBuf cwds and clamped u32 limit; plugin/list and
+plugin/installed relative-cwd, marketplaceKinds and
+forceRefetch decode; app/list and app/installed thread load
+before the apps gate (unknown rejects), app/list cursor
+pagination after the gate, app/installed {apps} shape;
+hooks/list threadId/cwds exclusivity with thread load;
+skills/hooks cwds and forceReload decode.  Wired fail-closed
+in codex_processors.ml with resident negative probes.
+Generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts unchanged 3,405 consistent / 14
+blocked (0 conversions, 0 real differences).  Live
+marketplace/app/hook catalogs, permissionProfile cwd config
+layers, remote plugin search and native windows/macOS arms
+stay behind these decisions.

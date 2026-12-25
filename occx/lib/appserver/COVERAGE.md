@@ -8101,3 +8101,66 @@ one unrelated sigterm check flaked once and passed on rerun);
   full appserver selftest 1491 checks, 0 failures
   (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver70).
+
+## Deepening round 72 (appserver round71 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+67+68+69+70+71+72).
+- Production wiring layer in
+  `codex_appserver_catalog_list_production_wiring_semantics.ml`:
+  the catalog list arms answered fail-open while their
+  decision cores sat unwired.  Fixed in
+  codex_processors.ml: permissionProfile/list now
+  paginates (limit default total clamped at least 1,
+  cursor usize parse with "invalid cursor: {cursor}",
+  start past total rejects "cursor {start} exceeds total
+  permission profiles {total}", nextCursor only while a
+  further row remains, limit u32 / cwd string decode);
+  plugin/search requires searchTerm, validates scope
+  enum, AbsolutePathBuf cwds (relative/tilde rejects
+  before the whitespace-term empty short-circuit) and
+  u32 limit clamped 1..=1000 default 16; plugin/list and
+  plugin/installed reject relative cwds, unknown
+  marketplaceKinds and non-boolean forceRefetch /
+  non-string installSuggestionPluginNames; app/list and
+  app/installed load the named thread first (ThreadId
+  parse, unknown rejects "thread not found: {id}") before
+  the apps gate, app/list cursor pagination runs after
+  the apps_enabled_for_auth gate (gate closed short-
+  circuits empty before cursor parsing, order preserved),
+  and app/installed answers {apps: []} instead of the
+  app/list page shape; hooks/list rejects threadId with
+  non-empty cwds ("specify either threadId or cwds"),
+  parses and loads the named thread (any UUID form) and
+  entries its cwd; skills/list and hooks/list reject
+  non-string cwds / non-boolean forceReload instead of
+  dropping them (relative PathBuf cwds stay allowed).
+  Live marketplace/app/hook catalogs, permissionProfile
+  cwd config layers and remote plugin search stay behind
+  these decisions.  ococ overlap (no app-server catalog
+  list surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 11 new deepening72 checks incl. production and
+  negative probes (paginate clamp/nextCursor, invalid/
+  overflow/over-total cursor, u32/enum/absolute-path/hooks
+  decisions, permissionProfile paging + cursor/limit/cwd
+  rejects, plugin search/list/installed decode rejects,
+  app thread-load-before-gate + installed shape, hooks/
+  skills mode and decode rejects, loaded-thread uuid
+  forms); full appserver selftest 1502 checks, 0 failures
+  (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver71).

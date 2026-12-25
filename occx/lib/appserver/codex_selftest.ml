@@ -32215,6 +32215,287 @@ for line in sys.stdin:
       && not (List.exists (contains71 "/tmp/attach71") read71)));
 
 
+  (* deepening round 72 (dispatch round 71): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); catalog
+     list production arms (skills/hooks/plugin/app/
+     permissionProfile) wired fail-closed with resident
+     negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_catalog_list_production_wiring_semantics
+   in
+   let contains72 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   check "deepening72 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 7);
+   check "catalog paginate algebra clamps limit and mints nextCursor"
+     (M.paginate ~noun:"permission profiles" ~total:3 ~cursor:None
+        ~limit:None
+      = Ok (0, 3, None)
+      && M.paginate ~noun:"permission profiles" ~total:3
+           ~cursor:None ~limit:(Some 0)
+         = Ok (0, 1, Some "1")
+      && M.paginate ~noun:"permission profiles" ~total:3
+           ~cursor:(Some "1") ~limit:(Some 1)
+         = Ok (1, 2, Some "2")
+      && M.paginate ~noun:"permission profiles" ~total:3
+           ~cursor:(Some "3") ~limit:(Some 1)
+         = Ok (3, 3, None)
+      && M.paginate ~noun:"permission profiles" ~total:3
+           ~cursor:(Some "+02") ~limit:None
+         = Ok (2, 3, None)
+      && M.paginate ~noun:"apps" ~total:0 ~cursor:(Some "0")
+           ~limit:None
+         = Ok (0, 0, None));
+   check "negative probe catalog paginate invalid and overflow cursor"
+     (M.paginate ~noun:"permission profiles" ~total:3
+        ~cursor:(Some "x") ~limit:None
+      = Error "invalid cursor: x"
+      && M.paginate ~noun:"permission profiles" ~total:3
+           ~cursor:(Some "-1") ~limit:None
+         = Error "invalid cursor: -1"
+      && M.paginate ~noun:"permission profiles" ~total:3
+           ~cursor:(Some "4") ~limit:None
+         = Error "cursor 4 exceeds total permission profiles 3"
+      && M.paginate ~noun:"apps" ~total:0 ~cursor:(Some "1")
+           ~limit:None
+         = Error "cursor 1 exceeds total apps 0"
+      && M.paginate ~noun:"apps" ~total:0
+           ~cursor:(Some "18446744073709551616") ~limit:None
+         = Error "invalid cursor: 18446744073709551616");
+   check "catalog decode decisions u32, enum, absolute paths, hooks mode"
+     (M.plugin_search_limit None = 16
+      && M.plugin_search_limit (Some 0) = 1
+      && M.plugin_search_limit (Some 5000) = 1000
+      && M.trim "  hi\t" = "hi"
+      && M.hooks_mode ~thread_id:(Some "t") ~cwds:[ "/tmp" ]
+         = Error "specify either threadId or cwds"
+      && M.hooks_mode ~thread_id:(Some "t") ~cwds:[] = Ok ()
+      && M.normalize_thread_id
+           "urn:uuid:AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+         = Some "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+      && M.normalize_thread_id "not-a-uuid" = None);
+   let home72 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest72-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home72 0o755 with Unix.Unix_error _ -> ());
+   let config72 = { S.default_config with codex_home = home72 } in
+   let session = S.create_session config72 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest72","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc72 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let page1 =
+     rpc72 2 "permissionProfile/list" {|{"limit":2}|}
+   in
+   let page2 =
+     rpc72 3 "permissionProfile/list"
+       {|{"cursor":"2","limit":2}|}
+   in
+   let page0 =
+     rpc72 4 "permissionProfile/list" {|{"limit":0}|}
+   in
+   check "permissionProfile/list paginates with nextCursor"
+     (List.exists (contains72 {|"nextCursor":"2"|}) page1
+      && List.exists (contains72 ":read-only") page1
+      && not (List.exists (contains72 ":danger-full-access") page1)
+      && List.exists (contains72 ":danger-full-access") page2
+      && List.exists (contains72 {|"nextCursor":null|}) page2
+      && List.exists (contains72 {|"nextCursor":"1"|}) page0);
+   let bad_cursor =
+     rpc72 5 "permissionProfile/list" {|{"cursor":"x"}|}
+   in
+   let over_cursor =
+     rpc72 6 "permissionProfile/list" {|{"cursor":"4"}|}
+   in
+   let bad_limit =
+     rpc72 7 "permissionProfile/list" {|{"limit":-1}|}
+   in
+   let float_limit =
+     rpc72 8 "permissionProfile/list" {|{"limit":1.5}|}
+   in
+   let bad_cwd =
+     rpc72 9 "permissionProfile/list" {|{"cwd":7}|}
+   in
+   check "negative probe permissionProfile/list cursor, limit, cwd reject"
+     (List.exists (contains72 "invalid cursor: x") bad_cursor
+      && List.exists
+           (contains72
+              "cursor 4 exceeds total permission profiles 3")
+           over_cursor
+      && List.exists (contains72 "expected u32") bad_limit
+      && List.exists (contains72 "expected u32") float_limit
+      && List.exists (contains72 "expected a string") bad_cwd);
+   let search_missing = rpc72 10 "plugin/search" {|{}|} in
+   let search_relative =
+     rpc72 11 "plugin/search"
+       {|{"searchTerm":"  ","cwds":["relative/dir"]}|}
+   in
+   let search_scope =
+     rpc72 12 "plugin/search"
+       {|{"searchTerm":"x","scope":"everywhere"}|}
+   in
+   let search_blank =
+     rpc72 13 "plugin/search" {|{"searchTerm":"   "}|}
+   in
+   let search_ok =
+     rpc72 14 "plugin/search"
+       {|{"searchTerm":"demo","scope":"global","cwds":["/tmp"],"limit":0}|}
+   in
+   check "negative probe plugin/search required term, scope, relative cwds"
+     (List.exists (contains72 "missing field `searchTerm`")
+        search_missing
+      && List.exists
+           (contains72
+              "AbsolutePathBuf deserialized without a base path")
+           search_relative
+      && List.exists (contains72 "unknown variant `everywhere`")
+           search_scope
+      && List.exists (contains72 {|"data":[]|}) search_blank
+      && List.exists (contains72 {|"data":[]|}) search_ok);
+   let list_relative =
+     rpc72 15 "plugin/list" {|{"cwds":["~/work"]}|}
+   in
+   let list_kind =
+     rpc72 16 "plugin/list" {|{"marketplaceKinds":["bogus"]}|}
+   in
+   let list_bool =
+     rpc72 17 "plugin/list" {|{"forceRefetch":null}|}
+   in
+   let installed_relative =
+     rpc72 18 "plugin/installed" {|{"cwds":["relative"]}|}
+   in
+   let installed_names =
+     rpc72 19 "plugin/installed"
+       {|{"installSuggestionPluginNames":[7]}|}
+   in
+   let list_ok =
+     rpc72 20 "plugin/list"
+       {|{"cwds":["/tmp"],"marketplaceKinds":["local","shared-with-me"],"forceRefetch":true}|}
+   in
+   check "negative probe plugin list/installed cwds, kinds, bool reject"
+     (List.exists
+           (contains72
+              "AbsolutePathBuf deserialized without a base path")
+           list_relative
+      && List.exists (contains72 "unknown variant `bogus`") list_kind
+      && List.exists (contains72 "expected a boolean") list_bool
+      && List.exists
+           (contains72
+              "AbsolutePathBuf deserialized without a base path")
+           installed_relative
+      && List.exists (contains72 "expected a string")
+           installed_names
+      && List.exists (contains72 {|"marketplaces":[]|}) list_ok);
+   let unknown_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" in
+   let app_unknown =
+     rpc72 21 "app/list"
+       (Printf.sprintf {|{"threadId":"%s"}|} unknown_uuid)
+   in
+   let app_bad_id =
+     rpc72 22 "app/list" {|{"threadId":"nope"}|}
+   in
+   let app_bad_limit = rpc72 23 "app/list" {|{"limit":-2}|} in
+   let app_gate_cursor =
+     rpc72 24 "app/list" {|{"cursor":"not-a-cursor"}|}
+   in
+   let installed_unknown =
+     rpc72 25 "app/installed"
+       (Printf.sprintf {|{"threadId":"%s"}|} unknown_uuid)
+   in
+   let installed_ok = rpc72 26 "app/installed" {|{}|} in
+   check "negative probe app list/installed thread load before gate"
+     (List.exists
+           (contains72 ("thread not found: " ^ unknown_uuid))
+           app_unknown
+      && List.exists (contains72 "invalid thread id:") app_bad_id
+      && List.exists (contains72 "expected u32") app_bad_limit
+      && List.exists (contains72 {|"data":[]|}) app_gate_cursor
+      && List.exists
+           (contains72 ("thread not found: " ^ unknown_uuid))
+           installed_unknown
+      && List.exists (contains72 {|"apps":[]|}) installed_ok
+      && not (List.exists (contains72 "nextCursor") installed_ok));
+   let hooks_both =
+     rpc72 27 "hooks/list"
+       (Printf.sprintf {|{"cwds":["/tmp"],"threadId":"%s"}|}
+          unknown_uuid)
+   in
+   let hooks_unknown =
+     rpc72 28 "hooks/list"
+       (Printf.sprintf {|{"threadId":"%s"}|} unknown_uuid)
+   in
+   let hooks_bad_cwds = rpc72 29 "hooks/list" {|{"cwds":[7]}|} in
+   let skills_bad_cwds =
+     rpc72 30 "skills/list" {|{"cwds":"/tmp"}|}
+   in
+   let skills_bad_bool =
+     rpc72 31 "skills/list" {|{"forceReload":null}|}
+   in
+   let skills_relative =
+     rpc72 32 "skills/list" {|{"cwds":["relative/dir"]}|}
+   in
+   check "negative probe hooks/skills list mode and decode reject"
+     (List.exists
+           (contains72 "specify either threadId or cwds") hooks_both
+      && List.exists
+           (contains72 ("thread not found: " ^ unknown_uuid))
+           hooks_unknown
+      && List.exists (contains72 "expected path") hooks_bad_cwds
+      && List.exists (contains72 "expected a sequence")
+           skills_bad_cwds
+      && List.exists (contains72 "expected a boolean")
+           skills_bad_bool
+      && List.exists (contains72 {|"cwd":"relative/dir"|})
+           skills_relative);
+   let started = rpc72 33 "thread/start" {|{"cwd":"/tmp"}|} in
+   let tid72 =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started
+     |> Option.value ~default:""
+   in
+   let hooks_thread =
+     rpc72 34 "hooks/list"
+       (Printf.sprintf {|{"threadId":"%s"}|}
+          (String.uppercase_ascii tid72))
+   in
+   let app_thread =
+     rpc72 35 "app/list"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid72)
+   in
+   check "hooks/app list accept a loaded thread id in any uuid form"
+     (tid72 <> ""
+      && List.exists (contains72 {|"cwd":"/tmp"|}) hooks_thread
+      && List.exists (contains72 {|"data":[]|}) app_thread));
+
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
