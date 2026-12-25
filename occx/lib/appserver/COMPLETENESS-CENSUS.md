@@ -1306,3 +1306,25 @@ Partial, census verdicts unchanged 3,405 consistent / 14
 blocked (0 conversions, 0 real differences).  Live model
 turns, sockets, keyring/enterprise grants and native
 windows/macOS arms stay behind these decisions.
+Deepening round 67 (blocked-arm re-audit + fs production
+wiring; appserver round66 dispatch): re-audited the 14
+blocked entries against upstream cfg provenance; all stay
+blocked (13 windows / 1 macOS), none fake-converted,
+rescan criteria unchanged in the verdict registry (basis
+deepening66+67).  Next wiring layer: the fs/* production
+arms in
+`codex_appserver_fs_production_wiring_semantics.ml` --
+AbsolutePathBuf relative/tilde rejection, createDirectory
+recursive default + error propagation, remove
+recursive/force defaults with symlink unlink (never target
+tree), writeFile strict base64 before touching the file,
+getMetadata followed-metadata + sizeBytes + broken-link
+error, readDirectory symlink resolution with broken links
+omitted, watch watchId required/duplicate rejection/{path}
+response, unwatch watchId required but idempotent.  Wired
+fail-closed in codex_processors.ml with resident negative
+probes.  Generic-note modules stay 0, all 300 inventory
+modules stay Partial, census verdicts unchanged 3,405
+consistent / 14 blocked (0 conversions, 0 real
+differences).  Live fs/changed watcher delivery and native
+windows/macOS arms stay behind these decisions.

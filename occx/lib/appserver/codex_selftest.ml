@@ -30697,6 +30697,204 @@ for line in sys.stdin:
      (thread_id <> None
       && List.exists (contains66 {|"result":{}|}) approved));
 
+  (* deepening round 67 (dispatch round 66): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); fs/*
+     production arms wired fail-closed with resident
+     negative probes *)
+  (let module M =
+     Codex_appserver.Codex_appserver_fs_production_wiring_semantics
+   in
+   let contains67 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   check "deepening67 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 4);
+   check "fs wiring decisions fail closed"
+     (M.is_absolute_path "/tmp/x"
+      && not (M.is_absolute_path "relative.txt")
+      && not (M.is_absolute_path "~/x")
+      && M.default_true None && not (M.default_true (Some false))
+      && M.strict_base64_decode "aGVsbG8=" = Ok "hello"
+      && (match M.strict_base64_decode "%%%" with
+         | Error detail -> contains67 "Invalid byte 37, offset 0." detail
+         | Ok _ -> false)
+      && (match M.strict_base64_decode "aGVsbG8" with
+         | Error _ -> true
+         | Ok _ -> false)
+      && (match
+            M.watch_decision ~watch_id:(Some "w") ~already_registered:true
+          with
+         | Error "watchId already exists: w" -> true
+         | _ -> false)
+      && (match M.watch_decision ~watch_id:None ~already_registered:false with
+         | Error _ -> true
+         | Ok _ -> false)
+      && M.unwatch_decision ~watch_id:(Some "ghost") = Ok "ghost"
+      && M.size_bytes ~is_file:true ~size:5 = Some 5
+      && M.size_bytes ~is_file:false ~size:5 = None);
+   (* production probes in an isolated home *)
+   let home67 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest67-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home67 0o755 with Unix.Unix_error _ -> ());
+   let config67 = { S.default_config with codex_home = home67 } in
+   let session = S.create_session config67 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest67","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc67 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let relative_read =
+     rpc67 2 "fs/readFile" {|{"path":"relative.txt"}|}
+   in
+   check "fs/readFile rejects relative path -32600"
+     (List.exists
+        (fun line ->
+          contains67 {|"code":-32600|} line
+          && contains67 "AbsolutePathBuf deserialized without a base path"
+               line)
+        relative_read);
+   let nested = Filename.concat home67 "a/b/c" in
+   let create_nested =
+     rpc67 3 "fs/createDirectory"
+       (Printf.sprintf {|{"path":"%s"}|} nested)
+   in
+   check "fs/createDirectory defaults recursive"
+     (List.exists (contains67 {|"result":{}|}) create_nested
+      && Sys.is_directory nested);
+   let create_existing_nonrecursive =
+     rpc67 4 "fs/createDirectory"
+       (Printf.sprintf {|{"path":"%s","recursive":false}|} nested)
+   in
+   check "fs/createDirectory non-recursive existing dir errors"
+     (List.exists (contains67 {|"error"|}) create_existing_nonrecursive);
+   let file67 = Filename.concat home67 "note.txt" in
+   let write_bad =
+     rpc67 5 "fs/writeFile"
+       (Printf.sprintf {|{"path":"%s","dataBase64":"%%%%%%"}|} file67)
+   in
+   check "fs/writeFile rejects invalid base64 before touching file"
+     (List.exists
+        (contains67 "fs/writeFile requires valid base64 dataBase64:")
+        write_bad
+      && not (Sys.file_exists file67));
+   ignore
+     (rpc67 6 "fs/writeFile"
+        (Printf.sprintf {|{"path":"%s","dataBase64":"aGVsbG8="}|} file67));
+   let metadata = rpc67 7 "fs/getMetadata" (Printf.sprintf {|{"path":"%s"}|} file67) in
+   check "fs/getMetadata reports sizeBytes for files"
+     (List.exists
+        (fun line ->
+          contains67 {|"isFile":true|} line
+          && contains67 {|"sizeBytes":5|} line)
+        metadata);
+   let link67 = Filename.concat home67 "note-link.txt" in
+   (try Unix.symlink file67 link67 with Unix.Unix_error _ -> ());
+   let link_metadata =
+     rpc67 8 "fs/getMetadata" (Printf.sprintf {|{"path":"%s"}|} link67)
+   in
+   check "fs/getMetadata follows symlink, flags isSymlink"
+     (List.exists
+        (fun line ->
+          contains67 {|"isFile":true|} line
+          && contains67 {|"isSymlink":true|} line
+          && contains67 {|"sizeBytes":5|} line)
+        link_metadata);
+   let broken67 = Filename.concat home67 "broken-link.txt" in
+   (try
+      Unix.symlink (Filename.concat home67 "missing-target") broken67
+    with Unix.Unix_error _ -> ());
+   let broken_metadata =
+     rpc67 9 "fs/getMetadata" (Printf.sprintf {|{"path":"%s"}|} broken67)
+   in
+   check "fs/getMetadata broken symlink errors"
+     (List.exists (contains67 {|"error"|}) broken_metadata);
+   let listing = rpc67 10 "fs/readDirectory" (Printf.sprintf {|{"path":"%s"}|} home67) in
+   check "fs/readDirectory omits broken symlink, resolves live link"
+     (List.exists
+        (fun line ->
+          contains67 "note-link.txt" line
+          && not (contains67 "broken-link.txt" line))
+        listing);
+   (* remove: symlink to a directory unlinks the link only *)
+   let target_dir = Filename.concat home67 "target-dir" in
+   (try Unix.mkdir target_dir 0o755 with Unix.Unix_error _ -> ());
+   let keep67 = Filename.concat target_dir "keep.txt" in
+   ignore
+     (rpc67 11 "fs/writeFile"
+        (Printf.sprintf {|{"path":"%s","dataBase64":"aGVsbG8="}|} keep67));
+   let dir_link = Filename.concat home67 "dir-link" in
+   (try Unix.symlink target_dir dir_link with Unix.Unix_error _ -> ());
+   ignore
+     (rpc67 12 "fs/remove" (Printf.sprintf {|{"path":"%s"}|} dir_link));
+   check "fs/remove unlinks symlink, keeps target tree"
+     (not (Sys.file_exists dir_link) && Sys.file_exists keep67);
+   let remove_missing_force =
+     rpc67 13 "fs/remove"
+       (Printf.sprintf {|{"path":"%s","force":false}|}
+          (Filename.concat home67 "missing.txt"))
+   in
+   check "fs/remove force:false missing path errors"
+     (List.exists (contains67 {|"error"|}) remove_missing_force);
+   let remove_nonempty_nonrecursive =
+     rpc67 14 "fs/remove"
+       (Printf.sprintf {|{"path":"%s","recursive":false}|} target_dir)
+   in
+   check "fs/remove recursive:false non-empty dir errors, keeps tree"
+     (List.exists (contains67 {|"error"|}) remove_nonempty_nonrecursive
+      && Sys.file_exists keep67);
+   let copy_relative =
+     rpc67 15 "fs/copy"
+       (Printf.sprintf
+          {|{"sourcePath":"relative.txt","destinationPath":"%s"}|}
+          (Filename.concat home67 "copy.txt"))
+   in
+   check "fs/copy rejects relative source -32600"
+     (List.exists (contains67 {|"code":-32600|}) copy_relative);
+   let watch_missing_id =
+     rpc67 16 "fs/watch" (Printf.sprintf {|{"path":"%s"}|} home67)
+   in
+   check "fs/watch requires watchId"
+     (List.exists (contains67 "missing field `watchId`") watch_missing_id);
+   let watch_ok =
+     rpc67 17 "fs/watch"
+       (Printf.sprintf {|{"watchId":"w67","path":"%s"}|} home67)
+   in
+   check "fs/watch answers path only"
+     (List.exists
+        (fun line ->
+          contains67 (Printf.sprintf {|"path":"%s"|} home67) line
+          && not (contains67 "watchId" line))
+        watch_ok);
+   let watch_duplicate =
+     rpc67 18 "fs/watch"
+       (Printf.sprintf {|{"watchId":"w67","path":"%s"}|} home67)
+   in
+   check "fs/watch rejects duplicate watchId"
+     (List.exists
+        (contains67 "watchId already exists: w67")
+        watch_duplicate);
+   let unwatch_missing = rpc67 19 "fs/unwatch" {|{}|} in
+   check "fs/unwatch requires watchId"
+     (List.exists (contains67 "missing field `watchId`") unwatch_missing);
+   let unwatch_unknown =
+     rpc67 20 "fs/unwatch" {|{"watchId":"never-registered"}|}
+   in
+   check "fs/unwatch unknown id stays idempotent"
+     (List.exists (contains67 {|"result":{}|}) unwatch_unknown));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

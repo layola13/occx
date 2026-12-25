@@ -7805,3 +7805,67 @@ one unrelated sigterm check flaked once and passed on rerun);
   check flaked under parallel compile load in the first
   run; dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver64).
+
+## Deepening round 66 (appserver round65 dispatch)
+
+- Blocked-arm re-audit + wiring layer in
+  `codex_appserver_native_arm_wiring_semantics.ml` (see
+  COMPLETENESS-CENSUS.md): 14 blocked stay blocked (13
+  windows / 1 macOS); five unconditional-empty production
+  arms wired fail-closed (skills/config/write,
+  modelProvider/config/write, modelProvider/default/set,
+  account/logout, thread/approveGuardianDeniedAction).
+- Census verdicts unchanged 3,405 consistent / 14 blocked.
+
+## Deepening round 67 (appserver round66 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked against upstream cfg provenance (daemon
+  windows backend and prepare-install windows gated
+  transitively through cfg(windows) parent modules; console
+  exit, sandbox-log attachment and permission validation
+  gated on the test fn; managed preferences gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+67).
+- Production wiring layer in
+  `codex_appserver_fs_production_wiring_semantics.ml`: the
+  fs/* arms answered fail-open successes while their
+  decision cores sat unwired.  Fixed in codex_processors.ml:
+  AbsolutePathBuf path params (readFile, writeFile,
+  createDirectory, getMetadata, readDirectory, remove, copy
+  source/destination, watch) now reject relative/tilde
+  paths -32600 before the arm runs (createUniqueDirectory
+  exempt, plain PathBuf); createDirectory defaults
+  recursive=true and propagates mkdir errors instead of
+  swallowing them; remove honors recursive/force defaults
+  (both true), unlinks symlinks instead of deleting the
+  target tree (nested links too), remove_dir when
+  recursive=false, missing path errors when force=false;
+  writeFile strict STANDARD base64 decode rejects before
+  touching the file; getMetadata follows symlinks for
+  isDirectory/isFile, errors on broken links and reports
+  sizeBytes (Some exactly for regular files);
+  readDirectory resolves symlink entries and omits broken
+  links instead of reporting them as files; watch requires
+  watchId, rejects duplicates ("watchId already exists:
+  {id}") and answers {path} only; unwatch requires watchId
+  but stays idempotent for unknown ids.  Live fs/changed
+  watcher delivery stays behind these decisions.  ococ
+  overlap (no app-server fs/* surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 20 new deepening67 checks incl. production and
+  negative probes (relative-path rejection, recursive
+  default, non-recursive existing-dir error, invalid
+  base64 untouched file, sizeBytes, symlink metadata,
+  broken-link metadata/listing, symlink remove keeping
+  target, force/recursive opt-outs, copy relative
+  rejection, watch/unwatch id rules); full appserver
+  selftest 1425 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver66).

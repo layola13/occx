@@ -634,14 +634,16 @@ let rec mkdir_p path =
     try Unix.mkdir path 0o755 with Unix.Unix_error _ -> ()
   end
 
+(* remove_dir_all semantics: symlinks are unlinked, never
+   followed into their target tree (deepening67) *)
 let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter
-      (fun name -> remove_tree (Filename.concat path name))
-      (Sys.readdir path);
-    Unix.rmdir path
-  end
-  else Sys.remove path
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR ->
+      Array.iter
+        (fun name -> remove_tree (Filename.concat path name))
+        (Sys.readdir path);
+      Unix.rmdir path
+  | _ -> Unix.unlink path
 
 (* map_fs_error (fs_processor.rs): InvalidInput -> invalid
    request, everything else internal error; io::Error Display is
@@ -720,8 +722,42 @@ let fs_copy ~recursive src dst =
           descendants");
   fs_copy_entry ~top:true ~recursive src dst
 
+module Fs_wiring = Codex_appserver_fs_production_wiring_semantics
+
+(* create_dir_all semantics: existing directory is Ok, an
+   existing non-directory or a blocked ancestor propagates. *)
+let rec create_dir_all path =
+  match Unix.mkdir path 0o755 with
+  | () -> ()
+  | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
+      if (Unix.stat path).Unix.st_kind <> Unix.S_DIR then
+        raise (Unix.Unix_error (Unix.EEXIST, "mkdir", path))
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+      let parent = Filename.dirname path in
+      if parent = path then
+        raise (Unix.Unix_error (Unix.ENOENT, "mkdir", path))
+      else begin
+        create_dir_all parent;
+        create_dir_all path
+      end
+
 let fs_dispatch ctx id wire params =
   let path = str_field params "path" in
+  (* AbsolutePathBuf params reject relative/tilde paths at
+     deserialization, before the arm runs (deepening67);
+     createUniqueDirectory (plain PathBuf) and unwatch (no
+     path) are exempt. *)
+  let relative_path_rejected =
+    match (wire, path) with
+    | ( ( "fs/readFile" | "fs/writeFile" | "fs/createDirectory"
+        | "fs/getMetadata" | "fs/readDirectory" | "fs/remove"
+        | "fs/watch" ),
+        Some path ) ->
+        not (Fs_wiring.is_absolute_path path)
+    | _ -> false
+  in
+  if relative_path_rejected then invalid id Fs_wiring.absolute_path_error
+  else
   match (wire, path) with
   | "fs/readFile", Some path -> (
       try
@@ -735,16 +771,29 @@ let fs_dispatch ctx id wire params =
       match str_field params "dataBase64" with
       | None -> invalid id "missing field `dataBase64`"
       | Some data -> (
-          try
-            write_file_bytes path (base64_decode data);
-            empty id
-          with
-          | Unix.Unix_error (err, _, _) -> fs_error id err
-          | Sys_error _ -> fs_error id Unix.ENOENT))
-  | "fs/createDirectory", Some path ->
-      if bool_field params "recursive" = Some true then mkdir_p path
-      else (try Unix.mkdir path 0o755 with Unix.Unix_error _ -> ());
-      empty id
+          (* STANDARD decode first; invalid base64 rejects
+             before the file is touched (deepening67) *)
+          match Fs_wiring.strict_base64_decode data with
+          | Error detail ->
+              invalid id (Fs_wiring.write_file_base64_error detail)
+          | Ok bytes -> (
+              try
+                write_file_bytes path bytes;
+                empty id
+              with
+              | Unix.Unix_error (err, _, _) -> fs_error id err
+              | Sys_error _ -> fs_error id Unix.ENOENT)))
+  | "fs/createDirectory", Some path -> (
+      (* recursive defaults to true; errors propagate instead
+         of an unconditional empty success (deepening67) *)
+      try
+        if Fs_wiring.default_true (bool_field params "recursive") then
+          create_dir_all path
+        else Unix.mkdir path 0o755;
+        empty id
+      with
+      | Unix.Unix_error (err, _, _) -> fs_error id err
+      | Sys_error _ -> fs_error id Unix.ENOENT)
   | "fs/createUniqueDirectory", Some path -> (
       (* unique_directory.rs (deepening64): validate every input
          before creating ancestors; only the explicitly named
@@ -980,14 +1029,21 @@ let fs_dispatch ctx id wire params =
                            J.Bool children_created );
                        ]))))
   | "fs/getMetadata", Some path -> (
+      (* is_symlink from symlink_metadata, the rest from the
+         followed metadata: a broken symlink errors and
+         sizeBytes is Some exactly for regular files
+         (deepening67) *)
       try
-        let st = Unix.lstat path in
+        let link_st = Unix.lstat path in
+        let is_symlink = link_st.Unix.st_kind = Unix.S_LNK in
+        let st = if is_symlink then Unix.stat path else link_st in
+        let is_file = st.Unix.st_kind = Unix.S_REG in
         ok id
           (J.Object
              [
                ("isDirectory", J.Bool (st.Unix.st_kind = Unix.S_DIR));
-               ("isFile", J.Bool (st.Unix.st_kind = Unix.S_REG));
-               ("isSymlink", J.Bool (st.Unix.st_kind = Unix.S_LNK));
+               ("isFile", J.Bool is_file);
+               ("isSymlink", J.Bool is_symlink);
                (* upstream metadata.created() (birthtime); 0
                   when the platform/filesystem does not report
                   it, which is the Linux stat path here *)
@@ -996,37 +1052,77 @@ let fs_dispatch ctx id wire params =
                  J.Number
                    (Int64.to_string
                       (Int64.of_float (st.Unix.st_mtime *. 1000.0))) );
+               ( "sizeBytes",
+                 match
+                   Fs_wiring.size_bytes ~is_file ~size:st.Unix.st_size
+                 with
+                 | Some size -> J.int size
+                 | None -> J.Null );
              ])
       with Unix.Unix_error (err, _, _) -> fs_error id err)
   | "fs/readDirectory", Some path -> (
+      (* symlink entries resolve to the target type; broken
+         or inaccessible links are omitted, not reported as
+         files (deepening67) *)
       try
         let entries =
           Sys.readdir path |> Array.to_list |> List.sort String.compare
-          |> List.map (fun name ->
+          |> List.filter_map (fun name ->
                  let full = Filename.concat path name in
-                 let is_dir =
-                   try Sys.is_directory full with Sys_error _ -> false
-                 in
-                 J.Object
-                   [
-                     ("fileName", J.String name);
-                     ("isDirectory", J.Bool is_dir);
-                     ("isFile", J.Bool (not is_dir));
-                   ])
+                 match (Unix.lstat full).Unix.st_kind with
+                 | Unix.S_LNK -> (
+                     match Unix.stat full with
+                     | st ->
+                         Some
+                           (J.Object
+                              [
+                                ("fileName", J.String name);
+                                ( "isDirectory",
+                                  J.Bool (st.Unix.st_kind = Unix.S_DIR) );
+                                ( "isFile",
+                                  J.Bool (st.Unix.st_kind = Unix.S_REG) );
+                              ])
+                     | exception Unix.Unix_error _ -> None)
+                 | kind ->
+                     Some
+                       (J.Object
+                          [
+                            ("fileName", J.String name);
+                            ("isDirectory", J.Bool (kind = Unix.S_DIR));
+                            ("isFile", J.Bool (kind = Unix.S_REG));
+                          ])
+                 | exception Unix.Unix_error _ -> None)
         in
         ok id (J.Object [ ("entries", J.Array entries) ])
       with
       | Unix.Unix_error (err, _, _) -> fs_error id err
       | Sys_error _ -> fs_error id Unix.ENOENT)
   | "fs/remove", Some path -> (
+      (* recursive/force default true; the link itself is
+         removed, never its target tree; recursive=false on
+         a directory is remove_dir (deepening67) *)
+      let recursive =
+        Fs_wiring.default_true (bool_field params "recursive")
+      in
+      let force = Fs_wiring.default_true (bool_field params "force") in
       try
-        remove_tree path;
+        (match (Unix.lstat path).Unix.st_kind with
+        | Unix.S_DIR ->
+            if recursive then remove_tree path else Unix.rmdir path
+        | _ -> Unix.unlink path);
         empty id
       with
+      | Unix.Unix_error (Unix.ENOENT, _, _) when force -> empty id
       | Unix.Unix_error (err, _, _) -> fs_error id err
-      | Sys_error _ -> fs_error id Unix.ENOENT)
+      | Sys_error _ ->
+          if force then empty id else fs_error id Unix.ENOENT)
   | "fs/copy", _ -> (
       match (str_field params "sourcePath", str_field params "destinationPath") with
+      | Some src, Some dst
+        when not
+               (Fs_wiring.is_absolute_path src
+               && Fs_wiring.is_absolute_path dst) ->
+          invalid id Fs_wiring.absolute_path_error
       | Some src, Some dst -> (
           try
             fs_copy
@@ -1038,20 +1134,30 @@ let fs_dispatch ctx id wire params =
           | Unix.Unix_error (err, _, _) -> fs_error id err
           | Sys_error _ -> fs_error id Unix.ENOENT)
       | _ -> invalid id "missing field `sourcePath`/`destinationPath`")
-  | "fs/watch", Some path ->
-      let watch_id =
-        Option.value (str_field params "watchId")
-          ~default:(Store.fresh_id ctx.store "watch")
+  | "fs/watch", Some path -> (
+      (* watchId is required and connection-scoped: a
+         duplicate registration rejects, the response is
+         {path} only (deepening67) *)
+      let watch_id = str_field params "watchId" in
+      let already_registered =
+        match watch_id with
+        | Some watch_id -> Hashtbl.mem ctx.watches watch_id
+        | None -> false
       in
-      Hashtbl.replace ctx.watches watch_id path;
-      ok id
-        (J.Object
-           [ ("watchId", J.String watch_id); ("path", J.String path) ])
-  | "fs/unwatch", _ ->
-      (match str_field params "watchId" with
-      | Some watch_id -> Hashtbl.remove ctx.watches watch_id
-      | None -> ());
-      empty id
+      match Fs_wiring.watch_decision ~watch_id ~already_registered with
+      | Error message -> invalid id message
+      | Ok watch_id ->
+          Hashtbl.replace ctx.watches watch_id path;
+          ok id (J.Object [ ("path", J.String path) ]))
+  | "fs/unwatch", _ -> (
+      match
+        Fs_wiring.unwatch_decision
+          ~watch_id:(str_field params "watchId")
+      with
+      | Error message -> invalid id message
+      | Ok watch_id ->
+          Hashtbl.remove ctx.watches watch_id;
+          empty id)
   | _, None -> invalid id "missing field `path`"
   | _ -> invalid id "unknown fs method"
 

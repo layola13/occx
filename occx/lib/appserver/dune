@@ -135,6 +135,7 @@
   codex_appserver_live_verification_realtime_telemetry_decision_semantics
   codex_appserver_platform_arm_decision_semantics
   codex_appserver_native_arm_wiring_semantics
+  codex_appserver_fs_production_wiring_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 
