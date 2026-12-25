@@ -7229,3 +7229,67 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 13 new deepening54 checks; full appserver selftest
   1154 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/appserver53).
+
+## Deepening round 55 (mcp refresh, config reload/provider, connection manager/pool, runtime bindings, startup waits, apps startup, file params)
+
+- New `codex_appserver_mcp_refresh_connection_semantics.ml`
+  (9 transcribed modules): strict/best-effort MCP refresh
+  (3-pass/3-attempt bounds, stale-owner churn loads 3/1,
+  fail-closed Direct keyring for failing targets, strict error
+  after publishing, invalidation loading nothing, MCP-only
+  inputs, thread overrides merged, EMA startup revocation with
+  the session-policy wording), config reload (thread-override
+  provider surviving a missing file provider, independent
+  requirements refresh without server changes, guardian
+  fallback/explicit reviewer, superseded cloud policy
+  stale-keeps-config vs suspended-rejected), provider
+  retention (routing-layer staleness, retained provider check
+  without thread-config reload, system defaults ignored vs
+  requirement changes PermissionDenied/InvalidData, load
+  errors rejecting, catalog reload falling back to openai),
+  connection manager (mixed authority never auto-approves,
+  hard-refresh race keeping the client catalog local while
+  discovery returns the shared winner, concurrent binding/
+  catalog resolution with client-local recheck, shutdown
+  surviving caller abort, cached lists sharing one reconnect,
+  broadcast revision/stale-snapshot rules, reconciliation
+  reusing without relisting under the new timeout), connection
+  pool (lease release cancelling pending calls first, drop
+  outside the runtime, timed new-connection opens vs
+  ack-then-release, shared startup surviving first-chat
+  cancellation with released-binding refusal, callback
+  startups without shared authority, new chats relisting
+  without waiting), runtime (publication gate winner only,
+  cached bindings following catalog revision and scoped to
+  the published runtime without pinning, local HTTP client
+  sharing, local/remote environment resolution), startup-wait
+  spans (ready/timeout/already_complete/cached/cancelled/
+  error/interrupted without environment or error-detail
+  leakage, catalog events counting pre-filter definitions),
+  apps startup (shared listing on own connections, configured
+  timeout failing both waiters, cancel releasing the waiter)
+  and file params (literal declared names, local-path masking
+  with guidance appended once, derived optional fields,
+  no-params unchanged).  Live MCP servers, thread runtimes,
+  executors, OAuth and OTel exporters stay behind these
+  decisions.  ococ overlap (MCP transport/client lifecycle;
+  no app-server refresh policy, lease pool, binding revision
+  or startup-wait span surface) registered only.
+- Production deviation fixed: `config/mcpServer/reload`
+  always succeeded with `{}` even when config.toml was
+  malformed; strict refresh now validates the host config
+  first and reports -32603 `failed to refresh MCP servers:
+  invalid config.toml` without dropping running clients.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,882 consistent / 537 blocked -> 2,932 consistent / 487
+  blocked (8 mcp_refresh + 5 config_reload + 5
+  config_manager_provider + 8 connection_manager_tests + 7
+  connection_pool_tests + 7 runtime + 3 startup_wait + 3
+  apps_startup + 4 file_params entries blocked -> consistent,
+  0 real differences).
+- Selftest: 12 new deepening55 checks incl. negative probes
+  (mixed authority decline, malformed-config reload -32603);
+  full appserver selftest 1187 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver54).

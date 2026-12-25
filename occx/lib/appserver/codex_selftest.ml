@@ -3872,7 +3872,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2882 && V.blocked_count = 537
+     (V.consistent_count = 2932 && V.blocked_count = 487
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -26537,6 +26537,322 @@ for line in sys.stdin:
       && config_feature54 read2 "mentions_v2" = Some (J.Bool false)
       && config_feature54 read3 "mentions_v2" = Some (J.Bool true)));
 
+
+  (* deepening round 55: mcp refresh, config reload/provider,
+     connection manager/pool, runtime bindings, startup waits,
+     apps startup and file params *)
+  (let module M =
+     Codex_appserver.Codex_appserver_mcp_refresh_connection_semantics
+   in
+   check_eq "deepening55 modules transcribed" "9"
+     (string_of_int (List.length M.transcribed_modules));
+   check "mcp refresh strict best effort and bounded stale"
+     (M.refresh_max_passes = 3 && M.refresh_max_attempts_per_target = 3
+     && M.refresh_load_counts ~policy:M.Strict ~stale_churn:true = (3, 1)
+     && M.refresh_load_counts ~policy:M.Best_effort ~stale_churn:false
+        = (1, 1)
+     && M.refresh_keyring ~policy:M.Strict ~host_loaded:true
+          ~target_loads:true
+        = "secrets"
+     && M.refresh_keyring ~policy:M.Strict ~host_loaded:true
+          ~target_loads:false
+        = "direct"
+     && M.refresh_keyring ~policy:M.Strict ~host_loaded:false
+          ~target_loads:true
+        = "direct"
+     && M.refresh_error ~policy:M.Strict
+          ~load_error:(Some M.strict_planning_failure_error)
+          ~rejected:false
+        = Some "failed to load refresh config"
+     && M.refresh_error ~policy:M.Best_effort
+          ~load_error:(Some "x") ~rejected:true
+        = None
+     && M.refresh_error ~policy:M.Strict ~load_error:None
+          ~rejected:true
+        = Some M.refresh_rejected_error
+     && M.invalidation_load_counts = (0, 0));
+   check "mcp reload only mcp inputs overrides and ema revocation"
+     (M.mcp_reload_applies ~field:"mcp_servers"
+     && M.mcp_reload_applies ~field:"secret_auth_storage"
+     && not (M.mcp_reload_applies ~field:"model")
+     && M.refreshed_servers
+          ~global:[ ("global", false); ("thread", true) ]
+          ~thread_overrides:[ ("thread", false) ]
+        = [ ("global", false); ("thread", false) ]
+     && M.ema_cancelled_after_refresh ~published_before_refresh:true
+     && not
+          (M.ema_cancelled_after_refresh
+             ~published_before_refresh:false)
+     && M.revoked_startup_error_contains
+        = "Session policy changed during startup");
+   check "config reload provider requirements and superseded policy"
+     (M.reload_provider_id ~thread_override:(Some "thread-provider")
+          ~file_provider:(Some "missing-provider")
+        = "thread-provider"
+     && M.reload_keyring ~secret_auth_storage:true = "secrets"
+     && M.reload_keyring ~secret_auth_storage:false = "direct"
+     && (let outcome =
+           M.user_reload_outcome ~allowed_reviewers:[]
+             ~user_reviewer:"user" ~requirement_enable_mcp_apps:false
+         in
+         outcome.M.approvals_reviewer = "user"
+         && outcome.M.servers_unchanged
+         && not outcome.M.enable_mcp_apps
+         && outcome.M.plugin_mcp_servers_empty
+         && outcome.M.feature_requirements_present)
+     && M.guardian_reviewer ~requirements_reviewer:"auto_review"
+          ~user_config_loads:false ~explicit_reviewer:None
+        = "auto_review"
+     && M.guardian_reviewer ~requirements_reviewer:"user"
+          ~user_config_loads:true
+          ~explicit_reviewer:(Some "auto_review")
+        = "auto_review"
+     && M.superseded_refresh_outcome M.Stale = ("stale", true)
+     && M.superseded_refresh_outcome M.Suspended = ("rejected", false));
+   check "provider retention routing and requirement errors"
+     (M.routing_layers_unchanged
+        ~session_url:"https://new.example/backend-api"
+        ~backend_url:"https://new.example/backend-api"
+     && not
+          (M.routing_layers_unchanged
+             ~session_url:"https://old.example/backend-api"
+             ~backend_url:"https://new.example/backend-api")
+     && M.check_thread_provider ~required:(Some "retained")
+          ~current:"retained"
+        = M.Provider_ok
+     && M.check_thread_provider ~required:(Some "other")
+          ~current:"retained"
+        = M.Permission_denied
+     && M.provider_check_for_change `System_default_malformed
+        = M.Provider_ok
+     && M.provider_check_for_change `Requirement_other_provider
+        = M.Permission_denied
+     && List.for_all
+          (fun change ->
+            M.provider_check_for_change change = M.Invalid_data)
+          [
+            `Requirement_malformed;
+            `Requirement_provider_table_only;
+            `Managed_config_malformed;
+            `Enterprise_requirement_malformed;
+            `Enterprise_requirement_unavailable;
+          ]
+     && M.catalog_provider_id ~enterprise_requirement:(Some "gateway")
+        = "gateway"
+     && M.catalog_provider_id ~enterprise_requirement:None = "openai");
+   check "negative probe mixed authority never auto approves"
+     (List.for_all
+        (fun (approval, disabled) ->
+          M.mixed_policy_elicitation_action ~approval
+            ~profile_disabled:disabled
+          = "decline")
+        [ ("on_request", true); ("never", false) ]
+     && M.elicitation_auto_approved ~approval:"never"
+          ~profile_disabled:true
+     && M.concurrent_resolution_started_before_release
+          ~servers:[ "first"; "second" ]
+     && M.binding_tool_source ~client_ready:true ~shared_cached:true
+        = "client_local"
+     && M.shutdown_survives_caller_abort ~caller_aborted:true
+     && M.reconnect_attempts ~list_calls:2 ~capture_calls:1 = 1
+     && not (M.tool_list_blocks_on_reconnect ~cached_tools:[ "x" ])
+     && M.tool_list_blocks_on_reconnect ~cached_tools:[]);
+   check "hard refresh race broadcast and reconciliation"
+     (let outcome =
+        M.hard_refresh_outcome ~local_tools:[ "a_only" ]
+          ~shared_tools:[ "b_only" ] ~disabled:[]
+      in
+      outcome.M.discovery_tools = [ "b_only" ]
+      && outcome.M.shared_cache_tools = [ "b_only" ]
+      && outcome.M.client_catalog_tools = [ "a_only" ]
+      && (M.hard_refresh_outcome ~local_tools:[ "b_only" ]
+            ~shared_tools:[ "b_only" ] ~disabled:[ "b_only" ])
+           .M.model_visible_tools
+         = []
+      && M.broadcast_revision ~current:0 ~changed:false = 0
+      && M.broadcast_revision ~current:0 ~changed:true = 1
+      && M.snapshot_call_allowed ~snapshot_revision:0
+           ~current_revision:1 ~running:true
+      && not
+           (M.snapshot_call_allowed ~snapshot_revision:0
+              ~current_revision:1 ~running:false)
+      && M.snapshot_call_allowed ~snapshot_revision:1
+           ~current_revision:1 ~running:false
+      && (let r =
+            M.reconciliation_outcome ~old_tools:[ "old_search" ]
+              ~new_tools:[ "new_search" ]
+          in
+          r.M.shares_connection && not r.M.relisted
+          && r.M.new_tools_before_notification = [ "old_search" ]
+          && r.M.scan_invalidated_by_notification && r.M.cache_cleared
+          && r.M.fallback_tools = [ "old_search" ]
+          && r.M.tools_after_unblock = [ "new_search" ]
+          && r.M.published_revision = 1));
+   check "connection pool lease shared callback and new chat"
+     (M.lease_release_frame_order
+      = [ "notifications/cancelled"; "codex/connection/release" ]
+     && M.lease_release_on_drop ~inside_runtime:false
+     && M.lease_open_timed ~new_connection:true
+     && not (M.lease_open_timed ~new_connection:false)
+     && not (M.lease_release_after_timeout ~acknowledged:false)
+     && M.lease_release_after_timeout ~acknowledged:true
+     && M.shared_startup_outcome.M.starts = 1
+     && M.shared_startup_outcome.M.first_result = "cancelled"
+     && M.shared_startup_outcome.M.second_open
+     && M.shared_startup_outcome.M.released_listings_error
+     && M.shared_startup_outcome.M.released_preparation_error
+        = "lease has been released"
+     && M.callback_startup_outcome.M.starts = 2
+     && M.callback_startup_outcome.M.callbacks = [ "first"; "second" ]
+     && not M.callback_startup_outcome.M.first_shutdown_waits
+     && M.callback_startup_outcome.M.private_startup_timed
+     && not M.callback_startup_outcome.M.authority_shared
+     && M.new_chat_outcome.M.starts = 1
+     && M.new_chat_outcome.M.first_catalog_unchanged
+     && M.new_chat_outcome.M.existing_call_completes
+     && M.new_chat_outcome.M.timed_out_listing_cancelled);
+   check "runtime gate bindings http sharing and environments"
+     (M.publication_gate_result `Published = Some true
+     && M.publication_gate_result `Publisher_dropped = Some false
+     && M.publication_gate_result `Pending = None
+     && M.binding_reused ~cached_revision:1 ~current_revision:1
+          ~same_runtime:true
+     && not
+          (M.binding_reused ~cached_revision:0 ~current_revision:1
+             ~same_runtime:true)
+     && not
+          (M.binding_reused ~cached_revision:1 ~current_revision:1
+             ~same_runtime:false)
+     && not M.binding_cache_pins_unused
+     && M.local_http_client_shared ~via:"resolution"
+     && M.local_http_client_shared ~via:"clone"
+     && not (M.local_http_client_shared ~via:"headers_helper")
+     && M.resolve_environment ~transport:"http"
+          ~environment_id:"local" ~local_available:false
+          ~known_environments:[]
+        = M.Resolved_none
+     && M.resolve_environment ~transport:"stdio"
+          ~environment_id:"local" ~local_available:true
+          ~known_environments:[]
+        = M.Resolved_some
+     && M.resolve_environment ~transport:"stdio"
+          ~environment_id:"local" ~local_available:false
+          ~known_environments:[]
+        = M.Resolution_error
+            "local stdio MCP server `stdio` requires a local \
+             environment"
+     && M.resolve_environment ~transport:"stdio"
+          ~environment_id:"remote" ~local_available:false
+          ~known_environments:[ "remote" ]
+        = M.Resolved_some);
+   check "startup wait spans outcomes without private detail"
+     (List.map M.startup_wait_outcome
+        [
+          `Ready_before_capture;
+          `Ready_during_capture;
+          `Optional_grace_expired;
+          `Cached_tools;
+          `Cancelled;
+          `Failed;
+          `Capture_dropped;
+        ]
+      = [
+          "already_complete";
+          "ready";
+          "timeout";
+          "cached";
+          "cancelled";
+          "error";
+          "interrupted";
+        ]
+     && M.startup_wait_span = "mcp.binding.server_startup_wait"
+     && M.startup_wait_parent_span = "mcp.binding.startup_wait"
+     && not
+          (M.startup_wait_attributes_leak
+             ~environment_id:"private-environment"
+             ~error_detail:"sensitive startup detail")
+     && M.catalog_event_counts ~live_definitions:2
+          ~cached_definitions:1
+        = [ ("live", 2); ("cached", 1) ]);
+   check "apps startup sharing timeout and cancel release"
+     (let outcome = M.apps_startup_outcome ~tools:[ "lookup" ] in
+      outcome.M.first_list_requests = 1
+      && outcome.M.second_list_requests = 0
+      && outcome.M.shared_tools = [ "lookup" ]
+      && outcome.M.peer_call_after_first_shutdown
+      && M.apps_wait_failure ~elapsed_seconds:5 ~timeout_seconds:5
+         = Some "timed out"
+      && M.apps_wait_failure ~elapsed_seconds:4 ~timeout_seconds:5
+         = None
+      && M.apps_cancel_releases_waiter ~cancelled:true
+      && not (M.apps_cancel_releases_waiter ~cancelled:false));
+   check "file params declared masking and optional fields"
+     (M.declared_file_params
+        (Some [ "file"; ""; "input_file"; "attachments"; "file" ])
+      = [ "file"; "input_file"; "attachments"; "file" ]
+     && M.declared_file_params None = []
+     && M.masked_file_param ~is_array:false
+          ~description:"Original file payload."
+        = ( "string",
+            None,
+            "Original file payload. " ^ M.file_path_guidance )
+     && M.masked_file_param ~is_array:true ~description:""
+        = ("array", Some "string", M.file_path_guidance)
+     && M.masked_file_param ~is_array:false
+          ~description:M.file_path_guidance
+        = ("string", None, M.file_path_guidance)
+     && M.optional_fields ~accepts_mime_type:true
+          ~accepts_file_name:true
+        = [ "mime_type"; "file_name" ]
+     && M.optional_fields ~accepts_mime_type:false
+          ~accepts_file_name:true
+        = [ "file_name" ]
+     && M.optional_fields ~accepts_mime_type:false
+          ~accepts_file_name:false
+        = []);
+   check "negative probe mcp reload malformed config in production"
+     (let home55 =
+        Filename.concat (Filename.get_temp_dir_name ())
+          (Printf.sprintf "occx-appserver-selftest55-%d"
+             (Unix.getpid ()))
+      in
+      (try Unix.mkdir home55 0o755 with Unix.Unix_error _ -> ());
+      let write55 text =
+        let oc = open_out (Filename.concat home55 "config.toml") in
+        output_string oc text;
+        close_out oc
+      in
+      write55 "[features\n";
+      let session55 =
+        S.create_session { test_config with codex_home = home55 }
+      in
+      ignore
+        (feed session55
+           {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest55","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+      ignore (feed session55 {|{"method":"initialized"}|});
+      let ask55 line =
+        List.find_map
+          (fun l ->
+            let json = parse_exn l in
+            if J.find "id" json <> None then Some json else None)
+          (feed session55 line)
+        |> Option.value ~default:J.Null
+      in
+      let rejected =
+        ask55 {|{"id":2,"method":"config/mcpServer/reload","params":{}}|}
+      in
+      write55 "[features]\nmemories = true\n";
+      let accepted =
+        ask55 {|{"id":3,"method":"config/mcpServer/reload","params":{}}|}
+      in
+      (match J.find "error" rejected with
+       | Some error ->
+           J.find "code" error = Some (J.Number "-32603")
+           && J.string_field "message" error
+              = Some
+                  "failed to refresh MCP servers: invalid config.toml"
+       | None -> false)
+      && J.find "result" accepted = Some (J.Object [])));
 
   (* Negative probe (lion severity 2026-12-25): app-server
      approval goes to the client as a server request and the

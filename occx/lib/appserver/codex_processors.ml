@@ -4652,14 +4652,35 @@ let dispatch ctx id wire raw_params =
                  ("supportsIndependentSpeedModes", J.Bool true);
                  ("requirements", requirements);
                ]))
-  | "config/mcpServer/reload" ->
-      (* mcp_processor.rs reload: drop live clients and reconnect
-         enabled servers from the registry populated at entry
-         (config re-read itself is the integrator's; registry
-         contents are refreshed via Codex_server.set_mcp_servers). *)
-      Mcp_client.close_all ctx.mcp_registry;
-      ignore (Mcp_client.connect_all ctx.mcp_registry);
-      empty id
+  | "config/mcpServer/reload" -> (
+      (* mcp_processor.rs reload: strict refresh loads the host
+         config first (mcp_refresh.rs); a malformed config.toml
+         reports an internal error and the running clients are
+         not dropped.  On success, drop live clients and
+         reconnect enabled servers from the registry populated
+         at entry (registry contents are refreshed via
+         Codex_server.set_mcp_servers). *)
+      let config_valid =
+        match
+          Account_access.read_file_opt
+            (Filename.concat ctx.codex_home "config.toml")
+        with
+        | None -> true
+        | Some text -> (
+            match Config_origins.parse_toml text with
+            | Ok _ -> true
+            | Error _ -> false)
+      in
+      if not config_valid then
+        [
+          respond_error id
+            (R.internal_error
+               "failed to refresh MCP servers: invalid config.toml");
+        ]
+      else (
+        Mcp_client.close_all ctx.mcp_registry;
+        ignore (Mcp_client.connect_all ctx.mcp_registry);
+        empty id))
   (* --- MCP methods (mcp_processor.rs) --- *)
   | "mcpServerStatus/list" ->
       (* mcp_processor.rs: serverName/environmentId select

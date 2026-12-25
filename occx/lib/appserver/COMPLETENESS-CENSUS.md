@@ -841,3 +841,31 @@ rejects, trusted project config resolves); configRequirements/
 read reports featureRequirements.  Live code-mode hosts,
 executors, MCP servers, model turns, notes backends and
 analytics exporters stay behind these decisions.
+Deepening round 55 (mcp refresh, config reload/provider,
+connection manager/pool, runtime bindings, startup waits,
+apps startup, file params; appserver round54 dispatch):
+executable decision core for all 8 blocked mcp_refresh.rs, all
+5 blocked config_reload_tests.rs, all 5 blocked
+config_manager_provider_tests.rs, all 8 blocked
+connection_manager_tests.rs, all 7 blocked
+connection_pool_tests.rs, all 7 blocked runtime.rs, all 3
+blocked startup_wait_tests.rs, all 3 blocked
+apps_startup_tests.rs and all 4 blocked file_params_tests.rs
+entries in `codex_appserver_mcp_refresh_connection_semantics.ml`
+(strict/best-effort bounded refresh with fail-closed keyring,
+thread-override provider and independent requirements reload,
+superseded policy stale/suspended, retained-provider checks,
+mixed-authority decline, hard-refresh local catalog, concurrent
+resolution, shared reconnect, broadcast/reconciliation rules,
+lease release/cancel ordering, shared/callback startup,
+publication gate and binding cache scoping, startup-wait span
+outcomes without private detail, apps listing sharing/timeout/
+cancel, file-param masking and optional fields); generic-note
+modules stay 0, all 300 inventory modules stay Partial, census
+verdicts advance 2,882 consistent / 537 blocked -> 2,932
+consistent / 487 blocked (50 blocked -> consistent, 0 real
+differences).  Production deviation fixed:
+config/mcpServer/reload now rejects a malformed config.toml
+with -32603 instead of always succeeding.  Live MCP servers,
+thread runtimes, executors, OAuth and OTel exporters stay
+behind these decisions.
