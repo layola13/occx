@@ -8907,3 +8907,49 @@ chrono offset-without-colon leniency are registered, not
 silently claimed. Overlap registered only: shaping from
 Codex_encoding_utilities; nothing replaced. ococ overlap
 unchanged.
+
+## Completeness deepening round 66: retry/rate-limit strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_retry_rate_limit_strictness_execution_semantics
+640) executes the retry/rate-limit strictness surface
+earlier rounds left as shaping — httpdate fixed-width
+IMF-fixdate/RFC 850/asctime with weekday consistency,
+Retry-After delta/date capture, backoff saturating pow,
+should_retry matrix, Rust f64/i64/bool header grammar,
+HeaderValue::to_str visible-ASCII gate, limit-id
+normalization, codex.rate_limits event and
+RateLimitSnapshot serde strictness. 179 registry entries.
+Production deviations fixed: parse_http_date collapsed
+whitespace, ignored the weekday token, and accepted
+signed/hex/underscore/single-digit fields and nonexistent
+days (Feb 29 non-leap, Apr 31) rolling into the next
+month; Retry-After delta seconds wrapped the deadline on
+overflow and failed open as an immediate retry, and its
+trim was ASCII-only instead of Unicode White_Space;
+header f64/i64 accepted hex/octal/binary forms Rust
+rejects; rate-limit string headers accepted obs-text and
+control bytes to_str rejects, with ASCII-only trim; the
+event/snapshot decoders kept the last duplicated known
+field where serde derive errors; backoff negative base
+wrapped to a maximal delay, NaN jitter cast to
+Int64.min_int, and the attempt-as-u32 truncation was
+missing. DEMO web_search/default tool supply and the
+permissions bridge untouched. Missing remains 0: no
+registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider66 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r66
+(provider selftest target) passes; codex_provider_selftest
+708 ok lines, all self-checks passed (1 new: retry
+rate-limit strictness httpdate/retry-after/backoff/header
+grammar/serde duplicates). Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; the signed int64 domain clamps where upstream
+u64/Duration cannot represent the value, and the local
+deadline cap is Int64.max_int milliseconds (registered,
+not silently claimed). Overlap registered only: shaping
+from Codex_retry and the retry copies in the
+http-client-builder/remote-control/sentry modules;
+nothing replaced. ococ overlap unchanged.

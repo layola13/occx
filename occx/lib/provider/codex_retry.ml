@@ -40,21 +40,30 @@ let transport_error_to_string = function
    stores a deadline instant; here epoch milliseconds. *)
 type retry_after = { deadline_epoch_ms : int64 }
 
+(* Saturating: a wrapped deadline would fail open as an
+   immediate retry; upstream checked_add is None instead,
+   which parse_retry_after_header reproduces. *)
 let retry_after_of_delta_seconds ~now_epoch_ms seconds =
-  { deadline_epoch_ms = Int64.add now_epoch_ms (Int64.mul seconds 1000L) }
+  if seconds <= 0L then { deadline_epoch_ms = now_epoch_ms }
+  else if seconds > Int64.div (Int64.sub Int64.max_int now_epoch_ms) 1000L
+  then { deadline_epoch_ms = Int64.max_int }
+  else
+    { deadline_epoch_ms = Int64.add now_epoch_ms (Int64.mul seconds 1000L) }
 
 (* RetryAfter::from_delay: checked_add on the deadline;
    overflow is None upstream. *)
 let retry_after_of_delay_ms ~now_epoch_ms delay_ms =
   if delay_ms < 0L then None
-  else
-    let deadline = Int64.add now_epoch_ms delay_ms in
-    if deadline < now_epoch_ms then None
-    else Some { deadline_epoch_ms = deadline }
+  else if now_epoch_ms > Int64.sub Int64.max_int delay_ms then None
+  else Some { deadline_epoch_ms = Int64.add now_epoch_ms delay_ms }
 
 let retry_after_remaining_delay_ms ~now_epoch_ms ra =
-  let d = Int64.sub ra.deadline_epoch_ms now_epoch_ms in
-  if d < 0L then 0L else d
+  if ra.deadline_epoch_ms <= now_epoch_ms then 0L
+  else if
+    now_epoch_ms < 0L
+    && ra.deadline_epoch_ms > Int64.add Int64.max_int now_epoch_ms
+  then Int64.max_int
+  else Int64.sub ra.deadline_epoch_ms now_epoch_ms
 
 (* HTTP-date parsing (httpdate crate shapes): IMF-fixdate
    "Sun, 06 Nov 1994 08:49:37 GMT", RFC 850
@@ -87,68 +96,165 @@ let epoch_of_utc ~year ~month ~day ~hour ~minute ~second =
   let days = (era * 146097) + doe - 719468 in
   Int64.of_int (((days * 24 + hour) * 60 + minute) * 60 + second)
 
-let parse_hms s =
-  match String.split_on_char ':' s with
-  | [ h; m; sec ] -> (
-      match
-        ( int_of_string_opt h,
-          int_of_string_opt m,
-          int_of_string_opt sec )
-      with
-      | Some h, Some m, Some sec
-        when h >= 0 && h < 24 && m >= 0 && m < 60 && sec >= 0 && sec <= 60 ->
-          Some (h, m, sec)
-      | _ -> None)
+(* httpdate crate strictness: fixed-width fields, exact
+   weekday/month names and separators, the weekday must be
+   the day implied by the date, the day must exist in the
+   month (leap years included), year 1970..=9999, second
+   may be 60 (leap second, rolls into the next minute). *)
+let weekday_of_name = function
+  | "Sun" -> Some 0
+  | "Mon" -> Some 1
+  | "Tue" -> Some 2
+  | "Wed" -> Some 3
+  | "Thu" -> Some 4
+  | "Fri" -> Some 5
+  | "Sat" -> Some 6
   | _ -> None
 
-let parse_http_date value =
-  let v = String.trim value in
-  let fields =
-    String.split_on_char ' ' v |> List.filter (fun f -> f <> "")
-  in
-  let finish ~year ~month ~day hms =
-    match (month_of_name month, int_of_string_opt day, parse_hms hms) with
-    | Some month, Some day, Some (hour, minute, second)
-      when day >= 1 && day <= 31 && year >= 1970 && year <= 9999 ->
-        Some (epoch_of_utc ~year ~month ~day ~hour ~minute ~second)
-    | _ -> None
-  in
-  match fields with
-  (* IMF-fixdate: Sun, 06 Nov 1994 08:49:37 GMT *)
-  | [ _dow; day; month; year; hms; "GMT" ] -> (
-      match int_of_string_opt year with
-      | Some year -> finish ~year ~month ~day hms
-      | None -> None)
-  (* RFC 850: Sunday, 06-Nov-94 08:49:37 GMT *)
-  | [ _dow; date; hms; "GMT" ] -> (
-      match String.split_on_char '-' date with
-      | [ day; month; yy ] -> (
-          match int_of_string_opt yy with
-          | Some yy ->
-              let year = if yy >= 70 then 1900 + yy else 2000 + yy in
-              finish ~year ~month ~day hms
-          | None -> None)
-      | _ -> None)
-  (* asctime: Sun Nov  6 08:49:37 1994 *)
-  | [ _dow; month; day; hms; year ] -> (
-      match int_of_string_opt year with
-      | Some year -> finish ~year ~month ~day hms
-      | None -> None)
+let weekday_of_long_name = function
+  | "Sunday" -> Some 0
+  | "Monday" -> Some 1
+  | "Tuesday" -> Some 2
+  | "Wednesday" -> Some 3
+  | "Thursday" -> Some 4
+  | "Friday" -> Some 5
+  | "Saturday" -> Some 6
   | _ -> None
+
+let digits_at s pos len =
+  let rec go i acc =
+    if i = len then Some acc
+    else
+      let c = s.[pos + i] in
+      if c >= '0' && c <= '9' then
+        go (i + 1) ((acc * 10) + Char.code c - Char.code '0')
+      else None
+  in
+  go 0 0
+
+let sub_eq s pos text =
+  String.length s >= pos + String.length text
+  && String.sub s pos (String.length text) = text
+
+let days_in_month ~year ~month =
+  match month with
+  | 2 ->
+      if year mod 4 = 0 && (year mod 100 <> 0 || year mod 400 = 0) then 29
+      else 28
+  | 4 | 6 | 9 | 11 -> 30
+  | _ -> 31
+
+let finish_http_date ~weekday ~year ~month ~day ~hour ~minute ~second =
+  if
+    year < 1970 || year > 9999 || day < 1
+    || day > days_in_month ~year ~month
+    || hour > 23 || minute > 59 || second > 60
+  then None
+  else
+    let epoch = epoch_of_utc ~year ~month ~day ~hour ~minute ~second in
+    (* 1970-01-01 was a Thursday (4); the weekday name must
+       match the date, as httpdate checks.  A leap second
+       belongs to the day it is written on. *)
+    let days = Int64.div (Int64.sub epoch (Int64.of_int second)) 86400L in
+    let implied = Int64.to_int (Int64.rem (Int64.add days 4L) 7L) in
+    if implied = weekday then Some epoch else None
+
+let parse_http_date value =
+  let n = String.length value in
+  let hms_at pos =
+    if value.[pos + 2] = ':' && value.[pos + 5] = ':' then
+      match
+        (digits_at value pos 2, digits_at value (pos + 3) 2,
+         digits_at value (pos + 6) 2)
+      with
+      | Some h, Some m, Some sec -> Some (h, m, sec)
+      | _ -> None
+    else None
+  in
+  if n = 29 then
+    (* IMF-fixdate: Sun, 06 Nov 1994 08:49:37 GMT *)
+    if
+      sub_eq value 3 ", " && value.[7] = ' ' && value.[11] = ' '
+      && value.[16] = ' ' && sub_eq value 25 " GMT"
+    then
+      match
+        ( weekday_of_name (String.sub value 0 3),
+          digits_at value 5 2,
+          month_of_name (String.sub value 8 3),
+          digits_at value 12 4,
+          hms_at 17 )
+      with
+      | Some weekday, Some day, Some month, Some year,
+        Some (hour, minute, second) ->
+          finish_http_date ~weekday ~year ~month ~day ~hour ~minute
+            ~second
+      | _ -> None
+    else None
+  else if n = 24 then
+    (* asctime: Sun Nov  6 08:49:37 1994 (day space- or
+       zero-padded, fixed width) *)
+    if value.[3] = ' ' && value.[7] = ' ' && value.[10] = ' '
+       && value.[19] = ' '
+    then
+      let day =
+        if value.[8] = ' ' then digits_at value 9 1
+        else digits_at value 8 2
+      in
+      match
+        ( weekday_of_name (String.sub value 0 3),
+          month_of_name (String.sub value 4 3),
+          day,
+          hms_at 11,
+          digits_at value 20 4 )
+      with
+      | Some weekday, Some month, Some day, Some (hour, minute, second),
+        Some year ->
+          finish_http_date ~weekday ~year ~month ~day ~hour ~minute
+            ~second
+      | _ -> None
+    else None
+  else if n >= 30 && n <= 33 then
+    (* RFC 850: Sunday, 06-Nov-94 08:49:37 GMT; the weekday
+       name length sets the offset of the fixed tail. *)
+    let tail = n - 22 in
+    if
+      sub_eq value (tail - 2) ", " && value.[tail + 2] = '-'
+      && value.[tail + 6] = '-' && value.[tail + 9] = ' '
+      && sub_eq value (tail + 18) " GMT"
+    then
+      match
+        ( weekday_of_long_name (String.sub value 0 (tail - 2)),
+          digits_at value tail 2,
+          month_of_name (String.sub value (tail + 3) 3),
+          digits_at value (tail + 7) 2,
+          hms_at (tail + 10) )
+      with
+      | Some weekday, Some day, Some month, Some yy,
+        Some (hour, minute, second) ->
+          let year = if yy >= 70 then 1900 + yy else 2000 + yy in
+          finish_http_date ~weekday ~year ~month ~day ~hour ~minute
+            ~second
+      | _ -> None
+    else None
+  else None
 
 (* Parse a Retry-After header value: nonnegative delta-seconds,
    else an HTTP-date (past dates clamp to zero delay upstream:
    duration_since(...).unwrap_or_default()). *)
 let parse_retry_after_header ~now_epoch_ms value =
-  let v = String.trim value in
+  (* Rust str::trim: Unicode White_Space, not just ASCII. *)
+  let v = Codex_encoding_utilities.trim value in
   let all_digits =
     v <> ""
     && String.for_all (fun c -> c >= '0' && c <= '9') v
   in
   if all_digits then
     match Int64.of_string_opt v with
-    | Some secs -> Some (retry_after_of_delta_seconds ~now_epoch_ms secs)
-    | None -> None
+    | Some secs
+      when secs
+           <= Int64.div (Int64.sub Int64.max_int now_epoch_ms) 1000L ->
+        Some (retry_after_of_delta_seconds ~now_epoch_ms secs)
+    | _ -> None
   else
     match parse_http_date v with
     | Some epoch_s ->
@@ -205,11 +311,21 @@ let should_retry policy err ~attempt =
 (* Saturating exactly as upstream: 2u64.saturating_pow and
    millis.saturating_mul; the jittered float cast saturates. *)
 let backoff_with_jitter ~base_delay_ms ~attempt ~jitter =
-  if attempt = 0L then base_delay_ms
+  (* Signed-domain guards: upstream base/attempt are u64;
+     a negative base clamps to zero instead of wrapping
+     into a maximal delay. *)
+  let base_delay_ms = if base_delay_ms < 0L then 0L else base_delay_ms in
+  if attempt <= 0L then base_delay_ms
   else
+    (* upstream: 2u64.saturating_pow(attempt as u32 - 1);
+       the u32 truncation is semantic, so attempt 2^32+1
+       wraps to exponent 0. *)
+    let exponent =
+      Int64.sub (Int64.logand attempt 0xffffffffL) 1L
+    in
     let exp =
-      if Int64.sub attempt 1L >= 63L then Int64.max_int
-      else Int64.shift_left 1L (Int64.to_int (Int64.sub attempt 1L))
+      if exponent < 0L || exponent >= 63L then Int64.max_int
+      else Int64.shift_left 1L (Int64.to_int exponent)
     in
     let raw =
       if base_delay_ms <> 0L && exp > Int64.div Int64.max_int base_delay_ms
@@ -217,7 +333,8 @@ let backoff_with_jitter ~base_delay_ms ~attempt ~jitter =
       else Int64.mul base_delay_ms exp
     in
     let jittered = Int64.to_float raw *. jitter in
-    if jittered >= Int64.to_float Int64.max_int then Int64.max_int
+    if Float.is_nan jittered then 0L
+    else if jittered >= Int64.to_float Int64.max_int then Int64.max_int
     else if jittered <= 0.0 then 0L
     else Int64.of_float jittered
 
@@ -407,31 +524,83 @@ let header_get headers name =
       if String.lowercase_ascii k = name then Some v else None)
     headers
 
+(* parse_header_str: HeaderValue::to_str only succeeds for
+   visible ASCII (plus tab); obs-text and control bytes
+   make the header unreadable upstream. *)
+let header_str headers name =
+  match header_get headers name with
+  | Some v
+    when String.for_all
+           (fun c ->
+             c = '\t' || (Char.code c >= 0x20 && Char.code c <= 0x7e))
+           v ->
+      Some v
+  | _ -> None
+
 (* parse_header_*: upstream parses the raw header value with
-   no trimming, so surrounding whitespace fails the parse. *)
-(* Rust f64/i64 FromStr rejects surrounding whitespace and
-   underscores; OCaml's parsers accept leading space, so gate
-   explicitly. *)
-let header_number_raw v =
-  v <> ""
-  && (not (String.contains v '_'))
-  && String.for_all (fun c -> c <> ' ' && c <> '\t' && c <> '\n' && c <> '\r') v
+   no trimming, so surrounding whitespace fails the parse.
+   Rust f64/i64 FromStr also rejects the hex/octal/binary
+   and underscore forms OCaml's parsers accept, so the
+   grammar is gated explicitly before delegating. *)
+let rust_i64_shape v =
+  let n = String.length v in
+  let start = if n > 0 && (v.[0] = '+' || v.[0] = '-') then 1 else 0 in
+  n > start
+  &&
+  let rec go i =
+    i = n || (v.[i] >= '0' && v.[i] <= '9' && go (i + 1))
+  in
+  go start
+
+let rust_f64_shape v =
+  let n = String.length v in
+  let lower = String.lowercase_ascii v in
+  let body =
+    if n > 0 && (v.[0] = '+' || v.[0] = '-') then
+      String.sub lower 1 (n - 1)
+    else lower
+  in
+  if body = "inf" || body = "infinity" || body = "nan" then true
+  else
+    let m = String.length body in
+    let digit i = i < m && body.[i] >= '0' && body.[i] <= '9' in
+    let rec digits i = if digit i then digits (i + 1) else i in
+    let int_end = digits 0 in
+    let significand_end, has_digits =
+      if int_end < m && body.[int_end] = '.' then
+        let frac_end = digits (int_end + 1) in
+        (frac_end, int_end > 0 || frac_end > int_end + 1)
+      else (int_end, int_end > 0)
+    in
+    if not has_digits then false
+    else if significand_end = m then true
+    else if body.[significand_end] = 'e' then
+      let exp_start =
+        if
+          significand_end + 1 < m
+          && (body.[significand_end + 1] = '+'
+              || body.[significand_end + 1] = '-')
+        then significand_end + 2
+        else significand_end + 1
+      in
+      exp_start < m && digits exp_start = m
+    else false
 
 let parse_header_f64 headers name =
-  match header_get headers name with
-  | Some v when header_number_raw v -> (
+  match header_str headers name with
+  | Some v when rust_f64_shape v -> (
       match float_of_string_opt v with
       | Some f when Float.is_finite f -> Some f
       | _ -> None)
   | _ -> None
 
 let parse_header_i64 headers name =
-  match header_get headers name with
-  | Some v when header_number_raw v -> Int64.of_string_opt v
+  match header_str headers name with
+  | Some v when rust_i64_shape v -> Int64.of_string_opt v
   | _ -> None
 
 let parse_header_bool headers name =
-  match header_get headers name with
+  match header_str headers name with
   | Some v ->
       if String.lowercase_ascii v = "true" || v = "1" then Some true
       else if String.lowercase_ascii v = "false" || v = "0" then Some false
@@ -441,7 +610,7 @@ let parse_header_bool headers name =
 let normalize_limit_id name =
   String.map
     (fun c -> if c = '-' then '_' else Char.lowercase_ascii c)
-    (String.trim name)
+    (Codex_encoding_utilities.trim name)
 
 let parse_rate_limit_window headers used_h minutes_h reset_h =
   match parse_header_f64 headers used_h with
@@ -464,9 +633,9 @@ let parse_credits_snapshot headers =
   with
   | Some has_credits, Some unlimited ->
       let balance =
-        match header_get headers "x-codex-credits-balance" with
+        match header_str headers "x-codex-credits-balance" with
         | Some v ->
-            let v = String.trim v in
+            let v = Codex_encoding_utilities.trim v in
             if v = "" then None else Some v
         | None -> None
       in
@@ -477,7 +646,8 @@ let parse_rate_limit_for_limit headers limit_id =
   let normalized_limit =
     let raw =
       match limit_id with
-      | Some s when String.trim s <> "" -> String.trim s
+      | Some s when Codex_encoding_utilities.trim s <> "" ->
+          Codex_encoding_utilities.trim s
       | _ -> "codex"
     in
     String.map
@@ -498,9 +668,9 @@ let parse_rate_limit_for_limit headers limit_id =
       (prefix ^ "-secondary-reset-at")
   in
   let limit_name =
-    match header_get headers (prefix ^ "-limit-name") with
+    match header_str headers (prefix ^ "-limit-name") with
     | Some v ->
-        let v = String.trim v in
+        let v = Codex_encoding_utilities.trim v in
         if v = "" then None else Some v
     | None -> None
   in
@@ -565,6 +735,19 @@ let parse_all_rate_limits headers =
    #[serde(other)] Unknown variant), and metered_limit_name /
    limit_name must be strings or null/absent. Any violation
    fails the whole event. *)
+
+(* Serde derive rejects a duplicated known field even
+   though serde_json::Value keeps the last; unknown fields
+   (duplicated or not) are ignored. *)
+let no_duplicate_fields j fields =
+  match j with
+  | J.Obj entries ->
+      List.for_all
+        (fun field ->
+          List.length (List.filter (fun (k, _) -> k = field) entries) <= 1)
+        fields
+  | _ -> false
+
 let plan_type_spellings =
   [
     "free"; "go"; "plus"; "pro"; "prolite"; "promax"; "team";
@@ -593,7 +776,9 @@ let parse_rate_limit_event payload =
   let window details key =
     match J.get key details with
     | None | Some J.Null -> Ok None
-    | Some ((J.Obj _) as w) -> (
+    | Some ((J.Obj _) as w)
+      when no_duplicate_fields w
+             [ "used_percent"; "window_minutes"; "reset_at" ] -> (
         match J.get "used_percent" w with
         | Some (J.Num n) -> (
             match
@@ -609,13 +794,24 @@ let parse_rate_limit_event payload =
   in
   match J.of_string payload with
   | Error _ -> None
-  | Ok ((J.Obj _) as j) -> (
+  | Ok ((J.Obj _) as j)
+    when no_duplicate_fields j
+           [
+             "type";
+             "plan_type";
+             "rate_limits";
+             "credits";
+             "metered_limit_name";
+             "limit_name";
+           ] -> (
       match J.get "type" j with
       | Some (J.Str "codex.rate_limits") -> (
           let details =
             match J.get "rate_limits" j with
             | None | Some J.Null -> Ok None
-            | Some ((J.Obj _) as d) -> Ok (Some d)
+            | Some ((J.Obj _) as d)
+              when no_duplicate_fields d [ "primary"; "secondary" ] ->
+                Ok (Some d)
             | Some _ -> Error ()
           in
           let windows =
@@ -630,7 +826,9 @@ let parse_rate_limit_event payload =
           let credits =
             match J.get "credits" j with
             | None | Some J.Null -> Ok None
-            | Some ((J.Obj _) as c) -> (
+            | Some ((J.Obj _) as c)
+              when no_duplicate_fields c
+                     [ "has_credits"; "unlimited"; "balance" ] -> (
                 match
                   ( J.get "has_credits" c,
                     J.get "unlimited" c,
@@ -684,9 +882,9 @@ let parse_rate_limit_event payload =
   | Ok _ -> None
 
 let parse_promo_message headers =
-  match header_get headers "x-codex-promo-message" with
+  match header_str headers "x-codex-promo-message" with
   | Some v ->
-      let v = String.trim v in
+      let v = Codex_encoding_utilities.trim v in
       if v = "" then None else Some v
   | None -> None
 
@@ -702,9 +900,9 @@ let rate_limit_reached_type_spellings =
   ]
 
 let parse_rate_limit_reached_type headers =
-  match header_get headers "x-codex-rate-limit-reached-type" with
+  match header_str headers "x-codex-rate-limit-reached-type" with
   | Some v ->
-      let v = String.trim v in
+      let v = Codex_encoding_utilities.trim v in
       if List.mem v rate_limit_reached_type_spellings then Some v else None
   | None -> None
 
@@ -773,6 +971,12 @@ let rate_limit_snapshot_to_json s =
    remaining_percent i32, resets_at i64. Normalized on parse
    so re-serialization inserts a missing unit first. *)
 let spend_control_limit_of_json j =
+  if
+    not
+      (no_duplicate_fields j
+         [ "unit"; "limit"; "used"; "remaining_percent"; "resets_at" ])
+  then None
+  else
   let unit =
     match J.get "unit" j with
     | None -> Ok "credit"
@@ -816,6 +1020,23 @@ let spend_control_limit_of_json j =
    plan_type unknown spellings deserialize to "unknown"
    (#[serde(other)]), as in the stream event. *)
 let rate_limit_snapshot_of_json j =
+  if
+    not
+      (no_duplicate_fields j
+         [
+           "limit_id";
+           "limit_name";
+           "normal_model_slug";
+           "primary";
+           "secondary";
+           "credits";
+           "individual_limit";
+           "spend_control_reached";
+           "plan_type";
+           "rate_limit_reached_type";
+         ])
+  then None
+  else
   let opt_string name =
     match J.get name j with
     | Some J.Null -> Ok None
@@ -834,7 +1055,9 @@ let rate_limit_snapshot_of_json j =
   let window name =
     match J.get name j with
     | Some J.Null -> Ok None
-    | Some ((J.Obj _) as w) -> (
+    | Some ((J.Obj _) as w)
+      when no_duplicate_fields w
+             [ "used_percent"; "window_minutes"; "resets_at" ] -> (
         match
           ( (match J.get "used_percent" w with
              | Some (J.Num n) -> float_of_string_opt n
@@ -850,7 +1073,9 @@ let rate_limit_snapshot_of_json j =
   let credits =
     match J.get "credits" j with
     | Some J.Null -> Ok None
-    | Some ((J.Obj _) as c) -> (
+    | Some ((J.Obj _) as c)
+      when no_duplicate_fields c [ "has_credits"; "unlimited"; "balance" ]
+      -> (
         match
           ( J.get "has_credits" c,
             J.get "unlimited" c,

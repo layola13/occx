@@ -18716,6 +18716,18 @@ let () =
         = "https://127.0.0.1/"
      && X.production_agrees () && X.registry_count = 131);
 
+  check "r66 retry rate-limit strictness execution"
+    (let module X =
+       P.Codex_provider_retry_rate_limit_strictness_execution_semantics
+     in
+     let module R = P.Codex_retry in
+     R.parse_http_date "Mon, 06 Nov 1994 08:49:37 GMT" = None
+     && R.parse_retry_after_header ~now_epoch_ms:1704067200000L
+          "9223372036854775"
+        = None
+     && R.parse_header_i64 [ ("x-test", "0x10") ] "x-test" = None
+     && X.production_agrees () && X.registry_count = 179);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
