@@ -2447,10 +2447,16 @@ let dispatch env state wire params : dispatch_result =
             no_notify
               (invalid "sample source must be a persistent root thread"))
   | "thread/sample/cancel" -> (
-      match str params "sampleId" with
-      | Some sample_id -> Hashtbl.replace state.sample_cancels sample_id ()
-      | None -> ());
-      no_notify empty
+      (* ThreadSampleCancelParams { requestId } (deny_unknown_fields);
+         RequestId is string or integer.  Cancel is idempotent:
+         unknown/repeated ids still return the empty response. *)
+      (match J.find "requestId" params with
+       | Some (J.String request_id) ->
+           Hashtbl.replace state.sample_cancels request_id ()
+       | Some (J.Number request_id) ->
+           Hashtbl.replace state.sample_cancels request_id ()
+       | _ -> ());
+      no_notify empty)
   | "thread/prediction/request" -> (
       match str params "threadId" with
       | None -> no_notify (missing "threadId")

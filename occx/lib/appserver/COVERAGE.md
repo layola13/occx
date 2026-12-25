@@ -6125,3 +6125,63 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 30 new deepening35 pins; full appserver selftest
   915 checks, 0 failures (dune -j 2, unique build dir
   and TMPDIR under ~/workspace/.tmp-cache/appserver34).
+
+### Completeness deepening round 36 (thread sample/prediction, luna reserve; appserver round35 dispatch)
+
+- New `codex_appserver_thread_sample_prediction_semantics.ml`:
+  executable decision core for all 29 blocked
+  `app-server/tests/suite/v2/thread_sample.rs`, all 12 blocked
+  `thread_sample_daybreak.rs` and all 9 blocked `luna_reserve.rs`
+  entries (all three files now have no blocked entries):
+  admission/idle/persistent-root/latest-turn guard order with
+  verbatim wording (legacy vs paginated latest-turn resolution,
+  finished vs in-progress), fork plan (ephemeral, snapshot note
+  replacing the interrupt message, ReasoningEffortOverride always,
+  interrupt-on-cancel tri-state, auto-compaction disabled,
+  McpServersDisabled only disable_mcp + Responses Lite +
+  AdditionalTools history, SampleThread marker, session/thread
+  source defaults), model precedence + parent-catalog pinning
+  across a default-provider switch, model-override locality with
+  `<model_instructions>` announcement only on override, effort
+  baseline pinning (initial vs selected) with trailing
+  configuration_update and effort drop for unsupported model or
+  non-OpenAI provider, spoof-proof turn metadata, inherited
+  context (compaction payload, service tier, dynamic +
+  request-permissions tools, marker counts, source rollout
+  unchanged, no thread/started, child never loaded-listed),
+  in-progress capture (one developer snapshot note before the
+  prompt, pending call paired with "aborted", compaction summary
+  without call items), stop-hook skip, collect_response state
+  machine (commentary/reasoning excluded, tool call -> null text
+  with usage retained and partial delta streamed, blank -> null,
+  64 KiB limits, stream error after tool call surfaced at
+  -32603), task-event/interaction/stop decisions (timeout/cancel
+  wording, parent responsive, child reclaimed, cancel
+  idempotent), daybreak selections with access_programs omitted
+  on every prediction request (completed/in-progress, legacy/
+  paginated, websocket prewarm, unmarked variants, cold resume)
+  plus enrollment/recording/invalidation, and luna-reserve
+  eligibility (opt-in + ChatGPT + non-FedRAMP header, omitted/
+  null/{} defaults, lightweight poll skipping detailed credits).
+  Live fork/model/MCP/websocket/backend execution stays behind
+  these decisions. ococ overlap (JSON framing) registered only.
+- Production deviation fixed in
+  `codex_appserver_account_marketplace_processors.ml`:
+  thread/sample/cancel read a nonexistent `sampleId` field;
+  upstream ThreadSampleCancelParams is `{ requestId }`
+  (deny_unknown_fields, string or integer), now read as such,
+  pinned by production feed checks (integer + unknown string id,
+  empty result).
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,931 consistent / 1,488 blocked -> 1,981 consistent / 1,438
+  blocked (29 thread_sample + 12 thread_sample_daybreak + 9
+  luna_reserve entries blocked -> consistent, 0 real
+  differences).
+- Selftest: 29 new deepening36 pins (27 semantic + 2 production
+  feed); full appserver selftest 945 checks, 0 failures
+  (dune -j 2, unique build dir and TMPDIR under
+  ~/workspace/.tmp-cache/appserver35). One unrelated
+  update-loop sigterm check flaked under parallel load on the
+  first run and passed on rerun.

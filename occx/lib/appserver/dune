@@ -104,6 +104,7 @@
   codex_appserver_catalog_listing_refresh_semantics
   codex_appserver_thread_resume_fork_semantics
   codex_appserver_turn_input_client_metadata_semantics
+  codex_appserver_thread_sample_prediction_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

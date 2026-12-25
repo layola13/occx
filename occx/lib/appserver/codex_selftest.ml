@@ -238,6 +238,30 @@ let () =
          (Option.value (J.string_field "message" error) ~default:"?")
    | _ -> check "additionalContext application rejection single" false);
 
+  (* deepening36 production: thread/sample/cancel takes requestId
+     (string or integer), idempotent for unknown ids, empty result *)
+  (let session36 = S.create_session test_config in
+   ignore
+     (feed session36
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest36","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session36 {|{"method":"initialized"}|});
+   let cancel params =
+     feed session36
+       (Printf.sprintf
+          {|{"id":9,"method":"thread/sample/cancel","params":%s}|}
+          params)
+   in
+   check "sample cancel integer requestId empty result"
+     (match cancel {|{"requestId":7}|} with
+      | [ line ] ->
+          J.find "result" (parse_exn line) = Some (J.Object [])
+      | _ -> false);
+   check "sample cancel unknown string requestId idempotent"
+     (match cancel {|{"requestId":"unknown"}|} with
+      | [ line ] ->
+          J.find "result" (parse_exn line) = Some (J.Object [])
+      | _ -> false));
+
   (* turn/start -> turn/started notification + response *)
   let turn_id = ref "" in
   (match
@@ -3844,7 +3868,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1931 && V.blocked_count = 1488
+     (V.consistent_count = 1981 && V.blocked_count = 1438
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -21450,6 +21474,413 @@ for line in sys.stdin:
       && T.valid_extra_metadata_key "fiber_run_id"
       && not (T.valid_extra_metadata_key "1bad")
       && not (T.valid_extra_metadata_key "bad key")));
+
+
+  (* deepening round 36: thread sample / prediction / luna core *)
+  (let module T =
+     Codex_appserver.Codex_appserver_thread_sample_prediction_semantics
+   in
+   check_eq "deepening36 modules transcribed" "8"
+     (string_of_int (List.length T.transcribed_modules));
+   check "sample params serialization defaults"
+     (T.params_serialized_keys T.default_params
+      = [ "threadId"; "expectedTurnId"; "prompt"; "model"; "effort";
+          "threadSource"; "turnTrigger"; "responsesapiClientMetadata";
+          "interruptOnCancel" ]
+      && List.mem "allowInProgressTurn"
+           (T.params_serialized_keys
+              { T.default_params with
+                T.allow_in_progress_turn = true; T.stream = true;
+                T.disable_mcp = true })
+      && T.sample_timeout_secs = 30
+      && T.max_output_bytes = 65536
+      && T.delta_channel_buffer = 16);
+   check "sample admission nonblank guard"
+     (T.admission_guard ~expected_turn_id:" " ~prompt:"Predict"
+      = Some
+          (T.Invalid_request
+             "thread/sample requires a nonblank expectedTurnId and prompt")
+      && T.admission_guard ~expected_turn_id:"t1" ~prompt:""
+         = Some
+             (T.Invalid_request
+                "thread/sample requires a nonblank expectedTurnId and \
+                 prompt")
+      && T.admission_guard ~expected_turn_id:"t1" ~prompt:"Predict"
+         = None);
+   check "sample source guard order idle before persistent"
+     (let src running ephemeral =
+        { T.loaded = true; T.running; T.ephemeral;
+          T.non_root_agent = false; T.has_rollout = true }
+      in
+      T.source_guard ~allow_in_progress_turn:false (src true true)
+      = Some (T.Invalid_request "sample source must be idle")
+      && T.source_guard ~allow_in_progress_turn:true (src true true)
+         = Some
+             (T.Invalid_request
+                "sample source must be a persistent root thread")
+      && T.source_guard ~allow_in_progress_turn:false (src false false)
+         = None
+      && T.source_guard ~allow_in_progress_turn:false
+           { (src false false) with T.loaded = false }
+         = Some
+             (T.Invalid_request "thread/sample requires a loaded source"));
+   check "sample latest turn admission finished and in progress"
+     (T.latest_turn_admission ~allow_in_progress_turn:false
+        ~latest_turn_id:(Some "t1") ~latest_in_progress:false
+        ~expected_turn_id:"t1"
+      = Ok false
+      && T.latest_turn_admission ~allow_in_progress_turn:true
+           ~latest_turn_id:(Some "t1") ~latest_in_progress:false
+           ~expected_turn_id:"t1"
+         = Ok false
+      && T.latest_turn_admission ~allow_in_progress_turn:true
+           ~latest_turn_id:(Some "t1") ~latest_in_progress:true
+           ~expected_turn_id:"t1"
+         = Ok true
+      && T.latest_turn_admission ~allow_in_progress_turn:false
+           ~latest_turn_id:(Some "t1") ~latest_in_progress:true
+           ~expected_turn_id:"t1"
+         = Error
+             (T.Invalid_request
+                "sample source turn must be the latest finished turn")
+      && T.latest_turn_admission ~allow_in_progress_turn:true
+           ~latest_turn_id:(Some "t2") ~latest_in_progress:false
+           ~expected_turn_id:"t1"
+         = Error
+             (T.Invalid_request
+                "sample source turn must be the latest turn"));
+   check "sample source changed only non in progress"
+     (T.source_changed_guard ~allow_in_progress_turn:false
+        ~revision_before:3 ~revision_after:4
+      = Some (T.Invalid_request "sample source changed")
+      && T.source_changed_guard ~allow_in_progress_turn:true
+           ~revision_before:3 ~revision_after:4
+         = None);
+   check "sample fork plan defaults and mcp gate"
+     (let plan disable_mcp lite additional =
+        T.fork_plan
+          { T.default_params with T.disable_mcp }
+          ~config_model:None ~snapshot_model:"gpt-5.4"
+          ~supports_effort_updates:true ~provider_openai:true
+          ~responses_lite:lite
+          ~history_has_additional_tools:additional
+          ~source_in_progress:false
+      in
+      let p = plan false true true in
+      p.T.ephemeral && p.T.agent_interrupt_message_enabled
+      && p.T.reasoning_effort_override_enabled
+      && p.T.auto_compaction_disabled && p.T.sample_thread_marker
+      && p.T.session_source = "thread_sample"
+      && p.T.thread_source = "thread_sample"
+      && p.T.model = "gpt-5.4" && not p.T.mcp_servers_disabled
+      && (plan true true true).T.mcp_servers_disabled
+      && not (plan true false true).T.mcp_servers_disabled
+      && not (plan true true false).T.mcp_servers_disabled);
+   check "sample model override local announcement sequence"
+     (T.model_sequence ~parent_model:"gpt-5.4"
+        ~param_model:(Some "gpt-5.4-mini")
+      = [ "gpt-5.4"; "gpt-5.4-mini"; "gpt-5.4"; "gpt-5.4" ]
+      && T.model_announcement ~param_model:(Some "gpt-5.4-mini")
+         = Some
+             "<model_instructions>\nThe current model is \
+              gpt-5.4-mini.\n</model_instructions>"
+      && T.model_announcement ~param_model:None = None
+      && T.resolve_model ~param_model:None
+           ~config_model:(Some "cfg") ~snapshot_model:"snap"
+         = "cfg");
+   check "sample effort baseline pinned or selected update trailing"
+     (T.request_effort_baseline ~overrides_enabled:true
+        ~initial_effort:"high" ~selected_effort:"low"
+      = "high"
+      && T.request_effort_baseline ~overrides_enabled:false
+           ~initial_effort:"high" ~selected_effort:"low"
+         = "low"
+      && T.request_effort_baseline ~overrides_enabled:true
+           ~initial_effort:"low" ~selected_effort:"medium"
+         = "low"
+      && T.trailing_configuration_update
+           ~resolved_effort:(Some "medium")
+         = Some
+             "{\"type\":\"configuration_update\",\"reasoning\":\
+              {\"effort\":\"medium\"}}"
+      && T.trailing_configuration_update ~resolved_effort:None = None);
+   check "sample effort dropped unsupported model or provider"
+     (T.resolve_effort ~param_effort:(Some "medium")
+        ~supports_effort_updates:false ~provider_openai:true
+      = None
+      && T.resolve_effort ~param_effort:(Some "medium")
+           ~supports_effort_updates:true ~provider_openai:false
+         = None
+      && T.resolve_effort ~param_effort:(Some "high")
+           ~supports_effort_updates:true ~provider_openai:true
+         = Some "high");
+   check "sample turn metadata spoof proof parent clean"
+     (let meta =
+        T.sample_turn_metadata
+          { T.default_params with
+            T.thread_source = Some "composer_predictions";
+            T.turn_trigger = Some "composer_predictions" }
+          ~client_metadata:
+            [ ("generation_trigger", "composer_prediction");
+              ("turn_trigger", "client-supplied") ]
+      in
+      List.assoc_opt "thread_source" meta
+      = Some "composer_predictions"
+      && List.assoc_opt "turn_trigger" meta
+         = Some "composer_predictions"
+      && List.assoc_opt "generation_trigger" meta
+         = Some "composer_prediction"
+      && T.sample_turn_metadata T.default_params ~client_metadata:[]
+         = [ ("thread_source", "thread_sample") ]);
+   check "sample finished context preserved source unchanged"
+     (let ctx status =
+        T.finished_source_context ~parent_status:status
+          ~parent_id:"parent" ~service_tier:(Some "priority")
+          ~compaction_encrypted_content:
+            (Some "sample-test-compacted-parent")
+      in
+      let c = ctx "completed" in
+      c.T.snapshot_markers = 0 && c.T.aborted_markers = 0
+      && (ctx "interrupted").T.aborted_markers = 1
+      && (ctx "failed").T.aborted_markers = 0
+      && c.T.service_tier = Some "priority"
+      && c.T.has_parent_dynamic_tool
+      && c.T.has_request_permissions_tool
+      && c.T.source_rollout_unchanged
+      && not c.T.thread_started_notified
+      && c.T.loaded_threads = [ "parent" ]);
+   check "sample in progress capture snapshot pending aborted"
+     (let items =
+        T.capture_in_progress
+          ~history:[ "summary" ]
+          ~pending_call:(Some ("pending-call", "parent_tool"))
+          ~prompt:"Predict"
+      in
+      T.marker_counts items = (1, 0)
+      && List.mem
+           (T.Function_call_output ("pending-call", "aborted"))
+           items
+      && (match List.rev items with
+          | T.Sample_prompt "Predict" :: T.Snapshot_note :: _ -> true
+          | _ -> false)
+      && T.snapshot_note_rendered
+         = "<thread_snapshot>\nThis snapshot is a copy of the source \
+            thread\xe2\x80\x99s history taken while its turn was still \
+            running. Making the copy did not stop the source turn. A \
+            tool call that was pending at capture may appear as \
+            \"aborted\" in this copy.\n</thread_snapshot>");
+   check "sample compaction without pending call no call items"
+     (let items =
+        T.capture_in_progress
+          ~history:[ "Mid-turn compaction summary" ]
+          ~pending_call:None ~prompt:"Predict"
+      in
+      T.marker_counts items = (1, 0)
+      && not
+           (List.exists
+              (function
+                | T.Function_call _ | T.Function_call_output _ -> true
+                | _ -> false)
+              items));
+   check "sample skips inherited stop hooks"
+     (T.stop_hook_runs ~parent_runs:1 ~is_sample_child:true = 1
+      && T.stop_hook_runs ~parent_runs:1 ~is_sample_child:false = 2);
+   check "sample collect text usage commentary excluded"
+     (match
+        T.collect_response ~stream:false
+          [ T.Item_done_message
+              { role = "assistant"; phase = Some "commentary";
+                parts = [ (true, "Checking") ] };
+            T.Item_done_reasoning;
+            T.Item_done_message
+              { role = "assistant"; phase = None;
+                parts = [ (true, "Continue") ] };
+            T.Completed
+              { response_id = "sample";
+                usage = Some (100, 80, 5) } ]
+      with
+      | Ok (r, []) ->
+          r.text = Some "Continue" && r.T.input_tokens = Some 100
+          && r.T.cached_input_tokens = Some 80
+          && r.T.output_tokens = Some 5
+      | _ -> false);
+   check "sample collect custom tool null text partial delta"
+     (let events =
+        [ T.Item_added_message
+            { role = "assistant"; phase = None;
+              text = "Discard this partial answer" };
+          T.Item_added_tool "custom_tool_call";
+          T.Item_done_message
+            { role = "assistant"; phase = None;
+              parts = [ (true, "Discard this answer too") ] };
+          T.Completed
+            { response_id = "blocked";
+              usage = Some (100, 80, 5) } ]
+      in
+      (match T.collect_response ~stream:true events with
+       | Ok (r, [ "Discard this partial answer" ]) ->
+           r.text = None && r.response_id = "blocked"
+           && r.T.input_tokens = Some 100
+       | _ -> false)
+      && (match T.collect_response ~stream:false events with
+          | Ok (r, []) -> r.text = None
+          | _ -> false));
+   check "sample collect streamed deltas assembled tail"
+     (match
+        T.collect_response ~stream:true
+          [ T.Item_added_message
+              { role = "assistant"; phase = Some "commentary";
+                text = "" };
+            T.Text_delta "Progress";
+            T.Item_done_message
+              { role = "assistant"; phase = Some "commentary";
+                parts = [ (true, "Progress") ] };
+            T.Item_added_message
+              { role = "assistant"; phase = None; text = "Con" };
+            T.Text_delta "tinu";
+            T.Text_delta "e";
+            T.Item_done_message
+              { role = "assistant"; phase = None;
+                parts = [ (true, "Continue") ] };
+            T.Item_done_message
+              { role = "assistant"; phase = None;
+                parts = [ (true, "!") ] };
+            T.Completed { response_id = "sample"; usage = None } ]
+      with
+      | Ok (r, deltas) ->
+          r.text = Some "Continue!"
+          && deltas = [ "Con"; "tinu"; "e"; "!" ]
+          && r.T.input_tokens = None
+      | _ -> false);
+   check "sample collect stream error after tool not hidden"
+     (T.collect_response ~stream:false
+        [ T.Item_added_tool "function_call";
+          T.Stream_error "quota exceeded" ]
+      = Error (T.Internal "sample failed: quota exceeded")
+      && T.guard_error_code (T.Internal "x") = -32603
+      && T.collect_response ~stream:false []
+         = Error
+             (T.Internal "sample stream ended before completion"));
+   check "sample collect blank text null and output limit"
+     ((match
+         T.collect_response ~stream:false
+           [ T.Item_done_message
+               { role = "assistant"; phase = None;
+                 parts = [ (true, "  ") ] };
+             T.Completed { response_id = "r"; usage = None } ]
+       with
+       | Ok (r, _) -> r.text = None
+       | _ -> false)
+      && T.collect_response ~stream:false
+           [ T.Item_done_message
+               { role = "assistant"; phase = None;
+                 parts = [ (true, String.make 65537 'a') ] };
+             T.Completed { response_id = "r"; usage = None } ]
+         = Error (T.Internal "sample output exceeds limit"));
+   check "sample task event decisions interaction stopped"
+     (T.task_event_decision T.Capture_result = `Deliver
+      && T.task_event_decision (T.Turn_complete None)
+         = `Fail (T.Internal "sample completed without a response")
+      && T.task_event_decision T.Turn_aborted
+         = `Fail (T.Internal "sample turn stopped")
+      && T.task_event_decision
+           (T.Interaction_request "DynamicToolCallRequest")
+         = `Fail
+             (T.Internal "sample turn requires client interaction")
+      && List.length T.interaction_requests = 6
+      && T.admission_decision ~started:false
+         = Some (T.Internal "sample turn was not admitted"));
+   check "sample stop timeout cancel parent responsive reclaim"
+     (T.stop_error T.Timeout = T.Internal "sample timed out"
+      && T.stop_error T.Cancel = T.Internal "sample canceled"
+      && T.cancel_is_idempotent && T.cancel_response_keys = []
+      && T.parent_responsive_during_sample
+      && T.child_reclaimed_after_stop);
+   check "sample finish cleanup precedence source stamped"
+     (let response =
+        { T.source_turn_id = ""; response_id = "sample";
+          text = Some "Continue"; T.input_tokens = None;
+          T.cached_input_tokens = None; T.output_tokens = None }
+      in
+      (match
+         T.finish_sample ~result:(Ok response) ~cleanup_error:None
+           ~expected_turn_id:"t1"
+       with
+       | Ok r -> r.T.source_turn_id = "t1"
+       | Error _ -> false)
+      && T.finish_sample
+           ~result:(Error (T.Internal "sample canceled"))
+           ~cleanup_error:(Some "cleanup failed")
+           ~expected_turn_id:"t1"
+         = Error (T.Internal "sample canceled")
+      && T.intercept_decision ~kind:"Generation" ~registered:true
+      && not (T.intercept_decision ~kind:"Compaction" ~registered:true));
+   check "daybreak source selections sample omits program"
+     (List.for_all
+        (fun (selection, wire) ->
+          T.source_access_program selection
+          = Option.map (fun w -> ("cyber", w)) wire
+          && T.sample_access_program selection = None)
+        T.program_selections
+      && List.length T.program_selections = 4
+      && T.program_wire T.Daybreak_red = "daybreak_red"
+      && T.program_wire T.Standard = "standard");
+   check "daybreak prediction model discovery and override"
+     (T.prediction_model ~param_model:None ~parent_model:"gpt-5.4"
+      = "gpt-5.4"
+      && T.prediction_model ~param_model:(Some "gpt-5.4-mini")
+           ~parent_model:"gpt-5.4"
+         = "gpt-5.4-mini"
+      && T.daybreak_enrolled ~feature_enabled:true
+           ~param_enrolled:(Some false)
+      && not
+           (T.daybreak_enrolled ~feature_enabled:false
+              ~param_enrolled:(Some true)));
+   check "daybreak prediction source recording invalidation"
+     (T.record_prediction_source ~non_root_agent:false
+        ~feature_enabled:true ~selection_matches_turn:true
+        ~saved_resolution_valid:true
+      = `Recorded
+      && T.record_prediction_source ~non_root_agent:true
+           ~feature_enabled:true ~selection_matches_turn:true
+           ~saved_resolution_valid:true
+         = `Not_recorded
+      && T.record_prediction_source ~non_root_agent:false
+           ~feature_enabled:true ~selection_matches_turn:false
+           ~saved_resolution_valid:true
+         = `Cleared
+      && T.invalidate_for_model_switch ~recorded_turn_id:"t1"
+           ~switch_turn_id:"t1" ~has_selection:true
+      && not
+           (T.invalidate_for_model_switch ~recorded_turn_id:"t1"
+              ~switch_turn_id:"t2" ~has_selection:true));
+   check "luna reserve header eligibility matrix"
+     (not (T.luna_header_sent ~supports_luna_reserve:false
+             ~auth:T.Chatgpt)
+      && T.luna_header_sent ~supports_luna_reserve:true
+           ~auth:T.Chatgpt
+      && not
+           (T.luna_header_sent ~supports_luna_reserve:true
+              ~auth:T.Fedramp)
+      && not
+           (T.luna_header_sent ~supports_luna_reserve:true
+              ~auth:T.Personal_access_token)
+      && T.luna_header = ("x-openai-codex-luna-reserve", "1")
+      && T.usage_path = "/api/codex/usage");
+   check "luna reserve params defaults lightweight poll"
+     (T.luna_params_of_shape `Omitted = (false, false)
+      && T.luna_params_of_shape `Null = (false, false)
+      && T.luna_params_of_shape `Empty_object = (false, false)
+      && T.luna_params_of_shape (`Object (true, true)) = (true, true)
+      && T.reset_credits_summary ~exclude_details:true
+           ~available_count:2 ~credits:[]
+         = (2, None)
+      && T.reset_credits_summary ~exclude_details:false
+           ~available_count:2 ~credits:[]
+         = (2, Some [])
+      && not (T.detailed_credits_fetched ~exclude_details:true)
+      && T.reset_credits_path
+         = "/api/codex/rate-limit-reset-credits"));
 
 
   (* completeness census: every remaining upstream test/file/module

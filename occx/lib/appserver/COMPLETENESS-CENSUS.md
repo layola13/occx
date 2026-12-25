@@ -384,3 +384,23 @@ modules stay 0, all 300 inventory modules stay Partial, census
 verdicts advance 1,882 consistent / 1,537 blocked -> 1,931
 consistent / 1,488 blocked (49 blocked -> consistent, 0 real
 differences).
+Deepening round 36 (thread sample/prediction, luna reserve):
+executable decision core for all 29 blocked thread_sample.rs, all
+12 blocked thread_sample_daybreak.rs and all 9 blocked
+luna_reserve.rs entries in
+`codex_appserver_thread_sample_prediction_semantics.ml` (admission/
+idle/persistent-root/latest-turn guards, fork plan with ephemeral/
+snapshot-note/auto-compaction/MCP-disable gates, model-override
+locality + announcement, effort baseline + trailing
+configuration_update, effort drop for unsupported model/provider,
+parent-catalog pinning, inherited context/compaction/service-tier/
+tool surface, in-progress capture with snapshot note and aborted
+pending call, stop-hook skip, collect_response text/tool/delta/
+usage/limit state machine, stream-error surfacing, timeout/cancel
++ child reclaim, daybreak program omission on every prediction
+request, luna-reserve header eligibility + lightweight polling);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 1,931 consistent / 1,488 blocked
+-> 1,981 consistent / 1,438 blocked (50 blocked -> consistent, 0
+real differences).  Live fork/model/MCP/websocket/backend
+execution stays behind these decisions.
