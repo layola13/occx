@@ -9097,3 +9097,66 @@ wire spelling for floats rather than Rust f64 Display
 normalization; ts-rs/schemars shapes for the policy stay with
 the schema track; async guardian refresh stays in
 codex_config_guardian_policy_refresh.
+
+## Completeness deepening round 58 (2026-12-25)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(294 total).  No new file.
+
+Cluster: hook_config.rs HooksToml / HookStateToml typed serde
+surface plus HooksFile / ManagedHooksRequirementsToml encode
+(previously only the shallow raw-events extractor in
+Codex_config_extensions, which silently dropped ill-typed state
+entries, and decode-only HooksFile/managed with no encode or
+Debug).  Exact pins in three new checks (~45 assertion arms:
+upstream inline-events-and-state fixture typed, empty/default,
+BTreeMap sort + repeated-key last-wins, unknown keys dropped at
+both levels, null Option fields, trusted_content_hash carried;
+enabled/trusted_hash/state/state-entry Unexpected wording,
+duplicate enabled/state, non-table struct wording; encode
+14 flattened events in declaration order + state last sorted
+skip-None, empty-state skip, matcher null, HooksFile
+description skip-None + round trip, managed dirs null-when-unset
+then flattened events, handler_count; derived Debug spelling
+for HookStateToml/HooksToml/HooksFile; flatten order: state
+decodes inline so its error beats an earlier ill-typed event,
+events error in document order, repeated known event is
+duplicate-field at second sighting with ill-typed first
+sighting erroring first, HooksFile single-pass unknown vs
+ill-typed order + duplicate description/hooks, managed JSON
+dirs-inline-before-events + duplicate managed_dir).
+
+Production fixes from the deepened pins (all in
+codex_config_hook_handler_config.ml): hook_state/hooks_toml
+types with defaults, decode_hook_state_json/_toml,
+decode_hooks_toml_json/_toml, decode_managed_hooks_
+requirements_json, matcher_group/events/hook_state/hooks_toml/
+hooks_file/managed_hooks encode, hook_state/hooks_toml/
+hooks_file Debug, managed_hooks_handler_count had no bodies;
+decode_events previously errored in declaration order and
+accepted repeated event keys (now document order +
+duplicate-field); decode_hooks_file_json previously reported
+an unknown key ahead of an earlier ill-typed field and
+accepted repeated fields (now single document-order pass).
+
+ococ overlap registration (registration only, no linking):
+ococ has no hook state / HooksToml surface (trusted_hash hits
+are occx-side only).  Nothing verified to reuse.  No reuse was
+available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 294, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: the shallow Ext.decode_hooks_toml raw
+extractor remains for its misc unit-surface pins (typed path
+is decode_hooks_toml_toml); handler/group duplicate-field
+checks stay out (lookup-based decode); TOML serialization of
+None managed dirs (toml crate None handling) stays with the
+write-back surface, encode here is the JSON-value spelling;
+schemars shapes stay with the schema track.

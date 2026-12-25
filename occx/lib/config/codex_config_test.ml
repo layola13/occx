@@ -12588,5 +12588,369 @@ all "inv" (fun src -> err src = gateway_err)
      && G.guardian_review_mode None G.Mcp = None
      && G.guardian_review_mode (Some G.default_policy) G.Mcp
         = Some G.Disabled);
+  check "hooks_toml state map typed decode exact (round 58)"
+    (let err = function Error e -> e | Ok _ -> "" in
+     let jobj entries = Hooks.Json_object entries in
+     (* upstream hooks_tests fixture, typed *)
+     (match
+        Hooks.decode_hooks_toml_toml
+          (parse_exn
+             "[state.\"/tmp/hooks.json:pre_tool_use:0:0\"]\n\
+              enabled = false\ntrusted_hash = \"sha256:abc123\"\n\
+              [[PreToolUse]]\nmatcher = \"^Bash$\"\n\
+              [[PreToolUse.hooks]]\ntype = \"command\"\n\
+              command = \"python3 /tmp/pre.py\"\n")
+      with
+      | Ok hooks ->
+          hooks.Hooks.state
+          = [
+              ( "/tmp/hooks.json:pre_tool_use:0:0",
+                {
+                  Hooks.enabled = Some false;
+                  trusted_hash = Some "sha256:abc123";
+                  trusted_content_hash = None;
+                } );
+            ]
+          && Hooks.handler_count hooks.Hooks.events = 1
+          && Hooks.groups_for hooks.Hooks.events "Stop" = []
+          && (match Hooks.groups_for hooks.Hooks.events "PreToolUse" with
+              | [ group ] ->
+                  group.Hooks.matcher = Some "^Bash$"
+                  && (match group.Hooks.hooks with
+                      | [ Hooks.Command c ] ->
+                          c.command = "python3 /tmp/pre.py"
+                          && c.timeout_sec = None && not c.async_
+                      | _ -> false)
+              | _ -> false)
+      | Error _ -> false)
+     (* empty / defaults, BTreeMap sort + last-wins, unknown keys
+        dropped at both levels, null Option fields, content hash *)
+     && Hooks.decode_hooks_toml_json [] = Ok Hooks.default_hooks_toml
+     && Hooks.decode_hooks_toml_toml (T.Table [])
+        = Ok Hooks.default_hooks_toml
+     && (match
+           Hooks.decode_hooks_toml_json
+             [
+               ("bogus", Hooks.Json_int 1L);
+               ( "state",
+                 jobj
+                   [
+                     ( "b",
+                       jobj
+                         [
+                           ("trusted_content_hash", Hooks.Json_string "sha256:z");
+                           ("mystery", Hooks.Json_bool true);
+                         ] );
+                     ("a", jobj [ ("enabled", Hooks.Json_null) ]);
+                     ("b", jobj [ ("enabled", Hooks.Json_bool true) ]);
+                   ] );
+             ]
+         with
+         | Ok hooks ->
+             hooks.Hooks.state
+             = [
+                 ("a", Hooks.default_hook_state);
+                 ( "b",
+                   {
+                     Hooks.default_hook_state with
+                     Hooks.enabled = Some true;
+                   } );
+               ]
+         | Error _ -> false)
+     (* exact error wording *)
+     && err
+          (Hooks.decode_hooks_toml_json
+             [ ("state", jobj [ ("x", jobj [ ("enabled", Hooks.Json_string "y") ]) ]) ])
+        = "invalid type: string \"y\", expected a boolean for key `enabled`"
+     && err
+          (Hooks.decode_hooks_toml_json
+             [ ("state", jobj [ ("x", jobj [ ("trusted_hash", Hooks.Json_int 1L) ]) ]) ])
+        = "invalid type: integer `1`, expected a string for key `trusted_hash`"
+     && err (Hooks.decode_hooks_toml_json [ ("state", Hooks.Json_int 1L) ])
+        = "invalid type: integer `1`, expected a map for key `state`"
+     && err (Hooks.decode_hooks_toml_json [ ("state", Hooks.Json_null) ])
+        = "invalid type: unit value, expected a map for key `state`"
+     && err
+          (Hooks.decode_hooks_toml_json
+             [ ("state", jobj [ ("x", Hooks.Json_int 1L) ]) ])
+        = "invalid type: integer `1`, expected struct HookStateToml"
+     && err
+          (Hooks.decode_hooks_toml_json
+             [
+               ( "state",
+                 jobj
+                   [
+                     ( "x",
+                       jobj
+                         [
+                           ("enabled", Hooks.Json_bool true);
+                           ("enabled", Hooks.Json_bool false);
+                         ] );
+                   ] );
+             ])
+        = "duplicate field `enabled`"
+     && err
+          (Hooks.decode_hooks_toml_json
+             [ ("state", jobj []); ("state", jobj []) ])
+        = "duplicate field `state`"
+     && err (Hooks.decode_hooks_toml_toml (T.Integer 7L))
+        = "invalid type: integer `7`, expected struct HooksToml"
+     && err (Hooks.decode_hook_state_toml (T.Array []))
+        = "invalid type: sequence, expected struct HookStateToml");
+  check "hooks_toml/hooks_file/managed encode+debug exact (round 58)"
+    (let contains s sub =
+       try
+         ignore (Str.search_forward (Str.regexp_string sub) s 0);
+         true
+       with Not_found -> false
+     in
+     let keys = function
+       | Hooks.Json_object entries -> List.map fst entries
+       | _ -> []
+     in
+     let group =
+       {
+         Hooks.matcher = None;
+         hooks =
+           [
+             Hooks.Command
+               {
+                 command = "c";
+                 command_windows = None;
+                 timeout_sec = None;
+                 async_ = false;
+                 status_message = None;
+                 on_failure = None;
+                 include_workspace_roots = false;
+                 additional_context_limit = None;
+               };
+           ];
+       }
+     in
+     let events =
+       List.map
+         (fun e -> (e, if e = "PreToolUse" then [ group ] else []))
+         Hooks.hook_event_names
+     in
+     (* HooksToml: 14 flattened events in declaration order, state
+        last, sorted, skip-None inside entries *)
+     (match
+        Hooks.hooks_toml_to_json
+          {
+            Hooks.events;
+            state =
+              [
+                ("b", Hooks.default_hook_state);
+                ( "a",
+                  {
+                    Hooks.enabled = Some false;
+                    trusted_hash = Some "sha256:abc123";
+                    trusted_content_hash = None;
+                  } );
+              ];
+          }
+      with
+      | Hooks.Json_object entries ->
+          List.map fst entries = Hooks.hook_event_names @ [ "state" ]
+          && List.assoc_opt "Stop" entries = Some (Hooks.Json_array [])
+          && List.assoc_opt "state" entries
+             = Some
+                 (Hooks.Json_object
+                    [
+                      ( "a",
+                        Hooks.Json_object
+                          [
+                            ("enabled", Hooks.Json_bool false);
+                            ("trusted_hash", Hooks.Json_string "sha256:abc123");
+                          ] );
+                      ("b", Hooks.Json_object []);
+                    ])
+          && (match List.assoc_opt "PreToolUse" entries with
+              | Some (Hooks.Json_array [ Hooks.Json_object g ]) ->
+                  List.map fst g = [ "matcher"; "hooks" ]
+                  && List.assoc_opt "matcher" g = Some Hooks.Json_null
+              | _ -> false)
+      | _ -> false)
+     (* empty state skipped entirely *)
+     && keys (Hooks.hooks_toml_to_json Hooks.default_hooks_toml)
+        = Hooks.hook_event_names
+     (* HooksFile: description skip-None, hooks always *)
+     && keys
+          (Hooks.hooks_file_to_json
+             { Hooks.description = None; hooks = events })
+        = [ "hooks" ]
+     && keys
+          (Hooks.hooks_file_to_json
+             { Hooks.description = Some "d"; hooks = events })
+        = [ "description"; "hooks" ]
+     && Hooks.decode_hooks_file_json
+          (match
+             Hooks.hooks_file_to_json
+               { Hooks.description = Some "d"; hooks = events }
+           with
+           | Hooks.Json_object entries -> entries
+           | _ -> [])
+        = Ok { Hooks.description = Some "d"; hooks = events }
+     (* Managed: dirs null when unset, then flattened events *)
+     && (match
+           Hooks.managed_hooks_to_json
+             {
+               Hooks.managed_dir = Some "/enterprise/place";
+               windows_managed_dir = None;
+               hooks = events;
+             }
+         with
+         | Hooks.Json_object entries ->
+             List.map fst entries
+             = [ "managed_dir"; "windows_managed_dir" ]
+               @ Hooks.hook_event_names
+             && List.assoc_opt "windows_managed_dir" entries
+                = Some Hooks.Json_null
+         | _ -> false)
+     && Hooks.managed_hooks_handler_count
+          {
+            Hooks.managed_dir = None;
+            windows_managed_dir = None;
+            hooks = events;
+          }
+        = 1
+     (* derived Debug spelling *)
+     && Hooks.hook_state_debug
+          {
+            Hooks.enabled = Some false;
+            trusted_hash = Some "sha256:abc123";
+            trusted_content_hash = None;
+          }
+        = "HookStateToml { enabled: Some(false), trusted_hash: \
+           Some(\"sha256:abc123\"), trusted_content_hash: None }"
+     && contains
+          (Hooks.hooks_toml_debug
+             {
+               Hooks.events;
+               state =
+                 [
+                   ( "a",
+                     {
+                       Hooks.default_hook_state with
+                       Hooks.enabled = Some true;
+                     } );
+                 ];
+             })
+          "HooksToml { events: HookEventsToml { pre_model_request: [], "
+     && contains
+          (Hooks.hooks_toml_debug
+             {
+               Hooks.events;
+               state =
+                 [
+                   ( "a",
+                     {
+                       Hooks.default_hook_state with
+                       Hooks.enabled = Some true;
+                     } );
+                 ];
+             })
+          "}, state: {\"a\": HookStateToml { enabled: Some(true), \
+           trusted_hash: None, trusted_content_hash: None }} }"
+     && contains
+          (Hooks.hooks_file_debug
+             { Hooks.description = None; hooks = events })
+          "HooksFile { description: None, hooks: HookEventsToml {");
+  check "hooks flatten document-order errors exact (round 58)"
+    (let err = function Error e -> e | Ok _ -> "" in
+     let jobj entries = Hooks.Json_object entries in
+     (* state decodes inline, events after the flatten buffer: a
+        state error beats an earlier ill-typed event *)
+     err
+       (Hooks.decode_hooks_toml_json
+          [
+            ("PreToolUse", Hooks.Json_int 1L);
+            ("state", jobj [ ("x", jobj [ ("enabled", Hooks.Json_string "y") ]) ]);
+          ])
+     = "invalid type: string \"y\", expected a boolean for key `enabled`"
+     (* events error in document order, not declaration order *)
+     && err
+          (Hooks.decode_hooks_toml_json
+             [ ("Stop", Hooks.Json_int 2L); ("PreToolUse", Hooks.Json_int 1L) ])
+        = "invalid type: integer `2`, expected a sequence for key `Stop`"
+     && err
+          (Hooks.decode_events_json
+             [ ("Interrupt", Hooks.Json_bool true); ("PreModelRequest", Hooks.Json_int 1L) ])
+        = "invalid type: boolean `true`, expected a sequence for key \
+           `Interrupt`"
+     (* repeated known event is duplicate-field at second sighting;
+        an ill-typed first sighting errors first *)
+     && err
+          (Hooks.decode_hooks_toml_json
+             [
+               ("PreToolUse", Hooks.Json_array []);
+               ("PreToolUse", Hooks.Json_array []);
+             ])
+        = "duplicate field `PreToolUse`"
+     && err
+          (Hooks.decode_hooks_toml_json
+             [
+               ("PreToolUse", Hooks.Json_int 1L);
+               ("PreToolUse", Hooks.Json_array []);
+             ])
+        = "invalid type: integer `1`, expected a sequence for key `PreToolUse`"
+     (* HooksFile single pass: ill-typed description before a later
+        unknown key errors first; unknown first errors first *)
+     && err
+          (Hooks.decode_hooks_file_json
+             [
+               ("description", Hooks.Json_int 7L);
+               ("SessionStart", Hooks.Json_array []);
+             ])
+        = "invalid type: integer `7`, expected a string for key `description`"
+     && err
+          (Hooks.decode_hooks_file_json
+             [
+               ("SessionStart", Hooks.Json_array []);
+               ("description", Hooks.Json_int 7L);
+             ])
+        = "unknown field `SessionStart`"
+     && err
+          (Hooks.decode_hooks_file_json
+             [
+               ("description", Hooks.Json_string "a");
+               ("description", Hooks.Json_null);
+             ])
+        = "duplicate field `description`"
+     && err
+          (Hooks.decode_hooks_file_json
+             [ ("hooks", jobj []); ("hooks", jobj []) ])
+        = "duplicate field `hooks`"
+     (* managed JSON: dirs inline before buffered events, unknown
+        keys dropped, duplicate dir rejected *)
+     && err
+          (Hooks.decode_managed_hooks_requirements_json
+             [
+               ("PreToolUse", Hooks.Json_int 1L);
+               ("managed_dir", Hooks.Json_int 2L);
+             ])
+        = "invalid type: integer `2`, expected a string for key `managed_dir`"
+     && err
+          (Hooks.decode_managed_hooks_requirements_json
+             [
+               ("managed_dir", Hooks.Json_string "/a");
+               ("managed_dir", Hooks.Json_null);
+             ])
+        = "duplicate field `managed_dir`"
+     && (match
+           Hooks.decode_managed_hooks_requirements_json
+             [
+               ("mystery", Hooks.Json_bool true);
+               ("windows_managed_dir", Hooks.Json_string "C:\\enterprise");
+             ]
+         with
+         | Ok m ->
+             m.Hooks.managed_dir = None
+             && m.Hooks.windows_managed_dir = Some "C:\\enterprise"
+             && Hooks.managed_hooks_is_empty m = false
+             && Hooks.managed_dir_for_platform ~windows:true m
+                = Some "C:\\enterprise"
+             && Hooks.managed_dir_for_platform ~windows:false m = None
+         | Error _ -> false));
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
