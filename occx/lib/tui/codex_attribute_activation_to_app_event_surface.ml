@@ -398,6 +398,7 @@ type effect =
   | Recursion_limit of string
   | Link_directives of string list
   | Track_caller
+  | Test_harness of string * string option
   | Serial_test of string option
   | Ignore_test of string option
   | Should_panic of string option
@@ -504,6 +505,8 @@ let classify attr =
       Recursion_limit (unquote value)
   | "link", Some args -> Link_directives (split_top_level args)
   | "track_caller", None -> Track_caller
+  | "test", args -> Test_harness ("test", args)
+  | "tokio::test", args -> Test_harness ("tokio::test", args)
   | ("serial" | "serial_test::serial"), args -> Serial_test args
   | "ignore", args -> Ignore_test args
   | "should_panic", args -> Should_panic args

@@ -1162,23 +1162,6 @@ let entries : entry list =
   ("src/system_sleep/macos_tests.rs", 1, "cfg", "#![cfg(test)]", "//! Exercise notification delivery independently of host power settings.");
   ("src/system_sleep/macos_tests.rs", 10, "tokio::test", "#[tokio::test]", "async fn power_changes_latch_only_the_first_sleep_in_the_current_call() {");
   ("src/system_sleep/macos_tests.rs", 29, "test", "#[test]", "fn stopped_tui_can_reconcile_sleep_before_a_queued_wakeup() {");
-  ("src/system_sleep.rs", 67, "cfg", "#[cfg(target_os = \"macos\")]", "{");
-  ("src/system_sleep.rs", 73, "cfg", "#[cfg(not(target_os = \"macos\"))]", "self.state().first");
-  ("src/system_sleep.rs", 78, "cfg", "#[cfg(any(test, target_os = \"linux\", target_os = \"windows\"))]", "pub(crate) fn publish(app_event_tx: &SystemSleepSender) {");
-  ("src/system_sleep.rs", 87, "cfg", "#[cfg(target_os = \"linux\")]", "mod linux;");
-  ("src/system_sleep.rs", 89, "cfg", "#[cfg(target_os = \"macos\")]", "mod macos;");
-  ("src/system_sleep.rs", 91, "cfg", "#[cfg(all(target_os = \"windows\", not(test)))]", "mod windows;");
-  ("src/system_sleep.rs", 94, "cfg", "#[cfg(all( not(any(target_os = \"linux\", target_os = \"macos\")), any(test, not(target_os = \"windows\")) ))]", "mod fallback {");
-  ("src/system_sleep.rs", 101, "derive", "#[derive(Default)]", "pub(crate) struct SystemSleepMonitor;");
-  ("src/system_sleep.rs", 109, "cfg", "#[cfg(all( not(any(target_os = \"linux\", target_os = \"macos\")), any(test, not(target_os = \"windows\")) ))]", "use fallback as platform;");
-  ("src/system_sleep.rs", 114, "cfg", "#[cfg(target_os = \"linux\")]", "use linux as platform;");
-  ("src/system_sleep.rs", 116, "cfg", "#[cfg(target_os = \"macos\")]", "use macos as platform;");
-  ("src/system_sleep.rs", 118, "cfg", "#[cfg(all(target_os = \"windows\", not(test)))]", "use windows as platform;");
-  ("src/system_sleep.rs", 121, "cfg", "#[cfg(target_os = \"linux\")]", "pub(crate) use platform::Control;");
-  ("src/system_sleep.rs", 123, "cfg", "#[cfg(target_os = \"linux\")]", "pub(crate) use platform::VoiceSession;");
-  ("src/table_detect.rs", 87, "inline", "#[inline]", "pub(crate) fn is_table_header_line(line: &str) -> bool {");
-  ("src/table_detect.rs", 94, "inline", "#[inline]", "fn is_table_delimiter_segment(segment: &str) -> bool {");
-  ("src/table_detect.rs", 107, "inline", "#[inline]", "pub(crate) fn is_table_delimiter_line(line: &str) -> bool {");
   ]
 
 let entry_count = List.length entries

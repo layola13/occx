@@ -7213,3 +7213,61 @@ exactly as upstream.  selftest +1 check (attribute
 history cell system sleep surface).  ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Attribute-occurrence round five (tui line, 2026-12-25)
+
+Completeness deepening round forty-three.  Next chunk
+embodied: 700 attribute occurrences in
+codex_attribute_system_sleep_to_wrapping_surface
+(1,030 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  The chunk first
+exhausts the production-semantic layer: the remaining
+556 production-semantic occurrences in path order after
+round forty-two's system_sleep.rs macos cfg
+(system_sleep.rs:67 cfg .. wrapping.rs:1420
+allow(private_bounds); cfg 251, derive 207, serde 51,
+default 15, inline 8, path 8, allow 8, serial 2,
+must_use 2, debug 1, repr 1, expect 1, cfg_attr 1), so
+remaining production-semantic eligible goes 556 -> 0 of
+2,656.  It then opens the next layer, the test-harness /
+test-gate occurrences, with its first 144 in path order
+(activation_key_guard.rs cfg(test) ..
+analytics/plot_tests.rs:400 #[test]; test 78,
+tokio::test 41, cfg 13, path 12); the effect classifier
+gained the Test_harness effect (kind plus runtime
+arguments -- the head's single start_paused tokio test).
+The chunk exhausts the residual default, inline,
+must_use, debug and repr heads; it also pins its 15
+#[default] variants (Enabled .. Narrow, incl. the
+discriminant Default = 1), the 20 path redirects (8
+production, 12 test-module), the 2 serial
+terminal-stderr tests, the single cfg_attr
+not(windows) allow(dead_code) gate, repr(u8), the
+TaskMention debug format, the 2 bare must_use wrapping
+entry points, the 8 plain inline table_detect
+classifiers, the serde rename pairs
+(preserve_whitespace/max_lines/row_gap) and directive
+census (skip_serializing_if 19, default 16,
+deserialize_with 12, rename_all 11, remote 9,
+deny_unknown_fields 9, untagged 5, tag/rename 3 each,
+try_from 2, into/other 1 each -- the ui_tree
+remote-derive surface), the 119 harness fn names
+(suppresses_activation_until_release_and_bounds_legacy_presses
+.. tiny_segments_keep_their_series_color_beside_a_large_day)
+and the 13 cfg(test) gates.  Attribute residual
+9,777 -> 9,077 of 11,877 (2,800 embodied).  Census
+registry pins updated (embodied/residual by head,
+residual module counts
+1456/1352/1225/1402/1106/1148/1119/269).
+
+Production deviation fixed:
+Codex_wrapping_url_surface.is_decorative_marker_token
+trimmed with OCaml String.trim (ASCII whitespace only)
+-- it now follows Rust str::trim (Unicode White_Space)
+via a local Unicode trim over
+Codex_bidi_masking.is_whitespace, matching wrapping.rs is_decorative_marker_token, so an
+NBSP-padded bullet is a decorative marker rather than
+substantive text.  selftest +1 check (attribute system
+sleep wrapping surface).  ococ overlap registered only;
+no replacement.  Only occx/lib/tui/ files changed; not
+pushed.

@@ -892,8 +892,32 @@ let is_ordered_list_marker raw_token token =
       len > 0
       && (raw_token.[len - 1] = '.' || raw_token.[len - 1] = ')'))
 
+(* Rust str::trim: Unicode White_Space, not ASCII only,
+   so NBSP / ideographic-space padding around a bullet
+   still reads as a decorative marker.  (Local because
+   Codex_markdown_table_render.trim_whitespace sits above
+   this module in the dependency order.) *)
+let trim_whitespace text =
+  let points = Array.of_list (decode_utf8 text) in
+  let lo = ref 0 and hi = ref (Array.length points) in
+  while
+    !lo < !hi
+    && Codex_bidi_masking.is_whitespace
+         (let _, _, code = points.(!lo) in code)
+  do incr lo done;
+  while
+    !hi > !lo
+    && Codex_bidi_masking.is_whitespace
+         (let _, _, code = points.(!hi - 1) in code)
+  do decr hi done;
+  if !lo >= !hi then ""
+  else
+    let start, _, _ = points.(!lo) in
+    let stop, size, _ = points.(!hi - 1) in
+    String.sub text start (stop + size - start)
+
 let is_decorative_marker_token raw_token token =
-  let raw = String.trim raw_token in
+  let raw = trim_whitespace raw_token in
   List.mem raw
     [ "-"; "*"; "+"; "\xe2\x80\xa2"; "\xe2\x97\xa6";
       "\xe2\x96\xaa"; ">"; "|"; "\xe2\x94\x82";
