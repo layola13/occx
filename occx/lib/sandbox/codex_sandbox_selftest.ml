@@ -16219,6 +16219,25 @@ let () =
          && O.Conversation.take_history state = None));
 
 
+  (* --- round48 guardian denial enforcement + negative probes --- *)
+  let module De = Codex_guardian_denial_enforcement_semantics in
+  check "dangerous negative probes round48"
+    (List.for_all
+       (fun probe -> probe.De.probe_passed)
+       De.dangerous_negative_probes);
+  check "guardian assessment fail-closed probes round48"
+    (List.for_all
+       (fun probe -> probe.De.probe_passed)
+       De.assessment_negative_probes
+     && List.for_all
+          (fun probe -> probe.De.probe_passed)
+          De.execpolicy_negative_probes);
+  check "approval never forbidden probes round48"
+    (List.for_all
+       (fun probe -> probe.De.probe_passed)
+       De.approval_negative_probes
+     && De.negative_probes_pass && not De.platform_verified);
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

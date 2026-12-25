@@ -7093,3 +7093,54 @@ checks, all pass (435 + 3 new).  Remaining absent-by-name:
 network-proxy 5, execpolicy parser/amend residual, mxc 2, linux
 bwrap.rs filesystem-arg helpers; guardian absent-by-name 0,
 plan-only 0.  No push (integrator).
+
+## Completeness deepening round 48: guardian denial enforcement + negative probes (2026-12-25)
+
+Census at 6f530140 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Guardian absent-by-name is 0 since round 43,
+so this round embodied the denial-enforcement composition in
+codex_guardian_denial_enforcement_semantics.ml (semantic name,
+464 lines): is_dangerous_command.rs composition 12 bodies
+(dangerous_command_match/_for_platform/_with_depth, exec/env/
+trap arms, dangerous_powershell_words_match,
+dangerous_powershell_literal_words_match,
+powershell_commands_are_independent) with the Windows arm wired
+from the mount-policy transcription (Codex_dangerous_command
+cannot reference it: approval -> dangerous, mount -> approval
+would cycle; wrapper recursion re-enters the composition so
+sudo-wrapped Windows-dangerous commands still block, depth > 8
+fails closed as Other).  Negative probes 85 executing the
+verified bodies: dangerous spellings 45, guardian assessment
+fail-closed 26 (duplicate outcome either order, unknown/non-
+string fields, scored p_deny float/string/exponent/out-of-range,
+threshold boundary denies, >10_000 errors, two-object prose
+fails), execpolicy forbidden 7 (forbidden beats allow, host-
+executable resolution gate, sudo layering), approval-never 7.
+Production deviations fixed in Codex_dangerous_command, all
+found by adversarial probes (forbidden rm -f reaching None):
+double-quoted and backtick substitutions were unscanned; a
+substitution inner head inherited the outer word buffer/literal
+flag/redirect target (X=$(rm -rf) and > $(rm -rf) missed);
+process substitution and ! negation hid commands; an fd-number
+redirect prefix (2>/dev/null rm -rf) became the command name;
+&> broke the command so a following arg looked like a head;
+heredoc bodies were walked as commands (false positive, now
+stripped quote-aware); extract_bash_command used basename
+equality where detect_shell_type recurses on file_stem
+(bash.exe/bash.sh/sh.exe missed, now reuses
+Codex_shell_detection_semantics); Windows executable key
+rejected the empty stem (".exe" -> Some "" upstream).
+Upstream-missed spellings stay missed (semantic 1:1): env -u,
+sudo -u, xargs, $'rm' ansi-c quoting, non-literal heads.
+Unterminated substitution still flags where tree-sitter
+has_error returns None (fail-closed direction; error recovery
+registered).  No platform arms execute;
+platform_verified = false.  ococ overlap registered only: no
+ococ guardian denial-enforcement code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox48 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r48 selftest exe green; selftest 441
+checks, all pass (438 + 3 new).  Remaining absent-by-name:
+network-proxy 5, execpolicy parser/amend residual, mxc 2, linux
+bwrap.rs filesystem-arg helpers; guardian absent-by-name 0,
+plan-only 0.  No push (integrator).
