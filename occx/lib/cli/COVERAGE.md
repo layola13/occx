@@ -6659,3 +6659,100 @@ copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Operand heads, forms and
 counts only, no literal or fixture values beyond the
 numeric spellings the operators compare against.
+
+## Completeness deepening round 41: live-test helper-body projection surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-40 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding and value-operator surfaces, but no round
+extracted the projections the 141 helper fns
+themselves spell -- the output.status/stderr/stdout
+reads every scenario asserts on, the self.home/
+self.server fixture state and the string-key indexing
+into JSON responses and metric payloads, each
+previously counted only as the receiver or argument
+of its own round's taxonomy.  Independently
+re-extracted from upstream 52baeae over all 67
+live-test .rs files (string/comment/raw-string
+aware, nested fn bodies excluded from their parent
+and counted in their own row, closure bodies
+included; the fn census reconciles exactly 565 =
+424 cases + 141 helpers, the row set and order equal
+the round-20 Helper_fn set and the round-40 rows
+with async agreement): 331 entries in 61 helpers, 80
+projecting nothing in-body.  Async-led: 32 of 55
+async helpers carry entries (217) against 29 of 86
+sync (114).  Domains integration 269/40, exec
+36/10, support 16/8, doctor 10/3; 39 files define
+helpers, 24 carry entries; max 61 in
+worktree_start_and_fork, then
+packaged_daemon_launch 23 -- the two hold 84 of the
+331.  Named_field 198 in 53, 37 distinct fields on
+28 receivers (status 39 with receiver:output 27,
+stderr 30, stdout 22 -- the output triple is 91 of
+the 198; home 16 self 11/daemon 4, server 10,
+url/body/issuer 7 each; receivers output 58, self
+41, fixture/request/spawned 11 each), Tuple_field
+10 in 3 every one self.0 (feed 8, two drop impls),
+Index 123 in 16 (literal string keys 109, literal:0
+6, literal:1 4, ident:kind 1 the only variable key,
+range 3 the only slices; 18 chained on an indexed
+receiver incl. two triple chains, 4 on a try
+receiver).  45 distinct subjects, 71 distinct
+details, literal 109 the mode, receiver:output 63;
+depth 0 holds 181, depth >= 4 holds 29, max 8;
+kinds per helper 50 one, 11 two (exactly the
+Named_field + Index overlap), none three, Tuple_field
+never mixes; doctor named-only, support 15 named +
+1 index, exec no tuple.  Outside the taxonomy,
+counted: 2,541 dot tokens = 198 named + 10 tuple +
+2,121 method calls + 20 turbofish method calls
+(collect 18, parse 2) + 191 await + 1 range dot
+((0..count).map); 308 [ tokens = 123 indexes + 48
+call-argument arrays + 32 attribute + 30 after & +
+23 after : + 21 vec![ + 17 for-in arrays + 6 after
+= + 5 after { + 2 &mut array repeats + 1 let-else
+slice pattern.  Deepened in
+codex_cli_live_test_helper_projection_surface (1,107
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,589 + 21 = 1,610 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli41).  Goldens pin every aggregate, the
+exact round-20/round-40 row-set and order equality
+and async agreement, per-domain splits,
+subject/detail shapes, depths and overlaps.
+
+Recheck of rounds 26/28/32/37/39/40 against this
+extractor (registered, earlier rounds not rewritten):
+round 26 await 191 reproduces exactly outside the
+taxonomy; round 28's JSON surface is the 109
+literal-key index spine plus named request/body
+fields, its json! 39 staying round-37 macro surface;
+round 32's ? census includes the 10 try receivers
+here (6 named-field, 4 index); round 39's let-else
+[before, after] is the one slice-pattern bracket
+outside the index count; round 40's Range end
+rhs:open is output[end..] here.  The漏登记 is the
+projection layer itself: 331 field/index reads no
+round registered as a surface, in particular the 91
+output-triple reads, 109 string-key JSON indexes,
+18 chained indexes and the self.0-only tuple
+surface.  No production deviation found this round
+(test-only surface, no production cli code touched).
+Remaining untranscribed cli surface: none known; live
+replay of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper projection data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Field names, key forms,
+receiver terminals and counts only, no string key or
+fixture values.

@@ -3372,5 +3372,12 @@ let () =
         ok)
     (Live_test_helper_operator_surface
      .live_helper_operator_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper projection surface: " ^ name)
+        ok)
+    (Live_test_helper_projection_surface
+     .live_helper_projection_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
