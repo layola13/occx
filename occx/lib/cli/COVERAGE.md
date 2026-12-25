@@ -6756,3 +6756,105 @@ semantics copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Field names, key forms,
 receiver terminals and counts only, no string key or
 fixture values.
+
+## Completeness deepening round 42: live-test helper-body method-call surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-41 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator and projection surfaces, but
+no round extracted the method calls the 141 helper
+fns themselves spell -- round 41 counted them only
+outside its taxonomy (2,121 plain + 20 turbofish of
+the 2,541 dot tokens) and the domain rounds each
+took their own slice.  Independently re-extracted
+from upstream 52baeae over all 67 live-test .rs
+files (string/comment/raw-string aware, nested fn
+bodies excluded from their parent and counted in
+their own row, closure bodies included; the fn
+census reconciles exactly 565 = 424 cases + 141
+helpers, the row set and order equal the round-20
+Helper_fn set and the round-41 rows with async
+agreement): 2,141 entries in 130 helpers, 11
+calling no method in-body.  Async-led: 53 of 55
+async helpers carry entries (1,518) against 77 of
+86 sync (623).  Domains integration 1,711/88, exec
+289/28, support 72/9, doctor 69/5; all 39 helper
+files carry entries; max 487 in
+worktree_start_and_fork, then daemon_startup 366 --
+the two hold 853 of the 2,141.  Ident_receiver 884
+in 114 (path 100, join 99, contains 49; home 52,
+codex_home 42, output 40), Call_receiver 865 in 89
+(join 88, env 53, context 46; chain: 733 with
+chain:path 66, assoc: 127 with assoc:new 59,
+turbofish-call: 3, call: 2), String_receiver 149
+in 16 with only 6 methods (into 102, to_string
+35), Field_receiver 101 in 47 (success 34 on
+field:status 36, path 28), Index_receiver 46 in 10
+(as_array 23, as_str 13, index:chained 8),
+Try_receiver 41 in 21 (try:context 15, try:double
+3, try:await 2), Await_receiver 36 in 17 all
+failure-channel (context 24, expect 5,
+with_context 4), Tuple_receiver 6 every one
+tuple:0, Array_receiver 5, Macro_receiver 4
+(macro:format 3, macro:json 1), Paren_receiver 3
+every one paren:range, Numeric_receiver 1.
+Turbofish 20 (collect 18, parse 2).  229 distinct
+methods, 79 singletons, 56 methods with >= 10 calls
+hold 1,689; join 192, path 128, into 113, context
+79, to_string 76, env 71 lead; 414 distinct
+details, literal:string 149 the mode; depth 0
+holds 1,095, depth >= 4 holds 220, max 8; kinds
+per helper 30 one, 49 two, 30 three, 9 four, 7
+five, 2 six, 1 eight, 2 nine, none seven; doctor
+call/ident/field only (48/17/4), integration
+eleven kinds (every kind but numeric).  Outside
+the taxonomy, counted: round 41's 2,541 dot tokens
+reconcile exactly as 198 named + 10 tuple + 2,121
+plain method + 20 turbofish method + 191 await +
+1 range dot.  Deepened in
+codex_cli_live_test_helper_method_surface (1,641
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,610 + 22 = 1,632 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli42).  Goldens pin every aggregate, the
+exact round-20/round-41 row-set and order equality
+and async agreement, per-domain splits,
+subject/detail shapes, depths and overlaps.
+
+Recheck of rounds 26/32/34/35/41 against this
+extractor (registered, earlier rounds not rewritten):
+round 26 await 191 reproduces exactly outside the
+taxonomy, 36 directly method-chained here; round 32
+expect 29, context 79, with_context 10 reproduce as
+subjects (context call 46 / await 24 / ident 6 /
+try 3); round 34 outside-taxonomy join 192, clone
+28, as_str 27, len 20, is_empty 17, into_owned 10,
+chars 7 and collect 28 (turbofish 18), map 29,
+insert 28, iter 22, into_iter 19, flatten 15,
+extend 20 reproduce exactly, take 6 + 7 as subject
+13; round 35 into 113 reproduces (string 102, ident
+6, call 4, numeric 1); round 41 dot census and six
+self.0 method calls reproduce as Tuple_receiver.
+The漏登记 is the method-call layer itself: 2,141
+calls no round registered as a surface, in
+particular the 733 chain receivers, 149
+string-literal conversions and 36 await-chained
+failure channels.  No production deviation found
+this round (test-only surface, no production cli
+code touched).  Remaining untranscribed cli surface:
+none known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper method-call data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Method names, receiver
+terminals and counts only, no string or fixture values.
