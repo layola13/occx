@@ -2684,10 +2684,15 @@ let shlex_split raw =
   let i = ref 0 in
   let ok = ref true in
   while !i < n && !ok do
+    let ws_len = unicode_whitespace_prefix_len raw !i in
+    if ws_len > 0 then begin
+      (* shlex splits on char::is_whitespace, not just ASCII
+         space/tab/newline. *)
+      flush ();
+      i := !i + ws_len
+    end
+    else
     match raw.[!i] with
-    | ' ' | '\t' | '\n' | '\r' ->
-        flush ();
-        incr i
     | '\'' ->
         in_word := true;
         incr i;
@@ -2709,6 +2714,10 @@ let shlex_split raw =
         in_word := true;
         Buffer.add_char word raw.[!i + 1];
         i := !i + 2
+    | '\\' ->
+        (* Trailing backslash: shlex::split returns None. *)
+        ok := false;
+        incr i
     | c ->
         in_word := true;
         Buffer.add_char word c;
@@ -2765,7 +2774,11 @@ let parse_examples value =
 let validate_host_executable_name name =
   if name = "" then
     Error (Invalid_rule "host_executable name cannot be empty")
-  else if String.contains name '/' then
+  else if
+    String.contains name '/' || name = "." || name = ".."
+    (* Path::components count / file_name: "." has no
+       components, ".." has no file_name (parser.rs). *)
+  then
     Error
       (Invalid_rule
          (Printf.sprintf
@@ -2893,6 +2906,49 @@ let parse_call lx =
   end;
   (name, !positional, !keyword)
 
+(* Starlark builtin call shape: unknown/duplicate keywords,
+   a keyword also given positionally, or extra positional
+   arguments are call errors upstream, never silently
+   ignored (parser.rs policy_builtins signatures).  Wording
+   is the local Invalid_rule shape; the starlark wording is
+   registered residual. *)
+let validate_builtin_args name params positional keyword =
+  let rec check_keywords seen = function
+    | [] -> Ok ()
+    | (key, _) :: rest ->
+        if not (List.mem key params) then
+          Error
+            (Invalid_rule
+               (Printf.sprintf "%s got an unexpected keyword argument `%s`"
+                  name key))
+        else if List.mem key seen then
+          Error
+            (Invalid_rule
+               (Printf.sprintf "%s got multiple values for argument `%s`"
+                  name key))
+        else
+          let index =
+            let rec find i = function
+              | [] -> -1
+              | param :: _ when param = key -> i
+              | _ :: tail -> find (i + 1) tail
+            in
+            find 0 params
+          in
+          if index < List.length positional then
+            Error
+              (Invalid_rule
+                 (Printf.sprintf
+                    "%s got multiple values for argument `%s`" name key))
+          else check_keywords (key :: seen) rest
+  in
+  if List.length positional > List.length params then
+    Error
+      (Invalid_rule
+         (Printf.sprintf "%s takes at most %d arguments (%d given)" name
+            (List.length params) (List.length positional)))
+  else check_keywords [] keyword
+
 let arg_value positional keyword index name =
   match List.assoc_opt name keyword with
   | Some _ as v -> v
@@ -2900,6 +2956,12 @@ let arg_value positional keyword index name =
 
 let apply_prefix_rule b ~location positional keyword =
   let ( let* ) = Result.bind in
+  let* () =
+    validate_builtin_args "prefix_rule"
+      [ "pattern"; "decision"; "match"; "not_match"; "justification";
+        "canonical_matching" ]
+      positional keyword
+  in
   let* pattern_value =
     match arg_value positional keyword 0 "pattern" with
     | Some v -> Ok v
@@ -2928,10 +2990,15 @@ let apply_prefix_rule b ~location positional keyword =
     | None | Some VNone -> Ok []
     | Some v -> parse_examples v
   in
-  let canonical_matching =
+  let* canonical_matching =
     match arg_value positional keyword 5 "canonical_matching" with
-    | Some (VBool v) -> v
-    | _ -> false
+    | None | Some VNone -> Ok false
+    | Some (VBool v) -> Ok v
+    | Some other ->
+        Error
+          (Invalid_rule
+             (Printf.sprintf "canonical_matching must be a bool (got %s)"
+                (value_type_name other)))
   in
   match pattern_tokens with
   | [] -> Error (Invalid_pattern "pattern cannot be empty")
@@ -2952,6 +3019,10 @@ let apply_prefix_rule b ~location positional keyword =
 
 let apply_network_rule b positional keyword =
   let ( let* ) = Result.bind in
+  let* () =
+    validate_builtin_args "network_rule"
+      [ "host"; "protocol"; "decision"; "justification" ] positional keyword
+  in
   let* host =
     match arg_value positional keyword 0 "host" with
     | Some v -> string_arg "host" v
@@ -2984,6 +3055,10 @@ let apply_network_rule b positional keyword =
 
 let apply_host_executable b positional keyword =
   let ( let* ) = Result.bind in
+  let* () =
+    validate_builtin_args "host_executable" [ "name"; "paths" ] positional
+      keyword
+  in
   let* name =
     match arg_value positional keyword 0 "name" with
     | Some v -> string_arg "name" v
@@ -3025,7 +3100,8 @@ let apply_host_executable b positional keyword =
           (Invalid_rule
              (Printf.sprintf "host_executable paths must be a list (got %s)"
                 (value_type_name other)))
-    | None -> Ok []
+    | None ->
+        Error (Invalid_rule "host_executable paths is required")
   in
   b.b_host_executables <-
     (executable_lookup_key name, paths)
@@ -3121,12 +3197,23 @@ let rec exec_statements b ~policy_identifier lx =
           loop ()
       | Some _ ->
           let line = lx.line in
+          (* error_location_from_file_span is one-based; the
+             start column is the call's column in its line.
+             The end span stays registered shallow (the call
+             end is not tracked by this lexer). *)
+          let column =
+            let rec back j =
+              if j <= 0 || lx.src.[j - 1] = '\n' then lx.pos - j + 1
+              else back (j - 1)
+            in
+            back lx.pos
+          in
           let location =
             Some
               { path = policy_identifier;
                 range =
-                  { start = { line; column = 1 };
-                    end_ = { line; column = 1 } } }
+                  { start = { line; column };
+                    end_ = { line; column } } }
           in
           (* Compound statements. *)
           let compound =
@@ -3535,9 +3622,14 @@ type amend_error =
   | Invalid_network_rule of string
   | Missing_parent of string
   | Create_policy_dir of { dir : string; source : string }
+  | Serialize_prefix of string
+  | Serialize_network_rule of string
   | Open_policy_file of { path : string; source : string }
   | Write_policy_file of { path : string; source : string }
+  | Lock_policy_file of { path : string; source : string }
+  | Seek_policy_file of { path : string; source : string }
   | Read_policy_file of { path : string; source : string }
+  | Policy_metadata of { path : string; source : string }
 
 let amend_error_to_string = function
   | Empty_prefix -> "prefix rule requires at least one token"
@@ -3545,12 +3637,49 @@ let amend_error_to_string = function
   | Missing_parent path -> "policy path has no parent: " ^ path
   | Create_policy_dir { dir; source } ->
       Printf.sprintf "failed to create policy directory %s: %s" dir source
+  | Serialize_prefix source ->
+      Printf.sprintf "failed to format prefix tokens: %s" source
+  | Serialize_network_rule source ->
+      Printf.sprintf "failed to serialize network rule field: %s" source
   | Open_policy_file { path; source } ->
       Printf.sprintf "failed to open policy file %s: %s" path source
   | Write_policy_file { path; source } ->
       Printf.sprintf "failed to write to policy file %s: %s" path source
+  | Lock_policy_file { path; source } ->
+      Printf.sprintf "failed to lock policy file %s: %s" path source
+  | Seek_policy_file { path; source } ->
+      Printf.sprintf "failed to seek policy file %s: %s" path source
   | Read_policy_file { path; source } ->
       Printf.sprintf "failed to read policy file %s: %s" path source
+  | Policy_metadata { path; source } ->
+      Printf.sprintf "failed to read metadata for policy file %s: %s" path
+        source
+
+(* io::Error Display: "<strerror> (os error <errno>)". *)
+let io_error_display error =
+  let errno =
+    match error with
+    | Unix.EPERM -> 1
+    | Unix.ENOENT -> 2
+    | Unix.EINTR -> 4
+    | Unix.EIO -> 5
+    | Unix.EBADF -> 9
+    | Unix.EAGAIN -> 11
+    | Unix.ENOMEM -> 12
+    | Unix.EACCES -> 13
+    | Unix.EEXIST -> 17
+    | Unix.ENODEV -> 19
+    | Unix.ENOTDIR -> 20
+    | Unix.EISDIR -> 21
+    | Unix.EINVAL -> 22
+    | Unix.ENOSPC -> 28
+    | Unix.EROFS -> 30
+    | Unix.ENAMETOOLONG -> 36
+    | Unix.ELOOP -> 40
+    | _ -> 0
+  in
+  if errno = 0 then Unix.error_message error
+  else Printf.sprintf "%s (os error %d)" (Unix.error_message error) errno
 
 (* serde_json::to_string for one string token. *)
 let json_string s =
@@ -3564,6 +3693,8 @@ let json_string s =
       | '\n' -> Buffer.add_string buf "\\n"
       | '\r' -> Buffer.add_string buf "\\r"
       | '\t' -> Buffer.add_string buf "\\t"
+      | '\x08' -> Buffer.add_string buf "\\b"
+      | '\x0c' -> Buffer.add_string buf "\\f"
       | c when Char.code c < 0x20 ->
           Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c))
       | c -> Buffer.add_char buf c)
@@ -3611,95 +3742,203 @@ let render_network_rule ~host ~protocol ~decision ~justification =
   in
   Ok (Printf.sprintf "network_rule(%s)" (String.concat ", " args))
 
+(* Path::parent (Rust): "/" and "" have no parent; a bare
+   file name's parent is ""; trailing separators are ignored
+   and the parent itself carries none. *)
 let parent_dir path =
-  match String.rindex_opt path '/' with
-  | Some 0 -> Some "/"
-  | Some i -> Some (String.sub path 0 i)
-  | None -> None
+  let n = String.length path in
+  let rec strip_end i =
+    if i > 1 && path.[i - 1] = '/' then strip_end (i - 1) else i
+  in
+  let stop = strip_end n in
+  if stop = 0 then None
+  else if stop = 1 && path.[0] = '/' then None
+  else
+    let trimmed = String.sub path 0 stop in
+    match String.rindex_opt trimmed '/' with
+    | None -> Some ""
+    | Some 0 -> Some "/"
+    | Some i ->
+        let parent = String.sub trimmed 0 i in
+        let rec strip_parent j =
+          if j > 1 && parent.[j - 1] = '/' then strip_parent (j - 1)
+          else j
+        in
+        Some (String.sub parent 0 (strip_parent (String.length parent)))
 
-(* append_rule_line + append_locked_line (amend.rs): advisory
-   lock via lockf(F_LOCK) held across read-check-append. *)
+(* read_to_string rejects invalid UTF-8 (io InvalidData). *)
+let valid_utf8 s =
+  let n = String.length s in
+  let cont i = i < n && Char.code s.[i] land 0xC0 = 0x80 in
+  let rec go i =
+    if i >= n then true
+    else
+      let c = Char.code s.[i] in
+      if c < 0x80 then go (i + 1)
+      else if c >= 0xC2 && c <= 0xDF then cont (i + 1) && go (i + 2)
+      else if c = 0xE0 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0xA0
+        && Char.code s.[i + 1] <= 0xBF
+        && cont (i + 2) && go (i + 3)
+      else if c = 0xED then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x80
+        && Char.code s.[i + 1] <= 0x9F
+        && cont (i + 2) && go (i + 3)
+      else if c >= 0xE1 && c <= 0xEF then
+        cont (i + 1) && cont (i + 2) && go (i + 3)
+      else if c = 0xF0 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x90
+        && Char.code s.[i + 1] <= 0xBF
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c = 0xF4 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x80
+        && Char.code s.[i + 1] <= 0x8F
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c >= 0xF1 && c <= 0xF3 then
+        cont (i + 1) && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else false
+  in
+  go 0
+
+(* append_locked_line (amend.rs): open create+read+append,
+   advisory lock held across seek/read/check/append; each
+   step has its own AmendError variant. *)
+let append_locked_line policy_path line =
+  let open_result =
+    try
+      Ok
+        (Unix.openfile policy_path
+           [ Unix.O_RDWR; Unix.O_CREAT; Unix.O_APPEND ]
+           0o666)
+    with Unix.Unix_error (error, _, _) ->
+      Error
+        (Open_policy_file
+           { path = policy_path; source = io_error_display error })
+  in
+  match open_result with
+  | Error _ as e -> e
+  | Ok fd ->
+      let finish result =
+        (try Unix.close fd with _ -> ());
+        result
+      in
+      let lock_result =
+        try
+          Unix.lockf fd Unix.F_LOCK 0;
+          Ok ()
+        with Unix.Unix_error (error, _, _) ->
+          Error
+            (Lock_policy_file
+               { path = policy_path; source = io_error_display error })
+      in
+      (match lock_result with
+       | Error _ as e -> finish e
+       | Ok () -> (
+           let seek_result =
+             try
+               ignore (Unix.lseek fd 0 Unix.SEEK_SET);
+               Ok ()
+             with Unix.Unix_error (error, _, _) ->
+               Error
+                 (Seek_policy_file
+                    { path = policy_path; source = io_error_display error })
+           in
+           match seek_result with
+           | Error _ as e -> finish e
+           | Ok () -> (
+               let read_result =
+                 try
+                   let buf = Buffer.create 1024 in
+                   let chunk = Bytes.create 4096 in
+                   let rec loop () =
+                     let read = Unix.read fd chunk 0 (Bytes.length chunk) in
+                     if read > 0 then begin
+                       Buffer.add_subbytes buf chunk 0 read;
+                       loop ()
+                     end
+                   in
+                   loop ();
+                   let contents = Buffer.contents buf in
+                   if valid_utf8 contents then Ok contents
+                   else
+                     Error
+                       (Read_policy_file
+                          { path = policy_path;
+                            source = "stream did not contain valid UTF-8" })
+                 with Unix.Unix_error (error, _, _) ->
+                   Error
+                     (Read_policy_file
+                        { path = policy_path;
+                          source = io_error_display error })
+               in
+               match read_result with
+               | Error _ as e -> finish e
+               | Ok contents ->
+                   (* str::lines strips a trailing \r per line. *)
+                   let existing_lines =
+                     List.map
+                       (fun existing ->
+                         let len = String.length existing in
+                         if len > 0 && existing.[len - 1] = '\r' then
+                           String.sub existing 0 (len - 1)
+                         else existing)
+                       (String.split_on_char '\n' contents)
+                   in
+                   if List.mem line existing_lines then finish (Ok ())
+                   else
+                     let payload =
+                       (if
+                          contents <> ""
+                          && contents.[String.length contents - 1] <> '\n'
+                        then "\n"
+                        else "")
+                       ^ line ^ "\n"
+                     in
+                     let write_result =
+                       try
+                         let rec write_all offset =
+                           if offset < String.length payload then
+                             let written =
+                               Unix.write_substring fd payload offset
+                                 (String.length payload - offset)
+                             in
+                             write_all (offset + written)
+                         in
+                         write_all 0;
+                         Ok ()
+                       with Unix.Unix_error (error, _, _) ->
+                         Error
+                           (Write_policy_file
+                              { path = policy_path;
+                                source = io_error_display error })
+                     in
+                     finish write_result)))
+
+(* append_rule_line (amend.rs): create_dir is single-level;
+   AlreadyExists (even a plain file) proceeds to the open,
+   a missing grandparent is CreatePolicyDir, never a
+   recursive mkdir. *)
 let append_rule_line policy_path rule =
   match parent_dir policy_path with
   | None -> Error (Missing_parent policy_path)
   | Some dir -> (
-      (* create_dir_all (amend.rs appends_rule_and_creates_
-         directories): nested policy dirs are created whole. *)
-      let mkdir_result =
-        let rec mkdir_p path =
-          if path = "/" || path = "." || Sys.file_exists path then Ok ()
-          else
-            match parent_dir path with
-            | Some parent -> (
-                match mkdir_p parent with
-                | Error _ as e -> e
-                | Ok () -> (
-                    try
-                      Unix.mkdir path 0o777;
-                      Ok ()
-                    with
-                    | Unix.Unix_error (Unix.EEXIST, _, _) -> Ok ()
-                    | Unix.Unix_error (e, _, _) ->
-                        Error
-                          (Create_policy_dir
-                             { dir = path; source = Unix.error_message e })))
-            | None -> Ok ()
-        in
-        mkdir_p dir
+      let create_result =
+        try
+          Unix.mkdir dir 0o777;
+          Ok ()
+        with
+        | Unix.Unix_error (Unix.EEXIST, _, _) -> Ok ()
+        | Unix.Unix_error (error, _, _) ->
+            Error
+              (Create_policy_dir { dir; source = io_error_display error })
       in
-      match mkdir_result with
+      match create_result with
       | Error _ as e -> e
-      | Ok () -> (
-          let lock_fd =
-            try
-              Some
-                (Unix.openfile policy_path
-                   [ Unix.O_RDWR; Unix.O_CREAT ] 0o666)
-            with _ -> None
-          in
-          (match lock_fd with
-           | Some fd -> (try Unix.lockf fd Unix.F_LOCK 0 with _ -> ())
-           | None -> ());
-          let unlock () =
-            match lock_fd with
-            | Some fd ->
-                (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
-                Unix.close fd
-            | None -> ()
-          in
-          let contents =
-            try
-              let ic = open_in_bin policy_path in
-              let len = in_channel_length ic in
-              let s = really_input_string ic len in
-              close_in ic;
-              Ok s
-            with
-            | Sys_error _ when not (Sys.file_exists policy_path) -> Ok ""
-            | Sys_error msg ->
-                Error (Read_policy_file { path = policy_path; source = msg })
-          in
-          match contents with
-          | Error _ as e -> e
-          | Ok contents ->
-              if List.mem rule (String.split_on_char '\n' contents) then
-                (unlock (); Ok ())
-              else
-                try
-                  let oc =
-                    open_out_gen
-                      [ Open_append; Open_creat; Open_binary ]
-                      0o666 policy_path
-                  in
-                  if contents <> "" && contents.[String.length contents - 1] <> '\n'
-                  then output_char oc '\n';
-                  output_string oc (rule ^ "\n");
-                  close_out oc;
-                  unlock ();
-                  Ok ()
-                with Sys_error msg ->
-                  Error
-                    (Write_policy_file { path = policy_path; source = msg })))
+      | Ok () -> append_locked_line policy_path rule)
 
 let blocking_append_allow_prefix_rule ~policy_path prefix =
   if prefix = [] then Error Empty_prefix

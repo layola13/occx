@@ -7315,3 +7315,85 @@ blocked.  Remaining absent-by-name: network-proxy 5,
 execpolicy parser/amend residual, mxc 2; linux bwrap.rs
 filesystem-arg helpers cleared, guardian absent-by-name 0,
 plan-only 0.  No push (integrator).
+
+## Completeness deepening round 52: execpolicy parser/amend/error (2026-12-25)
+
+Census at dde84f3b vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Guardian absent-by-name stays 0 (since
+round 43); this round clears the residual ledger's execpolicy
+parser/amend entry, embodied semantic 1:1 under upstream
+names in codex_execpolicy_parser_amend_semantics.ml
+(semantic name, 705 lines): 54 bodies -- parser.rs
+PolicyParser::{default,new,parse,build},
+PolicyBuilder::{new,add_rule,add_network_rule,
+add_host_executable,add_pending_example_validation,
+validate_pending_examples_from,build},
+PendingExampleValidation, parse_pattern,
+parse_pattern_token, parse_examples,
+parse_literal_absolute_path, validate_host_executable_name,
+parse_network_rule_decision, attach_validation_location,
+parse_example, parse_string_example, parse_list_example,
+policy_builder, policy_builtins::{prefix_rule,network_rule,
+host_executable}, dialect f-string enable, globals registry,
+eval_module wrapper (29); amend.rs AmendError Display (12
+arms), blocking_append_allow_prefix_rule,
+blocking_append_network_rule, append_rule_line,
+append_locked_line (16); error.rs Error Display (2 arms),
+Error::location, error_location_from_file_span (4); lib.rs
+re-export registry, main.rs Cli parse + dispatch (3); shlex
+split/join (2).  54 negative/constraint probes, all pass;
+platform_verified = false.
+
+Production deviations fixed in codex_execpolicy, all found
+by adversarial probes: host_executable name "." / ".."
+accepted where Path components/file_name reject both;
+shlex example splitting missed char::is_whitespace
+separators beyond ASCII space/tab/newline (VT/FF/NBSP now
+split) and accepted a trailing backslash shlex rejects;
+builtin calls silently ignored unknown/duplicate keywords,
+extra positionals, a non-bool canonical_matching, and a
+missing host_executable paths argument; amend created
+policy directories recursively where upstream create_dir is
+single-level (missing grandparent is CreatePolicyDir, never
+mkdir -p -- this supersedes the round-459 unit-scan note,
+whose upstream test only ever creates one level under an
+existing temp dir), treated a bare file name as
+MissingParent and "/" as a directory (Path::parent is ""
+and None), deduped without str::lines CR stripping, read
+invalid UTF-8 where read_to_string fails, classified open
+failures as read failures, swallowed lock failures, and
+rendered io errors without "(os error N)"; serde_json \b /
+\f short escapes missing from amend rendering;
+example-validation locations always claimed column 1.
+Registered residual: starlark call-error wording, location
+end span, AbsolutePathBuf normalization, shlex double-quote
+backslash/comment handling, SerializePrefix/
+SerializeNetworkRule/PolicyMetadata arms (unreachable /
+dead upstream).
+
+Negative interception probes expanded 19 to 33 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+/etc and /usr writes, hardlink and rename-to-host escapes,
+cp/dd overwrite of a host file, .git file delete, .codex
+subdir creation, .agents file truncate, excluded-/tmp
+write, connect to a host loopback listener, IPv6 egress,
+hostname change (no uts unshare upstream; capability check
+is the interception), and host pid invisibility under
+--unshare-pid, on top of the round-49/50 nineteen.  All 33
+blocked in this VM under the labelled proc-omitted variant
+(nested VM refuses the /proc mount);
+environment-unavailable stays an explicit skip, never a
+pass, and platform_verified stays false.  Actions upstream
+permits inside the private namespaces (tmpfs mount, chroot)
+are not asserted blocked; upstream allowances stay
+labelled, never tightened.  ococ overlap registered only:
+no ococ execpolicy or sandbox-probe code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox52 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r52 selftest exe green; selftest
+453 checks, all pass (450 + 3 new), interception probes
+still blocked.  Remaining absent-by-name: network-proxy 5,
+mxc 2; execpolicy parser/amend residual cleared, guardian
+absent-by-name 0, plan-only 0.  No push (integrator).

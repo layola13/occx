@@ -3227,6 +3227,9 @@ let () =
      let case name seed append expected =
        let dir = Filename.concat base name in
        let path = Filename.concat (Filename.concat dir "rules") "default.rules" in
+       (* Upstream appends under an existing temp dir and
+          create_dir makes only rules/ (single level). *)
+       mkdir_p dir;
        (match seed with
        | Some s ->
            mkdir_p (Filename.dirname path);
@@ -16262,7 +16265,7 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
   check "interception probes not platform verified round49"
     (not Codex_sandbox_negative_interception_probes.platform_verified
-     && List.length suite49.probes = 19
+     && List.length suite49.probes = 33
         || suite49.variant
            = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16285,7 +16288,7 @@ let () =
      && not Sc.platform_verified);
   check "sandbox negative interception probes expanded round50"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 19
+     && List.length suite49.probes = 33
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16314,6 +16317,29 @@ let () =
      | [ { Codex_bwrap.op = Codex_bwrap.Tmpfs (Some 0); _ };
          { Codex_bwrap.op = Codex_bwrap.Remount_read_only; _ } ] -> true
      | _ -> false);
+
+  (* --- round52 execpolicy parser/amend + interception --- *)
+  let module Pa = Codex_execpolicy_parser_amend_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Pa.probe_passed then
+        Printf.printf "  execpolicy parser/amend probe FAILED: %s\n"
+          probe.Pa.probe_name)
+    Pa.negative_probes;
+  check "execpolicy parser/amend negative probes round52"
+    (List.for_all
+       (fun probe -> probe.Pa.probe_passed)
+       Pa.negative_probes
+     && Pa.negative_probes_pass);
+  check "execpolicy parser/amend counts round52"
+    (Pa.deepened_count = 54
+     && List.length Pa.negative_probes = 54
+     && not Pa.platform_verified);
+  check "sandbox negative interception probes expanded round52"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     && List.length suite49.probes = 33
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;

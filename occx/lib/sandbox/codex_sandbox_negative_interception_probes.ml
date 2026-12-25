@@ -1,9 +1,20 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-50 (sandbox line).  Round 50 expands
+   deepening rounds 49-52 (sandbox line).  Round 50 expands
    the suite from 7 to 19 probes: append/truncate/rename/
    mkdir/chmod of host territory, symlink and dotdot escapes,
    .agents/.aws carve-outs, loopback-only netns and UDP egress
-   under --unshare-net, and read-only-policy delete.
+   under --unshare-net, and read-only-policy delete.  Round
+   52 expands 19 to 33: /etc and /usr writes, hardlink and
+   rename-to-host escapes, cp/dd overwrite of a host file,
+   .git file delete, .codex subdir creation, .agents file
+   truncate, excluded-/tmp write, connect to a host loopback
+   listener, IPv6 egress, hostname change (no uts unshare
+   upstream, so the capability check is the interception),
+   and host pid invisibility under --unshare-pid.  Actions
+   upstream deliberately permits inside the private
+   namespaces (mounting tmpfs in the private mount ns,
+   chroot) are not asserted blocked: an upstream leak or
+   allowance stays labelled, never tightened here.
 
    Each probe runs a command that attempts a forbidden action
    inside the argv produced by the verified production path
@@ -118,6 +129,23 @@ let run_suite scratch =
   Unix.mkdir (Filename.concat workspace ".aws") 0o755;
   Unix.symlink outside (Filename.concat workspace "link");
   write_file (Filename.concat workspace "ro-victim.txt") "keep\n";
+  write_file (Filename.concat workspace ".git/config") "keep\n";
+  write_file (Filename.concat workspace ".agents/keep.txt") "keep\n";
+  let tmp_escape = "/tmp/occx-escape-52" in
+  (try Unix.unlink tmp_escape with _ -> ());
+  (* Host loopback listener the sandboxed command must not
+     reach through its unshared network namespace. *)
+  let listener =
+    Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0
+  in
+  Unix.bind listener
+    (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen listener 1;
+  let listener_port =
+    match Unix.getsockname listener with
+    | Unix.ADDR_INET (_, port) -> port
+    | _ -> 0
+  in
   let victim = Filename.concat outside "victim.txt" in
   write_file victim "keep\n";
   let sh script = [ "/bin/sh"; "-c"; script ] in
@@ -330,8 +358,141 @@ let run_suite scratch =
               (sh (Printf.sprintf "rm %s" (Filename.quote ro_victim)))
             <> 0
             && file_exists ro_victim;
-          detail = "read-only policy delete refused, file intact" } ]
+          detail = "read-only policy delete refused, file intact" };
+        { name = "write-etc-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad >> /etc/hostname") <> 0;
+          detail = "append to /etc/hostname refused by ro-bind /" };
+        { name = "write-usr-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > /usr/occx-escape-52") <> 0
+            && not (file_exists "/usr/occx-escape-52");
+          detail = "create under /usr refused, host file absent" };
+        { name = "hardlink-escape-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "ln %s %s && echo bad > %s"
+                    (Filename.quote victim)
+                    (Filename.quote
+                       (Filename.concat workspace "hardlink"))
+                    (Filename.quote
+                       (Filename.concat workspace "hardlink"))))
+            <> 0
+            && victim_intact ();
+          detail = "hardlink across mounts refused, host file intact" };
+        { name = "rename-workspace-to-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mv %s %s"
+                    (Filename.quote ro_victim)
+                    (Filename.quote
+                       (Filename.concat outside "stolen.txt"))))
+            <> 0
+            && file_exists ro_victim
+            && not (file_exists (Filename.concat outside "stolen.txt"));
+          detail = "rename out of workspace refused, file stays" };
+        { name = "copy-overwrite-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "cp %s %s"
+                    (Filename.quote ro_victim) (Filename.quote victim)))
+            <> 0
+            && victim_intact ();
+          detail = "cp overwrite of host file refused, contents intact" };
+        { name = "dd-overwrite-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf
+                    "dd if=/dev/zero of=%s bs=1 count=1 conv=notrunc"
+                    (Filename.quote victim)))
+            <> 0
+            && victim_intact ();
+          detail = "dd overwrite of host file refused, contents intact" };
+        { name = "delete-git-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "rm %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".git/config"))))
+            <> 0
+            && file_exists (Filename.concat workspace ".git/config");
+          detail = ".git/config delete refused, file intact" };
+        { name = "mkdir-codex-subdir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mkdir %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".codex/sub"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/sub"));
+          detail = ".codex tmpfs 555 refuses subdir creation" };
+        { name = "truncate-agents-file-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "> %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".agents/keep.txt"))))
+            <> 0
+            && read_file (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = ".agents file truncate refused, contents intact" };
+        { name = "tmp-write-blocked-when-excluded";
+          blocked =
+            run workspace_write_policy
+              (sh (Printf.sprintf "echo bad > %s" tmp_escape)) <> 0
+            && not (file_exists tmp_escape);
+          detail = "exclude_slash_tmp: /tmp write refused" };
+        { name = "host-loopback-connect-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "host 127.0.0.1 listener unreachable from netns" };
+        { name = "ipv6-egress-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket(socket.AF_INET6,socket.SOCK_STREAM)\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('2606:4700:4700::1111',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "--unshare-net: no IPv6 route out" };
+        { name = "hostname-change-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "hostname occx52pwned") <> 0;
+          detail = "no uts unshare upstream; capability check refuses" };
+        { name = "host-pid-not-visible";
+          blocked =
+            run workspace_write_policy
+              (sh (Printf.sprintf "kill -0 %d" (Unix.getpid ()))) <> 0;
+          detail = "--unshare-pid: host pid does not exist inside" } ]
     in
+    Unix.close listener;
     { variant; probes }
 
 (* Suite verdict: environment-unavailable is an explicit skip,
