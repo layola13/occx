@@ -165,15 +165,18 @@ let formatted_truncate_text content policy =
     content
   else format_truncated_text content policy []
 
-(* approx_tokens_from_byte_count_i64: non-positive is 0, the
-   count saturates at i64::MAX. *)
+(* approx_tokens_from_byte_count_i64: non-positive is 0;
+   otherwise the full i64 byte count converts through the
+   u64 approx count (ceil bytes / ratio) before the i64
+   cast, so counts above the OCaml int range keep their
+   magnitude instead of being capped before dividing. *)
 let approx_tokens_from_byte_count_i64 bytes =
   if bytes <= 0L then 0L
   else begin
-    let as_int =
-      if bytes > Int64.of_int max_int then max_int else Int64.to_int bytes
-    in
-    S.approx_tokens_from_byte_count as_int
+    let ratio = Int64.of_int S.approx_bytes_per_token in
+    let quotient = Int64.div bytes ratio in
+    if Int64.rem bytes ratio = 0L then quotient
+    else Int64.add quotient 1L
   end
 
 (* ================================================================== *)
@@ -506,8 +509,43 @@ let call_tool_result_to_json result =
   in
   J.Obj fields
 
+(* serde_json::to_string over Value content respells numbers
+   (1e2 -> 100.0, 1.50 -> 1.5, -0 -> 0); normalize before
+   printing so lengths and preview text match the Value
+   serializer, as serialized_json_bytes already does. *)
 let call_tool_result_serialized result =
-  J.to_string (call_tool_result_to_json result)
+  J.to_string (S.normalize_value_numbers (call_tool_result_to_json result))
+
+(* floor (a * b / divisor) for positive a, b, divisor in
+   OCaml int range, computed bit by bit over b with an
+   Int64 remainder so the product never wraps: upstream
+   scales the preview budget with saturating_mul, and a
+   wrapping product here would shrink the budget to a
+   wrong (possibly negative) value at large budgets. *)
+let mul_div_floor a b divisor =
+  let a64 = Int64.of_int a in
+  let divisor64 = Int64.of_int divisor in
+  let quotient = ref 0L in
+  let remainder = ref 0L in
+  for bit = 61 downto 0 do
+    (* Double the accumulated value quotient * divisor +
+       remainder; remainder < divisor <= max_int, so the
+       doubled remainder fits Int64. *)
+    let doubled = Int64.mul !remainder 2L in
+    quotient :=
+      Int64.add (Int64.mul !quotient 2L) (Int64.div doubled divisor64);
+    remainder := Int64.rem doubled divisor64;
+    if b land (1 lsl bit) <> 0 then begin
+      quotient := Int64.add !quotient (Int64.div a64 divisor64);
+      remainder := Int64.add !remainder (Int64.rem a64 divisor64);
+      if !remainder >= divisor64 then begin
+        quotient := Int64.add !quotient 1L;
+        remainder := Int64.sub !remainder divisor64
+      end
+    end
+  done;
+  if !quotient > Int64.of_int max_int then max_int
+  else Int64.to_int !quotient
 
 (* without_auth_challenge: drop the mcp/www_authenticate key
    from an object _meta; borrowed (unchanged) otherwise. The
@@ -664,7 +702,7 @@ let truncate_mcp_tool_result result max_bytes =
       else begin
         preview_budget :=
           min
-            (!preview_budget * max_bytes / truncated_len)
+            (mul_div_floor !preview_budget max_bytes truncated_len)
             (!preview_budget - 1);
         loop ()
       end

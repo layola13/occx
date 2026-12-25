@@ -236,7 +236,9 @@
   codex_provider_ollama_execution_semantics
   codex_provider_lmstudio_execution_semantics
   codex_provider_string_utilities_execution_semantics
-  codex_provider_json_cache_utilities_execution_semantics))
+  codex_provider_json_cache_utilities_execution_semantics
+  codex_provider_stream_parser_execution_semantics
+  codex_provider_output_truncation_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

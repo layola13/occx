@@ -8495,3 +8495,62 @@ only: shaping from Codex_string_truncation, Codex_json and
 Codex_json_cache_utilities, and the config partition copy of
 several utils crates; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 59: stream-parser + output-truncation execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_stream_parser_execution_semantics 507,
+codex_provider_output_truncation_execution_semantics 610)
+transcribe the executing layer earlier rounds left as shaping
+over supplied chunks/items — utils/stream-parser whole
+(inline hidden-tag pending/active state driven per push with
+partial open/close suffix holds, complete-shorter-opener
+activation, every char-boundary split sweep, citation wrapper,
+tagged-line detection with Unicode-whitespace slugs and
+per-parse segment merging, proposed-plan last-block extract,
+assistant citation-then-plan ordering with finish flush order,
+UTF-8 rollback retaining pre-push pending and the
+valid_up_to/error_len table) plus utils/output-truncation
+whole (ErrorContextBudget charged across successive errors,
+policy mul/budget conversions, formatted header line counts,
+mixed-item budgeting with audio charges and omission order,
+measured charge/metadata retention, boundary normalize/remap
+through truncation edits and merged-text join offsets, MCP
+preview loop with plain vs rich preview, auth-challenge
+stripping, resource-link half-budget admission and
+escape-driven rescaling).  58+56 registry entries.
+Production deviations fixed: call_tool_result_serialized in
+Codex_output_truncation_budget now respells Value numbers as
+serde does (1e2 -> 100.0, 1.50 -> 1.5, -0 -> 0; raw spelling
+was emitted, skewing MCP preview lengths and text);
+approx_tokens_from_byte_count_i64 converts the full i64 byte
+count instead of capping at the OCaml int max before dividing
+(i64::MAX now yields 2305843009213693952); the MCP preview
+rescaling multiplies through an exact mul_div_floor instead of
+a wrapping int product (upstream saturating_mul).  DEMO
+web_search/default tool supply and the permissions bridge
+untouched.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider59 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r59
+(provider selftest target) passes; codex_provider_selftest
+696 ok lines, all self-checks passed (2 new: stream parser
+per-push state/boundary sweep/utf8 rollback; output
+truncation budget/boundaries/mcp preview + number
+respelling).  The shared /tmp tmpfs was full from other
+lines' leftovers (r33 checks hardcode /tmp paths), so the
+green run executed under a private tmpfs mount over /tmp;
+with the full shared /tmp the same binary fails only those
+two r33 checks.  Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum field
+types remain Codex_json.t at the JSON boundary (duplicate
+object keys and out-of-range float spellings stay
+shape-level); parser/budget state primitives are host
+callbacks with the same ordering.  Overlap registered only:
+shaping from Codex_assistant_stream_parsing,
+Codex_output_truncation_budget, Codex_string_truncation and
+Codex_json; nothing replaced.  ococ overlap unchanged.

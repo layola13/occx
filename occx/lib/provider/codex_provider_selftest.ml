@@ -18590,6 +18590,21 @@ let () =
      = "\"a\\u{85}b\""
      && X.production_agrees () && X.registry_count = 56);
 
+  check "r59 stream parser execution"
+    (let module X =
+       P.Codex_provider_stream_parser_execution_semantics
+     in
+     X.production_agrees () && X.registry_count = 58);
+
+  check "r59 output truncation execution"
+    (let module X =
+       P.Codex_provider_output_truncation_execution_semantics
+     in
+     let module B = P.Codex_output_truncation_budget in
+     B.approx_tokens_from_byte_count_i64 Int64.max_int
+     = 2305843009213693952L
+     && X.production_agrees () && X.registry_count = 56);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
