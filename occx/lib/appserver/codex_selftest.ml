@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2478 && V.blocked_count = 941
+     (V.consistent_count = 2528 && V.blocked_count = 891
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -24457,6 +24457,188 @@ for line in sys.stdin:
       && T.search_permission_calls = 3
       && T.search_permission_mid_turn_sandbox = "dangerFullAccess"
       && not T.search_permission_applies_mid_turn));
+
+
+  (* deepening round 47: command/exec + config server + fs *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_command_exec_config_server_fs_semantics
+   in
+   check_eq "deepening47 modules transcribed" "3"
+     (string_of_int (List.length T.transcribed_modules));
+   check "command exec buffered terminate cap streaming gates"
+     (T.buffered_compatibility_response = (0, "legacy-out", "legacy-err")
+      && T.terminate_response_empty && T.terminated_exit_nonzero
+      && T.terminated_streams = ("", "")
+      && not
+           (T.streaming_admitted ~process_id:None ~tty:false
+              ~stream_stdin:false ~stream_stdout_stderr:true)
+      && T.streaming_admitted ~process_id:(Some "p") ~tty:false
+           ~stream_stdin:false ~stream_stdout_stderr:true
+      && T.streaming_admitted ~process_id:None ~tty:false
+           ~stream_stdin:false ~stream_stdout_stderr:false
+      && T.non_streaming_cap_response = (0, "abcde", "uvwxy")
+      && T.cap_stream ~cap:(Some 5) "abcdefghij" = ("abcde", true)
+      && T.cap_stream ~cap:None "abc" = ("abc", false)
+      && T.streaming_cap_delta = ("stream-cap-1", "stdout", "abcde", true)
+      && T.streaming_final_response = ("", "")
+      && T.streaming_terminated_exit_nonzero);
+   check "command exec pipe tty resize connection scope"
+     (T.pipe_start_deltas
+      = [ ("stdout", "out-start\n"); ("stderr", "err-start\n") ]
+      && T.pipe_echo_deltas
+         = [ ("stdout", "out:hello\n"); ("stderr", "err:hello\n") ]
+      && T.pipe_final_response = (0, "", "")
+      && T.tty_implies_streaming ~tty:true ~stream_stdin:false
+           ~stream_stdout_stderr:false
+         = (true, true)
+      && T.tty_probe_output = "tty\n" && T.tty_echo_output = "echo:world\n"
+      && T.tty_size_line ~label:"start" T.tty_initial_size
+         = "start:31 101\n"
+      && T.tty_size_line ~label:"after" T.tty_resized_size
+         = "after:45 132\n"
+      && T.cross_connection_terminate_error
+         = "no active command/exec for process id \"shared-process\""
+      && not T.cross_connection_terminate_kills
+      && T.disconnect_terminates_owned_process
+      && T.other_connection_observes_nothing);
+   check "command exec patch profile deny proxy workspace roots"
+     (T.apply_patch_preserves ~server_env:(Some "1")
+        ~request_env:(Some "0")
+      && T.apply_patch_file_after = "after\r\n"
+      && T.permission_profile_response = (0, "profile", "")
+      && T.managed_deny_outcome T.Read_only_sandbox_managed_path
+         = T.Denied_nonzero_no_secret
+      && T.managed_deny_outcome T.Read_only_sandbox_user_path
+         = T.Allowed_user_secret
+      && T.managed_deny_error_contains
+           (T.managed_deny_outcome T.Danger_full_access_managed_path)
+         = Some "invalid sandbox policy"
+      && T.managed_deny_error_contains
+           (T.managed_deny_outcome
+              T.Workspace_write_nested_managed_path)
+         = Some "invalid sandbox policy"
+      && T.managed_deny_error_contains
+           (T.managed_deny_outcome T.Nested_profile_managed_path)
+         = Some "invalid permission profile"
+      && T.network_proxy_active ~selected_profile:"networked"
+           ~default_profile:None
+         = "1"
+      && T.network_proxy_active ~selected_profile:"read-only"
+           ~default_profile:(Some "networked")
+         = "unset"
+      && List.length T.project_workspace_cases = 4
+      && T.workspace_write_extra_file T.Explicit_roots = Some "allowed"
+      && T.workspace_write_extra_file T.Symlinked_codex_home
+         = Some "allowed"
+      && T.workspace_write_extra_file T.Symlinked_home = Some "allowed"
+      && T.workspace_write_extra_file T.Configured_root = None
+      && T.workspace_write_project_file T.Configured_root = "edited"
+      && T.workspace_write_private_file T.Symlinked_home = "original"
+      && not (T.workspace_write_config_created T.Symlinked_codex_home)
+      && T.project_roots_outcome T.Local_core
+         = (0, "child", "original", "original")
+      && T.project_roots_outcome T.Exec_server
+         = (0, "child", "original", "original"));
+   check "config server startup workspace messages discovery"
+     (List.length T.startup_cases = 4
+      && List.for_all
+           (fun c ->
+             T.startup_bundle_requests c = 1
+             && T.startup_model_provider c = "company")
+           T.startup_cases
+      && T.managed_instructions
+         = [ "Company defaults"; "Company requirements" ]
+      && T.bundle_allows_company T.Gateway
+      && not (T.bundle_allows_company T.Config_server)
+      && T.workspace_messages_error T.Config_server
+         = ( "chatgpt authentication required to read workspace messages",
+             None )
+      && T.workspace_messages_error T.Gateway
+         = ( "Sign in to the management gateway to read announcements",
+             Some "organizationMessageLoadFailed" )
+      && T.discovery_failure_data
+         = ("cloudConfigBundle", "Internal", "OAuth discovery failed")
+      && T.discovery_failure_bundle_requests = 0
+      && T.discovery_failure_telemetry_requests = 0
+      && T.discovery_recovery_anonymous
+      && T.discovery_recovery_provider = "company");
+   check "config server cache saved provider stdin token matrix"
+     (T.bundle_survives_login_logout && T.restart_bundle_requests = 1
+      && T.restart_resumed_provider = "company"
+      && T.provider_list_default = "gateway"
+      && T.provider_list_can_change_default
+      && T.provider_list_ids false = [ "company"; "gateway" ]
+      && T.provider_list_ids true = [ "company"; "gateway" ]
+      && T.provider_after_restart = "company"
+      && List.length T.stdin_token_cases = 6
+      && not (T.stdin_token_loads_policy T.Personal_skips_policy)
+      && T.stdin_token_loads_policy T.Enterprise_loads_policy
+      && T.stdin_token_loads_policy T.Unbound_account_loads_policy
+      && T.stdin_token_loads_policy T.Unknown_plan_loads_policy
+      && not
+           (T.stdin_token_loads_policy
+              T.Mismatched_account_never_registers)
+      && T.stdin_token_loads_policy
+           T.Stdin_close_cancels_pending_policy
+      && T.stdin_token_registers T.Personal_skips_policy
+      && not (T.stdin_token_registers T.Mismatched_account_never_registers)
+      && T.stdin_token_mismatch_requests = 0
+      && not T.stdin_token_writes_auth_json);
+   check "fs copy gates watch shape production copy"
+     (T.fs_copy_decision ~source:T.Directory ~recursive:false
+        ~destination_in_source:false
+      = T.Reject_requires_recursive
+      && T.fs_copy_decision ~source:T.Directory ~recursive:true
+           ~destination_in_source:true
+         = T.Reject_descendant
+      && T.fs_copy_decision ~source:T.Directory ~recursive:true
+           ~destination_in_source:false
+         = T.Copy_tree
+      && T.fs_copy_decision ~source:T.Special_file ~recursive:false
+           ~destination_in_source:false
+         = T.Reject_special_file
+      && T.fs_copy_tree_entry_decision T.Special_file
+         = T.Ignore_special_file
+      && T.fs_copy_tree_entry_decision T.Symlink = T.Copy_symlink
+      && T.fs_watch_response_fields = [ "watchId"; "path" ]
+      && T.fs_unwatch_stops_notifications
+      && (let base =
+            Filename.concat test_home
+              (Printf.sprintf "deep47-%d" (Unix.getpid ()))
+          in
+          let src = Filename.concat base "source" in
+          let nested = Filename.concat src "nested" in
+          let dst = Filename.concat base "copied" in
+          Proc.mkdir_p nested;
+          Proc.write_file_bytes (Filename.concat src "note.txt") "hello";
+          Unix.symlink "nested" (Filename.concat src "nested-link");
+          Unix.mkfifo (Filename.concat src "named-pipe") 0o644;
+          let rejected msg f =
+            try
+              f ();
+              false
+            with Proc.Fs_copy_reject m -> m = msg
+          in
+          rejected T.fs_copy_requires_recursive_error (fun () ->
+              Proc.fs_copy ~recursive:false src
+                (Filename.concat base "dest"))
+          && rejected T.fs_copy_descendant_error (fun () ->
+                 Proc.fs_copy ~recursive:true src
+                   (Filename.concat nested "copy"))
+          && rejected T.fs_copy_special_error (fun () ->
+                 Proc.fs_copy ~recursive:false
+                   (Filename.concat src "named-pipe")
+                   (Filename.concat base "fifo-copy"))
+          && (Proc.fs_copy ~recursive:true src dst;
+              Proc.read_file_bytes (Filename.concat dst "note.txt")
+              = "hello"
+              && (Unix.lstat (Filename.concat dst "nested-link"))
+                   .Unix.st_kind
+                 = Unix.S_LNK
+              && Unix.readlink (Filename.concat dst "nested-link")
+                 = "nested"
+              && not (Sys.file_exists (Filename.concat dst "named-pipe"))))));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

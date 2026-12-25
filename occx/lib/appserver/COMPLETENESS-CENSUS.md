@@ -618,3 +618,30 @@ thread/compact/start parses threadId before lookup (malformed id
 reports invalid-thread-id, not thread-not-found).  Live model
 turns, compaction execution, subagent sessions, search endpoints
 and rollout persistence stay behind these decisions.
+Deepening round 47 (command/exec, config server, fs; appserver
+round46 dispatch): executable decision core for all 22 blocked
+command_exec.rs, all 21 blocked config_server_tests.rs and all
+7 blocked fs.rs entries in
+`codex_appserver_command_exec_config_server_fs_semantics.ml`
+(buffered/terminate/cap/streaming gates, pipe and tty sessions
+with resize, connection-scoped process ids, apply_patch CRLF
+preservation, permission-profile and managed deny-read gates,
+selected network proxy, workspace-write home limits across
+explicit/symlinked/configured roots, cwd project roots on local
+and exec-server routes, bundle fetch-once startup under
+required/default/local-pin policy, workspace-message sign-in
+routing, discovery-failure recovery, login/logout and
+restart/resume cache, saved cloud provider under strict
+gateway, 6-case stdin-token startup matrix, fs/copy recursive/
+descendant/symlink/special-file gates, fs/watch shapes);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 2,478 consistent / 941 blocked
+-> 2,528 consistent / 891 blocked (50 blocked -> consistent, 0
+real differences).  Production deviations fixed: fs/copy now
+honors recursive, rejects descendant and standalone special
+sources, preserves symlinks and ignores special files inside a
+recursive tree (previously every source was copied as a regular
+file); fs/watch now returns the path field.  Live
+process/pty/sandbox/network-proxy execution, HTTPS bundle
+endpoints, auth and kernel file watching stay behind these
+decisions.

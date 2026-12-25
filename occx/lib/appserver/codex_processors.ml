@@ -367,6 +367,56 @@ let fs_error id err =
   if err = Unix.EINVAL then invalid id message
   else [ respond_error id (R.internal_error message) ]
 
+(* fs/copy (fs_processor.rs): directories require recursive,
+   may not be copied into themselves/descendants, symlinks are
+   preserved with literal targets, standalone special files are
+   rejected and special files inside a recursive tree are
+   ignored (deepening47). *)
+exception Fs_copy_reject of string
+
+let fs_copy_normalize path =
+  let n = String.length path in
+  if n > 1 && path.[n - 1] = '/' then String.sub path 0 (n - 1) else path
+
+let rec fs_copy_entry ~top ~recursive src dst =
+  match (Unix.lstat src).Unix.st_kind with
+  | Unix.S_REG -> write_file_bytes dst (read_file_bytes src)
+  | Unix.S_LNK ->
+      (try Sys.remove dst with Sys_error _ -> ());
+      Unix.symlink (Unix.readlink src) dst
+  | Unix.S_DIR ->
+      if top && not recursive then
+        raise
+          (Fs_copy_reject
+             "fs/copy requires recursive: true when sourcePath is a \
+              directory");
+      mkdir_p dst;
+      Array.iter
+        (fun name ->
+          fs_copy_entry ~top:false ~recursive
+            (Filename.concat src name) (Filename.concat dst name))
+        (Sys.readdir src)
+  | _ ->
+      if top then
+        raise
+          (Fs_copy_reject
+             "fs/copy only supports regular files, directories, and \
+              symlinks")
+
+let fs_copy ~recursive src dst =
+  let src_n = fs_copy_normalize src and dst_n = fs_copy_normalize dst in
+  if
+    (Unix.lstat src).Unix.st_kind = Unix.S_DIR
+    && (dst_n = src_n
+       || String.length dst_n > String.length src_n
+          && String.sub dst_n 0 (String.length src_n + 1) = src_n ^ "/")
+  then
+    raise
+      (Fs_copy_reject
+         "fs/copy cannot copy a directory to itself or one of its \
+          descendants");
+  fs_copy_entry ~top:true ~recursive src dst
+
 let fs_dispatch ctx id wire params =
   let path = str_field params "path" in
   match (wire, path) with
@@ -458,9 +508,12 @@ let fs_dispatch ctx id wire params =
       match (str_field params "sourcePath", str_field params "destinationPath") with
       | Some src, Some dst -> (
           try
-            write_file_bytes dst (read_file_bytes src);
+            fs_copy
+              ~recursive:(bool_field params "recursive" = Some true)
+              src dst;
             empty id
           with
+          | Fs_copy_reject message -> invalid id message
           | Unix.Unix_error (err, _, _) -> fs_error id err
           | Sys_error _ -> fs_error id Unix.ENOENT)
       | _ -> invalid id "missing field `sourcePath`/`destinationPath`")
@@ -470,7 +523,9 @@ let fs_dispatch ctx id wire params =
           ~default:(Store.fresh_id ctx.store "watch")
       in
       Hashtbl.replace ctx.watches watch_id path;
-      ok id (J.Object [ ("watchId", J.String watch_id) ])
+      ok id
+        (J.Object
+           [ ("watchId", J.String watch_id); ("path", J.String path) ])
   | "fs/unwatch", _ ->
       (match str_field params "watchId" with
       | Some watch_id -> Hashtbl.remove ctx.watches watch_id

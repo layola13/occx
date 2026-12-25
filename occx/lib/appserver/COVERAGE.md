@@ -6781,3 +6781,55 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 7 new deepening46 pins; full appserver selftest
   1071 checks, 0 failures (dune -j 2, unique build dir and TMPDIR
   under ~/workspace/.tmp-cache/app45).
+
+## Deepening round 47 (command/exec, config server, fs)
+
+- New `codex_appserver_command_exec_config_server_fs_semantics.ml`
+  (3 transcribed modules): command/exec buffered compatibility,
+  terminate-without-streams, streaming-requires-processId gate,
+  per-stream output cap buffered and streamed (capReached delta,
+  empty final buffers), pipe start/echo deltas, tty implying
+  streaming with initial size 31x101 and resize to 45x132,
+  connection-scoped process ids (cross-connection terminate
+  error, disconnect kills), apply_patch CRLF preservation
+  against request-env clearing, permission-profile acceptance,
+  managed deny-read matrix (read-only denied, user path allowed,
+  danger/workspace-write invalid sandbox policy, nested profile
+  invalid permission profile), selected-profile network proxy
+  without default reuse, workspace-write home limits in
+  explicit/symlinked-codex-home/symlinked-home/configured-root
+  layouts, cwd-resolved :workspace_roots grants on local-core
+  and exec-server routes; config-server bundle fetched once and
+  applied at startup (required beats thread override, cloud
+  default beats gateway default, local pin names cloud
+  definition), workspace-message sign-in per enrolled service,
+  OAuth discovery 503 failure data with anonymous recovery and
+  otel reload, bundle surviving login/logout and restart/resume
+  under strict config, saved cloud provider list/default across
+  strict gateway restart for cloud and local allowlists, and
+  the 6-case stdin-token matrix (personal skips, enterprise/
+  unbound/unknown load, mismatch rejected pre-request, stdin
+  close cancels pending policy, no auth.json); fs/copy gates
+  and fs/watch directory/file notification shapes.  Live
+  process/pty/sandbox/network-proxy execution, HTTPS bundle
+  endpoints, auth and kernel watching stay behind these
+  decisions.  ococ overlap (command execution and filesystem
+  tools; no app-server command/exec, config-server bundle or
+  fs/copy-watch dispatch) registered only.
+- Production deviations fixed: `fs/copy` now honors
+  `recursive` (directory without it reports "fs/copy requires
+  recursive: true when sourcePath is a directory"), rejects
+  copying a directory into itself/a descendant and standalone
+  special files with upstream wording, preserves symlinks with
+  literal targets and ignores special files inside a recursive
+  tree; previously every source was read and written as a
+  regular file.  `fs/watch` now returns `{watchId, path}`.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,478 consistent / 941 blocked -> 2,528 consistent / 891
+  blocked (22 command_exec + 21 config_server_tests + 7 fs
+  entries blocked -> consistent, 0 real differences).
+- Selftest: 7 new deepening47 pins; full appserver selftest
+  1078 checks, 0 failures (dune -j 2, unique build dir
+  and TMPDIR under ~/workspace/.tmp-cache/app46).
