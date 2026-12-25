@@ -125,7 +125,10 @@ let save_visible_choice question ~fully_seen =
       if not (fully_seen index) then (question, false)
       else
         (match List.nth_opt question.pq_options index with
-         | Some label when String.trim label <> "" ->
+         | Some label
+           when Codex_markdown_table_render.trim_whitespace
+                  label
+                <> "" ->
              ({ question with pq_answer = Draft_choice label }, true)
          | _ -> (question, false))
 
@@ -134,7 +137,10 @@ let save_visible_choice question ~fully_seen =
    an UnreadChoice page saves its visible choice. *)
 let classify_saved_draft ~focus_notes ~draft_text ~answer =
   if focus_notes then
-    if String.trim draft_text = "" then Draft_empty
+    if
+      Codex_markdown_table_render.trim_whitespace draft_text
+      = ""
+    then Draft_empty
     else Draft_freeform
   else answer
 

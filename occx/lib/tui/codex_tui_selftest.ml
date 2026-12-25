@@ -5103,6 +5103,9 @@ let () =
   check "key code dots reader background exit surface"
     Codex_key_code_dots_reader_to_background_exit_surface
     .key_code_dots_reader_background_exit_pin;
+  check "key code background task app tests surface"
+    Codex_key_code_background_task_app_tests_surface
+    .key_code_background_task_app_tests_pin;
   check "key code census registry pins"
     Codex_key_code_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

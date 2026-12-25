@@ -8047,3 +8047,40 @@ check (key code dots reader background exit surface;
 620 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Key-code occurrence round three (tui line, 2026-12-26)
+
+Completeness deepening round sixty.  Next chunk
+embodied: occurrences 1,401..2,100 of the key-event
+branch census in path-component order
+(src/app/tests/background_task_defaults_tests.rs:1246
+KeyCode::Up .. src/app/tests.rs:4419
+KeyCode::Char('x'); Char 243, Enter 182, Esc 117,
+Tab 25, F 25, Up 19, Left 17, Down 15, Right 14,
+Home 10, Backspace 10, End 7, PageUp 6, PageDown 4,
+Modifier 2, BackTab 2, Delete 2) across 48 files in
+codex_key_code_background_task_app_tests_surface
+(833 lines), each entry carrying source, line, variant,
+parenthesised argument and trimmed source line, reusing
+the round fifty-eight semantic category classifier and
+Codex_key.code mapping.  Census registry pins updated:
+embodied 2,100, residual 5,316 of 7,416 (133 embodied
+files; next occurrence src/app/tests.rs:4425
+KeyCode::Char('-')); no cross-track sums.
+
+Production deviations fixed:
+Codex_async_questions_layout_selection_turn_end_surface
+.save_visible_choice and .classify_saved_draft tested
+blankness with OCaml String.trim (ASCII whitespace
+only) -- both now follow
+bottom_pane/async_questions/mod.rs (save_visible_choice
+line 284, save_current_draft line 262), where Rust
+str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides,
+so an NBSP-only option label is not saved as a choice
+and an ideographic-space-only draft classifies Empty
+exactly as upstream.  selftest +1 check (key code
+background task app tests surface; 621 checks ok).
+ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
