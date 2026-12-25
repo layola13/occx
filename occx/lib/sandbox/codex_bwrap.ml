@@ -1152,9 +1152,168 @@ let bundled_bwrap_digest_mismatch_message ~path ~expected_hex ~actual_hex =
 
 (* ---- unreadable globs (bwrap.rs expand_unreadable_globs) ---- *)
 
-(* Glob match with *, ?, [class], and ** crossing directories.
-   Upstream uses the ignore crate's Override matcher; semantics
-   transcribed: * and ? do not cross '/', ** does. *)
+(* Glob match with *, ?, [class], and ** as a full component.
+   Upstream uses the ignore crate's Override matcher (gitignore
+   glob over globset, literal_separator): * and ? do not cross
+   '/', ** crosses only as a whole path component (other
+   consecutive asterisks are regular asterisks, per gitignore),
+   ? and character classes match one Unicode scalar, classes
+   support [!...] negation, ranges, backslash escapes and
+   POSIX classes [[:alpha:]] etc., and an unclosed '[' is a
+   literal (allow_unclosed_class).  Round 66 correction: the
+   previous matcher was byte-wise (? missed multibyte names, a
+   deny-glob fail-open), let ** cross '/' inside a component
+   (tightening beyond upstream), and had no POSIX classes. *)
+
+(* Decode one UTF-8 scalar at [i]; invalid bytes are one unit. *)
+let glob_scalar s i =
+  let n = String.length s in
+  let b = Char.code s.[i] in
+  let cont k =
+    i + k < n && Char.code s.[i + k] land 0xC0 = 0x80
+  in
+  let cp k = Char.code s.[i + k] land 0x3F in
+  if b < 0x80 then (b, 1)
+  else if b land 0xE0 = 0xC0 && b >= 0xC2 && cont 1 then
+    ((b land 0x1F) lsl 6 lor cp 1, 2)
+  else if b land 0xF0 = 0xE0 && cont 1 && cont 2 then
+    ((b land 0x0F) lsl 12 lor (cp 1 lsl 6) lor cp 2, 3)
+  else if b land 0xF8 = 0xF0 && b <= 0xF4 && cont 1 && cont 2 && cont 3
+  then
+    ((b land 0x07) lsl 18 lor (cp 1 lsl 12) lor (cp 2 lsl 6) lor cp 3, 4)
+  else (b, 1)
+
+let glob_posix_class name cp =
+  let alpha = (65 <= cp && cp <= 90) || (97 <= cp && cp <= 122) in
+  let digit = 48 <= cp && cp <= 57 in
+  match name with
+  | "alnum" -> alpha || digit
+  | "alpha" -> alpha
+  | "ascii" -> cp < 128
+  | "blank" -> cp = 32 || cp = 9
+  | "cntrl" -> cp < 32 || cp = 127
+  | "digit" -> digit
+  | "graph" -> 33 <= cp && cp <= 126
+  | "lower" -> 97 <= cp && cp <= 122
+  | "print" -> 32 <= cp && cp <= 126
+  | "punct" ->
+      (33 <= cp && cp <= 47) || (58 <= cp && cp <= 64)
+      || (91 <= cp && cp <= 96) || (123 <= cp && cp <= 126)
+  | "space" -> cp = 32 || (9 <= cp && cp <= 13)
+  | "upper" -> 65 <= cp && cp <= 90
+  | "word" -> alpha || digit || cp = 95
+  | "xdigit" ->
+      digit || (65 <= cp && cp <= 70) || (97 <= cp && cp <= 102)
+  | _ -> false
+
+let glob_posix_names =
+  [ "alnum"; "alpha"; "ascii"; "blank"; "cntrl"; "digit"; "graph";
+    "lower"; "print"; "punct"; "space"; "upper"; "word"; "xdigit" ]
+
+type glob_class_item =
+  | Glob_single of int
+  | Glob_range of int * int
+  | Glob_posix of string
+
+(* Parse a character class at [pattern.[pi] = '[']; returns
+   (negated, items, index just past the closing ']'), or None
+   when the class is unclosed (literal '[' upstream). *)
+let glob_parse_class pattern pi =
+  let lp = String.length pattern in
+  let neg, start =
+    if pi + 1 < lp && pattern.[pi + 1] = '!' then (true, pi + 2)
+    else (false, pi + 1)
+  in
+  let rec items acc j first =
+    if j >= lp then None
+    else if pattern.[j] = ']' && not first then
+      Some (neg, List.rev acc, j + 1)
+    else if
+      pattern.[j] = '[' && j + 1 < lp && pattern.[j + 1] = ':'
+    then
+      (* POSIX class [:name:] inside the brackets. *)
+      let rec find_close k =
+        if k + 1 >= lp then None
+        else if pattern.[k] = ':' && pattern.[k + 1] = ']' then Some k
+        else find_close (k + 1)
+      in
+      match find_close (j + 2) with
+      | Some k ->
+          let name = String.sub pattern (j + 2) (k - j - 2) in
+          items (Glob_posix name :: acc) (k + 2) false
+      | None ->
+          let cp, len = glob_scalar pattern j in
+          items (Glob_single cp :: acc) (j + len) false
+    else
+      let lo, len =
+        if pattern.[j] = '\\' && j + 1 < lp then
+          glob_scalar pattern (j + 1) |> fun (cp, l) -> (cp, l + 1)
+        else glob_scalar pattern j
+      in
+      let after = j + len in
+      if
+        after + 1 < lp && pattern.[after] = '-'
+        && pattern.[after + 1] <> ']'
+      then
+        let hi, hlen =
+          if pattern.[after + 1] = '\\' && after + 2 < lp then
+            glob_scalar pattern (after + 2)
+            |> fun (cp, l) -> (cp, l + 1)
+          else glob_scalar pattern (after + 1)
+        in
+        items (Glob_range (lo, hi) :: acc) (after + 1 + hlen) false
+      else items (Glob_single lo :: acc) after false
+  in
+  items [] start true
+
+let glob_class_matches items cp =
+  List.exists
+    (function
+      | Glob_single c -> c = cp
+      | Glob_range (lo, hi) -> lo <= cp && cp <= hi
+      | Glob_posix name -> glob_posix_class name cp)
+    items
+
+(* Pattern validity as globset's builder judges it: a dangling
+   backslash, a reversed class range, or an unknown POSIX class
+   is a build error upstream (Fatal in expand_globs), never a
+   silent no-match.  Unclosed classes stay literal. *)
+let glob_pattern_error pattern =
+  let lp = String.length pattern in
+  let rec go i =
+    if i >= lp then None
+    else
+      match pattern.[i] with
+      | '\\' ->
+          if i + 1 >= lp then Some "dangling '\\' in glob pattern"
+          else go (i + 2)
+      | '[' -> (
+          match glob_parse_class pattern i with
+          | None -> go (i + 1)
+          | Some (_, items, after) ->
+              let bad =
+                List.find_opt
+                  (function
+                    | Glob_range (lo, hi) -> lo > hi
+                    | Glob_posix name ->
+                        not (List.mem name glob_posix_names)
+                    | Glob_single _ -> false)
+                  items
+              in
+              (match bad with
+               | Some (Glob_range _) ->
+                   Some "invalid character range in glob pattern"
+               | Some (Glob_posix name) ->
+                   Some
+                     (Printf.sprintf
+                        "invalid POSIX character class [:%s:] in glob \
+                         pattern"
+                        name)
+               | _ -> go after))
+      | _ -> go (i + 1)
+  in
+  go 0
+
 let glob_match pattern path =
   let lp = String.length pattern and ls = String.length path in
   let memo = Hashtbl.create 64 in
@@ -1167,54 +1326,42 @@ let glob_match pattern path =
           else
             match pattern.[pi] with
             | '\\' ->
-                pi + 1 < lp && si < ls && path.[si] = pattern.[pi + 1]
-                && go (pi + 2) (si + 1)
+                pi + 1 < lp && si < ls
+                && (let pcp, plen = glob_scalar pattern (pi + 1) in
+                    let scp, slen = glob_scalar path si in
+                    pcp = scp && go (pi + 1 + plen) (si + slen))
             | '*' ->
-                if pi + 1 < lp && pattern.[pi + 1] = '*' then
-                  (* ** : any chars incl '/'; **/ also matches empty *)
-                  let rest = pi + 2 in
-                  let rest =
-                    if rest < lp && pattern.[rest] = '/' then rest + 1
-                    else rest
-                  in
-                  go rest si
-                  || (si < ls && go pi (si + 1))
+                let doublestar =
+                  pi + 1 < lp && pattern.[pi + 1] = '*'
+                  && (pi = 0 || pattern.[pi - 1] = '/')
+                  && (pi + 2 >= lp || pattern.[pi + 2] = '/')
+                in
+                if doublestar then
+                  if pi + 2 < lp then
+                    (* '**/' also matches zero components. *)
+                    go (pi + 3) si || (si < ls && go pi (si + 1))
+                  else true
                 else
                   go (pi + 1) si
                   || (si < ls && path.[si] <> '/' && go pi (si + 1))
-            | '?' -> si < ls && path.[si] <> '/' && go (pi + 1) (si + 1)
+            | '?' ->
+                si < ls && path.[si] <> '/'
+                && go (pi + 1) (si + snd (glob_scalar path si))
             | '[' -> (
-                let neg, start =
-                  if pi + 1 < lp && pattern.[pi + 1] = '!' then
-                    (true, pi + 2)
-                  else (false, pi + 1)
-                in
-                let scan_from =
-                  if start < lp && pattern.[start] = ']' then start + 1
-                  else start
-                in
-                let rec scan j =
-                  if j >= lp then None
-                  else if pattern.[j] = ']' then Some j
-                  else scan (j + 1)
-                in
-                match scan scan_from with
-                | None -> si < ls && path.[si] = '[' && go (pi + 1) (si + 1)
-                | Some close ->
+                match glob_parse_class pattern pi with
+                | None ->
+                    si < ls && path.[si] = '[' && go (pi + 1) (si + 1)
+                | Some (neg, items, after) ->
                     if si >= ls || path.[si] = '/' then false
                     else
-                      let c = path.[si] in
-                      let rec mem j =
-                        if j >= close then false
-                        else if
-                          j + 2 < close && pattern.[j + 1] = '-'
-                        then
-                          (pattern.[j] <= c && c <= pattern.[j + 2])
-                          || mem (j + 3)
-                        else pattern.[j] = c || mem (j + 1)
-                      in
-                      (mem start <> neg) && go (close + 1) (si + 1))
-            | c -> si < ls && path.[si] = c && go (pi + 1) (si + 1)
+                      let cp, len = glob_scalar path si in
+                      (glob_class_matches items cp <> neg)
+                      && go after (si + len))
+            | _ ->
+                si < ls
+                && (let pcp, plen = glob_scalar pattern pi in
+                    let scp, slen = glob_scalar path si in
+                    pcp = scp && go (pi + plen) (si + slen))
         in
         Hashtbl.replace memo (pi, si) r;
         r
@@ -1225,7 +1372,34 @@ let glob_match pattern path =
    the search root; root-level scans are rejected verbatim. *)
 let split_glob_pattern pattern ~cwd =
   let absolute =
-    if is_absolute pattern then pattern else join cwd pattern
+    (* AbsolutePathBuf::resolve_path_against_base absolutizes
+       lexically: "." drops, ".." pops (capped at the root),
+       duplicate separators collapse.  Round 66: the previous
+       join kept "sub/../" spellings, so a symlinked [sub]
+       redirected the scan (and the masks) to the target's
+       parent instead of the lexical workspace.  A trailing
+       slash is preserved (directory-only pattern). *)
+    let joined =
+      if is_absolute pattern then pattern else join cwd pattern
+    in
+    let trailing_slash =
+      String.length joined > 1
+      && joined.[String.length joined - 1] = '/'
+    in
+    let rec norm acc = function
+      | [] -> List.rev acc
+      | ("" | ".") :: rest -> norm acc rest
+      | ".." :: rest -> (
+          match acc with
+          | _ :: tail -> norm tail rest
+          | [] -> norm [] rest)
+      | name :: rest -> norm (name :: acc) rest
+    in
+    let normalized =
+      "/" ^ String.concat "/" (norm [] (String.split_on_char '/' joined))
+    in
+    if trailing_slash && normalized <> "/" then normalized ^ "/"
+    else normalized
   in
   let n = String.length absolute in
   let rec first_glob i =
@@ -1288,8 +1462,29 @@ let expand_unreadable_globs ~patterns ~cwd ~max_depth =
                 (try Ok (Unix.stat root)
                  with Unix.Unix_error (e, _, _) -> Error e)
               with
-              | Ok st when st.Unix.st_kind = Unix.S_DIR ->
-                  by_root := (root, absolute) :: !by_root
+              | Ok st when st.Unix.st_kind = Unix.S_DIR -> (
+                  match glob_pattern_error absolute with
+                  | Some reason ->
+                      error :=
+                        Some
+                          (Printf.sprintf
+                             "unreadable glob pattern is invalid for %s: \
+                              %s"
+                             root reason)
+                  | None ->
+                      (* Group by search root (BTreeMap upstream):
+                         one walk per root, patterns deduplicated,
+                         so identical patterns cannot double-count
+                         against the match cap. *)
+                      let existing =
+                        match List.assoc_opt root !by_root with
+                        | Some patterns -> patterns
+                        | None -> []
+                      in
+                      if not (List.mem absolute existing) then
+                        by_root :=
+                          (root, absolute :: existing)
+                          :: List.remove_assoc root !by_root)
               | Ok _ -> ()
               | Error (Unix.ENOENT | Unix.ENOTDIR) -> ()
               | Error e ->
@@ -1330,7 +1525,7 @@ let expand_unreadable_globs ~patterns ~cwd ~max_depth =
              |> List.filter (fun c -> c <> "" && c <> "."))
         in
         List.iter
-          (fun (root, absolute_pattern) ->
+          (fun (root, absolute_patterns) ->
             let matches = ref 0 in
             let rec walk depth dir =
               if !error = None then
@@ -1357,7 +1552,12 @@ let expand_unreadable_globs ~patterns ~cwd ~max_depth =
                           in
                           (match kind with
                            | Some Unix.S_REG ->
-                               if glob_match absolute_pattern path then begin
+                               if
+                                 List.exists
+                                   (fun absolute_pattern ->
+                                     glob_match absolute_pattern path)
+                                   absolute_patterns
+                               then begin
                                  if !matches = max_unreadable_glob_matches
                                  then
                                    error :=
@@ -1389,7 +1589,9 @@ let expand_unreadable_globs ~patterns ~cwd ~max_depth =
                       entries
             in
             walk 1 root)
-          !by_root;
+          (List.sort
+             (fun (a, _) (b, _) -> compare_path a b)
+             !by_root);
         (match !error with
          | Some e -> Error e
          | None -> Ok (List.sort compare_path !found))

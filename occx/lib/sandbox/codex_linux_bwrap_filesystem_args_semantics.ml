@@ -1006,73 +1006,12 @@ let append_read_only_subpath_args host sources state subpath allowed
                   ~daemon_directories
           end
           else Ok ())
-(* globset matcher: '*' and '?' do not cross '/', '**'
-   crosses (a leading '**/' also matches empty), character
-   classes with '!' negation and ranges, '\' escapes the
-   next character, unclosed classes are literal '[' when
-   allow_unclosed_class. *)
-let glob_match pattern path =
-  let lp = String.length pattern and ls = String.length path in
-  let memo = Hashtbl.create 64 in
-  let rec go pi si =
-    match Hashtbl.find_opt memo (pi, si) with
-    | Some r -> r
-    | None ->
-        let r =
-          if pi >= lp then si >= ls
-          else
-            match pattern.[pi] with
-            | '\\' ->
-                pi + 1 < lp && si < ls && path.[si] = pattern.[pi + 1]
-                && go (pi + 2) (si + 1)
-            | '*' ->
-                if pi + 1 < lp && pattern.[pi + 1] = '*' then
-                  let rest = pi + 2 in
-                  let rest =
-                    if rest < lp && pattern.[rest] = '/' then rest + 1
-                    else rest
-                  in
-                  go rest si || (si < ls && go pi (si + 1))
-                else
-                  go (pi + 1) si
-                  || (si < ls && path.[si] <> '/' && go pi (si + 1))
-            | '?' -> si < ls && path.[si] <> '/' && go (pi + 1) (si + 1)
-            | '[' -> (
-                let neg, start =
-                  if pi + 1 < lp && pattern.[pi + 1] = '!' then
-                    (true, pi + 2)
-                  else (false, pi + 1)
-                in
-                (* A ']' immediately after '[' or '[!' is literal. *)
-                let scan_from =
-                  if start < lp && pattern.[start] = ']' then start + 1
-                  else start
-                in
-                let rec scan j =
-                  if j >= lp then None
-                  else if pattern.[j] = ']' then Some j
-                  else scan (j + 1)
-                in
-                match scan scan_from with
-                | None -> si < ls && path.[si] = '[' && go (pi + 1) (si + 1)
-                | Some close ->
-                    if si >= ls || path.[si] = '/' then false
-                    else
-                      let c = path.[si] in
-                      let rec mem j =
-                        if j >= close then false
-                        else if j + 2 < close && pattern.[j + 1] = '-' then
-                          (pattern.[j] <= c && c <= pattern.[j + 2])
-                          || mem (j + 3)
-                        else pattern.[j] = c || mem (j + 1)
-                      in
-                      (mem start <> neg) && go (close + 1) (si + 1))
-            | c -> si < ls && path.[si] = c && go (pi + 1) (si + 1)
-        in
-        Hashtbl.replace memo (pi, si) r;
-        r
-  in
-  go 0 0
+(* globset matcher: one implementation in Codex_bwrap
+   (round 66 scalar/component/POSIX-class corrections apply
+   here too; this copy previously duplicated the byte-wise
+   matcher). *)
+let glob_match pattern path = B.glob_match pattern path
+
 (* split_glob_pattern: resolve against cwd (absolutize),
    split at the first metacharacter; root-level scans are
    refused. *)

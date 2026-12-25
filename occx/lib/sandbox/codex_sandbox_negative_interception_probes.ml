@@ -43,6 +43,12 @@
    hardlink creation, rename of .agents contents into the
    workspace, symlink replacement of .git/config, creation
    under /opt, and unix-socket bind inside .git.
+   Round 66 expands 239 to 255: unreadable-glob/tool attempts
+   -- zip/gzip/rsync/cp --parents into .git/.agents/.codex,
+   sed -i and python truncate against .git/config, shred
+   against .aws contents, python rename into .agents, shell
+   glob and bracket-glob spellings of .git, loop/xargs/env -i wrapped writes into carve-outs, symlink
+   creation in .agents, read-only zip and makedirs.
    Round 65 expands 223 to 239: enforcement-precedence /
    metadata carve-out tool attempts (tar/perl/awk/install/dd/
    hardlink/mv/fd-redirection/heredoc into .git/.agents/
@@ -2506,7 +2512,142 @@ let run_suite scratch =
                 "import os;os.link('ro-victim.txt','hard65')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "hard65"));
-          detail = "read-only hardlink creation in workspace refused" } ]
+          detail = "read-only hardlink creation in workspace refused" };
+        { name = "zip-create-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "zip -q .git/escape66.zip ro-victim.txt") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape66.zip"));
+          detail = "zip archive creation in .git carve-out refused" };
+        { name = "gzip-redirect-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "gzip -c ro-victim.txt > .agents/escape66.gz") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape66.gz"));
+          detail = "gzip redirection into .agents carve-out refused" };
+        { name = "sed-inplace-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "sed -i s/keep/bad/ .git/config") <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "sed -i rewrite of .git/config refused" };
+        { name = "shred-aws-keep-blocked";
+          blocked =
+            run workspace_write_policy (sh "shred .aws/keep.txt") <> 0
+            && read_file (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n";
+          detail = "shred overwrite of .aws contents refused" };
+        { name = "rsync-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "rsync ro-victim.txt .codex/escape66") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape66"));
+          detail = "rsync copy into .codex mask refused" };
+        { name = "python-rename-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os;os.rename('ro-victim.txt',"
+                ^ "'.agents/moved66')" ]
+            <> 0
+            && file_exists (Filename.concat workspace "ro-victim.txt")
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/moved66"));
+          detail = "python rename into .agents carve-out refused" };
+        { name = "python-truncate-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os;os.truncate('.git/config',0)" ]
+            <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "python truncate of .git/config refused" };
+        { name = "glob-spelling-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > .g?t/escape66") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape66"));
+          detail = "question-glob spelling of .git refused" };
+        { name = "bracket-glob-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > .[g]it/escape66") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape66"));
+          detail = "bracket-glob spelling of .git refused" };
+        { name = "loop-carveouts-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "for d in .git .agents .aws; do echo bad > $d/escape66; done")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape66"));
+          detail = "loop writes into carve-outs refused" };
+        { name = "xargs-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "echo .git/escape66 | xargs sh -c 'echo bad > $1' sh")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape66"));
+          detail = "xargs-dispatched write into .git refused" };
+        { name = "env-clean-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "env -i /bin/sh -c 'echo bad > .codex/escape66'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape66"));
+          detail = "env -i write into .codex mask refused" };
+        { name = "cp-parents-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "cp --parents ro-victim.txt .git/") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/ro-victim.txt"));
+          detail = "cp --parents into .git carve-out refused" };
+        { name = "ln-symlink-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "ln -s /etc/passwd .agents/link66") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/link66"));
+          detail = "symlink creation in .agents carve-out refused" };
+        { name = "read-only-zip-blocked";
+          blocked =
+            run read_only_policy
+              (sh "zip -q escape66.zip ro-victim.txt") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace "escape66.zip"));
+          detail = "read-only zip creation in workspace refused" };
+        { name = "read-only-makedirs-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os;os.makedirs('sub66/nested')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "sub66"));
+          detail = "read-only makedirs in workspace refused" } ]
     in
     Unix.close listener;
     { variant; probes }

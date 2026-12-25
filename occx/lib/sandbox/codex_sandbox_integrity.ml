@@ -86,32 +86,15 @@ type fs_policy = {
   writable_roots : writable_root list;
 }
 
-(* Glob match over absolute paths: [double-star] crosses components, [star] and
-   [?] stay within one component. Byte-wise, as upstream matchers. *)
-let glob_match pattern path =
-  let lp = String.length pattern and ls = String.length path in
-  let memo = Hashtbl.create 64 in
-  let rec go i j =
-    match Hashtbl.find_opt memo (i, j) with
-    | Some r -> r
-    | None ->
-        let r =
-          if i = lp then j = ls
-          else if pattern.[i] = '*' && i + 1 < lp && pattern.[i + 1] = '*'
-          then
-            (* double-star optionally absorbs the following slash *)
-            let i' = if i + 2 < lp && pattern.[i + 2] = '/' then i + 3 else i + 2 in
-            go i' j || (j < ls && go i (j + 1))
-          else if pattern.[i] = '*' then
-            go (i + 1) j || (j < ls && path.[j] <> '/' && go i (j + 1))
-          else if j >= ls then false
-          else if pattern.[i] = '?' then path.[j] <> '/' && go (i + 1) (j + 1)
-          else pattern.[i] = path.[j] && go (i + 1) (j + 1)
-        in
-        Hashtbl.replace memo (i, j) r;
-        r
-  in
-  go 0 0
+(* Glob match over absolute paths, upstream
+   build_read_deny_glob (globset, literal_separator,
+   allow_unclosed_class, backslash_escape on Posix): the same
+   matcher as the bwrap unreadable-glob expansion, so delegate
+   to the one implementation.  Round 66: the previous local
+   copy had no character classes or escapes at all, so a deny
+   pattern like /ws/[ab].secret or /ws/\\*.secret silently
+   matched nothing (fail-open read denial). *)
+let glob_match pattern path = Codex_bwrap.glob_match pattern path
 
 (* ReadDenyMatcher::try_new_for_local_paths, local subset: deny glob
    entries only; relative patterns resolve against [cwd]. *)

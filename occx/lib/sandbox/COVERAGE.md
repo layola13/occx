@@ -8384,3 +8384,61 @@ exe green; selftest 520 checks, all pass (515 + 5 new
 round-65 checks), interception probes 239/239 blocked.
 Remaining absent-by-name 0, guardian absent-by-name 0,
 plan-only 0.  No push (integrator).
+
+## Completeness deepening round 66: unreadable-glob boundary (2026-12-26)
+
+Census at 705c971f vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+unreadable-glob matcher/expansion algebra under upstream names
+in codex_unreadable_glob_boundary_semantics.ml (semantic
+name): 52 bodies -- split_glob_pattern 10, star/question 10,
+character class 10, doublestar 8, expand assembly 14.
+52 negative/constraint probes, all pass, cross-checking
+production (bwrap glob_match/split/expand on a real temporary
+tree, integrity read-deny matcher); platform_verified = false.
+Upstream allowances kept exactly, never tightened: ** inside a
+component is component-local (gitignore consecutive-asterisk
+rule), an unclosed [ is literal, a trailing-space pattern
+stays literal, and missing/file search roots expand to empty.
+
+Production fail-open deviations fixed: (1) the integrity
+read-deny glob_match had no character classes or escapes, so
+/ws/[ab].secret silently matched nothing; it now delegates to
+the one matcher in codex_bwrap (round-51 copy likewise).
+(2) glob_match was byte-wise, so ? and classes missed
+multibyte names and POSIX classes were absent; now
+Unicode-scalar matching with [[:alpha:]]-style classes.
+(3) split_glob_pattern kept sub/../ spellings, so a symlinked
+sub redirected the scan and masks to its target's parent; now
+lexical AbsolutePathBuf resolution (trailing slash preserved).
+(4) Invalid patterns (reversed range, dangling backslash,
+unknown POSIX class) silently matched nothing; now Fatal with
+the upstream "unreadable glob pattern is invalid for <root>"
+shape.  (5) Expansion walked once per pattern, double-counting
+duplicates against the 8192 cap; now grouped by search root
+in component order with patterns deduplicated.  Registered:
+[^...] negation stays literal (gitignore specifies [!...]),
+globset inner error strings not guessed.
+
+Negative interception probes expanded 239 to 255 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host):
+zip/gzip/rsync/cp --parents into .git/.agents/.codex, sed -i
+and python truncate against .git/config, shred against .aws,
+python rename into .agents, shell glob and bracket-glob
+spellings of .git, loop/xargs/env -i wrapped writes,
+symlink creation in .agents, read-only zip and makedirs --
+on top of the round-49..65 two hundred thirty-nine.  All 255
+blocked in this VM under the labelled proc-omitted variant
+(nested VM refuses the /proc mount); environment-unavailable
+stays an explicit skip, never a pass, and platform_verified
+stays false.  ococ overlap registered only: ococ has no
+unreadable-glob expansion to reuse.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox66 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r66 selftest exe
+green; selftest 525 checks, all pass (520 + 5 new round-66
+checks), interception probes 255/255 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).
