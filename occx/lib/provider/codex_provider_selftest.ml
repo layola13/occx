@@ -18080,6 +18080,39 @@ let () =
         = Some ("example.com", Some 22)
      && X.production_agrees () && X.registry_count = 106);
 
+
+  check "r51 realtime webrtc execution"
+    (let module X =
+       P.Codex_provider_realtime_webrtc_execution_semantics
+     in
+     let module W = P.Codex_webrtc_signaling in
+     W.message_of_json
+       (match
+          P.Codex_json.of_string
+            "{\"type\":\"audioState\",\"state\":{\"microphonePeak\":70000,\"speakerPeak\":0}}"
+        with Ok j -> j | Error _ -> P.Codex_json.null)
+     = None
+     && W.child_environment [ ("HOME", "/a"); ("HOME", "/b") ]
+        = [ ("HOME", "/b") ] @ W.runtime_environment
+     && W.voice_lock_paths "/tmp/.voice"
+        = ("/tmp/.voice.call", "/tmp/.voice.request")
+     && X.production_agrees () && X.registry_count = 105);
+
+  check "r51 agent message board client execution"
+    (let module X =
+       P.Codex_provider_agent_message_board_client_execution_semantics
+     in
+     let module B = P.Codex_agent_registration_verification in
+     (match
+        B.board_decode_error_verdict ~status:403
+          ~body:"{\"code\":\"permission_denied\",\"message\":\"no\"}"
+      with B.Board_transport _ -> true | _ -> false)
+     && X.endpoint_board_path ~parse_ok:true ~scheme:"https"
+          ~has_host:true ~has_query:false ~has_fragment:false
+          ~path:"/prefix/" ~board:"board-1"
+        = Ok "/prefix/v1/boards/board-1"
+     && X.production_agrees () && X.registry_count = 82);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

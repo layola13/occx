@@ -220,7 +220,9 @@
   codex_provider_plugin_load_execution_semantics
   codex_provider_plugin_host_execution_semantics
   codex_provider_statsig_evaluations_execution_semantics
-  codex_provider_tcp_tunnel_execution_semantics))
+  codex_provider_tcp_tunnel_execution_semantics
+  codex_provider_realtime_webrtc_execution_semantics
+  codex_provider_agent_message_board_client_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

@@ -7954,3 +7954,66 @@ wire shapes from Codex_statsig_wire_payloads, boundary
 constants from Codex_statsig_native_boundary, shaping from
 Codex_cloud_wire_tcp_tunnel; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 51: realtime-webrtc + agent-message-board-client execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_realtime_webrtc_execution_semantics 692,
+codex_provider_agent_message_board_client_execution_semantics
+479) transcribe the executing layer earlier rounds left as
+wire/shaping over supplied state — realtime-webrtc/src whole
+(protocol bounded/redacted SDP, bootstrap event, fixed GST
+runtime environment, tagged camelCase deny-unknown Message
+wire, BE frame codec, read_message first-byte EOF ladder,
+message_reader 8KiB chunk bound with header validated before
+payload and partial frame retained, helper-exit stage codes
+with gaps, linux ALSA fixed plugin directories, voice_call
+request-then-call lock order with 5s claim and takeover poll,
+client exchange deadlines, claim timeout = VoiceInUse,
+TransportTimedOut terminate + exit wait, close ladder, EOF
+exit observation 250ms, physical-package helper path,
+child-environment allowlist, session 95s/40s waits, capacity-8
+ordered commands with saturation closing, biased actor, 50ms
+inspect poll peak fetch_max/swap-take, startup-controls drain,
+report_failure kind ladder) plus agent-message-board-client/src
+whole (AccessToken bounds/redaction, Registration/Call/Watch
+wire, eight adjacently tagged operations, endpoint ladder with
+board path appended to prefix, create/delete/register plans,
+notifications under one shared 30s deadline, SSE wire-byte
+frame counter with deferred CR and incremental UTF-8 carry
+executed over chunks, ready gate, call timestamp policy
+create-required/post-best-effort/others none, body bound
+pre-send, upsert/append unsupported, next skip-invalid ladder,
+decode streaming bound and error envelope, notifications
+lifecycle first-attempt release and 1s reopen without replay).
+105+82 registry entries.  Production deviations fixed: nested
+deny-unknown now enforced for selection/controls/state/device/
+bootstrap objects, u16 peaks/channels, NonZeroU16 channels and
+u32 protocol ranges enforced (were unbounded ints), selection
+fields are required-but-nullable (were optional), child
+environment is HashMap last-wins with non-UTF-8 keys/values
+dropped (was duplicate-preserving), voice lock paths append
+for leading-dot file names and pass through no-file-name paths
+(was stripping the dotfile name), and board permission-denied
+details action/resource are required-but-nullable with a parse
+error on missing/mistyped fields (was None defaults).  DEMO
+web_search CLI coverage wiring and sandbox/approval bridge
+untouched.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/prov51 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r51
+(provider selftest target) passes; codex_provider_selftest
+674 ok lines, all self-checks passed (2 new: nested
+deny-unknown + env last-wins + dotfile lock path; permission
+details required-nullable + endpoint join).  Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; process/pipe/HTTP/clock/filesystem primitives
+are host callbacks with the same ordering.  Overlap registered
+only: wire/shaping from Codex_webrtc_signaling, board shaping
+from Codex_agent_registration_verification and
+Codex_message_board; nothing replaced.  ococ overlap unchanged.

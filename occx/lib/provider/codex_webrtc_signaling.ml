@@ -238,10 +238,21 @@ let message_of_json json =
   let exact expected =
     List.sort String.compare fields = List.sort String.compare expected
   in
+  (* nested deny_unknown_fields + serde numeric ranges:
+     u16 peaks/channels, NonZeroU16 channels, u32 protocol *)
+  let exact_of value expected =
+    match value with
+    | J.Obj pairs ->
+        List.sort String.compare (List.map fst pairs)
+        = List.sort String.compare expected
+    | _ -> false
+  in
+  let u16 value = value >= 0 && value <= 65535 in
+  let u32 value = value >= 0 && value <= 4294967295 in
   match str_field "type" with
   | Some "hello" when exact [ "type"; "protocol"; "buildCommit" ] -> (
       match (int_field "protocol", str_field "buildCommit") with
-      | Some protocol, Some build_commit ->
+      | Some protocol, Some build_commit when u32 protocol ->
           Some (Hello { protocol; build_commit })
       | _ -> None)
   | Some "ready" when exact [ "type" ] -> Some Ready
@@ -270,13 +281,14 @@ let message_of_json json =
               let bootstrap =
                 match J.get "bootstrap" json with
                 | None -> Some None
-                | Some b -> (
+                | Some b when exact_of b [ "thread_id"; "model" ] -> (
                     match
                       (J.get_string "thread_id" b, J.get_string "model" b)
                     with
                     | Some thread_id, Some model ->
                         Some (Some { thread_id; model })
                     | _ -> None)
+                | Some _ -> None
               in
               Option.map
                 (fun bootstrap -> Apply_answer { sdp; bootstrap })
@@ -300,7 +312,9 @@ let message_of_json json =
                     J.get_int "channels" d,
                     J.get_bool "isDefault" d )
                 with
-                | Some device_name, Some channels, Some is_default ->
+                | Some device_name, Some channels, Some is_default
+                  when exact_of d [ "name"; "channels"; "isDefault" ]
+                       && u16 channels ->
                     Some { device_name; channels; is_default }
                 | _ -> None)
               devices
@@ -311,11 +325,12 @@ let message_of_json json =
       | None -> None)
   | Some "openDevices" when exact [ "type"; "selection" ] -> (
       match J.get "selection" json with
-      | Some sel ->
+      | Some sel
+        when exact_of sel [ "microphone"; "speaker"; "channel" ] ->
           let opt_str name =
             match J.get name sel with
             | Some (J.Str s) -> Some (Some s)
-            | Some J.Null | None -> Some None
+            | Some J.Null -> Some None
             | _ -> None
           in
           (match
@@ -331,10 +346,14 @@ let message_of_json json =
                            | J.Num raw -> int_of_string_opt raw | _ -> None)
                          xs
                      in
-                     if List.for_all Option.is_some ints then
-                       Some (Some (List.filter_map Fun.id ints))
+                     if
+                       List.for_all
+                         (function
+                           | Some n -> n >= 1 && u16 n | None -> false)
+                         ints
+                     then Some (Some (List.filter_map Fun.id ints))
                      else None
-                 | Some J.Null | None -> Some None
+                 | Some J.Null -> Some None
                  | _ -> None
                in
                Option.map
@@ -342,11 +361,12 @@ let message_of_json json =
                    Open_devices { microphone; speaker; channel })
                  channel
            | _ -> None)
-      | None -> None)
+      | _ -> None)
   | Some "devicesOpened" when exact [ "type" ] -> Some Devices_opened
   | Some "setAudioControls" when exact [ "type"; "controls" ] -> (
       match J.get "controls" json with
-      | Some c -> (
+      | Some c
+        when exact_of c [ "microphoneMuted"; "speakerSuppressed" ] -> (
           match
             ( J.get_bool "microphoneMuted" c,
               J.get_bool "speakerSuppressed" c )
@@ -355,20 +375,22 @@ let message_of_json json =
               Some
                 (Set_audio_controls { microphone_muted; speaker_suppressed })
           | _ -> None)
-      | None -> None)
+      | _ -> None)
   | Some "audioControlsApplied" when exact [ "type" ] ->
       Some Audio_controls_applied
   | Some "inspectAudio" when exact [ "type" ] -> Some Inspect_audio
   | Some "audioState" when exact [ "type"; "state" ] -> (
       match J.get "state" json with
-      | Some s -> (
+      | Some s
+        when exact_of s [ "microphonePeak"; "speakerPeak" ] -> (
           match
             (J.get_int "microphonePeak" s, J.get_int "speakerPeak" s)
           with
-          | Some microphone_peak, Some speaker_peak ->
+          | Some microphone_peak, Some speaker_peak
+            when u16 microphone_peak && u16 speaker_peak ->
               Some (Audio_state_msg { microphone_peak; speaker_peak })
           | _ -> None)
-      | None -> None)
+      | _ -> None)
   | Some "close" when exact [ "type" ] -> Some Close
   | Some "closed" when exact [ "type" ] -> Some Closed
   | _ ->
@@ -577,12 +599,60 @@ let child_environment_allowlist =
     "SSL_CERT_DIR"; "REQUESTS_CA_BUNDLE"; "CURL_CA_BUNDLE";
   ]
 
+(* OsString into_string: non-UTF-8 keys/values are dropped;
+   HashMap collect keeps the last value per exact key. *)
+let utf8_valid value =
+  let len = String.length value in
+  let cont i = i < len && Char.code value.[i] land 0xc0 = 0x80 in
+  let rec go i =
+    if i >= len then true
+    else
+      let c = Char.code value.[i] in
+      if c < 0x80 then go (i + 1)
+      else if c >= 0xc2 && c <= 0xdf then cont (i + 1) && go (i + 2)
+      else if c = 0xe0 then
+        i + 1 < len
+        && Char.code value.[i + 1] >= 0xa0
+        && Char.code value.[i + 1] <= 0xbf
+        && cont (i + 2) && go (i + 3)
+      else if c >= 0xe1 && c <= 0xec then
+        cont (i + 1) && cont (i + 2) && go (i + 3)
+      else if c = 0xed then
+        i + 1 < len
+        && Char.code value.[i + 1] >= 0x80
+        && Char.code value.[i + 1] <= 0x9f
+        && cont (i + 2) && go (i + 3)
+      else if c >= 0xee && c <= 0xef then
+        cont (i + 1) && cont (i + 2) && go (i + 3)
+      else if c = 0xf0 then
+        i + 1 < len
+        && Char.code value.[i + 1] >= 0x90
+        && Char.code value.[i + 1] <= 0xbf
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c >= 0xf1 && c <= 0xf3 then
+        cont (i + 1) && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c = 0xf4 then
+        i + 1 < len
+        && Char.code value.[i + 1] >= 0x80
+        && Char.code value.[i + 1] <= 0x8f
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else false
+  in
+  go 0
+
 let child_environment vars =
-  List.filter
-    (fun (key, _) ->
-      List.mem (String.uppercase_ascii key) child_environment_allowlist)
-    vars
-  @ runtime_environment
+  let admitted =
+    List.filter
+      (fun (key, value) ->
+        utf8_valid key && utf8_valid value
+        && List.mem (String.uppercase_ascii key)
+             child_environment_allowlist)
+      vars
+  in
+  List.fold_left
+    (fun acc (key, value) ->
+      List.filter (fun (k, _) -> k <> key) acc @ [ (key, value) ])
+    [] (admitted @ runtime_environment)
 
 (* Helper resolution: only the installed helper inside the
    physical package (canonical path must equal the joined path). *)
@@ -803,14 +873,25 @@ let voice_call_claim_timeout_secs = 5.0
 
 (* Lock paths derive from the media path by extension swap. *)
 let voice_lock_paths media_path =
+  (* Path::with_extension: a leading-dot file name has no
+     extension to swap (append instead); "."/".."/trailing
+     slash have no file name and pass through unchanged. *)
+  let base_start =
+    match String.rindex_opt media_path '/' with
+    | Some slash -> slash + 1
+    | None -> 0
+  in
+  let base =
+    String.sub media_path base_start
+      (String.length media_path - base_start)
+  in
   let swap ext =
-    match String.rindex_opt media_path '.' with
-    | Some i
-      when (match String.rindex_opt media_path '/' with
-            | Some slash -> i > slash
-            | None -> true) ->
-        String.sub media_path 0 i ^ ext
-    | _ -> media_path ^ ext
+    if base = "" || base = "." || base = ".." then media_path
+    else
+      match String.rindex_opt media_path '.' with
+      | Some i when i > base_start ->
+          String.sub media_path 0 i ^ ext
+      | _ -> media_path ^ ext
   in
   (swap ".call", swap ".request")
 

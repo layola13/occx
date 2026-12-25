@@ -1624,15 +1624,22 @@ let board_decode_error_verdict ~status ~body =
         match (J.get "code" json, J.get "message" json) with
         | Some (J.Str code), Some (J.Str message) ->
             if status = 403 && code = "permission_denied" then
+              (* PermissionDeniedDetails re-parse: action and
+                 resource are required-but-nullable (no serde
+                 default); a missing or mistyped field is a
+                 parse error, not a None default. *)
               let opt name =
                 match J.get name json with
-                | Some (J.Str v) -> Some v
+                | Some (J.Str v) -> Some (Some v)
+                | Some J.Null -> Some None
                 | _ -> None
               in
-              Board_permission_denied
-                { message;
-                  action = opt "action";
-                  resource = opt "resource" }
+              match (opt "action", opt "resource") with
+              | Some action, Some resource ->
+                  Board_permission_denied { message; action; resource }
+              | _ ->
+                  Board_transport
+                    "invalid board permission denied details"
             else
               let text = code ^ ": " ^ message in
               if status >= 500 && status < 600 then
