@@ -108,6 +108,11 @@ type response_item = {
   item_kind : string;
   item_role : string option;
   item_text : string;
+  (* ContentItem (kind, text) parts and Reasoning
+     encrypted_content: execution.rs record() validity needs
+     both (round 33 production fix; previously inexpressible). *)
+  item_content : (string * string) list;
+  item_encrypted_content : string option;
   item_tokens : int;
 }
 
@@ -590,6 +595,8 @@ let luna_sampler_prepare_setup request =
           item_kind = "additional_tools";
           item_role = Some "developer";
           item_text = "";
+          item_content = [];
+          item_encrypted_content = None;
           item_tokens = 0 };
       envelope_new
         { item_id = None;
@@ -597,6 +604,8 @@ let luna_sampler_prepare_setup request =
           item_kind = "instructions";
           item_role = Some "developer";
           item_text = request.sampling_instructions;
+          item_content = [];
+          item_encrypted_content = None;
           item_tokens = 0 } ]
     @ (match request.sampling_parent_compaction with
        | Some compaction -> [ envelope_new compaction ]

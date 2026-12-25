@@ -88,7 +88,8 @@
   codex_guardian_v2_async_scorer_semantics
   codex_guardian_v2_lifecycle_decisions_semantics
   codex_guardian_v2_approval_classification_semantics
-  codex_guardian_v2_conversation_observation_sampler_semantics)
+  codex_guardian_v2_conversation_observation_sampler_semantics
+  codex_guardian_v2_sampler_execution_pool_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

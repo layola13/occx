@@ -12118,6 +12118,8 @@ let () =
          C.item_kind = "message";
          C.item_role = Some "user";
          C.item_text = "evidence";
+         C.item_content = [ ("input_text", "evidence") ];
+         C.item_encrypted_content = None;
          C.item_tokens = 7 }
      in
      let config =
@@ -12368,6 +12370,474 @@ let () =
              && capture.C.cap_call_id = "call-1"
              && capture.C.cap_max_input_tokens = 10_000
          | None -> false));
+
+
+  check "round33 guardian v2 execution record finish retry usage"
+    (let module E =
+       Codex_guardian_v2_sampler_execution_pool_semantics
+     in
+     let module C =
+       Codex_guardian_v2_conversation_observation_sampler_semantics
+     in
+     let module L = Codex_guardian_v2_lifecycle_decisions_semantics in
+     let item kind role content encrypted tokens =
+       { C.item_id = None; C.item_id_prefix = None; C.item_kind = kind;
+         C.item_role = role; C.item_text = ""; C.item_content = content;
+         C.item_encrypted_content = encrypted; C.item_tokens = tokens }
+     in
+     let completion =
+       { C.completion_ready = Some (fun _ -> true);
+         C.completion_output = Some [];
+         C.completion_early_score = Some "low";
+         C.completion_reported_tokens = None;
+         C.completion_remaining_tokens = 100 }
+     in
+     E.retained_completion_record (fun i -> i.C.item_tokens) completion
+       (item "message" (Some "assistant") [ ("output_text", "low") ]
+          None 10);
+     E.retained_completion_record (fun i -> i.C.item_tokens) completion
+       (item "reasoning" None [] (Some "enc") 5);
+     let kept =
+       match completion.C.completion_output with
+       | Some [ _; _ ] -> completion.C.completion_remaining_tokens = 85
+       | _ -> false
+     in
+     E.retained_completion_record (fun i -> i.C.item_tokens) completion
+       (item "message" (Some "assistant") [ ("input_text", "x") ]
+          None 1);
+     let invalidated = completion.C.completion_output = None in
+     let telemetry = C.sampling_telemetry_new None None in
+     let finished =
+       E.retained_completion_finish
+         { completion with
+           C.completion_output =
+             Some
+               [ item "message" (Some "assistant")
+                   [ ("output_text", "low") ] None 1 ] }
+         (Ok "low") telemetry
+     in
+     let mismatch =
+       E.retained_completion_finish
+         { completion with
+           C.completion_ready = None;
+           C.completion_output =
+             Some
+               [ item "message" (Some "assistant")
+                   [ ("output_text", "high") ] None 1 ] }
+         (Ok "high") telemetry
+     in
+     let histograms = ref [] in
+     let metrics =
+       { L.counter = (fun _ _ _ -> ());
+         L.histogram =
+           (fun name value tags ->
+             histograms := (name, value, tags) :: !histograms);
+         L.histogram_with_boundaries = (fun _ _ _ _ -> ()) }
+     in
+     E.record_token_usage (Some metrics)
+       (Some
+          { C.usage_total_tokens = 30; C.usage_input_tokens = 20;
+            C.usage_cached_input_tokens = 25;
+            C.usage_cache_write_input_tokens = -1;
+            C.usage_output_tokens = 10;
+            C.usage_reasoning_output_tokens = 3;
+            C.usage_tokens_in_context_window = 999 });
+     kept && invalidated && Option.is_some finished
+     && Option.is_none mismatch
+     && E.retry_classification C.Err_connection_timeout = E.Retryable
+     && E.retry_classification
+          (C.Err_api (L.Api_transport (L.Transport_http 401), ""))
+        = E.Unauthorized
+     && E.retry_classification
+          (C.Err_api (L.Api_transport (L.Transport_http 503), ""))
+        = E.Retryable
+     && E.retry_classification (C.Err_api (L.Api_quota_exceeded, ""))
+        = E.Not_retryable
+     && List.exists
+          (fun (_, value, tags) ->
+            value = 0
+            && List.assoc_opt "token_type" tags = Some "non_cached_input")
+          !histograms
+     && E.deepened_count = 50 && not E.platform_verified);
+
+  check "round33 guardian v2 connection pool lease refill http"
+    (let module E =
+       Codex_guardian_v2_sampler_execution_pool_semantics
+     in
+     let module C =
+       Codex_guardian_v2_conversation_observation_sampler_semantics
+     in
+     let now = ref 1_000 in
+     let thread_counter = ref 0 in
+     let connects = ref 0 in
+     let http_creates = ref 0 in
+     let provider =
+       { E.provider_identity = "p1";
+         E.provider_url_for_path = (fun path -> "https://x" ^ path);
+         E.provider_headers = [ (E.account_routing_header, "acct") ];
+         E.provider_retry_max_attempts = 3 }
+     in
+     let owner =
+       { E.owner_id = "owner"; E.owner_is_current = (fun () -> true);
+         E.owner_changed_ready = (fun () -> false) }
+     in
+     let host =
+       { E.ph_now_ms = (fun () -> !now);
+         E.ph_new_thread_id =
+           (fun () ->
+             incr thread_counter;
+             "thread-" ^ string_of_int !thread_counter);
+         E.ph_provider_info =
+           (fun () ->
+             { E.info_supports_websockets = true;
+               E.info_websocket_connect_timeout_ms = 5_000;
+               E.info_stream_idle_timeout_ms = 5_000;
+               E.info_is_openai = true;
+               E.info_requires_openai_auth = true;
+               E.info_env_key_present = false;
+               E.info_experimental_bearer_token_present = false;
+               E.info_provider_auth_present = false;
+               E.info_aws_present = false;
+               E.info_runtime_auth_present = false });
+         E.ph_resolve_request =
+           (fun () ->
+             Ok
+               { E.resolved_provider = provider;
+                 E.resolved_auth =
+                   Some
+                     { E.auth_uses_codex_backend = true;
+                       E.auth_id = "auth" };
+                 E.resolved_api_auth = "auth";
+                 E.resolved_http_client_factory =
+                   { E.factory_network_policy = "policy" };
+                 E.resolved_runtime_id = None;
+                 E.resolved_auth_owner = Some owner;
+                 E.resolved_redirect_policy = E.Redirect_follow;
+                 E.resolved_auth_revision = Some 7;
+                 E.resolved_key = "key";
+                 E.resolved_auth_changes = Some (E.auth_changes_new 7) });
+         E.ph_session_id = "session";
+         E.ph_originator = Some "custom";
+         E.ph_default_originator = "codex";
+         E.ph_header_value_valid = (fun v -> v <> "bad");
+         E.ph_warn_invalid_originator = (fun _ -> ());
+         E.ph_metrics = None;
+         E.ph_default_http_client_factory =
+           { E.factory_network_policy = "policy" };
+         E.ph_spawn_tls_setup = (fun () -> Ok ());
+         E.ph_new_websocket_connector = (fun _ -> Ok "connector");
+         E.ph_connector_with_account_binding =
+           (fun connector _ -> Some connector);
+         E.ph_default_headers = (fun () -> []);
+         E.ph_connect_websocket =
+           (fun ~connector:_ ~provider:_ ~auth:_ ~headers ~default_headers:_
+                ~timeout_ms:_ ->
+             incr connects;
+             if
+               List.assoc_opt "openai-beta" headers
+               <> Some E.responses_websockets_beta
+             then E.Connect_timed_out
+             else
+               E.Connect_done
+                 (Ok
+                    { E.ws_id = "ws" ^ string_of_int !connects;
+                      E.ws_is_closed = (fun () -> false);
+                      E.ws_stream_request =
+                        (fun _ ->
+                          Ok
+                            { C.stream_events = [];
+                              C.stream_interrupt = None;
+                              C.stream_closed = false }) }));
+         E.ph_create_http_client =
+           (fun _ _ redirect ->
+             incr http_creates;
+             if redirect = E.Redirect_reject then
+               Ok
+                 { E.http_id = "http";
+                   E.http_stream_request = (fun _ _ -> assert false) }
+             else Error "redirect not rejected");
+         E.ph_acquire_classification = (fun () -> Ok ());
+         E.ph_http_stream = (fun _ _ _ ~timeout_ms:_ -> None) }
+     in
+     let pool = E.connection_pool_new host in
+     E.connection_pool_prewarm pool;
+     let prewarmed =
+       List.length pool.E.pool_idle = C.initial_websocket_connections
+       && !connects = C.initial_websocket_connections
+     in
+     let leased =
+       match E.connection_pool_lease pool with
+       | Ok lease ->
+           let kind_ok =
+             lease.E.lease_request_kind = E.Guardian_classifier
+           in
+           E.connection_lease_reuse lease;
+           kind_ok
+           && List.length pool.E.pool_idle
+              = C.initial_websocket_connections
+       | Error _ -> false
+     in
+     E.connection_pool_clear pool;
+     let cleared =
+       pool.E.pool_idle = []
+       && pool.E.pool_socket_permits = C.max_concurrent_requests
+     in
+     (* Exhaust socket permits so refill cannot open: lease falls
+        back to HTTP, retry budget zeroed, routing header forces
+        redirect rejection, transport cached. *)
+     pool.E.pool_socket_permits <- 0;
+     let http_lease =
+       match E.connection_pool_lease pool with
+       | Ok lease ->
+           let is_http =
+             match lease.E.lease_connection with
+             | E.Connection_http _ -> true
+             | E.Connection_websocket _ -> false
+           in
+           E.drop_lease lease;
+           is_http && provider.E.provider_retry_max_attempts = 0
+           && !http_creates = 1
+       | Error _ -> false
+     in
+     let http_cached =
+       match E.connection_pool_lease pool with
+       | Ok lease ->
+           E.drop_lease lease;
+           !http_creates = 1
+       | Error _ -> false
+     in
+     let headers =
+       match E.connection_pool_headers pool "t1" E.Guardian_classifier with
+       | Ok headers ->
+           List.assoc_opt "x-codex-guardian" headers = Some "classifier"
+           && List.assoc_opt "x-codex-window-id" headers = Some "t1:0"
+           && List.assoc_opt "originator" headers = Some "custom"
+           && List.assoc_opt "session-id" headers = Some "session"
+       | Error _ -> false
+     in
+     prewarmed && leased && cleared && http_lease && http_cached
+     && headers);
+
+  check "round33 guardian v2 sampling execution run early score"
+    (let module E =
+       Codex_guardian_v2_sampler_execution_pool_semantics
+     in
+     let module C =
+       Codex_guardian_v2_conversation_observation_sampler_semantics
+     in
+     let module L = Codex_guardian_v2_lifecycle_decisions_semantics in
+     let counters = ref [] in
+     let metrics =
+       { L.counter =
+           (fun name _ tags -> counters := (name, tags) :: !counters);
+         L.histogram = (fun _ _ _ -> ());
+         L.histogram_with_boundaries = (fun _ _ _ _ -> ()) }
+     in
+     let config =
+       { C.cfg_quote_guardian_replies = false;
+         C.cfg_provider_auth_present = true;
+         C.cfg_request_auth_owner = (fun () -> Some "owner");
+         C.cfg_inherit_parent_cyber_access_program = false;
+         C.cfg_session_id = "session";
+         C.cfg_thread_id = "source-thread";
+         C.cfg_originator = None;
+         C.cfg_service_tier = Some "priority";
+         C.cfg_guardian_catalog_present = false;
+         C.cfg_catalog_needs_initialization = (fun () -> false);
+         C.cfg_ensure_catalog_initialized = (fun () -> ());
+         C.cfg_spawn_catalog_retry = (fun _ -> "task");
+         C.cfg_luna_compaction_hash = None;
+         C.cfg_max_input_tokens = 10_000;
+         C.cfg_metrics = Some metrics;
+         C.cfg_prewarm_connections = (fun () -> ());
+         C.cfg_guardian_cyber_access_program = (fun p -> p);
+         C.cfg_subagent_reply_output = (fun _ -> None);
+         C.cfg_estimate_input_tokens = (fun item -> item.C.item_tokens) }
+     in
+     let owner =
+       { E.owner_id = "owner"; E.owner_is_current = (fun () -> true);
+         E.owner_changed_ready = (fun () -> false) }
+     in
+     let provider =
+       { E.provider_identity = "p1";
+         E.provider_url_for_path = (fun path -> "https://x" ^ path);
+         E.provider_headers = [];
+         E.provider_retry_max_attempts = 3 }
+     in
+     let assistant =
+       { C.item_id = None; C.item_id_prefix = None;
+         C.item_kind = "message"; C.item_role = Some "assistant";
+         C.item_text = "low";
+         C.item_content = [ ("output_text", "low") ];
+         C.item_encrypted_content = None; C.item_tokens = 4 }
+     in
+     let usage =
+       { C.usage_total_tokens = 42; C.usage_input_tokens = 40;
+         C.usage_cached_input_tokens = 0;
+         C.usage_cache_write_input_tokens = 0;
+         C.usage_output_tokens = 2;
+         C.usage_reasoning_output_tokens = 0;
+         C.usage_tokens_in_context_window = 999 }
+     in
+     let streams = ref 0 in
+     let host =
+       { E.ph_now_ms = (fun () -> 1_000);
+         E.ph_new_thread_id = (fun () -> "lease-thread");
+         E.ph_provider_info =
+           (fun () ->
+             { E.info_supports_websockets = true;
+               E.info_websocket_connect_timeout_ms = 5_000;
+               E.info_stream_idle_timeout_ms = 5_000;
+               E.info_is_openai = true;
+               E.info_requires_openai_auth = true;
+               E.info_env_key_present = false;
+               E.info_experimental_bearer_token_present = false;
+               E.info_provider_auth_present = false;
+               E.info_aws_present = false;
+               E.info_runtime_auth_present = false });
+         E.ph_resolve_request =
+           (fun () ->
+             Ok
+               { E.resolved_provider = provider;
+                 E.resolved_auth =
+                   Some
+                     { E.auth_uses_codex_backend = true;
+                       E.auth_id = "auth" };
+                 E.resolved_api_auth = "auth";
+                 E.resolved_http_client_factory =
+                   { E.factory_network_policy = "policy" };
+                 E.resolved_runtime_id = None;
+                 E.resolved_auth_owner = Some owner;
+                 E.resolved_redirect_policy = E.Redirect_follow;
+                 E.resolved_auth_revision = Some 1;
+                 E.resolved_key = "key";
+                 E.resolved_auth_changes = Some (E.auth_changes_new 1) });
+         E.ph_session_id = "session";
+         E.ph_originator = None;
+         E.ph_default_originator = "codex";
+         E.ph_header_value_valid = (fun _ -> true);
+         E.ph_warn_invalid_originator = (fun _ -> ());
+         E.ph_metrics = Some metrics;
+         E.ph_default_http_client_factory =
+           { E.factory_network_policy = "policy" };
+         E.ph_spawn_tls_setup = (fun () -> Ok ());
+         E.ph_new_websocket_connector = (fun _ -> Ok "connector");
+         E.ph_connector_with_account_binding =
+           (fun connector _ -> Some connector);
+         E.ph_default_headers = (fun () -> []);
+         E.ph_connect_websocket =
+           (fun ~connector:_ ~provider:_ ~auth:_ ~headers:_ ~default_headers:_
+                ~timeout_ms:_ ->
+             E.Connect_done
+               (Ok
+                  { E.ws_id = "ws";
+                    E.ws_is_closed = (fun () -> false);
+                    E.ws_stream_request =
+                      (fun request ->
+                        incr streams;
+                        if
+                          request.C.api_service_tier <> None
+                          || (match request.C.api_client_metadata with
+                              | Some metadata ->
+                                  List.assoc_opt "parent_response_id"
+                                    metadata
+                                  <> Some "parent"
+                                  || List.assoc_opt
+                                       "x-codex-window-id" metadata
+                                     <> Some "lease-thread:0"
+                              | None -> true)
+                        then
+                          Error
+                            (C.Failure_other (L.Api_stream, "metadata"))
+                        else
+                          Ok
+                            { C.stream_events =
+                                [ Ok (C.Event_output_text_delta "low");
+                                  Ok (C.Event_output_item_done assistant);
+                                  Ok
+                                    (C.Event_completed
+                                       { completed_response_id = "r1";
+                                         completed_token_usage =
+                                           Some usage }) ];
+                              C.stream_interrupt = None;
+                              C.stream_closed = false }) }));
+         E.ph_create_http_client = (fun _ _ _ -> Error "no http");
+         E.ph_acquire_classification = (fun () -> Ok ());
+         E.ph_http_stream = (fun _ _ _ ~timeout_ms:_ -> None) }
+     in
+     let pool = E.connection_pool_new host in
+     E.connection_pool_prewarm pool;
+     let execution =
+       { C.exec_auth_owner = Some "owner";
+         C.exec_cyber_access_program = None;
+         C.exec_config = config;
+         C.exec_connections_id = "pool";
+         C.exec_request =
+           { C.api_request_country = ""; C.api_model = C.model;
+             C.api_input = []; C.api_tools = None;
+             C.api_tool_choice = "none"; C.api_parallel_tool_calls = false;
+             C.api_reasoning_effort = None;
+             C.api_reasoning_summary = None;
+             C.api_reasoning_context = Some "all_turns";
+             C.api_store = false; C.api_stream = true;
+             C.api_stream_options = None; C.api_include = [];
+             C.api_service_tier = None; C.api_prompt_cache_key = None;
+             C.api_prompt_cache_options = None; C.api_text = None;
+             C.api_client_metadata = None; C.api_access_programs = None };
+         C.exec_turn_id = "turn";
+         C.exec_parent_response_id = Some "parent";
+         C.exec_parent_turn_id = "parent-turn";
+         C.exec_root_turn_id = Some "root-turn";
+         C.exec_usage = None }
+     in
+     let delivered = ref None in
+     let completion =
+       { C.completion_ready =
+           Some
+             (fun result ->
+               delivered := Some result;
+               true);
+         C.completion_output = Some [];
+         C.completion_early_score = None;
+         C.completion_reported_tokens = None;
+         C.completion_remaining_tokens = 100 }
+     in
+     let telemetry = C.sampling_telemetry_new (Some metrics) None in
+     let response_host =
+       { C.rh_record_token_usage =
+           (fun m u -> E.record_token_usage m u);
+         C.rh_spawn_usage_write = (fun _ _ _ _ -> ());
+         C.rh_spawn_drain = (fun drain -> drain ());
+         C.rh_now_secs = (fun () -> 0) }
+     in
+     let result =
+       E.sampling_execution_run
+         { E.eh_pool = pool;
+           E.eh_auth_owner = Some owner;
+           E.eh_make_auth_recovery = (fun () -> None);
+           E.eh_provider_auth = (fun () -> None);
+           E.eh_cyber_access_program_for_auth =
+             (fun _ _ -> Ok None);
+           E.eh_estimate_input_tokens = (fun item -> item.C.item_tokens);
+           E.eh_response_host = response_host;
+           E.eh_runtime_present = true }
+         execution completion telemetry
+     in
+     let early =
+       match !delivered with
+       | Some (Ok score) -> score.C.sampled_output = "low"
+       | _ -> false
+     in
+     let finished =
+       E.retained_completion_finish completion result telemetry
+     in
+     result = Ok "low" && early && !streams = 1
+     && completion.C.completion_reported_tokens = Some 42
+     && telemetry.C.telemetry_attempts = 0 (* deliver mem::replace *)
+     && Option.is_some finished
+     && List.length pool.E.pool_idle
+        = C.initial_websocket_connections);
+
 
 
   if !failures > 0 then begin

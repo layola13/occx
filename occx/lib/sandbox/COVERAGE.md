@@ -6061,3 +6061,74 @@ TMPDIR=~/workspace/.tmp-cache/sandbox-r32 dune build -j2
 selftest run with TMPDIR under ~/workspace/.tmp-cache (system
 /tmp tmpfs was full from other lines): 393 checks, all pass
 (390 + 3 new).  No commit/push (integrator).
+
+## Completeness deepening round 33: guardian-v2 sampler execution/pool (2026-12-25)
+
+Census at 59dc9713 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 32 left sampler/execution.rs and
+sampler/connection_pool.rs as the last guardian-v2 production
+files; deepened 50 bodies semantic 1:1 in
+codex_guardian_v2_sampler_execution_pool_semantics.ml (1,356
+lines, semantic name, <= 2,000): execution.rs 22
+(RetainedCompletion record validity/record/finish-reusable/
+finish, retryable classification over the full Api/Transport
+taxonomy, retry_after_failure 401 auth-recovery arm without
+consuming the ordinary budget + pool clear + http_401 metric,
+budget arm max 2 + transport metric, account-changed error +
+ensure-owner + biased owner-changed select arm, run attempt
+reset with saturating attempts and retention-budget restore,
+lease select/owner-mismatch, access-programs omitted-program
+no-auth-lookup arm + for_auth provider error, service-tier
+classifier suppression, turn-metadata JSON, client-metadata
+incl. window-id/lite/root-turn/parent-response arms, stream
+select, delta early-score publish + drain-only later output +
+8KiB bound, item-done record + assistant output_text concat,
+completed reported-tokens from total_tokens filtered >0 +
+reuse + missing-output, event-error ready-none no-retry arm,
+run loop with PendingResponse drop on every non-completed
+exit, record_token_usage seven histograms with cached/
+non-cached derivations), connection_pool.rs 28 (new/clear,
+replenish try-lock never-wait, prewarm, start_refill
+runtime-auth + 5min cooldown gates, refill worker bounded
+4 concurrent opens to 8 idle with failure stops spawning but
+in-flight drains and timeout sets cooldown, lease admission
+semaphore error wording, client_setup resolve + auth-generation
+check wording, responses_request_kind six-condition classifier
+gate, runtime_connection gates + error taxonomy timeout/
+policy/build/401/403/429 vs HTTP fallback, idle-pop LIFO
+validity key/runtime/owner/auth-changes/expiry/closed, websocket
+arm refill at low watermark 4, HTTP arm retry-max-attempts 0 +
+account-routing redirect reject, transport cache
+url/redirect/network-policy match, transport once-cell init
+build error, final auth-changed-while-leasing + lease duration
+histograms admission/setup/total, headers session/thread/
+guardian/subagent/window/lite + originator default-noop/invalid
+warn + request-id, open_connection, open-with-setup thread id +
+openai-beta, TLS connector once-cell join/configure wording +
+retry-on-failure, account-binding mismatch wording, connect
+timeout + duration histogram success/failure/failure_reason,
+auth-changed-while-connecting build error + 55min expiry,
+lease stream websocket reused=true, HTTP headers error mapped
+to stream + idle-timeout transport timeout, reuse only
+non-runtime open websocket).  That completes every production
+file of ext/guardian-v2.  Production deviation fixed in
+round-32 module: response_item carried no content parts or
+encrypted_content, making record() validity (assistant
+output_text-only, non-empty encrypted reasoning) inexpressible;
+added item_content/item_encrypted_content and updated its two
+constructors.  Host effects (provider/auth resolution,
+websocket/HTTP transport, TLS, clocks, uuid, metrics, tracing,
+spawn) enter as injected callbacks invoked in upstream order;
+no platform arms, platform_verified = false.  Approximations in
+module header (synchronous async boundary with biased
+owner-changed ready flag, refill JoinSet FIFO, explicit
+semaphore permit counters, integer-ms durations, opaque
+provider/auth/transport projections).  ococ overlap registered
+only: no ococ guardian-v2 sampler execution/pool code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox33 dune build -j2
+--build-dir ~/workspace/.build-sandbox33 selftest exe green;
+selftest 396 checks, all pass (393 + 3 new).  Remaining
+guardian-v2: none; next sweep candidate core guardian
+(core/src/guardian + guardian_review.rs).  No commit/push
+(integrator).
