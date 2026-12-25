@@ -8334,3 +8334,48 @@ bottom-pane semantics untouched.  selftest +1 check
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Key-code occurrence round ten (tui line, 2026-12-26)
+
+Completeness deepening round sixty-seven.  Next chunk
+embodied: occurrences 6,301..7,000 of the key-event
+branch census in path-component order
+(src/oss_selection.rs:87 KeyCode::Char('h') ..
+src/transcript_view/select_mode_tests.rs:479
+KeyCode::Char(key); Char 349, Enter 101, Esc 41,
+Up 39, Right 29, Left 25, Down 22, Home 18, End 17,
+PageUp 15, PageDown 13, F 11, Tab 10, Backspace 4,
+BackTab 3, Delete 2, Insert 1) across 46 files in
+codex_key_code_oss_selection_to_transcript_select_mode_
+surface (835 lines), each entry carrying source, line,
+variant, parenthesised argument and trimmed source
+line, reusing the round fifty-eight semantic category
+classifier and Codex_key.code mapping.  This chunk
+exhausts the Backspace (137/137), Delete (42/42) and
+Insert (23/23) heads.  Census registry pins updated:
+embodied 7,000, residual 416 of 7,416 (381 embodied
+files; next occurrence
+src/transcript_view/select_mode_tests.rs:482
+KeyCode::Char('y')); no cross-track sums; key-code
+sequence kept separate from the cleared attribute
+sequence.
+
+Production deviations fixed, all in
+Codex_history_cell_variants: non_empty_exec_snippet
+tested blankness with OCaml String.trim where
+history_cell/approvals.rs lines 20-23 test is_empty
+only, so a whitespace-only command snippet was
+dropped instead of shown; user_has_visible_content
+and normalize_whitespace_lines trimmed with OCaml
+String.trim (ASCII whitespace only) where
+history_cell/messages.rs has_visible_content (lines
+162-168) and the trailing-line span test (line 357)
+use Rust str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace), so an
+NBSP-only user message counted as visible and an
+ideographic-space-only line was not normalised.
+Working spinner, approval overlay and bottom-pane
+semantics untouched.  selftest +1 check (key code oss
+selection transcript select mode surface; 628 checks
+ok).  ococ overlap registered only; no replacement.
+Only occx/lib/tui/ files changed; not pushed.

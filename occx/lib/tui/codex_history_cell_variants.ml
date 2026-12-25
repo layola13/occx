@@ -336,9 +336,11 @@ let actor_label = function
    one-line decision cell. *)
 let exec_snippet command = String.concat " " command
 
+(* approvals.rs non_empty_exec_snippet tests is_empty
+   only -- a whitespace-only snippet stays Some. *)
 let non_empty_exec_snippet command =
   let s = exec_snippet command in
-  if String.trim s = "" then None else Some s
+  if s = "" then None else Some s
 
 let truncate_exec_snippet full =
   Codex_text.truncate_to_width full 80
@@ -751,8 +753,12 @@ type user_cell = {
 
 let user_uses_markdown c = c.kind = Spoken
 
+(* messages.rs has_visible_content trims with Rust
+   str::trim (Unicode White_Space), not OCaml String.trim
+   (ASCII only). *)
 let user_has_visible_content c =
-  String.trim c.message <> "" || c.image_count > 0
+  Codex_markdown_table_render.trim_whitespace c.message <> ""
+  || c.image_count > 0
 
 (* Image labels not already in the message are appended. *)
 let user_image_labels c =
@@ -821,7 +827,10 @@ let agent_markdown_copy_source c =
 (* Whitespace-only rendered lines normalize to empty. *)
 let normalize_whitespace_lines lines =
   List.map
-    (fun l -> if String.trim l = "" then "" else l)
+    (fun l ->
+      if Codex_markdown_table_render.trim_whitespace l = ""
+      then ""
+      else l)
     lines
 
 (* ---- notices.rs ---- *)
