@@ -131,9 +131,14 @@ let format_with_separators n =
 let default_function_namespace = "functions"
 type tool_name = { namespace : string; name : string }
 
+(* Display for ToolName (tool_name.rs): a default (or empty,
+   modelling None) namespace renders the bare name; any other
+   namespace is concatenated directly -- it carries its own
+   separator, no dot is inserted. *)
 let tool_name_qualified t =
-  if t.namespace = default_function_namespace then t.name
-  else t.namespace ^ "." ^ t.name
+  if t.namespace = "" || t.namespace = default_function_namespace
+  then t.name
+  else t.namespace ^ t.name
 
 (* agent_path.rs: AgentPath, serde try_from/into String.
    /root[/segment...] or exactly /morpheus; segments are

@@ -7896,3 +7896,125 @@ missing its second component, key_value returning one option
 layer too few), fixed and rerun green; the selfcheck run
 itself was slow under multi-line build contention (sqlite
 child processes) but completed green.
+
+## Round 36 — manual impl body layer (2026-12-25)
+
+New census layer (the manual impl bodies named at the end of
+round 35; shallow pins and absent pub/private/variant/
+field-name/field-type/derive-set/cfg-arm/serde-attribute/
+generator-attribute surfaces were already 0).  Method as
+before: upstream codex 52baeae, owned crates protocol /
+history / rollout / state / app-server-protocol / prompts +
+the named utils subcrates; non-test .rs, #[cfg(test)] items
+stripped with line numbers preserved, comments and string
+literals masked.
+
+Census: 840 manual impl blocks = 375 inherent + 465 trait,
+1,913 depth-1 methods (inherent 1,386, trait 527), 59
+associated types, 11 associated consts in 8 inherent impls,
+503 distinct self types, 259 distinct trait texts over 42
+trait heads (From 203, TryFrom 36, Display 34, Debug 26,
+Deserialize 25, Default 23, Serialize 17, FromStr 10,
+JsonSchema 9, Deref 7, Error/HasLegacyEvent 6,
+ExperimentalApi 5, PartialEq/Read/ContextualUserFragment 4,
+AsRef/DerefMut/Eq/PartialOrd/Drop/RolloutConfigView/Write 3,
+Hash/Ord/Borrow/Visit/SessionModelIdStore/
+SqliteWriteQueryExt 2, Mul/Visitor/MapAccess/Iterator/
+RolloutFileVisitor/Seek/DbTelemetry/Clone/Layer/LogWriter/
+SqlitePoolWriteExt/TypeVisitor/Formatter 1), 71 generic
+impls, 4 where clauses, 3 macro templates, 0 unsafe /
+negative impls.  By crate: protocol 357, app-server-protocol
+213, state 80, rollout 64, history 53, prompts 22,
+utils/path-uri 21, utils/model-facing-id 12,
+utils/redacted-string 9, utils/string 4, utils/absolute-path
+2, utils/output-truncation 2, utils/json-equality 1.  Macro
+expansions are outside the 840 (v2_enum_from_core 21
+instantiations = 42 impls, client_response_payload_from_impl
+one From per client response variant, the ExperimentalApi
+impl inside client_request_definitions); the 3 templates are
+registered once.  Every impl is registered with crate/file/
+line/header/kind/trait-head/self/methods
+(`codex_manual_impl_registry_core.ml` 655 lines / 627
+entries, `codex_manual_impl_registry_app_server.ml` 241 /
+213), counts and registry agreement in
+`codex_manual_impl_census.ml` (317 lines, 9 pins: totals,
+kind/method splits, per-crate and trait-head censuses,
+header-parser agreement on all 840, trait obligations
+discharged on all 465), semantics in
+`codex_manual_impl_surface.ml` (1,119 lines, 24 pins):
+impl-header parser (generics with Fn() -> bool arrow bounds,
+where clauses, trait/self split at angle depth 0, blanket
+and macro-template detection), family classification, the
+required-method obligation table per trait head (Eq/Error
+may be empty), and the semantic bodies of the absent
+cluster below.
+
+Absent at round start: the common trait families (From/
+TryFrom/Display/Debug/Deserialize/Default/Serialize/
+JsonSchema, 373 impls) were already bodied as codecs,
+constructors and display functions; the other 92 trait impls
+over 33 heads had no exact (trait, self) home.  All 92 are
+now bodied over modelled inputs, delegating to the
+production body where one exists: FromStr 10 (AgentPath,
+ProfileV2Name, ReasoningEffort, ThreadHistoryMode, the three
+sandbox policies' JSON decisions, RateLimitReachedType,
+ThreadSource feature fallback, ModelEnvironmentId padded-
+canonical check), Deref/DerefMut/AsRef/Borrow 15 (target
+table, CatalogModel Arc::make_mut clone-on-write decision),
+PartialEq/Eq/PartialOrd/Ord/Hash 13 (ProfileWorkspaceRoot
+display equality, ResponseItemId as_str identity, ToolName
+(namespace, Some name) vs (name, None) tuple order,
+SqliteConfig three-field equality, PathUri windows-identity
+eq/hash, ConfigLayerSource precedence -10..50 with profile
+User at 21), Error 6 (source() none/details/inner table),
+Mul 1 (TruncationPolicy ceil-saturate), HasLegacyEvent 6
+(begin/end dispatch tables, delta events none, EventMsg
+forwarding set), ExperimentalApi 5 (Option/Vec/HashMap/
+BTreeMap first-reason blankets), ContextualUserFragment 4
+(role/kind/markers plus guardian policy/classifier body
+composition), RolloutConfigView 3 (field/&T/Arc forwarding),
+Visitor/MapAccess 2 (rejected-audio only for TurnComplete,
+error_field reset per key), Read/Write/Seek/Iterator 9
+(LimitedRead probe + FileTooLarge wording, CancellableReader
+64KiB cap and check points, DiagnosticDecoder 60s report
+gate, Source header capture, CountingWriter/JsonByteCounter
+saturating counts, BoundedBuffer WriteZero, MeasuredLines
+stop-before/after), Drop 3 (ReadMetrics outcome/tags,
+maintenance unlock, WriterLockGuard coordination decision),
+and DbTelemetry/RolloutFileVisitor/TypeVisitor/Clone/Layer/
+LogWriter/Visit x2/SessionModelIdStore x2/SqlitePoolWriteExt/
+SqliteWriteQueryExt x2/Formatter (histogram-boundary metric
+names, visit control-flow order, sticky first error, shared
+clone fields, on_event drop-reason table, record_* Display
+forms, store contract split, busy-only retry, row decode
+split, AsciiJsonFormatter \uXXXX surrogate escaping).
+
+Production deviation found by the audit and fixed in place
+(`codex_protocol_auxiliary_types.ml`): tool_name_qualified
+inserted a dot between namespace and name; upstream Display
+for ToolName concatenates directly (the namespace carries
+its own separator) and renders the bare name for the default
+or absent namespace.  Registered but not changed: HashMap's
+ExperimentalApi blanket returns the first reason in hash
+iteration order upstream (unspecified); the model takes the
+caller's order.
+
+ococ overlap registered only; nothing reused.
+
+Remaining: absent manual-impl surface 0 (840/840 registered,
+92/92 absent-cluster impls homed); absent pub/private/
+variant/field-name/field-type/derive-set/cfg-arm/serde-
+attribute/generator-attribute 0; shallow pins 0.  No
+registered next layer remains in the protocol census stack;
+further depth would be a new layer definition (e.g.
+per-method signature tables, inherent-method body occurrence
+census).
+
+Selftest round 36: `TMPDIR=~/workspace/.tmp-cache/protocol36/run
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/protocol36/build
+occx/lib/protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run (not a subset): 2,037 ok, 0 FAIL,
+"all self-checks passed" (+35 over round 35's 2,002).  The
+first run had 1 FAIL (trait-head count pinned as 41, actual
+42 heads; registry and census table were right), fixed and
+rerun green.

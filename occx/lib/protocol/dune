@@ -220,7 +220,11 @@
   codex_generator_attr_registry_core
   codex_generator_attr_registry_app_server
   codex_generator_attr_surface
-  codex_generator_attr_census))
+  codex_generator_attr_census
+  codex_manual_impl_registry_core
+  codex_manual_impl_registry_app_server
+  codex_manual_impl_surface
+  codex_manual_impl_census))
 
 (executable
  (name codex_protocol_selfcheck)
