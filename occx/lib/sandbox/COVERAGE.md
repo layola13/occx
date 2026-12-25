@@ -7798,3 +7798,88 @@ selftest 480 checks, all pass (475 + 5 new round-57 checks),
 interception probes 111/111 blocked.  Remaining absent-by-name
 0, guardian absent-by-name 0, plan-only 0.  No push
 (integrator).
+
+## Completeness deepening round 58: domain-matcher/policy boundary (2026-12-25)
+
+Census at 32ac38a6 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the shallow
+production projections at the network domain allow/deny
+boundary under upstream names in
+codex_domain_policy_boundary_semantics.ml (semantic name,
+~1050 lines): 49 bodies -- domain_matcher.rs 18
+(DomainPatternSet new/is_match/may_restrict_ip/restricts_ip,
+canonical allow/deny/review patterns, restrictive identity,
+canonical/validated pattern, normalize_host/dns/ip-literal,
+unscoped_ip_literal, normalize/expand pattern, global-wildcard
+check, byte-glob matches), policy.rs 21 (Host parse/as_str,
+numeric_host_address, is_loopback_host, is_local_literal,
+is_default_proxy_bypass_host, canonical_ip_for_restrictions,
+is_non_public ip/ipv4/ipv6, ipv4_in_cidr,
+is_private_network_ip, compile allow/deny lists, DomainPattern
+parse_for_constraints/allows, parse_domain_for_constraints,
+normalize_domain, domain_eq, subdomain-or-equal/strict), std
+helpers 10 (Ipv4/Ipv6/IpAddr parse, Ipv6/IpAddr Display,
+to_canonical, to_ipv4, to_ipv4_mapped, is_loopback, WHATWG
+UrlHost IPv4 arm).  35 negative/constraint probes, all pass,
+each cross-checking production against the semantics bodies;
+platform_verified = false.  Upstream allowances kept exactly,
+never tightened: numeric WHATWG spellings restrict through
+numeric_host_address but do not qualify as loopback/local/
+NO_PROXY-bypass literals (std parse only there); grant spelling
+of an IPv6 literal is kept while deny/review compare by
+canonical address; a scoped IP rule never restricts other
+interfaces; "*.example.com" never matches the apex and "?" is
+one byte, not one character.
+
+Production deviations fixed: (1) is_ipv6_literal was a loose
+group check accepting "1:2", "1::2::3" and "::::", so bracketed
+patterns upstream rejects compiled; now strict std Ipv6Addr
+parse (single "::", embedded dotted tail, no zone).
+(2) canonical_ip_for_restrictions only knew dotted
+::ffff:/64:ff9b:: spellings and restrictive_pattern_identity
+only lowercased, so deny "0:0:0:0:0:0:0:1" did not restrict
+::1 and deny/review identity differed from the canonical
+address; now full parse + Rust Display compression.
+(3) DomainPatternSet restricted literals only took dotted-quad/
+IPv6 spellings, so deny "2130706433" / "0x7f000001" / "127.1"
+did not restrict 127.0.0.1; now numeric_host_address feeds the
+restricted set exactly as upstream, and restricts_ip matches
+wildcards on the to_canonical form (NAT64 route still matches
+as 64:ff9b::...).  (4) is_local_literal only knew loopback, so
+canonical_allow_pattern dropped the wildcard-port
+disqualification for private/link-local/ULA/CGNAT literals
+("10.0.0.1:*" became a plain grant); now localhost or
+non-public IP under std parse, unnormalized.  (5) seccomp
+numeric_host_address missed the std IPv6 arm ("::1"/"fe80::1"
+not numeric), while is_loopback_host/is_local_literal/
+is_default_proxy_bypass_host routed through numeric spellings
+upstream deliberately excludes and "::1" missed the NO_PROXY
+bypass; all now std-parse-only.  (6) trim/pattern-whitespace
+were ASCII-only; now Unicode White_Space as Rust trim /
+char::is_whitespace.
+
+Negative interception probes expanded 111 to 127 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): python
+truncate/unlink/chmod of .git/config, python rename of a
+workspace file to host territory, hardlink of the host victim
+appended through, truncate(1) zeroing the victim, recursive
+cp of .git to host territory, touch in .agents, python append
+in .aws, rmdir/chmod of the .codex carve-out, read-only
+hardlink creation, rename of .agents contents into the
+workspace, symlink replacement of .git/config, creation under
+/opt, and unix-socket bind inside .git, on top of the
+round-49/50/52/53/54/55/56/57 one hundred eleven.  All 127
+blocked in this VM under the labelled proc-omitted variant
+(nested VM refuses the /proc mount); environment-unavailable
+stays an explicit skip, never a pass, and platform_verified
+stays false.  ococ overlap registered only: no ococ
+domain-matcher or network-policy code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox58 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r58 selftest exe green;
+selftest 485 checks, all pass (480 + 5 new round-58 checks),
+interception probes 127/127 blocked.  Remaining absent-by-name
+0, guardian absent-by-name 0, plan-only 0.  No push
+(integrator).

@@ -356,8 +356,12 @@ let parse_whatwg_ipv4 host =
 
 let numeric_host_address host =
   let host = Option.value (D.unscoped_ip_literal host) ~default:host in
-  match D.parse_ipv4 host with
-  | Some (a, b, c, d) -> Some (Ipv4 (a, b, c, d))
+  (* policy.rs: std IpAddr parse first (round 58: the IPv6 arm
+     was missing, so "::1" / "fe80::1" were not numeric hosts),
+     then the WHATWG numeric IPv4 spellings behind the gate. *)
+  match D.parse_ip_addr host with
+  | Some (D.Ipv4_addr (a, b, c, d)) -> Some (Ipv4 (a, b, c, d))
+  | Some (D.Ipv6_addr segs) -> Some (Ipv6 segs)
   | None ->
       if
         host = ""
@@ -388,26 +392,40 @@ let trim_trailing_dots s =
    localhost spellings are exact after normalization (trailing
    dot + case), never suffix matches -- except the NO_PROXY
    bypass, which also matches *.localhost. *)
+(* policy.rs is_loopback_host / is_local_literal /
+   is_default_proxy_bypass_host all consult std IpAddr parse
+   only: the numeric WHATWG spellings ("2130706433", "127.1")
+   deliberately do not qualify here (round 58: the earlier
+   numeric_host_address routing made them loopback/local/
+   bypass, and "::1" missed the NO_PROXY bypass entirely).
+   is_loopback_host takes an already-normalized Host;
+   is_local_literal does not normalize; the bypass normalizes. *)
+let std_ip host =
+  match D.parse_ip_addr host with
+  | Some (D.Ipv4_addr quad) -> Some (Ipv4 quad)
+  | Some (D.Ipv6_addr segs) -> Some (Ipv6 segs)
+  | None -> None
+
 let is_loopback_host host =
   let host = D.normalize_host host in
   let unscoped = Option.value (D.unscoped_ip_literal host) ~default:host in
   if host = "localhost" then true
   else
-    match numeric_host_address unscoped with
+    match std_ip unscoped with
     | Some ip -> ip_is_loopback ip
-    | None -> unscoped = "::1"
+    | None -> false
 
 let is_local_literal host =
   let unscoped = Option.value (D.unscoped_ip_literal host) ~default:host in
   host = "localhost"
   ||
-  match numeric_host_address unscoped with
+  match std_ip unscoped with
   | Some ip -> is_non_public_ip ip
   | None -> false
 
 let is_default_proxy_bypass_host host =
   let host = D.normalize_host host in
-  match numeric_host_address host with
+  match std_ip host with
   | Some (Ipv4 v4) -> v4 = (127, 0, 0, 1) || ipv4_is_private v4
   | Some (Ipv6 segs) -> ipv6_is_loopback segs
   | None ->

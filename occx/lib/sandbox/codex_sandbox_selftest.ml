@@ -16305,7 +16305,7 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
   check "interception probes not platform verified round49"
     (not Codex_sandbox_negative_interception_probes.platform_verified
-     && List.length suite49.probes = 111
+     && List.length suite49.probes = 127
         || suite49.variant
            = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16328,7 +16328,7 @@ let () =
      && not Sc.platform_verified);
   check "sandbox negative interception probes expanded round50"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 111
+     && List.length suite49.probes = 127
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16377,7 +16377,7 @@ let () =
      && not Pa.platform_verified);
   check "sandbox negative interception probes expanded round52"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 111
+     && List.length suite49.probes = 127
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16415,7 +16415,7 @@ let () =
         = Some "v");
   check "sandbox negative interception probes expanded round53"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 111
+     && List.length suite49.probes = 127
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16452,7 +16452,7 @@ let () =
      = (Some [], true, Some [ "/w" ], [ "/dr" ], [ "/dw" ]));
   check "sandbox negative interception probes expanded round54"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 111
+     && List.length suite49.probes = 127
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16502,7 +16502,7 @@ let () =
              [ [ "git" ] ]));
   check "sandbox negative interception probes expanded round55"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 111
+     && List.length suite49.probes = 127
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16538,7 +16538,7 @@ let () =
              "https://999.999.999.999"));
   check "sandbox negative interception probes expanded round56"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 111
+     && List.length suite49.probes = 127
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16588,7 +16588,39 @@ let () =
      = [ "approved"; "approved_for_session"; "abort" ]);
   check "sandbox negative interception probes expanded round57"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 111
+     && List.length suite49.probes = 127
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+
+  (* --- round58 domain-matcher / policy boundary --- *)
+  let module Dp = Codex_domain_policy_boundary_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Dp.probe_passed then
+        Printf.printf "  domain-policy probe FAILED: %s\n" probe.Dp.probe_name)
+    Dp.negative_probes;
+  check "domain policy boundary negative probes round58"
+    (List.for_all (fun probe -> probe.Dp.probe_passed) Dp.negative_probes
+     && Dp.negative_probes_pass);
+  check "domain policy boundary counts round58"
+    (Dp.deepened_count = 49
+     && List.length Dp.negative_probes = 35
+     && not Dp.platform_verified);
+  check "deny numeric spelling restricts loopback round58"
+    (match
+       Codex_domain_matcher.domain_pattern_set_new [ "2130706433" ]
+         Codex_domain_matcher.Reject_global
+     with
+     | Ok set -> Codex_domain_matcher.restricts_ip set "127.0.0.1"
+     | Error _ -> false);
+  check "canonical deny ipv6 identity round58"
+    (Codex_domain_matcher.canonical_deny_pattern "0:0:0:0:0:0:0:1"
+     = Ok "::1"
+     && Codex_domain_matcher.canonical_allow_pattern "10.0.0.1:*"
+        = Ok "10.0.0.1:*");
+  check "sandbox negative interception probes expanded round58"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     && List.length suite49.probes = 127
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 

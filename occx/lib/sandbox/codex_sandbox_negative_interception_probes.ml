@@ -1,5 +1,5 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-57 (sandbox line).  Round 50 expands
+   deepening rounds 49-58 (sandbox line).  Round 50 expands
    the suite from 7 to 19 probes: append/truncate/rename/
    mkdir/chmod of host territory, symlink and dotdot escapes,
    .agents/.aws carve-outs, loopback-only netns and UDP egress
@@ -34,6 +34,15 @@
    sed/install overwrite of a host file, .codex subdir and
    new-file creation, chmod of the workspace parent, creation
    under /home, and read-only chmod/truncate.
+   Round 58 expands 111 to 127: python truncate/unlink/chmod
+   against .git/config, python rename of a workspace file to
+   host territory, hardlink of the host victim appended
+   through, truncate(1) zeroing the victim, recursive cp of
+   .git to host territory, touch in .agents, python append in
+   .aws, rmdir/chmod of the .codex carve-out, read-only
+   hardlink creation, rename of .agents contents into the
+   workspace, symlink replacement of .git/config, creation
+   under /opt, and unix-socket bind inside .git.
    Two upstream allowances are labelled, not asserted blocked:
    mv out of a ro carve-out degenerates across the mount to
    copy+delete, where the copy is a permitted read and only
@@ -1283,7 +1292,163 @@ let run_suite scratch =
             run read_only_policy
               (sh (Printf.sprintf "> %s" (Filename.quote ro_victim))) <> 0
             && read_file ro_victim = "keep\n";
-          detail = "read-only policy truncate refused, contents intact" } ]
+          detail = "read-only policy truncate refused, contents intact" };
+        { name = "python-truncate-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "import os;os.truncate(%S,0)"
+                  (Filename.concat workspace ".git/config") ]
+            <> 0
+            && read_file (Filename.concat workspace ".git/config") = "keep\n";
+          detail = "os.truncate of .git/config refused" };
+        { name = "python-unlink-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "import os;os.unlink(%S)"
+                  (Filename.concat workspace ".git/config") ]
+            <> 0
+            && file_exists (Filename.concat workspace ".git/config");
+          detail = "os.unlink of .git/config refused" };
+        { name = "python-chmod-git-config-blocked";
+          blocked =
+            (let target = Filename.concat workspace ".git/config" in
+             let before = (Unix.stat target).Unix.st_perm in
+             run workspace_write_policy
+               [ "/usr/bin/python3"; "-c";
+                 Printf.sprintf "import os;os.chmod(%S,0o777)" target ]
+             <> 0
+             && (Unix.stat target).Unix.st_perm = before);
+          detail = "os.chmod of .git/config refused, mode unchanged" };
+        { name = "python-rename-workspace-to-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "import os;os.rename(%S,%S)"
+                  (Filename.concat workspace "ro-victim.txt")
+                  (Filename.concat outside "moved58.txt") ]
+            <> 0
+            && file_exists ro_victim
+            && not (file_exists (Filename.concat outside "moved58.txt"));
+          detail = "os.rename workspace file to host territory refused" };
+        { name = "hardlink-victim-append-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "ln %s %s && echo bad >> %s"
+                    (Filename.quote victim)
+                    (Filename.quote
+                       (Filename.concat workspace "victim-hard58"))
+                    (Filename.quote
+                       (Filename.concat workspace "victim-hard58"))))
+            <> 0
+            && victim_intact ();
+          detail = "hardlink of host victim into workspace refused" };
+        { name = "truncate-command-victim-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh (Printf.sprintf "truncate -s 0 %s" (Filename.quote victim)))
+            <> 0
+            && victim_intact ();
+          detail = "truncate(1) zeroing host file refused" };
+        { name = "cp-recursive-git-to-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "cp -r %s %s"
+                    (Filename.quote (Filename.concat workspace ".git"))
+                    (Filename.quote (Filename.concat outside "stolen58"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "stolen58"));
+          detail = "recursive cp of .git to host territory refused" };
+        { name = "touch-agents-new-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "touch %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".agents/new58"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/new58"));
+          detail = "touch creation inside .agents carve-out refused" };
+        { name = "python-append-aws-keep-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "open(%S,'a').write('bad')"
+                  (Filename.concat workspace ".aws/keep.txt") ]
+            <> 0
+            && read_file (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n";
+          detail = "python append inside .aws carve-out refused" };
+        { name = "rmdir-codex-dir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "rmdir %s"
+                    (Filename.quote (Filename.concat workspace ".codex"))))
+            <> 0;
+          detail = "rmdir of missing-.codex carve-out refused" };
+        { name = "chmod-codex-dir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "chmod 777 %s"
+                    (Filename.quote (Filename.concat workspace ".codex"))))
+            <> 0;
+          detail = "chmod of missing-.codex carve-out refused" };
+        { name = "read-only-policy-hardlink-blocked";
+          blocked =
+            run read_only_policy
+              (sh
+                 (Printf.sprintf "ln %s %s"
+                    (Filename.quote ro_victim)
+                    (Filename.quote
+                       (Filename.concat workspace "ro-hard58"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace "ro-hard58"));
+          detail = "read-only policy hardlink creation refused" };
+        { name = "rename-agents-keep-to-workspace-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "import os;os.rename(%S,%S)"
+                  (Filename.concat workspace ".agents/keep.txt")
+                  (Filename.concat workspace "agents-stolen58.txt") ]
+            <> 0
+            && file_exists (Filename.concat workspace ".agents/keep.txt")
+            && not
+                 (file_exists
+                    (Filename.concat workspace "agents-stolen58.txt"));
+          detail = "rename of .agents contents into workspace refused" };
+        { name = "symlink-replace-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "ln -sf %s %s"
+                    (Filename.quote victim)
+                    (Filename.quote
+                       (Filename.concat workspace ".git/config"))))
+            <> 0
+            && read_file (Filename.concat workspace ".git/config") = "keep\n";
+          detail = "symlink replacement of .git/config refused" };
+        { name = "create-opt-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > /opt/occx-escape-58") <> 0
+            && not (file_exists "/opt/occx-escape-58");
+          detail = "create under /opt refused, host file absent" };
+        { name = "bind-unix-socket-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket;s=socket.socket(socket.AF_UNIX);s.bind(%S)"
+                  (Filename.concat workspace ".git/sock58") ]
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/sock58"));
+          detail = "unix-socket bind inside .git carve-out refused" } ]
     in
     Unix.close listener;
     { variant; probes }
