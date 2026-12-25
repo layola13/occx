@@ -6132,3 +6132,64 @@ selftest 396 checks, all pass (393 + 3 new).  Remaining
 guardian-v2: none; next sweep candidate core guardian
 (core/src/guardian + guardian_review.rs).  No commit/push
 (integrator).
+
+## Completeness deepening round 34: core guardian host decision/runtime (2026-12-25)
+
+Census at 16b129d2 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 33 completed ext/guardian-v2; deepened
+the next cluster, core/src/guardian host-side files named only by
+shallow summaries, 50 bodies semantic 1:1 in
+codex_guardian_host_decision_runtime_semantics.ml (1,675 lines,
+semantic name, <= 2,000): mod.rs 8 (GuardianReviewContext
+capture/model_context/from_resolved_settings/turn/environments +
+From step/turn/turn-ref, incl. empty-agents-md default and
+parent-response/root-turn capture), coverage.rs 1 (guardian_scope
+incl. node-repl MCP computer-use arm), feedback.rs 3
+(record_failed_review outcome/serialize gates, warn wording,
+capture order, into_record fields), score_authorization.rs 3
+(is_current/current/for_session root-first capture, local version
++ revisions, settings/environments/model), inference.rs 3
+(resolve service-tier none + factory, for_config missing-context
+wording, configure_reviewer retry inheritance + provider swap +
+policy/transcript/catalog/compaction resets verbatim),
+runtime.rs 4 (from_approval_action cwd-convention windows/posix/
+legacy-infer arms, category/serialize/convert with error-shaped
+ReviewAction, validate request/environment gates with WriteStdin
+wording), permissions.rs 7 (256-byte environment-id bound,
+for_request MCP-prompt win + escalated stamp, for_mcp_environment
+local-host vs executor, for_tool remote-only MCP arm,
+for_environment resolve/native-cwd/profile fallbacks,
+executor_permissions sorted-deduped globs + error propagation,
+host_permissions), response_resampling.rs 4 (new reconsider gate,
+next accepted-first, filter buffered/dispatch/delta-swallow/
+lifecycle-pass arms, finish_response candidate/record/retry-take/
+usage-boundary arms), shadow.rs 6 (cancel_for_turn, start
+fresh-only/observer/feature/route/budget/validate gates,
+cancellation gates + cohort/deadline setup, shadow clone with
+feedback disabled + posts stamp, prepared timed-out/failed arms,
+single attempt + cancelled-error drop vs finish, spawn
+abort/reset select with drain), decision.rs 11
+(spawn_approval_decision thread name/stack/error wording,
+decide_approval timing attribution incl. network trigger id,
+critical-path blocker, cancellation binding, live+MCP
+requirements + require_guardian, full-access/encrypted/attached
+selection, serving revalidation with retained/permissions/root-
+evidence short-circuit, MCP owner revalidation, actor capture,
+ReviewRequest build + decide, post-decision cancellation abort).
+approval_request.rs/routing.rs are re-export/type-only; their
+vocabulary is carried in the module.  Host effects (session
+stores, history, extension registry, telemetry, tracing,
+spawn) enter as injected callbacks invoked in upstream order; no
+platform arms, platform_verified = false.  Approximations in
+module header (synchronous async boundary, shadow select flag
+modelling, integer-ms durations, opaque projections, explicit
+drop notes).  ococ overlap registered only: no ococ core-guardian
+host decision/runtime code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox34 dune build -j2 --build-dir
+~/workspace/.build-sandbox34 selftest exe green; selftest 399
+checks, all pass (396 + 3 new).  Remaining core guardian:
+attached_review, input_budget, prompt, recorded_tool_call,
+request_budget, review, review_request, review_session family,
+reviewer_config, shadow_transcript; next sweep candidates those
+files.  No push (integrator).

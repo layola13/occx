@@ -12840,6 +12840,403 @@ let () =
 
 
 
+  check "round34 guardian host context coverage permissions inference"
+    (let module H = Codex_guardian_host_decision_runtime_semantics in
+     let turn =
+       { (H.turn_context_projection_default "turn-1") with
+         H.tcp_model_default_reasoning_level = Some "medium";
+         H.tcp_root_turn_id = Some "root-1" }
+     in
+     let context = H.guardian_review_context_from_turn_context turn in
+     let captures = ref 0 in
+     H.guardian_review_context_capture_project_instructions
+       (fun _ -> incr captures; Some "agents")
+       context;
+     H.guardian_review_context_capture_project_instructions
+       (fun _ -> incr captures; Some "other")
+       context;
+     let profile =
+       { (H.permission_profile_projection_empty "p") with
+         H.ppp_unreadable_roots_with_cwd = (fun _ -> [ "/secret" ]);
+         H.ppp_unreadable_globs_with_context =
+           (fun _ -> Ok [ "b/**"; "a/**"; "b/**" ]);
+         H.ppp_unreadable_roots_with_context =
+           (fun _ -> Ok [ "/remote-secret" ]) }
+     in
+     let sandbox =
+       { H.fssc_cwd = "/ws"; H.fssc_cwd_abs = Ok "/ws";
+         H.fssc_permissions = profile; H.fssc_policy_context = "ctx" }
+     in
+     let request =
+       { (H.guardian_approval_request_empty H.Req_exec_command) with
+         H.gar_sandbox_permissions = Some H.Sandbox_require_escalated }
+     in
+     let env_host =
+       { H.erh_resolve_env = (fun _ -> Error "none");
+         H.erh_turn_permission_profile = (fun () -> profile) }
+     in
+     let permissions = H.for_request env_host request (Some context) in
+     let remote = H.for_mcp_environment "remote-1" sandbox in
+     let config =
+       { H.gcp_model_provider_id = "actor";
+         H.gcp_model_provider =
+           { H.mpp_id = "actor"; H.mpp_request_max_retries = 7;
+             H.mpp_stream_max_retries = 9 };
+         H.gcp_model_providers =
+           [ ("actor",
+              { H.mpp_id = "actor"; H.mpp_request_max_retries = 7;
+                H.mpp_stream_max_retries = 9 }) ];
+         H.gcp_guardian_policy_config = Some "old";
+         H.gcp_guardian_transcript_mode = "delta";
+         H.gcp_guardian_conversation_history_prompt = Some "prompt";
+         H.gcp_guardian_model_provider = Some "guardian";
+         H.gcp_model_catalog = Some "catalog";
+         H.gcp_model_context_window = Some 1000;
+         H.gcp_async_compaction_threshold_percent = 10;
+         H.gcp_model_auto_compact_token_limit = Some 5;
+         H.gcp_model_auto_compact_token_limit_scope = "x";
+         H.gcp_tool_output_token_limit = Some 5;
+         H.gcp_model_verbosity = Some "high";
+         H.gcp_compact_prompt = Some "compact";
+         H.gcp_service_tier = Some "fast";
+         H.gcp_managed_guardian_policy = Some "managed";
+         H.gcp_http_client_factory_for_provider =
+           (fun id -> "factory:" ^ id) }
+     in
+     let inference =
+       H.guardian_inference_context_resolve config "guardian" "auth"
+         { H.mpp_id = "guardian"; H.mpp_request_max_retries = 1;
+           H.mpp_stream_max_retries = 1 }
+         "models"
+     in
+     let missing = H.guardian_inference_context_for_config config (fun () -> None) in
+     H.guardian_inference_context_configure_reviewer inference config;
+     (not H.platform_verified) && H.deepened_count = 50
+     && !captures = 1
+     && context.H.grc_project_instructions = Some "agents"
+     && (H.guardian_review_context_model_context context)
+          .H.mic_reasoning_effort
+        = Some "medium"
+     && H.guardian_scope_of_approval_action
+          (H.Action_mcp_tool_call
+             { H.am_server = "node_repl"; H.am_connector_id = None })
+        = Codex_guardian_session.Scope_computer_use
+     && H.guardian_scope_of_approval_action H.Action_apply_patch
+        = Codex_guardian_session.Scope_file_changes
+     && (match permissions with
+         | Ok (Some p) ->
+             p.H.gpc_reviewing_escalated_exec
+             && p.H.gpc_denied_paths = [ "/secret" ]
+         | _ -> false)
+     && (match remote with
+         | Ok p ->
+             p.H.gpc_denied_globs = [ "a/**"; "b/**" ]
+             && p.H.gpc_environment_id = Some "remote-1"
+         | Error _ -> false)
+     && (match H.check_environment_id (Some (String.make 257 'x')) with
+         | Error message ->
+             message
+             = "approval environment id exceeds Guardian's 256-byte limit"
+         | Ok () -> false)
+     && inference.H.gic_service_tier = None
+     && inference.H.gic_http_client_factory = "factory:guardian"
+     && missing
+        = Error
+            "host-selected Guardian inference context is not initialized"
+     && config.H.gcp_model_provider_id = "guardian"
+     && config.H.gcp_model_provider.H.mpp_request_max_retries = 7
+     && config.H.gcp_model_provider.H.mpp_stream_max_retries = 9
+     && List.mem_assoc "guardian" config.H.gcp_model_providers
+     && not (List.mem_assoc "actor" config.H.gcp_model_providers)
+     && config.H.gcp_guardian_policy_config = Some "managed"
+     && config.H.gcp_guardian_model_provider = None
+     && config.H.gcp_async_compaction_threshold_percent = 65
+     && config.H.gcp_service_tier = None);
+
+  check "round34 guardian host runtime feedback resampling score"
+    (let module H = Codex_guardian_host_decision_runtime_semantics in
+     let turn = H.turn_context_projection_default "turn-2" in
+     let context = H.guardian_review_context_from_turn_context turn in
+     let host =
+       { H.faah_serialize_action = (fun _ -> Ok "{\"kind\":\"exec\"}");
+         H.faah_into_guardian_request =
+           (fun _ convention ->
+             if convention = Some H.Convention_posix then
+               Ok
+                 { (H.guardian_approval_request_empty H.Req_exec_command) with
+                   H.gar_target_environment_id = Some "missing-env" }
+             else Error "wrong convention");
+         H.faah_infer_path_convention = (fun _ -> Some H.Convention_posix);
+         H.faah_native_convention = H.Convention_windows;
+         H.faah_review_action_from_request = (fun _ -> ("{}", Some "call-1")) }
+     in
+     let action =
+       H.from_approval_action host
+         (H.Action_exec_command
+            { H.ae_environment_id = "env-1"; H.ae_cwd = "/ws" })
+         context
+     in
+     let validated =
+       H.validate_review_action (fun _ _ -> ()) action context
+     in
+     let recorded = ref [] in
+     let feedback_host =
+       { H.rfrh_for_outcome =
+           (fun outcome ->
+             if outcome = "failed" then
+               Some
+                 { H.frf_into_record =
+                     (fun ctx ->
+                       if ctx.H.rfc_action_truncated then None
+                       else Some ("record:" ^ ctx.H.rfc_reviewed_turn_id)) }
+             else None);
+         H.rfrh_format_action_pretty = (fun _ -> Ok "pretty");
+         H.rfrh_warn = (fun message -> recorded := message :: !recorded);
+         H.rfrh_get_prompt_base_instructions = (fun () -> "instructions");
+         H.rfrh_clone_history = (fun () -> [ "h1" ]);
+         H.rfrh_record_guardian_review_failure =
+           (fun record -> recorded := record :: !recorded);
+         H.rfrh_parent_thread_id = "parent";
+         H.rfrh_reviewer_thread_id = "reviewer" }
+     in
+     H.record_failed_review feedback_host context
+       (H.guardian_approval_request_empty H.Req_exec_command)
+       "model" "failed";
+     H.record_failed_review feedback_host context
+       (H.guardian_approval_request_empty H.Req_exec_command)
+       "model" "ok";
+     let selection =
+       { H.rrs_reconsider_denials = true;
+         H.rrs_record_completion =
+           (fun _ _ candidate -> candidate = Some "denied") }
+     in
+     let resampling = H.response_resampling_new (Some selection) "prompt-1" in
+     let item text dispatch =
+       { H.rip_id = text; H.rip_assistant_text = Some text;
+         H.rip_build_tool_call =
+           (if dispatch then Ok (Some "tool") else Ok None) }
+     in
+     let filtered_delta =
+       H.response_resampling_filter resampling H.Event_output_text_delta
+     in
+     let filtered_item =
+       H.response_resampling_filter resampling
+         (H.Event_output_item_done (item "denied" false))
+     in
+     let retry =
+       H.response_resampling_finish_response resampling (Some true) true
+         (Some "req") "resp"
+     in
+     let accepted_after_retry = resampling.H.rs_accepted_output in
+     ignore
+       (H.response_resampling_filter resampling
+          (H.Event_output_item_done (item "allowed" false)));
+     let finish =
+       H.response_resampling_finish_response resampling (Some true) true
+         (Some "req") "resp2"
+     in
+     let permissions =
+       { H.gpc_environment_id = None; H.gpc_denied_paths = [];
+         H.gpc_denied_globs = []; H.gpc_reviewing_escalated_exec = false }
+     in
+     let version =
+       { H.gav_id = "v1"; H.gav_retained_context_complete = true }
+     in
+     let score_host =
+       { H.sah_guardian_root_snapshot = (fun () -> Ok (Some (version, 3)));
+         H.sah_conversation_history_snapshot = (fun () -> (version, 4));
+         H.sah_thread_settings_snapshot = (fun () -> "settings");
+         H.sah_environment_selections = (fun () -> [ "local" ]);
+         H.sah_model_info = (fun () -> Some "model") }
+     in
+     let authorization = H.score_authorization_current score_host permissions in
+     action.H.ra_tool_call_id = Some "call-1"
+     && validated
+        = Error
+            (H.Decision_denied
+               "automatic approval review cannot access the request's \
+                environment")
+     && !recorded = [ "record:turn-2" ]
+     && filtered_delta = None && filtered_item = None
+     && retry = Some "prompt-1" && accepted_after_retry = []
+     && finish = None && resampling.H.rs_update_usage_boundary
+     && List.length resampling.H.rs_accepted_output = 1
+     && (match authorization with
+         | Ok auth ->
+             H.score_authorization_is_current score_host auth = Ok true
+             && auth.H.sa_root_review_context_revision = Some 3
+             && auth.H.sa_review_context_revision = 4
+         | Error _ -> false));
+
+  check "round34 guardian host decision serving shadow gates"
+    (let module H = Codex_guardian_host_decision_runtime_semantics in
+     let turn =
+       { (H.turn_context_projection_default "turn-3") with
+         H.tcp_feature_guardian_v2 = true;
+         H.tcp_feature_guardian_v3_shadow = true }
+     in
+     let permissions =
+       { H.gpc_environment_id = None; H.gpc_denied_paths = [];
+         H.gpc_denied_globs = []; H.gpc_reviewing_escalated_exec = false }
+     in
+     let version =
+       { H.gav_id = "v1"; H.gav_retained_context_complete = true }
+     in
+     let authorization =
+       { H.sa_permissions = permissions; H.sa_settings = "settings";
+         H.sa_environments = []; H.sa_local = version;
+         H.sa_review_context_revision = 1; H.sa_root = None;
+         H.sa_root_review_context_revision = None; H.sa_model = None }
+     in
+     let context =
+       { (H.guardian_review_context_from_turn_context turn) with
+         H.grc_serving_assessment =
+           Some
+             { H.sv_requires_review = false;
+               H.sv_authorization = authorization } }
+     in
+     let decided = ref None in
+     let requirements id =
+       { H.rp_id = id;
+         H.rp_auto_review_required_for_model = (fun _ -> false);
+         H.rp_approvals_reviewer_can_set_user = Ok () }
+     in
+     let profile = H.permission_profile_projection_empty "p" in
+     let host =
+       { H.dah_start_review_for_turn = (fun _ _ -> None);
+         H.dah_invalidate_critical_path = (fun _ -> ());
+         H.dah_start_critical_path_blocker = (fun _ -> "blocker");
+         H.dah_history_reset = H.cancellation_token_new;
+         H.dah_cancel_when_either =
+           (fun external_cancel _ -> external_cancel);
+         H.dah_insert_turn_config = (fun _ -> ());
+         H.dah_live_requirements = (fun () -> requirements "live");
+         H.dah_turn_requirements = (fun () -> requirements "turn");
+         H.dah_has_full_access = (fun _ _ -> false);
+         H.dah_get_attached_reviewer = (fun () -> None);
+         H.dah_host_guardian_context_present = (fun () -> true);
+         H.dah_environment_host =
+           { H.erh_resolve_env = (fun _ -> Error "none");
+             H.erh_turn_permission_profile = (fun () -> profile) };
+         H.dah_with_root_evidence_limits =
+           (fun deadline _ work ->
+             if deadline = Some 90000 then work ()
+             else Error "no deadline");
+         H.dah_score_authorization_host =
+           { H.sah_guardian_root_snapshot = (fun () -> Ok None);
+             H.sah_conversation_history_snapshot = (fun () -> (version, 1));
+             H.sah_thread_settings_snapshot = (fun () -> "settings");
+             H.sah_environment_selections = (fun () -> []);
+             H.sah_model_info = (fun () -> None) };
+         H.dah_get_shadow_replay_actor_history = (fun () -> false);
+         H.dah_conversation_history_snapshot = (fun () -> "history");
+         H.dah_decide =
+           (fun request ->
+             decided := Some request;
+             Some H.Decision_approved);
+         H.dah_log_assessments = false;
+         H.dah_thread_id = "thread-3";
+         H.dah_note_drop = (fun _ -> ()) }
+     in
+     let request =
+       { H.ra_category = Codex_guardian_session.Scope_shell;
+         H.ra_action = Ok "{}"; H.ra_tool_call_id = Some "call-3";
+         H.ra_request =
+           Ok (H.guardian_approval_request_empty H.Req_exec_command) }
+     in
+     let decision =
+       H.decide_approval host context "review-3" request
+         { H.arr_retry = None }
+         { H.gro_require_guardian = false;
+           H.gro_require_synchronous_review = false;
+           H.gro_external_cancel = None }
+     in
+     let shadow_events = ref [] in
+     let live =
+       { H.rr_attached_reviewer = None;
+         H.rr_captured_actor_history = Some "history";
+         H.rr_session_id = "thread-3";
+         H.rr_history_reset = H.cancellation_token_new ();
+         H.rr_context = context; H.rr_request = request;
+         H.rr_reasons = { H.arr_retry = None };
+         H.rr_options =
+           { H.gro_require_guardian = false;
+             H.gro_require_synchronous_review = false;
+             H.gro_external_cancel = None } }
+     in
+     let shadow_host =
+       { H.ssh_get_observer =
+           (fun () ->
+             Some
+               { H.so_reviewer_id = "gv3";
+                 H.so_replay_actor_history = true;
+                 H.so_cancellation = H.cancellation_token_new ();
+                 H.so_variant_label = "v3";
+                 H.so_subscribed_post_count = (fun () -> 5) });
+         H.ssh_routes_approval_policy_to_guardian = (fun _ _ -> true);
+         H.ssh_validate_action = (fun () -> Ok ());
+         H.ssh_get_reviewer_tasks =
+           (fun () -> Some (H.cancellation_token_new ()));
+         H.ssh_get_or_init_shadow_turn =
+           (fun () -> { H.st_aborted = H.cancellation_token_new () });
+         H.ssh_cohort_start =
+           (fun _ _ ->
+             let sample id =
+               { H.cs_id = id;
+                 H.cs_preparation_failed =
+                   (fun _ _ -> shadow_events := "prep-failed" :: !shadow_events);
+                 H.cs_finish =
+                   (fun outcome _ ->
+                     shadow_events := ("finish:" ^ outcome) :: !shadow_events) }
+             in
+             (sample "baseline", sample "candidate"));
+         H.ssh_spawn = (fun task -> task ());
+         H.ssh_run_before_review_deadline =
+           (fun _ _ work -> Ok (work ()));
+         H.ssh_approval_inputs =
+           (fun _ ->
+             Ok (H.guardian_approval_request_empty H.Req_exec_command, "ctx"));
+         H.ssh_prepare_approval =
+           (fun _ _ _ _ _ _ ->
+             Ok
+               { H.pap_attached =
+                   Some
+                     { H.arp_feedback_enabled = true;
+                       H.arp_posts_at_start = None;
+                       H.arp_attempt =
+                         (fun runtime _ _ captured _ _ ->
+                           if runtime.H.rr_attached_reviewer = Some "gv3"
+                              && captured = Some "history"
+                              && runtime.H.rr_context.H.grc_review_execution
+                                 = None
+                           then ("completed:allow", "analytics")
+                           else ("error:shape", "analytics")) };
+                 H.pap_id = "prepared" });
+         H.ssh_debug = (fun _ -> ());
+         H.ssh_note_drop = (fun _ -> ()) }
+     in
+     let shadow =
+       H.shadow_start shadow_host live "review-3" H.Reason_fresh_required
+     in
+     let shadow_policy =
+       H.shadow_start shadow_host live "review-3" H.Reason_policy
+     in
+     decision = Some H.Decision_approved
+     && (match !decided with
+         | Some request ->
+             (not request.H.rrp_require_synchronous_review)
+             && request.H.rrp_serving_assessment_requires_review
+                = Some false
+             && request.H.rrp_async_enabled
+             && request.H.rrp_host_deadline_ms = Some 90000
+         | None -> false)
+     && (match shadow with
+         | Some (_, baseline) -> baseline.H.cs_id = "baseline"
+         | None -> false)
+     && shadow_policy = None
+     && !shadow_events = [ "finish:completed:allow" ]);
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
