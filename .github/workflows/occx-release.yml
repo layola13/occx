@@ -1,0 +1,73 @@
+name: occx-release
+
+on:
+  push:
+    tags: ["demo-*", "v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release-linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OCaml toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ocaml ocaml-dune ocaml-findlib libuutf-ocaml-dev
+
+      - name: Build codex and sqrequest
+        run: |
+          OCC_NO_EXPORT_DYNAMIC=1 dune build --profile release -j 2 occx/bin/main.exe sqrequest/sqrequest.exe
+
+      - name: Package DEMO
+        run: |
+          mkdir -p occx-demo-linux-x64
+          cp _build/default/occx/bin/main.exe occx-demo-linux-x64/codex
+          cp _build/default/sqrequest/sqrequest.exe occx-demo-linux-x64/sqrequest
+          cp _build/default/sqrequest/sqrequest.exe occx-demo-linux-x64/sqrequest-linux-x64
+          strip occx-demo-linux-x64/codex occx-demo-linux-x64/sqrequest occx-demo-linux-x64/sqrequest-linux-x64 || true
+          cat > occx-demo-linux-x64/README.md <<'EOF'
+          # occx DEMO (linux-x64)
+
+          OCaml 1:1 replica of openai/codex. Keep `codex` and `sqrequest`
+          in the same directory.
+
+          ## Config example (~/.codex/config.toml)
+
+          ```toml
+          model = "qwen/qwen4-35b-a3b"
+          model_provider = "nvidia"
+          web_search = "disabled"
+
+          [model_providers.nvidia]
+          name = "NVIDIA"
+          base_url = "https://integrate.api.nvidia.com/v1"
+          env_key = "NVIDIA_API_KEY"
+          wire_api = "responses"
+          ```
+
+          Set the API key in the environment variable named by `env_key`,
+          then run `./codex` or `./codex exec "hi"`.
+          EOF
+          tar czf occx-demo-linux-x64.tar.gz occx-demo-linux-x64
+          ls -la occx-demo-linux-x64.tar.gz
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release create "$TAG" occx-demo-linux-x64.tar.gz \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "occx $TAG" \
+            --notes "occx DEMO linux-x64: codex + sqrequest. See README inside the tarball for config." \
+          || gh release upload "$TAG" occx-demo-linux-x64.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
