@@ -439,10 +439,13 @@ let context_of_cwd cwd : policy_context =
     temporary_directories = None;
     convention = L.Posix }
 
-(* Deepest covering entry wins; at equal depth the most
-   restrictive access wins (deny > write > read); a matching
+(* Deepest covering entry wins; at equal depth upstream Ord
+   Read < Write < Deny wins (deny > write > read); a matching
    deny glob overrides everything.  Symbolic roots expand to
-   every workspace root, not just the first. *)
+   every workspace root, not just the first.  Depth is lexical
+   component count, never string length: an unnormalised
+   workspace-root spelling must not outrank a deeper carve-out
+   (round 65). *)
 let resolve_access_entries entries context path =
   let deny_glob_hit =
     List.exists
@@ -484,7 +487,9 @@ let resolve_access_entries entries context path =
             List.filter_map
               (fun root ->
                 if Codex_sandbox_policy.path_starts_with path root then
-                  Some (String.length root)
+                  Some
+                    (List.length
+                       (snd (Codex_sandbox_policy.path_components root)))
                 else None)
               (roots_of e)
           in
@@ -522,17 +527,78 @@ let resolve_access_for_local_path_with_cwd policy path cwd =
     in
     match policy.policy_kind with
     | L.Unrestricted -> I.Write
-    | L.External_sandbox -> I.Deny
+    | L.External_sandbox -> I.Write
     | L.Restricted ->
         resolve_access_entries policy.policy_entries (context_of_cwd cwd) path
 
 let can_read_local_path_with_cwd policy path cwd =
   I.access_can_read (resolve_access_for_local_path_with_cwd policy path cwd)
 
+(* metadata_write_denial (path_access.rs): restricted only; a
+   protected metadata child (.git/.agents/.codex/.aws) of any
+   writable root denies writes beneath it unless a writable
+   root at or below the protected path explicitly reopens it. *)
+let metadata_write_denial policy path cwd =
+  if policy.policy_kind <> L.Restricted then None
+  else
+    let context = context_of_cwd cwd in
+    let writable_roots =
+      List.concat_map
+        (fun e ->
+          if not (I.access_can_write e.entry_access) then []
+          else
+            match e.entry_path with
+            | L.Fs_special (L.Project_roots subpath) ->
+                List.map
+                  (fun root ->
+                    match subpath with
+                    | None -> root
+                    | Some sub ->
+                        L.normalize_lexical_path
+                          (Codex_sandbox_policy.join root sub))
+                  context.L.workspace_roots
+            | _ -> (
+                match L.resolve_permission_path e.entry_path context with
+                | Some root -> [ root ]
+                | None -> []))
+        policy.policy_entries
+    in
+    let protected =
+      List.concat_map
+        (fun root ->
+          List.map
+            (fun name -> (Codex_sandbox_policy.join root name, name))
+            protected_metadata_path_names)
+        writable_roots
+    in
+    match
+      List.find_opt
+        (fun (root, _) -> Codex_sandbox_policy.path_starts_with path root)
+        protected
+    with
+    | None -> None
+    | Some (protected_root, name) ->
+        if
+          List.exists
+            (fun root ->
+              Codex_sandbox_policy.path_starts_with path root
+              && Codex_sandbox_policy.path_starts_with root protected_root)
+            writable_roots
+        then None
+        else Some name
+
 (* can_write_local_path_with_cwd: inherited-metadata policies
    additionally require the enforcement plan to list a
-   writable root covering the path. *)
+   writable root covering the path; upstream can_write_path
+   also requires no metadata write denial unless the policy
+   has full-disk write access (round 65: the denial was
+   missing, so /ws/.git/config reported writable under a
+   plain /ws write grant). *)
 let can_write_local_path_with_cwd ~enforcement_writable_roots policy path cwd =
+  let path =
+    if Codex_sandbox_policy.is_absolute path then path
+    else Codex_sandbox_policy.join cwd path
+  in
   let inherited =
     List.exists
       (fun e -> inherited_metadata_source e <> None)
@@ -548,6 +614,8 @@ let can_write_local_path_with_cwd ~enforcement_writable_roots policy path cwd =
   else
     I.access_can_write
       (resolve_access_for_local_path_with_cwd policy path cwd)
+    && (has_full_disk_write_access_for_convention policy (Some L.Posix)
+       || metadata_write_denial policy path cwd = None)
 
 (* has_explicit_non_write_entry_for_local_path_with_cwd:
    skip-missing entries do not count; :root resolves to the

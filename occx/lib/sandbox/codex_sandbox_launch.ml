@@ -13,7 +13,7 @@
    section 1); [additional_permissions]/[fs_entry] here are the
    entry-level projection the transforms operate on.
    resolve_access precedence (deepest covering entry, most
-   restrictive at equal depth, deny-glob override, symbolic
+   Ord at equal depth, deny-glob override, symbolic
    roots) is transcribed in Codex_mount_projection_policy; PathUri
    convention inference beyond Posix/drive-letter stays
    protocol-side. Windows/macOS arms of launch.rs are in
@@ -317,12 +317,16 @@ let glob_static_prefix_path pattern context =
 
 (* resolve_access (PathAccessMatcher): a deny-glob match forces
    Deny; otherwise the deepest covering entry wins and at equal
-   depth the most restrictive access wins (Deny > Read > Write),
-   regardless of entry order; no covering entry is Deny. *)
-let access_restrictiveness = function
-  | I.Deny -> 2
-  | I.Read -> 1
-  | I.Write -> 0
+   depth upstream max() over (depth, access) with the derived
+   Ord Read < Write < Deny decides (deny beats write, write
+   beats read), regardless of entry order; no covering entry
+   is Deny.  Depth is lexical component count, never string
+   length: an unnormalised spelling must not outrank a deeper
+   carve-out.  Round 65 corrected the earlier Deny > Read >
+   Write tightening and string-length depth. *)
+let access_rank = function I.Read -> 0 | I.Write -> 1 | I.Deny -> 2
+
+let lexical_depth path = List.length (snd (path_components path))
 
 let resolve_access entries path context =
   let deny_glob_matches =
@@ -344,7 +348,7 @@ let resolve_access entries path context =
         (fun (entry : fs_entry) ->
           match resolve_permission_path entry.path context with
           | Some root when path_starts_with path root ->
-              Some (String.length root, entry.access)
+              Some (lexical_depth root, entry.access)
           | _ -> None)
         entries
     in
@@ -359,10 +363,8 @@ let resolve_access entries path context =
         |> List.map snd
         |> List.fold_left
              (fun acc access ->
-               if access_restrictiveness access > access_restrictiveness acc
-               then access
-               else acc)
-             I.Write
+               if access_rank access > access_rank acc then access else acc)
+             I.Read
 
 let read_deny_matcher_of_entries entries context =
   let globs =
@@ -652,7 +654,7 @@ let has_same_target_write_override entries (entry : fs_entry) =
   List.exists
     (fun (candidate : fs_entry) ->
       I.access_can_write candidate.access
-      && candidate.access > entry.access
+      && access_rank candidate.access > access_rank entry.access
       && fs_paths_share_target candidate.path entry.path)
     entries
 

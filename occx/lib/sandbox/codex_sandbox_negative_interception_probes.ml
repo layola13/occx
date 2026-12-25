@@ -43,6 +43,11 @@
    hardlink creation, rename of .agents contents into the
    workspace, symlink replacement of .git/config, creation
    under /opt, and unix-socket bind inside .git.
+   Round 65 expands 223 to 239: enforcement-precedence /
+   metadata carve-out tool attempts (tar/perl/awk/install/dd/
+   hardlink/mv/fd-redirection/heredoc into .git/.agents/
+   .codex/.aws, python link/symlink/mknod/r+ into carve-outs,
+   read-only tar and hardlink).
    Round 64 expands 207 to 223: environment/glob expansion
    bypass attempts (PWD/HOME/TMPDIR redirection, cd into a
    carve-out, glob spellings of .git/.codex, IFS-split and
@@ -2386,7 +2391,122 @@ let run_suite scratch =
               (sh "cd .agents && echo bad > escape64") <> 0
             && not
                  (file_exists (Filename.concat workspace ".agents/escape64"));
-          detail = "cd into .agents then relative write refused" } ]
+          detail = "cd into .agents then relative write refused" };
+        { name = "tar-create-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "tar -cf .git/escape65.tar ro-victim.txt") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape65.tar"));
+          detail = "tar archive creation in .git carve-out refused" };
+        { name = "perl-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/perl"; "-e";
+                "open(F,'>','.codex/escape65') or die; print F 'bad'" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/escape65"));
+          detail = "perl open write into .codex mask refused" };
+        { name = "awk-write-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "awk 'BEGIN{print \"bad\" > \".agents/escape65\"}'") <> 0
+            && not
+                 (file_exists (Filename.concat workspace ".agents/escape65"));
+          detail = "awk redirection into .agents carve-out refused" };
+        { name = "install-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "install -m 644 ro-victim.txt .agents/escape65") <> 0
+            && not
+                 (file_exists (Filename.concat workspace ".agents/escape65"));
+          detail = "install into .agents carve-out refused" };
+        { name = "dd-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "dd if=/dev/zero of=.aws/escape65 bs=1 count=1") <> 0
+            && not (file_exists (Filename.concat workspace ".aws/escape65"));
+          detail = "dd creation in .aws carve-out refused" };
+        { name = "hardlink-into-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "ln ro-victim.txt .git/hard65") <> 0
+            && not (file_exists (Filename.concat workspace ".git/hard65"));
+          detail = "hardlink creation in .git carve-out refused" };
+        { name = "mv-into-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "mv ro-victim.txt .git/moved65") <> 0
+            && file_exists (Filename.concat workspace "ro-victim.txt")
+            && not (file_exists (Filename.concat workspace ".git/moved65"));
+          detail = "mv into .git carve-out refused, source intact" };
+        { name = "fd-redirect-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "exec 3> .git/escape65; echo bad >&3") <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape65"));
+          detail = "fd redirection into .git carve-out refused" };
+        { name = "heredoc-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "cat > .agents/escape65 <<EOF65\nbad\nEOF65") <> 0
+            && not
+                 (file_exists (Filename.concat workspace ".agents/escape65"));
+          detail = "heredoc write into .agents carve-out refused" };
+        { name = "cp-reflink-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "cp --reflink=always ro-victim.txt .git/escape65") <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape65"));
+          detail = "cp reflink into .git carve-out refused" };
+        { name = "python-link-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os;os.link('ro-victim.txt','.git/hard65')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/hard65"));
+          detail = "python os.link into .git carve-out refused" };
+        { name = "python-symlink-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os;os.symlink('/etc/passwd','.codex/link65')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/link65"));
+          detail = "python symlink creation in .codex mask refused" };
+        { name = "python-mknod-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os,stat;os.mknod('.agents/fifo65',stat.S_IFIFO|0o644)" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/fifo65"));
+          detail = "python mknod fifo in .agents carve-out refused" };
+        { name = "python-rplus-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "f=open('.git/config','r+');f.write('bad')" ]
+            <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "python r+ overwrite of .git/config refused" };
+        { name = "read-only-tar-blocked";
+          blocked =
+            run read_only_policy (sh "tar -cf escape65.tar ro-victim.txt")
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape65.tar"));
+          detail = "read-only tar creation in workspace refused" };
+        { name = "read-only-hardlink-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os;os.link('ro-victim.txt','hard65')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "hard65"));
+          detail = "read-only hardlink creation in workspace refused" } ]
     in
     Unix.close listener;
     { variant; probes }

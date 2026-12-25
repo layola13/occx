@@ -8323,3 +8323,64 @@ green; selftest 515 checks, all pass (510 + 5 new round-64
 checks), interception probes 223/223 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 65: filesystem enforcement boundary (2026-12-26)
+
+Census at 9b1d7d80 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+filesystem-enforcement precedence algebra under upstream names
+in codex_filesystem_enforcement_boundary_semantics.ml
+(semantic name): 52 bodies -- access Ord 6, resolved_entries
+8, resolve_access 8, metadata/can_write 8, full-disk/narrowing
+8, deny matcher/validator 8, enforcement projection 6.
+52 negative/constraint probes, all pass, cross-checking
+production (sandbox launch, mount projection, launch-profile
+proxy, permission-profile resolution);
+platform_verified = false.  Upstream allowances kept exactly,
+never tightened: equal-depth write beats read, external
+sandbox resolves Write, an explicit .git write reopens the
+metadata denial, and a same-target read shadowed by write
+does not narrow full-disk write.  Production resolve_access
+additionally forces Deny on a deny-glob match where upstream
+PathAccessMatcher ignores globs (read-deny matcher denies
+separately); that fail-closed superset is kept and labelled.
+
+Production fail-open deviations fixed: (1)
+has_same_target_write_override compared access with an
+inverted rank (Deny < Read < Write) in sandbox_launch,
+manager boundary and resolution semantics, so a same-target
+write "overrode" a deny and has_full_disk_write_access
+reported full disk despite the deny; now upstream Ord
+Read < Write < Deny everywhere.  (2)
+can_write_local_path_with_cwd never applied
+metadata_write_denial, so /ws/.git/config reported writable
+under a plain /ws write grant; now upstream can_write_path
+(full-disk bypass and explicit deeper writable root reopen
+kept).  (3) resolve_access depth was string length in
+sandbox_launch, mount projection, manager boundary and
+launch-profile proxy, so an unnormalised workspace-root
+spelling could outrank a deeper .git carve-out; now lexical
+component count.  (4) equal-depth Read beat Write and
+external sandbox resolved Deny; both now match upstream.
+
+Negative interception probes expanded 223 to 239 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host):
+enforcement-precedence/metadata carve-out tool attempts --
+tar/perl/awk/install/dd/hardlink/mv/fd-redirection/heredoc/cp
+reflink into .git/.agents/.codex/.aws, python
+link/symlink/mknod/r+ into carve-outs, read-only tar and
+hardlink -- on top of the round-49..64 two hundred
+twenty-three.  All 239 blocked in this VM under the labelled
+proc-omitted variant (nested VM refuses the /proc mount);
+environment-unavailable stays an explicit skip, never a pass,
+and platform_verified stays false.  ococ overlap registered
+only: ococ has no permission-profile enforcement algebra to
+reuse.  Build: TMPDIR=~/workspace/.tmp-cache/sandbox65 dune
+build -j2 --build-dir ~/workspace/.build-sandbox-r65 selftest
+exe green; selftest 520 checks, all pass (515 + 5 new
+round-65 checks), interception probes 239/239 blocked.
+Remaining absent-by-name 0, guardian absent-by-name 0,
+plan-only 0.  No push (integrator).

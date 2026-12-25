@@ -365,11 +365,12 @@ let glob_static_prefix_path pattern context =
             else join context.cwd pattern))
 
 (* resolve_access precedence: deny glob forces Deny; deepest
-   covering entry wins; equal depth most restrictive wins. *)
+   covering entry wins; equal depth upstream Ord Read < Write
+   < Deny wins (round 65 correction). *)
 let glob_match pattern path =
   Codex_sandbox_integrity.glob_match pattern path
 
-let restrictiveness = function Deny -> 2 | Read -> 1 | Write -> 0
+let access_rank = function Read -> 0 | Write -> 1 | Deny -> 2
 
 let resolve_access entries path context =
   let deny_glob =
@@ -391,7 +392,7 @@ let resolve_access entries path context =
         (fun entry ->
           match resolve_permission_path entry.path context with
           | Some root when starts_with path root ->
-              Some (String.length root, entry.access)
+              Some (List.length (snd (components root)), entry.access)
           | _ -> None)
         entries
     in
@@ -406,9 +407,8 @@ let resolve_access entries path context =
         |> List.map snd
         |> List.fold_left
              (fun acc access ->
-               if restrictiveness access > restrictiveness acc then access
-               else acc)
-             Write
+               if access_rank access > access_rank acc then access else acc)
+             Read
 
 let read_deny_globs entries context =
   List.filter_map
@@ -669,7 +669,7 @@ let same_target_write_override entries entry =
   List.exists
     (fun candidate ->
       can_write candidate.access
-      && restrictiveness candidate.access < restrictiveness entry.access
+      && access_rank candidate.access > access_rank entry.access
       && paths_share_target candidate.path entry.path)
     entries
 
@@ -1340,13 +1340,13 @@ let negative_probes =
        match materialize_additional_with_context input ctx with
        | Ok out -> List.length (entries_of_additional out) = 3
        | Error _ -> false);
-    probe "resolve access equal depth most restrictive order-free"
+    probe "resolve access equal depth write beats read order-free"
       (let entries = [ e (Path "/ws") Write; e (Path "/ws") Read ] in
-       resolve_access entries "/ws/a" ctx = Read
-       && resolve_access (List.rev entries) "/ws/a" ctx = Read
+       resolve_access entries "/ws/a" ctx = Write
+       && resolve_access (List.rev entries) "/ws/a" ctx = Write
        && L.resolve_access (List.map prod_entry entries) "/ws/a"
             (prod_context ctx)
-          = I.Read
+          = I.Write
        && L.resolve_access
             (List.map prod_entry [ e (Path "/ws") Write; e (Path "/ws") Deny ])
             "/ws/a" (prod_context ctx)

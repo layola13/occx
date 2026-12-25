@@ -62,8 +62,11 @@ type access = I.file_system_access_mode (* Deny | Read | Write *)
 let can_read = I.access_can_read
 let can_write = I.access_can_write
 
-(* Derived Ord upstream: Deny < Read < Write. *)
-let access_rank = function I.Deny -> 0 | I.Read -> 1 | I.Write -> 2
+(* Derived Ord upstream (permissions.rs enum order Read, Write,
+   Deny): Read < Write < Deny.  Round 65 corrected the earlier
+   Deny < Read < Write rank, which let a same-target write
+   override a deny in has_same_target_write_override. *)
+let access_rank = function I.Read -> 0 | I.Write -> 1 | I.Deny -> 2
 
 type convention = L.path_convention (* Posix | Windows *)
 
@@ -520,10 +523,9 @@ let resolved_entries policy context =
       |> List.map (fun path -> (path, e.access)))
     policy.entries
 
-(* matching_rule: deepest covering entry wins; ties broken by the
-   most restrictive access (max on (depth, access) upstream with
-   Deny < Read < Write would pick Write, so upstream Ord is
-   Write < Read < Deny for this max; modelled directly). *)
+(* matching_rule: deepest covering entry wins; ties broken by
+   max on (depth, access) with derived Ord Read < Write < Deny
+   (deny beats write, write beats read). *)
 let matching_rule entries path =
   let candidates =
     List.filter_map
@@ -541,7 +543,7 @@ let matching_rule entries path =
       Some
         (List.fold_left
            (fun (bd, ba) (d, a) ->
-             if d > bd || (d = bd && access_rank a < access_rank ba) then
+             if d > bd || (d = bd && access_rank a > access_rank ba) then
                (d, a)
              else (bd, ba))
            first rest)

@@ -1296,13 +1296,15 @@ let prepared_is_read_denied matcher path =
        matcher.deny_globs
 
 (* resolve_access precedence (PathAccessMatcher): the deepest
-   covering entry wins; at equal depth the most restrictive
-   access wins (Deny > Read > Write in restrictiveness); a deny
-   glob match forces Deny; no covering entry is Deny. *)
-let access_restrictiveness = function
+   covering entry wins; at equal depth upstream max() over
+   (depth, access) with derived Ord Read < Write < Deny decides
+   (deny beats write, write beats read); a deny glob match
+   forces Deny; no covering entry is Deny.  Depth is lexical
+   component count, never string length (round 65). *)
+let access_rank = function
+  | Codex_sandbox_integrity.Read -> 0
+  | Codex_sandbox_integrity.Write -> 1
   | Codex_sandbox_integrity.Deny -> 2
-  | Codex_sandbox_integrity.Read -> 1
-  | Codex_sandbox_integrity.Write -> 0
 
 let resolve_access entries context path =
   let matcher = prepare_read_deny_matcher entries context in
@@ -1327,7 +1329,11 @@ let resolve_access entries context path =
                       (fun root ->
                         if Codex_sandbox_policy.path_starts_with path
                              root
-                        then Some (String.length root)
+                        then Some
+                               (List.length
+                                  (snd
+                                     (Codex_sandbox_policy.path_components
+                                        root)))
                         else None)
                       roots
                   in
@@ -1351,11 +1357,8 @@ let resolve_access entries context path =
         |> List.map snd
         |> List.fold_left
              (fun acc access ->
-               if access_restrictiveness access
-                  > access_restrictiveness acc
-               then access
-               else acc)
-             Codex_sandbox_integrity.Write
+               if access_rank access > access_rank acc then access else acc)
+             Codex_sandbox_integrity.Read
 
 (* ---- credential_file.rs Projection::apply ---- *)
 
