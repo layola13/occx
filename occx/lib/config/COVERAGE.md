@@ -9222,3 +9222,76 @@ fields are only reachable programmatically since TOML text
 rejects duplicate keys at parse; WorkspaceAnnouncementToml has
 no Serialize upstream so no encode arm exists; schemars shapes
 stay with the schema track.
+
+## Completeness deepening round 60 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(300 total).  No new file.
+
+Cluster: application_requirements.rs +
+application_storage_requirements.rs +
+in_app_browser_requirements.rs typed serde surface (previously
+only the lenient decode_application_network extractor, which
+silently defaulted ill-typed enabled, ignored unknown keys,
+accepted any permission string, left domains in document
+order, and invented its enum/map error wording, plus bare
+storage record helpers and the import-allowed predicate).
+Exact pins in three new checks (~85 assertion arms: network
+enabled default/explicit, domain normalization + BTreeMap
+order, exact-duplicate last-wins vs ill-typed first sighting,
+unknown-variant and enum Unexpected wording, deny_unknown
+document order vs ill-typed fields, duplicate enabled/domains,
+struct Network wording, domain validation only after the whole
+struct decodes, invalid-domain matrix incl. label/total length
+boundaries and the 253-char valid edge, duplicate-after-
+normalization naming the colliding original in sorted order;
+application/storage deny_unknown + duplicate + struct wording,
+document order across sub-tables, present-network vs
+present-empty-storage is_empty asymmetry, absolutize
+normalization, relative-path original-spelling errors,
+path-string Unexpected wording, home expansion for ~, ~/ and
+~// with ~user still rejected, desktop apply projection, and
+exact-requirement zip overlap incl. extension segments;
+in-app-browser unknown keys ignored even repeated/ill-typed
+(no deny_unknown_fields), duplicate known field, boolean
+Unexpected wording, only-Some(false)-denies, derived Debug
+spellings for all four structs).
+
+Production fixes from the deepened pins (all in
+codex_config_extensions.ml): decode_application_network is now
+the strict custom Deserialize (inner Network deny_unknown,
+BTreeMap raw decode, post-struct normalization/validation);
+decode_application_requirements_toml,
+decode_application_storage_toml (deserialize_absolute_path
+with supplied effective home), application_storage_apply_to_
+desktop, application_storage_exact_requirement,
+application_requirements_is_empty,
+decode_in_app_browser_requirements_toml,
+in_app_browser_import_allowed and the four Debug bodies had
+no bodies; all added with upstream semantics.  The two older
+shallow pins that asserted the invented enum/map wording were
+corrected to the serde wording.
+
+ococ overlap registration (registration only, no linking):
+ococ has no application-network/storage or in-app-browser
+requirements surface.  Nothing verified to reuse.  No reuse
+was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 300, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: none of the three tables derives
+Serialize upstream so no encode arm exists; home expansion
+takes the effective home as a parameter (the guard/thread-
+local lookup stays with the loader), and Windows path
+normalization stays platform capture; desktop apply models
+the HashMap as an assoc list (replacement in place, append
+otherwise); duplicate known fields are only reachable
+programmatically since TOML text rejects duplicate keys at
+parse; schemars shapes stay with the schema track.

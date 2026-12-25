@@ -6111,13 +6111,13 @@ all "inv" (fun src -> err src = gateway_err)
              Ext.decode_application_network v
              = Error
                  "invalid type: integer `7`, expected enum \
-                  NetworkDomainPermissionToml for domain `example.com`"
+                  NetworkDomainPermissionToml"
          | Error _ -> false)
      && (match T.parse "domains = 'x'\n" with
          | Ok v ->
              Ext.decode_application_network v
              = Error
-                 "invalid type: string \"x\", expected a map for key `domains`"
+                 "invalid type: string \"x\", expected a map"
          | Error _ -> false)
      (* shell environment policy filter config (5) *)
      && List.for_all (fun (src, msg) -> shell src msg)
@@ -13214,5 +13214,417 @@ all "inv" (fun src -> err src = gateway_err)
           }
         = "WorkspaceAnnouncementToml { id: \"a\\\"b\", message: \
            \"line\\nbreak\", title: None, button_label: Some(\"Go\") }");
+
+  check "application network strict typed exact"
+    (let err = function Error e -> e | Ok _ -> "<ok>" in
+     let tbl entries = T.Table entries in
+     let net entries = Ext.decode_application_network (tbl entries) in
+     let domains entries = net [ ("domains", tbl entries) ] in
+     let domain_err =
+       "application.network.domains requires exact ASCII domain \
+        names without URLs, ports, or wildcards"
+     in
+     net [] = Ok { Ext.enabled = true; domains = [] }
+     && net [ ("enabled", T.Boolean false) ]
+        = Ok { Ext.enabled = false; domains = [] }
+     (* normalization (one trailing dot, ASCII lowercase) and
+        BTreeMap order of the normalized domains *)
+     && domains
+          [
+            ("EXAMPLE.com.", T.String "deny");
+            ("localhost", T.String "allow");
+            ("a.example.com", T.String "allow");
+          ]
+        = Ok
+            {
+              Ext.enabled = true;
+              domains =
+                [
+                  ("a.example.com", "allow");
+                  ("example.com", "deny");
+                  ("localhost", "allow");
+                ];
+            }
+     && domains [ ("a-1.2b", T.String "allow") ]
+        = Ok { Ext.enabled = true; domains = [ ("a-1.2b", "allow") ] }
+     (* exact duplicate keys: last wins, but an ill-typed first
+        sighting still errors in document order *)
+     && domains
+          [ ("x.com", T.String "allow"); ("x.com", T.String "deny") ]
+        = Ok { Ext.enabled = true; domains = [ ("x.com", "deny") ] }
+     && err (domains [ ("x.com", T.Integer 7L); ("x.com", T.String "allow") ])
+        = "invalid type: integer `7`, expected enum \
+           NetworkDomainPermissionToml"
+     && err (domains [ ("x.com", T.String "prompt") ])
+        = "unknown variant `prompt`, expected `allow` or `deny`"
+     && err (domains [ ("x.com", T.String "Allow") ])
+        = "unknown variant `Allow`, expected `allow` or `deny`"
+     && err (domains [ ("x.com", T.Boolean true) ])
+        = "invalid type: boolean `true`, expected enum \
+           NetworkDomainPermissionToml"
+     && err (net [ ("domains", T.String "x") ])
+        = "invalid type: string \"x\", expected a map"
+     && err (net [ ("enabled", T.String "true") ])
+        = "invalid type: string \"true\", expected a boolean"
+     && err (net [ ("enabled", T.Integer 1L) ])
+        = "invalid type: integer `1`, expected a boolean"
+     (* deny_unknown_fields on the inner Network struct, in
+        document order against ill-typed known fields *)
+     && err (net [ ("allowed_domains", T.Array []) ])
+        = "unknown field `allowed_domains`, expected `enabled` or \
+           `domains`"
+     && err
+          (net
+             [ ("enabled", T.String "x"); ("allowed_domains", T.Array []) ])
+        = "invalid type: string \"x\", expected a boolean"
+     && err
+          (net
+             [ ("allowed_domains", T.Array []); ("enabled", T.String "x") ])
+        = "unknown field `allowed_domains`, expected `enabled` or \
+           `domains`"
+     && err
+          (net [ ("enabled", T.Boolean true); ("enabled", T.String "x") ])
+        = "duplicate field `enabled`"
+     && err (net [ ("domains", tbl []); ("domains", tbl []) ])
+        = "duplicate field `domains`"
+     && err (Ext.decode_application_network (T.String "x"))
+        = "invalid type: string \"x\", expected struct Network"
+     && err (Ext.decode_application_network (T.Array []))
+        = "invalid type: sequence, expected struct Network"
+     (* domain-name validation runs after the whole struct
+        decodes: a later ill-typed or unknown field beats it *)
+     && err
+          (net
+             [
+               ("domains", tbl [ ("*.example.com", T.String "allow") ]);
+               ("enabled", T.String "x");
+             ])
+        = "invalid type: string \"x\", expected a boolean"
+     && err
+          (net
+             [
+               ("domains", tbl [ ("*.example.com", T.String "allow") ]);
+               ("bogus", T.Boolean true);
+             ])
+        = "unknown field `bogus`, expected `enabled` or `domains`"
+     && List.for_all
+          (fun domain -> err (domains [ (domain, T.String "allow") ]) = domain_err)
+          [
+            "*.example.com";
+            "https://example.com";
+            "example.com:443";
+            "example..com";
+            " example.com";
+            "-a.com";
+            "a-.com";
+            "a_b.com";
+            "";
+            ".";
+            "example.com..";
+            "ex\xc3\xa4mple.com";
+            String.make 64 'a' ^ ".com";
+            String.concat "."
+              [
+                String.make 63 'a';
+                String.make 63 'b';
+                String.make 63 'c';
+                String.make 62 'd';
+              ];
+          ]
+     && (match
+           domains
+             [
+               ( String.concat "."
+                   [
+                     String.make 63 'a';
+                     String.make 63 'b';
+                     String.make 63 'c';
+                     String.make 61 'd';
+                   ],
+                 T.String "allow" );
+             ]
+         with
+         | Ok { Ext.domains = [ (domain, "allow") ]; _ } ->
+             String.length domain = 253
+         | _ -> false)
+     (* duplicate after normalization names the original
+        spelling that collided, in sorted original-key order *)
+     && err
+          (domains
+             [
+               ("EXAMPLE.com", T.String "allow");
+               ("example.com.", T.String "deny");
+             ])
+        = "duplicate application.network domain after normalization: \
+           \"example.com.\""
+     && err
+          (domains
+             [
+               ("example.com", T.String "allow");
+               ("EXAMPLE.COM.", T.String "deny");
+             ])
+        = "duplicate application.network domain after normalization: \
+           \"example.com\"");
+  check "application storage strict typed exact"
+    (let err = function Error e -> e | Ok _ -> "<ok>" in
+     let tbl entries = T.Table entries in
+     let app entries = Ext.decode_application_requirements_toml (tbl entries) in
+     let storage entries = Ext.decode_application_storage_toml (tbl entries) in
+     app [] = Ok Ext.default_application_requirements
+     && Ext.application_requirements_is_empty
+          Ext.default_application_requirements
+     && (match app [ ("network", tbl []) ] with
+         | Ok ({ Ext.network = Some { Ext.enabled = true; domains = [] }; _ }
+               as requirements) ->
+             not (Ext.application_requirements_is_empty requirements)
+         | _ -> false)
+     && (match app [ ("storage", tbl []) ] with
+         | Ok
+             ({ Ext.storage = Some storage; _ } as requirements) ->
+             Ext.application_storage_is_empty storage
+             && Ext.application_requirements_is_empty requirements
+         | _ -> false)
+     && err (app [ ("workload_grants", T.Array []) ])
+        = "unknown field `workload_grants`, expected `network` or \
+           `storage`"
+     && err (app [ ("network", tbl []); ("network", tbl []) ])
+        = "duplicate field `network`"
+     && err (app [ ("storage", tbl []); ("storage", tbl []) ])
+        = "duplicate field `storage`"
+     && err (Ext.decode_application_requirements_toml (T.Integer 7L))
+        = "invalid type: integer `7`, expected struct \
+           ApplicationRequirementsToml"
+     (* document order across the two sub-tables *)
+     && err
+          (app
+             [
+               ("storage", tbl [ ("bogus", T.Boolean true) ]);
+               ("network", tbl [ ("bogus", T.Boolean true) ]);
+             ])
+        = "unknown field `bogus`, expected `default_project_parent` or \
+           `projectless_workspace_root`"
+     && err
+          (app
+             [
+               ("network", tbl [ ("bogus", T.Boolean true) ]);
+               ("storage", tbl [ ("bogus", T.Boolean true) ]);
+             ])
+        = "unknown field `bogus`, expected `enabled` or `domains`"
+     (* absolute paths absolutize-normalize *)
+     && storage
+          [
+            ("default_project_parent", T.String "/srv/./projects/../chats");
+            ("projectless_workspace_root", T.String "//srv//x/");
+          ]
+        = Ok
+            {
+              Ext.default_project_parent = Some "/srv/chats";
+              projectless_workspace_root = Some "/srv/x";
+            }
+     && storage [ ("default_project_parent", T.String "/..") ]
+        = Ok
+            {
+              Ext.default_project_parent = Some "/";
+              projectless_workspace_root = None;
+            }
+     && List.for_all
+          (fun path ->
+            err (storage [ ("default_project_parent", T.String path) ])
+            = "path is not absolute: " ^ path)
+          [ "relative"; "./x"; "../x"; "${HOME}/Codex"; "~user"; "" ]
+     && err (storage [ ("default_project_parent", T.Boolean false) ])
+        = "invalid type: boolean `false`, expected path string"
+     && err (storage [ ("projectless_workspace_root", T.Integer 7L) ])
+        = "invalid type: integer `7`, expected path string"
+     && err (storage [ ("default_project_parent", T.Array []) ])
+        = "invalid type: sequence, expected path string"
+     && err (storage [ ("default_project_parrent", T.String "/srv") ])
+        = "unknown field `default_project_parrent`, expected \
+           `default_project_parent` or `projectless_workspace_root`"
+     && err
+          (storage
+             [
+               ("default_project_parent", T.String "/srv");
+               ("default_project_parent", T.String "relative");
+             ])
+        = "duplicate field `default_project_parent`"
+     && err (Ext.decode_application_storage_toml (T.String "x"))
+        = "invalid type: string \"x\", expected struct \
+           ApplicationStorageRequirementsToml"
+     (* home expansion against the supplied effective home *)
+     && Ext.decode_application_storage_toml ~home:"/home/u"
+          (tbl [ ("default_project_parent", T.String "~") ])
+        = Ok
+            {
+              Ext.default_project_parent = Some "/home/u";
+              projectless_workspace_root = None;
+            }
+     && Ext.decode_application_storage_toml ~home:"/home/u"
+          (tbl [ ("default_project_parent", T.String "~/projects") ])
+        = Ok
+            {
+              Ext.default_project_parent = Some "/home/u/projects";
+              projectless_workspace_root = None;
+            }
+     && Ext.decode_application_storage_toml ~home:"/home/u"
+          (tbl [ ("default_project_parent", T.String "~//a/../b") ])
+        = Ok
+            {
+              Ext.default_project_parent = Some "/home/u/b";
+              projectless_workspace_root = None;
+            }
+     && err
+          (Ext.decode_application_storage_toml ~home:"/home/u"
+             (tbl [ ("default_project_parent", T.String "~user") ]))
+        = "path is not absolute: ~user"
+     (* apply_to_config desktop projection *)
+     && Ext.application_storage_apply_to_desktop
+          Ext.default_application_storage_requirements None
+        = None
+     && Ext.application_storage_apply_to_desktop
+          {
+            Ext.default_project_parent = Some "/srv/projects";
+            projectless_workspace_root = None;
+          }
+          None
+        = Some [ ("defaultProjectParent", T.String "/srv/projects") ]
+     && Ext.application_storage_apply_to_desktop
+          {
+            Ext.default_project_parent = Some "/srv/projects";
+            projectless_workspace_root = Some "/srv/chats";
+          }
+          (Some
+             [
+               ("defaultProjectParent", T.String "local");
+               ("localeOverride", T.String "fr-FR");
+             ])
+        = Some
+            [
+              ("defaultProjectParent", T.String "/srv/projects");
+              ("localeOverride", T.String "fr-FR");
+              ("projectlessWorkspaceRoot", T.String "/srv/chats");
+            ]
+     (* exact_requirement_for_config_path zip overlap *)
+     && (let both =
+           {
+             Ext.default_project_parent = Some "/srv/projects";
+             projectless_workspace_root = Some "/srv/chats";
+           }
+         in
+         Ext.application_storage_exact_requirement both []
+         = Some "desktop.defaultProjectParent"
+         && Ext.application_storage_exact_requirement both [ "desktop" ]
+            = Some "desktop.defaultProjectParent"
+         && Ext.application_storage_exact_requirement both
+              [ "desktop"; "projectlessWorkspaceRoot" ]
+            = Some "desktop.projectlessWorkspaceRoot"
+         && Ext.application_storage_exact_requirement both
+              [ "desktop"; "defaultProjectParent"; "extra" ]
+            = Some "desktop.defaultProjectParent"
+         && Ext.application_storage_exact_requirement both
+              [ "desktop"; "localeOverride" ]
+            = None
+         && Ext.application_storage_exact_requirement both [ "model" ] = None
+         && Ext.application_storage_exact_requirement both [ "desktopx" ]
+            = None)
+     && Ext.application_storage_exact_requirement
+          {
+            Ext.default_project_parent = None;
+            projectless_workspace_root = Some "/srv/chats";
+          }
+          []
+        = Some "desktop.projectlessWorkspaceRoot"
+     && Ext.application_storage_exact_requirement
+          Ext.default_application_storage_requirements []
+        = None);
+  check "in app browser requirements strict typed exact"
+    (let err = function Error e -> e | Ok _ -> "<ok>" in
+     let tbl entries = T.Table entries in
+     let decode entries = Ext.decode_in_app_browser_requirements_toml (tbl entries) in
+     decode [] = Ok Ext.default_in_app_browser_requirements
+     && decode [ ("allow_external_browser_settings_import", T.Boolean true) ]
+        = Ok { Ext.allow_external_browser_settings_import = Some true }
+     && decode [ ("allow_external_browser_settings_import", T.Boolean false) ]
+        = Ok { Ext.allow_external_browser_settings_import = Some false }
+     && Ext.in_app_browser_import_allowed
+          Ext.default_in_app_browser_requirements
+     && Ext.in_app_browser_import_allowed
+          { Ext.allow_external_browser_settings_import = Some true }
+     && not
+          (Ext.in_app_browser_import_allowed
+             { Ext.allow_external_browser_settings_import = Some false })
+     (* no deny_unknown_fields: unknown keys ignored, even
+        repeated and ill-typed *)
+     && decode
+          [
+            ("mystery", T.Integer 1L);
+            ("mystery", T.String "x");
+            ("allow_external_browser_settings_import", T.Boolean false);
+          ]
+        = Ok { Ext.allow_external_browser_settings_import = Some false }
+     && err
+          (decode
+             [
+               ("allow_external_browser_settings_import", T.Boolean true);
+               ("allow_external_browser_settings_import", T.String "x");
+             ])
+        = "duplicate field `allow_external_browser_settings_import`"
+     && err
+          (decode
+             [ ("allow_external_browser_settings_import", T.String "false") ])
+        = "invalid type: string \"false\", expected a boolean"
+     && err
+          (decode [ ("allow_external_browser_settings_import", T.Integer 1L) ])
+        = "invalid type: integer `1`, expected a boolean"
+     && err
+          (decode [ ("allow_external_browser_settings_import", T.Array []) ])
+        = "invalid type: sequence, expected a boolean"
+     && err
+          (decode [ ("allow_external_browser_settings_import", tbl []) ])
+        = "invalid type: map, expected a boolean"
+     && err (Ext.decode_in_app_browser_requirements_toml (T.String "x"))
+        = "invalid type: string \"x\", expected struct \
+           InAppBrowserRequirementsToml"
+     (* derived Debug spellings *)
+     && Ext.debug_in_app_browser_requirements
+          Ext.default_in_app_browser_requirements
+        = "InAppBrowserRequirementsToml { \
+           allow_external_browser_settings_import: None }"
+     && Ext.debug_in_app_browser_requirements
+          { Ext.allow_external_browser_settings_import = Some false }
+        = "InAppBrowserRequirementsToml { \
+           allow_external_browser_settings_import: Some(false) }"
+     && Ext.debug_application_network { Ext.enabled = true; domains = [] }
+        = "ApplicationNetworkRequirementsToml { enabled: true, domains: \
+           {} }"
+     && Ext.debug_application_network
+          {
+            Ext.enabled = false;
+            domains = [ ("a.com", "allow"); ("b.com", "deny") ];
+          }
+        = "ApplicationNetworkRequirementsToml { enabled: false, domains: \
+           {\"a.com\": Allow, \"b.com\": Deny} }"
+     && Ext.debug_application_storage
+          {
+            Ext.default_project_parent = Some "/srv/projects";
+            projectless_workspace_root = None;
+          }
+        = "ApplicationStorageRequirementsToml { default_project_parent: \
+           Some(\"/srv/projects\"), projectless_workspace_root: None }"
+     && Ext.debug_application_requirements
+          Ext.default_application_requirements
+        = "ApplicationRequirementsToml { network: None, storage: None }"
+     && Ext.debug_application_requirements
+          {
+            Ext.network = Some { Ext.enabled = true; domains = [] };
+            storage = Some Ext.default_application_storage_requirements;
+          }
+        = "ApplicationRequirementsToml { network: \
+           Some(ApplicationNetworkRequirementsToml { enabled: true, \
+           domains: {} }), storage: \
+           Some(ApplicationStorageRequirementsToml { \
+           default_project_parent: None, projectless_workspace_root: \
+           None }) }");
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

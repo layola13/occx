@@ -1207,70 +1207,152 @@ type application_network_requirements = {
   domains : (string * string) list; (* normalized domain -> allow/deny *)
 }
 
-let decode_application_network raw =
-  let enabled =
-    match T.get "enabled" raw with
-    | Some (T.Boolean b) -> b
-    | _ -> true
-  in
-  match T.get "domains" raw with
-  | None -> Ok { enabled; domains = [] }
-  | Some (T.Table entries) ->
+(* Strict typed serde surface (round 60): the three
+   application/in-app-browser requirement tables previously had
+   only the lenient extractors below/above (ill-typed [enabled]
+   silently defaulted, unknown keys ignored, any permission
+   string accepted, domains left in document order).  The
+   bodies here transcribe application_requirements.rs,
+   application_storage_requirements.rs and
+   in_app_browser_requirements.rs: the application and storage
+   tables and the inner network [Network] struct all carry
+   deny_unknown_fields, while InAppBrowserRequirementsToml
+   does not.  None of the three derives Serialize upstream, so
+   there is no encode arm. *)
+
+let app_unknown_field key fields =
+  Error
+    (Printf.sprintf "unknown field `%s`, expected %s" key
+       (match fields with
+        | [ a ] -> Printf.sprintf "`%s`" a
+        | [ a; b ] -> Printf.sprintf "`%s` or `%s`" a b
+        | _ ->
+            "one of "
+            ^ String.concat ", "
+                (List.map (Printf.sprintf "`%s`") fields)))
+
+(* Document-order struct decode with deny_unknown_fields: an
+   unknown key errors at its sighting, a repeated known key is
+   the duplicate-field error before its value is decoded, and
+   a known field's value error beats every later entry. *)
+let app_struct name fields init = function
+  | T.Table entries ->
+      let rec go seen acc = function
+        | [] -> Ok acc
+        | (key, value) :: rest -> (
+            match List.assoc_opt key fields with
+            | None ->
+                app_unknown_field key (List.map fst fields)
+            | Some decode ->
+                if List.mem key seen then
+                  Error (Printf.sprintf "duplicate field `%s`" key)
+                else
+                  let* acc = decode acc value in
+                  go (key :: seen) acc rest)
+      in
+      go [] init entries
+  | v -> bc_invalid v ("struct " ^ name)
+
+let decode_network_domain_permission = function
+  | T.String ("allow" as permission)
+  | T.String ("deny" as permission) ->
+      Ok permission
+  | T.String variant ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected `allow` or `deny`" variant)
+  | v -> bc_invalid v "enum NetworkDomainPermissionToml"
+
+(* The raw [domains] BTreeMap: permission values decode in
+   document order (an ill-typed first sighting errors even
+   when a later exact duplicate would win), exact duplicate
+   keys keep the last value, and the map then iterates in
+   sorted original-key order for the normalization pass. *)
+let decode_application_domains_raw = function
+  | T.Table entries ->
       let rec go acc = function
-        | [] -> Ok { enabled; domains = List.rev acc }
-        | (domain, T.String permission) :: rest ->
-            let normalized =
-              let d =
-                if
-                  String.length domain > 0
-                  && domain.[String.length domain - 1] = '.'
-                then String.sub domain 0 (String.length domain - 1)
-                else domain
-              in
-              String.lowercase_ascii d
-            in
-            let label_ok label =
-              label <> ""
-              && String.length label <= 63
-              && (let c = label.[0] in
-                  (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
-              && (let c = label.[String.length label - 1] in
-                  (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
-              && String.for_all
-                   (fun c ->
-                     (c >= 'a' && c <= 'z')
-                     || (c >= '0' && c <= '9')
-                     || c = '-')
-                   label
-            in
-            if
-              String.length normalized > 253
-              || not
-                   (List.for_all label_ok
-                      (String.split_on_char '.' normalized))
-            then
-              Error
-                "application.network.domains requires exact ASCII domain \
-                 names without URLs, ports, or wildcards"
-            else if List.mem_assoc normalized acc then
-              Error
-                (Printf.sprintf
-                   "duplicate application.network domain after \
-                    normalization: %s"
-                   (T.rust_debug_string domain))
-            else go ((normalized, permission) :: acc) rest
-        | (domain, v) :: _ ->
-            Error
-              (Printf.sprintf
-                 "invalid type: %s, expected enum \
-                  NetworkDomainPermissionToml for domain `%s`"
-                 (T.unexpected v) domain)
+        | [] ->
+            Ok
+              (List.sort
+                 (fun (a, _) (b, _) -> String.compare a b)
+                 acc)
+        | (domain, value) :: rest ->
+            let* permission = decode_network_domain_permission value in
+            go ((domain, permission) :: List.remove_assoc domain acc) rest
       in
       go [] entries
-  | Some v ->
-      Error
-        (Printf.sprintf "invalid type: %s, expected a map for key `domains`"
-           (T.unexpected v))
+  | v -> bc_invalid v "a map"
+
+(* Normalization/validation runs only after the whole inner
+   [Network] struct has decoded, in sorted original-key order:
+   strip one trailing dot, ASCII-lowercase, then the exact
+   domain rules; a normalized duplicate names the original
+   spelling that collided.  The result is the BTreeMap order
+   of the normalized domains. *)
+let normalize_application_domains raw_domains =
+  let label_ok label =
+    label <> ""
+    && String.length label <= 63
+    && (let c = label.[0] in
+        (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+    && (let c = label.[String.length label - 1] in
+        (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+    && String.for_all
+         (fun c ->
+           (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-')
+         label
+  in
+  let rec go acc = function
+    | [] ->
+        Ok
+          (List.sort (fun (a, _) (b, _) -> String.compare a b) acc)
+    | (domain, permission) :: rest ->
+        let normalized =
+          let stripped =
+            if
+              String.length domain > 0
+              && domain.[String.length domain - 1] = '.'
+            then String.sub domain 0 (String.length domain - 1)
+            else domain
+          in
+          String.lowercase_ascii stripped
+        in
+        if
+          String.length normalized > 253
+          || not
+               (List.for_all label_ok
+                  (String.split_on_char '.' normalized))
+        then
+          Error
+            "application.network.domains requires exact ASCII domain \
+             names without URLs, ports, or wildcards"
+        else if List.mem_assoc normalized acc then
+          Error
+            (Printf.sprintf
+               "duplicate application.network domain after \
+                normalization: %s"
+               (T.rust_debug_string domain))
+        else go ((normalized, permission) :: acc) rest
+  in
+  go [] raw_domains
+
+let decode_application_network raw =
+  let* enabled, raw_domains =
+    app_struct "Network"
+      [
+        ( "enabled",
+          fun (_, domains) value ->
+            let* enabled = bc_opt bc_bool value in
+            Ok (enabled, domains) );
+        ( "domains",
+          fun (enabled, _) value ->
+            let* domains = decode_application_domains_raw value in
+            Ok (enabled, domains) );
+      ]
+      (None, []) raw
+  in
+  let* domains = normalize_application_domains raw_domains in
+  Ok { enabled = Option.value enabled ~default:true; domains }
 
 type application_storage_requirements = {
   default_project_parent : string option;
@@ -1289,6 +1371,203 @@ let application_storage_desktop_entries s =
   match s.projectless_workspace_root with
   | Some path -> [ ("projectlessWorkspaceRoot", path) ]
   | None -> []
+
+(* deserialize_absolute_path: PathBuf decode, then
+   AbsolutePathBuf::from_absolute_path_checked -- [~] / [~/]
+   expand against the effective home when one is supplied
+   (the guard's home upstream), a still-relative path errors
+   with the original spelling, and an absolute path is
+   absolutize-normalized (dot segments resolved, duplicate
+   separators collapsed, [..] at the root dropped). *)
+let normalize_absolute_path path =
+  let components =
+    List.fold_left
+      (fun acc component ->
+        match component with
+        | "" | "." -> acc
+        | ".." -> ( match acc with [] -> [] | _ :: rest -> rest)
+        | _ -> component :: acc)
+      [] (String.split_on_char '/' path)
+  in
+  "/" ^ String.concat "/" (List.rev components)
+
+let decode_absolute_path ?home value =
+  match value with
+  | T.String path | T.Datetime (path, _) ->
+      let expanded =
+        match home with
+        | Some home
+          when String.length path > 0 && path.[0] = '~' ->
+            let rest = String.sub path 1 (String.length path - 1) in
+            if rest = "" then home
+            else if rest.[0] = '/' then
+              let trimmed =
+                let rec strip i =
+                  if i < String.length rest && rest.[i] = '/' then
+                    strip (i + 1)
+                  else String.sub rest i (String.length rest - i)
+                in
+                strip 0
+              in
+              if trimmed = "" then home else home ^ "/" ^ trimmed
+            else path
+        | _ -> path
+      in
+      if String.length expanded > 0 && expanded.[0] = '/' then
+        Ok (normalize_absolute_path expanded)
+      else Error ("path is not absolute: " ^ path)
+  | v -> bc_invalid v "path string"
+
+let default_application_storage_requirements =
+  { default_project_parent = None; projectless_workspace_root = None }
+
+let decode_application_storage_toml ?home raw =
+  app_struct "ApplicationStorageRequirementsToml"
+    [
+      ( "default_project_parent",
+        fun acc value ->
+          let* path = bc_opt (decode_absolute_path ?home) value in
+          Ok { acc with default_project_parent = path } );
+      ( "projectless_workspace_root",
+        fun acc value ->
+          let* path = bc_opt (decode_absolute_path ?home) value in
+          Ok { acc with projectless_workspace_root = path } );
+    ]
+    default_application_storage_requirements raw
+
+(* apply_to_config over the opaque desktop map: only managed
+   settings are inserted (creating the map on first insert),
+   unrelated entries survive, a managed key replaces in
+   place.  Upstream the map is a HashMap, so entry order
+   beyond replacement is not observable there. *)
+let application_storage_apply_to_desktop storage desktop =
+  List.fold_left
+    (fun desktop (key, path) ->
+      let entries = Option.value desktop ~default:[] in
+      let entries =
+        if List.mem_assoc key entries then
+          List.map
+            (fun (k, v) -> if k = key then (k, T.String path) else (k, v))
+            entries
+        else entries @ [ (key, T.String path) ]
+      in
+      Some entries)
+    desktop
+    (application_storage_desktop_entries storage)
+
+(* exact_requirement_for_config_path on the storage table:
+   the zip comparison means any prefix of [desktop.<key>] --
+   and any extension of it -- overlaps, default-project
+   first; an unmanaged setting never matches. *)
+let application_storage_exact_requirement storage segments =
+  let candidates =
+    [
+      ( storage.default_project_parent,
+        "defaultProjectParent",
+        "desktop.defaultProjectParent" );
+      ( storage.projectless_workspace_root,
+        "projectlessWorkspaceRoot",
+        "desktop.projectlessWorkspaceRoot" );
+    ]
+  in
+  List.find_map
+    (fun (managed, key, name) ->
+      let path = [ "desktop"; key ] in
+      let rec zip_all segments path =
+        match (segments, path) with
+        | [], _ | _, [] -> true
+        | s :: segments, p :: path -> s = p && zip_all segments path
+      in
+      if managed <> None && zip_all segments path then Some name
+      else None)
+    candidates
+
+type application_requirements = {
+  network : application_network_requirements option;
+  storage : application_storage_requirements option;
+}
+
+let default_application_requirements = { network = None; storage = None }
+
+let decode_application_requirements_toml ?home raw =
+  app_struct "ApplicationRequirementsToml"
+    [
+      ( "network",
+        fun acc value ->
+          let* network = bc_opt decode_application_network value in
+          Ok { acc with network } );
+      ( "storage",
+        fun acc value ->
+          let* storage =
+            bc_opt (decode_application_storage_toml ?home) value
+          in
+          Ok { acc with storage } );
+    ]
+    default_application_requirements raw
+
+(* The application arm of ConfigRequirementsToml::is_empty:
+   a present network table counts even when empty, a present
+   but empty storage table does not. *)
+let application_requirements_is_empty requirements =
+  requirements.network = None
+  &&
+  match requirements.storage with
+  | None -> true
+  | Some storage -> application_storage_is_empty storage
+
+type in_app_browser_requirements = {
+  allow_external_browser_settings_import : bool option;
+}
+
+let default_in_app_browser_requirements =
+  { allow_external_browser_settings_import = None }
+
+(* No deny_unknown_fields here: unknown keys, even repeated
+   or ill-typed, are ignored; only Some(false) denies. *)
+let decode_in_app_browser_requirements_toml raw =
+  bc_struct "InAppBrowserRequirementsToml"
+    [
+      ( "allow_external_browser_settings_import",
+        fun _acc value ->
+          let* allowed = bc_opt bc_bool value in
+          Ok { allow_external_browser_settings_import = allowed } );
+    ]
+    default_in_app_browser_requirements raw
+
+let in_app_browser_import_allowed requirements =
+  external_browser_settings_import_allowed
+    requirements.allow_external_browser_settings_import
+
+let debug_application_network (network : application_network_requirements) =
+  Printf.sprintf
+    "ApplicationNetworkRequirementsToml { enabled: %b, domains: {%s} }"
+    network.enabled
+    (String.concat ", "
+       (List.map
+          (fun (domain, permission) ->
+            Printf.sprintf "%s: %s" (T.rust_debug_string domain)
+              (if permission = "allow" then "Allow" else "Deny"))
+          network.domains))
+
+let debug_application_storage (storage : application_storage_requirements) =
+  Printf.sprintf
+    "ApplicationStorageRequirementsToml { default_project_parent: %s, \
+     projectless_workspace_root: %s }"
+    (bc_debug_opt T.rust_debug_path storage.default_project_parent)
+    (bc_debug_opt T.rust_debug_path storage.projectless_workspace_root)
+
+let debug_application_requirements requirements =
+  Printf.sprintf
+    "ApplicationRequirementsToml { network: %s, storage: %s }"
+    (bc_debug_opt debug_application_network requirements.network)
+    (bc_debug_opt debug_application_storage requirements.storage)
+
+let debug_in_app_browser_requirements requirements =
+  Printf.sprintf
+    "InAppBrowserRequirementsToml { \
+     allow_external_browser_settings_import: %s }"
+    (bc_debug_opt (Printf.sprintf "%b")
+       requirements.allow_external_browser_settings_import)
 
 (* ---------- login status / logout rendering (cli/src/login.rs) ----------
    run_login_status and run_logout print to stderr and exit
