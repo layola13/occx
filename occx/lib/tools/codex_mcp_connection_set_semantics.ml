@@ -913,12 +913,17 @@ let capture_binding_for_model set model config plugins_available
                 (match view.startup_warning_emitted with
                 | Some emitted when not !emitted ->
                     emitted := true;
-                    set.trace_event "MCP server unavailable"
+                    (* warn!(target: "codex_mcp_startup",
+                       server_name = ?name, reason = ...,
+                       "MCP server unavailable"), once only *)
+                    set.trace_event "warn"
                       [
+                        ("target", "codex_mcp_startup");
                         ("server_name", key.name);
                         ( "reason",
                           "startup still pending; omitted from this \
                            turn" );
+                        ("message", "MCP server unavailable");
                       ]
                 | _ -> ());
                 None
@@ -926,10 +931,15 @@ let capture_binding_for_model set model config plugins_available
               else
                 match view.client () with
                 | Error _ ->
-                    set.trace_event
-                      "omitting MCP server without an exact ready \
-                       client"
-                      [ ("server_name", display_key key) ];
+                    (* trace!(server_name = %server_name,
+                       "omitting MCP server ...") *)
+                    set.trace_event "trace"
+                      [
+                        ("server_name", display_key key);
+                        ( "message",
+                          "omitting MCP server without an exact \
+                           ready client" );
+                      ];
                     None
                 | Ok client ->
                     let raw_name =
@@ -1130,8 +1140,15 @@ let prepare_call_for_tool set config advertised_tool =
            acquires the tool execution lock. *)
         match view.client () with
         | Error _ ->
-            set.trace_event "MCP tool call failed during startup"
-              [ ("server", server_name) ];
+            (* tracing::error!(server = %server_key,
+               tool = ?tool, "MCP tool call failed during
+               startup") *)
+            set.trace_event "error"
+              [
+                ("server", server_name);
+                ("tool", advertised_tool.tool_name);
+                ("message", "MCP tool call failed during startup");
+              ];
             Error
               (Printf.sprintf "Could not start MCP server `%s`"
                  server_name)
@@ -1440,9 +1457,14 @@ let client_for_key set key =
       match view.client () with
       | Ok client -> Ok (client, view.tool_timeout)
       | Error _ ->
-          set.trace_event
-            "MCP resource operation failed during startup"
-            [ ("server", display_key key) ];
+          (* tracing::error!(server = %key, "MCP resource
+             operation failed during startup") *)
+          set.trace_event "error"
+            [
+              ("server", display_key key);
+              ( "message",
+                "MCP resource operation failed during startup" );
+            ];
           Error "failed to get client")
 
 let client_by_name set name =

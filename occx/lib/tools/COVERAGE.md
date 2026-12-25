@@ -1,5 +1,109 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 33 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, 62,581 remaining); this
+round bodies the next two coherent macro families
+inside the macro lens -- the runtime macros: the
+tracing observability macros (level events
+[warn!]/[debug!]/[info!]/[error!]/[trace!] bare or
+[tracing::]-qualified 206, span constructors
+[info_span!]/[trace_span!] 23, [tracing::event!] 7,
+[tracing::enabled!] 2; 238) and the async
+coordination macros ([tokio::select!] 118 plus the
+one crossbeam [select!], [tokio::join!] 29/
+[try_join!] 5, [tokio::pin!]/[std::pin::pin!]/
+[pin!] 69, [futures::pin_mut!] 3,
+[futures::poll!]/[poll!] 90; 315), 553 in all.
+The round-30 census registered tracing 229 (level
++ span) and select/join/pin 314 (excluding the
+crossbeam [select!]); the 10 further occurrences
+([event!] 7, [enabled!] 2, crossbeam [select!] 1)
+sat in the census macro remainder, so the whole
+553 subtracts from the macro lens.  Masked census
+as in round 30 (string/comment/char-literal masked
+for detection, original text kept for verbatim
+excerpts; 636 files), reproducing round 30's
+[matches!] 703 and the 70 distinct macro paths
+exactly as census checks (13,406 raw invocations,
+13,403 after the 3 [macro_rules!] definitions).
+Test-file 211, production-file 342; 12 of 18
+crates carry any: codex-mcp 159, rmcp-client 151,
+core/tools 76, core/unified_exec 42,
+code-mode-host 30, code-mode-runtime 29, ext/goal
+23, code-mode 20, git-utils 16, file-watcher 5,
+tools 1, file-search 1; apply-patch,
+code-mode-protocol, exec-server-protocol,
+execpolicy, file-system and shell-command none.
+Forms: 229 of 238 tracing occurrences carry a
+message/span-name string, 16 an explicit
+[target:], 213 emit events, 23 create spans; 56
+of 119 selects are [biased;], 270 select branches
+in all.  Verbatim full-text presence in prior
+body text (OCaml-escaped form): 92 of 553 already
+present inside earlier bodies (mostly short
+[futures::poll!(&mut x)] test steps) and re-bodied
+here so the cluster denominator closes.  This
+round bodies all 553 semantic 1:1 (source, line,
+macro path, invocation text verbatim with
+whitespace outside string literals collapsed;
+shared core codex_body_runtime_macro_semantics.ml
+derives kind/level/target/message_format/
+field_names, [emits_event]/[creates_span],
+[is_biased]/[branch_count], join
+[argument_count]/[short_circuits_on_error] and
+pin/poll [inner_expression]; host effects via
+run's check callback):
+- codex_core_body_runtime_macro_semantics.ml
+  (268): core/tools + core/unified_exec 118
+  (test-file 45).
+- codex_mcp_body_runtime_macro_semantics.ml (577):
+  codex-mcp + rmcp-client 310 (test-file 127).
+- codex_tools_body_runtime_macro_semantics.ml
+  (344): remaining crates 125 (test-file 39;
+  code-mode-host 30, code-mode-runtime 29,
+  ext/goal 23, code-mode 20, git-utils 16,
+  file-watcher 5, tools 1, file-search 1).
+Recount after this round: runtime macros absent 0
+of 553; body primary-lens remaining 62,028 of
+64,250 registered by lens (let 21,822, macro
+11,181, if 4,867, match 1,502, for-loop 1,233,
+while 117, loop 101, return 2,197, break 135,
+continue 304, [?] 5,795, [.await] 6,995, async
+block 719, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and the
+unpartitioned expression-statement layer from
+round 30.  Note the macro remainder still contains
+the assert-family occurrences already bodied as
+test assertion steps in earlier rounds, not
+subtracted, since this census registers
+occurrences, not renamed-body equivalence.
+Production deviation found and fixed: four
+codex_mcp_connection_set_semantics trace_event
+sites passed the event message as the event name
+and dropped the tracing level (and, for the
+startup warning, the [codex_mcp_startup] target;
+for the tool-call error, the [tool] field) --
+tool_catalog.rs warn!(target: "codex_mcp_startup",
+..., "MCP server unavailable"), trace!(...,
+"omitting MCP server without an exact ready
+client"), connection_manager.rs
+tracing::error!(server, tool, "MCP tool call
+failed during startup") and resources.rs
+tracing::error!(server, "MCP resource operation
+failed during startup") now emit level-first
+trace_event with target/tool/message fields,
+matching the sibling warn sites in the same
+module.  Sampled runtime decisions (biased
+initialized-client select, enabled!-guarded
+startup readiness, info_span binding waits)
+already match production bodies.  ococ overlap:
+ococ is OCaml with no Rust tracing/tokio macro
+surface; registered only, no replacement.
+Selftest +7 checks added (1,568 total).
+
 Completeness deepening round 32 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

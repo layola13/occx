@@ -14659,6 +14659,139 @@ let () =
             message = "search entries contain only loadable tools")
      | None -> false)
 
+module Body33 = Codex_tools.Codex_body_runtime_macro_semantics
+module Body33_core =
+  Codex_tools.Codex_core_body_runtime_macro_semantics
+module Body33_mcp =
+  Codex_tools.Codex_mcp_body_runtime_macro_semantics
+module Body33_tools =
+  Codex_tools.Codex_tools_body_runtime_macro_semantics
+
+let body33_all =
+  Body33_core.all_occurrences @ Body33_mcp.all_occurrences
+  @ Body33_tools.all_occurrences
+
+let () =
+  check "body33 runtime-macro bodied occurrences total 553"
+    (Body33_core.bodied_occurrences
+     + Body33_mcp.bodied_occurrences
+     + Body33_tools.bodied_occurrences = 553
+     && List.length body33_all = 553
+     && List.length Body33_core.all_occurrences = 118
+     && List.length Body33_mcp.all_occurrences = 310
+     && List.length Body33_tools.all_occurrences = 125);
+  check "body33 family kind test-file form totals"
+    (Body33.count_tracing body33_all = 238
+     && Body33.count_kind "warn" body33_all = 138
+     && Body33.count_kind "select" body33_all = 119
+     && Body33.count_kind "poll" body33_all = 90
+     && Body33.count_kind "pin" body33_all = 69
+     && Body33.count_test_source body33_all = 211
+     && Body33.count_biased body33_all = 56
+     && Body33.count_with_target body33_all = 16
+     && Body33.count_with_message body33_all = 229
+     && Body33.count_where Body33.emits_event body33_all = 213
+     && Body33.count_where Body33.creates_span body33_all = 23);
+  check "body33 warn target fields message semantics"
+    (match
+       Body33.find
+         ~source:"codex-mcp/src/connection_manager/tool_catalog.rs"
+         ~line:581 Body33_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.path = "warn" && Body33.level occ = Some "warn"
+         && Body33.target occ = Some "codex_mcp_startup"
+         && Body33.field_names occ = [ "server_name"; "reason" ]
+         && Body33.message_format occ
+            = Some "MCP server unavailable"
+         && Body33.emits_event occ
+         && not (Body33.is_test_source occ)
+     | None -> false);
+  check "body33 trace and error level semantics"
+    (match
+       ( Body33.find
+           ~source:"codex-mcp/src/connection_manager/tool_catalog.rs"
+           ~line:586 Body33_mcp.all_occurrences,
+         Body33.find ~source:"codex-mcp/src/connection_manager.rs"
+           ~line:1660 Body33_mcp.all_occurrences )
+     with
+     | Some trace_occ, Some error_occ ->
+         Body33.level trace_occ = Some "trace"
+         && Body33.field_names trace_occ = [ "server_name" ]
+         && Body33.message_format trace_occ
+            = Some
+                "omitting MCP server without an exact ready client"
+         && error_occ.path = "tracing::error"
+         && Body33.level error_occ = Some "error"
+         && Body33.field_names error_occ = [ "server"; "tool" ]
+         && Body33.message_format error_occ
+            = Some "MCP tool call failed during startup"
+     | _ -> false);
+  check "body33 event enabled span semantics"
+    (match
+       ( Body33.find
+           ~source:"codex-mcp/src/connection_manager/tool_catalog.rs"
+           ~line:627 Body33_mcp.all_occurrences,
+         Body33.find
+           ~source:"codex-mcp/src/connection_manager/tool_catalog.rs"
+           ~line:200 Body33_mcp.all_occurrences,
+         Body33.find ~source:"core/src/tools/parallel.rs" ~line:310
+           Body33_core.all_occurrences )
+     with
+     | Some event, Some enabled, Some span ->
+         Body33.level event = Some "info"
+         && Body33.target event = Some "codex_otel.trace_safe"
+         && Body33.field_names event
+            = [
+                "event.name";
+                "product_sku";
+                "server_kind";
+                "plugin_id";
+                "catalog_source";
+                "tool_count";
+              ]
+         && Body33.level enabled = Some "info"
+         && not (Body33.emits_event enabled)
+         && Body33.message_format enabled = None
+         && Body33.creates_span span
+         && Body33.level span = Some "trace"
+         && Body33.message_format span
+            = Some "dispatch_tool_call_with_code_mode_result"
+     | _ -> false);
+  check "body33 biased select branch semantics"
+    (match
+       Body33.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:1403
+         Body33_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.path = "tokio::select" && Body33.is_select occ
+         && Body33.is_biased occ && Body33.branch_count occ = 2
+         && Body33.level occ = None
+         && Body33.run
+              ~check:(fun o -> Body33.count_kind "select" [ o ] = 1)
+              occ
+     | None -> false);
+  check "body33 crossbeam select pin poll semantics"
+    (match
+       ( Body33.find ~source:"file-search/src/lib.rs" ~line:557
+           Body33_tools.all_occurrences,
+         Body33.find
+           ~source:"core/src/tools/handlers/tool_search_index_tests.rs"
+           ~line:36 Body33_core.all_occurrences,
+         Body33.find ~source:"core/src/tools/network_approval_tests.rs"
+           ~line:203 Body33_core.all_occurrences )
+     with
+     | Some select_occ, Some pin_occ, Some poll_occ ->
+         select_occ.path = "select"
+         && not (Body33.is_biased select_occ)
+         && Body33.branch_count select_occ = 3
+         && Body33.is_pin pin_occ && Body33.is_test_source pin_occ
+         && Body33.inner_expression pin_occ
+            = "handler.search(\"Create events\", /*limit*/ 1, select)"
+         && Body33.is_poll poll_occ
+         && Body33.inner_expression poll_occ = "decision.as_mut()"
+     | _ -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
