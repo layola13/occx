@@ -1230,19 +1230,89 @@ let file_change_item_fields i =
     opt_str_field "stderr" i.fci_stderr;
   ]
 
+
+(* Round 57 strict validators for the lenient TurnItem arms:
+   serde-form errors instead of fabricated empty identity /
+   dropped elements / degraded status. Option fields are
+   missing-as-None upstream; only wrong types are errors. *)
+let ( let* ) = Result.bind
+
+let no_duplicate_item_fields_r ctx j keys =
+  match j with
+  | J.Object fields ->
+      let rec go = function
+        | [] -> Ok ()
+        | key :: rest ->
+            if List.length (List.filter (fun (k, _) -> k = key) fields) > 1
+            then Error (Printf.sprintf "%s: duplicate field `%s`" ctx key)
+            else go rest
+      in
+      go keys
+  | _ -> Error (Printf.sprintf "%s: expected object" ctx)
+
+let req_string_list_item_r ctx j key =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some (J.Array xs) ->
+      if List.for_all (function J.String _ -> true | _ -> false) xs
+      then Ok (List.map (function J.String x -> x | _ -> "") xs)
+      else Error (Printf.sprintf "%s.%s: expected string array" ctx key)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let default_string_list_item_r ctx j key =
+  match J.find key j with
+  | None -> Ok []
+  | Some _ -> req_string_list_item_r ctx j key
+
+let default_opt_bool_item_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.Bool b) -> Ok (Some b)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let default_opt_enum_item_r ctx j key of_string =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.String v) -> (
+      match of_string v with
+      | Some x -> Ok (Some x)
+      | None ->
+          Error (Printf.sprintf "%s.%s: unknown variant `%s`" ctx key v))
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
 let file_change_item_of_json j =
+  let ctx = "FileChangeItem" in
+  let* () =
+    no_duplicate_item_fields_r ctx j
+      [ "type"; "id"; "changes"; "environment_cwd"; "status";
+        "auto_approved"; "stdout"; "stderr" ]
+  in
+  let* fci_id = P.req_string_r ctx j "id" in
+  let* changes_json = P.req_field_r ctx j "changes" in
+  let* fci_changes = P.file_changes_of_json_result changes_json in
+  let* fci_environment_cwd =
+    match J.find "environment_cwd" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match P.registered_path_of_json v with
+        | Ok x -> Ok (Some x)
+        | Error e -> Error e)
+  in
+  let* fci_status =
+    default_opt_enum_item_r ctx j "status" P.patch_apply_status_of_string
+  in
+  let* fci_auto_approved = default_opt_bool_item_r ctx j "auto_approved" in
+  let* fci_stdout = P.default_opt_string_r ctx j "stdout" in
+  let* fci_stderr = P.default_opt_string_r ctx j "stderr" in
   Ok
     {
-      fci_id = str_or j "id";
-      fci_changes =
-        P.file_changes_of_json
-          (Option.value (J.find "changes" j) ~default:(J.Object []));
-      fci_environment_cwd = P.opt_map P.registered_path_of_json j "environment_cwd";
-      fci_status =
-        Option.bind (J.opt_string j "status") P.patch_apply_status_of_string;
-      fci_auto_approved = J.opt_bool j "auto_approved";
-      fci_stdout = J.opt_string j "stdout";
-      fci_stderr = J.opt_string j "stderr";
+      fci_id;
+      fci_changes;
+      fci_environment_cwd;
+      fci_status;
+      fci_auto_approved;
+      fci_stdout;
+      fci_stderr;
     }
 
 let mcp_tool_call_item_fields i =
@@ -1270,31 +1340,83 @@ let mcp_tool_call_item_fields i =
   ]
 
 let mcp_tool_call_item_of_json j =
+  let ctx = "McpToolCallItem" in
+  let* () =
+    no_duplicate_item_fields_r ctx j
+      [ "type"; "id"; "server"; "environmentId"; "tool"; "arguments";
+        "connectorId"; "mcpAppResourceUri"; "mcpAppUi"; "linkId";
+        "appName"; "actionName"; "pluginId"; "readOnlyHint"; "status";
+        "result"; "error"; "duration" ]
+  in
+  let* mtci_id = P.req_string_r ctx j "id" in
+  let* mtci_server = P.req_string_r ctx j "server" in
+  let* mtci_environment_id = P.default_opt_string_r ctx j "environmentId" in
+  let* mtci_tool = P.req_string_r ctx j "tool" in
+  let* mtci_arguments = P.req_field_r ctx j "arguments" in
+  let* mtci_connector_id = P.default_opt_string_r ctx j "connectorId" in
+  let* mtci_mcp_app_resource_uri =
+    P.default_opt_string_r ctx j "mcpAppResourceUri"
+  in
+  let* mtci_mcp_app_ui =
+    match J.find "mcpAppUi" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match P.mcp_app_ui_of_json v with
+        | Ok x -> Ok (Some x)
+        | Error e -> Error e)
+  in
+  let* mtci_link_id = P.default_opt_string_r ctx j "linkId" in
+  let* mtci_app_name = P.default_opt_string_r ctx j "appName" in
+  let* mtci_action_name = P.default_opt_string_r ctx j "actionName" in
+  let* mtci_plugin_id = P.default_opt_string_r ctx j "pluginId" in
+  let* mtci_read_only_hint = default_opt_bool_item_r ctx j "readOnlyHint" in
+  let* mtci_status =
+    P.req_enum_r ctx j "status" mcp_tool_call_status_of_string
+  in
+  let* mtci_result =
+    match J.find "result" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match P.call_tool_result_of_json_result v with
+        | Ok x -> Ok (Some x)
+        | Error e -> Error e)
+  in
+  let* mtci_error =
+    match J.find "error" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Object _ as e) -> (
+        match P.req_string_r "McpToolCallError" e "message" with
+        | Ok mtce_message -> Ok (Some { mtce_message })
+        | Error e -> Error e)
+    | Some _ -> Error "McpToolCallItem.error: expected object"
+  in
+  let* mtci_duration =
+    match J.find "duration" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match P.duration_of_json_result v with
+        | Ok x -> Ok (Some x)
+        | Error e -> Error e)
+  in
   Ok
     {
-      mtci_id = str_or j "id";
-      mtci_server = str_or j "server";
-      mtci_environment_id = J.opt_string j "environmentId";
-      mtci_tool = str_or j "tool";
-      mtci_arguments = Option.value (J.find "arguments" j) ~default:J.Null;
-      mtci_connector_id = J.opt_string j "connectorId";
-      mtci_mcp_app_resource_uri = J.opt_string j "mcpAppResourceUri";
-      mtci_mcp_app_ui = P.opt_map P.mcp_app_ui_of_json j "mcpAppUi";
-      mtci_link_id = J.opt_string j "linkId";
-      mtci_app_name = J.opt_string j "appName";
-      mtci_action_name = J.opt_string j "actionName";
-      mtci_plugin_id = J.opt_string j "pluginId";
-      mtci_read_only_hint = J.opt_bool j "readOnlyHint";
-      mtci_status =
-        Option.value
-          (Option.bind (J.opt_string j "status") mcp_tool_call_status_of_string)
-          ~default:Mcp_in_progress;
-      mtci_result = P.opt_map P.call_tool_result_of_json j "result";
-      mtci_error =
-        (match J.find "error" j with
-         | Some (J.Object _ as e) -> Some { mtce_message = str_or e "message" }
-         | _ -> None);
-      mtci_duration = P.opt_map P.duration_of_json j "duration";
+      mtci_id;
+      mtci_server;
+      mtci_environment_id;
+      mtci_tool;
+      mtci_arguments;
+      mtci_connector_id;
+      mtci_mcp_app_resource_uri;
+      mtci_mcp_app_ui;
+      mtci_link_id;
+      mtci_app_name;
+      mtci_action_name;
+      mtci_plugin_id;
+      mtci_read_only_hint;
+      mtci_status;
+      mtci_result;
+      mtci_error;
+      mtci_duration;
     }
 
 let turn_item_to_json item =
@@ -1364,15 +1486,22 @@ let turn_item_of_json j =
       match agent_message_item_of_json j with
       | Ok i -> Ok (Item_agent_message i)
       | Error e -> Error e)
-  | Some "Plan" -> Ok (Item_plan { pi_id = str_or j "id"; pi_text = str_or j "text" })
-  | Some "Reasoning" ->
-      Ok
-        (Item_reasoning
-           {
-             ri_id = str_or j "id";
-             ri_summary_text = J.string_list j "summary_text";
-             ri_raw_content = J.string_list j "raw_content";
-           })
+  | Some "Plan" -> (
+      let ctx = "PlanItem" in
+      let* () = no_duplicate_item_fields_r ctx j [ "type"; "id"; "text" ] in
+      let* pi_id = P.req_string_r ctx j "id" in
+      let* pi_text = P.req_string_r ctx j "text" in
+      Ok (Item_plan { pi_id; pi_text }))
+  | Some "Reasoning" -> (
+      let ctx = "ReasoningItem" in
+      let* () =
+        no_duplicate_item_fields_r ctx j
+          [ "type"; "id"; "summary_text"; "raw_content" ]
+      in
+      let* ri_id = P.req_string_r ctx j "id" in
+      let* ri_summary_text = req_string_list_item_r ctx j "summary_text" in
+      let* ri_raw_content = default_string_list_item_r ctx j "raw_content" in
+      Ok (Item_reasoning { ri_id; ri_summary_text; ri_raw_content }))
   | Some "CommandExecution" -> (
       match command_execution_item_of_json j with
       | Ok i -> Ok (Item_command_execution i)
@@ -1397,45 +1526,94 @@ let turn_item_of_json j =
       match P.extension_item_of_json j with
       | Ok i -> Ok (Item_extension i)
       | Error e -> Error e)
-  | Some "ImageView" ->
+  | Some "ImageView" -> (
+      let ctx = "ImageViewItem" in
+      let* () =
+        no_duplicate_item_fields_r ctx j
+          [ "type"; "id"; "path"; "environment_id" ]
+      in
+      let* ivi_id = P.req_string_r ctx j "id" in
+      let* path = P.req_string_r ctx j "path" in
+      let* ivi_environment_id =
+        P.default_opt_string_r ctx j "environment_id"
+      in
       Ok
         (Item_image_view
            {
-             ivi_id = str_or j "id";
-             ivi_path = P.path_uri_of_json_string (str_or j "path");
-             ivi_environment_id = J.opt_string j "environment_id";
-           })
-  | Some "ImageGeneration" ->
+             ivi_id;
+             ivi_path = P.path_uri_of_json_string path;
+             ivi_environment_id;
+           }))
+  | Some "ImageGeneration" -> (
+      let ctx = "ImageGenerationItem" in
+      let* () =
+        no_duplicate_item_fields_r ctx j
+          [ "type"; "id"; "status"; "revised_prompt"; "result"; "saved_path" ]
+      in
+      let* igi_id = P.req_string_r ctx j "id" in
+      let* igi_status = P.req_string_r ctx j "status" in
+      let* igi_revised_prompt =
+        P.default_opt_string_r ctx j "revised_prompt"
+      in
+      let* igi_result = P.req_string_r ctx j "result" in
+      let* igi_saved_path = P.default_opt_string_r ctx j "saved_path" in
       Ok
         (Item_image_generation
-           {
-             igi_id = str_or j "id";
-             igi_status = str_or j "status";
-             igi_revised_prompt = J.opt_string j "revised_prompt";
-             igi_result = str_or j "result";
-             igi_saved_path = J.opt_string j "saved_path";
-           })
+           { igi_id; igi_status; igi_revised_prompt; igi_result; igi_saved_path }))
   | Some "EnteredReviewMode" -> (
-      match
-        P.review_target_of_json (Option.value (J.find "target" j) ~default:J.Null)
-      with
-      | Ok ermi_target ->
-          Ok
-            (Item_entered_review_mode
-               {
-                 ermi_id = str_or j "id";
-                 ermi_target;
-                 ermi_user_facing_hint = str_or j "user_facing_hint";
-               })
-      | Error e -> Error e)
-  | Some "ExitedReviewMode" ->
+      let ctx = "EnteredReviewModeItem" in
+      let* () =
+        no_duplicate_item_fields_r ctx j
+          [ "type"; "id"; "target"; "user_facing_hint" ]
+      in
+      let* ermi_id = P.req_string_r ctx j "id" in
+      let* target_json = P.req_field_r ctx j "target" in
+      let* ermi_target = P.review_target_of_json target_json in
+      let* ermi_user_facing_hint =
+        P.req_string_r ctx j "user_facing_hint"
+      in
       Ok
-        (Item_exited_review_mode
-           {
-             exrmi_id = str_or j "id";
-             exrmi_review_output =
-               P.opt_map P.review_output_event_of_json j "review_output";
-           })
+        (Item_entered_review_mode
+           { ermi_id; ermi_target; ermi_user_facing_hint }))
+  | Some "ExitedReviewMode" -> (
+      let ctx = "ExitedReviewModeItem" in
+      let* () =
+        no_duplicate_item_fields_r ctx j [ "type"; "id"; "review_output" ]
+      in
+      let* exrmi_id = P.req_string_r ctx j "id" in
+      let* exrmi_review_output =
+        match J.find "review_output" j with
+        | None | Some J.Null -> Ok None
+        | Some (J.Object _ as v) ->
+            let* () =
+              match J.find "findings" v with
+              | Some (J.Array xs)
+                when List.for_all
+                       (function J.Object _ -> true | _ -> false)
+                       xs ->
+                  Ok ()
+              | _ -> Error "ReviewOutputEvent.findings: expected array"
+            in
+            let* _ =
+              P.req_string_r "ReviewOutputEvent" v "overall_correctness"
+            in
+            let* _ =
+              P.req_string_r "ReviewOutputEvent" v "overall_explanation"
+            in
+            let* () =
+              match J.find "overall_confidence_score" v with
+              | Some x when J.as_float x <> None -> Ok ()
+              | _ ->
+                  Error
+                    "ReviewOutputEvent.overall_confidence_score: expected \
+                     number"
+            in
+            Ok (Some (match P.review_output_event_of_json v with
+                     | Ok o -> o
+                     | Error _ -> P.review_output_event_default))
+        | Some _ -> Error "ExitedReviewModeItem.review_output: expected object"
+      in
+      Ok (Item_exited_review_mode { exrmi_id; exrmi_review_output }))
   | Some "FileChange" -> (
       match file_change_item_of_json j with
       | Ok i -> Ok (Item_file_change i)
@@ -1444,8 +1622,11 @@ let turn_item_of_json j =
       match mcp_tool_call_item_of_json j with
       | Ok i -> Ok (Item_mcp_tool_call i)
       | Error e -> Error e)
-  | Some "ContextCompaction" ->
-      Ok (Item_context_compaction { cci_id = str_or j "id" })
+  | Some "ContextCompaction" -> (
+      let ctx = "ContextCompactionItem" in
+      let* () = no_duplicate_item_fields_r ctx j [ "type"; "id" ] in
+      let* cci_id = P.req_string_r ctx j "id" in
+      Ok (Item_context_compaction { cci_id }))
   | Some other -> Error (Printf.sprintf "unknown turn item type: %s" other)
   | None -> Error "turn_item: missing type"
 

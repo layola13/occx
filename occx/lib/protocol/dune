@@ -117,6 +117,7 @@
   codex_tool_call_event_negative_probes
   codex_turn_lifecycle_event_negative_probes
   codex_message_event_negative_probes
+  codex_item_hook_event_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

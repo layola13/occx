@@ -2086,3 +2086,7 @@ let turn_lifecycle_event_gate_entry =
 (* Message event constraint gate (round 56 wiring). *)
 let message_event_gate_entry =
   Codex_message_event_negative_probes.message_event_gate
+
+(* Item / hook event constraint gate (round 57 wiring). *)
+let item_hook_event_gate_entry =
+  Codex_item_hook_event_negative_probes.item_hook_event_gate

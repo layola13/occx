@@ -101,6 +101,30 @@ let req_opt_string_r ctx j key =
   | J.String s -> Ok (Some s)
   | _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
 
+(* Option field missing-as-None (serde Option semantics,
+   round 57 correction of the required-but-nullable
+   overshoot): absent or null is None, wrong type errors. *)
+let default_opt_int64_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some v -> (
+      match J.as_int64 v with
+      | Some i -> Ok (Some i)
+      | None -> Error (Printf.sprintf "%s.%s: expected i64" ctx key))
+
+let no_duplicate_fields_early_r ctx j keys =
+  match j with
+  | J.Object fields ->
+      let rec go = function
+        | [] -> Ok ()
+        | key :: rest ->
+            if List.length (List.filter (fun (k, _) -> k = key) fields) > 1
+            then Error (Printf.sprintf "%s: duplicate field `%s`" ctx key)
+            else go rest
+      in
+      go keys
+  | _ -> Error (Printf.sprintf "%s: expected object" ctx)
+
 let req_opt_int64_r ctx j key =
   let* v = req_field_r ctx j key in
   match v with
@@ -3380,10 +3404,15 @@ let hook_run_summary_to_json r =
                 r.hrs_entries)) );
     ]
 
-(* Strict serde form (round 52): every field required except
-   source (serde default Unknown); builtin is serde(skip), so
-   a wire builtin is ignored and never honoured. *)
+(* Strict serde form (round 52, Option correction round 57):
+   every field required except source (serde default Unknown)
+   and the Option fields (missing-as-None); builtin is
+   serde(skip), so a wire builtin is ignored and never
+   honoured. Duplicate known fields are serde errors. *)
 let hook_output_entry_of_json j =
+  let* () =
+    no_duplicate_fields_early_r "HookOutputEntry" j [ "kind"; "text" ]
+  in
   let* hoe_kind =
     req_enum_r "HookOutputEntry" j "kind" hook_output_entry_kind_of_string
   in
@@ -3402,6 +3431,13 @@ let hook_scope_of_string = function
 
 let hook_run_summary_of_json j =
   let ctx = "HookRunSummary" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "id"; "event_name"; "handler_type"; "execution_mode"; "scope";
+        "source_path"; "source"; "display_order"; "status";
+        "status_message"; "started_at"; "completed_at"; "duration_ms";
+        "entries" ]
+  in
   let* hrs_id = req_string_r ctx j "id" in
   let* hrs_event_name =
     req_enum_r ctx j "event_name" hook_event_name_of_string
@@ -3423,10 +3459,10 @@ let hook_run_summary_of_json j =
   let* hrs_status =
     req_enum_r ctx j "status" hook_run_status_of_string
   in
-  let* hrs_status_message = req_opt_string_r ctx j "status_message" in
+  let* hrs_status_message = default_opt_string_r ctx j "status_message" in
   let* hrs_started_at = req_int64_r ctx j "started_at" in
-  let* hrs_completed_at = req_opt_int64_r ctx j "completed_at" in
-  let* hrs_duration_ms = req_opt_int64_r ctx j "duration_ms" in
+  let* hrs_completed_at = default_opt_int64_r ctx j "completed_at" in
+  let* hrs_duration_ms = default_opt_int64_r ctx j "duration_ms" in
   let* entries_json = req_field_r ctx j "entries" in
   let* hrs_entries =
     match entries_json with

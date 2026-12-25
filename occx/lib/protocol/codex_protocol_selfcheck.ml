@@ -3711,6 +3711,25 @@ let () =
     Codex_protocol.Codex_message_event_negative_probes.checks;
   check "message event negative probe count"
     (Codex_protocol.Codex_message_event_negative_probes.check_count = 31);
+  List.iter
+    (fun (name, ok) -> check ("item hook event negative probe: " ^ name) ok)
+    Codex_protocol.Codex_item_hook_event_negative_probes.checks;
+  check "item hook event negative probe count"
+    (Codex_protocol.Codex_item_hook_event_negative_probes.check_count = 25);
+  check "binary entry item hook gate intercepts missing thread id"
+    (match
+       Entry.item_hook_event_gate_entry
+         (J.Object
+            [ ("type", J.String "item_started");
+              ("turn_id", J.String "turn-1");
+              ( "item",
+                J.Object
+                  [ ("type", J.String "Plan"); ("id", J.String "item-1");
+                    ("text", J.String "do it") ] );
+              ("started_at_ms", J.Number "1000") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry message gate intercepts phase near-miss"
     (match
        Entry.message_event_gate_entry

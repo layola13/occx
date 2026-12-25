@@ -3814,6 +3814,63 @@ let item_completed_event_of_json j : item_completed_event =
     extra = extra_fields j [ "thread_id"; "turn_id"; "item"; "content_token_count"; "started_at_ms"; "completed_at_ms" ];
   }
 
+(* Round 57 strict serde forms for item events: identity and
+   the nested TurnItem are required (never fabricated), the
+   completed timestamps / token count keep their upstream
+   serde defaults only when absent, content_token_count is
+   u64, duplicate known fields are errors. Total decoders
+   above stay for other callers. *)
+let item_started_event_of_json_result j =
+  let ctx = "ItemStartedEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "thread_id"; "turn_id"; "item"; "started_at_ms" ]
+  in
+  let* thread_id = req_string_field_r ctx j "thread_id" in
+  let* turn_id = req_string_field_r ctx j "turn_id" in
+  let* item_json = req_typed_field_r ctx j "item" (fun v -> Ok v) in
+  let* item = Items.turn_item_of_json item_json in
+  let* started_at_ms = req_int64_field_r ctx j "started_at_ms" in
+  Ok
+    {
+      thread_id;
+      turn_id;
+      item;
+      started_at_ms;
+      extra =
+        extra_fields j [ "thread_id"; "turn_id"; "item"; "started_at_ms" ];
+    }
+
+let item_completed_event_of_json_result j =
+  let ctx = "ItemCompletedEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "thread_id"; "turn_id"; "item"; "content_token_count";
+        "started_at_ms"; "completed_at_ms" ]
+  in
+  let* thread_id = req_string_field_r ctx j "thread_id" in
+  let* turn_id = req_string_field_r ctx j "turn_id" in
+  let* item_json = req_typed_field_r ctx j "item" (fun v -> Ok v) in
+  let* item = Items.turn_item_of_json item_json in
+  let* content_token_count =
+    default_opt_u64_field_r ctx j "content_token_count"
+  in
+  let* started_at_ms = default_opt_int64_field_r ctx j "started_at_ms" in
+  let* completed_at_ms = default_int64_field_r ctx j "completed_at_ms" in
+  Ok
+    {
+      thread_id;
+      turn_id;
+      item;
+      content_token_count;
+      started_at_ms;
+      completed_at_ms;
+      extra =
+        extra_fields j
+          [ "thread_id"; "turn_id"; "item"; "content_token_count";
+            "started_at_ms"; "completed_at_ms" ];
+    }
+
 (* HookStartedEvent (protocol/src/protocol.rs) *)
 type hook_started_event = {
   turn_id : string option;
@@ -3833,7 +3890,10 @@ let hook_started_event_of_json j : hook_started_event =
   }
 
 let hook_started_event_of_json_result j =
-  let* turn_id = req_opt_string_field_r "HookStartedEvent" j "turn_id" in
+  let* () =
+    no_duplicate_fields_r "HookStartedEvent" j [ "type"; "turn_id"; "run" ]
+  in
+  let* turn_id = default_opt_string_field_r "HookStartedEvent" j "turn_id" in
   let* run_json =
     match J.find "run" j with
     | Some v -> Ok v
@@ -3861,8 +3921,11 @@ let hook_completed_event_of_json j : hook_completed_event =
   }
 
 let hook_completed_event_of_json_result j =
+  let* () =
+    no_duplicate_fields_r "HookCompletedEvent" j [ "type"; "turn_id"; "run" ]
+  in
   let* turn_id =
-    req_opt_string_field_r "HookCompletedEvent" j "turn_id"
+    default_opt_string_field_r "HookCompletedEvent" j "turn_id"
   in
   let* run_json =
     match J.find "run" j with
@@ -5975,12 +6038,13 @@ let event_msg_of_json j =
   | Some "raw_response_completed" -> Ok (RawResponseCompleted_event (raw_response_completed_event_of_json j))
   | Some "private_session_event" -> Ok (PrivateSessionEvent_event (private_session_event_of_json j))
   | Some "item_started" -> (
-      (* ItemStartedEvent.started_at_ms has no serde default *)
-      match J.find "started_at_ms" j with
-      | Some v when J.as_int64 v <> None ->
-          Ok (ItemStarted_event (item_started_event_of_json j))
-      | _ -> Error "item_started: missing field `started_at_ms`")
-  | Some "item_completed" -> Ok (ItemCompleted_event (item_completed_event_of_json j))
+      match item_started_event_of_json_result j with
+      | Ok e -> Ok (ItemStarted_event e)
+      | Error e -> Error e)
+  | Some "item_completed" -> (
+      match item_completed_event_of_json_result j with
+      | Ok e -> Ok (ItemCompleted_event e)
+      | Error e -> Error e)
   | Some "hook_started" -> (
       match hook_started_event_of_json_result j with
       | Ok e -> Ok (HookStarted_event e)

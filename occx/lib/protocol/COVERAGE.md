@@ -9660,3 +9660,59 @@ exactly the deviations above; runs CPU-starved by
 concurrent tracks, one postfix run lost to a runtime
 restart and rerun clean). Remaining primary body
 occurrences 0 (unchanged).
+
+Round 57 (item / hook event negative probes; primary
+occurrence already 0, unchanged): 25 new adversarial
+probes in the new sibling file
+codex_item_hook_event_negative_probes.ml over
+item_started / item_completed / hook_started /
+hook_completed with the nested TurnItem and HookRunSummary
+payloads, each triggered valid and adversarial through
+event_msg_of_json (main path) plus the item_hook_event_gate
+sub-path re-exported from the binary protocol entry;
+wiring registry 7 points, every registered point has a
+caller. First run: 2,831 ok / 22 FAIL (21 probes + the
+binary-entry gate; the 4 controls passed), all real
+deviations verified against upstream protocol.rs /
+items.rs: (1) item thread/turn identity fabricated empty,
+missing/unknown nested item degraded to a fabricated
+ContextCompaction, completed_at_ms wrong type zeroed,
+content_token_count negative (u64 upstream) accepted;
+(2) lenient TurnItem arms fabricated or dropped fields
+(Plan, Reasoning, ContextCompaction, ImageView,
+ImageGeneration, Entered/ExitedReviewMode, FileChange,
+McpToolCall identity, changes/status, server/tool/
+arguments/status/error); (3) hook Option overshoot from
+rounds 52-54, registered in round 55: turn_id and run
+status_message / completed_at / duration_ms were
+required-but-nullable where serde Option is
+missing-as-None; (4) duplicate known fields let the first
+spelling win on item/hook events, the hook run/entry and
+nested items. All now strict serde-form errors via
+item_started/item_completed *_of_json_result forms in
+codex_protocol_types.ml, strict lenient-arm validators in
+codex_items.ml (turn_item_of_json has no caller outside
+protocol_types), and duplicate/Option fixes in
+codex_event_payloads.ml hook_run_summary; the three
+round-52 constraint probes pinning the overshoot were
+corrected in place (count unchanged). Controls pin
+upstream defaults: Option missing-as-None,
+completed_at_ms serde default 0, content_token_count /
+started_at_ms serde default, Reasoning raw_content
+default, hook source default Unknown, builtin
+serde(skip), unknown extra fields ignored. Registered
+divergence, not probed: thread_id is a UUID upstream but
+the occx wire carries a plain string and established
+fixtures use non-UUID ids. ococ overlap registered only;
+nothing reused.
+
+Selftest round 57: TMPDIR=~/workspace/.tmp-cache/proto57
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+proto57/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+2,853 ok, 0 FAIL, "all self-checks passed" (+27 over the
+2,826 pre-round total: 25 probes + count pin +
+binary-entry gate; first pre-fix run 2,831 ok / 22 FAIL,
+exactly the deviations above; runs CPU-starved by
+concurrent tracks). Remaining primary body occurrences
+0 (unchanged).

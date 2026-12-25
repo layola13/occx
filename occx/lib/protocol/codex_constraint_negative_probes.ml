@@ -181,7 +181,8 @@ let valid_patch_fields =
 
 (* Round 52 fixture: fully valid HookRunSummary wire
    (protocol.rs: only source has a serde default, builtin
-   is skip; Option fields are required-but-nullable). *)
+   is skip; Option fields missing-as-None, corrected
+   round 57 from the required-but-nullable overshoot). *)
 let valid_hook_fields =
   [
     ("id", J.String "hook-1");
@@ -1701,17 +1702,23 @@ let checks =
       && is_error_safe (fun () ->
              Payloads.hook_run_summary_of_json
                (drop_field valid_hook_fields "started_at")) );
-    ( "hook summary option fields required but nullable",
-      is_error_safe (fun () ->
-          Payloads.hook_run_summary_of_json
-            (drop_field valid_hook_fields "status_message"))
+    ( "hook summary option fields missing as none",
+      (match
+         Payloads.hook_run_summary_of_json
+           (drop_field valid_hook_fields "status_message")
+       with
+       | Ok r -> r.Payloads.hrs_status_message = None
+       | Error _ -> false)
       && is_error_safe (fun () ->
              Payloads.hook_run_summary_of_json
                (replace_field valid_hook_fields "status_message"
                   (J.Number "7")))
-      && is_error_safe (fun () ->
-             Payloads.hook_run_summary_of_json
-               (drop_field valid_hook_fields "completed_at"))
+      && (match
+            Payloads.hook_run_summary_of_json
+              (drop_field valid_hook_fields "completed_at")
+          with
+          | Ok r -> r.Payloads.hrs_completed_at = None
+          | Error _ -> false)
       && is_error_safe (fun () ->
              Payloads.hook_run_summary_of_json
                (replace_field valid_hook_fields "duration_ms"
@@ -1783,16 +1790,19 @@ let checks =
       && is_error_safe (fun () ->
              Proto.event_msg_of_json
                (hook_event "hook_started" [ ("turn_id", J.Null) ])) );
-    ( "hook started rejects non-string and missing turn id",
+    ( "hook started rejects non-string turn id missing is none",
       is_error_safe (fun () ->
           Proto.event_msg_of_json
             (hook_event "hook_started"
                [ ("turn_id", J.Number "7");
                  ("run", obj valid_hook_fields) ]))
-      && is_error_safe (fun () ->
-             Proto.event_msg_of_json
-               (hook_event "hook_started"
-                  [ ("run", obj valid_hook_fields) ])) );
+      && (match
+            Proto.event_msg_of_json
+              (hook_event "hook_started"
+                 [ ("run", obj valid_hook_fields) ])
+          with
+          | Ok (Proto.HookStarted_event e) -> e.Proto.turn_id = None
+          | _ -> false) );
     (* hook sub path: hook_completed through event_msg *)
     ( "hook completed sub path admits valid run",
       match
@@ -1815,10 +1825,13 @@ let checks =
                         [ obj
                             [ ("kind", J.String "feedbackk");
                               ("text", J.String "x") ] ]) ) ]))
-      && is_error_safe (fun () ->
-             Proto.event_msg_of_json
-               (hook_event "hook_completed"
-                  [ ("run", obj valid_hook_fields) ])) );
+      && (match
+            Proto.event_msg_of_json
+              (hook_event "hook_completed"
+                 [ ("run", obj valid_hook_fields) ])
+          with
+          | Ok (Proto.HookCompleted_event e) -> e.Proto.turn_id = None
+          | _ -> false) );
     (* ---- round 52: agent status / collab strictness ---- *)
     ( "agent status completed rejects non-string payload",
       is_error_safe (fun () ->
