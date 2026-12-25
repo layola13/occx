@@ -7121,3 +7121,36 @@ removed exactly as upstream.  selftest +1 check
 (attribute app event cli surface).  ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Attribute-occurrence round three (tui line, 2026-12-25)
+
+Completeness deepening round forty-one.  Next chunk
+embodied: the next 350 production-semantic attribute
+occurrences in path order after round forty's cli.rs
+no_daemon arg (cli.rs config_overrides clap skip ..
+history_cell/patches.rs PendingGeneratedImages derive;
+derive 185, cfg 107, serde 25, path 7, error 7, allow 5,
+cfg_attr 5, expect 4, default 2, serial 2, clap 1) in
+codex_attribute_cli_to_history_cell_surface (541 lines),
+entries moved verbatim out of the
+codex_attribute_residual_* registry.  This chunk is the
+first to embody #[serial]: the two external-editor tests
+(resolve_editor_prefers_visual /
+resolve_editor_errors_when_unset) that serial_test runs
+one at a time because they mutate VISUAL/EDITOR.  It
+also pins its 2 #[default] variants (NotStarted, Typed),
+the last Cli clap(skip) field (config_overrides), the 7
+path redirects, the 7 thiserror formats, the 5 cfg_attr
+allow(dead_code) gates (not(test) x3, debug_assertions
+x2), and the serde directive census (skip 6, default 6,
+rename_all 10, deny_unknown_fields 9, tag 1, other 1;
+rename Rich->standard / Raw->raw; deserialize_with
+deserialize_attachments + optional_file_field x2).
+Attribute residual 10,827 -> 10,477 of 11,877 (1,400
+embodied); remaining production-semantic eligible
+1,625 -> 1,275 of 2,675.  Census registry pins updated
+(embodied/residual by head, residual module counts
+1600/1352/1225/1402/1371/1600/1600/327).  selftest +1
+check (attribute cli history cell surface).  ococ
+overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

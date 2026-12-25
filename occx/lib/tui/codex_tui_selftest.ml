@@ -4679,6 +4679,9 @@ let () =
   check "attribute app event cli surface"
     Codex_attribute_app_event_to_cli_surface
     .attribute_app_event_cli_pin;
+  check "attribute cli history cell surface"
+    Codex_attribute_cli_to_history_cell_surface
+    .attribute_cli_history_cell_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
