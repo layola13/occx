@@ -2286,6 +2286,13 @@ let dispatch ctx id wire raw_params =
                             "gitInfo must include at least one field"
                         else
                           with_thread ctx id params (fun thread ->
+                              if thread.Store.ephemeral then
+                                invalid id
+                                  (Printf.sprintf
+                                     "ephemeral thread does not \
+                                      support metadata updates: %s"
+                                     thread.Store.id)
+                              else begin
                               (match git_info with
                               | Some _ ->
                                   let current =
@@ -2307,13 +2314,30 @@ let dispatch ctx id wire raw_params =
                                             else (k, v))
                                           fields
                                   in
-                                  thread.Store.git_info <-
-                                    J.Object
+                                  let origin_url =
+                                    match origin_url with
+                                    | Some (J.String url) ->
+                                        Some
+                                          (J.String
+                                             (Codex_appserver_thread_turn_settings_metadata_semantics
+                                              .sanitize_git_origin_url
+                                                url))
+                                    | other -> other
+                                  in
+                                  let updated =
+                                    set
                                       (set
-                                         (set
-                                            (set current "sha" sha)
-                                            "branch" branch)
-                                         "originUrl" origin_url)
+                                         (set current "sha" sha)
+                                         "branch" branch)
+                                      "originUrl" origin_url
+                                  in
+                                  thread.Store.git_info <-
+                                    (if
+                                       List.for_all
+                                         (fun (_, v) -> v = J.Null)
+                                         updated
+                                     then J.Null
+                                     else J.Object updated)
                               | None -> ());
                               ok id
                                 (J.Object
@@ -2323,7 +2347,8 @@ let dispatch ctx id wire raw_params =
                                          ~cli_version:ctx.cli_version
                                          ~include_turns:false
                                          ~stored:true thread );
-                                   ])))))
+                                   ])
+                              end))))
   | "thread/metadata/list" ->
       let items =
         Store.list_threads ctx.store ~archived:false
@@ -2401,8 +2426,34 @@ let dispatch ctx id wire raw_params =
                             (Printf.sprintf
                                "ephemeral thread does not support section moves: %s"
                                thread_id)
+                      | Some _
+                        when (match section_id with
+                              | Some sid ->
+                                  sid
+                                  <> "01984de2-8f74-7c91-a3b2-5c5e937cf318"
+                                  && not
+                                       (Hashtbl.mem
+                                          ctx.store.Store.sections sid)
+                              | None -> false) ->
+                          invalid id
+                            (Printf.sprintf "section %s does not exist"
+                               (Option.value section_id ~default:""))
                       | Some thread ->
                           thread.Store.section_id <- section_id;
+                          thread.Store.section_name <-
+                            (match section_id with
+                            | Some
+                                "01984de2-8f74-7c91-a3b2-5c5e937cf318" ->
+                                Some "Pinned"
+                            | Some sid -> (
+                                match
+                                  Hashtbl.find_opt
+                                    ctx.store.Store.sections sid
+                                with
+                                | Some section ->
+                                    Some section.Store.section_name
+                                | None -> None)
+                            | None -> None);
                           empty id
                           @ ctx.notify "thread/section/changed"
                               (J.Object
@@ -2472,10 +2523,14 @@ let dispatch ctx id wire raw_params =
                         "collaborationMode"; "personality";
                       ]
                     in
+                    let service_tier_cleared =
+                      J.find "serviceTier" params = Some J.Null
+                    in
                     let has_overrides =
-                      List.exists
-                        (fun name -> present name <> None)
-                        override_fields
+                      service_tier_cleared
+                      || List.exists
+                           (fun name -> present name <> None)
+                           override_fields
                     in
                     if not has_overrides then empty id
                     else begin
@@ -2521,6 +2576,12 @@ let dispatch ctx id wire raw_params =
                         | _ -> []
                       in
                       let merged =
+                        if service_tier_cleared then
+                          ("serviceTier", J.String "default")
+                          :: List.remove_assoc "serviceTier" previous
+                        else previous
+                      in
+                      let merged =
                         List.fold_left
                           (fun fields name ->
                             match present name with
@@ -2528,7 +2589,7 @@ let dispatch ctx id wire raw_params =
                             | Some value ->
                                 (name, value)
                                 :: List.remove_assoc name fields)
-                          previous override_fields
+                          merged override_fields
                       in
                       thread.Store.settings <- Some (J.Object merged);
                       let prev name =
@@ -2605,7 +2666,137 @@ let dispatch ctx id wire raw_params =
                                ("threadSettings", settings);
                              ])
                     end)))
-  | "turn/settings/update" -> empty id
+  | "turn/settings/update" -> (
+      (* turn_settings_update: deny-unknown-fields, load thread,
+         resolve environments, step_model_switching gate for
+         non-reviewer updates, outcome status mapping
+         (applied/targetUnavailable; rejected is invalid-request).
+         Null model/effort/summary preserve; null serviceTier
+         clears.  Live step execution stays behind the outcome. *)
+      let module S =
+        Codex_appserver_thread_turn_settings_metadata_semantics
+      in
+      let fields =
+        match params with
+        | J.Object fields -> List.map fst fields
+        | _ -> []
+      in
+      match S.turn_settings_unknown_field fields with
+      | Some field -> invalid id (S.unknown_field_message field)
+      | None -> (
+          match str_field params "threadId" with
+          | None -> invalid id "missing field `threadId`"
+          | Some thread_id -> (
+              match Store.find ctx.store thread_id with
+              | None ->
+                  invalid id
+                    (Printf.sprintf "thread not found: %s" thread_id)
+              | Some thread -> (
+                  match str_field params "turnId" with
+                  | None -> invalid id "missing field `turnId`"
+                  | Some turn_id ->
+                      let present name =
+                        match J.find name params with
+                        | Some J.Null | None -> None
+                        | some -> some
+                      in
+                      let patch_of name =
+                        match J.find name params with
+                        | None -> S.Absent
+                        | Some J.Null -> S.Null
+                        | Some (J.String value) -> S.Value value
+                        | Some _ -> S.Absent
+                      in
+                      let environments =
+                        match present "environments" with
+                        | Some (J.Array items) ->
+                            List.filter_map
+                              (fun item ->
+                                Option.map
+                                  (fun environment_id ->
+                                    {
+                                      S.environment_id;
+                                      cwd =
+                                        Option.value
+                                          (J.string_field "cwd" item)
+                                          ~default:"";
+                                      runtime_workspace_roots = [];
+                                    })
+                                  (J.string_field "environmentId"
+                                     item))
+                              items
+                        | _ -> []
+                      in
+                      let known_ids =
+                        Hashtbl.fold
+                          (fun key _ acc -> key :: acc)
+                          ctx.environments [ "local" ]
+                      in
+                      match
+                        S.resolve_environment_ids ~known_ids
+                          environments
+                      with
+                      | Error message -> invalid id message
+                      | Ok _ ->
+                          let patch =
+                            {
+                              S.p_approvals_reviewer =
+                                patch_of "approvalsReviewer";
+                              p_environments =
+                                (if environments = [] then S.Absent
+                                 else S.Value environments);
+                              p_model = patch_of "model";
+                              p_effort = patch_of "effort";
+                              p_summary = patch_of "summary";
+                              p_service_tier = patch_of "serviceTier";
+                            }
+                          in
+                          let config = user_config_json ctx in
+                          let step_switching =
+                            match J.find "features" config with
+                            | Some features ->
+                                J.bool_field "step_model_switching"
+                                  features
+                                = Some true
+                            | None -> false
+                          in
+                          match
+                            S.turn_settings_gate
+                              ~step_model_switching_enabled:
+                                step_switching patch
+                          with
+                          | Error message -> invalid id message
+                          | Ok () ->
+                              let target_active =
+                                List.exists
+                                  (fun (turn : Store.turn) ->
+                                    turn.Store.id = turn_id
+                                    && turn.Store.status
+                                       = Store.In_progress)
+                                  thread.Store.turns
+                              in
+                              let outcome =
+                                S.turn_settings_outcome
+                                  ~target_active ~admission:(Ok ())
+                              in
+                              (match outcome with
+                              | S.Applied -> (
+                                  match
+                                    str_field params
+                                      "approvalsReviewer"
+                                  with
+                                  | Some reviewer ->
+                                      thread.Store.approvals_reviewer
+                                        <- reviewer
+                                  | None -> ())
+                              | S.Target_unavailable
+                              | S.Rejected _ -> ());
+                              (match S.turn_settings_response outcome with
+                              | Ok status ->
+                                  ok id
+                                    (J.Object
+                                       [ ("status", J.String status) ])
+                              | Error message -> invalid id message)))))
   | "thread/memoryMode/set" -> (
       (* thread_memory_mode_set_response_inner: id parses first,
          then update_thread_metadata reports a missing rollout *)

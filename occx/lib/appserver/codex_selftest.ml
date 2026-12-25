@@ -3868,7 +3868,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1981 && V.blocked_count = 1438
+     (V.consistent_count = 2027 && V.blocked_count = 1392
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -21881,6 +21881,308 @@ for line in sys.stdin:
       && not (T.detailed_credits_fetched ~exclude_details:true)
       && T.reset_credits_path
          = "/api/codex/rate-limit-reset-credits"));
+
+
+
+  (* deepening round 37: thread/turn settings + metadata core *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_thread_turn_settings_metadata_semantics
+   in
+   check_eq "deepening37 modules transcribed" "8"
+     (string_of_int (List.length T.transcribed_modules));
+   let env_a =
+     { T.environment_id = "remote-a"; cwd = "/w";
+       runtime_workspace_roots = [ "/w" ] }
+   in
+   let env_b = { env_a with T.environment_id = "remote-b" } in
+   let base : T.thread_settings =
+     { model = "mock-model"; service_tier = None; effort = None;
+       cwd = "/w"; environments = Some [];
+       disabled_plugin_ids = []; approval_policy = "never";
+       approvals_reviewer = "user"; sandbox_policy = "readOnly";
+       active_permission_profile = Some ":read-only";
+       personality = None }
+   in
+   let upd u =
+     match T.apply_thread_settings_update base u with
+     | Ok pair -> pair
+     | Error _ -> (base, false)
+   in
+   check "environments attach replace preserve clear, notify on change"
+     (let s1, n1 =
+        upd { T.empty_thread_settings_update with
+              u_environments = T.Value [ env_a ] }
+      in
+      let s2, n2 =
+        match
+          T.apply_thread_settings_update s1
+            { T.empty_thread_settings_update with
+              u_environments = T.Value [ env_b ] }
+        with Ok pair -> pair | Error _ -> (s1, false)
+      in
+      let same, n3 =
+        match
+          T.apply_thread_settings_update s2
+            { T.empty_thread_settings_update with
+              u_environments = T.Value [ env_b ] }
+        with Ok pair -> pair | Error _ -> (s2, true)
+      in
+      let preserved, _ =
+        match
+          T.apply_thread_settings_update s2
+            { T.empty_thread_settings_update with
+              u_environments = T.Null }
+        with Ok pair -> pair | Error _ -> (s2, false)
+      in
+      let cleared, n4 =
+        match
+          T.apply_thread_settings_update s2
+            { T.empty_thread_settings_update with
+              u_environments = T.Value [] }
+        with Ok pair -> pair | Error _ -> (s2, false)
+      in
+      s1.environments = Some [ env_a ] && n1
+      && s2.environments = Some [ env_b ] && n2
+      && same.environments = Some [ env_b ] && not n3
+      && preserved.environments = Some [ env_b ]
+      && cleared.environments = Some [] && n4
+      && not (T.approval_policy_admitted
+                ~allowed_approval_policies:[ "never" ] "on-request"));
+   check "disabled plugin ids replace preserve clear without inference"
+     (let seq =
+        List.fold_left
+          (fun (settings, _) patch ->
+            match
+              T.apply_thread_settings_update settings
+                { T.empty_thread_settings_update with
+                  u_disabled_plugin_ids = patch }
+            with Ok pair -> pair | Error _ -> (settings, false))
+          (base, false)
+          [ T.Value [ "slack@openai"; "notion@openai" ];
+            T.Value [ "slack@openai" ]; T.Absent; T.Null;
+            T.Value [] ]
+      in
+      (fst seq).disabled_plugin_ids = []
+      && T.apply_list_patch [ "slack@openai" ] T.Null
+         = ([ "slack@openai" ], false));
+   check "disabled plugin ids restore from fork boundary"
+     (let snapshots = [ (1, [ "slack@openai" ]); (2, []) ] in
+      T.disabled_plugin_ids_at_fork ~current:[] ~snapshots
+        ~boundary:None = []
+      && T.disabled_plugin_ids_at_fork ~current:[] ~snapshots
+           ~boundary:(Some 1) = [ "slack@openai" ]
+      && T.disabled_plugin_ids_on_resume ~current:[] = []);
+   check "thread settings notify, future turns, loaded metadata wins"
+     (let s, notify =
+        upd { T.empty_thread_settings_update with
+              u_collaboration_model = T.Value "model-x";
+              u_service_tier = T.Value "priority" }
+      in
+      notify && s.model = "model-x"
+      && s.service_tier = Some "priority"
+      && T.service_tier_request_value ~model_supports_tier:false
+           s.service_tier = None
+      && T.loaded_metadata ~live_model:"model-x" ~live_effort:None
+           ~stored_model:"stored-model" ~stored_effort:(Some "low")
+         = ("model-x", None)
+      && T.unsubscribe_status ~subscribed:true = ("unsubscribed", false)
+      && T.unsubscribe_status ~subscribed:false
+         = ("notSubscribed", false));
+   check "cwd retargets default environment"
+     (let local =
+        { T.environment_id = "local"; cwd = "/old";
+          runtime_workspace_roots = [ "/old" ] }
+      in
+      let s, _ =
+        match
+          T.apply_thread_settings_update
+            { base with environments = Some [ local ] }
+            { T.empty_thread_settings_update with
+              u_cwd = T.Value "/new" }
+        with Ok pair -> pair | Error _ -> (base, false)
+      in
+      s.cwd = "/new"
+      && s.environments
+         = Some [ { T.environment_id = "local"; cwd = "/new";
+                    runtime_workspace_roots = [ "/new" ] } ]);
+   check "null service tier uses default and omits request tier"
+     (let s, notify =
+        upd { T.empty_thread_settings_update with
+              u_service_tier = T.Null }
+      in
+      notify && s.service_tier = Some "default"
+      && T.service_tier_request_value ~model_supports_tier:true
+           s.service_tier = None
+      && T.service_tier_default_request_value = "default");
+   check "permissions sandbox conflict and managed catalog"
+     (T.apply_thread_settings_update base
+        { T.empty_thread_settings_update with
+          u_permissions = T.Value ":workspace";
+          u_sandbox_policy = T.Value "dangerFullAccess" }
+      = Error "`permissions` cannot be combined with `sandboxPolicy`"
+      && (let allowed = [ ":read-only"; ":workspace" ] in
+          let req kind network roots : T.sandbox_request =
+            { kind; network_access = network; writable_roots = roots }
+          in
+          not (T.sandbox_request_admitted ~allowed_profiles:allowed
+                 ~environment_roots:[ "/w" ]
+                 (req "dangerFullAccess" false []))
+          && not (T.sandbox_request_admitted ~allowed_profiles:allowed
+                    ~environment_roots:[ "/w" ]
+                    (req "readOnly" true []))
+          && not (T.sandbox_request_admitted ~allowed_profiles:allowed
+                    ~environment_roots:[ "/w" ]
+                    (req "workspaceWrite" false [ "/w/extra" ]))
+          && T.sandbox_request_admitted ~allowed_profiles:allowed
+               ~environment_roots:[ "/w/new-workspace" ]
+               (req "workspaceWrite" false [ "/w/new-workspace" ])
+          && T.sandbox_request_admitted ~allowed_profiles:allowed
+               ~environment_roots:[ "/tmp/project" ]
+               (req "workspaceWrite" false [ "/tmp/project" ]))
+      && (let s, _ =
+            upd { T.empty_thread_settings_update with
+                  u_approval_policy = T.Value "on-request" }
+          in
+          s.active_permission_profile = Some ":read-only"
+          && s.sandbox_policy = "readOnly")
+      && T.session_profile_preserved T.On_disk ~profile_id:"audit"
+      && T.session_profile_preserved T.Inline_config
+           ~profile_id:"audit"
+      && T.session_profile_preserved T.Top_level_selection
+           ~profile_id:":workspace");
+   check "turn settings scope, unknown env, outcome mapping"
+     (T.environment_scope_visibility `Turn = [ false; true; false ]
+      && T.environment_scope_visibility `Thread
+         = [ false; false; true ]
+      && T.resolve_environment_ids ~known_ids:[ "local" ]
+           [ { env_a with T.environment_id = "missing" } ]
+         = Error "unknown turn environment id `missing`"
+      && T.invalid_request_code = -32600
+      && T.turn_settings_response T.Applied = Ok "applied"
+      && T.turn_settings_response T.Target_unavailable
+         = Ok "targetUnavailable"
+      && T.turn_settings_response (T.Rejected "no") = Error "no");
+   check "turn settings scenarios, unknown fields, null patch"
+     (T.settings_scenario_models `Future = [ "A"; "A"; "B" ]
+      && T.settings_scenario_models `Current = [ "A"; "B"; "A" ]
+      && T.settings_scenario_models `Rejected = [ "A"; "A"; "A" ]
+      && List.for_all
+           (fun field ->
+             T.turn_settings_unknown_field [ "threadId"; field ]
+             = Some field)
+           [ "personality"; "permissions"; "cwd";
+             "collaborationMode"; "scope" ]
+      && T.step_activation_admission
+           ~destination_changes_restriction:true
+         = Error
+             "the destination changes the admitted node REPL \
+              availability restriction"
+      && (let step : T.step_settings =
+            { s_model = "B"; s_effort = Some "high";
+              s_summary = Some "detailed";
+              s_service_tier = Some "priority" }
+          in
+          T.apply_turn_settings_patch step
+            { T.empty_turn_settings_patch with
+              p_model = T.Null; p_effort = T.Null;
+              p_summary = T.Null; p_service_tier = T.Null }
+          = { step with s_service_tier = None }));
+   check "turn settings unavailable and feature gate"
+     (T.turn_settings_outcome ~target_active:false ~admission:(Ok ())
+      = T.Target_unavailable
+      && T.turn_settings_gate ~step_model_switching_enabled:false
+           { T.empty_turn_settings_patch with
+             p_model = T.Value "B" }
+         = Error
+             "turn settings updates require the step_model_switching \
+              feature"
+      && T.turn_settings_gate ~step_model_switching_enabled:false
+           { T.empty_turn_settings_patch with
+             p_approvals_reviewer = T.Value "auto_review" }
+         = Ok ()
+      && T.reviewer_for_step ~initial:"user" ~updated:"auto_review"
+           ~step_index:0 = "auto_review"
+      && T.reviewer_for_step ~initial:"user" ~updated:"auto_review"
+           ~step_index:1 = "user"
+      && T.guardian_request_count ~initial:"user"
+           ~updated:"auto_review" = 1);
+   check "git metadata patch sanitize clear ephemeral"
+     (T.apply_git_info_patch None
+        { g_sha = T.Absent; g_branch = T.Value "feature/sidebar-pr";
+          g_origin_url = T.Absent }
+      = Ok (Some { T.sha = None; branch = Some "feature/sidebar-pr";
+                   origin_url = None })
+      && T.sanitize_git_origin_url
+           "https://alice:placeholder@example.invalid/org/repo.git"
+         = "https://example.invalid/org/repo.git"
+      && T.apply_git_info_patch
+           (Some { T.sha = Some "abc"; branch = Some "main";
+                   origin_url = Some "https://example.invalid/r.git" })
+           { g_sha = T.Null; g_branch = T.Null; g_origin_url = T.Null }
+         = Ok None
+      && T.apply_git_info_patch None
+           { g_sha = T.Absent; g_branch = T.Absent;
+             g_origin_url = T.Absent }
+         = Error "gitInfo must include at least one field"
+      && T.ephemeral_metadata_message "t1"
+         = "ephemeral thread does not support metadata updates: t1"
+      && T.ephemeral_section_move_message "t1"
+         = "ephemeral thread does not support section moves: t1");
+   check "metadata repair preserves summary"
+     (let summary : T.stored_summary =
+        { preview = "Stored"; created_at = 1736078400;
+          archived = true; loaded = false }
+      in
+      T.repair_missing_row summary ~git_info:None
+      = ("Stored", 1736078400, true, None));
+   check "sections pin unpin order pagination"
+     (T.pinned_thread_section_id
+      = "01984de2-8f74-7c91-a3b2-5c5e937cf318"
+      && T.pinned_thread_section_name = "Pinned"
+      && T.section_list ~custom_sections:[]
+         = [ (T.pinned_thread_section_id, "Pinned") ]
+      && T.section_move ~known_section_ids:[] ~ephemeral:false
+           ~thread_id:"t" ~section_id:(Some "unknown")
+           ~before_thread_id:None ~now:1
+           { section_id = None; section_position = None;
+             section_entered_at = None }
+         = Error "section unknown does not exist"
+      && T.manual_order_move [ "a"; "b"; "c" ] ~thread_id:"c"
+           ~before_thread_id:(Some "a") = [ "c"; "a"; "b" ]
+      && T.section_recency_page
+           ~members:[ ("older", 1); ("newer", 3); ("mid", 2) ]
+           ~limit:1 ~cursor:None = ([ "newer" ], Some 1)
+      && T.section_recency_page
+           ~members:[ ("older", 1); ("newer", 3) ] ~limit:1
+           ~cursor:(Some 1) = ([ "older" ], None)
+      && T.section_list_visibility ~archived:true
+           ~filter_archived:true
+      && not (T.section_list_visibility ~archived:true
+                ~filter_archived:false));
+   check "turn metadata paging views reverts tool output"
+     (let records = List.init 17 (fun i -> i) in
+      let embedded, rest = T.metadata_embedded_page records in
+      List.length embedded = 16 && rest = [ 16 ]
+      && T.metadata_for_view ~capability:true ~view:"summary"
+         = (Some "embedded", Some "revision")
+      && T.metadata_for_view ~capability:true ~view:"notLoaded"
+         = (None, Some "revision")
+      && T.metadata_for_view ~capability:false ~view:"summary"
+         = (None, None)
+      && T.visible_turn_metadata ~kept_turns:[ "a"; "b"; "c" ]
+         = [ "c"; "b"; "a" ]
+      && T.tool_output_opens_turn ~is_steer:false ~kind:None
+      && not (T.tool_output_opens_turn ~is_steer:true
+                ~kind:(Some "delegation"))
+      && not (T.tool_output_opens_turn ~is_steer:false
+                ~kind:(Some "toolResult"))
+      && T.tool_output_summary_items ~is_steer:false ~kind:None
+         = ([ "prompt"; "answer" ], true)
+      && T.tool_output_summary_items ~is_steer:true
+           ~kind:(Some "delegation") = ([ "user" ], false)
+      && T.steer_metadata_record ~client_id:"steer"
+         = ("steer", 0, "steer")));
 
 
   (* completeness census: every remaining upstream test/file/module

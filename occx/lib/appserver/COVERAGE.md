@@ -6185,3 +6185,70 @@ one unrelated sigterm check flaked once and passed on rerun);
   ~/workspace/.tmp-cache/appserver35). One unrelated
   update-loop sigterm check flaked under parallel load on the
   first run and passed on rerun.
+
+### Completeness deepening round 37 (thread/turn settings + metadata; appserver round36 dispatch)
+
+- New `codex_appserver_thread_turn_settings_metadata_semantics.ml`:
+  executable decision core for all 14 blocked
+  `thread_settings_update.rs`, all 12 blocked
+  `turn_settings_update.rs`, all 10 blocked
+  `thread_metadata_update.rs` and all 10 blocked
+  `thread_turn_metadata.rs` entries (all four files now have no
+  blocked entries): environments/disabledPluginIds
+  attach/replace/preserve/clear with notification only on change
+  and no inference, approval-policy catalog rejection leaving
+  environments untouched, disabled-plugin selection restored from
+  the fork boundary (cold/loaded, legacy/paginated) and resume,
+  collaboration-mode model + service tier applying to future
+  turns with loaded metadata winning over stale stored rows and
+  unsubscribe flipping once, cwd retargeting the default
+  environment cwd + workspace root, settings update during an
+  active turn still notifying, serviceTier null clearing to the
+  "default" request value omitted from model requests,
+  permissions/sandboxPolicy conflict wording, managed-catalog
+  sandbox admission (revoked profile, network, extra roots
+  rejected; environment-folder echo and remote root spelling
+  admitted; approval-only update retaining profile/sandbox),
+  session profiles preserved from disk/inline/top-level sources,
+  turn-settings environment scope visibility (later steps vs
+  future turns), unknown environment id -32600, unknown-field
+  rejection, step_model_switching gate with reviewer-only
+  exemption, applied/targetUnavailable/rejected outcome mapping,
+  null patch preserving model/effort/summary while clearing tier,
+  A A B / A B A / A A A scenarios with node-REPL restriction
+  rejection, unavailable target changing nothing, live reviewer
+  routing with exactly one guardian request, git-info tri-state
+  patch, origin userinfo sanitization, clear-all collapsing to
+  null, ephemeral metadata/section wording, missing-row repair
+  preserving preview/created-at/archived, pinned section
+  constants, unknown-section rejection, manual order with
+  entered-at preservation, filtered recency pagination, archive
+  before first turn, turn-metadata 16-record embedded page +
+  cursor continuation, revision/view capability rules, revert
+  visibility, and tool-output summary opening rules.  Live core
+  turn/sqlite/rollout/model execution stays behind these
+  decisions. ococ overlap registered only.
+- Production deviations fixed in `codex_processors.ml`:
+  `turn/settings/update` returned an empty object; now
+  deny-unknown-fields, thread/turn validation, unknown
+  environment rejection, step_model_switching gate for
+  non-reviewer updates, and `{status: applied|targetUnavailable}`
+  outcome mapping.  `thread/settings/update` treated
+  `serviceTier: null` as absent; now clears to "default" with
+  notification.  `thread/metadata/update` persisted origin URLs
+  unsanitized, allowed ephemeral threads, and kept an all-null
+  gitInfo object; now sanitizes userinfo, rejects ephemeral with
+  upstream wording, and collapses cleared gitInfo to null.
+  `thread/section/move` accepted unknown sections; now rejects
+  with `section {id} does not exist` (pinned section always
+  exists, name "Pinned").
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,981 consistent / 1,438 blocked -> 2,027 consistent / 1,392
+  blocked (14 thread_settings_update + 12 turn_settings_update +
+  10 thread_metadata_update + 10 thread_turn_metadata entries
+  blocked -> consistent, 0 real differences).
+- Selftest: 15 new deepening37 pins; full appserver selftest
+  960 checks, 0 failures (dune -j 2, unique build dir and TMPDIR
+  under ~/workspace/.tmp-cache/appserver36).

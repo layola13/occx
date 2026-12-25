@@ -404,3 +404,22 @@ Partial, census verdicts advance 1,931 consistent / 1,488 blocked
 -> 1,981 consistent / 1,438 blocked (50 blocked -> consistent, 0
 real differences).  Live fork/model/MCP/websocket/backend
 execution stays behind these decisions.
+Deepening round 37 (thread/turn settings, thread/turn metadata):
+executable decision core for all 14 blocked
+thread_settings_update.rs, all 12 blocked turn_settings_update.rs,
+all 10 blocked thread_metadata_update.rs and all 10 blocked
+thread_turn_metadata.rs entries in
+`codex_appserver_thread_turn_settings_metadata_semantics.ml`
+(tri-state list/service-tier patches with notify-on-change,
+disabled-plugin fork-boundary restoration, cwd retargeting the
+default environment, managed permission catalog admission,
+session-profile preservation, turn-settings scope/unknown-field/
+feature-gate/outcome mapping, git-info patch + origin
+sanitization + clear-to-null, section pin/manual-order/recency
+pagination, turn-metadata embedded paging/views/revert
+visibility/tool-output summary); generic-note modules stay 0,
+all 300 inventory modules stay Partial, census verdicts advance
+1,981 consistent / 1,438 blocked -> 2,027 consistent / 1,392
+blocked (46 blocked -> consistent, 0 real differences).  Live
+core turn/sqlite/rollout/model execution stays behind these
+decisions.
