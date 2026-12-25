@@ -195,8 +195,8 @@ let worker_round_plan ~account_identity ~has_current_values =
     round_snapshot_generation = account_identity }
 
 (* Round outcome publication: a bootstrap failure publishes
-   its failure category (waiting_auth publishes nothing, the
-   in-progress reason stands); a refresh failure keeps the
+   its failure category (waiting_auth included; only its
+   update metric is suppressed); a refresh failure keeps the
    previous ready values published. The update metric is
    recorded for every outcome except waiting_auth, with the
    snapshot counts only on success with an SDK present

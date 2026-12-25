@@ -7881,3 +7881,76 @@ ordering.  Overlap registered only: dedupe/prompt-safe
 shaping from the remote-detail module, root supply from
 Codex_provider_plugin_root_semantics, JSON from Codex_json;
 nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 50: statsig evaluations + tcp-tunnel execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_statsig_evaluations_execution_semantics 581,
+codex_provider_tcp_tunnel_execution_semantics 775)
+transcribe the executing layer earlier rounds left as wire/
+shaping over supplied state — statsig/src whole (lib.rs HTTP
+adapter executed over chunk streams: accept-encoding insert,
+any non-identity content-encoding rejected, saturating body
+limit with first-crossing actual, final-URL extension,
+map_error timeout > policy > url-stripped; evaluations.rs
+gate/config local reads scoped to the initial owner, sdk_reason
+ladder, one shared process runtime, worker round executed:
+bootstrap_in_progress first, previous shutdown before
+re-bootstrap, refresh failure keeps values, bootstrap failure
+publishes its category, 600s/60s sleep from post-update state,
+auth-generation wake predicate, finish only on last Arc;
+start ladder client- key gate before auth, waiting_auth
+filter, owner capture, ChatGPT bootstrap vs API-key apikey vs
+unsupported vs installation anonymous, tier else production,
+pool/options assembly, initialize_local vs RequireFresh 10s,
+is_current re-check, refresh/shutdown, anonymous user;
+telemetry.rs classify chain order, invalid_name retry,
+bounded update tags, success-only snapshot histograms) plus
+tcp-tunnel/src whole (Args relations, SetupError/connect
+rejection intermediary ladder, ProxyTarget parse trust ladder
+with normalized authority and CONNECT bearer insert, native
+roots TLS, H3 peer loop/bridge select, transport QUIC config,
+open race: system-proxy skips QUIC/head-start, WebSocket
+direct, 250ms head start, request after TLS verification,
+ConnectBlocked retry owned by TCP HTTP/2 in Auto,
+complete_or_try_other finality, ALPN ready, tcp address race
+with InvalidCertificate outranking, through-proxy ladder,
+http2 handshake SETTINGS gate/admit reset/capacity split,
+websocket native gate/upgrade/relay half-close ladder,
+ssh legacy/native destination, environment-id, oauth bearer,
+one-use private token file order, stdin reader, safe error).
+86+106 registry entries.  Production deviations fixed:
+waiting_auth bootstrap failure now publishes Err(waiting_auth)
+(was publishing nothing; only the update metric is
+suppressed), SDK Http failure status validated 100..=999
+(was kept verbatim), bootstrap statsigEnvironment/tier type
+errors fail the parse (was defaulting to production),
+accept-encoding and CONNECT authorization use HeaderMap
+insert position (was prepending), tunnel authority host is
+lowercased, NonZeroU16 port rejected before relations,
+Auto ConnectBlocked WebSocket retry also runs in the
+QUIC/TCP race branches (was system-proxy branch only),
+WebSocket pong no longer queues a pong, and HTTP/2 capacity
+split skips zero capacity instead of emitting empty DATA.
+DEMO web_search CLI coverage wiring and sandbox/approval
+bridge untouched.  Missing remains 0: no registry entry was
+removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider50 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r50
+(provider selftest target) passes; codex_provider_selftest
+672 ok lines, all self-checks passed (2 new: waiting_auth
+publish + status validation + insert position + tier type;
+pong serviced + zero-capacity split + ws relay + authority
+normalization).  Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum field
+types remain Codex_json.t at the JSON boundary; SDK/pool/
+socket/TLS/QUIC/clock/filesystem primitives are host
+callbacks with the same ordering.  Overlap registered only:
+wire shapes from Codex_statsig_wire_payloads, boundary
+constants from Codex_statsig_native_boundary, shaping from
+Codex_cloud_wire_tcp_tunnel; nothing replaced.  ococ
+overlap unchanged.

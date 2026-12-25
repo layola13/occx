@@ -210,15 +210,24 @@ let bootstrap_payload_parse payload =
           match user_of_json user_json with
           | None -> None
           | Some user ->
+              (* statsigEnvironment is a typed Option: a
+                 non-object environment or non-string tier
+                 fails the whole Bootstrap deserialize. *)
               let tier =
                 match J.get "statsigEnvironment" user_json with
-                | Some environment ->
-                    Option.value
-                      (J.get_string "tier" environment)
-                      ~default:"production"
-                | None -> "production"
+                | Some (J.Obj _ as environment) -> (
+                    match J.get "tier" environment with
+                    | None -> Some "production"
+                    | Some (J.Str tier) -> Some tier
+                    | Some _ -> None)
+                | Some _ -> None
+                | None -> Some "production"
               in
-              Some { bootstrap_user = user; bootstrap_tier = tier })
+              (match tier with
+               | None -> None
+               | Some tier ->
+                   Some
+                     { bootstrap_user = user; bootstrap_tier = tier }))
       | None -> None)
 
 (* ================================================================== *)
@@ -514,12 +523,21 @@ let sdk_exception_request ~sdk_key ~exception_name ~message =
    fails NetworkResponseTooLarge { limit, actual } the first
    chunk that crosses response_body_byte_limit; the final
    URL rides the response extensions. *)
+(* HeaderMap::insert replaces the first existing entry in
+   place (later duplicates dropped), appends when absent. *)
 let adapter_request_headers headers =
-  ("accept-encoding", "identity")
-  :: List.filter
-       (fun (name, _) ->
-         String.lowercase_ascii name <> "accept-encoding")
-       headers
+  let rec go replaced acc = function
+    | [] ->
+        List.rev
+          (if replaced then acc
+           else ("accept-encoding", "identity") :: acc)
+    | (name, value) :: rest ->
+        if String.lowercase_ascii name = "accept-encoding" then
+          if replaced then go true acc rest
+          else go true (("accept-encoding", "identity") :: acc) rest
+        else go replaced ((name, value) :: acc) rest
+  in
+  go false [] headers
 
 let adapter_response_encoding_ok content_encodings =
   List.for_all
@@ -603,7 +621,9 @@ let classify_failure = function
   | Failure_sdk_network message ->
       if message = policy_denied_message then ("policy", None)
       else ("network", None)
-  | Failure_sdk_http status -> ("http", Some status)
+  | Failure_sdk_http status ->
+      (* StatusCode::from_u16: outside 100..=999 drops. *)
+      ("http", if status >= 100 && status <= 999 then Some status else None)
   | Failure_sdk_no_values -> ("no_values", None)
   | Failure_sdk_invalid_response -> ("invalid_response", None)
   | Failure_sdk_other -> ("other", None)
@@ -660,8 +680,8 @@ let snapshot_count_clamped count =
 
 (* One process worker: bootstrap publishes
    Err("bootstrap_in_progress") first; a failed bootstrap
-   publishes the failure category (except waiting_auth,
-   which publishes nothing and records no update metric);
+   publishes the failure category (waiting_auth included;
+   only its update metric is suppressed);
    a failed refresh keeps the previous values. The sleep
    between rounds is REFRESH_INTERVAL (600s) once values
    exist and INITIALIZE_RETRY_INTERVAL (60s) before; an auth
@@ -684,8 +704,7 @@ let worker_wake_on_auth_change ~interval_s ~owner_changed
   || (interval_s = initialize_retry_interval_s && generation_changed)
 
 let worker_publish_on_bootstrap_failure failure_category =
-  if failure_category = "waiting_auth" then None
-  else Some (Read_failed failure_category)
+  Some (Read_failed failure_category)
 
 let worker_records_update_metric failure_category =
   failure_category <> Some "waiting_auth"
@@ -753,8 +772,10 @@ let statsig_wire_payloads_checks =
     ( "worker intervals",
       worker_sleep_interval_s ~has_values:true = 600
       && worker_sleep_interval_s ~has_values:false = 60 );
-    ( "waiting auth publishes nothing",
-      worker_publish_on_bootstrap_failure "waiting_auth" = None ) ]
+    ( "waiting auth publishes category, metric suppressed",
+      worker_publish_on_bootstrap_failure "waiting_auth"
+      = Some (Read_failed "waiting_auth")
+      && not (worker_records_update_metric (Some "waiting_auth")) ) ]
 
 let statsig_wire_payloads_checks_pass =
   List.for_all snd statsig_wire_payloads_checks

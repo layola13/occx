@@ -1226,9 +1226,11 @@ let tunnel_args_validate args =
    | None, None -> add "environment_id required unless target present"
    | Some _, Some _ -> add "environment_id conflicts with target"
    | _ -> ());
-  (match (args.ta_port, args.ta_environment_id) with
-   | Some _, None -> add "port requires environment_id"
-   | Some p, _ when p < 1 || p > 65_535 -> add "port must be NonZeroU16"
+  (* NonZeroU16 parse rejects 0/>65535 before relations. *)
+  (match args.ta_port with
+   | Some p when p < 1 || p > 65_535 -> add "port must be NonZeroU16"
+   | Some _ when args.ta_environment_id = None ->
+       add "port requires environment_id"
    | _ -> ());
   (match (args.ta_target, args.ta_token_file) with
    | Some _, None -> add "target requires token_file"
@@ -1309,22 +1311,38 @@ let tunnel_parse_proxy_target parts ~trusted_origins ~target
               if auth_host = "" || auth_port = None || auth_port = Some 0
               then Error "CONNECT target must include a nonzero port"
               else
+                (* Authority Display: host lowercased
+                   (bracketed IPv6 kept), port verbatim. *)
+                let authority =
+                  Printf.sprintf "%s:%d"
+                    (String.lowercase_ascii auth_host)
+                    (match auth_port with Some p -> p | None -> 0)
+                in
                 Ok
                   {
                     pt_host = host;
                     pt_port =
                       (match parts.tp_port with Some p -> p | None -> 443);
-                    pt_authority = target;
+                    pt_authority = authority;
                   }
 
 (* CONNECT request: authority-form URI, caller headers with
    Authorization inserted (replacing any existing value). *)
 let tunnel_connect_request target headers =
-  ( "CONNECT",
-    target.pt_authority,
-    ("authorization", "<sensitive>")
-    :: List.filter (fun (name, _) -> lowercase name <> "authorization") headers
-  )
+  (* HeaderMap::insert: replace first in place, drop later
+     duplicates, append when absent. *)
+  let rec insert replaced acc = function
+    | [] ->
+        List.rev
+          (if replaced then acc
+           else ("authorization", "<sensitive>") :: acc)
+    | (name, value) :: rest ->
+        if lowercase name = "authorization" then
+          if replaced then insert true acc rest
+          else insert true (("authorization", "<sensitive>") :: acc) rest
+        else insert replaced ((name, value) :: acc) rest
+  in
+  ("CONNECT", target.pt_authority, insert false [] headers)
 
 (* tls_config: native roots, parsable certs only, empty root
    store is fatal with the native errors named; ring provider,
@@ -1462,7 +1480,18 @@ let tunnel_open_execute ~mode ~system_proxy_present ~dial_quic ~dial_tcp
         | outcome -> outcome)
   else
     (* Both dials race; injected outcomes arrive pre-ordered as
-       (first, other) by the caller's scheduler. *)
+       (first, other) by the caller's scheduler.  Whichever
+       side is the TCP HTTP/2 attempt owns the sole WebSocket
+       retry on ConnectBlocked in Auto. *)
+    let admit_wrapped conn req =
+      match admit conn req with
+      | Tunnel_setup_failed (Tunnel_connect_blocked _)
+        when mode = Tunnel_auto && conn = Tunnel_conn_http2 -> (
+          match dial_tcp Tunnel_websocket with
+          | Error e -> Tunnel_transport_failed e
+          | Ok ws_conn -> admit ws_conn req)
+      | outcome -> outcome
+    in
     let first, other =
       match (dial_quic (), dial_tcp mode) with
       | Ok q, Ok t -> (Ok q, Ok t)
@@ -1474,16 +1503,16 @@ let tunnel_open_execute ~mode ~system_proxy_present ~dial_quic ~dial_tcp
     | Error _ -> (
         match other with
         | Error e -> Tunnel_transport_failed e
-        | Ok conn -> admit conn (request ()))
+        | Ok conn -> admit_wrapped conn (request ()))
     | Ok preferred -> (
         let req = request () in
-        let preferred_outcome = admit preferred req in
+        let preferred_outcome = admit_wrapped preferred req in
         match tunnel_complete_or_try_other ~mode preferred_outcome with
         | `Done outcome -> outcome
         | `Try_other -> (
             match other with
             | Error _ -> preferred_outcome
-            | Ok conn -> admit conn req))
+            | Ok conn -> admit_wrapped conn req))
 
 (* tcp::connect_addresses: all addresses race through TLS +
    protocol readiness; first ready wins; if every attempt fails
@@ -1576,7 +1605,8 @@ let tunnel_ws_relay_step state event =
   | Tunnel_ws_binary _ ->
       if state.tws_download_eof then Error "tunnel data after EOF"
       else Ok (state, [ "write_all"; "flush" ])
-  | Tunnel_ws_ping | Tunnel_ws_pong -> Ok (state, [ "queue_pong_flush_on_read" ])
+  | Tunnel_ws_ping -> Ok (state, [ "queue_pong_flush_on_read" ])
+  | Tunnel_ws_pong -> Ok (state, [ "serviced_no_reply" ])
   | Tunnel_ws_close code ->
       if
         state.tws_download_eof
@@ -1608,8 +1638,11 @@ let tunnel_h2_capacity_split ~data_len ~capacities =
       match caps with
       | [] -> List.rev acc
       | cap :: rest ->
-          let count = min cap remaining in
-          go (remaining - count) rest (count :: acc)
+          (* Zero capacity waits; no empty DATA mid-stream. *)
+          if cap <= 0 then go remaining rest acc
+          else
+            let count = min cap remaining in
+            go (remaining - count) rest (count :: acc)
   in
   go data_len capacities []
 

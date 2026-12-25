@@ -18041,6 +18041,45 @@ let () =
      && X.error_code_wire X.Execution_timed_out = "execution_timed_out"
      && X.production_agrees () && X.registry_count = 67);
 
+  check "r50 statsig evaluations execution"
+    (let module X =
+       P.Codex_provider_statsig_evaluations_execution_semantics
+     in
+     let module W = P.Codex_statsig_wire_payloads in
+     W.worker_publish_on_bootstrap_failure "waiting_auth"
+     = Some (W.Read_failed "waiting_auth")
+     && not (W.worker_records_update_metric (Some "waiting_auth"))
+     && W.classify_failure (W.Failure_sdk_http 1000) = ("http", None)
+     && W.adapter_request_headers
+          [ ("x-a", "1"); ("Accept-Encoding", "gzip"); ("x-b", "2") ]
+        = [ ("x-a", "1"); ("accept-encoding", "identity");
+            ("x-b", "2") ]
+     && W.bootstrap_payload_parse
+          "{\"user\":{\"userID\":\"u\",\"statsigEnvironment\":{\"tier\":3}}}"
+        = None
+     && (X.worker_round
+           { X.published = Error "bootstrap_in_progress";
+             update = Error "waiting_auth"; status = None })
+          .X.publish
+        = Error "waiting_auth"
+     && X.production_agrees () && X.registry_count = 86);
+
+  check "r50 tcp tunnel execution"
+    (let module X = P.Codex_provider_tcp_tunnel_execution_semantics in
+     let module T = P.Codex_cloud_wire_tcp_tunnel in
+     T.tunnel_ws_relay_step T.tunnel_ws_relay_init T.Tunnel_ws_pong
+     = Ok (T.tunnel_ws_relay_init, [ "serviced_no_reply" ])
+     && T.tunnel_h2_capacity_split ~data_len:10
+          ~capacities:[ 0; 4; 0; 10 ]
+        = [ 4; 6 ]
+     && X.ws_relay_download
+          [ X.Binary "ab"; X.Ping; X.Binary "";
+            X.Close (Some 1000) ]
+        = Ok [ "ab" ]
+     && X.parse_authority "EXAMPLE.com:22"
+        = Some ("example.com", Some 22)
+     && X.production_agrees () && X.registry_count = 106);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
