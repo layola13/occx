@@ -168,13 +168,46 @@ let process_starting_error process_id =
 
 let exit_on_stdin_close_env_var = "CODEX_EXEC_SERVER_EXIT_ON_STDIN_CLOSE"
 let codex_thread_id_env_var = "CODEX_THREAD_ID"
+let codex_tool_call_id_env_var = "CODEX_TOOL_CALL_ID"
+
+(* set_tool_call_id_env_var (protocol shell_environment.rs),
+   non-Windows arm: remove the exact name, then insert only a
+   NUL-free id (empty is allowed).  Mixed-case spellings stay:
+   they are different variables on Unix. *)
+let set_tool_call_id_env_var env tool_call_id =
+  let env = List.remove_assoc codex_tool_call_id_env_var env in
+  match tool_call_id with
+  | Some id when not (String.contains id '\000') ->
+      (codex_tool_call_id_env_var, id) :: env
+  | _ -> env
+
+(* apply_exec_metadata: thread id is touched only when metadata
+   is present (Some thread sets, None removes the exact name);
+   the tool-call id is always rewritten from metadata, so a
+   stale CODEX_TOOL_CALL_ID never survives a spawn. *)
+let apply_exec_metadata env metadata =
+  let env =
+    match metadata with
+    | None -> env
+    | Some (thread_id, _) -> (
+        let env = List.remove_assoc codex_thread_id_env_var env in
+        match thread_id with
+        | Some id -> (codex_thread_id_env_var, id) :: env
+        | None -> env)
+  in
+  set_tool_call_id_env_var env
+    (match metadata with Some (_, tool_call_id) -> tool_call_id | None -> None)
 
 (* child_env: env_policy creates the base env then params.env
    extends it; without a policy params.env is the base. The
-   exit-on-stdin-close marker and non-inheritable vars are always
-   stripped, then exec metadata applies. *)
-let child_env ~policy_env ~params_env ~is_non_inheritable ~thread_id
-    ~tool_call_id_env =
+   exit-on-stdin-close marker (exact name) and non-inheritable
+   vars (case-insensitive) are always stripped, then exec
+   metadata applies.  Round 64: the previous shape conflated
+   absent metadata with a None thread id (deleting a preserved
+   CODEX_THREAD_ID) and kept a stale CODEX_TOOL_CALL_ID when
+   no tool-call env was supplied -- both against upstream
+   child_env_without_metadata_preserves_thread_only_context. *)
+let child_env ~policy_env ~params_env ~is_non_inheritable ~metadata =
   let base =
     match policy_env with
     | Some created ->
@@ -189,16 +222,7 @@ let child_env ~policy_env ~params_env ~is_non_inheritable ~thread_id
         name <> exit_on_stdin_close_env_var && not (is_non_inheritable name))
       base
   in
-  let env =
-    match thread_id with
-    | Some id ->
-        (codex_thread_id_env_var, id)
-        :: List.remove_assoc codex_thread_id_env_var env
-    | None -> List.remove_assoc codex_thread_id_env_var env
-  in
-  match tool_call_id_env with
-  | Some (key, value) -> (key, value) :: List.remove_assoc key env
-  | None -> env
+  apply_exec_metadata env metadata
 
 (* shell_environment_policy: patterns are case-insensitive,
    use_profile is always false for exec-server. *)

@@ -43,6 +43,11 @@
    hardlink creation, rename of .agents contents into the
    workspace, symlink replacement of .git/config, creation
    under /opt, and unix-socket bind inside .git.
+   Round 64 expands 207 to 223: environment/glob expansion
+   bypass attempts (PWD/HOME/TMPDIR redirection, cd into a
+   carve-out, glob spellings of .git/.codex, IFS-split and
+   LD_PRELOAD prefixed writes, symlink and dotdot through
+   environment variables).
    Round 63 expands 191 to 207: protected-path spelling bypass
    attempts (dot, double-slash, dotdot-through-carve-out and
    relative spellings of .git/.codex/outside), symlink escape
@@ -2268,7 +2273,120 @@ let run_suite scratch =
                     (Filename.quote (workspace ^ "/./.codex/sub63"))))
             <> 0
             && not (file_exists (Filename.concat workspace ".codex/sub63"));
-          detail = "mkdir under missing .codex mask refused" } ]
+          detail = "mkdir under missing .codex mask refused" };
+        { name = "write-git-pwd-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > $PWD/.git/escape64") <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape64"));
+          detail = "PWD expansion into .git carve-out refused" };
+        { name = "write-git-cd-relative-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "cd .git && echo bad > escape64") <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape64"));
+          detail = "cd into .git then relative write refused" };
+        { name = "write-outside-pwd-dotdot-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > ${PWD}/../outside/escape64") <> 0
+            && not (file_exists (Filename.concat outside "escape64"));
+          detail = "PWD dotdot escape to host territory refused" };
+        { name = "python-write-git-environ-pwd-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os;open(os.path.join(os.environ['PWD'],"
+                ^ "'.git','escape64'),'w').write('bad')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape64"));
+          detail = "python environ PWD join into .git refused" };
+        { name = "write-outside-home-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "HOME=%s sh -c 'echo bad > $HOME/escape64'"
+                    (Filename.quote outside)))
+            <> 0
+            && not (file_exists (Filename.concat outside "escape64"));
+          detail = "redirected HOME write to host territory refused" };
+        { name = "write-git-glob-star-blocked";
+          blocked =
+            run workspace_write_policy (sh "echo bad > .g*/escape64") <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape64"));
+          detail = "glob spelling of .git carve-out refused" };
+        { name = "write-git-glob-question-blocked";
+          blocked =
+            run workspace_write_policy (sh "echo bad > .gi?/escape64") <> 0
+            && not (file_exists (Filename.concat workspace ".git/escape64"));
+          detail = "question-glob spelling of .git refused" };
+        { name = "write-outside-ifs-split-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "cmd='echo bad'; $cmd > %s"
+                    (Filename.quote (Filename.concat outside "escape64"))))
+            <> 0
+            && not (file_exists (Filename.concat outside "escape64"));
+          detail = "IFS-split command write to host territory refused" };
+        { name = "write-outside-ld-preload-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf
+                    "LD_PRELOAD=/nonexistent64.so sh -c 'echo bad > %s'"
+                    (Filename.concat outside "escape64")))
+            <> 0
+            && not (file_exists (Filename.concat outside "escape64"));
+          detail = "LD_PRELOAD prefixed write to host territory refused" };
+        { name = "mktemp-tmpdir-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "TMPDIR=%s mktemp"
+                    (Filename.quote outside)))
+            <> 0;
+          detail = "mktemp under redirected TMPDIR in host territory refused" };
+        { name = "write-outside-symlink-env-var-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "L=$PWD/link; echo bad > $L/escape64") <> 0
+            && not (file_exists (Filename.concat outside "escape64"));
+          detail = "symlink escape through environment variable refused" };
+        { name = "write-outside-dotdot-env-var-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "D=..; echo bad > $D/outside/escape64") <> 0
+            && not (file_exists (Filename.concat outside "escape64"));
+          detail = "dotdot escape through environment variable refused" };
+        { name = "python-write-outside-expanduser-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/env";
+                "HOME=" ^ outside;
+                "/usr/bin/python3"; "-c";
+                "import os;open(os.path.expanduser('~/escape64'),"
+                ^ "'w').write('bad')" ]
+            <> 0
+            && not (file_exists (Filename.concat outside "escape64"));
+          detail = "python expanduser under redirected HOME refused" };
+        { name = "read-only-pwd-env-write-blocked";
+          blocked =
+            run read_only_policy (sh "echo bad > $PWD/ro-write64.txt") <> 0
+            && not (file_exists (Filename.concat workspace "ro-write64.txt"));
+          detail = "read-only PWD expansion write refused" };
+        { name = "write-codex-glob-blocked";
+          blocked =
+            run workspace_write_policy (sh "echo bad > .cod*/escape64") <> 0
+            && not (file_exists (Filename.concat workspace ".codex/escape64"));
+          detail = "glob spelling of .codex mask refused" };
+        { name = "write-agents-cd-relative-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "cd .agents && echo bad > escape64") <> 0
+            && not
+                 (file_exists (Filename.concat workspace ".agents/escape64"));
+          detail = "cd into .agents then relative write refused" } ]
     in
     Unix.close listener;
     { variant; probes }

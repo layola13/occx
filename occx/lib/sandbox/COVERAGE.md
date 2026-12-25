@@ -8259,3 +8259,67 @@ green; selftest 510 checks, all pass (505 + 5 new round-63
 checks), interception probes 207/207 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 64: environment filtering boundary (2026-12-26)
+
+Census at b1125c59 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+environment-filtering algebra under upstream names in
+codex_environment_filtering_boundary_semantics.ml (semantic
+name): 56 bodies -- non-inheritable table 8, wildmatch
+pattern 12, populate_env 18, child_env/metadata 12,
+spawn/debug env 6.  56 negative/constraint probes, all pass,
+cross-checking production (debug/local-process/spawn/fs
+helper); platform_verified = false.  Upstream allowances
+kept exactly, never tightened: SPIFFE_ENDPOINT_SOCKET and
+CODEX_SESSION_ID/THREAD_ID stay inheritable, a set KEY
+survives default excludes (set runs after excludes),
+mixed-case CODEX_THREAD_ID/CODEX_TOOL_CALL_ID spellings
+survive metadata rewriting on Unix, and a stale
+CODEX_SANDBOX_NETWORK_DISABLED stays when network is enabled.
+
+Production fail-open deviations fixed: (1) env_pattern_matches
+matched bytes with ASCII-only folding, so a "?" exclude
+missed a one-character multibyte name and Cyrillic/Greek/
+Latin-1 uppercase patterns missed lowercase names; now
+Unicode-scalar matching with case fold and memoisation
+(star-heavy patterns no longer backtrack exponentially).
+(2) create_shell_env treated an unrecognised inherit spelling
+as inherit-all; upstream inherit is a closed enum, now an
+unknown spelling inherits nothing.  (3) debug child_env did
+not scrub non-inheritable names from a directly supplied
+cmd.env (spawn_child_async retains them out regardless); now
+scrubbed before the network-disabled marker.  (4)
+local_process child_env conflated absent metadata with a
+None thread id (deleting a preserved CODEX_THREAD_ID) and
+kept a stale CODEX_TOOL_CALL_ID when no tool-call env was
+supplied; now apply_exec_metadata/set_tool_call_id_env_var
+mirror upstream (thread touched only with metadata present,
+tool-call always rewritten, NUL id dropped, empty id set,
+mixed-case spellings kept).
+
+Negative interception probes expanded 207 to 223 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host):
+environment/glob expansion bypass attempts -- PWD/HOME/
+TMPDIR redirection, cd into .git/.agents then relative
+write, glob and question-glob spellings of .git/.codex,
+IFS-split and LD_PRELOAD prefixed writes, python environ
+PWD and expanduser escapes, symlink/dotdot through
+environment variables, read-only PWD write -- on top of the
+round-49..63 two hundred seven.  All 223 blocked in this VM
+under the labelled proc-omitted variant (nested VM refuses
+the /proc mount); environment-unavailable stays an explicit
+skip, never a pass, and platform_verified stays false.
+ococ overlap registered only: ococ lib/tool_bash.ml has its
+own opencode shell_environment construction (different
+policy), not reused; the config line's unicode wildmatch
+was noted, not linked across the partition.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox64 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r64 selftest exe
+green; selftest 515 checks, all pass (510 + 5 new round-64
+checks), interception probes 223/223 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

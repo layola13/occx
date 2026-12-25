@@ -186,8 +186,32 @@ let validate_start cmd ~sandbox_state_disable_network =
    CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR). *)
 let network_disabled_env_var = "CODEX_SANDBOX_NETWORK_DISABLED"
 
+(* NON_INHERITABLE_ENV_VARS (protocol/src/shell_environment.rs):
+   model-reachable children must not inherit these, matched
+   eq_ignore_ascii_case upstream. *)
+let non_inheritable_env_vars =
+  [ "CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN"; "NODE_REPL_AUTH_TOKEN";
+    "CODEX_GUARDIAN_DECISIONS_API_KEY";
+    "OPENAI_FEDERATION_RULE_ID"; "OPENAI_IDENTITY_TOKEN_FILE";
+    "OPENAI_IDENTITY_TOKEN_SOURCE"; "OPENAI_SPIFFE_AUDIENCE";
+    "OPENAI_SPIFFE_ID"; "OPENAI_WORKLOAD_IDENTITY_CONTEXT" ]
+
+let is_non_inheritable_env_var name =
+  List.exists
+    (fun restricted ->
+      String.lowercase_ascii restricted = String.lowercase_ascii name)
+    non_inheritable_env_vars
+
+(* spawn_child_async retains out non-inheritable names before
+   env_clear/envs, whatever the caller put in the env map;
+   round 64: the debug child_env did not, so a directly
+   supplied cmd.env could carry launch credentials through. *)
 let child_env cmd =
-  let base = cmd.env in
+  let base =
+    List.filter
+      (fun (k, _) -> not (is_non_inheritable_env_var k))
+      cmd.env
+  in
   if cmd.network_enabled then base
   else
     (network_disabled_env_var, "1")
@@ -222,32 +246,80 @@ let default_shell_environment_policy =
     shell_env_exclude = []; shell_env_set = [];
     shell_env_include_only = []; shell_env_filters = [] }
 
-let non_inheritable_env_vars =
-  [ "CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN"; "NODE_REPL_AUTH_TOKEN";
-    "CODEX_GUARDIAN_DECISIONS_API_KEY";
-    "OPENAI_FEDERATION_RULE_ID"; "OPENAI_IDENTITY_TOKEN_FILE";
-    "OPENAI_IDENTITY_TOKEN_SOURCE"; "OPENAI_SPIFFE_AUDIENCE";
-    "OPENAI_SPIFFE_ID"; "OPENAI_WORKLOAD_IDENTITY_CONTEXT" ]
-
-let is_non_inheritable_env_var name =
-  List.exists
-    (fun restricted ->
-      String.lowercase_ascii restricted = String.lowercase_ascii name)
-    non_inheritable_env_vars
-
-(* Wildmatch star/question patterns, case-insensitive. *)
-let env_pattern_matches pattern name =
-  let pattern = String.lowercase_ascii pattern in
-  let name = String.lowercase_ascii name in
-  let plen = String.length pattern and nlen = String.length name in
-  let rec go pi ni =
-    if pi = plen then ni = nlen
+(* Wildmatch star/question patterns, case-insensitive
+   (EnvironmentVariablePattern = WildMatchPattern<'*','?'>
+   new_case_insensitive).  Round 64: matching is over Unicode
+   scalar values, not bytes -- the byte form let a "?" exclude
+   pattern miss a one-character multibyte name (fail-open for
+   excludes) and folded ASCII only, so a Cyrillic/Greek/Latin-1
+   uppercase pattern missed its lowercase name.  Memoised so
+   star-heavy patterns cannot backtrack exponentially.
+   Invalid UTF-8 bytes decode as single-byte codepoints, which
+   never fold and only match themselves or a wildcard. *)
+let env_utf8_codepoints s =
+  let n = String.length s in
+  let rec go i acc =
+    if i >= n then List.rev acc
     else
-      match pattern.[pi] with
-      | '*' ->
-          go (pi + 1) ni || (ni < nlen && go pi (ni + 1))
-      | '?' -> ni < nlen && go (pi + 1) (ni + 1)
-      | c -> ni < nlen && name.[ni] = c && go (pi + 1) (ni + 1)
+      let b = Char.code s.[i] in
+      let len, cp =
+        if b < 0x80 then (1, b)
+        else if b >= 0xc2 && b <= 0xdf && i + 1 < n then
+          (2, ((b land 0x1f) lsl 6) lor (Char.code s.[i + 1] land 0x3f))
+        else if b >= 0xe0 && b <= 0xef && i + 2 < n then
+          ( 3,
+            ((b land 0x0f) lsl 12)
+            lor ((Char.code s.[i + 1] land 0x3f) lsl 6)
+            lor (Char.code s.[i + 2] land 0x3f) )
+        else if b >= 0xf0 && b <= 0xf4 && i + 3 < n then
+          ( 4,
+            ((b land 0x07) lsl 18)
+            lor ((Char.code s.[i + 1] land 0x3f) lsl 12)
+            lor ((Char.code s.[i + 2] land 0x3f) lsl 6)
+            lor (Char.code s.[i + 3] land 0x3f) )
+        else (1, b)
+      in
+      go (i + len) (cp :: acc)
+  in
+  go 0 []
+
+(* Simple lowercase fold for the ranges env names plausibly use:
+   ASCII, Latin-1 supplement capitals, Greek, Cyrillic. *)
+let env_fold_codepoint cp =
+  if cp >= 0x41 && cp <= 0x5a then cp + 0x20
+  else if cp >= 0xc0 && cp <= 0xde && cp <> 0xd7 then cp + 0x20
+  else if cp >= 0x391 && cp <= 0x3a1 then cp + 0x20
+  else if cp >= 0x3a3 && cp <= 0x3ab then cp + 0x20
+  else if cp >= 0x400 && cp <= 0x40f then cp + 0x50
+  else if cp >= 0x410 && cp <= 0x42f then cp + 0x20
+  else cp
+
+let env_pattern_matches pattern name =
+  let pattern =
+    Array.of_list (List.map env_fold_codepoint (env_utf8_codepoints pattern))
+  in
+  let name =
+    Array.of_list (List.map env_fold_codepoint (env_utf8_codepoints name))
+  in
+  let memo =
+    Array.make_matrix (Array.length pattern + 1) (Array.length name + 1)
+      None
+  in
+  let rec go pi ni =
+    match memo.(pi).(ni) with
+    | Some result -> result
+    | None ->
+        let result =
+          if pi = Array.length pattern then ni = Array.length name
+          else if pattern.(pi) = Char.code '*' then
+            go (pi + 1) ni || (ni < Array.length name && go pi (ni + 1))
+          else if ni >= Array.length name then false
+          else if pattern.(pi) = Char.code '?' || pattern.(pi) = name.(ni)
+          then go (pi + 1) (ni + 1)
+          else false
+        in
+        memo.(pi).(ni) <- Some result;
+        result
   in
   go 0 0
 
@@ -278,9 +350,12 @@ let create_shell_env ~vars policy =
   let matches_any name patterns =
     List.exists (fun pattern -> env_pattern_matches pattern name) patterns
   in
+  (* Upstream inherit is a closed enum (all|none|core);
+     round 64: an unrecognised spelling inherited everything
+     (fail-open), now it inherits nothing. *)
   let env =
     match policy.shell_env_inherit with
-    | "none" -> []
+    | "all" -> vars
     | "core" ->
         List.filter
           (fun (key, _) ->
@@ -290,7 +365,7 @@ let create_shell_env ~vars policy =
                 = String.lowercase_ascii key)
               unix_core_env_vars)
           vars
-    | _ -> vars
+    | _ -> []
   in
   let env = dedupe env in
   let env =
