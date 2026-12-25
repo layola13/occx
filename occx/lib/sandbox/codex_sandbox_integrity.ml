@@ -97,20 +97,106 @@ type fs_policy = {
 let glob_match pattern path = Codex_bwrap.glob_match pattern path
 
 (* ReadDenyMatcher::try_new_for_local_paths, local subset: deny glob
-   entries only; relative patterns resolve against [cwd]. *)
+   entries only.  Round 68: pattern resolution follows
+   deny_read_globs + PathUri::join exactly -- "~/..." resolves
+   against the executor home (a bare "~" stays a literal name under
+   [cwd]), relative patterns resolve against [cwd] with lexical
+   "." / ".." normalization (capped at the root), an empty pattern
+   is [cwd] itself, and a NUL byte, an unresolvable home, a
+   relative [cwd], or an invalid glob is an error, never a silent
+   no-match (upstream InvalidDenyReadGlobBehavior::ReturnError,
+   surfaced by prepare_policy as InvalidInput).  The previous
+   spelling-keeping join meant "sub/../*.secret", "./*.secret" and
+   "~/..." patterns silently matched nothing. *)
 type read_deny_matcher = { deny_globs : string list }
 
+let normalize_glob_spelling path =
+  let trailing_slash =
+    String.length path > 1 && path.[String.length path - 1] = '/'
+  in
+  let rec norm acc = function
+    | [] -> List.rev acc
+    | ("" | ".") :: rest -> norm acc rest
+    | ".." :: rest -> (
+        match acc with _ :: tail -> norm tail rest | [] -> norm [] rest)
+    | name :: rest -> norm (name :: acc) rest
+  in
+  let normalized =
+    "/" ^ String.concat "/" (norm [] (String.split_on_char '/' path))
+  in
+  if trailing_slash && normalized <> "/" then normalized ^ "/"
+  else normalized
+
+let resolve_deny_glob ~cwd pattern =
+  if String.contains pattern '\000' then
+    Error
+      (Printf.sprintf "unable to resolve deny-read glob pattern `%s`"
+         pattern)
+  else
+    let home_relative =
+      if
+        String.length pattern >= 2
+        && pattern.[0] = '~' && pattern.[1] = '/'
+      then
+        let suffix =
+          String.sub pattern 2 (String.length pattern - 2)
+        in
+        let rec strip i =
+          if i < String.length suffix && suffix.[i] = '/' then
+            strip (i + 1)
+          else String.sub suffix i (String.length suffix - i)
+        in
+        Some (strip 0)
+      else None
+    in
+    match home_relative with
+    | Some suffix -> (
+        match home_directory () with
+        | Some home when is_absolute home ->
+            Ok (normalize_glob_spelling (join home suffix))
+        | _ ->
+            Error
+              (Printf.sprintf
+                 "unable to resolve deny-read glob pattern `%s` \
+                  without executor home"
+                 pattern))
+    | None ->
+        if is_absolute pattern then Ok (normalize_glob_spelling pattern)
+        else if pattern = "" then Ok (normalize_glob_spelling cwd)
+        else Ok (normalize_glob_spelling (join cwd pattern))
+
 let read_deny_matcher_of_policy policy ~cwd =
-  let globs =
+  let patterns =
     List.filter_map
       (fun entry ->
         match (entry.path, entry.access) with
-        | Glob_pattern pattern, Deny ->
-            Some (if is_absolute pattern then pattern else join cwd pattern)
+        | Glob_pattern pattern, Deny -> Some pattern
         | _ -> None)
       policy.entries
   in
-  match globs with [] -> None | _ -> Some { deny_globs = globs }
+  match patterns with
+  | [] -> Ok None
+  | _ ->
+      if not (is_absolute cwd) then
+        Error
+          (Printf.sprintf "invalid read-deny cwd: %s is not absolute"
+             cwd)
+      else
+        let rec go acc = function
+          | [] -> Ok (Some { deny_globs = List.rev acc })
+          | pattern :: rest -> (
+              match resolve_deny_glob ~cwd pattern with
+              | Error e -> Error e
+              | Ok resolved -> (
+                  match Codex_bwrap.glob_pattern_error resolved with
+                  | Some err ->
+                      Error
+                        (Printf.sprintf
+                           "invalid deny-read glob pattern `%s`: %s"
+                           resolved err)
+                  | None -> go (resolved :: acc) rest))
+        in
+        go [] patterns
 
 let is_local_path_read_denied matcher path =
   List.exists (fun pattern -> glob_match pattern path) matcher.deny_globs
@@ -123,8 +209,9 @@ type prepared_policy = {
 (* prepare_policy: writable roots already resolve precedence for
    exact-path rules; the glob policy keeps only glob entries. *)
 let prepare_policy policy ~cwd =
-  { roots = policy.writable_roots;
-    glob_denials = read_deny_matcher_of_policy policy ~cwd }
+  match read_deny_matcher_of_policy policy ~cwd with
+  | Error e -> Error e
+  | Ok glob_denials -> Ok { roots = policy.writable_roots; glob_denials }
 
 (* ---- contents.rs: FileContentsChecker ---- *)
 
@@ -149,7 +236,9 @@ let ancestors path =
    Remaining globs use policy matching. Callers must handle
    full-disk write access separately. *)
 let file_contents_checker_new policy ~cwd =
-  let prepared = prepare_policy policy ~cwd in
+  match prepare_policy policy ~cwd with
+  | Error e -> Error e
+  | Ok prepared ->
   let rec build roots = function
     | [] -> Ok { policy = { prepared with roots = List.rev roots } }
     | (root : writable_root) :: rest -> (

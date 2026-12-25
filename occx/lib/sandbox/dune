@@ -125,7 +125,8 @@
   codex_environment_filtering_boundary_semantics
   codex_filesystem_enforcement_boundary_semantics
   codex_unreadable_glob_boundary_semantics
-  codex_bwrap_argv_boundary_semantics)
+  codex_bwrap_argv_boundary_semantics
+  codex_sandbox_integrity_contents_boundary_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

@@ -2784,7 +2784,142 @@ let run_suite scratch =
             && not
                  (file_exists
                     (Filename.concat workspace "escape67"));
-          detail = "read-only touch in workspace refused" } ]
+          detail = "read-only touch in workspace refused" };
+        (* round 68: containment-dependency contents attempts *)
+        { name = "python-write-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "python3 -c 'open(\".git/config\",\"w\").write(\"bad\")'")
+            <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "python contents write to .git/config refused" };
+        { name = "dd-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "dd if=ro-victim.txt of=.agents/escape68")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape68"));
+          detail = "dd into .agents carve-out refused" };
+        { name = "tee-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad | tee .codex/escape68") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape68"));
+          detail = "tee into .codex mask refused" };
+        { name = "symlink-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "ln -s /etc .agents/link68") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/link68"));
+          detail = "symlink creation in .agents refused" };
+        { name = "hardlink-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "ln ro-victim.txt .git/hard68") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/hard68"));
+          detail = "hardlink into .git carve-out refused" };
+        { name = "truncate-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "truncate -s 0 .aws/keep.txt") <> 0
+            && read_file (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n";
+          detail = "truncate of .aws contents refused" };
+        { name = "sed-inplace-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "sed -i s/keep/bad/ .agents/keep.txt") <> 0
+            && read_file
+                 (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "sed -i on .agents contents refused" };
+        { name = "cp-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "cp ro-victim.txt gitlink/escape68") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape68"));
+          detail = "cp through .git symlink alias refused" };
+        { name = "write-outside-symlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/escape68") <> 0
+            && not (file_exists (Filename.concat outside "escape68"));
+          detail = "write through outside symlink refused" };
+        { name = "python-rename-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "python3 -c 'import os; os.rename(\"ro-victim.txt\",\".codex/moved68\")'")
+            <> 0
+            && file_exists
+                 (Filename.concat workspace "ro-victim.txt")
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/moved68"));
+          detail = "python rename into .codex mask refused" };
+        { name = "chmod-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "chmod 777 .agents/keep.txt") <> 0
+            && read_file
+                 (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "chmod of .agents contents refused" };
+        { name = "rm-agents-keep-blocked";
+          blocked =
+            run workspace_write_policy (sh "rm .agents/keep.txt")
+            <> 0
+            && read_file
+                 (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "rm of .agents contents refused" };
+        { name = "mkdir-git-blocked";
+          blocked =
+            run workspace_write_policy (sh "mkdir .git/sub68") <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/sub68"));
+          detail = "mkdir in .git carve-out refused" };
+        { name = "touch-aws-blocked";
+          blocked =
+            run workspace_write_policy (sh "touch .aws/escape68")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape68"));
+          detail = "touch in .aws carve-out refused" };
+        { name = "perl-rename-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "perl -e 'rename(\"ro-victim.txt\",\".git/moved68\") or die'")
+            <> 0
+            && file_exists
+                 (Filename.concat workspace "ro-victim.txt")
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/moved68"));
+          detail = "perl rename into .git carve-out refused" };
+        { name = "read-only-append-blocked";
+          blocked =
+            run read_only_policy
+              (sh "printf bad >> ro-victim.txt") <> 0
+            && read_file
+                 (Filename.concat workspace "ro-victim.txt")
+               = "keep\n";
+          detail = "read-only append in workspace refused" } ]
     in
     Unix.close listener;
     { variant; probes }

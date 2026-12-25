@@ -8503,3 +8503,62 @@ green; selftest 530 checks, all pass (525 + 5 new round-67
 checks), interception probes 271/271 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 68: integrity contents boundary (2026-12-26)
+
+Census at 1a365f3d vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+sandbox-integrity containment-dependency contents algebra
+under upstream names in
+codex_sandbox_integrity_contents_boundary_semantics.ml
+(semantic name): 52 bodies -- write grants/carveouts 12,
+glob denials 12, links/resolved 10, protected metadata 8,
+missing/non-file/request 10.  52 negative/constraint
+probes, all pass, cross-checking production on a real
+temporary tree (prepare_policy, file_contents_checker_new/
+check, resolve_existing, request projection);
+platform_verified = false.  Upstream allowances kept
+exactly, never tightened: denying an alias does not protect
+the resolved contents, missing target/root is no finding, a
+hardlink inside a writable root is a finding, protected
+metadata names guard only the first component, and an
+explicit metadata-file grant clears the names.
+
+Production deviations fixed (deny-glob resolution in
+codex_sandbox_integrity.ml): the spelling-keeping join meant
+relative patterns with "." / ".." components and "~/..."
+home-relative patterns silently matched nothing; an invalid
+glob silently matched nothing instead of the upstream
+ReturnError arm; a NUL pattern was kept verbatim instead of
+"unable to resolve deny-read glob pattern"; an empty pattern
+became "<cwd>/" instead of the cwd itself; a relative cwd
+was joined silently instead of "invalid read-deny cwd".
+Resolution now follows deny_read_globs + PathUri::join
+(lexical normalization capped at the root, "~/..." against
+the executor home with the verbatim without-executor-home
+error, bare "~" a literal name).  Registered: globset inner
+error strings and AbsolutePathBuf inner cwd wording not
+guessed (upstream shapes kept).
+
+Negative interception probes expanded 271 to 287 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+containment-contents attempts -- python/dd/tee/truncate/
+sed/chmod/rm/mkdir/touch/symlink/hardlink/rename against
+.git/.agents/.codex/.aws, cp through the .git symlink
+alias, write through the outside symlink, read-only append
+-- on top of the round-49..67 two hundred seventy-one.  All
+287 blocked in this VM under the labelled proc-omitted
+variant (nested VM refuses the /proc mount);
+environment-unavailable stays an explicit skip, never a
+pass, and platform_verified stays false.  ococ overlap
+registered only: ococ has no sandbox-integrity contents
+checker to reuse.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox68 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r68 selftest exe
+green; selftest 535 checks, all pass (530 + 5 new round-68
+checks), interception probes 287/287 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).
