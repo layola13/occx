@@ -34,18 +34,48 @@ let approval_presets_coverage =
     ("active profile lookup",
      "extends declines, built-in ids map, unknown declines") ]
 
+(* protocol AskForApproval: UnlessTrusted ("untrusted"),
+   OnRequest ("on-request", serde alias "on-failure" -- an
+   alias, not a variant; the default), Granular carrying its
+   config, Never. *)
+type granular_approval_config = {
+  sandbox_approval : bool;
+  rules : bool;
+  skill_approval : bool;
+  request_permissions : bool;
+  mcp_elicitations : bool;
+}
+
+(* skill_approval / request_permissions / mcp_elicitations
+   carry serde defaults (false) upstream. *)
+let granular_approval_config_new ~sandbox_approval ~rules =
+  { sandbox_approval; rules; skill_approval = false;
+    request_permissions = false; mcp_elicitations = false }
+
+let granular_allows_sandbox_approval config =
+  config.sandbox_approval
+
+let granular_allows_rules config = config.rules
+let granular_allows_skill_approval config = config.skill_approval
+
+let granular_allows_request_permissions config =
+  config.request_permissions
+
+let granular_allows_mcp_elicitations config =
+  config.mcp_elicitations
+
 type ask_for_approval =
   | Approval_untrusted
-  | Approval_on_failure
   | Approval_on_request
-  | Approval_granular
+  | Approval_granular of granular_approval_config
   | Approval_never
+
+let default_ask_for_approval = Approval_on_request
 
 let ask_for_approval_to_string = function
   | Approval_untrusted -> "untrusted"
-  | Approval_on_failure -> "on-failure"
   | Approval_on_request -> "on-request"
-  | Approval_granular -> "granular"
+  | Approval_granular _ -> "granular"
   | Approval_never -> "never"
 
 type permission_profile_kind =
@@ -71,6 +101,9 @@ type active_permission_profile = {
 
 let active_permission_profile_new profile_id =
   { profile_id; extends = None }
+
+let active_permission_profile_read_only =
+  active_permission_profile_new built_in_profile_read_only_id
 
 type approval_preset = {
   preset_id : string;

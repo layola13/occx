@@ -7998,3 +7998,77 @@ differ; serde_json Number Debug for exponent-range f64 follows
 ryu_format_finite rather than a fresh crate golden; async
 transport / OAuth session manager / production-loader timing
 stay with their owning tracks.
+
+## Completeness deepening round 45 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: approval-presets exact wording/lookup + fuzzy-match
+scoring/fold (utils/approval-presets lib.rs, utils/fuzzy-match
+lib.rs incl. its unit tests; previously one length pin and two
+fuzzy pins).  72 new exact pins in one new check (38 approval:
+9 preset shape incl. verbatim descriptions, 6 by-id incl.
+case-sensitive misses, 11 active-profile lookup incl.
+extends-declines even for an empty parent and near-miss ids,
+12 built-in id constants / approval spellings / granular
+allows predicates and serde-default fields; 34 fuzzy: 15
+upstream unit-test arms incl. dotted-I expansion dedup,
+sharp-s non-expansion and final-sigma folding, 10 greedy-scan
+/ scoring / no-match arms, 9 fold_for_match arms incl.
+capital sharp S, Kelvin sign and long s).
+
+Production fixes from the deepened pins:
+- ask_for_approval carried an Approval_on_failure variant;
+  upstream AskForApproval has no such variant ("on-failure" is
+  a serde alias of OnRequest), and Granular was a unit
+  constructor where upstream carries GranularApprovalConfig.
+  The type now matches protocol: untrusted / on-request
+  (default) / granular of the five-field config / never, with
+  the allows_* predicates and the false serde defaults for
+  skill_approval / request_permissions / mcp_elicitations.
+- active_permission_profile_read_only transcribed
+  (ActivePermissionProfile::read_only), previously missing.
+
+ococ overlap registration (registration only, no linking):
+ococ lib/fuzzy.ml is fuzzysort scoring (normalized float
+scores, UTF-16 units, accent folding), a different algorithm
+from the subsequence window score here; ococ has no approval
+preset list.  Nothing verified to reuse.  No reuse was
+available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 259, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: nucleo to_lower_case table vs the
+simple-fold table carried here and Rust char::to_lowercase
+full-mapping corners beyond the transcribed expansions stay
+crate-golden items; PermissionProfile read_only /
+workspace_write field-level shape is the protocol/sandbox
+tracks' body and preset rendering in TUI/MCP is PTY capture;
+duplicate keys in a programmatically built raw table are not
+modeled as serde duplicate-field errors; the datetime
+Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; BTreeMap-valued
+fields other than application domains and mcp_servers/plugins
+have no post-deserialize semantic pass to order;
+Windows-convention deny_read resolution stays with the
+supplied-facts modules; dirs::home_dir passwd fallback and
+the Windows "~\" expansion arm are platform capture, and a
+cwd-lookup failure renders the OCaml error_message without
+std's " (os error N)" suffix; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; Windows WTF-8 OsStr Debug (unpaired surrogates)
+is platform capture; the grapheme-extend and general-category
+tables are Unicode 15.1.0 while the Rust std and
+unicode-general-category tables track their own Unicode
+versions, so codepoints added or recategorized after 15.1 may
+differ; serde_json Number Debug for exponent-range f64 follows
+ryu_format_finite rather than a fresh crate golden; async
+transport / OAuth session manager / production-loader timing
+stay with their owning tracks.

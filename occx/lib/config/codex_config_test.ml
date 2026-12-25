@@ -8015,5 +8015,182 @@ all "inv" (fun src -> err src = gateway_err)
      && profile_network_policy (Profile_external en) = en
      && profile_network_policy (managed [] r) = r);
 
+
+  (* round 45: approval presets exact wording/lookup +
+     fuzzy-match scoring/fold (utils/approval-presets lib.rs,
+     utils/fuzzy-match lib.rs incl. its unit tests; only one
+     length pin and two fuzzy pins before).  72 exact pins:
+     38 approval (9 preset shape, 6 by-id, 11 active-profile
+     lookup, 12 constants/approval/granular), 34 fuzzy (15
+     upstream unit-test arms, 10 greedy/scoring/no-match,
+     9 fold_for_match). *)
+  check "round45 approval presets and fuzzy matching"
+    (let open ApprovalPresets in
+     let presets = builtin_approval_presets in
+     let ids = List.map (fun p -> p.preset_id) presets in
+     let lookup id =
+       builtin_permission_profile_for_active
+         (active_permission_profile_new id)
+     in
+     let lookup_extends id parent =
+       builtin_permission_profile_for_active
+         { profile_id = id; extends = Some parent }
+     in
+     (* preset shape *)
+     ids = [ "read-only"; "auto"; "full-access" ]
+     && List.map (fun p -> p.preset_label) presets
+        = [ "Read Only"; "Default"; "Full Access" ]
+     && List.map (fun p -> p.preset_description) presets
+        = [ "Codex can read files in the current workspace. \
+             Approval is required to edit files or access the \
+             internet.";
+            "Codex can read and edit files in the current \
+             workspace, and run commands. Approval is required \
+             to access the internet or edit other files. \
+             (Identical to Agent mode)";
+            "Codex can edit files outside this workspace and \
+             access the internet without asking for approval. \
+             Exercise caution when using." ]
+     && List.map
+          (fun p -> ask_for_approval_to_string p.preset_approval)
+          presets
+        = [ "on-request"; "on-request"; "never" ]
+     && List.map
+          (fun p -> p.preset_active_profile.profile_id) presets
+        = [ ":read-only"; ":workspace"; ":danger-full-access" ]
+     && List.map
+          (fun p -> p.preset_active_profile.extends) presets
+        = [ None; None; None ]
+     && List.map (fun p -> p.preset_permission_profile) presets
+        = [ Profile_read_only; Profile_workspace_write;
+            Profile_disabled ]
+     && List.length presets = 3
+     && List.map
+          (fun p ->
+            builtin_permission_profile_for_active
+              p.preset_active_profile)
+          presets
+        = [ Some Profile_read_only; Some Profile_workspace_write;
+            Some Profile_disabled ]
+     (* by-id *)
+     && (match approval_preset_by_id "read-only" with
+         | Some p -> p.preset_label = "Read Only" | None -> false)
+     && (match approval_preset_by_id "auto" with
+         | Some p -> p.preset_label = "Default" | None -> false)
+     && (match approval_preset_by_id "full-access" with
+         | Some p -> p.preset_approval = Approval_never
+         | None -> false)
+     && approval_preset_by_id "" = None
+     && approval_preset_by_id "Auto" = None
+     && approval_preset_by_id "read_only" = None
+     (* active-profile lookup *)
+     && lookup ":read-only" = Some Profile_read_only
+     && lookup ":workspace" = Some Profile_workspace_write
+     && lookup ":danger-full-access" = Some Profile_disabled
+     && lookup_extends ":read-only" "" = None
+     && lookup_extends ":workspace" ":read-only" = None
+     && lookup_extends ":danger-full-access" ":workspace" = None
+     && lookup "" = None
+     && lookup "read-only" = None
+     && lookup ":READ-ONLY" = None
+     && lookup ":workspace " = None
+     && lookup ":danger" = None
+     (* constants / approval / granular *)
+     && built_in_profile_read_only_id = ":read-only"
+     && built_in_profile_workspace_id = ":workspace"
+     && built_in_profile_danger_full_access_id
+        = ":danger-full-access"
+     && ask_for_approval_to_string Approval_untrusted
+        = "untrusted"
+     && ask_for_approval_to_string Approval_on_request
+        = "on-request"
+     && ask_for_approval_to_string
+          (Approval_granular
+             (granular_approval_config_new
+                ~sandbox_approval:false ~rules:false))
+        = "granular"
+     && ask_for_approval_to_string Approval_never = "never"
+     && default_ask_for_approval = Approval_on_request
+     && (let config =
+           { sandbox_approval = true; rules = false;
+             skill_approval = true; request_permissions = false;
+             mcp_elicitations = true }
+         in
+         List.map (fun f -> f config)
+           [ granular_allows_sandbox_approval;
+             granular_allows_rules;
+             granular_allows_skill_approval;
+             granular_allows_request_permissions;
+             granular_allows_mcp_elicitations ]
+         = [ true; false; true; false; true ])
+     && granular_approval_config_new ~sandbox_approval:true
+          ~rules:true
+        = { sandbox_approval = true; rules = true;
+            skill_approval = false; request_permissions = false;
+            mcp_elicitations = false }
+     && active_permission_profile_read_only
+        = { profile_id = ":read-only"; extends = None }
+     && List.map permission_profile_kind_to_string
+          [ Profile_read_only; Profile_workspace_write;
+            Profile_disabled ]
+        = [ "read-only"; "workspace-write"; "disabled" ]
+     (* fuzzy upstream unit-test arms *)
+     && FuzzyMatching.fuzzy_match "hello" "hl"
+        = Some ([ 0; 2 ], -99)
+     && FuzzyMatching.fuzzy_match "\xc4\xb0stanbul" "is"
+        = Some ([ 0; 1 ], -99)
+     && FuzzyMatching.fuzzy_match "stra\xc3\x9fe" "strasse" = None
+     && FuzzyMatching.fuzzy_match "abc" "abc"
+        = Some ([ 0; 1; 2 ], -100)
+     && FuzzyMatching.fuzzy_match "a-b-c" "abc"
+        = Some ([ 0; 2; 4 ], -98)
+     && FuzzyMatching.fuzzy_match "file_name" "file"
+        = Some ([ 0; 1; 2; 3 ], -100)
+     && FuzzyMatching.fuzzy_match "my_file_name" "file"
+        = Some ([ 3; 4; 5; 6 ], 0)
+     && FuzzyMatching.fuzzy_match "anything" ""
+        = Some ([], 2147483647)
+     && FuzzyMatching.fuzzy_match "" "" = Some ([], 2147483647)
+     && FuzzyMatching.fuzzy_match "FooBar" "foO"
+        = Some ([ 0; 1; 2 ], -100)
+     && FuzzyMatching.fuzzy_match "\xce\x9f\xce\xa3"
+          "\xce\x9f\xce\xa3"
+        = Some ([ 0; 1 ], -100)
+     && FuzzyMatching.fuzzy_match "\xce\x9f\xce\xa3"
+          "\xce\xbf\xcf\x82"
+        = Some ([ 0; 1 ], -100)
+     && FuzzyMatching.fuzzy_match "\xce\xbf\xcf\x82" "\xcf\x83"
+        = Some ([ 1 ], 0)
+     && FuzzyMatching.fuzzy_match "\xc5\xbf" "s"
+        = Some ([ 0 ], -100)
+     && FuzzyMatching.fuzzy_match "\xc4\xb0" "i\xcc\x87"
+        = Some ([ 0 ], -100)
+     (* greedy scan, scoring, no-match *)
+     && FuzzyMatching.fuzzy_match "hello" "llo"
+        = Some ([ 2; 3; 4 ], 0)
+     && FuzzyMatching.fuzzy_match "hello" "o" = Some ([ 4 ], 0)
+     && FuzzyMatching.fuzzy_match "hello" "h" = Some ([ 0 ], -100)
+     && FuzzyMatching.fuzzy_match "abc" "ac" = Some ([ 0; 2 ], -99)
+     && FuzzyMatching.fuzzy_match "aab" "ab" = Some ([ 0; 2 ], -99)
+     && FuzzyMatching.fuzzy_match "ba" "a" = Some ([ 1 ], 0)
+     && FuzzyMatching.fuzzy_match "abc" "d" = None
+     && FuzzyMatching.fuzzy_match "abc" "abcd" = None
+     && FuzzyMatching.fuzzy_match "" "a" = None
+     && FuzzyMatching.fuzzy_match "abc" "cba" = None
+     (* fold_for_match *)
+     && FuzzyMatching.fold_for_match "AbC" = "abc"
+     && FuzzyMatching.fold_for_match "\xc4\xb0stanbul"
+        = "i\xcc\x87stanbul"
+     && FuzzyMatching.fold_for_match "stra\xc3\x9fe"
+        = "stra\xc3\x9fe"
+     && FuzzyMatching.fold_for_match "\xe1\xba\x9e" = "\xc3\x9f"
+     && FuzzyMatching.fold_for_match "\xce\x9f\xce\xa3"
+        = "\xce\xbf\xcf\x83"
+     && FuzzyMatching.fold_for_match "\xce\xbf\xcf\x82"
+        = "\xce\xbf\xcf\x83"
+     && FuzzyMatching.fold_for_match "\xc5\xbf" = "s"
+     && FuzzyMatching.fold_for_match "\xe2\x84\xaa" = "k"
+     && FuzzyMatching.fold_for_match "" = "");
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
