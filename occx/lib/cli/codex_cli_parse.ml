@@ -133,6 +133,8 @@ module Live_test_helper_conversion_surface =
   Codex_cli_live_test_helper_conversion_surface
 module Live_test_helper_control_flow_surface =
   Codex_cli_live_test_helper_control_flow_surface
+module Live_test_helper_macro_surface =
+  Codex_cli_live_test_helper_macro_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

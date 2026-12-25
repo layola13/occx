@@ -6273,3 +6273,100 @@ surface); helper control-flow data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Subjects/details are
 identifier heads, flags and counts only.
+
+## Completeness deepening round 37: live-test helper-body macro-invocation surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-36 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership and
+control-flow surfaces, but no round extracted the
+macro invocations the 141 helper fns themselves spell
+as one surface -- the format! templates, assert
+family, ensure! guards and json! payloads scattered
+through the scenario builders, each previously
+counted only inside its own round's taxonomy.
+Independently re-extracted from upstream 52baeae over
+all 67 live-test .rs files (string/comment/raw-string
+aware, nested fn bodies excluded from their parent
+and counted in their own row, closure bodies
+included; the fn census reconciles exactly 565 = 424
+cases + 141 helpers, the row set and order equal the
+round-20 Helper_fn set and the round-36 rows with
+async agreement): 375 entries in 74 helpers, 67
+invoking no macro in-body.  Async-led: 45 of 55 async
+helpers carry entries against 29 of 86 sync.  Domains
+integration 311/46, exec 50/20, support 10/6, doctor
+4/2; 39 files define helpers, 27 carry entries; max
+71 in daemon_startup, then worktree_start_and_fork 68
+and packaged_daemon_launch 36 -- the three scenario
+helpers hold 175 of the 375.  23 distinct macro names
+in 26 written forms, 44 path-qualified (serde_json::
+json 14, anyhow::ensure 8, tokio::select 7, anyhow::
+bail 6, insta::assert_snapshot 3, six singletons).
+Assert_macro 135 in 29 (assert 68 with 36 message
+segments and 24 negated, assert_eq 58/6, assert_ne
+6/2, snapshot 3), Format_macro 70 in 31 all
+string-first (35 template-only), Ensure_macro 45 in
+17 (37 bare, 8 anyhow::, 29 with message, 6 negated),
+Json_macro 39 in 16 (38 object, 1 bare string),
+Matches_macro 23 in 6 all 2-segment, Vec_macro 21 in
+16 bracket-only carrying 54 elements with 12 trailing
+commas and no repeat form, Cfg_macro 9 in 5
+(target_os/windows 4 each; 6 if-condition, 3 boolean
+value), Output_macro 9 in 8 (eprintln 7, writeln 2),
+Async_macro 8 in 6 (tokio::select 7 in 5, try_join
+1), Bail_macro 9 in 6 (bail 7, unreachable 2
+argument-less, the only 0-segment entries),
+Other_macro 7 in 5 all singletons (env!, concat!,
+find_resource!, insta::with_settings!/allow_
+duplicates!, skip_if_no_network!/skip_if_sandbox!).
+Delimiters paren 346, bracket 21, brace 8;
+first-argument forms ident 199, string 96, object 39,
+negated 30, tuple 8, empty 2, ref 1; segments 1 x159,
+2 x162, 3 x38, max 7; trailing comma 26; 112 distinct
+details.  Outside the taxonomy, counted: attribute
+macros (round 24); zero census println!/print!/
+panic!/todo!/unimplemented!/write!/join!/derive/
+macro_rules in helper bodies -- helpers eprintln,
+bail and ensure, they never print to stdout or panic.
+Deepened in codex_cli_live_test_helper_macro_surface
+(932 lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,504 + 22 = 1,526 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache).  Goldens pin every aggregate, the exact
+round-20/round-36 row-set and order equality and
+async agreement, per-domain splits, name/delimiter/
+segment shapes and overlaps.
+
+Recheck of rounds 26/28/30/32/33/34/36 against this
+extractor (registered, earlier rounds not rewritten):
+every macro count they registered for helper bodies
+reproduces exactly -- round 32 assert 68 / assert_eq
+58 / assert_ne 6 / snapshot 3 with message-segment
+counts 36/6/2 matching its custom-message census,
+bail 7, unreachable 2; round 33 format 70 in 31,
+eprintln 7 in 6, writeln 2, concat 1; round 28 json
+39 in 16 with 14 qualified; round 34 vec 21 carrying
+54 elements; round 26 select 7 in 5, try_join 1;
+round 30 env 1; round 36 if-cfg 6 of the 9 cfg!.  The
+漏登记 is ensure!: 45 invocations in 17 helpers, a
+failure channel (condition plus anyhow message, early
+Err return) that round 32's assertion/failure
+taxonomy never spelled, plus the 3 boolean-value cfg!
+and the 7 Other_macro singletons no round registered.
+No production deviation found this round.  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper macro data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Names, forms and counts only,
+no template or fixture values (concat! fixture text
+not copied).
