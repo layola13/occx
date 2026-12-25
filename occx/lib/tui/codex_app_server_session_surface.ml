@@ -411,7 +411,12 @@ let workspace_display name routing_account_id =
     match name with
     | None -> None
     | Some name ->
-        let trimmed = String.trim name in
+        (* Rust str::trim (Unicode White_Space), not
+           OCaml String.trim (ASCII only), matching
+           app_server_session.rs workspace_display. *)
+        let trimmed =
+          Codex_markdown_table_render.trim_whitespace name
+        in
         let has_control =
           String.exists (fun c -> Char.code c < 32) trimmed
         in

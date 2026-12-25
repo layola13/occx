@@ -7601,3 +7601,51 @@ check (attribute app server questions surface; 582
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Attribute-occurrence round thirteen (tui line, 2026-12-25)
+
+Completeness deepening round fifty-one.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+fifty's chatwidget/tests/questions_tests.rs:1625
+#[tokio::test]
+(chatwidget/tests/questions_tests.rs:1655
+#[tokio::test] .. clipboard_copy/worker.rs:580
+#[cfg(test)]; tokio::test 575, path 44, cfg 32, test
+29, serial 16, derive 2, cfg_attr 1, ignore 1) in
+codex_attribute_questions_to_clipboard_worker_surface
+(934 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry (the
+copy_export_picker_tests_to_daybreak module goes
+885 -> 185).  It pins the 604 harness fn names
+(question_footer_tracks_streaming_plan_delivery ..
+screen_forwards_one_complete_osc52_across_bounded_passthrough_strings),
+the single tokio runtime argument (multi_thread, the
+pending-steer local-image test), the cfg census (30
+cfg(test) of which 2 inner #![cfg(test)], plus the
+Windows serial_test-import gate and the linux/openbsd
+native-clipboard gate), the 44 path redirects (the
+chatwidget/tests.rs submodule table in the main,
+ending at the clipboard worker test-support module),
+the 16 keyless #[serial] tests, the 2 derive trait
+lists, the single cfg_attr windows-ignore gate and
+the single ignore reason (the X11 clipboard test).
+Attribute residual 4,527 -> 3,827 of 11,877 (8,050
+embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+0/0/0/185/1106/1148/1119/269).
+
+Production deviation fixed:
+Codex_app_server_session_surface.workspace_display
+trimmed with OCaml String.trim (ASCII whitespace
+only) -- it now follows app_server_session.rs
+workspace_display, where Rust str::trim (Unicode
+White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+emptiness, so an NBSP-only workspace name falls
+through to the routing account id and NBSP /
+ideographic-space padding is removed exactly as
+upstream.  selftest +1 check (attribute questions
+clipboard worker surface; 583 checks ok).  ococ
+overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
