@@ -9732,3 +9732,114 @@ live-test surface); helper path-separator data is
 upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 69: live-test helper-body dot surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-68 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand,
+exclamation, angle-bracket, sigil, underscore,
+self/Self, mut and path-separator surfaces, but no
+round registered the dot tokens the 141 helper fns
+themselves spell in-body -- round 41 counted 2,541
+dot tokens outside its projection taxonomy and rounds
+41/42/49 each entered only their slice.  This round
+transcribes that surface 1:1 per helper, in body
+order, over all 67 live-test .rs files (string/
+comment/raw-string aware, nested fn bodies excluded
+from their parent and counted in their own row,
+closure bodies included, signature dots excluded; fn
+census reconciles exactly 565 = 424 cases + 141
+helpers, row set and order equal the round-20
+Helper_fn set and the round-68 rows with async
+agreement; extractor validated against known totals
+:: 1,206, ? 580, ! 464, & 496, | 317, < 68, > 127,
+# 32, @ 1, 79 standalone underscores, 57 self, 10
+Self and 123 mut before use): 2,548 entries in 132
+helpers, the other 9 spelling no dot in-body (all
+sync).  Async-led: all 55 async helpers carry 1,845
+entries against 77 of 86 sync carrying 703.  Domains
+integration 2,031/89, exec 342/29, support 94/9,
+doctor 81/5; all 39 files carry entries; max 543 in
+worktree_start_and_fork, then 392 in daemon_startup
+-- the two hold 935 of the 2,548.  Deepened in
+codex_cli_live_test_helper_dot_surface (1,912 lines,
+typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,376 checks incl. 19 new goldens and 22 new
+parameter differential probes, 0 failures; dune
+build -j 2, TMPDIR=~/workspace/.tmp-cache/cli69/tmp).
+Goldens pin every kind, subject and shape, the exact
+round-20/round-68 row-set and order equality and
+async agreement, per-domain splits and depths.
+Method 2,141 in 130 (2,121 plain, 20 turbofish;
+subjects close-paren 872, string 149, home 67;
+members join 192, path 129, into 113), Field 198 in
+53 (status 39, stderr 30, stdout 22), Await 191 in
+55 (subject close-paren 188), Tuple 10 in 3 (every
+one self.0), Range 4, Slice 3, Rest 1 -- no
+struct-update, no ellipsis, no float-literal dot.
+238 distinct subjects, close-paren 1,061 the mode;
+302 distinct details, join+open-paren the mode.
+Brace depth 0/1/2/3/4/5/6/7/8 as
+1364/435/374/135/41/110/31/40/18, none deeper.  Kinds
+per helper: 51 one, 49 two, 29 three, 3 four, 9
+none.  Recheck of rounds 41/42/49/68 against this
+extractor (registered, earlier rounds not rewritten):
+method 2,141, field 198, tuple 10 and await 191
+reproduce rounds 42/41/49 exactly and sum to the
+2,540 single dots; the 3 slice dots reproduce round
+41's 3 range indexes; the 149 string subjects and 36
+await subjects reproduce round 42's String_receiver
+and Await_receiver counts; row set, order and async
+flags reproduce round 68 exactly.  The dot layer is
+the unregistered surface: 2,548 dots no round
+registered as a surface, in particular the
+close-paren chain spine and the eight double dots.
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes, oracle-probed
+against 0.164.0-alpha.9 (help-tail parse checks, no
+inference): --config long form root and exec binds
+with value change changing the result, dotted -c key
+binds verbatim, --enable accumulates in order with
+order-swap changing, --disable binds separately from
+--enable, --enable missing-value wording, -m model
+binds root/exec/equal with duplicate rejected, -C cd
+and -p profile bind and change with duplicates
+rejected, --oss toggles, --local-provider binds and
+takes a free value, --add-dir accumulates in order,
+--search root-only with exec rejection, exec -a
+rejected with tip, exec --approve-for-me binds,
+review -c binds but -s rejected, sandbox subcommand
+rejects -s, resume -s binds and changes, -s with
+--yolo both bind at root, --strict-config toggles
+root and exec, separator -- makes -s a prompt.
+Version drift registered, not a defect: source
+mark_tui_args conflicts
+dangerously_bypass_approvals_and_sandbox with
+approval_policy, but oracle 0.164.0-alpha.9 still
+allows -a never --yolo at root and resume; the probe
+pins the source conflict wording and the round-64
+-c help-text and round-65/66 -c post-parse drifts
+still stand.  No other production deviation found
+this round.  Remaining untranscribed cli surface:
+none known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper dot data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.

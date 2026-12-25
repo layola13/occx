@@ -197,6 +197,8 @@ module Live_test_helper_mut_surface =
   Codex_cli_live_test_helper_mut_surface
 module Live_test_helper_path_separator_surface =
   Codex_cli_live_test_helper_path_separator_surface
+module Live_test_helper_dot_surface =
+  Codex_cli_live_test_helper_dot_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

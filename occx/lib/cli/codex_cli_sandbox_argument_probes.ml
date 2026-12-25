@@ -50,6 +50,11 @@ let one argv id =
   | Some m -> Clap.get_one m id
   | None -> None
 
+let all argv id =
+  match parsed argv with
+  | Some m -> Clap.get_all m id
+  | None -> []
+
 let invalid_sandbox =
   "error: invalid value 'bogus' for '--sandbox <SANDBOX_MODE>'\n  \
    [possible values: read-only, workspace-write, danger-full-access]"
@@ -968,4 +973,145 @@ let probes () =
               Clap.get_all m "raw_overrides"
               <> Clap.get_all n "raw_overrides"
           | _ -> false) );
+      (* round 69: override neighbours differential --
+       changing each value must change the binding;
+       oracle-probed 0.164.0-alpha.9 with --help tail *)
+    ( "config long form binds and value changes result",
+      all [ "--config"; "a=1"; "hi" ] "raw_overrides" = [ "a=1" ]
+      && all [ "--config"; "a=2"; "hi" ] "raw_overrides"
+         <> all [ "--config"; "a=1"; "hi" ] "raw_overrides"
+      && all [ "exec"; "--config"; "a=1"; "hi" ]
+           "raw_overrides"
+         = [ "a=1" ] );
+    ( "config dotted key binds verbatim and changes",
+      all [ "-c"; "foo.bar=1"; "hi" ] "raw_overrides"
+      = [ "foo.bar=1" ]
+      && all [ "-c"; "foo.baz=1"; "hi" ] "raw_overrides"
+         <> all [ "-c"; "foo.bar=1"; "hi" ] "raw_overrides" );
+    ( "enable accumulates in order and changes",
+      all [ "--enable"; "foo"; "--enable"; "bar"; "hi" ]
+        "enable"
+      = [ "foo"; "bar" ]
+      && all [ "--enable"; "bar"; "--enable"; "foo"; "hi" ]
+           "enable"
+         <> all
+              [ "--enable"; "foo"; "--enable"; "bar"; "hi" ]
+              "enable" );
+    ( "disable binds separately from enable",
+      all [ "--disable"; "foo"; "hi" ] "disable" = [ "foo" ]
+      && all [ "--disable"; "foo"; "hi" ] "enable" = []
+      && all [ "--enable"; "foo"; "hi" ] "disable" = [] );
+    ( "enable missing value wording",
+      is_error_with [ "--enable" ]
+        "error: a value is required for '--enable <FEATURE>' \
+         but none was supplied" );
+    ( "model binds root and exec and changes",
+      one [ "-m"; "alpha"; "hi" ] "model" = Some "alpha"
+      && one [ "-m"; "beta"; "hi" ] "model"
+         <> one [ "-m"; "alpha"; "hi" ] "model"
+      && one [ "exec"; "-m"; "alpha"; "hi" ] "model"
+         = Some "alpha"
+      && one [ "--model=alpha"; "hi" ] "model" = Some "alpha" );
+    ( "model duplicate rejected wording",
+      is_error_with [ "-m"; "alpha"; "-m"; "beta"; "hi" ]
+        "error: the argument '--model <MODEL>' cannot be \
+         used multiple times" );
+    ( "cd binds and changes, duplicate rejected",
+      one [ "-C"; "/tmp"; "hi" ] "cwd" = Some "/tmp"
+      && one [ "-C"; "/var"; "hi" ] "cwd"
+         <> one [ "-C"; "/tmp"; "hi" ] "cwd"
+      && is_error_with [ "-C"; "/tmp"; "-C"; "/var"; "hi" ]
+           "error: the argument '--cd <DIR>' cannot be used \
+            multiple times" );
+    ( "profile binds and changes, duplicate rejected",
+      one [ "-p"; "prof"; "hi" ] "config_profile_v2"
+      = Some "prof"
+      && one [ "-p"; "other"; "hi" ] "config_profile_v2"
+         <> one [ "-p"; "prof"; "hi" ] "config_profile_v2"
+      && is_error_with [ "-p"; "a"; "-p"; "b"; "hi" ]
+           "error: the argument '--profile \
+            <CONFIG_PROFILE_V2>' cannot be used multiple \
+            times" );
+    ( "oss flag toggles and local provider binds",
+      flag [ "--oss"; "hi" ] "oss"
+      && not (flag [ "hi" ] "oss")
+      && one [ "--local-provider"; "ollama"; "hi" ]
+           "oss_provider"
+         = Some "ollama"
+      && one [ "--local-provider"; "lmstudio"; "hi" ]
+           "oss_provider"
+         <> one [ "--local-provider"; "ollama"; "hi" ]
+              "oss_provider" );
+    ( "local provider free value passes clap",
+      one [ "--local-provider"; "bogus"; "hi" ] "oss_provider"
+      = Some "bogus" );
+    ( "add-dir accumulates in order and changes",
+      all [ "--add-dir"; "/tmp"; "--add-dir"; "/var"; "hi" ]
+        "add_dir"
+      = [ "/tmp"; "/var" ]
+      && all [ "--add-dir"; "/var"; "--add-dir"; "/tmp"; "hi" ]
+           "add_dir"
+         <> all
+              [ "--add-dir"; "/tmp"; "--add-dir"; "/var"; "hi" ]
+              "add_dir" );
+    ( "search flag root only, exec rejects with tip",
+      flag [ "--search"; "hi" ] "web_search"
+      && not (flag [ "hi" ] "web_search")
+      && is_error_with [ "exec"; "--search"; "hi" ]
+           "error: unexpected argument '--search' found" );
+    ( "exec short approval rejected with tip",
+      is_error_with [ "exec"; "-a"; "never"; "hi" ]
+        "error: unexpected argument '-a' found" );
+    ( "exec approve-for-me flag binds",
+      flag [ "exec"; "--approve-for-me"; "hi" ] "auto_review"
+      && not (flag [ "exec"; "hi" ] "auto_review") );
+    ( "review config binds but sandbox rejected",
+      all [ "review"; "-c"; "a=1" ] "raw_overrides"
+      = [ "a=1" ]
+      && is_error_with [ "review"; "-s"; "read-only" ]
+           "error: unexpected argument '-s' found" );
+    ( "sandbox subcommand rejects sandbox flag",
+      is_error_with [ "sandbox"; "-s"; "read-only"; "true" ]
+        "error: unexpected argument '-s' found" );
+    ( "resume sandbox binds and changes",
+      one [ "resume"; "-s"; "read-only" ] "sandbox_mode"
+      = Some "read-only"
+      && one [ "resume"; "-s"; "workspace-write" ]
+           "sandbox_mode"
+         <> one [ "resume"; "-s"; "read-only" ]
+              "sandbox_mode" );
+    ( "sandbox with yolo both bind root",
+      one [ "-s"; "read-only"; "--yolo"; "hi" ] "sandbox_mode"
+      = Some "read-only"
+      && flag [ "-s"; "read-only"; "--yolo"; "hi" ]
+           "dangerously_bypass_approvals_and_sandbox"
+      && one [ "-s"; "workspace-write"; "--yolo"; "hi" ]
+           "sandbox_mode"
+         <> one [ "-s"; "read-only"; "--yolo"; "hi" ]
+              "sandbox_mode" );
+    (* source mark_tui_args conflicts bypass with
+       approval_policy; oracle 0.164.0-alpha.9 still
+       allows -a with --yolo at root and resume --
+       version drift registered, not a defect, so this
+       pins the source wording *)
+    ( "approval with yolo conflict source wording",
+      is_error_with [ "-a"; "never"; "--yolo"; "hi" ]
+        "cannot be used with"
+      && is_error_with
+           [ "--yolo"; "-a"; "on-request"; "hi" ]
+           "cannot be used with"
+      && one [ "-a"; "never"; "hi" ] "approval_policy"
+         = Some "never"
+      && flag [ "--yolo"; "hi" ]
+           "dangerously_bypass_approvals_and_sandbox" );
+    ( "strict config flag root and exec toggles",
+      flag [ "--strict-config"; "hi" ] "strict_config"
+      && flag [ "exec"; "--strict-config"; "hi" ]
+           "strict_config"
+      && not (flag [ "hi" ] "strict_config") );
+    ( "separator dash s is prompt not sandbox",
+      parsed [ "--"; "-s" ] <> None
+      && one [ "--"; "-s" ] "sandbox_mode" = None
+      && one [ "-s"; "read-only"; "--"; "hi" ] "sandbox_mode"
+         = Some "read-only" );
   ]
