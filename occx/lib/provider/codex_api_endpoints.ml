@@ -132,8 +132,9 @@ let execute session ~meth ~path ~extra_headers ~body =
         let parsed =
           match J.of_string resp.T.body with
           | Ok j ->
-              Codex_api_error.parse_terminal_provider_error
-                (J.get "error" j) (Some resp.T.status)
+              (* Round 43: HTTP envelope binds cyber response_id
+                 and clears fallback on ambiguity. *)
+              Codex_api_error.parse_http_provider_error j resp.T.status
           | Error _ -> None
         in
         Error
@@ -453,6 +454,68 @@ let search session ~body ~extra_headers =
   execute_json session ~meth:"POST" ~path:search_endpoint ~extra_headers
     ~body:(Some body) ~operation:"search"
 
+(* search_mcp_resource_action (search.rs, round 43):
+   trim_matches('/') both ends, exactly three segments,
+   connector match, non-empty target and action. *)
+let search_mcp_resource_action uri =
+  let trim_slashes s =
+    let n = String.length s in
+    let i = ref 0 in
+    while !i < n && s.[!i] = '/' do
+      incr i
+    done;
+    let j = ref n in
+    while !j > !i && s.[!j - 1] = '/' do
+      decr j
+    done;
+    String.sub s !i (!j - !i)
+  in
+  match String.split_on_char '/' (trim_slashes uri) with
+  | [ connector; target; action ]
+    when connector = search_mcp_connector_id && target <> "" && action <> "" ->
+      Some action
+  | _ -> None
+
+type search_response = {
+  search_encrypted_output : string option;
+  search_output : string;
+  search_results : J.t list option;
+}
+
+(* SearchResponse strict decode (round 43): encrypted_output
+   Option (missing is None), output required, results default
+   opaque values preserved, duplicate known fields fail. *)
+let search_response_of_json json =
+  match json with
+  | J.Obj fields
+    when not
+           (List.exists
+              (fun k ->
+                List.length (List.filter (fun (n, _) -> n = k) fields) > 1)
+              [ "encrypted_output"; "output"; "results" ]) -> (
+      let encrypted =
+        match List.assoc_opt "encrypted_output" fields with
+        | None | Some J.Null -> Ok None
+        | Some (J.Str v) -> Ok (Some v)
+        | Some _ -> Error "encrypted_output"
+      in
+      let output =
+        match List.assoc_opt "output" fields with
+        | Some (J.Str v) -> Ok v
+        | _ -> Error "output"
+      in
+      let results =
+        match List.assoc_opt "results" fields with
+        | None | Some J.Null -> Ok None
+        | Some (J.Arr items) -> Ok (Some items)
+        | Some _ -> Error "results"
+      in
+      match (encrypted, output, results) with
+      | Ok search_encrypted_output, Ok search_output, Ok search_results ->
+          Ok { search_encrypted_output; search_output; search_results }
+      | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e)
+  | _ -> Error "search response"
+
 (* ---------- memories ---------- *)
 
 let memories_path = "memories/trace_summarize"
@@ -465,6 +528,77 @@ type raw_memory = {
 let memories_summarize session ~body ~extra_headers =
   execute_json session ~meth:"POST" ~path:memories_path ~extra_headers
     ~body:(Some body) ~operation:"memory summarize"
+
+(* MemorySummarizeInput/Output serde (common.rs, round 43):
+   traces rename, reasoning skipped when None, trace_summary
+   with alias raw_memory (both present fails). *)
+type memory_raw = {
+  memory_raw_id : string;
+  memory_source_path : string;
+  memory_items : J.t list;
+}
+
+type memory_summarize_input = {
+  memory_model : string;
+  memory_raw_memories : memory_raw list;
+  memory_reasoning : J.t option;
+}
+
+let memory_summarize_input_to_json input =
+  let fields =
+    [
+      ("model", J.str input.memory_model);
+      ( "traces",
+        J.arr
+          (List.map
+             (fun r ->
+               J.obj
+                 [
+                   ("id", J.str r.memory_raw_id);
+                   ( "metadata",
+                     J.obj [ ("source_path", J.str r.memory_source_path) ] );
+                   ("items", J.arr r.memory_items);
+                 ])
+             input.memory_raw_memories) );
+    ]
+  in
+  J.obj
+    (match input.memory_reasoning with
+    | None -> fields
+    | Some reasoning -> fields @ [ ("reasoning", reasoning) ])
+
+type memory_summarize_output = {
+  memory_raw_memory : string;
+  memory_memory_summary : string;
+}
+
+let memory_summarize_output_of_json json =
+  match json with
+  | J.Obj fields
+    when not
+           (List.exists
+              (fun k ->
+                List.length (List.filter (fun (n, _) -> n = k) fields) > 1)
+              [ "trace_summary"; "raw_memory"; "memory_summary" ]) -> (
+      let raw =
+        match
+          ( List.assoc_opt "trace_summary" fields,
+            List.assoc_opt "raw_memory" fields )
+        with
+        | Some (J.Str v), None | None, Some (J.Str v) -> Ok v
+        | Some _, Some _ -> Error "duplicate field trace_summary"
+        | _ -> Error "trace_summary"
+      in
+      let summary =
+        match List.assoc_opt "memory_summary" fields with
+        | Some (J.Str v) -> Ok v
+        | _ -> Error "memory_summary"
+      in
+      match (raw, summary) with
+      | Ok memory_raw_memory, Ok memory_memory_summary ->
+          Ok { memory_raw_memory; memory_memory_summary }
+      | Error e, _ | _, Error e -> Error e)
+  | _ -> Error "output item"
 
 (* ---------- usage.rs ---------- *)
 
@@ -544,9 +678,25 @@ let safety_buffering_treatment_from_headers headers =
   else
     Some
       {
+        (* Round 43: HeaderValue::to_str visibility (tab or
+           32..=126) on the first value; header_text is stricter
+           (33..=126) and dropped space-bearing model names. *)
         faster_model =
-          Codex_http_client.header_text headers
-            x_codex_safety_buffering_faster_model_header;
+          (match
+             List.find_opt
+               (fun (k, _) ->
+                 String.lowercase_ascii k
+                 = x_codex_safety_buffering_faster_model_header)
+               headers
+           with
+          | Some (_, value)
+            when String.for_all
+                   (fun c ->
+                     let code = Char.code c in
+                     code = 9 || (code >= 32 && code <= 126))
+                   value ->
+              Some value
+          | _ -> None);
       }
 
 (* GuardianAssessment (guardian_assessment.rs): response/item

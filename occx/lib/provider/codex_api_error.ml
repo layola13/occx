@@ -785,7 +785,20 @@ let parse_terminal_provider_error error status =
                        msg_or
                          "This request has been flagged for possible \
                           cybersecurity risk.";
-                     context = empty_cyber_policy_context;
+                     (* Round 43: fallback binds only the exact
+                        daybreak_blue_v1 marker with no
+                        daybreak_recovery on the error. *)
+                     context =
+                       {
+                         empty_cyber_policy_context with
+                         fallback =
+                           (if
+                              J.get_string "codex_cyber_fallback" error
+                              = Some "daybreak_blue_v1"
+                              && J.get "daybreak_recovery" error = None
+                            then Some (J.str "daybreak_blue_v1")
+                            else None);
+                       };
                    })
           | "bio_policy", None ->
               Some
@@ -823,8 +836,48 @@ let parse_terminal_provider_error error status =
           | "model_not_found", (None | Some (400 | 403 | 404)) ->
               Some
                 (Model_not_found
-                   { message = msg_or code; status; subreason = None })
+                   {
+                     message = msg_or code;
+                     status;
+                     (* Round 43: subreason binds only on 400 with
+                        the exact catalog marker. *)
+                     subreason =
+                       (match (status, J.get_string "subreason" error) with
+                       | Some 400, Some "model_not_in_accessible_catalog" ->
+                           Some Model_not_in_accessible_catalog
+                       | _ -> None);
+                   })
           | _ -> None)
+
+(* bind_cyber_failure + parse_http_provider_error (error.rs,
+   round 43): a non-blank string response_id binds; ambiguity
+   (daybreak_recovery/response on the envelope) or a present
+   but unbindable id clears the fallback. *)
+let bind_cyber_failure error ~id ~ambiguous =
+  match error with
+  | Cyber_policy ({ context; _ } as cyber) ->
+      let response_id =
+        match id with
+        | Some (J.Str v) when unicode_trim v <> "" -> Some v
+        | _ -> None
+      in
+      let fallback =
+        if ambiguous || (id <> None && response_id = None) then None
+        else context.fallback
+      in
+      Cyber_policy
+        { cyber with context = { context with response_id; fallback } }
+  | other -> other
+
+let parse_http_provider_error body status =
+  match parse_terminal_provider_error (J.get "error" body) (Some status) with
+  | None -> None
+  | Some error ->
+      Some
+        (bind_cyber_failure error ~id:(J.get "response_id" body)
+           ~ambiguous:
+             (J.get "daybreak_recovery" body <> None
+             || J.get "response" body <> None))
 
 (* try_parse_retry_delay (responses_error.rs): regex
    (?i)try again in\s*(\d+(?:\.\d+)?)\s*(s|ms|seconds?) *)
@@ -1000,13 +1053,25 @@ let parse_failed_response response =
       let malformed =
         match error with
         | None -> true
-        | Some (J.Obj _) ->
+        | Some (J.Obj fields) ->
+            (* Round 43: serde derive rejects duplicate known
+               fields in the strict Error decode. *)
+            let duplicate =
+              List.exists
+                (fun k ->
+                  List.length (List.filter (fun (n, _) -> n = k) fields)
+                  > 1)
+                [
+                  "type"; "code"; "message"; "plan_type"; "resets_at";
+                  "misalignment";
+                ]
+            in
             let bad_string name =
               match J.get name (Option.get error) with
               | Some (J.Str _) | Some J.Null | None -> false
               | Some _ -> true
             in
-            bad_string "type" || bad_string "code"
+            duplicate || bad_string "type" || bad_string "code"
             || bad_string "message" || bad_string "plan_type"
             ||
             (match J.get "resets_at" (Option.get error) with

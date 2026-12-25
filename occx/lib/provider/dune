@@ -204,7 +204,9 @@
   codex_provider_http_client_builder_execution_semantics
   codex_provider_http_proxy_policy_execution_semantics
   codex_provider_http_platform_proxy_execution_semantics
-  codex_provider_api_guardian_timing_headers_execution_semantics))
+  codex_provider_api_guardian_timing_headers_execution_semantics
+  codex_provider_api_memories_search_safety_execution_semantics
+  codex_provider_api_error_telemetry_client_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

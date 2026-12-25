@@ -17147,6 +17147,377 @@ let () =
      guardian_ok && timing_ok && headers_ok && images_ok
      && X.registry_count = 54);
 
+  check "r43 api memories search safety execution"
+    (let module X =
+       P.Codex_provider_api_memories_search_safety_execution_semantics
+     in
+     let module J = P.Codex_json in
+     let captured = ref [] in
+     let session =
+       {
+         X.execute =
+           (fun ~meth ~path ~extra_headers:_ ~body ->
+             captured := (meth, path, body) :: !captured;
+             if path = X.memories_path then
+               Ok
+                 "{\"output\":[{\"trace_summary\":\"raw\",\"memory_summary\":\"mem\"},{\"raw_memory\":\"raw2\",\"memory_summary\":\"mem2\"}]}"
+             else
+               Ok
+                 "{\"encrypted_output\":\"cipher\",\"output\":\"result\",\"results\":[{\"type\":\"text_result\",\"future_field\":{\"preserved\":true}}]}");
+         request_telemetry = None;
+       }
+     in
+     let memories_ok =
+       let client =
+         X.memories_with_telemetry (X.memories_client_new session)
+           (Some "telemetry")
+       in
+       let input =
+         {
+           X.input_model = "gpt-test";
+           input_raw_memories =
+             [
+               {
+                 X.raw_id = "trace-1";
+                 raw_metadata = { X.source_path = "/tmp/trace.json" };
+                 raw_items = [ J.obj [ ("type", J.str "message") ] ];
+               };
+             ];
+           input_reasoning = None;
+         }
+       in
+       (match X.memories_summarize_input client input ~extra_headers:[] with
+       | Ok [ o1; o2 ] ->
+           o1.X.output_raw_memory = "raw"
+           && o2.X.output_raw_memory = "raw2"
+           && o2.X.output_memory_summary = "mem2"
+       | _ -> false)
+       && (match !captured with
+          | ("POST", "memories/trace_summarize", Some body) :: _ ->
+              J.to_string body
+              = "{\"model\":\"gpt-test\",\"traces\":[{\"id\":\"trace-1\",\"metadata\":{\"source_path\":\"/tmp/trace.json\"},\"items\":[{\"type\":\"message\"}]}]}"
+          | _ -> false)
+       && (match
+             X.memory_summarize_output_of_json
+               (J.obj
+                  [
+                    ("trace_summary", J.str "a");
+                    ("raw_memory", J.str "b");
+                    ("memory_summary", J.str "c");
+                  ])
+           with
+          | Error _ -> true
+          | Ok _ -> false)
+       && (match
+             X.memories_summarize_input_with_encoder client
+               ~encode:(fun () -> Error "boom") ~extra_headers:[]
+           with
+          | Error (P.Codex_api_error.Stream msg) ->
+              msg = "failed to encode memory summarize input: boom"
+          | _ -> false)
+     in
+     let search_ok =
+       let client = X.search_client_new session in
+       let request =
+         {
+           X.request_id = "search-session";
+           request_model = "gpt-test";
+           request_reasoning = None;
+           request_input = Some (X.Search_text "find this");
+           request_commands =
+             Some
+               {
+                 X.default_search_commands with
+                 cmd_search_query =
+                   Some
+                     [
+                       {
+                         X.query_q = "OpenAI news";
+                         query_recency = Some "7";
+                         query_domains = Some [ "openai.com" ];
+                       };
+                     ];
+                 cmd_open =
+                   Some
+                     [ { X.open_ref_id = "https://openai.com"; open_lineno = Some "12" } ];
+                 cmd_sports =
+                   Some
+                     [
+                       {
+                         X.sports_tool = None;
+                         sports_fn = X.Schedule;
+                         sports_league = X.Nba;
+                         sports_team = None;
+                         sports_opponent = None;
+                         sports_date_from = None;
+                         sports_date_to = None;
+                         sports_num_games = None;
+                         sports_locale = None;
+                       };
+                     ];
+                 cmd_response_length = Some X.Short;
+               };
+           request_settings =
+             Some
+               {
+                 X.default_search_settings with
+                 settings_search_context_size = Some X.Low_context;
+                 settings_external_web_access =
+                   Some (X.Access_mode X.Live);
+                 settings_allowed_callers = Some [ X.Direct; X.Code_interpreter ];
+               };
+           request_max_output_tokens = None;
+         }
+       in
+       J.to_string (X.search_request_to_json request)
+       = "{\"id\":\"search-session\",\"model\":\"gpt-test\",\"input\":\"find this\",\"commands\":{\"search_query\":[{\"q\":\"OpenAI news\",\"recency\":7,\"domains\":[\"openai.com\"]}],\"open\":[{\"ref_id\":\"https://openai.com\",\"lineno\":12}],\"sports\":[{\"fn\":\"schedule\",\"league\":\"nba\"}],\"response_length\":\"short\"},\"settings\":{\"search_context_size\":\"low\",\"allowed_callers\":[\"direct\",\"code_interpreter\"],\"external_web_access\":\"live\"}}"
+       && (match X.search client request ~extra_headers:[] with
+          | Ok resp ->
+              resp.X.response_encrypted_output = Some "cipher"
+              && resp.X.response_output = "result"
+              && (match resp.X.response_results with
+                 | Some [ item ] ->
+                     J.to_string item
+                     = "{\"type\":\"text_result\",\"future_field\":{\"preserved\":true}}"
+                 | _ -> false)
+          | Error _ -> false)
+       && (match !captured with
+          | ("POST", "alpha/search", Some _) :: _ -> true
+          | _ -> false)
+       && X.search_mcp_resource_action
+            "/connector_openai_search_service/target/read/"
+          = Some "read"
+       && X.search_mcp_resource_action "connector_openai_search_service//read"
+          = None
+       && X.search_mcp_resource_action
+            "connector_openai_search_service/target/read/extra"
+          = None
+       && X.search_mcp_resource_action "other/target/read" = None
+       && (match
+             X.search_commands_of_json
+               (J.obj
+                  [
+                    ( "finance",
+                      J.arr
+                        [
+                          J.obj
+                            [
+                              ("ticker", J.str "AAPL");
+                              ("type", J.str "equity");
+                            ];
+                        ] );
+                  ])
+           with
+          | Ok c -> (
+              match c.X.cmd_finance with
+              | Some [ f ] ->
+                  f.X.finance_type = X.Equity && f.X.finance_market = None
+              | _ -> false)
+          | Error _ -> false)
+       && (match
+             X.search_response_of_json (J.obj [ ("output", J.str "only") ])
+           with
+          | Ok resp ->
+              resp.X.response_encrypted_output = None
+              && resp.X.response_results = None
+          | Error _ -> false)
+     in
+     let safety_ok =
+       X.treatment_from_headers [] = None
+       && (match
+             X.treatment_from_headers
+               [ ("x-codex-safety-buffering-enabled", "false") ]
+           with
+          | Some t -> t.X.faster_model = None
+          | None -> false)
+       && (match
+             X.treatment_from_headers
+               [
+                 ("X-Codex-Safety-Buffering-Enabled", "false");
+                 ("x-codex-safety-buffering-faster-model", "fast model");
+                 ("x-codex-safety-buffering-faster-model", "second");
+               ]
+           with
+          | Some t -> t.X.faster_model = Some "fast model"
+          | None -> false)
+       && (match
+             X.treatment_from_headers
+               [ ("x-codex-safety-buffering-faster-model", "bad\127model") ]
+           with
+          | Some t -> t.X.faster_model = None
+          | None -> false)
+     in
+     memories_ok && search_ok && safety_ok && X.production_agrees ()
+     && X.registry_count = 54);
+
+  check "r43 api error telemetry client execution"
+    (let module X =
+       P.Codex_provider_api_error_telemetry_client_execution_semantics
+     in
+     let module J = P.Codex_json in
+     let module Err = P.Codex_api_error in
+     let error_ok =
+       X.api_error_display (Err.Api { status = 500; message = "boom" })
+       = "api error 500: boom"
+       && X.api_error_display Err.Flex_unavailable
+          = "Flex capacity unavailable."
+       && X.audio_input_error_kind "audio_too_large"
+            (Some "The combined audio input is too large.")
+          = Err.Combined_too_large
+       && X.audio_input_error_kind "audio_too_large"
+            (Some "Audio duration 12.5 exceeds maximum duration of 10.")
+          = Err.Recording_too_long
+       && X.audio_input_error_kind "audio_too_large"
+            (Some "Audio duration 5 exceeds maximum duration of 10.")
+          = Err.Unknown_size_limit
+       && X.audio_input_error_kind "invalid_audio" None = Err.Recording
+       && (match
+             X.parse_terminal_provider_error
+               (Some (J.obj [ ("code", J.str "insufficient_quota") ]))
+               (Some 429)
+           with
+          | None -> true
+          | Some _ -> false)
+       && (match
+             X.parse_terminal_provider_error
+               (Some
+                  (J.obj
+                     [
+                       ("code", J.str "invalid_prompt");
+                       ("message", J.str "   ");
+                     ]))
+               None
+           with
+          | Some (Err.Invalid_prompt { message }) -> message = "   "
+          | _ -> false)
+       && (match
+             X.parse_http_provider_error
+               (J.obj
+                  [
+                    ( "error",
+                      J.obj
+                        [
+                          ("code", J.str "cyber_policy");
+                          ("codex_cyber_fallback", J.str "daybreak_blue_v1");
+                        ] );
+                    ("response_id", J.str "resp_1");
+                    ("response", J.obj []);
+                  ])
+               400
+           with
+          | Some (Err.Cyber_policy { context; _ }) ->
+              context.response_id = Some "resp_1"
+              && context.fallback = None
+          | _ -> false)
+       && (match
+             X.parse_failed_response
+               (Some
+                  (J.obj
+                     [
+                       ( "error",
+                         J.obj
+                           [
+                             ("code", J.str "rate_limit_exceeded");
+                             ("code", J.str "slow_down");
+                             ("message", J.str "try again in 2s");
+                           ] );
+                     ]))
+           with
+          | Err.Stream msg -> msg = "response.failed event received"
+          | _ -> false)
+       && X.try_parse_retry_delay "Please try again in 250ms." = Some 0.25
+       && X.try_parse_retry_delay "try again in later, try again in 3 seconds"
+          = Some 3.0
+     in
+     let telemetry_ok =
+       let events = ref [] in
+       let telemetry =
+         {
+           X.on_dispatch = X.default_on_dispatch;
+           on_request =
+             (fun ~attempt ~status ~error ~duration_ms ->
+               events :=
+                 (attempt, status, error <> None, duration_ms) :: !events);
+         }
+       in
+       let result =
+         X.run_with_request_telemetry ~telemetry:(Some telemetry)
+           ~run_with_retry:(fun attempt_fn ->
+             let _ = attempt_fn 1L in
+             attempt_fn 2L)
+           ~send:(fun attempt ->
+             if attempt = 1L then
+               Error
+                 (X.Transport_http { status = 429; message = "slow down" })
+             else Ok { X.status = 200 })
+           ~elapsed_ms:(fun () -> 42L)
+       in
+       result = Ok { X.status = 200 }
+       && List.rev !events
+          = [ (1L, Some 429, true, 42L); (2L, Some 200, false, 42L) ]
+       && X.http_status (X.Transport_other "dns") = None
+     in
+     let client_ok =
+       let provider =
+         {
+           X.provider_name = "Azure";
+           base_url = "https://example.com/v1///";
+           query_params = Some [ ("api-version", "2025-01-01") ];
+           provider_headers = [ ("x-test", "1") ];
+           provider_retry =
+             {
+               X.max_attempts = 3L;
+               base_delay_ms = 200L;
+               retry_429 = true;
+               retry_5xx = true;
+               retry_transport = false;
+             };
+           stream_idle_timeout_ms = 1000L;
+         }
+       in
+       X.is_azure_provider_name provider.X.provider_name
+       && X.url_for_path provider "/responses"
+          = "https://example.com/v1/responses?api-version=2025-01-01"
+       && X.url_for_path { provider with query_params = Some [] } ""
+          = "https://example.com/v1"
+       && (let policy = X.retry_config_to_policy provider.X.provider_retry in
+           policy.X.policy_max_attempts = 3L
+           && policy.X.policy_retry_on.X.on_retry_429
+           && not policy.X.policy_retry_on.X.on_retry_transport)
+       && (let req = X.build_request provider ~meth:"POST" ~path:"responses" in
+           req.X.request_body = None
+           && req.X.request_timeout_ms = None
+           && req.X.request_headers = [ ("x-test", "1") ])
+       && X.websocket_url_for_path
+            { provider with query_params = None }
+            "responses" ~parse_url:(fun u -> Ok u)
+          = Ok "wss://example.com/v1/responses"
+       && X.websocket_url_for_path
+            { provider with base_url = "ftp://example.com"; query_params = None }
+            "responses" ~parse_url:(fun u -> Ok u)
+          = Ok "ftp://example.com/responses"
+       && (let sent = ref [] in
+           X.sse_stream
+             ~send:(fun item ->
+               sent := item :: !sent;
+               true)
+             [ X.Frame_data "one"; X.Frame_closed; X.Frame_data "two" ];
+           List.rev !sent
+           = [
+               Ok "one";
+               Error (X.Stream_error "stream closed before completion");
+             ])
+       && (let sent = ref [] in
+           X.sse_stream
+             ~send:(fun item ->
+               sent := item :: !sent;
+               false)
+             [ X.Frame_data "one"; X.Frame_data "two" ];
+           List.rev !sent = [ Ok "one" ])
+     in
+     error_ok && telemetry_ok && client_ok && X.production_agrees ()
+     && X.registry_count = 60);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

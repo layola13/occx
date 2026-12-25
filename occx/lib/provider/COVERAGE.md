@@ -7422,3 +7422,68 @@ Codex_platform_proxy, guardian/timing shaping from Codex_sse,
 header shaping from Codex_api_endpoints, azure markers from
 Codex_provider_runtime; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 43: api memories/search/safety + error/telemetry/client execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_api_memories_search_safety_execution_semantics
+1216, codex_provider_api_error_telemetry_client_execution_
+semantics 416) transcribe the executing layer earlier rounds
+left as endpoint constants / classification shaping over
+supplied state — endpoint/memories.rs whole (POST
+memories/trace_summarize, SummarizeResponse strict decode,
+summarize_input encode-error wording), common.rs
+MemorySummarizeInput/Output whole (traces rename, reasoning
+skip, trace_summary alias raw_memory with duplicate-alias
+failure), endpoint/search.rs whole (POST alpha/search,
+encode/decode error wording, telemetry threading), search.rs
+whole (MCP resource action arms, request/commands/settings
+field order with skips, untagged input and external-web-
+access, lowercase/snake_case enum arms, commands/settings
+strict decode, SearchResponse opaque results default),
+safety_buffering.rs whole (either header gates, enabled value
+does not gate faster model, first-value to_str visibility);
+error.rs whole (Display arms, RateLimit/Auth conversions,
+audio kind formats, parse_terminal code/status ladder,
+cyber fallback binding, parse_http ambiguity arms),
+sse/responses_error.rs whole (statusless events, failed
+classification, retry-delay regex, header precedence, strict
+Error decode incl. duplicates), telemetry.rs whole (Sse/
+Websocket shapes, WithStatus, per-attempt ordering),
+codex-client provider.rs + sse.rs + telemetry.rs + lib.rs
+whole (azure name, to_policy, url trims/query, build_request
+defaults, websocket schemes, sse loop arms, default
+on_dispatch).  54+60 registry entries.  Production deviations
+fixed: cyber_policy in codex_api_error now binds the
+daybreak_blue_v1 fallback (was always empty) with
+daybreak_recovery veto, model_not_found binds the 400
+catalog subreason (was always None), bind_cyber_failure +
+parse_http_provider_error added and endpoint execute uses the
+HTTP envelope (response_id binding, ambiguity clears
+fallback), parse_failed_response strict decode rejects
+duplicate known fields; codex_api_endpoints gains
+search_mcp_resource_action, strict search_response_of_json
+and memory summarize input/output serde, and safety
+faster-model uses HeaderValue::to_str visibility (space/tab
+kept; header_text dropped them).  DEMO web_search CLI
+coverage wiring and sandbox/approval bridge untouched.
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider43 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r43
+(provider selftest target) passes; codex_provider_selftest
+658 ok lines, all self-checks passed (2 new: memories
+traces/alias + search request order/opaque results/resource
+action + safety false/space/first-value; error display/audio/
+cyber bind/duplicate-failed + telemetry per-attempt + client
+url/websocket/sse arms).  Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; transport/clock/URL-parser primitives are host
+callbacks with the same ordering.  Overlap registered only:
+endpoint shaping from Codex_api_endpoints, classification
+shaping from Codex_api_error, provider shaping from
+Codex_retry; nothing replaced.  ococ overlap unchanged.
