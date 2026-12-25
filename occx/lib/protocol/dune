@@ -125,6 +125,7 @@
   codex_rollout_item_negative_probes
   codex_response_item_negative_probes
   codex_session_turn_context_negative_probes
+  codex_user_input_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

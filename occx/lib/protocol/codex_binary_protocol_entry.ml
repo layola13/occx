@@ -2124,3 +2124,6 @@ let session_meta_gate_entry =
 
 let turn_context_gate_entry =
   Codex_session_turn_context_negative_probes.turn_context_gate
+
+(* User input constraint gate (round 65 wiring). *)
+let user_input_gate_entry = Codex_user_input_negative_probes.user_input_gate

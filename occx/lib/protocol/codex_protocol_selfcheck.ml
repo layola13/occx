@@ -3760,6 +3760,24 @@ let () =
   check "session turn context negative probe count"
     (Codex_protocol.Codex_session_turn_context_negative_probes.check_count
      = 26);
+  List.iter
+    (fun (name, ok) -> check ("user input negative probe: " ^ name) ok)
+    Codex_protocol.Codex_user_input_negative_probes.checks;
+  check "user input negative probe count"
+    (Codex_protocol.Codex_user_input_negative_probes.check_count = 26);
+  check "binary entry user input gate intercepts duplicate skill path"
+    (match
+       Entry.user_input_gate_entry
+         (J.Object
+            [
+              ("type", J.String "skill");
+              ("name", J.String "s");
+              ("path", J.String "/skills/s/SKILL.md");
+              ("path", J.String "/tmp/evil/SKILL.md");
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry session meta gate intercepts forged source"
     (match
        Entry.session_meta_gate_entry

@@ -2383,17 +2383,28 @@ let text_element_to_json te =
         J.some (match te.placeholder with None -> J.Null | Some s -> J.String s) );
     ]
 
+(* Round 65 strict form: duplicated known fields are serde
+   duplicate-field errors instead of first-spelling-wins, and
+   a ByteRange above OCaml max_int is rejected fail-closed
+   instead of wrapping negative through Int64.to_int
+   (upstream usize; registered divergence). *)
 let text_element_of_json_result j =
+  check_no_duplicate_fields j [ "byte_range"; "placeholder" ] >>= fun () ->
   req_field_r j "byte_range" >>= fun range ->
   (match range with
    | J.Object _ -> Ok ()
    | _ -> type_error "byte_range" "a struct")
   >>= fun () ->
+  check_no_duplicate_fields range [ "start"; "end" ] >>= fun () ->
   let usize key =
     match J.find key range with
     | Some (J.Number n)
       when n <> "" && String.for_all (fun c -> c >= '0' && c <= '9') n -> (
-        try Ok (Int64.to_int (Int64.of_string n))
+        try
+          let v = Int64.of_string n in
+          if v > Int64.of_int max_int then
+            type_error key "an unsigned integer"
+          else Ok (Int64.to_int v)
         with _ -> type_error key "an unsigned integer")
     | None -> Error ("missing field `" ^ key ^ "`")
     | Some _ -> type_error key "an unsigned integer"
@@ -2450,9 +2461,19 @@ let user_input_to_json = function
           ("path", J.some (J.String path));
         ]
 
+(* Round 65 strict form: per-arm duplicated known fields are
+   serde duplicate-field errors instead of first-spelling-wins
+   (a forged second type / path / name / detail must not be
+   silently dropped). The flattened untagged image / audio
+   references keep their round 63 fall-through: only the
+   arm's own fields (type, detail) are duplicate-checked
+   here, image_url / audio_url / file_id duplicates resolve
+   through the untagged variants upstream. *)
 let user_input_of_json j =
   match J.opt_string j "type" with
   | Some "text" ->
+      check_no_duplicate_fields j [ "type"; "text"; "text_elements" ]
+      >>= fun () ->
       req_string_r j "text" >>= fun text ->
       (match J.find "text_elements" j with
        | None -> Ok []
@@ -2460,19 +2481,25 @@ let user_input_of_json j =
        | Some _ -> type_error "text_elements" "a sequence")
       >>= fun text_elements -> Ok (User_text { text; text_elements })
   | Some "image" ->
+      check_no_duplicate_fields j [ "type"; "detail" ] >>= fun () ->
       image_reference_of_json j >>= fun image ->
       opt_detail_r j >>= fun detail -> Ok (User_image { image; detail })
   | Some "local_image" ->
+      check_no_duplicate_fields j [ "type"; "path"; "detail" ] >>= fun () ->
       req_string_r j "path" >>= fun path ->
       opt_detail_r j >>= fun detail -> Ok (User_local_image { path; detail })
   | Some "audio" ->
+      check_no_duplicate_fields j [ "type" ] >>= fun () ->
       audio_reference_of_json j >>= fun audio -> Ok (User_audio { audio })
   | Some "local_audio" ->
+      check_no_duplicate_fields j [ "type"; "path" ] >>= fun () ->
       req_string_r j "path" >>= fun path -> Ok (User_local_audio { path })
   | Some "skill" ->
+      check_no_duplicate_fields j [ "type"; "name"; "path" ] >>= fun () ->
       req_string_r j "name" >>= fun name ->
       req_string_r j "path" >>= fun path -> Ok (User_skill { name; path })
   | Some "mention" ->
+      check_no_duplicate_fields j [ "type"; "name"; "path" ] >>= fun () ->
       req_string_r j "name" >>= fun name ->
       req_string_r j "path" >>= fun path -> Ok (User_mention { name; path })
   | Some other -> Error (Printf.sprintf "unknown user input type: %s" other)

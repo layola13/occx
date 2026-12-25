@@ -10189,3 +10189,53 @@ exactly the deviations above; runs CPU-starved by
 concurrent tracks and /tmp tmpfs pressure required TMPDIR
 under the workspace cache for the run as well). Remaining
 primary body occurrences 0 (unchanged).
+
+Round 65 (user input negative probes; primary occurrence
+already 0, unchanged): 26 new adversarial probes in the new
+sibling file codex_user_input_negative_probes.ml over the
+UserInput / TextElement wire (protocol/src/user_input.rs;
+flattened untagged ImageReference / AudioReference and
+ImageDetail from models.rs), each triggered valid and
+adversarial through the main path (Models.user_input_of_json,
+event_msg_of_json user_message for nested text_elements)
+plus the user_input_gate sub-path re-exported from the
+binary protocol entry; wiring registry 6 points, every
+registered point has a caller. First run: 3,065 ok /
+11 FAIL (10 probes + 1 binary-entry gate; the remaining
+16 probes and count pin passed), all real deviations
+verified against upstream user_input.rs / models.rs:
+(1) duplicate known fields let the first spelling win on
+every arm (type / text / text_elements / path / name /
+detail, element byte_range / placeholder, range start /
+end), so a forged second skill/mention path or arm tag
+was silently dropped instead of a serde duplicate-field
+error; (2) a ByteRange start at 2^62 wrapped to a negative
+OCaml int through Int64.to_int instead of being
+intercepted. All now strict serde-form errors in
+codex_models.ml: per-arm duplicate checks in
+user_input_of_json (flattened untagged reference fields
+keep the round 63 fall-through, only type/detail are
+arm-owned), duplicate checks in text_element_of_json_result
+and its byte_range interior, and a max_int bound on range
+offsets. Controls pin upstream defaults and degradations:
+text_elements / detail / placeholder absent or null,
+untagged duplicated-url fall-through to file_id, both url
+and file_id present resolving inline, unknown extra /
+duplicate unknown / other-arm fields ignored, start > end
+accepted (no ByteRange ordering constraint upstream),
+empty strings accepted. Registered divergence, not probed
+as upstream-accept: ByteRange is usize upstream but occx
+stores OCaml int, so offsets above max_int are rejected
+fail-closed. ococ overlap registered only; nothing reused.
+
+Selftest round 65: TMPDIR=~/workspace/.tmp-cache/protocol65
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol65/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,076 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,048 pre-round total: 26 probes + count pin + 1
+binary-entry gate; first pre-fix run 3,065 ok / 11 FAIL,
+exactly the deviations above; runs CPU-starved by
+concurrent tracks and /tmp tmpfs pressure required TMPDIR
+under the workspace cache for the run as well). Remaining
+primary body occurrences 0 (unchanged).
