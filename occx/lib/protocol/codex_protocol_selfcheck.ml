@@ -3743,6 +3743,19 @@ let () =
   check "collab end event negative probe count"
     (Codex_protocol.Codex_collab_end_event_negative_probes.check_count
      = 24);
+  List.iter
+    (fun (name, ok) -> check ("rollout item negative probe: " ^ name) ok)
+    Codex_protocol.Codex_rollout_item_negative_probes.checks;
+  check "rollout item negative probe count"
+    (Codex_protocol.Codex_rollout_item_negative_probes.check_count = 29);
+  check "binary entry rollout gate intercepts missing compacted message"
+    (match
+       Entry.rollout_item_gate_entry
+         (J.Object
+            [ ("type", J.String "compacted"); ("payload", J.Object []) ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry collab end gate intercepts missing spawn call id"
     (match
        Entry.collab_end_event_gate_entry

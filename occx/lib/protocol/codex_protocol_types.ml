@@ -5486,6 +5486,157 @@ let token_usage_info_of_json_result j =
       model_context_window;
     }
 
+(* Round 62 strict forms (rollout item payloads): required
+   fields and enum spellings are serde-strict on the rollout
+   main path, upstream serde(default) fields stay defaulted.
+   The lenient total decoders above fill fields only after
+   these pass, so identity is never fabricated and malformed
+   payloads are Errors instead of defaults / raises. *)
+let dynamic_function_spec_of_json_result j =
+  let ctx = "dynamic_tool_function_spec" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "name"; "description"; "inputSchema"; "outputSchema";
+        "deferLoading" ]
+  in
+  let* _ = req_string_field_r ctx j "name" in
+  let* _ = req_string_field_r ctx j "description" in
+  let* _ =
+    match J.find "inputSchema" j with
+    | None -> Error "dynamic_tool_function_spec: missing field `inputSchema`"
+    | Some _ -> Ok ()
+  in
+  let* _ =
+    match J.find "deferLoading" j with
+    | None -> Ok ()
+    | Some (J.Bool _) -> Ok ()
+    | Some _ -> Error "dynamic_tool_function_spec.deferLoading: expected bool"
+  in
+  Ok (dynamic_function_of_json j)
+
+let dynamic_tool_spec_of_json_result j =
+  match J.find "type" j with
+  | Some (J.String "function") ->
+      let* f = dynamic_function_spec_of_json_result j in
+      Ok (Dynamic_function f)
+  | Some (J.String "namespace") ->
+      let ctx = "dynamic_tool_namespace_spec" in
+      let* () =
+        no_duplicate_fields_r ctx j [ "type"; "name"; "description"; "tools" ]
+      in
+      let* _ = req_string_field_r ctx j "name" in
+      let* _ = req_string_field_r ctx j "description" in
+      let* () =
+        req_list_field_r ctx j "tools" (fun tool ->
+            match J.find "type" tool with
+            | Some (J.String "function") ->
+                let* _ = dynamic_function_spec_of_json_result tool in
+                Ok ()
+            | Some (J.String other) ->
+                Error
+                  (Printf.sprintf
+                     "dynamic_tool_namespace_spec.tools: unknown variant `%s`"
+                     other)
+            | _ ->
+                Error "dynamic_tool_namespace_spec.tools: missing field `type`")
+      in
+      dynamic_tool_spec_of_json j
+  | Some (J.String other) ->
+      Error (Printf.sprintf "unknown dynamic tool spec type: %s" other)
+  | Some _ -> Error "dynamic_tool_spec.type: expected string"
+  | None -> Error "dynamic_tool_spec: missing type"
+
+let inter_agent_communication_of_json_result j =
+  let ctx = "inter_agent_communication" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "id"; "author"; "recipient"; "other_recipients"; "content";
+        "encrypted_content"; "internal_chat_message_metadata_passthrough";
+        "trigger_turn"; "id_allocation" ]
+  in
+  let* _ = default_opt_string_field_r ctx j "id" in
+  let* author = req_string_field_r ctx j "author" in
+  let* _ = P.agent_path_of_string_result author in
+  let* recipient = req_string_field_r ctx j "recipient" in
+  let* _ = P.agent_path_of_string_result recipient in
+  let* () =
+    match J.find "other_recipients" j with
+    | None -> Ok ()
+    | Some (J.Array xs) ->
+        let rec go = function
+          | [] -> Ok ()
+          | J.String path :: rest -> (
+              match P.agent_path_of_string_result path with
+              | Ok _ -> go rest
+              | Error e -> Error e)
+          | _ :: _ ->
+              Error "inter_agent_communication.other_recipients: expected string array"
+        in
+        go xs
+    | Some _ ->
+        Error "inter_agent_communication.other_recipients: expected array"
+  in
+  let* _ = req_string_field_r ctx j "content" in
+  let* _ = default_opt_string_field_r ctx j "encrypted_content" in
+  let* () =
+    match J.find "internal_chat_message_metadata_passthrough" j with
+    | None | Some J.Null -> Ok ()
+    | Some (J.Object _ as v) -> (
+        match Models.passthrough_of_json_result v with
+        | Ok _ -> Ok ()
+        | Error e -> Error e)
+    | Some _ ->
+        Error
+          "inter_agent_communication.internal_chat_message_metadata_passthrough: expected object"
+  in
+  let* _ = req_bool_field_r ctx j "trigger_turn" in
+  inter_agent_communication_of_json j
+
+let token_usage_record_of_json_result j =
+  let ctx = "token_usage_record" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "thread_id"; "turn_id"; "session_id"; "root_turn_id"; "response_id";
+        "model"; "usage"; "turn_token_usage"; "thread_token_usage" ]
+  in
+  let* thread_id = req_string_field_r ctx j "thread_id" in
+  let* turn_id = req_string_field_r ctx j "turn_id" in
+  let* session_id = req_string_field_r ctx j "session_id" in
+  let* root_turn_id = req_string_field_r ctx j "root_turn_id" in
+  let* response_id = req_string_field_r ctx j "response_id" in
+  let* model = default_opt_string_field_r ctx j "model" in
+  let* usage = req_typed_field_r ctx j "usage" token_usage_of_json_result in
+  let* turn_token_usage =
+    req_typed_field_r ctx j "turn_token_usage" token_usage_of_json_result
+  in
+  let* thread_token_usage =
+    req_typed_field_r ctx j "thread_token_usage" token_usage_of_json_result
+  in
+  Ok
+    {
+      thread_id;
+      turn_id;
+      session_id;
+      root_turn_id;
+      response_id;
+      model;
+      usage;
+      turn_token_usage;
+      thread_token_usage;
+    }
+
+let world_state_item_of_json_result j =
+  let ctx = "world_state" in
+  let* () = no_duplicate_fields_r ctx j [ "full"; "state" ] in
+  let* full = req_bool_field_r ctx j "full" in
+  let* state =
+    match J.find "state" j with
+    | None -> Error "world_state: missing field `state`"
+    | Some (J.Object pairs) -> Ok pairs
+    | Some _ -> Error "world_state.state: expected object"
+  in
+  Ok { full; state }
+
 let rate_limit_window_of_json_result j =
   let ctx = "rate_limit_window" in
   let* () =

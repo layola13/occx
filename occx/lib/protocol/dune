@@ -122,6 +122,7 @@
   codex_thread_state_event_negative_probes
   codex_session_collab_event_negative_probes
   codex_collab_end_event_negative_probes
+  codex_rollout_item_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

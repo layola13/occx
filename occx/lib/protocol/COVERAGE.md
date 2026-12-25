@@ -9958,3 +9958,81 @@ binary-entry gate; first pre-fix run 2,943 ok / 17 FAIL,
 exactly the deviations above; runs CPU-starved by
 concurrent tracks). Remaining primary body occurrences
 0 (unchanged).
+
+Round 62 (rollout item negative probes; primary occurrence
+already 0, unchanged): 29 new adversarial probes in the new
+sibling file codex_rollout_item_negative_probes.ml over the
+rollout envelope above the event_msg arms closed in round
+61 (RolloutItemWire tag/payload, dynamic_tools_updated,
+inter_agent_communication(_metadata), compacted,
+token_usage_record, world_state, security_risk_score,
+retained_context, realtime_item, response_item metadata,
+event_msg rejected_audio_file_ids, RolloutLine envelope),
+each triggered valid and adversarial through
+rollout_item_of_json / decode_rollout_line (main path,
+rollout replay) plus the rollout_item_gate sub-path
+re-exported from the binary protocol entry; wiring registry
+12 points, every registered point has a caller. First run:
+2,964 ok / 27 FAIL (26 probes + the binary-entry gate; the
+3 controls / already-strict probes and count pin passed),
+all real deviations verified against upstream
+rollout_payload.rs / history lib.rs / protocol.rs /
+dynamic_tools.rs / security_risk.rs / retained_context.rs /
+realtime.rs: (1) a known tag without payload, or with a
+non-object payload, degraded to the forward-compat unknown
+item; (2) dynamic thread identity fabricated empty and
+malformed tool specs silently dropped, spec name /
+description / inputSchema fabricated, snake_case
+input_schema accepted where the wire is camelCase;
+(3) inter-agent trigger_turn defaulted false, author /
+recipient / content fabricated (missing identity raised
+Parse_error instead of returning Error), agent paths
+unvalidated, Option / passthrough fields cleared;
+(4) compacted message fabricated empty, replacement
+history / metadata cleared on wrong type, window_number /
+window ids / compaction_response_id cleared, malformed
+latest_token_usage_record dropped to None, checkpoint
+payloads raw-accepted, legacy numeric window_id cleared
+instead of filling window_number; (5) world_state full /
+state defaulted; (6) token-usage record identity raised
+instead of Error and the usage trio zeroed; (7) security /
+retained / realtime raw payloads accepted any shape;
+(8) response-item metadata raw-accepted, rejected audio
+ids dropped non-string elements; (9) duplicate known
+fields let the first spelling win, including the line
+timestamp / ordinal. All now strict serde-form errors via
+the rewritten rollout_item_of_json / compacted_item_of_json
+/ decode_rollout_line in codex_rollout.ml plus
+dynamic_tool_spec_of_json_result /
+inter_agent_communication_of_json_result /
+token_usage_record_of_json_result /
+world_state_item_of_json_result in codex_protocol_types.ml,
+also wired into the typed layer arms in
+codex_rollout_typed_payloads.ml (valid fixtures unchanged).
+Controls pin upstream defaults: compacted Option fields
+absent-or-null and the legacy numeric window_id,
+dynamic empty catalog, token-usage model default,
+security optional fields, response-item metadata
+absent-or-null, line ordinal absent-or-null, unknown extra
+fields ignored. Registered divergences, not probed: a
+truly unknown future tag stays Item_unknown in the rollout
+reader (the strict typed layer rejects it), session_meta /
+turn_context payload interiors keep their established
+minimal-fixture leniency (only the envelope object shape
+probed), thread ids are UUIDs upstream but the occx wire
+carries plain strings, the line images envelope stays
+raw-preserved, and checkpoint / retained flattened
+interiors validate shape on the main path with deep typing
+in the typed layer. ococ overlap registered only; nothing
+reused.
+
+Selftest round 62: TMPDIR=~/workspace/.tmp-cache/proto62
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+proto62/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+2,991 ok, 0 FAIL, "all self-checks passed" (+31 over the
+2,960 pre-round total: 29 probes + count pin +
+binary-entry gate; first pre-fix run 2,964 ok / 27 FAIL,
+exactly the deviations above; runs CPU-starved by
+concurrent tracks). Remaining primary body occurrences
+0 (unchanged).

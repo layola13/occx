@@ -85,67 +85,164 @@ let compacted_item_to_json c =
       ("resume_metadata", J.opt (fun v -> v) c.resume_metadata);
     ]
 
+(* Round 62 strict validators for the rollout envelope:
+   required fields are serde-strict on the main path,
+   upstream serde(default) Option fields stay absent-or-null,
+   and malformed payloads are Errors instead of fabricated /
+   cleared / dropped values. *)
+let ( let* ) = Result.bind
+
+let no_duplicate_fields_r ctx j keys =
+  match j with
+  | J.Object fields ->
+      let rec go = function
+        | [] -> Ok ()
+        | key :: rest ->
+            if List.length (List.filter (fun (k, _) -> k = key) fields) > 1
+            then Error (Printf.sprintf "%s: duplicate field `%s`" ctx key)
+            else go rest
+      in
+      go keys
+  | _ -> Error (Printf.sprintf "%s: expected object" ctx)
+
+let req_string_field_r ctx j key =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some (J.String s) -> Ok s
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let default_opt_string_field_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.String s) -> Ok (Some s)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let default_opt_object_field_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.Object _ as v) -> Ok (Some v)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected object" ctx key)
+
+let u64_of_json_r ctx = function
+  | J.Number text
+    when text <> ""
+         && String.for_all (fun c -> c >= '0' && c <= '9') text -> (
+      if String.length text > 20 || (String.length text = 20 && text > "18446744073709551615")
+      then Error (Printf.sprintf "%s: expected u64" ctx)
+      else
+        Ok
+          (String.fold_left
+             (fun acc c ->
+               Int64.add (Int64.mul acc 10L)
+                 (Int64.of_int (Char.code c - Char.code '0')))
+             0L text))
+  | _ -> Error (Printf.sprintf "%s: expected u64" ctx)
+
 let compacted_item_of_json j =
-  let replacement_history =
-    match J.opt_array j "replacement_history" with
-    | None -> Ok None
-    | Some xs -> (
+  let ctx = "compacted" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "message"; "replacement_history"; "replacement_history_metadata";
+        "guardian_history"; "retained_context"; "mcp_resource_origins";
+        "window_number"; "first_window_id"; "previous_window_id"; "window_id";
+        "compaction_response_id"; "latest_token_usage_record";
+        "resume_metadata" ]
+  in
+  let* message = req_string_field_r ctx j "message" in
+  let* replacement_history =
+    match J.find "replacement_history" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Array xs) -> (
         match Models.map_result Models.response_item_of_json xs with
         | Ok items -> Ok (Some items)
         | Error e -> Error e)
+    | Some _ -> Error "compacted.replacement_history: expected array"
   in
-  match replacement_history with
-  | Error e -> Error e
-  | Ok replacement_history ->
-      let metadata = J.opt_array j "replacement_history_metadata" in
-      (match (replacement_history, metadata) with
-       | Some items, Some meta when List.length items <> List.length meta ->
-           Error
-             (Printf.sprintf
-                "replacement_history_metadata has %d entries for %d history items"
-                (List.length meta) (List.length items))
-       | None, Some _ ->
-           Error "replacement_history_metadata requires replacement_history"
-       | _ ->
-           Ok
-             {
-               message = Option.value (J.opt_string j "message") ~default:"";
-               replacement_history;
-               replacement_history_metadata = metadata;
-               guardian_history =
-                 (match J.find "guardian_history" j with
-                  | Some J.Null | None -> None
-                  | some -> some);
-               retained_context =
-                 (match J.find "retained_context" j with
-                  | Some J.Null | None -> None
-                  | some -> some);
-               mcp_resource_origins =
-                 (match J.find "mcp_resource_origins" j with
-                  | Some J.Null | None -> None
-                  | some -> some);
-               window_number = J.opt_int64 j "window_number";
-               first_window_id =
-                 Option.bind (J.find "first_window_id" j)
-                   P.context_window_id_of_json;
-               previous_window_id =
-                 Option.bind (J.find "previous_window_id" j)
-                   P.context_window_id_of_json;
-               window_id =
-                 Option.bind (J.find "window_id" j) P.context_window_id_of_json;
-               compaction_response_id = J.opt_string j "compaction_response_id";
-               latest_token_usage_record =
-                 (match J.find "latest_token_usage_record" j with
-                  | Some (J.Object _ as r) -> (
-                      match Proto.token_usage_record_of_json r with
-                      | Ok v -> Some v
-                      | Error _ -> None)
-                  | _ -> None);
-               resume_metadata =
-                 (match J.find "resume_metadata" j with
-                  | Some J.Null | None -> None
-                  | some -> some);
-             })
+  let* replacement_history_metadata =
+    match J.find "replacement_history_metadata" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Array xs) ->
+        if List.for_all (function J.Object _ -> true | _ -> false) xs then
+          Ok (Some xs)
+        else Error "compacted.replacement_history_metadata: expected object array"
+    | Some _ -> Error "compacted.replacement_history_metadata: expected array"
+  in
+  let* () =
+    match (replacement_history, replacement_history_metadata) with
+    | Some items, Some meta when List.length items <> List.length meta ->
+        Error
+          (Printf.sprintf
+             "replacement_history_metadata has %d entries for %d history items"
+             (List.length meta) (List.length items))
+    | None, Some _ ->
+        Error "replacement_history_metadata requires replacement_history"
+    | _ -> Ok ()
+  in
+  let* guardian_history = default_opt_object_field_r ctx j "guardian_history" in
+  let* retained_context = default_opt_object_field_r ctx j "retained_context" in
+  let* mcp_resource_origins =
+    default_opt_object_field_r ctx j "mcp_resource_origins"
+  in
+  let* window_number =
+    match J.find "window_number" j with
+    | None | Some J.Null -> Ok None
+    | Some v ->
+        let* n = u64_of_json_r "compacted.window_number" v in
+        Ok (Some n)
+  in
+  let window_id_field key =
+    match J.find key j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match P.context_window_id_of_json v with
+        | Some id -> Ok (Some id)
+        | None -> Error (Printf.sprintf "compacted.%s: expected window id" key))
+  in
+  let* first_window_id = window_id_field "first_window_id" in
+  let* previous_window_id = window_id_field "previous_window_id" in
+  (* window_id is untagged upstream: a number is the legacy
+     window number and fills window_number when absent. *)
+  let* window_number, window_id =
+    match J.find "window_id" j with
+    | None | Some J.Null -> Ok (window_number, None)
+    | Some (J.Number _ as v) ->
+        let* legacy = u64_of_json_r "compacted.window_id" v in
+        Ok
+          ( (match window_number with Some _ -> window_number | None -> Some legacy),
+            None )
+    | Some v -> (
+        match P.context_window_id_of_json v with
+        | Some id -> Ok (window_number, Some id)
+        | None -> Error "compacted.window_id: expected window id")
+  in
+  let* compaction_response_id =
+    default_opt_string_field_r ctx j "compaction_response_id"
+  in
+  let* latest_token_usage_record =
+    match J.find "latest_token_usage_record" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match Proto.token_usage_record_of_json_result v with
+        | Ok record -> Ok (Some record)
+        | Error e -> Error e)
+  in
+  let* resume_metadata = default_opt_object_field_r ctx j "resume_metadata" in
+  Ok
+    {
+      message;
+      replacement_history;
+      replacement_history_metadata;
+      guardian_history;
+      retained_context;
+      mcp_resource_origins;
+      window_number;
+      first_window_id;
+      previous_window_id;
+      window_id;
+      compaction_response_id;
+      latest_token_usage_record;
+      resume_metadata;
+    }
 
 (* ---------- RolloutItem (history/src/lib.rs, 13 variants;
    wire: rollout_payload.rs RolloutItemWire tag="type" snake_case) ---------- *)
@@ -268,96 +365,251 @@ let rollout_item_to_json = function
   | Item_realtime_item payload -> tagged "realtime_item" [ ("payload", J.some payload) ]
   | Item_unknown raw -> raw
 
-let rollout_item_of_json j =
-  let payload = J.find "payload" j in
-  match (J.opt_string j "type", payload) with
-  | Some "session_meta", Some p -> (
-      match Proto.session_meta_line_of_json p with
-      | Ok line -> Ok (Item_session_meta line)
-      | Error e -> Error e)
-  | Some "dynamic_tools_updated", Some p ->
-      Ok
-        (Item_dynamic_tools_updated
-           {
-             thread_id = Option.value (J.opt_string p "thread_id") ~default:"";
-             tools =
-               List.filter_map
-                 (fun x ->
-                   match Proto.dynamic_tool_spec_of_json x with
-                   | Ok v -> Some v
-                   | Error _ -> None)
-                 (J.array_or p "tools");
-           })
-  | Some "response_item", Some p -> (
-      match Models.response_item_of_json p with
-      | Ok item ->
-          Ok
-            (Item_response_item
-               {
-                 item;
-                 metadata =
-                   (match J.find "metadata" j with
-                    | Some J.Null | None -> None
-                    | some -> some);
-               })
-      | Error e -> Error e)
-  | Some "inter_agent_communication", Some p -> (
-      match Proto.inter_agent_communication_of_json p with
-      | Ok c -> Ok (Item_inter_agent_communication c)
-      | Error e -> Error e)
-  | Some "inter_agent_communication_metadata", Some p ->
-      Ok
-        (Item_inter_agent_communication_metadata
-           { trigger_turn = J.bool_or p "trigger_turn" false })
-  | Some "compacted", Some p -> (
-      match compacted_item_of_json p with
-      | Ok c -> Ok (Item_compacted c)
-      | Error e -> Error e)
-  | Some "turn_context", Some p -> (
-      match Proto.turn_context_item_of_json p with
-      | Ok t -> Ok (Item_turn_context t)
-      | Error e -> Error e)
-  | Some "token_usage_record", Some p -> (
-      match Proto.token_usage_record_of_json p with
-      | Ok r -> Ok (Item_token_usage_record r)
-      | Error e -> Error e)
-  | Some "world_state", Some p -> (
-      match Proto.world_state_item_of_json p with
-      | Ok w -> Ok (Item_world_state w)
-      | Error e -> Error e)
-  | Some "security_risk_score", Some p -> Ok (Item_security_risk_score p)
-  | Some "retained_context", Some p -> Ok (Item_retained_context p)
-  | Some "event_msg", Some p -> (
-      (* extract rejected_audio_file_ids from payload.error if present *)
-      let rejected, p =
-        match p with
-        | J.Object fields -> (
-            match List.assoc_opt "error" fields with
-            | Some (J.Object err_fields) -> (
-                match List.assoc_opt "rejected_audio_file_ids" err_fields with
-                | Some (J.Array xs) ->
-                    let ids = List.filter_map J.as_string xs in
-                    let err =
-                      J.Object
-                        (List.filter
-                           (fun (k, _) -> k <> "rejected_audio_file_ids")
-                           err_fields)
-                    in
-                    ( ids,
-                      J.Object
-                        (List.map
-                           (fun (k, v) -> if k = "error" then (k, err) else (k, v))
-                           fields) )
-                | _ -> ([], p))
-            | _ -> ([], p))
-        | _ -> ([], p)
+let known_rollout_tags =
+  [
+    "session_meta"; "dynamic_tools_updated"; "response_item";
+    "inter_agent_communication"; "inter_agent_communication_metadata";
+    "compacted"; "turn_context"; "token_usage_record"; "world_state";
+    "security_risk_score"; "retained_context"; "event_msg"; "realtime_item";
+  ]
+
+(* SecurityRiskScore (security_risk.rs): scores is a required
+   BTreeMap<String, f64>; call_id / sampled_at are serde
+   defaults, sampled_at an RFC3339 timestamp. The payload
+   stays raw in the envelope; only its shape is validated. *)
+let security_risk_score_payload_r p =
+  let ctx = "security_risk_score" in
+  let* () =
+    no_duplicate_fields_r ctx p [ "scores"; "call_id"; "action"; "sampled_at" ]
+  in
+  let* () =
+    match J.find "scores" p with
+    | None -> Error "security_risk_score: missing field `scores`"
+    | Some (J.Object pairs) ->
+        if
+          List.for_all
+            (fun (_, v) -> match v with J.Number _ -> true | _ -> false)
+            pairs
+        then Ok ()
+        else Error "security_risk_score.scores: expected number map"
+    | Some _ -> Error "security_risk_score.scores: expected object"
+  in
+  let* _ = default_opt_string_field_r ctx p "call_id" in
+  let* sampled_at = default_opt_string_field_r ctx p "sampled_at" in
+  match sampled_at with
+  | None -> Ok ()
+  | Some ts ->
+      let n = String.length ts in
+      let digit i = i < n && ts.[i] >= '0' && ts.[i] <= '9' in
+      if
+        n >= 20 && digit 0 && digit 1 && digit 2 && digit 3 && ts.[4] = '-'
+        && digit 5 && digit 6 && ts.[7] = '-' && digit 8 && digit 9
+        && (ts.[10] = 'T' || ts.[10] = 't') && digit 11 && digit 12
+        && ts.[13] = ':' && digit 14 && digit 15 && ts.[16] = ':' && digit 17
+        && digit 18
+      then Ok ()
+      else
+        Error
+          (Printf.sprintf
+             "invalid value: string \"%s\", expected RFC 3339 date-time" ts)
+
+(* RetainedContextEvent (retained_context.rs): internally
+   tagged; accepted_file_audio evidence is fully typed here,
+   the flattened verified / delivered arms validate their
+   acceptance_order (deep shape in the typed layer). *)
+let retained_context_payload_r p =
+  let ctx = "retained_context" in
+  match J.find "type" p with
+  | Some (J.String "accepted_file_audio") ->
+      let* () = no_duplicate_fields_r ctx p [ "type"; "evidence" ] in
+      let* evidence =
+        match J.find "evidence" p with
+        | None -> Error "retained_context: missing field `evidence`"
+        | Some (J.Object _ as v) -> Ok v
+        | Some _ -> Error "retained_context.evidence: expected object"
       in
-      match Proto.event_msg_of_json p with
-      | Ok event -> Ok (Item_event_msg { event; rejected_audio_file_ids = rejected })
-      | Error e -> Error e)
-  | Some "realtime_item", Some p -> Ok (Item_realtime_item p)
-  | Some _, _ -> Ok (Item_unknown j)
-  | None, _ -> Error "rollout item: missing type"
+      let* () =
+        no_duplicate_fields_r "accepted_file_audio" evidence
+          [ "turn_id"; "model"; "provider"; "file_ids" ]
+      in
+      let* _ = req_string_field_r "accepted_file_audio" evidence "turn_id" in
+      let* _ = req_string_field_r "accepted_file_audio" evidence "model" in
+      let* _ = req_string_field_r "accepted_file_audio" evidence "provider" in
+      (match J.find "file_ids" evidence with
+       | None -> Error "accepted_file_audio: missing field `file_ids`"
+       | Some (J.Array xs) ->
+           if List.for_all (function J.String _ -> true | _ -> false) xs then
+             Ok ()
+           else Error "accepted_file_audio.file_ids: expected string array"
+       | Some _ -> Error "accepted_file_audio.file_ids: expected array")
+  | Some (J.String "verified_answer") -> (
+      match J.find "acceptance_order" p with
+      | None | Some J.Null -> Ok ()
+      | Some v ->
+          let* _ = u64_of_json_r "retained_context.acceptance_order" v in
+          Ok ())
+  | Some (J.String "delivered_assistant_message") -> (
+      match J.find "acceptance_order" p with
+      | None -> Error "retained_context: missing field `acceptance_order`"
+      | Some v ->
+          let* _ = u64_of_json_r "retained_context.acceptance_order" v in
+          Ok ())
+  | Some (J.String other) ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `accepted_file_audio`, \
+            `verified_answer`, `delivered_assistant_message`"
+           other)
+  | Some _ -> Error "retained_context.type: expected string"
+  | None -> Error "retained_context: missing field `type`"
+
+let rollout_item_of_json j =
+  match j with
+  | J.Object _ -> (
+      let* () =
+        no_duplicate_fields_r "rollout_item" j [ "type"; "payload"; "metadata" ]
+      in
+      match J.find "type" j with
+      | None -> Error "rollout item: missing type"
+      | Some (J.String tag) when not (List.mem tag known_rollout_tags) ->
+          (* forward-compat: preserve whole object *)
+          Ok (Item_unknown j)
+      | Some (J.String tag) -> (
+          let* payload =
+            match J.find "payload" j with
+            | None ->
+                Error (Printf.sprintf "rollout_item: missing field `payload`")
+            | Some (J.Object _ as p) -> Ok p
+            | Some _ -> Error "rollout_item.payload: expected object"
+          in
+          match tag with
+          | "session_meta" -> (
+              match Proto.session_meta_line_of_json payload with
+              | Ok line -> Ok (Item_session_meta line)
+              | Error e -> Error e)
+          | "dynamic_tools_updated" ->
+              let ctx = "dynamic_tools_updated" in
+              let* () =
+                no_duplicate_fields_r ctx payload [ "thread_id"; "tools" ]
+              in
+              let* thread_id = req_string_field_r ctx payload "thread_id" in
+              let* tools =
+                match J.find "tools" payload with
+                | None -> Error "dynamic_tools_updated: missing field `tools`"
+                | Some (J.Array xs) ->
+                    Models.map_result Proto.dynamic_tool_spec_of_json_result xs
+                | Some _ -> Error "dynamic_tools_updated.tools: expected array"
+              in
+              Ok (Item_dynamic_tools_updated { thread_id; tools })
+          | "response_item" -> (
+              let* metadata = default_opt_object_field_r "rollout_item" j "metadata" in
+              match Models.response_item_of_json payload with
+              | Ok item -> Ok (Item_response_item { item; metadata })
+              | Error e -> Error e)
+          | "inter_agent_communication" -> (
+              match Proto.inter_agent_communication_of_json_result payload with
+              | Ok c -> Ok (Item_inter_agent_communication c)
+              | Error e -> Error e)
+          | "inter_agent_communication_metadata" ->
+              let ctx = "inter_agent_communication_metadata" in
+              let* () = no_duplicate_fields_r ctx payload [ "trigger_turn" ] in
+              (match J.find "trigger_turn" payload with
+               | None ->
+                   Error
+                     "inter_agent_communication_metadata: missing field \
+                      `trigger_turn`"
+               | Some (J.Bool trigger_turn) ->
+                   Ok (Item_inter_agent_communication_metadata { trigger_turn })
+               | Some _ ->
+                   Error
+                     "inter_agent_communication_metadata.trigger_turn: \
+                      expected bool")
+          | "compacted" -> (
+              match compacted_item_of_json payload with
+              | Ok c -> Ok (Item_compacted c)
+              | Error e -> Error e)
+          | "turn_context" -> (
+              match Proto.turn_context_item_of_json payload with
+              | Ok t -> Ok (Item_turn_context t)
+              | Error e -> Error e)
+          | "token_usage_record" -> (
+              match Proto.token_usage_record_of_json_result payload with
+              | Ok r -> Ok (Item_token_usage_record r)
+              | Error e -> Error e)
+          | "world_state" -> (
+              match Proto.world_state_item_of_json_result payload with
+              | Ok w -> Ok (Item_world_state w)
+              | Error e -> Error e)
+          | "security_risk_score" ->
+              let* () = security_risk_score_payload_r payload in
+              Ok (Item_security_risk_score payload)
+          | "retained_context" ->
+              let* () = retained_context_payload_r payload in
+              Ok (Item_retained_context payload)
+          | "event_msg" -> (
+              (* rejected_audio_file_ids is extracted (and typed)
+                 only for a failed TurnComplete upstream; other
+                 events forward the field into the error object. *)
+              let is_turn_complete =
+                match J.find "type" payload with
+                | Some (J.String ("task_complete" | "turn_complete")) -> true
+                | _ -> false
+              in
+              let* rejected, payload =
+                if not is_turn_complete then Ok ([], payload)
+                else
+                  match payload with
+                  | J.Object fields -> (
+                      match List.assoc_opt "error" fields with
+                      | Some (J.Object err_fields) -> (
+                          match
+                            List.assoc_opt "rejected_audio_file_ids" err_fields
+                          with
+                          | None -> Ok ([], payload)
+                          | Some (J.Array xs) ->
+                              if
+                                List.for_all
+                                  (function J.String _ -> true | _ -> false)
+                                  xs
+                              then
+                                let ids = List.filter_map J.as_string xs in
+                                let err =
+                                  J.Object
+                                    (List.filter
+                                       (fun (k, _) ->
+                                         k <> "rejected_audio_file_ids")
+                                       err_fields)
+                                in
+                                Ok
+                                  ( ids,
+                                    J.Object
+                                      (List.map
+                                         (fun (k, v) ->
+                                           if k = "error" then (k, err)
+                                           else (k, v))
+                                         fields) )
+                              else
+                                Error
+                                  "event_msg.error.rejected_audio_file_ids: \
+                                   expected string array"
+                          | Some _ ->
+                              Error
+                                "event_msg.error.rejected_audio_file_ids: \
+                                 expected array")
+                      | _ -> Ok ([], payload))
+                  | _ -> Ok ([], payload)
+              in
+              match Proto.event_msg_of_json payload with
+              | Ok event ->
+                  Ok (Item_event_msg { event; rejected_audio_file_ids = rejected })
+              | Error e -> Error e)
+          | "realtime_item" -> (
+              match P.realtime_item_of_json payload with
+              | Ok _ -> Ok (Item_realtime_item payload)
+              | Error e -> Error e)
+          | _ -> Error "unreachable rollout variant")
+      | Some _ -> Error "rollout item: type expected string")
+  | _ -> Error "rollout item must be a JSON object"
 
 (* parse_rollout_item (rollout/src/lib.rs): item without line envelope *)
 let parse_rollout_item json =
@@ -425,6 +677,12 @@ let rollout_line_to_string line = J.to_string (rollout_line_to_json line)
 (* upstream decode_rollout_line error wording *)
 let decode_rollout_line = function
   | J.Object fields -> (
+      let duplicate key =
+        List.length (List.filter (fun (k, _) -> k = key) fields) > 1
+      in
+      if duplicate "timestamp" || duplicate "ordinal" || duplicate "images"
+      then Error "rollout line: duplicate field"
+      else
       let get k = List.assoc_opt k fields in
       match get "timestamp" with
       | None -> Error "missing field `timestamp`"

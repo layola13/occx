@@ -1352,7 +1352,7 @@ let compacted_item_typed_of_json j =
   in
   let* cit_latest_token_usage_record =
     opt_field fields "latest_token_usage_record" (fun v ->
-        Proto.token_usage_record_of_json v)
+        Proto.token_usage_record_of_json_result v)
   in
   let* cit_resume_metadata =
     opt_field fields "resume_metadata" (fun v ->
@@ -1599,7 +1599,7 @@ let rollout_item_typed_of_json j =
         let* thread_id = as_string_strict thread_json in
         let* tools_json = req_field payload_fields "tools" in
         let* tools_array = as_array_strict tools_json in
-        let* tools = map_result Proto.dynamic_tool_spec_of_json tools_array in
+        let* tools = map_result Proto.dynamic_tool_spec_of_json_result tools_array in
         Ok (Typed_dynamic_tools_updated { thread_id; tools })
     | "response_item" ->
         let* rie_item, rie_id_allocation = item_payload_of_json payload in
@@ -1630,7 +1630,7 @@ let rollout_item_typed_of_json j =
           J.Object
             (List.filter (fun (k, _) -> k <> "id_allocation") payload_fields)
         in
-        let* communication = Proto.inter_agent_communication_of_json stripped in
+        let* communication = Proto.inter_agent_communication_of_json_result stripped in
         (* ItemPayload: allocation reattaches only beside an id. *)
         let id_allocation =
           match communication.Proto.id with
@@ -1650,10 +1650,10 @@ let rollout_item_typed_of_json j =
         let* context = Proto.turn_context_item_of_json payload in
         Ok (Typed_turn_context context)
     | "token_usage_record" ->
-        let* record = Proto.token_usage_record_of_json payload in
+        let* record = Proto.token_usage_record_of_json_result payload in
         Ok (Typed_token_usage_record record)
     | "world_state" ->
-        let* world = Proto.world_state_item_of_json payload in
+        let* world = Proto.world_state_item_of_json_result payload in
         Ok (Typed_world_state world)
     | "retained_context" ->
         let* event = retained_context_event_strict_of_json payload in
