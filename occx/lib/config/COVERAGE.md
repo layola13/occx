@@ -7656,3 +7656,64 @@ Number Debug for exponent-range f64 follows ryu_format_finite
 rather than a fresh crate golden; async transport / OAuth
 session manager / production-loader timing stay with their
 owning tracks.
+
+## Completeness deepening round 40 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: secrets sanitizer Unicode semantics
+(secrets/src/sanitizer.rs, the feature_configs module's registered
+byte-approximation long-tail item).  73 new exact pins in one new
+check (42 redact_secrets, 31 redact_command_history).
+
+Production fixes from the deepened pins:
+- The sanitizer scanners approximated regex-crate \b/\w at byte
+  level (every non-ASCII byte a word byte), \s as ASCII minus VT,
+  (?i) as ASCII-only, and counted the assignment value repetition
+  in bytes.  They now run over codepoints (strict UTF-8 decode,
+  invalid bytes neither word nor space) with rl_is_word /
+  rl_is_space / rl_fold from Codex_config_mcp: \w is Alphabetic +
+  M + Nd + Pc + Join_Control (combining marks and ZWJ are word,
+  symbols/NBSP are boundary neighbours), \s is White_Space (VT,
+  NEL, NBSP, U+2028, U+3000 included) for the assignment
+  separators, URL userinfo scheme/segment/tail and the
+  split_whitespace gate, (?i) is Unicode simple case folding
+  (Kelvin sign matches k, long s matches s, in keywords and in
+  command-assignment [a-z] segments, advancing by the fold
+  letter's byte width), and the secret-assignment value
+  repetition counts chars, not bytes (7 CJK chars no longer
+  redact, 8 do).  precision21_remaining_long_tail drops the
+  sanitizer item.
+
+ococ overlap registration (registration only, no linking):
+no verified ococ counterpart for the secrets sanitizer or the
+regex-crate Unicode classes; the in-track regex_lite tables were
+reused.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune build/runtest
+-j 2; waited out another track's build lock): config_test 254,
+upstream 147 (146 consistent / 1 drift / 0 blocked),
+requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: duplicate keys in a programmatically built
+raw table are not modeled as serde duplicate-field errors; the
+datetime Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; BTreeMap-valued fields
+other than application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; PathBuf Debug for non-UTF8 paths (byte \xNN escapes)
+is not modeled -- the shared spelling assumes valid UTF-8, as
+String fields guarantee; the grapheme-extend table is Unicode
+15.1.0 while the Rust std table tracks its toolchain's Unicode
+version, so codepoints added after 15.1 may differ; serde_json
+Number Debug for exponent-range f64 follows ryu_format_finite
+rather than a fresh crate golden; async transport / OAuth
+session manager / production-loader timing stay with their
+owning tracks.

@@ -7381,5 +7381,130 @@ all "inv" (fun src -> err src = gateway_err)
      && (match Hooks.decode_managed_hooks_requirements_toml (parse_exn "managed_dir = '/m'\n") with Ok m -> Hooks.managed_hooks_debug m | Error e -> e)
         = "ManagedHooksRequirementsToml { managed_dir: Some(\"/m\"), windows_managed_dir: None, hooks: HookEventsToml { pre_model_request: [], post_model_request: [], pre_tool_use: [], permission_request: [], post_tool_use: [], pre_compact: [], post_compact: [], session_start: [], session_end: [], user_prompt_submit: [], subagent_start: [], subagent_stop: [], stop: [], interrupt: [] } }");
 
+  (* round 40: secrets sanitizer Unicode本体 (secrets/src/
+     sanitizer.rs).  The scanners approximated regex crate
+     \b/\w/\s at byte level (every non-ASCII byte a word
+     byte, \s ASCII-only minus VT, (?i) ASCII-only, value
+     length in bytes); they now run over codepoints with
+     rl_is_word / rl_is_space / rl_fold: symbols and NBSP
+     are non-word boundary neighbours, combining marks
+     and ZWJ are word, White_Space (VT/NEL/NBSP/U+2028/
+     U+3000) is \s and split_whitespace, Kelvin/long-s
+     fold into keywords and [a-z] segments, and
+     the value repetition counts chars.  73 exact pins. *)
+  check "round40 sanitizer unicode word space fold"
+    (let rs = FeatureConfigs.redact_secrets21 in
+     let rc = FeatureConfigs.redact_command_history21 in
+     let a15 = String.make 15 'a' in
+     let a16 = String.make 16 'a' in
+     let a19 = String.make 19 'a' in
+     let a20 = String.make 20 'a' in
+     let akia = "AKIA" ^ String.make 16 'A' in
+     let cjk7 =
+       "\u{5b57}\u{5b57}\u{5b57}\u{5b57}\u{5b57}\u{5b57}\u{5b57}"
+     in
+     true
+     && rs ("\u{20ac}Bearer " ^ a16)
+        = "\u{20ac}Bearer [REDACTED_SECRET]"
+     && rs ("\u{e9}Bearer " ^ a16) = "\u{e9}Bearer " ^ a16
+     && rs ("\u{301}Bearer " ^ a16) = "\u{301}Bearer " ^ a16
+     && rs ("\u{200d}Bearer " ^ a16) = "\u{200d}Bearer " ^ a16
+     && rs ("\u{a0}Bearer " ^ a16)
+        = "\u{a0}Bearer [REDACTED_SECRET]"
+     && rs ("Bearer " ^ a15 ^ "\u{212a}")
+        = "Bearer " ^ a15 ^ "\u{212a}"
+     && rs ("Bearer " ^ a16 ^ "\u{212a}")
+        = "Bearer [REDACTED_SECRET]\u{212a}"
+     && rs ("Bearer\u{a0}" ^ a16) = "Bearer\u{a0}" ^ a16
+     && rs ("Bearer\u{3000}" ^ a16) = "Bearer\u{3000}" ^ a16
+     && rs ("Bearer " ^ a16 ^ "==") = "Bearer [REDACTED_SECRET]"
+     && rs ("Bearer " ^ a15 ^ "=") = "Bearer " ^ a15 ^ "="
+     && rs ("\u{20ac}" ^ akia) = "\u{20ac}[REDACTED_SECRET]"
+     && rs (akia ^ "\u{20ac}") = "[REDACTED_SECRET]\u{20ac}"
+     && rs (akia ^ "\u{e9}") = akia ^ "\u{e9}"
+     && rs ("\u{e9}" ^ akia) = "\u{e9}" ^ akia
+     && rs (akia ^ "\u{301}") = akia ^ "\u{301}"
+     && rs (akia ^ "\u{200d}") = akia ^ "\u{200d}"
+     && rs (akia ^ "\u{a0}") = "[REDACTED_SECRET]\u{a0}"
+     && rs "\u{17f}ecret=abcdefgh"
+        = "\u{17f}ecret=[REDACTED_SECRET]"
+     && rs "api\u{212a}ey=abcdefgh"
+        = "api\u{212a}ey=[REDACTED_SECRET]"
+     && rs "to\u{212a}en: abcdefgh"
+        = "to\u{212a}en: [REDACTED_SECRET]"
+     && rs "pa\u{17f}\u{17f}word=abcdefgh"
+        = "pa\u{17f}\u{17f}word=[REDACTED_SECRET]"
+     && rs "secret\u{a0}= abcdefgh"
+        = "secret\u{a0}= [REDACTED_SECRET]"
+     && rs "secret=abcdefg\u{a0}hij" = "secret=abcdefg\u{a0}hij"
+     && rs "secret=abcdefgh\u{a0}ij"
+        = "secret=[REDACTED_SECRET]\u{a0}ij"
+     && rs ("secret=" ^ cjk7) = "secret=" ^ cjk7
+     && rs ("secret=" ^ cjk7 ^ "\u{5b57}")
+        = "secret=[REDACTED_SECRET]"
+     && rs "secret=\011abcdefgh" = "secret=\011[REDACTED_SECRET]"
+     && rs "secret=\u{85}abcdefgh"
+        = "secret=\u{85}[REDACTED_SECRET]"
+     && rs "secret=\u{2028}abcdefgh"
+        = "secret=\u{2028}[REDACTED_SECRET]"
+     && rs "secret=\u{200b}abcdefgh" = "secret=[REDACTED_SECRET]"
+     && rs "\u{20ac}secret=abcdefgh"
+        = "\u{20ac}secret=[REDACTED_SECRET]"
+     && rs "\u{e9}secret=abcdefgh" = "\u{e9}secret=abcdefgh"
+     && rs "secret\u{e9}=abcdefgh" = "secret\u{e9}=abcdefgh"
+     && rs "SECRET=abcdefgh" = "SECRET=[REDACTED_SECRET]"
+     && rs "api-key=abcdefgh" = "api-key=[REDACTED_SECRET]"
+     && rs "api_key=abcdefgh" = "api_key=[REDACTED_SECRET]"
+     && rs "apikey=abcdefgh" = "apikey=[REDACTED_SECRET]"
+     && rs "token='abcdefgh'" = "token='[REDACTED_SECRET]'"
+     && rs ("sk-" ^ a20) = "[REDACTED_SECRET]"
+     && rs ("sk-" ^ a19) = "sk-" ^ a19
+     && rs ("xsk-" ^ a20) = "x[REDACTED_SECRET]"
+     && rc "--token\u{a0}abc" = "[REDACTED_SECRET]"
+     && rc "--api-key\u{3000}x" = "[REDACTED_SECRET]"
+     && rc "--token\011x" = "[REDACTED_SECRET]"
+     && rc "curl\u{a0}-u user:pass" = "[REDACTED_SECRET]"
+     && rc "\u{e9}\u{e9}://user:pass@host/path"
+        = "[REDACTED_SECRET]"
+     && rc "\u{20ac}://user:pass@host"
+        = "\u{20ac}://user:pass@host"
+     && rc "https://user:pass@host\u{a0}rest"
+        = "[REDACTED_SECRET]\u{a0}rest"
+     && rc "https://user\u{a0}@host" = "https://user\u{a0}@host"
+     && rc ("\u{20ac}sk-" ^ a20) = "\u{20ac}[REDACTED_SECRET]"
+     && rc ("\u{e9}sk-" ^ a20) = "\u{e9}sk-" ^ a20
+     && rc ("\\nsk-" ^ a20) = "\\n[REDACTED_SECRET]"
+     && rc ("\u{20ac}github_pat_" ^ a20)
+        = "\u{20ac}[REDACTED_SECRET]"
+     && rc ("ghp_" ^ a20) = "[REDACTED_SECRET]"
+     && rc ("ghx_" ^ a20) = "ghx_" ^ a20
+     && rc "\u{17f}ecret=hello world"
+        = "\u{17f}ecret=[REDACTED_SECRET]"
+     && rc "foo_\u{17f}ecret=hello"
+        = "foo_\u{17f}ecret=[REDACTED_SECRET]"
+     && rc "foo\u{212a}_secret=hello"
+        = "foo\u{212a}_secret=[REDACTED_SECRET]"
+     && rc "secret=\u{a0}hello world"
+        = "secret=\u{a0}[REDACTED_SECRET]"
+     && rc "secret=\011hello" = "secret=\011[REDACTED_SECRET]"
+     && rc "secret\"=hello" = "secret\"=[REDACTED_SECRET]"
+     && rc "secret = hello" = "secret = [REDACTED_SECRET]"
+     && rc "secret\u{a0}= hello" = "secret\u{a0}= hello"
+     && rc "my_api_key=hello" = "my_api_key=[REDACTED_SECRET]"
+     && rc "pgpassword=hello" = "pgpassword=[REDACTED_SECRET]"
+     && rc "_auth=hello" = "_auth=[REDACTED_SECRET]"
+     && rc ("auth" ^ "token=hello world")
+        = "auth" ^ "token=[REDACTED_SECRET]"
+     && rc "secret_access_key=hello"
+        = "secret_access_key=[REDACTED_SECRET]"
+     && rc ("\u{20ac}Bearer " ^ a16)
+        = "\u{20ac}Bearer [REDACTED_SECRET]"
+     && rc ("\u{20ac}" ^ akia) = "\u{20ac}[REDACTED_SECRET]"
+     && rc "secret=hello\nnext line"
+        = "secret=[REDACTED_SECRET]\nnext line"
+     && rc "secret=hello\r\nnext"
+        = "secret=[REDACTED_SECRET]\r\nnext");
+
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

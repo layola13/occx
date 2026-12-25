@@ -44,9 +44,10 @@
      prefix / assignment-to-end-of-line matcher with
      escape+assignment capture preservation) as hand
      scanners over the transcribed patterns; regex
-     crate Unicode \b/\w approximated at byte level
-     (non-ASCII bytes count as word bytes), pending
-     crate capture registered in the goldens module.
+     crate Unicode \b/\w/\s and (?i) simple case
+     folding are本体 over codepoints (round 40:
+     rl_is_word / rl_is_space / rl_fold from
+     Codex_config_mcp, the regex_lite tables).
    - install-context/src/lib.rs (376 lines):
      CodexPackageLayout::from_exe (bin / resources /
      MacOS bundle arms, WinGet metadata arm on
@@ -606,22 +607,114 @@ let credential_provider_config21_fields =
 
 (* ---------- secrets sanitizer ---------- *)
 
-let is_word21 c =
-  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-  || (c >= '0' && c <= '9') || c = '_' || Char.code c >= 0x80
-
+(* Byte-level whitespace, kept only for the JSON-ish
+   package-manifest scan below; the sanitizer scanners
+   work over codepoints (round 40). *)
 let is_space21 c =
   c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\012'
 
+(* Strict UTF-8 decode at byte [i]: (codepoint, width),
+   or (-1, 1) for an invalid byte / truncated or
+   overlong / surrogate sequence.  Upstream input is a
+   Rust String, hence always valid UTF-8; invalid bytes
+   here are simply neither word nor space, and no
+   keyword letter can start inside a multi-byte
+   sequence, so the byte-wise replace_all scan below
+   only ever claims matches at char boundaries. *)
+let decode_cp21 s i =
+  let n = String.length s in
+  if i < 0 || i >= n then (-1, 1)
+  else
+    let b j = Char.code s.[j] in
+    let cont j lo hi = j < n && b j >= lo && b j <= hi in
+    let b0 = b i in
+    if b0 < 0x80 then (b0, 1)
+    else if b0 >= 0xc2 && b0 <= 0xdf && cont (i + 1) 0x80 0xbf then
+      (((b0 land 0x1f) lsl 6) lor (b (i + 1) land 0x3f), 2)
+    else if
+      b0 >= 0xe0 && b0 <= 0xef
+      && cont (i + 1)
+           (if b0 = 0xe0 then 0xa0 else 0x80)
+           (if b0 = 0xed then 0x9f else 0xbf)
+      && cont (i + 2) 0x80 0xbf
+    then
+      ( ((b0 land 0x0f) lsl 12)
+        lor ((b (i + 1) land 0x3f) lsl 6)
+        lor (b (i + 2) land 0x3f),
+        3 )
+    else if
+      b0 >= 0xf0 && b0 <= 0xf4
+      && cont (i + 1)
+           (if b0 = 0xf0 then 0x90 else 0x80)
+           (if b0 = 0xf4 then 0x8f else 0xbf)
+      && cont (i + 2) 0x80 0xbf && cont (i + 3) 0x80 0xbf
+    then
+      ( ((b0 land 0x07) lsl 18)
+        lor ((b (i + 1) land 0x3f) lsl 12)
+        lor ((b (i + 2) land 0x3f) lsl 6)
+        lor (b (i + 3) land 0x3f),
+        4 )
+    else (-1, 1)
+
+(* Codepoint ending exactly at byte [i], if any. *)
+let cp_before21 s i =
+  let rec try_start j =
+    if j < 0 || j < i - 4 then None
+    else
+      let cp, width = decode_cp21 s j in
+      if cp >= 0 && j + width = i then Some cp else try_start (j - 1)
+  in
+  if i <= 0 then None else try_start (i - 1)
+
+(* regex crate Unicode classes: \w is Alphabetic + M +
+   Nd + Pc + Join_Control, \s is White_Space (incl.
+   VT, NEL, NBSP, U+2028/2029, U+3000). *)
+let is_word_cp21 cp = cp >= 0 && Codex_config_mcp.rl_is_word cp
+let is_space_cp21 cp = cp >= 0 && Codex_config_mcp.rl_is_space cp
+
 let boundary21 s i =
-  let before = i > 0 && is_word21 s.[i - 1] in
-  let after = i < String.length s && is_word21 s.[i] in
+  let before =
+    match cp_before21 s i with
+    | Some cp -> is_word_cp21 cp
+    | None -> false
+  in
+  let after =
+    i < String.length s && is_word_cp21 (fst (decode_cp21 s i))
+  in
   before <> after
 
-let starts_ci21 s i word =
+(* (?i) keyword match under Unicode simple case
+   folding: a Kelvin sign matches k, a long s matches
+   s, and the returned end is a byte offset, so a
+   multi-byte fold letter advances past itself, not
+   past one ASCII byte.  [word] is lowercase ASCII
+   (plus [_-], which fold to themselves). *)
+let starts_ci21_end s i word =
   let n = String.length word in
-  i + n <= String.length s
-  && String.lowercase_ascii (String.sub s i n) = word
+  let rec go j k =
+    if k >= n then Some j
+    else if j >= String.length s then None
+    else
+      let cp, width = decode_cp21 s j in
+      if cp >= 0 && Codex_config_mcp.rl_fold cp = Char.code word.[k]
+      then go (j + width) (k + 1)
+      else None
+  in
+  go i 0
+
+(* Scan codepoints satisfying [pred]; returns the byte
+   offset just past the run. *)
+let scan_while_cp21 s i pred =
+  let n = String.length s in
+  let rec go j =
+    if j >= n then j
+    else
+      let cp, width = decode_cp21 s j in
+      if cp >= 0 && pred cp then go (j + width) else j
+  in
+  go i
+
+let scan_space_cp21 s i = scan_while_cp21 s i is_space_cp21
 
 let starts21 s i word =
   let n = String.length word in
@@ -654,8 +747,10 @@ let scan_while21 s i pred =
 
 (* (?i:\bBearer)[ \t]+[A-Za-z0-9._~+/-]{16,}=* *)
 let bearer21_matcher s i =
-  if boundary21 s i && starts_ci21 s i "bearer" then begin
-    let j = i + 6 in
+  match
+    if boundary21 s i then starts_ci21_end s i "bearer" else None
+  with
+  | Some j -> begin
     let k = scan_while21 s j (fun c -> c = ' ' || c = '\t') in
     if k = j then None
     else
@@ -670,7 +765,8 @@ let bearer21_matcher s i =
       else
         let e = scan_while21 s e (fun c -> c = '=') in
         Some (e, "Bearer [REDACTED_SECRET]")
-  end else None
+    end
+  | None -> None
 
 (* sk-[A-Za-z0-9]{20,} *)
 let openai_key21_matcher s i =
@@ -708,24 +804,22 @@ let assignment21_matcher s i =
   if not (boundary21 s i) then None
   else
     let keyword_end =
-      let try_word w =
-        if starts_ci21 s i w then Some (i + String.length w)
-        else None
-      in
+      let try_word w = starts_ci21_end s i w in
       match try_word "api" with
       | Some j ->
           let j =
             if j < String.length s && (s.[j] = '_' || s.[j] = '-')
             then j + 1 else j
           in
-          if starts_ci21 s j "key" then Some (j + 3)
-          else
-            (match try_word "token" with
-             | Some _ as r -> r
-             | None ->
-                 (match try_word "secret" with
-                  | Some _ as r -> r
-                  | None -> try_word "password"))
+          (match starts_ci21_end s j "key" with
+           | Some _ as r -> r
+           | None ->
+               (match try_word "token" with
+                | Some _ as r -> r
+                | None ->
+                    (match try_word "secret" with
+                     | Some _ as r -> r
+                     | None -> try_word "password")))
       | None ->
           (match try_word "token" with
            | Some _ as r -> r
@@ -739,20 +833,27 @@ let assignment21_matcher s i =
     | Some kend ->
         if not (boundary21 s kend) then None
         else
-          let j = scan_while21 s kend is_space21 in
+          let j = scan_space_cp21 s kend in
           if j >= String.length s || (s.[j] <> ':' && s.[j] <> '=')
           then None
           else
-            let j = scan_while21 s (j + 1) is_space21 in
+            let j = scan_space_cp21 s (j + 1) in
             let quote_end =
               if j < String.length s && (s.[j] = '"' || s.[j] = '\'')
               then j + 1 else j
             in
-            let e =
-              scan_while21 s quote_end
-                (fun c -> not (is_space21 c) && c <> '"' && c <> '\'')
+            (* the value repetition counts chars, not bytes *)
+            let rec scan_value j count =
+              if j >= String.length s then (j, count)
+              else
+                let cp, width = decode_cp21 s j in
+                if
+                  cp < 0 || is_space_cp21 cp || cp = 0x22 || cp = 0x27
+                then (j, count)
+                else scan_value (j + width) (count + 1)
             in
-            if e - quote_end < 8 then None
+            let e, value_chars = scan_value quote_end 0 in
+            if value_chars < 8 then None
             else
               Some
                 (e, String.sub s i (quote_end - i)
@@ -765,14 +866,18 @@ let redact_secrets21 input =
   |> (fun s -> replace_all21 s aws_key21_matcher)
   |> (fun s -> replace_all21 s assignment21_matcher)
 
-(* redact_command_history whole-text gate *)
+(* redact_command_history whole-text gate; upstream
+   split_whitespace splits on char::is_whitespace,
+   i.e. the White_Space property *)
 let split_ws21 s =
   let n = String.length s in
   let rec loop i acc =
-    let i = scan_while21 s i is_space21 in
+    let i = scan_space_cp21 s i in
     if i >= n then List.rev acc
     else
-      let j = scan_while21 s i (fun c -> not (is_space21 c)) in
+      let j =
+        scan_while_cp21 s i (fun cp -> not (is_space_cp21 cp))
+      in
       loop j (String.sub s i (j - i) :: acc)
   in
   loop 0 []
@@ -819,15 +924,19 @@ let command_history21_gate text =
 
 (* command matcher alternation 1: URL userinfo *)
 let url_userinfo21_matcher s i =
-  let scheme_char c = is_word21 c || c = '+' || c = '.' || c = '-' in
-  let j = scan_while21 s i scheme_char in
+  (* [\w+.-]+://[^\s/?#]*@\S* over codepoints *)
+  let scheme_char cp =
+    is_word_cp21 cp || cp = 0x2b || cp = 0x2e || cp = 0x2d
+  in
+  let j = scan_while_cp21 s i scheme_char in
   if j = i || not (starts21 s j "://") then None
   else
     let seg_start = j + 3 in
     let seg_end =
-      scan_while21 s seg_start
-        (fun c -> not (is_space21 c) && c <> '/' && c <> '?'
-                  && c <> '#')
+      scan_while_cp21 s seg_start
+        (fun cp ->
+           not (is_space_cp21 cp) && cp <> 0x2f && cp <> 0x3f
+           && cp <> 0x23)
     in
     let rec last_at k acc =
       if k >= seg_end then acc
@@ -836,7 +945,9 @@ let url_userinfo21_matcher s i =
     match last_at seg_start None with
     | None -> None
     | Some _ ->
-        let e = scan_while21 s seg_end (fun c -> not (is_space21 c)) in
+        let e =
+          scan_while_cp21 s seg_end (fun cp -> not (is_space_cp21 cp))
+        in
         Some (e, "[REDACTED_SECRET]")
 
 (* alternation 2: token prefixes with escape/boundary *)
@@ -886,10 +997,7 @@ let command_assignment21_matcher s i =
     let n = String.length s in
     (* keyword alternatives in upstream order at pos j *)
     let keyword_at j =
-      let word w =
-        if starts_ci21 s j w then Some (j + String.length w)
-        else None
-      in
+      let word w = starts_ci21_end s j w in
       let api_key =
         match word "api" with
         | Some k ->
@@ -897,7 +1005,7 @@ let command_assignment21_matcher s i =
               if k < n && (s.[k] = '_' || s.[k] = '-') then k + 1
               else k
             in
-            if starts_ci21 s k "key" then Some (k + 3) else None
+            starts_ci21_end s k "key"
         | None -> None
       in
       let secret_access =
@@ -907,44 +1015,47 @@ let command_assignment21_matcher s i =
               if k < n && (s.[k] = '_' || s.[k] = '-') then k + 1
               else k
             in
-            (match
-               if starts_ci21 s k "access" then Some (k + 6)
-               else None
-             with
+            (match starts_ci21_end s k "access" with
              | Some k2 ->
                  let k2 =
                    if k2 < n && (s.[k2] = '_' || s.[k2] = '-')
                    then k2 + 1 else k2
                  in
-                 if starts_ci21 s k2 "key" then Some (k2 + 3)
-                 else None
+                 starts_ci21_end s k2 "key"
              | None -> None)
         | None -> None
       in
       let auth_token =
         let j' = if j < n && s.[j] = '_' then j + 1 else j in
-        if starts_ci21 s j' "auth" && starts_ci21 s (j' + 4) "token"
-        then Some (j' + 9)
-        else if starts_ci21 s j "token" then Some (j + 5)
-        else None
+        (match starts_ci21_end s j' "auth" with
+         | Some k -> (
+             match starts_ci21_end s k "token" with
+             | Some _ as r -> r
+             | None -> word "token")
+         | None -> word "token")
       in
       let candidates =
         [ api_key; secret_access; auth_token;
-          (if starts_ci21 s j "_auth" then Some (j + 5) else None);
+          word "_auth";
           word "secret";
-          (if starts_ci21 s j "pgpassword" then Some (j + 10)
-           else word "password") ]
+          (match word "pgpassword" with
+           | Some _ as r -> r
+           | None -> word "password") ]
       in
       List.find_map (fun x -> x) candidates
     in
     (* segment positions: i, then after each
-       [a-z0-9]+[_-] segment (case-insensitive) *)
+       [a-z0-9]+[_-] segment; (?i) makes [a-z] also
+       match the Kelvin sign and long s, whose simple
+       folds land in a-z *)
     let rec segment_positions j acc =
       let k =
-        scan_while21 s j
-          (fun c ->
-             (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-             || (c >= '0' && c <= '9'))
+        scan_while_cp21 s j
+          (fun cp ->
+             (cp >= 0x30 && cp <= 0x39)
+             ||
+             let folded = Codex_config_mcp.rl_fold cp in
+             folded >= 0x61 && folded <= 0x7a)
       in
       if k > j && k < n && (s.[k] = '_' || s.[k] = '-')
       then segment_positions (k + 1) ((k + 1) :: acc)
@@ -965,7 +1076,7 @@ let command_assignment21_matcher s i =
                  scan_while21 s k (fun c -> c = ' ' || c = '\t')
                in
                if k < n && (s.[k] = ':' || s.[k] = '=') then
-                 let k = scan_while21 s (k + 1) is_space21 in
+                 let k = scan_space_cp21 s (k + 1) in
                  let e =
                    scan_while21 s k (fun c -> c <> '\r' && c <> '\n')
                  in
@@ -1774,10 +1885,7 @@ let model_id21_get_or_assign maps kind key seed =
            Ok (maps', id))
 
 let precision21_remaining_long_tail =
-  [ "regex crate Unicode \\b/\\w/\\s and case folding \
-     in the sanitizer (byte approximation here, crate \
-     capture pending)";
-    "install-context Windows path separators + \
+  [ "install-context Windows path separators + \
      canonicalize spelling (platform capture pending)";
     "semver prerelease/build validation detail in \
      package_manifest (core shape here)";
