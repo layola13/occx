@@ -22,15 +22,136 @@ let join root name =
   then root ^ name
   else root ^ "/" ^ name
 
+(* Rust Path::components normalization: repeated separators are
+   dropped, "." components are dropped except a leading CurDir of a
+   relative path, and ".." stays a literal ParentDir component
+   (starts_with never resolves it).  Returns (is_absolute,
+   components) with the root represented by the flag, not a
+   component. *)
+let path_components path =
+  let absolute = is_absolute path in
+  let parts =
+    String.split_on_char '/' path
+    |> List.filter (fun part -> part <> "" && part <> ".")
+  in
+  let parts =
+    if (not absolute)
+       && (path = "." || path = "./"
+           || (String.length path > 2 && String.sub path 0 2 = "./"))
+    then "." :: parts
+    else parts
+  in
+  (absolute, parts)
+
 (* Path::starts_with component semantics: "/a/b" starts with "/a",
-   "/ab" does not start with "/a". *)
+   "/ab" does not start with "/a", "/a" starts with "/a/" and with
+   "/a/./", and "/a/../b" starts with "/a" (ParentDir is literal). *)
 let path_starts_with path prefix =
-  if prefix = "/" then is_absolute path
+  let path_abs, path_parts = path_components path in
+  let prefix_abs, prefix_parts = path_components prefix in
+  path_abs = prefix_abs
+  &&
+  let rec go parts prefix =
+    match (parts, prefix) with
+    | _, [] -> true
+    | [], _ :: _ -> false
+    | part :: parts, pre :: prefix -> part = pre && go parts prefix
+  in
+  go path_parts prefix_parts
+
+(* Rust Path equality is component equality: "/a/b/" = "/a//b" =
+   "/a/./b", but "/a/../a/b" <> "/a/b". *)
+let path_equal a b = path_components a = path_components b
+
+(* dirs::home_dir on Unix: $HOME when non-empty, else the passwd
+   entry for the real uid. *)
+let home_directory () =
+  match Sys.getenv_opt "HOME" with
+  | Some home when home <> "" -> Some home
+  | _ -> (
+      try Some (Unix.getpwuid (Unix.getuid ())).Unix.pw_dir
+      with _ -> None)
+
+(* AbsolutePathBuf::maybe_expand_home_directory: only "~" alone or
+   "~/..." expand (the rest has all leading '/' stripped before the
+   join); "~user" and a missing home leave the path untouched. *)
+let maybe_expand_home_directory ?home path =
+  let home = match home with Some _ as h -> h | None -> home_directory () in
+  match home with
+  | None -> path
+  | Some home ->
+      if path = "~" then home
+      else if String.length path > 1 && path.[0] = '~' && path.[1] = '/'
+      then begin
+        let rest = String.sub path 2 (String.length path - 2) in
+        let rec strip i =
+          if i < String.length rest && rest.[i] = '/' then strip (i + 1)
+          else String.sub rest i (String.length rest - i)
+        in
+        join home (strip 0)
+      end
+      else path
+
+(* absolutize.rs normalize_path over an already-joined path:
+   CurDir dropped, ParentDir pops the last component (popping the
+   root or an empty relative stack is a no-op, so ".." above the
+   base is silently dropped -- upstream behaviour, kept), and an
+   empty result becomes ".". *)
+let absolutize_normalize path =
+  let absolute, parts = path_components path in
+  let stack =
+    List.fold_left
+      (fun stack part ->
+        match part with
+        | "." -> stack
+        | ".." -> ( match stack with [] -> [] | _ :: rest -> rest)
+        | part -> part :: stack)
+      [] parts
+    |> List.rev
+  in
+  match (absolute, stack) with
+  | true, [] -> "/"
+  | true, _ -> "/" ^ String.concat "/" stack
+  | false, [] -> "."
+  | false, _ -> String.concat "/" stack
+
+(* absolutize_from: an absolute path replaces the base, a relative
+   path is joined onto it, then normalized as above. *)
+let absolutize_from path base =
+  if is_absolute path then absolutize_normalize path
+  else absolutize_normalize (join base path)
+
+(* AbsolutePathBuf::from_absolute_path: despite the name it does
+   not require an absolute path -- after home expansion a relative
+   path resolves against the process current directory (and only
+   fails when that directory cannot be read).  A relative TMPDIR
+   or cwd therefore becomes a writable root under the process cwd
+   upstream; that allowance is kept, not tightened. *)
+let absolute_path_buf_from_absolute_path ?home ?process_cwd path =
+  let expanded = maybe_expand_home_directory ?home path in
+  if is_absolute expanded then Some (absolutize_normalize expanded)
   else
-    let lp = String.length prefix in
-    String.length path >= lp
-    && String.sub path 0 lp = prefix
-    && (String.length path = lp || path.[lp] = '/')
+    let cwd =
+      match process_cwd with
+      | Some _ as c -> c
+      | None -> ( try Some (Unix.getcwd ()) with _ -> None)
+    in
+    match cwd with
+    | None -> None
+    | Some cwd -> Some (absolutize_from expanded cwd)
+
+(* AbsolutePathBuf::from_absolute_path_checked: home expansion
+   first, then a still-relative path is an InvalidInput error with
+   upstream wording. *)
+let absolute_path_buf_from_absolute_path_checked ?home path =
+  let expanded = maybe_expand_home_directory ?home path in
+  if not (is_absolute expanded) then
+    Error (Printf.sprintf "path is not absolute: %s" path)
+  else Ok (absolutize_from expanded "/")
+
+(* AbsolutePathBuf::resolve_path_against_base. *)
+let absolute_path_buf_resolve_against_base ?home path base =
+  absolutize_from (maybe_expand_home_directory ?home path) base
 
 let path_exists path = try ignore (Unix.stat path); true with _ -> false
 
@@ -207,29 +328,29 @@ type writable_root = {
   protected_metadata_names : string list;
 }
 
+(* WritableRoot::path_contains_protected_metadata_name: the first
+   component of the path relative to the root; the root itself has
+   no first component and is never metadata-protected. *)
+let writable_root_path_contains_protected_metadata_name wr path =
+  if not (path_starts_with path wr.root) then false
+  else
+    let _, root_parts = path_components wr.root in
+    let _, path_parts = path_components path in
+    let rec drop n parts =
+      if n = 0 then parts
+      else match parts with [] -> [] | _ :: rest -> drop (n - 1) rest
+    in
+    match drop (List.length root_parts) path_parts with
+    | [] -> false
+    | first :: _ -> List.mem first wr.protected_metadata_names
+
 let writable_root_is_path_writable wr path =
   if not (path_starts_with path wr.root) then false
   else if
     List.exists (fun sub -> path_starts_with path sub) wr.read_only_subpaths
   then false
-  else if List.mem path wr.protected_entries then false
-  else
-    (* path_contains_protected_metadata_name: first component of the
-       path relative to root *)
-    let rel =
-      if path = wr.root then ""
-      else
-        let skip = String.length wr.root + if wr.root = "/" then 0 else 1 in
-        if String.length path > skip then
-          String.sub path skip (String.length path - skip)
-        else ""
-    in
-    let first =
-      match String.index_opt rel '/' with
-      | Some i -> String.sub rel 0 i
-      | None -> rel
-    in
-    not (first <> "" && List.mem first wr.protected_metadata_names)
+  else if List.exists (path_equal path) wr.protected_entries then false
+  else not (writable_root_path_contains_protected_metadata_name wr path)
 
 (* ---- SandboxPolicy (protocol.rs) ---- *)
 
@@ -311,19 +432,36 @@ let file_system_sandbox_kind = function
   | Read_only _ | Workspace_write _ -> Restricted
 
 (* SandboxPolicy::get_writable_roots_with_cwd. [tmpdir] is injectable
-   for tests; the default reads $TMPDIR like upstream. Invalid
-   (non-absolute) cwd/TMPDIR entries are ignored, matching upstream's
-   error!-and-skip behaviour. *)
-let get_writable_roots_with_cwd ?tmpdir policy ~cwd =
+   for tests; the default reads $TMPDIR like upstream.  cwd and
+   TMPDIR go through AbsolutePathBuf::from_absolute_path, so a
+   relative or "~"-spelled value resolves (process cwd / home)
+   instead of being dropped, and "." / ".." / trailing-slash
+   spellings normalize; only an unreadable process cwd skips the
+   entry, matching upstream's error!-and-skip behaviour.  Explicit
+   roots are AbsolutePathBuf values upstream, so they carry the
+   same normalization. *)
+let get_writable_roots_with_cwd ?tmpdir ?home ?process_cwd policy ~cwd =
   match policy with
   | Danger_full_access | External_sandbox _ | Read_only _ -> []
   | Workspace_write
       { writable_roots; exclude_tmpdir_env_var; exclude_slash_tmp; _ } ->
+      let absolutize path =
+        absolute_path_buf_from_absolute_path ?home ?process_cwd path
+      in
       (* Start from explicitly configured writable roots. *)
-      let roots = ref writable_roots in
+      let roots =
+        ref
+          (List.map
+             (fun root ->
+               match absolutize root with Some root -> root | None -> root)
+             writable_roots)
+      in
       (* Always include defaults: cwd, /tmp (if present on Unix), and
          the per-user TMPDIR unless explicitly excluded. *)
-      if is_absolute cwd then roots := !roots @ [ cwd ];
+      let cwd_root = absolutize cwd in
+      (match cwd_root with
+       | Some cwd -> roots := !roots @ [ cwd ]
+       | None -> ());
       if not exclude_slash_tmp then begin
         if is_dir "/tmp" then roots := !roots @ [ "/tmp" ]
       end;
@@ -334,9 +472,11 @@ let get_writable_roots_with_cwd ?tmpdir policy ~cwd =
       in
       (if not exclude_tmpdir_env_var then
          match tmpdir with
-         | Some t when t <> "" && is_absolute t -> roots := !roots @ [ t ]
+         | Some t when t <> "" -> (
+             match absolutize t with
+             | Some t -> roots := !roots @ [ t ]
+             | None -> ())
          | _ -> ());
-      let cwd_root = if is_absolute cwd then Some cwd else None in
       List.map
         (fun writable_root ->
           let protect_missing_dot_codex =

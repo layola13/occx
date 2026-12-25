@@ -114,7 +114,8 @@
   codex_credential_broker_environment_semantics
   codex_sandbox_violation_spawn_semantics
   codex_sandbox_launch_boundary_semantics
-  codex_dangerous_command_boundary_semantics)
+  codex_dangerous_command_boundary_semantics
+  codex_approval_request_boundary_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

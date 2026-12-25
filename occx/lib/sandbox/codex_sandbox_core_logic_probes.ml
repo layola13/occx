@@ -109,11 +109,14 @@ let policy_probes scratch =
        && List.mem "/tmp/occx-tmpdir-probe" root_names);
     probe "exclude_tmpdir/exclude_slash_tmp drop defaults"
       (excluded = [ ws ]);
-    probe "relative cwd/TMPDIR ignored for writable roots"
+    (* Upstream from_absolute_path resolves relative cwd/TMPDIR
+       against the process cwd instead of dropping them (round
+       57); the allowance is pinned, not tightened. *)
+    probe "relative cwd/TMPDIR resolve against process cwd"
       (P.get_writable_roots_with_cwd ~tmpdir:(Some "relative/tmp")
-         (ww false) ~cwd:"relative/ws"
+         ~process_cwd:"/proc-cwd" (ww false) ~cwd:"relative/ws"
        |> List.map (fun r -> r.P.root)
-       = [ "/tmp" ]);
+       = [ "/proc-cwd/relative/ws"; "/tmp"; "/proc-cwd/relative/tmp" ]);
     probe "protected .git/.agents/.aws dirs and missing .codex carved out"
       (List.for_all
          (fun name ->

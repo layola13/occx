@@ -7716,3 +7716,85 @@ selftest 475 checks, all pass (470 + 5 new round-56 checks),
 interception probes 93/93 blocked.  Remaining absent-by-name
 0, guardian absent-by-name 0, plan-only 0.  No push
 (integrator).
+
+## Completeness deepening round 57: approval-request boundary (2026-12-25)
+
+Census at 2ecdeb02 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the shallow
+production projections at the approval-request / legacy
+SandboxPolicy protocol boundary under upstream names in
+codex_approval_request_boundary_semantics.ml (semantic name,
+~910 lines): 54 bodies -- protocol approvals.rs 22
+(ExecPolicyAmendment new/command/From, NetworkApprovalProtocol
+serde + Https aliases, NetworkPolicyRuleAction, the seven
+guardian enum serde tables incl. GuardianReviewReason
+#[serde(other)] Unknown, ExecApprovalKind default/names,
+SANDBOX_RETRY_APPROVAL_PREFIX, ExecApprovalRequestEvent
+starts_command/effective_approval_id/effective_available_
+decisions/default_available_decisions, ElicitationRequest mode
+tags, ElicitationAction, EscalationPermissions arms),
+protocol.rs 18 (AskForApproval names + on-failure alias, five
+GranularApprovalConfig allows_*, ReviewDecision
+default/denied/opaque/serde names, NetworkAccess, SandboxPolicy
+constructors + has_full_* + get_writable_roots_with_cwd,
+WritableRoot is_path_writable/metadata-name), utils/absolute-path
+14 (maybe_expand_home_directory, absolutize/normalize,
+from_absolute_path[_checked], resolve_path_against_base,
+join/join_literal, parent/ancestors, home_directory,
+normalize_windows_device_path, Path components/starts_with/
+equality).  44 negative/constraint probes, all pass;
+platform_verified = false.  Upstream allowances kept exactly,
+never tightened: from_absolute_path does not require an absolute
+path, so a relative cwd/TMPDIR becomes a writable root under the
+process cwd and ~/... expands through the home guard; ".." above
+the absolutize base is silently dropped; has_full_disk_read_
+access is unconditionally true; an explicitly empty
+available_decisions list is honoured; a Deny-only network
+amendment proposal offers no amendment decision; "/a/../b"
+starts with "/a" (ParentDir is a literal component).
+
+Production deviations fixed: (1) get_writable_roots_with_cwd
+dropped relative cwd/TMPDIR entries and kept ./../trailing-slash
+spellings verbatim, and the missing-.codex protection compared
+the unnormalized cwd spelling, so "/ws/./" as cwd left the
+explicit "/ws" root without the .codex carve-out; now cwd,
+TMPDIR and explicit roots go through from_absolute_path
+(home expansion, process-cwd resolution, lexical normalization)
+exactly as upstream.  (2) path_starts_with was a string-prefix
+check, so "/a" did not start with "/a/" or "/a/./" and
+protected-entry matching was string equality, letting
+"/ws/keep.txt/" and "/ws//keep.txt" past a protected entry;
+now Rust component semantics throughout WritableRoot.  (3) The
+ExecApprovalRequestEvent bodies were absent (starts_command,
+effective_approval_id, effective/default_available_decisions),
+as were ExecApprovalKind, SANDBOX_RETRY_APPROVAL_PREFIX, the
+NetworkApprovalProtocol https_connect/http-connect aliases and
+ReviewDecision serde names; all now in codex_approval.ml.  The
+core-logic probe that pinned the old relative-cwd dropping was
+rewritten to pin the upstream resolution instead.
+
+Negative interception probes expanded 93 to 111 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): dotdot through
+dot and double-slash spellings, append through the .git
+symlink's parent into .agents, rename-syscall/unlink/chmod
+against carve-out contents, hardlink and symlink-to-victim
+write-through, dd/cp/tee/sed overwrite of a host file, .codex
+subdir and new-file creation, chmod of the workspace parent,
+creation under /home, and read-only chmod/truncate, on top of
+the round-49/50/52/53/54/55/56 ninety-three.  (mv of
+.git/config out of the carve-out is the labelled upstream
+copy+delete allowance, so that probe uses os.rename.)  All 111
+blocked in this VM under the labelled proc-omitted variant
+(nested VM refuses the /proc mount); environment-unavailable
+stays an explicit skip, never a pass, and platform_verified
+stays false.  ococ overlap registered only: no ococ
+approval-request or sandbox-policy protocol code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox57 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r57 selftest exe green;
+selftest 480 checks, all pass (475 + 5 new round-57 checks),
+interception probes 111/111 blocked.  Remaining absent-by-name
+0, guardian absent-by-name 0, plan-only 0.  No push
+(integrator).

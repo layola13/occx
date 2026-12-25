@@ -93,6 +93,11 @@ let network_policy_rule_action_to_string = function
   | Allow_action -> "allow"
   | Deny_action -> "deny"
 
+let network_policy_rule_action_of_string = function
+  | "allow" -> Some Allow_action
+  | "deny" -> Some Deny_action
+  | _ -> None
+
 type network_approval_protocol =
   | Http
   | Https (* aliases https_connect / http-connect *)
@@ -104,6 +109,15 @@ let network_approval_protocol_to_string = function
   | Https -> "https"
   | Socks5_tcp -> "socks5_tcp"
   | Socks5_udp -> "socks5_udp"
+
+(* serde aliases on Https: "https_connect" and "http-connect" both
+   deserialize to Https; serialization always emits "https". *)
+let network_approval_protocol_of_string = function
+  | "http" -> Some Http
+  | "https" | "https_connect" | "http-connect" -> Some Https
+  | "socks5_tcp" -> Some Socks5_tcp
+  | "socks5_udp" -> Some Socks5_udp
+  | _ -> None
 
 type network_approval_context = {
   host : string;
@@ -382,3 +396,126 @@ let derive_rejected_prompt_reason ~fallback_reason dangerous_command_match =
   | Some (Codex_dangerous_command.Forced_rm as m) ->
       dangerous_command_rejection_reason m
   | Some Codex_dangerous_command.Other | None -> fallback_reason
+
+(* ---- ExecApprovalRequestEvent boundary (approvals.rs) ---- *)
+
+(* A review with this prefix requests more access for an existing
+   command. *)
+let sandbox_retry_approval_prefix = "sandbox-retry:"
+
+(* Distinguishes a command approval from input sent to an existing
+   terminal.  HumanCommand requires a fresh human decision;
+   automated and reusable approvals are invalid for it. *)
+type exec_approval_kind =
+  | Command_kind
+  | Human_command_kind
+  | Write_stdin_kind
+
+let default_exec_approval_kind = Command_kind
+
+let exec_approval_kind_to_string = function
+  | Command_kind -> "command"
+  | Human_command_kind -> "human_command"
+  | Write_stdin_kind -> "write_stdin"
+
+let exec_approval_kind_of_string = function
+  | "command" -> Some Command_kind
+  | "human_command" -> Some Human_command_kind
+  | "write_stdin" -> Some Write_stdin_kind
+  | _ -> None
+
+(* The approval-relevant projection of ExecApprovalRequestEvent;
+   model_context and the display fields do not enter these bodies.
+   [additional_permissions] is presence-only here, as upstream only
+   branches on is_some. *)
+type exec_approval_request = {
+  kind : exec_approval_kind;
+  call_id : string;
+  approval_id : string option;
+  network_approval_context : network_approval_context option;
+  proposed_execpolicy_amendment : exec_policy_amendment option;
+  proposed_network_policy_amendments : network_policy_amendment list option;
+  additional_permissions_present : bool;
+  available_decisions : review_decision list option;
+}
+
+(* Only a top-level command prompt opens a new execution item: a
+   sandbox retry (approval_id set), a stdin write, a human-command
+   prompt, or a network prompt never starts a command item. *)
+let exec_approval_starts_command request =
+  request.kind = Command_kind
+  && request.approval_id = None
+  && request.network_approval_context = None
+
+let exec_approval_effective_approval_id request =
+  match request.approval_id with
+  | Some approval_id -> approval_id
+  | None -> request.call_id
+
+(* Legacy default decision set, in upstream order.  A network
+   context wins over additional permissions and over a proposed
+   execpolicy amendment; only the first proposed Allow network
+   amendment is offered (a Deny-only proposal offers none, so the
+   prompt cannot persist a deny from this list); additional
+   permissions alone offer no amendment or session approval. *)
+let default_available_decisions ~network_approval_context
+    ~proposed_execpolicy_amendment ~proposed_network_policy_amendments
+    ~additional_permissions_present =
+  if network_approval_context <> None then begin
+    let decisions = ref [ Approved; Approved_for_session ] in
+    (match proposed_network_policy_amendments with
+     | Some amendments -> (
+         match
+           List.find_opt
+             (fun amendment -> amendment.action = Allow_action)
+             amendments
+         with
+         | Some amendment ->
+             decisions :=
+               !decisions
+               @ [ Network_policy_amendment
+                     { network_policy_amendment = amendment } ]
+         | None -> ())
+     | None -> ());
+    !decisions @ [ Abort ]
+  end
+  else if additional_permissions_present then [ Approved; Abort ]
+  else begin
+    let decisions = ref [ Approved ] in
+    (match proposed_execpolicy_amendment with
+     | Some amendment ->
+         decisions :=
+           !decisions
+           @ [ Approved_execpolicy_amendment
+                 { proposed_execpolicy_amendment = amendment } ]
+     | None -> ());
+    !decisions @ [ Abort ]
+  end
+
+(* available_decisions is a newer field that older senders may not
+   populate; an explicitly empty list is honoured as-is, only
+   absence falls back to the legacy derivation. *)
+let exec_approval_effective_available_decisions request =
+  match request.available_decisions with
+  | Some decisions -> decisions
+  | None ->
+      default_available_decisions
+        ~network_approval_context:request.network_approval_context
+        ~proposed_execpolicy_amendment:
+          request.proposed_execpolicy_amendment
+        ~proposed_network_policy_amendments:
+          request.proposed_network_policy_amendments
+        ~additional_permissions_present:
+          request.additional_permissions_present
+
+(* ReviewDecision serde variant names (snake_case); the struct
+   variants serialize as a single-key object under this name. *)
+let review_decision_serde_name = function
+  | Approved -> "approved"
+  | Approved_execpolicy_amendment _ -> "approved_execpolicy_amendment"
+  | Approved_for_session -> "approved_for_session"
+  | Approved_mcp_policy_amendment -> "approved_mcp_policy_amendment"
+  | Network_policy_amendment _ -> "network_policy_amendment"
+  | Denied _ -> "denied"
+  | Timed_out -> "timed_out"
+  | Abort -> "abort"
