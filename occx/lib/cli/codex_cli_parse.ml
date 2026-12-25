@@ -169,6 +169,8 @@ module Live_test_helper_bracket_surface =
   Codex_cli_live_test_helper_bracket_surface
 module Live_test_helper_escape_surface =
   Codex_cli_live_test_helper_escape_surface
+module Live_test_helper_comment_surface =
+  Codex_cli_live_test_helper_comment_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

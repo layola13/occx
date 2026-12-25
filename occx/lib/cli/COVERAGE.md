@@ -8131,3 +8131,102 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Spellings, containers and counts only, no string or
 fixture values.
+
+## Completeness deepening round 55: live-test helper-body comment surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-54 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group and string-escape surfaces, but every
+extractor so far treated comments as mask: no round
+registered the comments the 141 helper fns
+themselves spell -- the own-line prose recording why
+a daemon/worktree scenario is shaped the way it is,
+the single TODO(anp) in the sandbox helper, and the
+/*name*/ argument labels naming the literal a call
+passes.  Independently re-extracted from upstream
+52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included, attribute spans
+excluded; the fn census reconciles exactly 565 =
+424 cases + 141 helpers, the row set and order equal
+the round-20 Helper_fn set and the round-54 rows
+with async agreement): 125 entries in 23 helpers,
+the other 118 spelling no comment in-body.
+Async-led: 12 of 55 async helpers carry 98 entries
+against 11 of 86 sync carrying 27.  Domains
+integration 95/13, exec 20/7, doctor 7/2, support
+3/1; 39 files define helpers, 15 carry entries; max
+39 in daemon_startup, then worktree_start_and_fork
+33 -- the two hold 72 of the 125.  Prose_line_comment
+87 in 15, every one own-line (zero trailing line
+comments in any helper body), 8-15 words bar three
+short ones, w10 the mode at 20; 73 of the 88 line
+comments end in a period, 12 open (wrapped
+sentences), 1 colon, 1 comma, 1 paren; 12 carry a
+second sentence, 5 a parenthetical, 4 a digit.
+Adjacent own-line runs: 69 runs, 53 singletons, 13
+pairs, 3 triples.  Opening words A 10, The 9, Keep
+5, 62 distinct over the 88 line comments.
+Todo_line_comment 1 in 1 (the TODO(anp) PathUri note
+in exec sandbox spawn_command_under_sandbox, the
+only todo/fixme marker in any helper body).
+Argument_label_block_comment 37 in 10, every one a
+bare /*identifier*/ naming the following argument:
+secs 13, n 6, arg0 4, millis 2, 12 singletons, 16
+distinct labels; inline-arg 28 against leading-arg
+9; no block comment in a helper body is prose, doc
+or multi-word.  78 distinct subjects, secs 13 the
+mode; 42 distinct details, inline-arg 28 the mode.
+Brace depth 0 holds 47, 1 holds 34, 2 holds 20, 3
+holds 5, 4 holds 10, 5 the 9 deepest.  Deepened in
+codex_cli_live_test_helper_comment_surface (928
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,963 checks incl. 19 new, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli55).  Goldens pin every kind, subject
+and shape, the exact round-20/round-54 row-set and
+order equality and async agreement, per-domain
+splits and depths.
+
+Outside the taxonomy, counted here: the 67
+live-test files spell 527 comments in all (329 line,
+198 block, 57 doc), of which these 125 sit in helper
+bodies (88 line, 37 block, zero doc) and the other
+402 in the 424 cases and at top level; no comment
+sits in a nested fn inside a helper or in an
+attribute span, so the body-span count and the
+taxonomy count agree at 125.  Recheck of rounds
+52-54 against this extractor (registered, earlier
+rounds not rewritten): the row set, order and async
+flags reproduce round 54 exactly, and the masked
+bodies behind round 52's 486 braces, round 53's 276
+bracket groups and round 54's 324 escapes are the
+same bodies whose 125 comments those rounds masked
+away.  The漏登记 is the comment layer itself: 125
+comments no round registered as a surface, in
+particular the 37 argument labels and the sole
+TODO(anp).  No production deviation found this round
+(test-only surface, no production cli code touched).
+Remaining untranscribed cli surface: none known;
+live replay of the 424 stays with the differential
+loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper comment data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Opening words, shapes and counts only, no comment
+prose.
