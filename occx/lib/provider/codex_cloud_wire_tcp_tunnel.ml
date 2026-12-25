@@ -177,8 +177,12 @@ let rec pb_skip_field_at s pos ~field ~wire =
       match pb_decode_varint_at s pos with
       | Error e -> Error e
       | Ok (len, next) ->
-          if Int64.compare len (Int64.of_int (n - next)) > 0 then
-            Error Pb_truncated
+          (* a length at or past 2^63 is negative as int64
+             and must not wrap into a small accepted length *)
+          if
+            len < 0L
+            || Int64.compare len (Int64.of_int (n - next)) > 0
+          then Error Pb_truncated
           else Ok (next + Int64.to_int len))
   | 5 -> if pos + 4 <= n then Ok (pos + 4) else Error Pb_truncated
   | 3 ->

@@ -37,25 +37,28 @@ module U = Codex_encoding_utilities
 (* ================================================================== *)
 
 (* Wire types: 0 varint, 1 fixed64, 2 length-delimited,
-   5 fixed32. Groups (3/4, proto2 only) and reserved 6/7 are
-   decode errors, matching prost: an unknown wire type fails
-   the whole message, it is never skipped. Unknown fields with
-   a known wire type are retained by prost in the unknown
-   field set and re-emitted on re-encode; the decoder below
-   keeps them as ordinary fields so that behaviour is
-   representable. *)
+   3 start-group, 4 end-group, 5 fixed32. Reserved 6/7 are
+   decode errors, matching prost: an unknown wire type
+   fails the whole message, it is never skipped. Unknown
+   fields of a known wire type are skipped by prost typed
+   messages, groups included (skip_field walks to the
+   matching end-group); the decoder below keeps them as
+   ordinary fields so the skip is representable and
+   re-encode round-trips. *)
 type wire_value =
   | Wire_varint of int64
   | Wire_fixed64 of int64
   | Wire_bytes of string
+  | Wire_group of wire_field list
   | Wire_fixed32 of int32
 
-type wire_field = { field_number : int; field_value : wire_value }
+and wire_field = { field_number : int; field_value : wire_value }
 
 let wire_type_of_value = function
   | Wire_varint _ -> 0
   | Wire_fixed64 _ -> 1
   | Wire_bytes _ -> 2
+  | Wire_group _ -> 3
   | Wire_fixed32 _ -> 5
 
 type decode_error =
@@ -64,6 +67,10 @@ type decode_error =
   | Decode_invalid_wire_type of int
   | Decode_invalid_field_number of int (* 0 or above 2^29-1 *)
   | Decode_length_overflow (* length prefix past buffer end *)
+  | Decode_unexpected_end_group of int
+  | Decode_wrong_wire_type of
+      { field : int; expected : int; actual : int }
+  | Decode_invalid_utf8 of int (* string field number *)
 
 let decode_error_to_string = function
   | Decode_truncated -> "truncated protobuf message"
@@ -73,6 +80,28 @@ let decode_error_to_string = function
   | Decode_invalid_field_number number ->
       Printf.sprintf "invalid protobuf field number %d" number
   | Decode_length_overflow -> "protobuf length-delimited field overflow"
+  | Decode_unexpected_end_group number ->
+      Printf.sprintf "unexpected protobuf end-group for field %d" number
+  | Decode_wrong_wire_type { field; expected; actual } ->
+      Printf.sprintf
+        "wrong wire type for field %d: expected %s, got %s" field
+        (match expected with
+         | 0 -> "varint"
+         | 1 -> "64-bit"
+         | 2 -> "length-delimited"
+         | 3 -> "start-group"
+         | 5 -> "32-bit"
+         | other -> string_of_int other)
+        (match actual with
+         | 0 -> "varint"
+         | 1 -> "64-bit"
+         | 2 -> "length-delimited"
+         | 3 -> "start-group"
+         | 5 -> "32-bit"
+         | other -> string_of_int other)
+  | Decode_invalid_utf8 field ->
+      Printf.sprintf "invalid string value: field %d is not valid UTF-8"
+        field
 
 let max_field_number = (1 lsl 29) - 1
 
@@ -88,7 +117,10 @@ let decode_varint buffer offset =
     else
       let byte = Char.code buffer.[pos] in
       let low = Int64.of_int (byte land 0x7f) in
-      if shift = 63 && low > 1L then Error Decode_varint_overflow
+      (* the tenth byte may only be 0 or 1: a continuation
+         form (0x80/0x81) is overflow even at end of buffer,
+         as prost rejects any tenth byte above 1 *)
+      if shift = 63 && byte > 1 then Error Decode_varint_overflow
       else
         let acc =
           Int64.logor acc (Int64.shift_left low shift)
@@ -111,7 +143,7 @@ let decode_fixed buffer offset width =
     done;
     Ok (!acc, offset + width)
 
-let decode_field buffer offset =
+let rec decode_field buffer offset =
   match decode_varint buffer offset with
   | Error _ as error -> error
   | Ok (tag, pos) ->
@@ -141,15 +173,56 @@ let decode_field buffer offset =
              match decode_varint buffer pos with
              | Error _ as error -> error
              | Ok (length, start) ->
-                 let length = Int64.to_int length in
-                 if length < 0 || start + length > String.length buffer
+                 (* compare in int64: a length at or past 2^63
+                    is negative as int64 and must not wrap
+                    through Int64.to_int into a small length *)
+                 if
+                   length < 0L
+                   || length
+                      > Int64.of_int (String.length buffer - start)
                  then Error Decode_length_overflow
                  else
+                   let length = Int64.to_int length in
                    Ok
                      ( { field_number = number;
                          field_value =
                            Wire_bytes (String.sub buffer start length) },
                        start + length ))
+         | 3 ->
+             (* group: fields until the matching end-group
+                tag; a mismatched end-group or end of buffer
+                is an error, as in prost skip_field *)
+             let rec collect pos acc =
+               if pos >= String.length buffer then
+                 Error Decode_truncated
+               else
+                 match decode_varint buffer pos with
+                 | Error _ as error -> error
+                 | Ok (inner_tag, after_tag) ->
+                     let inner_wire =
+                       Int64.to_int (Int64.logand inner_tag 0x7L)
+                     in
+                     let inner_number =
+                       Int64.to_int
+                         (Int64.shift_right_logical inner_tag 3)
+                     in
+                     if inner_wire = 4 then
+                       if inner_number = number then
+                         Ok
+                           ( { field_number = number;
+                               field_value =
+                                 Wire_group (List.rev acc) },
+                             after_tag )
+                       else
+                         Error
+                           (Decode_unexpected_end_group inner_number)
+                     else
+                       (match decode_field buffer pos with
+                       | Ok (field, next) -> collect next (field :: acc)
+                       | Error _ as error -> error)
+             in
+             collect pos []
+         | 4 -> Error (Decode_unexpected_end_group number)
          | 5 -> (
              match decode_fixed buffer pos 4 with
              | Ok (value, next) ->
@@ -174,13 +247,17 @@ let decode_fields buffer =
 (* Re-encode a decoded field set. Canonical form: varints are
    minimal, fields keep decode order, unknown fields survive.
    This is the prost unknown-field round trip. *)
-let encode_wire_field field =
+let rec encode_wire_field field =
   match field.field_value with
   | Wire_varint value ->
       A.pb_bytes_of_ints
         (A.pb_tag field.field_number 0 @ A.pb_varint value)
   | Wire_fixed64 bits -> A.pb_field_fixed64 field.field_number bits
   | Wire_bytes payload -> A.pb_field_msg field.field_number payload
+  | Wire_group fields ->
+      A.pb_bytes_of_ints (A.pb_tag field.field_number 3)
+      ^ String.concat "" (List.map encode_wire_field fields)
+      ^ A.pb_bytes_of_ints (A.pb_tag field.field_number 4)
   | Wire_fixed32 bits ->
       let bytes =
         List.init 4 (fun index ->
@@ -278,7 +355,7 @@ let repeated_varints number fields =
             match decode_packed_varints payload with
             | Ok values -> values
             | Error _ -> [])
-        | Wire_fixed64 _ | Wire_fixed32 _ -> [])
+        | Wire_fixed64 _ | Wire_fixed32 _ | Wire_group _ -> [])
     fields
 
 let repeated_doubles number fields =
@@ -292,7 +369,7 @@ let repeated_doubles number fields =
             match decode_packed_fixed64 payload with
             | Ok lanes -> List.map fixed64_as_double lanes
             | Error _ -> [])
-        | Wire_varint _ | Wire_fixed32 _ -> [])
+        | Wire_varint _ | Wire_fixed32 _ | Wire_group _ -> [])
     fields
 
 let int64_or_zero = function Some value -> value | None -> 0L
@@ -317,20 +394,46 @@ let rec decode_any_value payload =
   match decode_fields payload with
   | Error _ as error -> error
   | Ok fields ->
+      (* prost decodes each oneof member as it arrives: a
+         known member with the wrong wire type, or a string
+         member that is not valid UTF-8, fails the message
+         even if a later member would replace it *)
+      let wrong_wire field expected =
+        Error
+          (Decode_wrong_wire_type
+             { field = field.field_number;
+               expected;
+               actual = wire_type_of_value field.field_value })
+      in
       let member =
         List.fold_left
           (fun acc field ->
-            match (field.field_number, field.field_value) with
-            | 1, Wire_bytes value -> Some (Ok (A.Av_string value))
-            | 2, Wire_varint value ->
-                Some (Ok (A.Av_bool (varint_as_bool value)))
-            | 3, Wire_varint value -> Some (Ok (A.Av_int value))
-            | 4, Wire_fixed64 bits ->
-                Some (Ok (A.Av_double (fixed64_as_double bits)))
-            | 5, Wire_bytes inner -> Some (decode_array_value inner)
-            | 6, Wire_bytes inner -> Some (decode_kvlist_value inner)
-            | 7, Wire_bytes value -> Some (Ok (A.Av_bytes value))
-            | _ -> acc)
+            match acc with
+            | Some (Error _) -> acc
+            | _ -> (
+                match (field.field_number, field.field_value) with
+                | 1, Wire_bytes value ->
+                    if U.utf8_is_valid value then
+                      Some (Ok (A.Av_string value))
+                    else Some (Error (Decode_invalid_utf8 1))
+                | 1, _ -> Some (wrong_wire field 2)
+                | 2, Wire_varint value ->
+                    Some (Ok (A.Av_bool (varint_as_bool value)))
+                | 2, _ -> Some (wrong_wire field 0)
+                | 3, Wire_varint value -> Some (Ok (A.Av_int value))
+                | 3, _ -> Some (wrong_wire field 0)
+                | 4, Wire_fixed64 bits ->
+                    Some (Ok (A.Av_double (fixed64_as_double bits)))
+                | 4, _ -> Some (wrong_wire field 1)
+                | 5, Wire_bytes inner ->
+                    Some (decode_array_value inner)
+                | 5, _ -> Some (wrong_wire field 2)
+                | 6, Wire_bytes inner ->
+                    Some (decode_kvlist_value inner)
+                | 6, _ -> Some (wrong_wire field 2)
+                | 7, Wire_bytes value -> Some (Ok (A.Av_bytes value))
+                | 7, _ -> Some (wrong_wire field 2)
+                | _ -> acc))
           None fields
       in
       (match member with
@@ -367,13 +470,34 @@ and decode_key_value payload =
   match decode_fields payload with
   | Error _ as error -> error
   | Ok fields ->
-      let key = string_or_empty (last_bytes 1 fields) in
-      (match last_bytes 2 fields with
-       | None -> Ok (key, A.Av_string "")
-       | Some inner -> (
-           match decode_any_value inner with
-           | Ok value -> Ok (key, value)
-           | Error _ as error -> error))
+      let wrong_wire =
+        List.find_map
+          (fun field ->
+            if
+              (field.field_number = 1 || field.field_number = 2)
+              && wire_type_of_value field.field_value <> 2
+            then
+              Some
+                (Decode_wrong_wire_type
+                   { field = field.field_number;
+                     expected = 2;
+                     actual = wire_type_of_value field.field_value })
+            else None)
+          fields
+      in
+      (match wrong_wire with
+       | Some error -> Error error
+       | None ->
+           let key = string_or_empty (last_bytes 1 fields) in
+           if not (U.utf8_is_valid key) then
+             Error (Decode_invalid_utf8 1)
+           else
+             (match last_bytes 2 fields with
+              | None -> Ok (key, A.Av_string "")
+              | Some inner -> (
+                  match decode_any_value inner with
+                  | Ok value -> Ok (key, value)
+                  | Error _ as error -> error)))
 
 let decode_attributes number fields =
   let rec collect acc = function

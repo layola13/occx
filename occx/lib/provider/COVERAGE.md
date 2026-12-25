@@ -8796,3 +8796,68 @@ not silently tightened to verify_strict.  Overlap
 registered only: shaping from Codex_constant_time,
 Codex_crypto25519, Codex_age and Codex_encoding_utilities;
 nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 64: OTLP wire + websocket frame strictness execution本体 (2026-12-26)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module
+list (247 library modules + the selftest executable).
+Semantic deepening: two new modules (semantic names, each
+<=2000 lines:
+codex_provider_otlp_wire_strictness_execution_semantics 196,
+codex_provider_websocket_frame_strictness_execution_semantics
+386) execute the wire strictness surface earlier rounds
+left as shaping — prost protobuf decoding (varint tenth
+byte, tag field bounds, wire types 6/7, length-delimited
+bounds, groups, packed repeated, AnyValue/KeyValue
+wrong-wire and UTF-8, unknown-field re-encode, gRPC frame
+flag and percent decoding) plus tungstenite framing over
+a socketpair (handshake Upgrade/Connection tokens and the
+RFC 6455 accept vector, RSV/masked/reserved-opcode/
+fragmented-control/oversized-control rejection, fragment
+assembly with interleaved ping, text and close-reason
+UTF-8, close-code ranges, 126/127 length forms, masked
+minimal-length sends). 32+32 registry entries. Production
+deviations fixed: an OTLP length prefix at or past 2^63
+wrapped through Int64.to_int into a small accepted length
+(same signed compare in the cloud tunnel protobuf skip);
+a tenth varint byte of 0x80/0x81 at end of buffer reported
+truncated instead of overflow; unknown group fields were
+rejected instead of skipped/retained with mismatched and
+stray end-groups as errors; AnyValue members with the
+wrong wire type or invalid UTF-8 strings, and KeyValue
+keys likewise, were silently dropped instead of failing
+the message; the websocket 64-bit length accumulated into
+a 63-bit int so a length at or past 2^63 wrapped to a
+small or negative payload size and raised out of
+recv_message; a single frame past the 64 MiB cap reported
+Closed 1006 where a fragmented message reported Too_large;
+the handshake accepted a 101 with a correct accept key but
+no Upgrade/Connection headers; protocol failures, message
+too large and received closes sent no close frame back
+(now 1002/1007, 1009 and the echoed close respectively);
+close_with could emit a control frame past 125 bytes (now
+truncated on a UTF-8 boundary) and send_frame/send_text
+accept reserved opcodes, oversized control payloads and
+invalid UTF-8 no longer. DEMO web_search/default tool
+supply and the permissions bridge untouched. Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider64 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r64
+(provider selftest target) passes; codex_provider_selftest
+706 ok lines, all self-checks passed (2 new: otlp wire
+strictness varint/tag/length/group/packed/anyvalue/grpc;
+websocket frame strictness handshake/rsv/masked/control/
+fragment/close/length/send guards). Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; typed OTLP decoders beyond AnyValue/KeyValue
+still ignore wrong-wire known fields and do not validate
+string UTF-8 (registered, not silently claimed); the
+websocket message cap remains the local 64 MiB policy and
+non-minimal length forms are accepted as tungstenite
+accepts them. Overlap registered only: shaping from
+Codex_otlp_wire_codec, Codex_cloud_wire_tcp_tunnel,
+Codex_websocket_client and Codex_engine_capability_frames;
+nothing replaced. ococ overlap unchanged.

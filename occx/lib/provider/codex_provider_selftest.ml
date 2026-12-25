@@ -18684,6 +18684,27 @@ let () =
      = X.hex "a8061dc1305136c6c22b8baf0c0127a9"
      && X.production_agrees () && X.registry_count = 73);
 
+  check "r64 otlp wire strictness execution"
+    (let module X =
+       P.Codex_provider_otlp_wire_strictness_execution_semantics
+     in
+     let module O = P.Codex_otlp_wire_codec in
+     O.decode_fields "\x12\x83\x80\x80\x80\x80\x80\x80\x80\x80\x01abc"
+     = Error O.Decode_length_overflow
+     && X.production_agrees () && X.registry_count = 32);
+
+  check "r64 websocket frame strictness execution"
+    (let module X =
+       P.Codex_provider_websocket_frame_strictness_execution_semantics
+     in
+     let module F = P.Codex_engine_capability_frames in
+     F.validate_accept_head ~client_key:"dGhlIHNhbXBsZSBub25jZQ=="
+       ~status:(Some 101)
+       ~headers:
+         [ ("sec-websocket-accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") ]
+     <> F.Head_accepted
+     && X.production_agrees () && X.registry_count = 32);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

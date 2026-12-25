@@ -246,7 +246,9 @@
   codex_provider_string_truncation_execution_semantics
   codex_provider_unicode_case_folding_execution_semantics
   codex_provider_constant_time_execution_semantics
-  codex_provider_crypto25519_execution_semantics))
+  codex_provider_crypto25519_execution_semantics
+  codex_provider_otlp_wire_strictness_execution_semantics
+  codex_provider_websocket_frame_strictness_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

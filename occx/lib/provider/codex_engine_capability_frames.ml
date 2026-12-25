@@ -410,7 +410,20 @@ let head_headers_all headers name =
 
 (* Validation order upstream: status first (101 accepts,
    anything else is a rejected upgrade whose head still
-   feeds cookie storage), then the accept key on a 101. *)
+   feeds cookie storage), then on a 101 the upgrade tokens
+   and the accept key: tungstenite requires Connection to
+   carry the Upgrade token and Upgrade to carry the
+   websocket token (comma lists, case-insensitive), not
+   just a correct Sec-WebSocket-Accept. *)
+let head_has_token headers name token =
+  List.exists
+    (fun value ->
+      List.exists
+        (fun part ->
+          String.lowercase_ascii (String.trim part) = token)
+        (String.split_on_char ',' value))
+    (head_headers_all headers name)
+
 let validate_accept_head ~client_key ~status ~headers =
   match status with
   | None -> Head_not_presented
@@ -418,7 +431,9 @@ let validate_accept_head ~client_key ~status ~headers =
       match head_header headers "sec-websocket-accept" with
       | Some presented
         when String.trim presented
-             = websocket_accept_key client_key ->
+             = websocket_accept_key client_key
+             && head_has_token headers "connection" "upgrade"
+             && head_has_token headers "upgrade" "websocket" ->
           Head_accepted
       | _ -> Head_invalid_accept)
   | Some other -> Head_rejected_status other

@@ -32,6 +32,7 @@ type conn = {
   mutable buf : string;
   mutable closed : int option;
   mutable close_reason : string;
+  mutable close_sent : bool;
 }
 
 type message =
@@ -342,7 +343,10 @@ let connect_detailed ~url ~headers =
                        raise N.Connect_failed
                    | _ -> raise N.Connect_failed
                  in
-                 let conn = { channel; buf = ""; closed = None; close_reason = "" } in
+                 let conn =
+                   { channel; buf = ""; closed = None;
+                     close_reason = ""; close_sent = false }
+                 in
                  let detailed_error message =
                    {
                      handshake_message = message;
@@ -398,6 +402,10 @@ let connect_detailed ~url ~headers =
 (* ---------- frames ---------- *)
 
 let send_frame conn ~opcode payload =
+  if not (List.mem opcode [ 0; 1; 2; 8; 9; 10 ]) then
+    invalid_arg "websocket send_frame: reserved opcode";
+  if opcode >= 8 && String.length payload > 125 then
+    invalid_arg "websocket send_frame: control frame over 125 bytes";
   let mask = U.random_bytes 4 in
   let len = String.length payload in
   let header = Buffer.create 14 in
@@ -426,22 +434,35 @@ let send_frame conn ~opcode payload =
   in
   write_all conn (Buffer.contents header ^ masked)
 
-let send_text conn text = send_frame conn ~opcode:1 text
+let send_text conn text =
+  if not (U.utf8_is_valid text) then
+    invalid_arg "websocket send_text: invalid UTF-8";
+  send_frame conn ~opcode:1 text
+
+(* Send a close frame once; a received close is echoed by
+   recv_message, so close() afterwards only drops the
+   channel. *)
+let send_close_frame conn payload =
+  if not conn.close_sent then begin
+    conn.close_sent <- true;
+    try send_frame conn ~opcode:8 payload
+    with Unix.Unix_error _ | Eof -> ()
+  end
 
 let close conn =
   (match conn.closed with
   | None ->
-      (try
-         send_frame conn ~opcode:8
-           (String.make 1 (Char.chr (1000 lsr 8))
-           ^ String.make 1 (Char.chr (1000 land 0xff)))
-       with Unix.Unix_error _ | Eof -> ())
+      send_close_frame conn
+        (String.make 1 (Char.chr (1000 lsr 8))
+        ^ String.make 1 (Char.chr (1000 land 0xff)))
   | Some _ -> ());
   conn.channel.N.close ()
 
 type frame = { fin : bool; opcode : int; payload : string }
 
 exception Protocol_error of int
+
+exception Message_too_large
 
 let read_frame conn =
   let head = read_exact conn 2 in
@@ -459,31 +480,31 @@ let read_frame conn =
     raise (Protocol_error 1002);
   if opcode >= 8 && not fin then raise (Protocol_error 1002);
   let len0 = Char.code head.[1] land 0x7f in
+  (* the 64-bit length form must have its top bit clear
+     (RFC 6455); accumulate in int64 so a length at or past
+     2^63 cannot wrap into a small or negative payload size *)
   let len =
-    if len0 < 126 then len0
+    if len0 < 126 then Int64.of_int len0
     else if len0 = 126 then
       let ext = read_exact conn 2 in
-      (Char.code ext.[0] lsl 8) lor Char.code ext.[1]
+      Int64.of_int ((Char.code ext.[0] lsl 8) lor Char.code ext.[1])
     else
       let ext = read_exact conn 8 in
-      let value = ref 0 in
+      if Char.code ext.[0] land 0x80 <> 0 then
+        raise (Protocol_error 1002);
+      let value = ref 0L in
       String.iter
-        (fun c -> value := (!value lsl 8) lor Char.code c)
+        (fun c ->
+          value :=
+            Int64.logor (Int64.shift_left !value 8)
+              (Int64.of_int (Char.code c)))
         ext;
       !value
   in
-  if opcode >= 8 && len > 125 then raise (Protocol_error 1002);
-  if len > max_message_bytes then raise Eof;
-  let mask = if masked then read_exact conn 4 else "" in
-  let payload = read_exact conn len in
-  let payload =
-    if masked then
-      String.mapi
-        (fun i c ->
-          Char.chr (Char.code c lxor Char.code mask.[i mod 4]))
-        payload
-    else payload
-  in
+  if opcode >= 8 && len > 125L then raise (Protocol_error 1002);
+  if len > Int64.of_int max_message_bytes then
+    raise Message_too_large;
+  let payload = read_exact conn (Int64.to_int len) in
   { fin; opcode; payload }
 
 (* Next complete message; ping is answered, pong skipped,
@@ -524,6 +545,8 @@ let recv_message conn =
           (if payload_len > 2 then
              String.sub frame.payload 2 (payload_len - 2)
            else "");
+        (* echo the close frame, as tungstenite does *)
+        send_close_frame conn frame.payload;
         Closed code
     | 0 | 1 | 2 ->
         (* a continuation needs an open fragment; a new data
@@ -534,7 +557,7 @@ let recv_message conn =
           raise (Protocol_error 1002);
         let opcode = if frame.opcode = 0 then opcode else frame.opcode in
         let size = size + String.length frame.payload in
-        if size > max_message_bytes then Too_large
+        if size > max_message_bytes then raise Message_too_large
         else if frame.fin then
           let payload =
             String.concat "" (List.rev (frame.payload :: acc))
@@ -549,7 +572,18 @@ let recv_message conn =
   with
   | Protocol_error code ->
       conn.closed <- Some code;
+      (* tungstenite answers a protocol failure with a
+         close frame carrying the failure code *)
+      send_close_frame conn
+        (String.make 1 (Char.chr (code lsr 8))
+        ^ String.make 1 (Char.chr (code land 0xff)));
       Closed code
+  | Message_too_large ->
+      conn.closed <- Some 1009;
+      send_close_frame conn
+        (String.make 1 (Char.chr (1009 lsr 8))
+        ^ String.make 1 (Char.chr (1009 land 0xff)));
+      Too_large
   | Eof ->
       let code = Option.value conn.closed ~default:1006 in
       conn.closed <- Some code;
@@ -564,11 +598,23 @@ let connect ~url ~headers =
 let close_with conn ~code ~reason =
   (match conn.closed with
    | None ->
-       (try
-          send_frame conn ~opcode:8
-            (String.make 1 (Char.chr (code lsr 8))
-            ^ String.make 1 (Char.chr (code land 0xff))
-            ^ reason)
-        with Unix.Unix_error _ | Eof -> ())
+       (* a close frame carries at most 125 bytes: truncate
+          the reason to 123 bytes on a UTF-8 boundary *)
+       let reason =
+         if String.length reason <= 123 then reason
+         else
+           let cut = ref 123 in
+           while
+             !cut > 0
+             && Char.code reason.[!cut] land 0xc0 = 0x80
+           do
+             decr cut
+           done;
+           String.sub reason 0 !cut
+       in
+       send_close_frame conn
+         (String.make 1 (Char.chr (code lsr 8))
+         ^ String.make 1 (Char.chr (code land 0xff))
+         ^ reason)
    | Some _ -> ());
   conn.channel.N.close ()
