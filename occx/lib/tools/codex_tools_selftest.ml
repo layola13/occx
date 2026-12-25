@@ -16933,6 +16933,137 @@ let () =
       target.session_approved_hosts = []
       && session_host_decision target granted = None))
 
+module Body51 = Codex_tools.Codex_body_let_clone_tail_semantics
+module Body51_core =
+  Codex_tools.Codex_core_body_let_clone_tail_semantics
+module Body51_mcp =
+  Codex_tools.Codex_mcp_body_let_clone_tail_semantics
+module Body51_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_clone_tail_semantics
+module Body51_tools =
+  Codex_tools.Codex_tools_body_let_clone_tail_semantics
+
+let body51_all =
+  Body51_core.all_occurrences @ Body51_mcp.all_occurrences
+  @ Body51_rmcp.all_occurrences @ Body51_tools.all_occurrences
+
+let () =
+  check "body51 clone tail let bodied occurrences total 631"
+    (Body51_core.bodied_occurrences + Body51_mcp.bodied_occurrences
+     + Body51_rmcp.bodied_occurrences
+     + Body51_tools.bodied_occurrences = 631
+     && List.length body51_all = 631
+     && List.length Body51_core.all_occurrences = 254
+     && List.length Body51_mcp.all_occurrences = 109
+     && List.length Body51_rmcp.all_occurrences = 137
+     && List.length Body51_tools.all_occurrences = 131
+     && Body51.count_receiver_kind "ident" body51_all = 348
+     && Body51.count_receiver_kind "field" body51_all = 159
+     && Body51.count_receiver_kind "deref" body51_all = 54
+     && Body51.count_receiver_kind "call" body51_all = 53
+     && Body51.count_receiver_kind "index" body51_all = 9
+     && Body51.count_receiver_kind "chain" body51_all = 7
+     && Body51.count_receiver_kind "path" body51_all = 1
+     && Body51.count_receiver_kind_agree body51_all = 631
+     && Body51.count_clone_tail body51_all = 631);
+  check "body51 pattern context terminator totals"
+    (Body51.count_pattern_kind "ident" body51_all = 380
+     && Body51.count_pattern_kind "mut-ident" body51_all = 251
+     && Body51.count_mutable body51_all = 251
+     && Body51.count_context "block-head" body51_all = 120
+     && Body51.count_context "after-semicolon" body51_all = 488
+     && Body51.count_context "after-close-brace" body51_all = 18
+     && Body51.count_context "after-attribute" body51_all = 5
+     && Body51.count_terminator "semicolon" body51_all = 631);
+  check "body51 scan totals"
+    (Body51.count_test_source body51_all = 399
+     && Body51.count_single_line body51_all = 608
+     && Body51.count_same_name body51_all = 91
+     && Body51.count_with_await body51_all = 2
+     && Body51.count_with_question_mark body51_all = 3
+     && Body51.count_with_lock body51_all = 3);
+  check "body51 mut same-name snapshot semantics"
+    (match
+       ( Body51.find ~source:"codex-mcp/src/client_capabilities.rs"
+           ~line:35 Body51_mcp.all_occurrences,
+         Body51.find ~source:"core/src/tools/runtimes/mod.rs" ~line:50
+           Body51_core.all_occurrences )
+     with
+     | Some settings_occ, Some env_occ ->
+         settings_occ.text = "let mut settings = settings.clone();"
+         && Body51.binding_name settings_occ = "settings"
+         && Body51.receiver_text settings_occ = "settings"
+         && Body51.receiver_kind settings_occ = "ident"
+         && Body51.is_same_name settings_occ
+         && Body51.is_mutable_snapshot settings_occ
+         && env_occ.text = "let mut env = env.clone();"
+         && Body51.is_same_name env_occ
+         && Body51.run ~check:Body51.is_clone_tail env_occ
+     | _ -> false);
+  check "body51 deref and index snapshot semantics"
+    (match
+       ( Body51.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:655
+           Body51_mcp.all_occurrences,
+         Body51.find ~source:"code-mode-protocol/src/description.rs"
+           ~line:1078 Body51_tools.all_occurrences )
+     with
+     | Some startup_occ, Some tool_occ ->
+         startup_occ.text = "let mut shared_startup = (*startup).clone();"
+         && Body51.receiver_kind startup_occ = "deref"
+         && Body51.receiver_text startup_occ = "(*startup)"
+         && not (Body51.is_same_name startup_occ)
+         && tool_occ.text
+            = "let mut plain_tool = enabled_tools[1].clone();"
+         && Body51.receiver_kind tool_occ = "index"
+         && not (Body51.is_test_source tool_occ)
+     | _ -> false);
+  check "body51 call and path receiver semantics"
+    (match
+       ( Body51.find ~source:"codex-mcp/src/connection_manager.rs"
+           ~line:600 Body51_mcp.all_occurrences,
+         Body51.find ~source:"execpolicy/src/parser.rs" ~line:61
+           Body51_tools.all_occurrences )
+     with
+     | Some config_occ, Some dialect_occ ->
+         config_occ.text
+         = "let configured_config = server.config().clone();"
+         && Body51.receiver_kind config_occ = "call"
+         && Body51.initializer_text config_occ
+            = "server.config().clone()"
+         && dialect_occ.text
+            = "let mut dialect = Dialect::Extended.clone();"
+         && Body51.receiver_kind dialect_occ = "path"
+         && Body51.is_mutable_snapshot dialect_occ
+     | _ -> false);
+  check "body51 field receiver semantics"
+    (match
+       Body51.find ~source:"code-mode-host/src/grpc/mod.rs" ~line:229
+         Body51_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "let execution_id = request.execution_id.clone();"
+         && Body51.receiver_kind occ = "field"
+         && Body51.receiver_text occ = "request.execution_id"
+         && not (Body51.is_mutable occ)
+     | None -> false);
+  check "body51 chain receiver semantics"
+    (match
+       Body51.find ~source:"core/src/tools/network_approval.rs"
+           ~line:713 Body51_core.all_occurrences
+     with
+     | Some occ ->
+         Body51.receiver_kind occ = "chain"
+         && Body51.has_question_mark occ
+         && Body51.binding_name occ = "call"
+     | None -> false);
+  check "body51 span totals"
+    (List.fold_left (fun acc o -> acc + Body51.span_lines o) 0 body51_all
+     = 733
+     && List.fold_left
+          (fun acc o -> max acc (Body51.span_lines o))
+          0 body51_all
+        = 14)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

@@ -1,5 +1,104 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 51 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, 53,579 remaining); this round
+bodies the next coherent family, the remaining clone-tail let bindings
+[let <pat> = <receiver>.clone();] -- the initializer-tail partition of
+the [let] primary lens where the bound value is a snapshot copy
+produced by the terminal [Clone] call, whatever the receiver
+expression is -- 631 occurrences. Masked census as in round 30
+(string/comment/char-literal masked for detection, original text kept
+for verbatim excerpts; 636 files, hashless raw strings masked as raw
+strings as corrected in round 42), reproducing round 30's [matches!]
+703, [while] 117, [loop] 101, [.await] 6,995, [break] 135, [continue]
+304, unsafe blocks 48 and [if] 4,867 exactly as census checks ([let]
+recounts 21,815, [?] 5,797 and [match] 1,504, each a few off the
+registered figure, so registered figures are kept for the lens
+arithmetic). A clone-tail let occurrence is a [let] statement (not an
+[if let] / [while let] / let-chain head) whose masked initializer ends
+in [.clone()]: 689 in all, of which 58 were already bodied in rounds
+43 and 50 under their type-ascribed (2) and self-receiver (56)
+partitions; this round bodies the remaining 631 and no occurrence is
+deducted twice. Receiver kinds: plain identifier 348, field chain 159,
+parenthesised deref [(*x).clone()] 54, call result 53, index 9,
+call/try chain ending in a field 7, path 1
+([Dialect::Extended.clone()]). Patterns: plain identifier 380, [mut]
+identifier 251; no tuple, struct, discard, type-ascribed or let-else
+form remains in the family. 91 bindings reuse the receiver's own name
+([let config = config.clone();] shadowing). Initializers: 2 contain an
+[.await] suspension, 3 a [?] try operator, 3 a [.lock()] guard
+acquisition, none a second nested [.clone()]. Binding names led by
+[config] 64, [expected] 28, [turn] 23, [cell_id] 13, [original] 10.
+Test-file 399, production-file 232; 16 of 18 crates carry any:
+core/tools 230, rmcp-client 137, codex-mcp 109, code-mode-host 39,
+core/unified_exec 24, code-mode-runtime 18, shell-command 17, tools
+17, file-search 8, git-utils 8, exec-server-protocol 7, execpolicy 4,
+ext/goal 4, file-watcher 4, code-mode 3, code-mode-protocol 2;
+apply-patch and file-system none. Contexts: after [;] 488, block head
+after [{] 120, after [}] 18, after an attribute 5. Terminator [;]
+throughout. Bodies: 608 single-line, spans total 733 lines, longest
+14. Verbatim full-text presence in prior body text (OCaml-escaped,
+whitespace-normalised): 69 of 631 already present inside earlier
+bodies and re-bodied here so the cluster denominator closes. This
+round bodies all 631 semantic 1:1 (source, line, end_line,
+pattern_kind, receiver_kind, context, terminator, binding text
+verbatim with whitespace outside string literals collapsed and
+comments dropped, since collapsing would let a line comment swallow
+the following code; shared core
+codex_body_let_clone_tail_semantics.ml (465) derives [pattern] /
+[binding_name], [initializer_text], [receiver_text] / [receiver_kind]
+(agreeing with every registry [receiver_kind]), [is_same_name],
+[has_await] / [has_question_mark] / [has_lock] on the masked
+initializer; host effects via run's check callback):
+- codex_core_body_let_clone_tail_semantics.ml (1,066): core 254
+  (test-file 179; core/tools 230, core/unified_exec 24).
+- codex_mcp_body_let_clone_tail_semantics.ml (481): codex-mcp 109
+  (test-file 55).
+- codex_rmcp_client_body_let_clone_tail_semantics.ml (578):
+  rmcp-client 137 (test-file 79).
+- codex_tools_body_let_clone_tail_semantics.ml (552): remaining
+  crates 131 (test-file 86; code-mode-host 39, code-mode-runtime 18,
+  shell-command 17, tools 17, file-search 8, git-utils 8,
+  exec-server-protocol 7, execpolicy 4, ext/goal 4, file-watcher 4,
+  code-mode 3, code-mode-protocol 2).
+Recount after this round: remaining clone-tail
+[let <pat> = <receiver>.clone()] absent 0 of 631; body primary-lens
+remaining 52,948 of 64,250 registered by lens (let 15,795, macro
+11,181, if 4,867, match 1,502, for-loop 1,233, while 117, loop 101,
+return 0, break 0, continue 0, [?] 5,795, [.await] 6,995, async block
+302, closure approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned expression-statement layer from
+round 30. Note the macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps in earlier rounds,
+not subtracted, since this census registers occurrences, not
+renamed-body equivalence; likewise the inner [let]/[match]/[.await]/[?]
+and other occurrences inside these 631 binding texts stay in their own
+lens remainders. Sampled clone-tail decisions (client-capabilities
+[let mut settings = settings.clone();] with [userVerification] removed
+from the copy only, file-params cloned tool schema rewritten for local
+file paths, runtime [let mut env = env.clone();] with managed proxy
+keys stripped from the copy, oauth [let mut tokens = tokens.clone();]
+with derived [expires_in] cleared on the copy, execpolicy
+[Dialect::Extended.clone()] before enabling f-strings) match the
+bodied texts and the corresponding production surfaces, which model
+the copy immutably; no production deviation found this round. ococ
+overlap: OCaml values are immutable by default and spell copying
+without a Rust [Clone] surface; no counterpart to reuse, registered
+only, no replacement. Selftest +9 checks added (1,713 total).
+
 Completeness deepening round 50 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
