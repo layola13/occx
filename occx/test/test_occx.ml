@@ -112,6 +112,18 @@ let () =
     (gate session ~cmd:"rm a" ~prefix:[ "rm" ] = Ok () && !asks = 3);
   check "negative probe rm b asks again"
     (gate session ~cmd:"rm b" ~prefix:[ "rm" ] = Ok () && !asks = 4);
+  (* Cross-turn: the same session object reused on a later turn
+     skips the exact command; a cwd change re-asks. *)
+  check "probe cross-turn exact repeat skips ask"
+    (gate session ~cmd:"git status" ~prefix:[ "git" ] = Ok ()
+     && !asks = 4);
+  check "negative probe cwd change asks again"
+    (P.gate ~ask:ask_for_session session
+       ~approval:Cfg.Unless_trusted ~cmd:"git status" ~cwd:"/other"
+       ~tty:false ~sandbox_permissions:"use_default"
+       ~additional_permissions:"" ~escalated:false ~prefix:[ "git" ]
+     = Ok ()
+     && !asks = 5);
   check "negative probe no ask channel rejects"
     (match
        P.gate (P.create_session ()) ~approval:Cfg.Unless_trusted

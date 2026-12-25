@@ -1169,6 +1169,20 @@ let run_app_server (m : Clap.matches) =
       environment_id = s.environment_id;
     }
   in
+  (* Per-thread approval session cache (ApprovedForSession
+     survives across turns of the same thread, upstream
+     session semantics; different threads stay isolated). *)
+  let permission_sessions : (string, Codex_permission.session) Hashtbl.t =
+    Hashtbl.create 8
+  in
+  let permission_for_thread thread_id =
+    match Hashtbl.find_opt permission_sessions thread_id with
+    | Some s -> s
+    | None ->
+        let s = Codex_permission.create_session () in
+        Hashtbl.replace permission_sessions thread_id s;
+        s
+  in
   match
     Server.run_entry
       {
@@ -1204,7 +1218,7 @@ let run_app_server (m : Clap.matches) =
                            codex_home = home;
                            config;
                            permission =
-                             Codex_permission.create_session ();
+                             permission_for_thread thread_id;
                            interactive = false;
                            (* App-server approval goes to the
                               client (item/commandExecution/
@@ -1607,6 +1621,10 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
     in
     names |> ensure "experimental" |> ensure "approve"
   in
+  (* Approval session cache lives for the whole TUI session
+     (upstream ApprovedForSession is per-session, not per-turn):
+     option 3 must skip the same exact command on later turns. *)
+  let permission_session = Codex_permission.create_session () in
   let callbacks : Session.callbacks =
     {
       run_turn =
@@ -1621,7 +1639,7 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
                     thread_id;
                     codex_home = home;
                     config;
-                    permission = Codex_permission.create_session ();
+                    permission = permission_session;
                     interactive = true;
                     ask_approval =
                       Some
