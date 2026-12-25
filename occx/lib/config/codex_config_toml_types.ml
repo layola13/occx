@@ -4639,9 +4639,17 @@ let remaining_field_checks : (string * field_check) list =
             ("auto_update", FBool);
             ("last_updated", FString);
             ("last_revision", FString);
-            ("source_type", FEnum [ "git"; "local" ]);
+            (* MarketplaceSourceType is a derive enum: non-string
+               is the "expected enum" wording, datetime decodes
+               as its spelling (round 69) *)
+            ( "source_type",
+              FDeriveEnum ("MarketplaceSourceType", [ "git"; "local" ]) );
             ("source", FString);
-            ("ref_name", FString);
+            (* serde rename = "ref": the table previously named
+               the Rust field ref_name, so an ill-typed or
+               duplicate `ref` loaded silently (fail-open,
+               round 69) and ref_name was wrongly checked *)
+            ("ref", FString);
             ("sparse_paths", FStringList);
           ] ) );
     ("suppress_unstable_features_warning", FBool);

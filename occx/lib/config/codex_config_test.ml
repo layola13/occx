@@ -17957,5 +17957,475 @@ all "inv" (fun src -> err src = gateway_err)
            output_token_limit=5\n[plugins.x.apps.y]\nenabled=false\n"
         = None);
 
+  check "round69 marketplaces config typed serde decode"
+    (let module Mk = Codex_config.Codex_config_marketplaces_config_toml in
+     let decode src =
+       match T.parse src with
+       | Ok v -> Mk.decode v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let entry src name f =
+       match decode src with
+       | Ok m -> (
+           match List.assoc_opt name m with
+           | Some c -> f c
+           | None -> false)
+       | Error _ -> false
+     in
+     decode "" = Ok []
+     && Mk.default_marketplace_config
+        = {
+            Mk.mc_auto_update = false;
+            mc_last_updated = None;
+            mc_last_revision = None;
+            mc_source_type = None;
+            mc_source = None;
+            mc_ref_name = None;
+            mc_sparse_paths = None;
+          }
+     && entry "[team]\n" "team" (fun c ->
+            c = Mk.default_marketplace_config)
+     (* full git entry, map sorted canonical, round trip *)
+     && (match
+           decode
+             "[zeta]\nsource_type='local'\nsource='/srv/z'\n\
+              [alpha]\nauto_update=true\n\
+              last_updated='2026-01-02T03:04:05Z'\n\
+              last_revision='abc123'\nsource_type='git'\n\
+              source='https://example.com/a.git'\nref='main'\n\
+              sparse_paths=['plugins/x','plugins/y']\n"
+         with
+        | Ok m ->
+            List.map fst m = [ "alpha"; "zeta" ]
+            && (match List.assoc_opt "alpha" m with
+               | Some c ->
+                   c.Mk.mc_auto_update
+                   && c.Mk.mc_last_updated
+                      = Some "2026-01-02T03:04:05Z"
+                   && c.Mk.mc_last_revision = Some "abc123"
+                   && c.Mk.mc_source_type = Some Mk.Git
+                   && c.Mk.mc_source
+                      = Some "https://example.com/a.git"
+                   && c.Mk.mc_ref_name = Some "main"
+                   && c.Mk.mc_sparse_paths
+                      = Some [ "plugins/x"; "plugins/y" ]
+               | None -> false)
+            && (match List.assoc_opt "zeta" m with
+               | Some c ->
+                   (not c.Mk.mc_auto_update)
+                   && c.Mk.mc_source_type = Some Mk.Local
+                   && c.Mk.mc_source = Some "/srv/z"
+                   && c.Mk.mc_ref_name = None
+               | None -> false)
+            && Mk.decode (Mk.encode m) = Ok m
+        | Error _ -> false)
+     (* unknown keys ignored repeated/ill-typed; the Rust field
+        name ref_name is not a serde key *)
+     && Mk.decode
+          (T.Table
+             [
+               ( "team",
+                 T.Table
+                   [
+                     ("bogus", T.Integer 7L);
+                     ("bogus", T.String "x");
+                     ("ref_name", T.Integer 7L);
+                     ("ref_name", T.String "main");
+                     ("source", T.String "s");
+                   ] );
+             ])
+        = Ok
+            [
+              ( "team",
+                { Mk.default_marketplace_config with
+                  Mk.mc_source = Some "s"
+                } );
+            ]
+     (* duplicate known field errors before its second value;
+        ill-typed first sighting errors first *)
+     && Mk.decode
+          (T.Table
+             [
+               ( "team",
+                 T.Table
+                   [ ("ref", T.String "main"); ("ref", T.Integer 7L) ] );
+             ])
+        = Error "duplicate field `ref`"
+     && Mk.decode
+          (T.Table
+             [
+               ( "team",
+                 T.Table
+                   [ ("ref", T.Integer 7L); ("ref", T.String "main") ] );
+             ])
+        = Error "invalid type: integer `7`, expected a string"
+     && Mk.decode
+          (T.Table
+             [
+               ( "team",
+                 T.Table
+                   [
+                     ("auto_update", T.Boolean true);
+                     ("auto_update", T.String "yes");
+                   ] );
+             ])
+        = Error "duplicate field `auto_update`"
+     && Mk.decode
+          (T.Table
+             [
+               ( "team",
+                 T.Table
+                   [
+                     ("source_type", T.String "git");
+                     ("source_type", T.String "bogus");
+                   ] );
+             ])
+        = Error "duplicate field `source_type`"
+     (* document-order first error, both directions *)
+     && err "[team]\nsource=7\nauto_update='yes'\n"
+          "invalid type: integer `7`, expected a string"
+     && err "[team]\nauto_update='yes'\nsource=7\n"
+          "invalid type: string \"yes\", expected a boolean"
+     (* auto_update ill-typed arms *)
+     && err "[team]\nauto_update='yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     && err "[team]\nauto_update=1\n"
+          "invalid type: integer `1`, expected a boolean"
+     && err "[team]\nauto_update=[]\n"
+          "invalid type: sequence, expected a boolean"
+     && err "[team]\nauto_update={}\n"
+          "invalid type: map, expected a boolean"
+     (* string fields ill-typed; datetime spelling decodes *)
+     && err "[team]\nlast_updated=7\n"
+          "invalid type: integer `7`, expected a string"
+     && err "[team]\nlast_revision=true\n"
+          "invalid type: boolean `true`, expected a string"
+     && err "[team]\nsource=[]\n"
+          "invalid type: sequence, expected a string"
+     && err "[team]\nref=7\n"
+          "invalid type: integer `7`, expected a string"
+     && entry "[team]\nlast_updated=2026-01-02\nref=2026-01-03\n"
+          "team" (fun c ->
+            c.Mk.mc_last_updated = Some "2026-01-02"
+            && c.Mk.mc_ref_name = Some "2026-01-03")
+     (* MarketplaceSourceType derive-enum wording *)
+     && err "[team]\nsource_type='bogus'\n"
+          "unknown variant `bogus`, expected `git` or `local`"
+     && err "[team]\nsource_type='Git'\n"
+          "unknown variant `Git`, expected `git` or `local`"
+     && err "[team]\nsource_type=''\n"
+          "unknown variant ``, expected `git` or `local`"
+     && err "[team]\nsource_type=7\n"
+          "invalid type: integer `7`, expected enum \
+           MarketplaceSourceType"
+     && err "[team]\nsource_type=true\n"
+          "invalid type: boolean `true`, expected enum \
+           MarketplaceSourceType"
+     && err "[team]\nsource_type=[]\n"
+          "invalid type: sequence, expected enum \
+           MarketplaceSourceType"
+     && err "[team]\nsource_type={}\n"
+          "invalid type: map, expected enum MarketplaceSourceType"
+     && err "[team]\nsource_type=2026-01-02\n"
+          "unknown variant `2026-01-02`, expected `git` or `local`"
+     (* sparse_paths arms *)
+     && err "[team]\nsparse_paths='a'\n"
+          "invalid type: string \"a\", expected a sequence"
+     && err "[team]\nsparse_paths=[7]\n"
+          "invalid type: integer `7`, expected a string"
+     && err "[team]\nsparse_paths=['a',true]\n"
+          "invalid type: boolean `true`, expected a string"
+     && err "[team]\nsparse_paths=[[]]\n"
+          "invalid type: sequence, expected a string"
+     && entry "[team]\nsparse_paths=[]\n" "team" (fun c ->
+            c.Mk.mc_sparse_paths = Some [])
+     && entry "[team]\nsparse_paths=[2026-01-02]\n" "team" (fun c ->
+            c.Mk.mc_sparse_paths = Some [ "2026-01-02" ])
+     (* entry / top-level shape *)
+     && err "team=5\n"
+          "invalid type: integer `5`, expected struct \
+           MarketplaceConfig"
+     && err "team='x'\n"
+          "invalid type: string \"x\", expected struct \
+           MarketplaceConfig"
+     && err "team=[]\n"
+          "invalid type: sequence, expected struct MarketplaceConfig"
+     && Mk.decode (T.Integer 7L)
+        = Error "invalid type: integer `7`, expected a map"
+     && Mk.decode (T.Array [])
+        = Error "invalid type: sequence, expected a map"
+     (* duplicate map key: every sighting decodes, last wins *)
+     && Mk.decode
+          (T.Table
+             [
+               ("team", T.Table [ ("source", T.String "first") ]);
+               ("team", T.Table [ ("source", T.String "second") ]);
+             ])
+        = Ok
+            [
+              ( "team",
+                { Mk.default_marketplace_config with
+                  Mk.mc_source = Some "second"
+                } );
+            ]
+     && Mk.decode
+          (T.Table
+             [
+               ("team", T.Table [ ("source", T.Integer 7L) ]);
+               ("team", T.Table [ ("source", T.String "second") ]);
+             ])
+        = Error "invalid type: integer `7`, expected a string"
+     && Mk.decode
+          (T.Table
+             [
+               ("team", T.Table [ ("source", T.String "first") ]);
+               ("team", T.Table [ ("ref", T.Integer 7L) ]);
+             ])
+        = Error "invalid type: integer `7`, expected a string");
+
+  check "round69 marketplaces encode debug"
+    (let module Mk = Codex_config.Codex_config_marketplaces_config_toml in
+     let full =
+       {
+         Mk.mc_auto_update = true;
+         mc_last_updated = Some "2026-01-02T03:04:05Z";
+         mc_last_revision = Some "abc123";
+         mc_source_type = Some Mk.Git;
+         mc_source = Some "https://example.com/a.git";
+         mc_ref_name = Some "main";
+         mc_sparse_paths = Some [ "plugins/x" ];
+       }
+     in
+     Mk.source_type_to_string Mk.Git = "git"
+     && Mk.source_type_to_string Mk.Local = "local"
+     && Mk.source_type_of_string "git" = Some Mk.Git
+     && Mk.source_type_of_string "local" = Some Mk.Local
+     && Mk.source_type_of_string "Git" = None
+     && Mk.source_type_of_string "" = None
+     (* auto_update always materializes; None options skip *)
+     && Mk.encode_marketplace_config Mk.default_marketplace_config
+        = T.Table [ ("auto_update", T.Boolean false) ]
+     && Mk.encode [ ("team", Mk.default_marketplace_config) ]
+        = T.Table
+            [
+              ( "team",
+                T.Table [ ("auto_update", T.Boolean false) ] );
+            ]
+     && Mk.encode [] = T.Table []
+     (* declaration order, renamed ref key, no ref_name key *)
+     && Mk.encode_marketplace_config full
+        = T.Table
+            [
+              ("auto_update", T.Boolean true);
+              ("last_updated", T.String "2026-01-02T03:04:05Z");
+              ("last_revision", T.String "abc123");
+              ("source_type", T.String "git");
+              ("source", T.String "https://example.com/a.git");
+              ("ref", T.String "main");
+              ("sparse_paths", T.Array [ T.String "plugins/x" ]);
+            ]
+     (* empty sparse_paths materializes; local spelling *)
+     && Mk.encode_marketplace_config
+          {
+            Mk.default_marketplace_config with
+            Mk.mc_source_type = Some Mk.Local;
+            mc_sparse_paths = Some [];
+          }
+        = T.Table
+            [
+              ("auto_update", T.Boolean false);
+              ("source_type", T.String "local");
+              ("sparse_paths", T.Array []);
+            ]
+     (* map sorted on encode *)
+     && (match
+           Mk.encode
+             [
+               ("zeta", Mk.default_marketplace_config);
+               ("alpha", full);
+             ]
+         with
+        | T.Table entries -> List.map fst entries = [ "alpha"; "zeta" ]
+        | _ -> false)
+     && Mk.decode (Mk.encode [ ("team", full) ])
+        = Ok [ ("team", full) ]
+     (* derived Debug: Rust field name ref_name, not the rename *)
+     && Mk.debug_marketplace_config Mk.default_marketplace_config
+        = "MarketplaceConfig { auto_update: false, last_updated: \
+           None, last_revision: None, source_type: None, source: \
+           None, ref_name: None, sparse_paths: None }"
+     && Mk.debug_marketplace_config full
+        = "MarketplaceConfig { auto_update: true, last_updated: \
+           Some(\"2026-01-02T03:04:05Z\"), last_revision: \
+           Some(\"abc123\"), source_type: Some(Git), source: \
+           Some(\"https://example.com/a.git\"), ref_name: \
+           Some(\"main\"), sparse_paths: Some([\"plugins/x\"]) }"
+     && Mk.debug_marketplace_config
+          {
+            Mk.default_marketplace_config with
+            Mk.mc_source_type = Some Mk.Local;
+            mc_sparse_paths = Some [];
+          }
+        = "MarketplaceConfig { auto_update: false, last_updated: \
+           None, last_revision: None, source_type: Some(Local), \
+           source: None, ref_name: None, sparse_paths: Some([]) }"
+     && Mk.debug [] = "{}"
+     && Mk.debug
+          [
+            ("zeta", Mk.default_marketplace_config);
+            ("alpha", full);
+          ]
+        = "{\"alpha\": MarketplaceConfig { auto_update: true, \
+           last_updated: Some(\"2026-01-02T03:04:05Z\"), \
+           last_revision: Some(\"abc123\"), source_type: Some(Git), \
+           source: Some(\"https://example.com/a.git\"), ref_name: \
+           Some(\"main\"), sparse_paths: Some([\"plugins/x\"]) }, \
+           \"zeta\": MarketplaceConfig { auto_update: false, \
+           last_updated: None, last_revision: None, source_type: \
+           None, source: None, ref_name: None, sparse_paths: \
+           None }}");
+
+  check "round69 marketplaces config wiring"
+    (let err_path src =
+       match T.parse src with
+       | Ok v -> (
+           match Ty.decode v with
+           | Error e -> Some (e.Ty.path, e.Ty.message)
+           | Ok _ -> None)
+       | Error _ -> None
+     in
+     err_path "marketplaces=7\n"
+     = Some ([ "marketplaces" ], "invalid type: integer `7`, expected a map")
+     && err_path "[marketplaces]\nteam=5\n"
+        = Some
+            ( [ "marketplaces"; "team" ],
+              "invalid type: integer `5`, expected struct \
+               MarketplaceConfig" )
+     (* ref was missing from the field table (named ref_name):
+        ill-typed ref loaded silently, fail-open *)
+     && err_path "[marketplaces.team]\nref=7\n"
+        = Some
+            ( [ "marketplaces"; "team"; "ref" ],
+              "invalid type: integer `7`, expected a string" )
+     && err_path "[marketplaces.team]\nref=true\n"
+        = Some
+            ( [ "marketplaces"; "team"; "ref" ],
+              "invalid type: boolean `true`, expected a string" )
+     (* ref_name is an unknown key upstream: ignored ill-typed *)
+     && err_path "[marketplaces.team]\nref_name=7\n" = None
+     && err_path "[marketplaces.team]\nref_name='main'\n" = None
+     && err_path "[marketplaces.team]\nbogus={x=1}\n" = None
+     (* source_type derive-enum wording, not unit-variant *)
+     && err_path "[marketplaces.team]\nsource_type=7\n"
+        = Some
+            ( [ "marketplaces"; "team"; "source_type" ],
+              "invalid type: integer `7`, expected enum \
+               MarketplaceSourceType" )
+     && err_path "[marketplaces.team]\nsource_type='bogus'\n"
+        = Some
+            ( [ "marketplaces"; "team"; "source_type" ],
+              "unknown variant `bogus`, expected `git` or `local`" )
+     && err_path "[marketplaces.team]\nsource_type=2026-01-02\n"
+        = Some
+            ( [ "marketplaces"; "team"; "source_type" ],
+              "unknown variant `2026-01-02`, expected `git` or \
+               `local`" )
+     && err_path "[marketplaces.team]\nauto_update='yes'\n"
+        = Some
+            ( [ "marketplaces"; "team"; "auto_update" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     && err_path "[marketplaces.team]\nlast_updated=7\n"
+        = Some
+            ( [ "marketplaces"; "team"; "last_updated" ],
+              "invalid type: integer `7`, expected a string" )
+     && err_path "[marketplaces.team]\nlast_revision=7\n"
+        = Some
+            ( [ "marketplaces"; "team"; "last_revision" ],
+              "invalid type: integer `7`, expected a string" )
+     && err_path "[marketplaces.team]\nsource=7\n"
+        = Some
+            ( [ "marketplaces"; "team"; "source" ],
+              "invalid type: integer `7`, expected a string" )
+     && err_path "[marketplaces.team]\nsparse_paths='a'\n"
+        = Some
+            ( [ "marketplaces"; "team"; "sparse_paths" ],
+              "invalid type: string \"a\", expected a sequence" )
+     && err_path "[marketplaces.team]\nsparse_paths=[7]\n"
+        = Some
+            ( [ "marketplaces"; "team"; "sparse_paths" ],
+              "invalid type: integer `7`, expected a string" )
+     && err_path "[marketplaces.team]\nlast_updated=2026-01-02\n" = None
+     (* duplicate ref through Ty.decode (programmatic; TOML text
+        rejects duplicate keys at parse); duplicate ref_name is
+        an ignored unknown key *)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "marketplaces",
+                    T.Table
+                      [
+                        ( "team",
+                          T.Table
+                            [
+                              ("ref", T.String "main");
+                              ("ref", T.Integer 7L);
+                            ] );
+                      ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "marketplaces"; "team" ]
+            && e.Ty.message = "duplicate field `ref`"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "marketplaces",
+                    T.Table
+                      [
+                        ( "team",
+                          T.Table
+                            [
+                              ("ref_name", T.Integer 7L);
+                              ("ref_name", T.String "main");
+                            ] );
+                      ] );
+                ])
+         with
+        | Ok _ -> true
+        | Error _ -> false)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "marketplaces",
+                    T.Table
+                      [
+                        ( "team",
+                          T.Table
+                            [
+                              ("source_type", T.String "git");
+                              ("source_type", T.Integer 7L);
+                            ] );
+                      ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "marketplaces"; "team" ]
+            && e.Ty.message = "duplicate field `source_type`"
+        | Ok _ -> false)
+     && err_path
+          "[marketplaces.team]\nauto_update=true\n\
+           last_updated='2026-01-02T03:04:05Z'\n\
+           last_revision='abc123'\nsource_type='git'\n\
+           source='https://example.com/a.git'\nref='main'\n\
+           sparse_paths=['plugins/x']\n\
+           [marketplaces.local]\nsource_type='local'\n\
+           source='/srv/local'\n"
+        = None);
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

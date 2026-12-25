@@ -9917,3 +9917,73 @@ validated table); marketplaces ref_name vs the serde rename
 "ref" is still unpinned (marketplaces cluster); the remaining
 FEnum fields keep their unit-variant wording pending their own
 pins; schemars shapes stay with the schema track.
+
+## Completeness deepening round 69 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(327 total).  One new semantic file
+(codex_config_marketplaces_config_toml.ml).
+
+Cluster: types.rs MarketplaceConfig / MarketplaceSourceType
+typed serde surface (previously only the FMapOf field-check
+table; the round-68 long tail named the ref_name vs serde
+rename "ref" pin).  Exact pins in three new checks (~96
+assertion arms: empty/default decode incl. derived Default
+value; full git + local entries with sorted canonical map and
+round trip; schemars-only deny unknown keys ignored even
+repeated/ill-typed and the Rust field name ref_name ignored as
+unknown; duplicate known field (ref/auto_update/source_type)
+before the second value decodes vs ill-typed first sighting,
+document-order first error both directions; auto_update
+string/integer/sequence/map wording; string-field wording with
+datetime spellings decoding; MarketplaceSourceType derive-enum
+wording for bogus/case/empty spellings, non-string arms and a
+datetime spelling as unknown variant; sparse_paths non-sequence
+and element wording, empty list, datetime element; struct
+wording for non-table entries, a-map wording at top level;
+duplicate map key last-wins after decoding every sighting;
+Serialize auto_update always materialized, None options
+skipped, empty sparse_paths materialized, renamed ref key in
+declaration order with no ref_name key, maps sorted, round
+trip; derived Debug incl. Rust field name ref_name and HashMap
+braces; ConfigToml wiring path+wording incl. duplicate ref and
+ignored duplicate ref_name).
+
+Production fixes from the deepened pins: the marketplace field
+table named the Rust field ref_name instead of its serde rename
+"ref", so a marketplace's git ref was never shape-checked -- an
+ill-typed `ref` loaded silently and a duplicate `ref` was
+dropped instead of the duplicate-field error (fail-open), while
+the unknown key ref_name was wrongly shape-checked and could
+reject a config upstream accepts.  The table now uses "ref".
+MarketplaceSourceType is a derive enum, but the table used the
+custom string-only "unit variant" wording (FEnum); it is now
+FDeriveEnum, so a non-string reports "expected enum
+MarketplaceSourceType" and a datetime spelling deserializes as
+its string (unknown variant).  The typed MarketplaceConfig
+cluster decode, encode and Debug bodies had no bodies; all
+added in the new file with upstream semantics.
+
+ococ overlap registration (registration only, no linking):
+ococ has no marketplaces-config surface.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 327, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: HashMap iteration order is unspecified
+upstream and canonicalized sorted here, including in Debug and
+encode; duplicate known fields and duplicate map keys are only
+reachable programmatically since TOML text rejects duplicate
+keys at parse; the raw-table marketplace consumers
+(marketplace_edit upsert/remove) read/write the "ref" key
+directly and were already rename-correct, not re-pinned here;
+the remaining FEnum fields keep their unit-variant wording
+pending their own pins; schemars shapes stay with the schema
+track.
