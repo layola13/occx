@@ -19966,6 +19966,205 @@ let () =
          | Ok _ -> false))
 
 
+
+module Body65 = Codex_tools.Codex_body_let_message_extraction_semantics
+module Body65_core =
+  Codex_tools.Codex_core_body_let_message_extraction_semantics
+module Body65_mcp =
+  Codex_tools.Codex_mcp_body_let_message_extraction_semantics
+module Body65_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_message_extraction_semantics
+module Body65_tools =
+  Codex_tools.Codex_tools_body_let_message_extraction_semantics
+
+let body65_all =
+  Body65_core.all_occurrences @ Body65_mcp.all_occurrences
+  @ Body65_rmcp.all_occurrences @ Body65_tools.all_occurrences
+
+let () =
+  check "body65 message extraction let bodied occurrences total 482"
+    (Body65_core.bodied_occurrences + Body65_mcp.bodied_occurrences
+     + Body65_rmcp.bodied_occurrences
+     + Body65_tools.bodied_occurrences = 482
+     && List.length body65_all = 482
+     && List.length Body65_core.all_occurrences = 139
+     && List.length Body65_mcp.all_occurrences = 69
+     && List.length Body65_rmcp.all_occurrences = 53
+     && List.length Body65_tools.all_occurrences = 221
+     && Body65.count_pattern_kind_agree body65_all = 482
+     && Body65.count_receiver_kind_agree body65_all = 482
+     && Body65.count_tail_kind_agree body65_all = 482
+     && Body65.count_message_extraction body65_all = 482);
+  check "body65 pattern kind totals"
+    (Body65.count_pattern_kind "ident" body65_all = 463
+     && Body65.count_pattern_kind "mut-ident" body65_all = 14
+     && Body65.count_pattern_kind "tuple" body65_all = 5
+     && Body65.count_mutable body65_all = 14);
+  check "body65 receiver and tail kind totals"
+    (Body65.count_receiver_kind "plain-call" body65_all = 240
+     && Body65.count_receiver_kind "path-call" body65_all = 242
+     && Body65.count_plain_call_receiver body65_all = 240
+     && Body65.count_path_call_receiver body65_all = 242
+     && Body65.count_tail_kind "expect" body65_all = 450
+     && Body65.count_tail_kind "context" body65_all = 20
+     && Body65.count_tail_kind "with_context" body65_all = 12
+     && Body65.count_expect_tail body65_all = 450
+     && Body65.count_context_tail body65_all = 20
+     && Body65.count_with_context_tail body65_all = 12);
+  check "body65 context terminator fallible totals"
+    (Body65.count_context "after-semicolon" body65_all = 266
+     && Body65.count_context "block-head" body65_all = 208
+     && Body65.count_context "after-close-brace" body65_all = 8
+     && Body65.count_terminator "semicolon" body65_all = 482
+     && Body65.count_fallible_tail body65_all = 30
+     && Body65.count_try_tail 0 body65_all = 452
+     && Body65.count_try_tail 1 body65_all = 30);
+  check "body65 scan totals"
+    (Body65.count_test_source body65_all = 340
+     && Body65.count_single_line body65_all = 271
+     && Body65.count_binding_name "schema" body65_all = 42
+     && Body65.count_binding_name "dir" body65_all = 28
+     && Body65.count_binding_name "outcome" body65_all = 25
+     && Body65.count_receiver_leaf "tempdir" body65_all = 106
+     && Body65.count_receiver_leaf "new" body65_all = 53
+     && Body65.count_receiver_leaf "parse" body65_all = 35
+     && Body65.count_argument_count 0 body65_all = 143
+     && Body65.count_argument_count 1 body65_all = 237
+     && Body65.count_closure_argument body65_all = 19
+     && List.fold_left
+          (fun acc o -> acc + Body65.expect_count o)
+          0 body65_all
+        = 460);
+  check "body65 oauth callback fail closed extraction semantics"
+    (match
+       Body65.find ~source:"rmcp-client/src/oauth_callback.rs"
+         ~line:93 Body65_rmcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let mut parsed = Url::parse(server_url).with_context(|| \
+            format!(\"invalid MCP server URL `{server_url}`\"))?;"
+         && Body65.binding_name occ = "parsed"
+         && Body65.receiver_kind occ = "path-call"
+         && Body65.receiver_leaf occ = "parse"
+         && Body65.tail_kind occ = "with_context"
+         && Body65.is_fallible_tail occ
+         && not (Body65.is_test_source occ)
+         && Body65.run ~check:Body65.is_message_extraction occ
+     | None -> false);
+  check "body65 issuer and permissions extraction semantics"
+    ((match
+        Body65.find ~source:"rmcp-client/src/oauth/issuer_binding.rs"
+          ~line:14 Body65_rmcp.all_occurrences
+      with
+      | Some occ ->
+          Body65.binding_name occ = "authorization_endpoint"
+          && Body65.message_text occ
+             = "\"OAuth authorization endpoint must be a valid URL\""
+          && Body65.is_context_tail occ
+          && Body65.try_tail_count occ = 1
+          && not (Body65.is_test_source occ)
+      | None -> false)
+     && (match
+           Body65.find ~source:"core/src/tools/handlers/mod.rs"
+             ~line:594 Body65_core.all_occurrences
+         with
+         | Some occ ->
+             Body65.binding_name occ = "effective_permissions"
+             && Body65.receiver_kind occ = "plain-call"
+             && Body65.receiver_leaf occ
+                = "merge_permission_profiles"
+             && Body65.argument_count occ = 2
+             && Body65.is_expect_tail occ
+             && not (Body65.is_fallible_tail occ)
+         | None -> false));
+  check "body65 span totals"
+    (List.fold_left (fun acc o -> acc + Body65.span_lines o) 0 body65_all
+     = 1869
+     && List.fold_left
+          (fun acc o -> max acc (Body65.span_lines o))
+          0 body65_all
+        = 49);
+  (* Negative probes: the message-extraction shape must actually
+     constrain -- a method-call receiver, a place receiver, an
+     [unwrap] tail, an [expect] that is not the tail, a let-else
+     form and a message merely mentioning [.expect] are not this
+     family; [with_context] must not be read as [context], and a
+     [context] tail without [?] binds the annotated error itself
+     rather than propagating.  A forbidden shape slipping through
+     as a value is the fail-open this probe guards. *)
+  check "body65 negative probe shape rejected"
+    (let probe text =
+       { Body65.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; receiver_kind = "plain-call";
+         tail_kind = "expect"; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body65.is_message_extraction
+          (probe "let tools = client.list_tools(params).expect(\"t\");"))
+     && not
+          (Body65.is_message_extraction
+             (probe "let tools = result.expect(\"t\");"))
+     && not
+          (Body65.is_message_extraction
+             (probe "let tools = list_tools(params).unwrap();"))
+     && not
+          (Body65.is_message_extraction
+             (probe
+                "let tools = list_tools(params).expect(\"t\").len();"))
+     && not
+          (Body65.is_message_extraction
+             (probe
+                "let Some(tools) = list_tools(params).expect(\"t\") \
+                 else { return };"))
+     && not
+          (Body65.is_message_extraction
+             (probe "let msg = fetch(\"x.expect(y)\");"))
+     && Body65.is_message_extraction
+          (probe "let dir = tempdir().expect(\"tempdir\");")
+     && Body65.is_message_extraction
+          (probe
+             "let parsed = Url::parse(url).with_context(|| \
+              format!(\"invalid {url}\"))?;")
+     && Body65.tail_kind
+          (probe
+             "let parsed = Url::parse(url).with_context(|| \
+              format!(\"invalid {url}\"))?;")
+        = "with_context"
+     && Body65.is_message_extraction
+          (probe
+             "let error = Error::new(cause).context(\"failed\");")
+     && Body65.try_tail_count
+          (probe
+             "let error = Error::new(cause).context(\"failed\");")
+        = 0
+     && Body65.receiver_leaf
+          (probe "let value = serde_json::to_value(&item).context(\"s\")?;")
+        = "to_value");
+  (* Sandbox/approval constraint probe (standing): the OAuth
+     callback and issuer extractions above propagate an invalid
+     URL before any endpoint name binds, and the merged
+     permissions extraction panics rather than binding a partial
+     profile; likewise the production directory check yields its
+     value only on success, and a missing directory is an error
+     before any name is bound -- a forbidden path must not slip
+     through as a value. *)
+  check "body65 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body65-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

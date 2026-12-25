@@ -1,5 +1,129 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 65 (2026-12-26, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, literal-value let bindings 476 round 52, plain place-
+expression let bindings 495 round 53, panic-variant extraction let
+bindings 517 round 54, error-supplying combinator let bindings 501
+round 55, value-combinator let bindings 486 round 56, zero-argument
+associated-constructor let bindings 603 round 57, argument-carrying
+associated-constructor let bindings 562 round 58, single-binding zero-
+argument associated-factory let bindings 517 round 59, remaining zero-
+argument call let bindings 525 round 60, non-plain-pattern await let
+bindings 504 round 61, plain-call await let bindings 633 round 62,
+receiver-expression await let bindings 757 round 63 closing the
+plain-identifier await lens, await-chain let bindings 517 round 64,
+45,855 remaining); this round bodies the next coherent family, the
+message-annotated extraction let bindings whose receiver is a plain
+or path call -- a [let] statement whose initializer is exactly a
+free-function call [let x = f(<args>).expect(msg);] (240) or an
+associated-function call [let x = Path::f(<args>).expect(msg);]
+(242), where the tail step carries a message: [.expect(msg)] (450,
+panics with the message on the opposite variant), [.context(msg)?]
+(20, annotates and propagates; 2 bind the annotated error itself
+with no [?]) or [.with_context(|| format!(..))?] (12, lazily builds
+the message only on the error path), 482 occurrences.  Masked census
+as in round 30 (string/comment/char-literal masked for detection,
+original text kept for verbatim excerpts; 636 files, reproducing
+round 30's [let] 21,822 exactly as a census check); if-let /
+while-let / let-chain heads excluded from this family as in earlier
+rounds (none carries this shape), and a method-call or place
+receiver ([<recv>.method(..).expect(msg)], [<place>.expect(msg)]) is
+not this family -- the receiver must be exactly one plain or
+[::]-path call.  The shape occurs 637 times as a statement binding;
+155 were already bodied in rounds 40-64 under their pattern or
+initializer partitions, so this round bodies the remaining 482 and
+no occurrence is deducted twice (checked by source and line against
+every earlier registry).  Patterns: plain identifier 463, [mut]
+identifier 14, tuple 5.  Bound names led by [schema] 42, [dir] 28,
+[outcome] 25, [temp_dir] 23, [codex_home] 21; receiver leaves led by
+[tempdir] 106, [new] 53, [parse_tool_input_schema] 44, [parse] 35,
+[to_value] 25.  Receiver argument counts: 0 in 143, 1 in 237, 2 in
+35, 3 in 34, 4 or more in 33.  Test-file 340, production-file 142;
+15 of 18 crates carry any: core/tools 133, codex-mcp 69, git-utils
+65, tools 64, rmcp-client 53, shell-command 20,
+exec-server-protocol 20, execpolicy 15, file-search 14,
+file-watcher 13, core/unified_exec 6, code-mode-runtime 4,
+code-mode-host 4, apply-patch 1, code-mode-protocol 1.  Contexts:
+after [;] 266, block head after [{] 208, after [}] 8.  Terminator
+[;] throughout; 30 end in a fallible [?;] tail, 271 single-line,
+spans total 1,869 lines, longest 49.  This round bodies all 482
+semantic 1:1 (source, line, end_line, pattern_kind, receiver_kind,
+tail_kind, context, terminator, binding text verbatim with
+whitespace outside string literals collapsed and comments dropped,
+since collapsing would let a line comment swallow the following
+code; shared core codex_body_let_message_extraction_semantics.ml
+derives [pattern] / [binding_name] / [initializer_text],
+[pattern_kind] / [receiver_kind] / [tail_kind] (agreeing with every
+registry field), [receiver_text] / [receiver_leaf] /
+[argument_count] / [message_text] / [try_tail_count] /
+[is_message_extraction] / [expect_count] / [has_closure_argument]
+and the kind predicates on the bodied text, with string literals
+(raw strings included) masked before any bracket scan; host effects
+via run's check callback):
+
+- codex_core_body_let_message_extraction_semantics.ml: core 139
+  (core/tools 133, core/unified_exec 6).
+
+- codex_mcp_body_let_message_extraction_semantics.ml: codex-mcp 69.
+
+- codex_rmcp_client_body_let_message_extraction_semantics.ml:
+  rmcp-client 53.
+
+- codex_tools_body_let_message_extraction_semantics.ml: remaining
+  crates 221 (apply-patch 1, code-mode-host 4, code-mode-protocol
+  1, code-mode-runtime 4, exec-server-protocol 20, execpolicy 15,
+  file-search 14, file-watcher 13, git-utils 65, shell-command 20,
+  tools 64).
+
+Recount after this round: remaining plain/path-call
+message-extraction [let x = f(..).expect(msg);] /
+[Path::f(..).context(msg)?;] absent 0 of 482; body primary-lens
+remaining 45,373 of 64,250 registered by lens (let 8,220, macro
+11,181, if 4,867, match 1,502, for-loop 1,233, while 117, loop
+101, return 0, break 0, continue 0, [?] 5,795, [.await] 6,995, async
+block 302, closure approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned expression-statement layer from
+round 30.  Note the macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps in earlier rounds,
+not subtracted, since this census registers occurrences, not renamed-
+body equivalence; likewise the inner [let]/[match]/[.await]/[?] and
+other occurrences inside these 482 binding texts stay in their own
+lens remainders.  Sampled extraction decisions (OAuth callback
+[parsed = Url::parse(server_url).with_context(..)?] in
+oauth_callback.rs and issuer [authorization_endpoint =
+Url::parse(..).context("OAuth authorization endpoint must be a valid
+URL")?] in issuer_binding.rs, both failing closed before the name
+binds; merged permissions [effective_permissions =
+merge_permission_profiles(..).expect("merged permissions")] in
+handlers/mod.rs, panicking rather than binding a partial profile)
+match the bodied texts; no production deviation found this round.
+Negative probes added: a method-call receiver, a place receiver, an
+[unwrap] tail, an [expect] that is not the tail, a let-else form and
+a message mentioning [.expect] are rejected by
+[is_message_extraction], [with_context] is not read as [context], a
+[context] tail without [?] binds the annotated error itself, and
+the production [checked_directory] yields its value only on success,
+with a missing directory an error before the name is bound
+(sandbox/approval standing probe).  ococ overlap: OCaml
+[let x = f ()] binds a synchronously produced value and raises or
+returns a result explicitly; there is no [.expect(msg)] / anyhow
+[context] extraction convention; registered only, no replacement.
+Selftest +10 checks added (1,884 total).
+
 Completeness deepening round 64 (2026-12-26, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
