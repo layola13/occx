@@ -15,16 +15,35 @@
 let release_notes_url =
   "https://github.com/openai/codex/releases/latest"
 
-(* update_versions.rs parse_version: trim, split '.',
-   first three components must parse as u64. *)
+(* update_versions.rs parse_version: trim (Unicode
+   White_Space), split '.', first three components must
+   parse as u64 (Rust u64::from_str: optional leading +,
+   digits only; 0x.., underscores and signs other than a
+   leading + are errors, as is overflow beyond the
+   replica int range); further components are ignored. *)
+let parse_u64_rust text =
+  let digits =
+    if String.length text > 0 && text.[0] = '+' then
+      String.sub text 1 (String.length text - 1)
+    else text
+  in
+  if
+    digits = ""
+    || not
+         (String.for_all
+            (fun c -> c >= '0' && c <= '9')
+            digits)
+  then None
+  else int_of_string_opt digits
+
 let parse_version v =
   match String.split_on_char '.'
        (Codex_markdown_table_render.trim_whitespace v) with
   | maj :: min :: pat :: _ -> (
       match
-        ( int_of_string_opt maj,
-          int_of_string_opt min,
-          int_of_string_opt pat )
+        ( parse_u64_rust maj,
+          parse_u64_rust min,
+          parse_u64_rust pat )
       with
       | Some a, Some b, Some c -> Some (a, b, c)
       | _ -> None)

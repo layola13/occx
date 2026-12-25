@@ -5132,4 +5132,9 @@ let () =
     .key_code_transcript_select_mode_update_prompt_pin;
   check "key code census registry pins"
     Codex_key_code_census_registry.census_pins_hold;
+  check "app event occurrence account status event dispatch surface"
+    Codex_app_event_occurrence_account_status_to_event_dispatch_surface
+    .app_event_account_status_event_dispatch_pin;
+  check "app event occurrence census registry pins"
+    Codex_app_event_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

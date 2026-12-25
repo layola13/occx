@@ -8421,3 +8421,61 @@ overlay and bottom-pane semantics untouched.  selftest
 surface; 629 checks ok).  ococ overlap registered only;
 no replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### AppEvent occurrence round one, new census opened (tui line, 2026-12-26)
+
+Completeness deepening round sixty-nine.  The
+inline-test, attribute (11,877) and key-code (7,416)
+sequences are closed; this round opens a new caliber
+with its own sequence, not mixed with them: every
+named-variant AppEvent occurrence (regex
+(?<![A-Za-z0-9_])AppEvent::([A-Za-z]+)) in .rs files
+under upstream codex-rs/tui (src + tests) at 52baeae,
+ordered by path components, then line, then column.
+Denominator 3,599 occurrences in 393 files across all
+391 variants of the app_event.rs enum (every variant
+occurs at least once; no occurrence names a
+non-variant, checked against
+Codex_app_event.variant_names).  First chunk embodied:
+occurrences 1..700 (src/app/account_status.rs:54
+AppEvent::AccountEmailLoaded ..
+src/app/event_dispatch.rs:1258
+AppEvent::StartMcpLogin; struct-payload 409,
+tuple-payload 202, unit/reference 89; Dot 54,
+SelectAgentsOverviewThread 23, SearchAgentsOverview
+14) across 52 files in
+codex_app_event_occurrence_account_status_to_event_
+dispatch_surface (876 lines), each entry carrying
+source, line, variant, payload-form head character and
+trimmed source line; registry in
+codex_app_event_occurrence_census_registry with the
+full 391-variant ledger.  Embodied 700, residual 2,899
+of 3,599; next occurrence
+src/app/event_dispatch.rs:1276
+AppEvent::McpInventoryLoaded.  No cross-track sums.
+
+Production deviations fixed: Codex_app_state
+.model_version_parts against model_welcome/target.rs
+version() (gpt- prefix required, first hyphen segment
+only, dot-separated u32s, trailing zeros popped; the
+replica took every numeric segment of any name and
+accepted 0x../underscores/negatives/above-u32 via
+int_of_string_opt); Codex_app_info_backend_cli
+.parse_version against update_versions.rs parse_version
+(Unicode trim, first three dot components as u64,
+further components ignored; the replica stripped
+rust-/v, cut at '-', rejected a fourth component) and
+.server_version_notice_kind against the semver-based
+upstream (local/prerelease-other-line identity compare,
+Older only for build-free non-0.0.0 older server; the
+replica compared loose triples and reported Different
+for newer/unparsable servers), now delegating to
+Codex_update_prompt_surface /
+Codex_terminal_title_status; Codex_update_prompt_
+surface.parse_version likewise strict u64 (0x.. and
+underscores rejected).  Negative probes pin each.
+Working spinner, approval overlay and bottom-pane
+semantics untouched.  selftest +2 checks (app event
+occurrence surface + census registry; 631 checks ok).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

@@ -1100,40 +1100,25 @@ type version_info = {
   dismissed_version : string option;
 }
 
-let parse_version v =
-  let v =
-    if String.length v > 5 && String.sub v 0 5 = "rust-" then
-      String.sub v 5 (String.length v - 5)
-    else v
-  in
-  let v =
-    if String.length v > 1 && v.[0] = 'v' then
-      String.sub v 1 (String.length v - 1)
-    else v
-  in
-  let core =
-    match String.index_opt v '-' with
-    | Some i -> String.sub v 0 i
-    | None -> v
-  in
-  match String.split_on_char '.' core with
-  | [ a; b; c ] -> (
-      match
-        (int_of_string_opt a, int_of_string_opt b, int_of_string_opt c)
-      with
-      | Some a, Some b, Some c -> Some (a, b, c)
-      | _ -> None)
-  | _ -> None
+(* update_versions.rs parse_version / server_version_
+   notice_kind: the loose triple parse and the strict
+   semver notice logic live in Codex_update_prompt_
+   surface and Codex_terminal_title_status respectively;
+   delegate so this surface cannot drift from them. *)
+let parse_version = Codex_update_prompt_surface.parse_version
 
 type server_version_notice_kind = Notice_older | Notice_different
 
 let server_version_notice_kind ~client ~server =
-  match (parse_version client, parse_version server) with
-  | Some c, Some s ->
-      if s = c then None
-      else if s < c then Some Notice_older
-      else Some Notice_different
-  | _ -> if client = server then None else Some Notice_different
+  match
+    Codex_terminal_title_status.server_version_notice_kind
+      ~client ~server
+  with
+  | Some Codex_terminal_title_status.Notice_older ->
+      Some Notice_older
+  | Some Codex_terminal_title_status.Notice_different ->
+      Some Notice_different
+  | None -> None
 
 type update_action =
   | Update_daemon

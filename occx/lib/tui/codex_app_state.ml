@@ -363,18 +363,61 @@ let smaller_models =
     "gpt-6-luna"; "gpt-6.1-terra"; "gpt-5.6-terra"; "gpt-5.6-luna";
   ]
 
+(* model_welcome/target.rs version(): strip the gpt-
+   prefix, take the first hyphen segment, parse each
+   dot-separated component as u32 (Rust u32::from_str:
+   optional leading +, digits only, no 0x/underscores,
+   overflow is an error), then pop trailing zeros.  Any
+   failure is None. *)
+let parse_u32_rust text =
+  let digits =
+    if String.length text > 0 && text.[0] = '+' then
+      String.sub text 1 (String.length text - 1)
+    else text
+  in
+  if
+    digits = ""
+    || not
+         (String.for_all
+            (fun c -> c >= '0' && c <= '9')
+            digits)
+  then None
+  else
+    match int_of_string_opt digits with
+    | Some n when n <= 4294967295 -> Some n
+    | _ -> None
+
 let model_version_parts model =
-  String.split_on_char '-' model
-  |> List.filter_map (fun part ->
-         match String.split_on_char '.' part with
-         | nums
-           when List.for_all
-                  (fun n -> int_of_string_opt n <> None)
-                  nums
-                  && nums <> [] ->
-             Some (List.filter_map int_of_string_opt nums)
-         | _ -> None)
-  |> List.concat
+  if
+    String.length model < 4
+    || String.sub model 0 4 <> "gpt-"
+  then None
+  else
+    let rest =
+      String.sub model 4 (String.length model - 4)
+    in
+    let segment =
+      match String.index_opt rest '-' with
+      | Some i -> String.sub rest 0 i
+      | None -> rest
+    in
+    let parsed =
+      List.map parse_u32_rust
+        (String.split_on_char '.' segment)
+    in
+    if List.exists (fun part -> part = None) parsed then
+      None
+    else
+      let parts = List.filter_map Fun.id parsed in
+      let rec pop_trailing_zeros = function
+        | [] -> []
+        | [ 0 ] -> []
+        | x :: rest -> (
+            match pop_trailing_zeros rest with
+            | [] when x = 0 -> []
+            | trimmed -> x :: trimmed)
+      in
+      Some (pop_trailing_zeros parts)
 
 (* ---- native_history.rs ---- *)
 let native_cells_per_frame = 32
