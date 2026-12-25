@@ -571,6 +571,6 @@ let managed_hooks_debug (m : managed_hooks_requirements) =
   Printf.sprintf
     "ManagedHooksRequirementsToml { managed_dir: %s, \
      windows_managed_dir: %s, hooks: %s }"
-    (opt_debug T.rust_debug_string m.managed_dir)
-    (opt_debug T.rust_debug_string m.windows_managed_dir)
+    (opt_debug T.rust_debug_path m.managed_dir)
+    (opt_debug T.rust_debug_path m.windows_managed_dir)
     (hook_events_debug m.hooks)

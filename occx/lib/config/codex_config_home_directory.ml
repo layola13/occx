@@ -62,26 +62,11 @@ type io_error = { kind : io_error_kind; message : string }
 
 let io_error kind message = { kind; message }
 
-(* Rust {:?} of a &str path value: quoted, escapes for quote,
-   backslash and control characters.  Full Debug escape table
-   (unicode grapheme rules) is a pending crate golden. *)
-let debug_quoted value =
-  let buf = Buffer.create (String.length value + 2) in
-  Buffer.add_char buf '"';
-  String.iter
-    (fun c ->
-      match c with
-      | '"' -> Buffer.add_string buf "\\\""
-      | '\\' -> Buffer.add_string buf "\\\\"
-      | '\n' -> Buffer.add_string buf "\\n"
-      | '\r' -> Buffer.add_string buf "\\r"
-      | '\t' -> Buffer.add_string buf "\\t"
-      | c when Char.code c < 0x20 ->
-          Buffer.add_string buf (Printf.sprintf "\\u{%x}" (Char.code c))
-      | c -> Buffer.add_char buf c)
-    value;
-  Buffer.add_char buf '"';
-  Buffer.contents buf
+(* Rust {:?} of the CODEX_HOME &str value (env::var, so a
+   String): delegate to the shared spelling in Codex_toml.
+   The byte-wise copy kept C1 controls, DEL, NUL (as \u{0})
+   and grapheme-extend codepoints verbatim (round 41). *)
+let debug_quoted = Codex_toml.rust_debug_string
 
 (* ---------- find_codex_home (utils/home-dir) ---------- *)
 
@@ -250,8 +235,6 @@ let normalize_system_aliases facts path =
 let home_directory_remaining_long_tail =
   [ "dirs::home_dir platform arms (passwd entry, Windows \
      profile dirs) are platform capture";
-    "Rust Debug escape table for non-UTF8 / grapheme CODEX_HOME \
-     values is a crate golden";
     "dunce::canonicalize Windows verbatim-prefix stripping is \
      platform capture" ]
 

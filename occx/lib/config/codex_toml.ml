@@ -61,58 +61,117 @@ let type_name = function
   | Array _ -> "array"
   | Table _ -> "table"
 
-(* Rust `{:?}` for a string, as serde::de::Unexpected::Str reports it
-   ("string \"yes\"") and every derived Debug String field renders it:
-   char::escape_debug_ext with grapheme-extended escaping on and
-   single-quote escaping off.  Quote and backslash escaped, \n \r \t
-   \0 named, other control (Cc) and grapheme-extend codepoints as
-   \u{..} (lowercase hex, no padding), everything else -- printable
-   Unicode, NBSP, soft hyphen, ZWJ, format chars, private use,
-   unassigned -- kept verbatim.  The grapheme-extend table is the
-   Unicode 15.1.0 one already transcribed in Codex_config_unicode
-   (round 38; earlier rounds kept combining marks verbatim). *)
+(* Strict UTF-8 decode of the codepoint at byte [i]: [Some
+   (width, cp)] for a well-formed sequence (overlong forms,
+   UTF-16 surrogates and values above U+10FFFF rejected, per
+   the second-byte ranges of Unicode Table 3-7), [None] when
+   the byte at [i] starts no valid sequence -- a stray
+   continuation, C0/C1/F5..FF, a truncated sequence, or a
+   lead byte whose continuation bytes fall outside the
+   allowed range.  This is the resynchronisation std's
+   Utf8Chunks applies: every byte of an invalid sequence is
+   reported individually, which is all OsStr Debug needs
+   (see rust_debug_path below). *)
+let utf8_decode_at s i =
+  let len = String.length s in
+  let byte j = Char.code s.[j] in
+  let cont j lo hi = j < len && byte j >= lo && byte j <= hi in
+  let b0 = byte i in
+  if b0 < 0x80 then Some (1, b0)
+  else if b0 >= 0xc2 && b0 <= 0xdf && cont (i + 1) 0x80 0xbf then
+    Some (2, ((b0 land 0x1f) lsl 6) lor (byte (i + 1) land 0x3f))
+  else if
+    b0 >= 0xe0 && b0 <= 0xef
+    && cont (i + 1)
+         (if b0 = 0xe0 then 0xa0 else 0x80)
+         (if b0 = 0xed then 0x9f else 0xbf)
+    && cont (i + 2) 0x80 0xbf
+  then
+    Some
+      ( 3,
+        ((b0 land 0x0f) lsl 12)
+        lor ((byte (i + 1) land 0x3f) lsl 6)
+        lor (byte (i + 2) land 0x3f) )
+  else if
+    b0 >= 0xf0 && b0 <= 0xf4
+    && cont (i + 1)
+         (if b0 = 0xf0 then 0x90 else 0x80)
+         (if b0 = 0xf4 then 0x8f else 0xbf)
+    && cont (i + 2) 0x80 0xbf
+    && cont (i + 3) 0x80 0xbf
+  then
+    Some
+      ( 4,
+        ((b0 land 0x07) lsl 18)
+        lor ((byte (i + 1) land 0x3f) lsl 12)
+        lor ((byte (i + 2) land 0x3f) lsl 6)
+        lor (byte (i + 3) land 0x3f) )
+  else None
+
+(* One codepoint under char::escape_debug_ext with
+   grapheme-extended escaping on and single-quote escaping
+   off (the String/OsStr Debug spelling): quote and backslash
+   escaped, \n \r \t \0 named, other control (Cc) and
+   grapheme-extend codepoints as \u{..} (lowercase hex, no
+   padding), everything else -- printable Unicode, NBSP, soft
+   hyphen, ZWJ, format chars, private use, unassigned -- kept
+   verbatim.  The grapheme-extend table is the Unicode 15.1.0
+   one already transcribed in Codex_config_unicode (round 38;
+   earlier rounds kept combining marks verbatim). *)
+let add_debug_codepoint buf s i width cp =
+  match cp with
+  | 0x22 -> Buffer.add_string buf "\\\""
+  | 0x5c -> Buffer.add_string buf "\\\\"
+  | 0x0a -> Buffer.add_string buf "\\n"
+  | 0x0d -> Buffer.add_string buf "\\r"
+  | 0x09 -> Buffer.add_string buf "\\t"
+  | 0x00 -> Buffer.add_string buf "\\0"
+  | _ when
+      cp < 0x20
+      || (cp >= 0x7f && cp <= 0x9f)
+      || Codex_config_unicode.in_ranges
+           Codex_config_unicode.prop_graphemeextend cp ->
+      Buffer.add_string buf (Printf.sprintf "\\u{%x}" cp)
+  | _ -> Buffer.add_substring buf s i width
+
+(* Rust `{:?}` for a string, as serde::de::Unexpected::Str
+   reports it ("string \"yes\"") and every derived Debug
+   String field renders it.  A Rust String is always valid
+   UTF-8, so the invalid-byte arm is unreachable upstream;
+   it spells the byte as \xNN (uppercase) rather than
+   emitting it raw, matching rust_debug_path. *)
 let rust_debug_string s =
   let buf = Buffer.create (String.length s + 2) in
   Buffer.add_char buf '"';
   let len = String.length s in
   let i = ref 0 in
   while !i < len do
-    let b0 = Char.code s.[!i] in
-    let width, cp =
-      if b0 < 0x80 then (1, b0)
-      else if b0 >= 0xc2 && b0 < 0xe0 && !i + 1 < len then
-        (2, ((b0 land 0x1f) lsl 6) lor (Char.code s.[!i + 1] land 0x3f))
-      else if b0 >= 0xe0 && b0 < 0xf0 && !i + 2 < len then
-        ( 3,
-          ((b0 land 0x0f) lsl 12)
-          lor ((Char.code s.[!i + 1] land 0x3f) lsl 6)
-          lor (Char.code s.[!i + 2] land 0x3f) )
-      else if b0 >= 0xf0 && b0 < 0xf5 && !i + 3 < len then
-        ( 4,
-          ((b0 land 0x07) lsl 18)
-          lor ((Char.code s.[!i + 1] land 0x3f) lsl 12)
-          lor ((Char.code s.[!i + 2] land 0x3f) lsl 6)
-          lor (Char.code s.[!i + 3] land 0x3f) )
-      else (1, b0)
-    in
-    (match cp with
-    | 0x22 -> Buffer.add_string buf "\\\""
-    | 0x5c -> Buffer.add_string buf "\\\\"
-    | 0x0a -> Buffer.add_string buf "\\n"
-    | 0x0d -> Buffer.add_string buf "\\r"
-    | 0x09 -> Buffer.add_string buf "\\t"
-    | 0x00 -> Buffer.add_string buf "\\0"
-    | _ when
-        cp < 0x20
-        || (cp >= 0x7f && cp <= 0x9f)
-        || Codex_config_unicode.in_ranges
-             Codex_config_unicode.prop_graphemeextend cp ->
-        Buffer.add_string buf (Printf.sprintf "\\u{%x}" cp)
-    | _ -> Buffer.add_substring buf s !i width);
-    i := !i + width
+    match utf8_decode_at s !i with
+    | Some (width, cp) ->
+        add_debug_codepoint buf s !i width cp;
+        i := !i + width
+    | None ->
+        Buffer.add_string buf
+          (Printf.sprintf "\\x%02X" (Char.code s.[!i]));
+        i := !i + 1
   done;
   Buffer.add_char buf '"';
   Buffer.contents buf
+
+(* Rust `{:?}` for a Path/PathBuf/OsStr on Unix (round 41,
+   the registered long-tail item): std walks Utf8Chunks --
+   valid chunks render exactly like a String Debug above,
+   and each byte of an invalid sequence renders as \xNN
+   with uppercase hex, two digits (note: unlike
+   bytes::Bytes Debug below, which is lowercase).  Chunk
+   grouping is unobservable because invalid bytes escape
+   one by one; strict decode above gives the same
+   resynchronisation (continuation bytes can never start a
+   valid sequence, so byte-at-a-time escape after a bad
+   lead byte matches maximal-subpart chunking).  The
+   Windows WTF-8 arm (unpaired surrogates as \u{...}) stays
+   platform capture. *)
+let rust_debug_path = rust_debug_string
 
 (* Rust `{:?}` for a byte string (bytes::Bytes Debug, as
    EncodedJsonBody renders it): b"..." with std ascii::escape_default

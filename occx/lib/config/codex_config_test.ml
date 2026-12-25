@@ -7506,5 +7506,107 @@ all "inv" (fun src -> err src = gateway_err)
         = "secret=[REDACTED_SECRET]\r\nnext");
 
 
+
+  (* round 41: PathBuf/OsStr Debug本体 (std Utf8Chunks walk:
+     valid chunks escape like String Debug, each invalid
+     byte is \xNN uppercase) + home debug_quoted delegation.
+     The shared spelling assumed valid UTF-8 with a loose
+     decoder (overlong/surrogate/truncated sequences rendered
+     verbatim or as bogus \u{..}); managed_dir fields are
+     Option<PathBuf> upstream, and the home byte-wise copy
+     kept C1/DEL/NUL/grapheme-extend verbatim.  74 exact pins. *)
+  check "round41 pathbuf osstr debug invalid utf8"
+    (let dp = T.rust_debug_path in
+     true
+     && dp "" = "\"\""
+     && dp "/home/u/.codex" = "\"/home/u/.codex\""
+     && dp "a'b" = "\"a'b\""
+     && dp "a\"b" = "\"a\\\"b\""
+     && dp "a\\b" = "\"a\\\\b\""
+     && dp "a\nb" = "\"a\\nb\""
+     && dp "a\rb" = "\"a\\rb\""
+     && dp "a\tb" = "\"a\\tb\""
+     && dp "a\000b" = "\"a\\0b\""
+     && dp "\001\031" = "\"\\u{1}\\u{1f}\""
+     && dp "\127" = "\"\\u{7f}\""
+     && dp "\u{80}\u{9f}" = "\"\\u{80}\\u{9f}\""
+     && dp "e\u{301}" = "\"e\\u{301}\""
+     && dp "\u{200c}" = "\"\\u{200c}\""
+     && dp "\u{200d}" = "\"\u{200d}\""
+     && dp "\u{fe0f}" = "\"\\u{fe0f}\""
+     && dp "\u{a0}" = "\"\u{a0}\""
+     && dp "\u{e9}" = "\"\u{e9}\""
+     && dp "\u{5b57}" = "\"\u{5b57}\""
+     && dp "\u{1f600}" = "\"\u{1f600}\""
+     && dp "\u{7ff}" = "\"\u{7ff}\""
+     && dp "\u{800}" = "\"\u{800}\""
+     && dp "\u{d7ff}" = "\"\u{d7ff}\""
+     && dp "\u{e000}" = "\"\u{e000}\""
+     && dp "\u{ffff}" = "\"\u{ffff}\""
+     && dp "\u{fffd}" = "\"\u{fffd}\""
+     && dp "\u{10000}" = "\"\u{10000}\""
+     && dp "\u{10ffff}" = "\"\u{10ffff}\""
+     && dp "\x80" = "\"\\x80\""
+     && dp "\xbf" = "\"\\xBF\""
+     && dp "\xc0" = "\"\\xC0\""
+     && dp "\xc1" = "\"\\xC1\""
+     && dp "\xf5" = "\"\\xF5\""
+     && dp "\xfe" = "\"\\xFE\""
+     && dp "\xff" = "\"\\xFF\""
+     && dp "a\xffb" = "\"a\\xFFb\""
+     && dp "\xff\xfe" = "\"\\xFF\\xFE\""
+     && dp "\xc2" = "\"\\xC2\""
+     && dp "a\xe2\x82" = "\"a\\xE2\\x82\""
+     && dp "\xf0\x9f\x92" = "\"\\xF0\\x9F\\x92\""
+     && dp "\xf0" = "\"\\xF0\""
+     && dp "\xe2" = "\"\\xE2\""
+     && dp "\xc0\x80" = "\"\\xC0\\x80\""
+     && dp "\xc1\xbf" = "\"\\xC1\\xBF\""
+     && dp "\xe0\x80\x80" = "\"\\xE0\\x80\\x80\""
+     && dp "\xe0\x9f\xbf" = "\"\\xE0\\x9F\\xBF\""
+     && dp "\xf0\x80\x80\x80" = "\"\\xF0\\x80\\x80\\x80\""
+     && dp "\xf0\x8f\xbf\xbf" = "\"\\xF0\\x8F\\xBF\\xBF\""
+     && dp "\xed\xa0\x80" = "\"\\xED\\xA0\\x80\""
+     && dp "\xed\xbf\xbf" = "\"\\xED\\xBF\\xBF\""
+     && dp "\xf4\x90\x80\x80" = "\"\\xF4\\x90\\x80\\x80\""
+     && dp "\xf5\x80\x80\x80" = "\"\\xF5\\x80\\x80\\x80\""
+     && dp "\xc2A" = "\"\\xC2A\""
+     && dp "\xe2(\xa1" = "\"\\xE2(\\xA1\""
+     && dp "\xe2\x82(" = "\"\\xE2\\x82(\""
+     && dp "\xf0\x9f\x92(" = "\"\\xF0\\x9F\\x92(\""
+     && dp "\xc3(" = "\"\\xC3(\""
+     && dp "\xe2\x82\xc3\xa9" = "\"\\xE2\\x82\u{e9}\""
+     && dp "\u{e9}\xff\u{e9}" = "\"\u{e9}\\xFF\u{e9}\""
+     && dp "\xff\u{301}" = "\"\\xFF\\u{301}\""
+     && dp "\xff\"x" = "\"\\xFF\\\"x\""
+     && dp "/tmp/\xff/\u{5b57}" = "\"/tmp/\\xFF/\u{5b57}\""
+     && dp "\xe0\xa0\x80" = "\"\u{800}\""
+     && dp "\xed\x9f\xbf" = "\"\u{d7ff}\""
+     && dp "\xee\x80\x80" = "\"\u{e000}\""
+     && dp "\xf0\x90\x80\x80" = "\"\u{10000}\""
+     && dp "\xf4\x8f\xbf\xbf" = "\"\u{10ffff}\""
+     && dp "\xc2\x80" = "\"\\u{80}\""
+     && Hooks.managed_hooks_debug
+          { Hooks.managed_dir = Some "/m/\xff";
+            Hooks.windows_managed_dir = Some "C:\\w\u{301}";
+            Hooks.hooks = [] }
+        = "ManagedHooksRequirementsToml { managed_dir: Some(\"/m/\\xFF\"), windows_managed_dir: Some(\"C:\\\\w\\u{301}\"), hooks: HookEventsToml { pre_model_request: [], post_model_request: [], pre_tool_use: [], permission_request: [], post_tool_use: [], pre_compact: [], post_compact: [], session_start: [], session_end: [], user_prompt_submit: [], subagent_start: [], subagent_stop: [], stop: [], interrupt: [] } }"
+     && HomeDirectory.debug_quoted "e\u{301}" = "\"e\\u{301}\""
+     && HomeDirectory.debug_quoted "\u{85}\u{7f}" = "\"\\u{85}\\u{7f}\""
+     && HomeDirectory.debug_quoted "a\000b" = "\"a\\0b\""
+     && HomeDirectory.debug_quoted "/home/u" = "\"/home/u\""
+     && (match
+           HomeDirectory.find_codex_home_from_env
+             { HomeDirectory.metadata = (fun _ -> Ok false);
+               HomeDirectory.canonicalize = (fun _ -> Ok "/x");
+               HomeDirectory.home_dir = (fun () -> Some "/home/u");
+               HomeDirectory.from_absolute_path =
+                 HomeDirectory.default_from_absolute_path }
+             (Some "/tmp/e\u{301}\u{85}")
+         with
+        | Error err -> err.HomeDirectory.message
+        | Ok path -> path)
+        = "CODEX_HOME points to \"/tmp/e\\u{301}\\u{85}\", but that path is not a directory");
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

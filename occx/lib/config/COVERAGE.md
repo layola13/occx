@@ -7717,3 +7717,67 @@ Number Debug for exponent-range f64 follows ryu_format_finite
 rather than a fresh crate golden; async transport / OAuth
 session manager / production-loader timing stay with their
 owning tracks.
+
+## Completeness deepening round 41 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: PathBuf/OsStr Debug for non-UTF8 paths (the registered
+long-tail item) + the home-directory byte-wise Debug copy.
+74 new exact pins in one new check (68 rust_debug_path,
+1 managed-hooks struct, 4 debug_quoted, 1 CODEX_HOME error).
+
+Production fixes from the deepened pins:
+- New Codex_toml.rust_debug_path本体化 std's Unix OsStr Debug:
+  Utf8Chunks walk -- valid chunks escape exactly like String
+  Debug (escape_debug_ext, grapheme-extended on, single quote
+  verbatim), each byte of an invalid sequence renders \xNN
+  with uppercase hex (bytes::Bytes Debug stays lowercase).
+  The shared rust_debug_string decoder was loose (continuation
+  bytes unchecked, overlong/surrogate/truncated sequences
+  rendered verbatim or as bogus \u{..}); it is now a strict
+  Table 3-7 decoder (second-byte ranges reject overlong,
+  surrogates, >U+10FFFF) shared by both spellings, with
+  byte-at-a-time \xNN resync -- observably identical to
+  maximal-subpart chunking since continuation bytes can never
+  start a valid sequence and invalid bytes escape one by one.
+  For String inputs the invalid arm is unreachable upstream.
+- ManagedHooksRequirementsToml managed_dir/windows_managed_dir
+  are Option<PathBuf> upstream (hook_config.rs), so
+  managed_hooks_debug now renders them via rust_debug_path.
+- home_directory debug_quoted was a byte-wise copy keeping C1
+  controls, DEL, NUL (as \u{0}) and grapheme-extend verbatim;
+  it delegates to the shared spelling, and its long-tail item
+  is dropped.
+
+ococ overlap registration (registration only, no linking):
+ococ lib/unicode_norm.ml and the tui grapheme helpers carry no
+OsStr/Path Debug or grapheme-extend escape table; the in-track
+Codex_config_unicode table was reused.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir to avoid the shared lock): config_test 255,
+upstream 147 (146 consistent / 1 drift / 0 blocked),
+requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: duplicate keys in a programmatically built
+raw table are not modeled as serde duplicate-field errors; the
+datetime Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; BTreeMap-valued fields
+other than application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; Windows WTF-8 OsStr Debug (unpaired surrogates)
+is platform capture; the grapheme-extend table is Unicode
+15.1.0 while the Rust std table tracks its toolchain's Unicode
+version, so codepoints added after 15.1 may differ; serde_json
+Number Debug for exponent-range f64 follows ryu_format_finite
+rather than a fresh crate golden; async transport / OAuth
+session manager / production-loader timing stay with their
+owning tracks.
