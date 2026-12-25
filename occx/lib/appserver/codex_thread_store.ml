@@ -130,6 +130,10 @@ type thread = {
   (* thread/metadata/update gitInfo patch, stored projection
      (thread_from_stored_thread git_info); Null until set. *)
   mutable git_info : J.t;
+  (* Thread.daybreakEnabled: staged at thread/start, flipped by
+     thread/metadata/update, inherited by forks, persisted in
+     session_meta (cyber_access_program.rs). *)
+  mutable daybreak_enabled : bool option;
   (* state_5.threads.tokens_used projection: total tokens from
      thread/tokenUsage/updated (state runtime upsert). *)
   mutable tokens_used : int;
@@ -465,7 +469,7 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
     ?(approval_policy = J.String "on-request")
     ?(approvals_reviewer = "user") ?sandbox_policy
     ?(active_permission_profile = J.Null) ?reasoning_effort
-    ?history_mode ?originator () =
+    ?history_mode ?originator ?daybreak_enabled () =
   let id = fresh_id store "thread" in
   let now = now_seconds () in
   add_thread store
@@ -518,6 +522,7 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       read_first_unread = None;
       read_revision = "initial:" ^ id;
       git_info = J.Null;
+      daybreak_enabled;
       tokens_used = 0;
       last_token_usage = None;
       inherited_turns = 0;
@@ -759,7 +764,10 @@ let thread_json ~cli_version ?(include_turns = true)
       ("agentRole", J.Null);
       ("gitInfo", thread.git_info);
       ("name", J.opt_string thread.name);
-      ("daybreakEnabled", J.Null);
+      ( "daybreakEnabled",
+        match thread.daybreak_enabled with
+        | Some enabled -> J.Bool enabled
+        | None -> J.Null );
       ("daybreakProgramPropagationEnrolled", J.Null);
       ( "turns",
         J.Array
@@ -1065,6 +1073,11 @@ let session_meta_payload ~thread ~cli_version ~originator =
             ( "runtime_workspace_roots",
               J.Array (List.map (fun root -> J.String root) roots) );
           ]
+    | None -> fields
+  in
+  let fields =
+    match thread.daybreak_enabled with
+    | Some enabled -> fields @ [ ("daybreak_enabled", J.Bool enabled) ]
     | None -> fields
   in
   let fields =
@@ -1646,6 +1659,8 @@ let thread_of_rollout_lines lines : (thread, string) result =
               read_first_unread = None;
               read_revision = "initial:" ^ id;
               git_info = J.Null;
+              daybreak_enabled =
+                J.bool_field "daybreak_enabled" payload;
               tokens_used = 0;
       last_token_usage = None;
               inherited_turns = 0;

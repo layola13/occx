@@ -1045,6 +1045,10 @@ type state = {
   mutable login_counter : int;
   mutable active_login_id : string option;
   mutable external_auth_active : bool;
+  (* Running auth-policy snapshot (effective allowed login
+     methods), set by codex_processors.create_context from
+     requirements.toml/config.toml at context creation. *)
+  mutable allowed_login_methods : string list;
 }
 
 let create_state () =
@@ -1057,6 +1061,7 @@ let create_state () =
     login_counter = 0;
     active_login_id = None;
     external_auth_active = false;
+    allowed_login_methods = [ "api"; "chatgpt" ];
   }
 
 (* Login ids are UUIDs upstream (cancel parses Uuid). *)
@@ -1488,6 +1493,30 @@ let build_authorize_url ~issuer ~client_id ~redirect_uri ~challenge ~state
          params)
 
 let login_start env state params =
+  (* Managed/forced login policy gate (account_processor.rs):
+     a disabled method rejects before any credential write or
+     authorize URL, naming the surviving alternative. *)
+  let policy_gate method_ =
+    if List.mem method_ state.allowed_login_methods then None
+    else
+      Some
+        (no_notify
+           (invalid
+              (match
+                 Codex_appserver_account_enterprise_access_semantics
+                 .login_disabled_error method_
+               with
+              | Some message -> message
+              | None -> "login is disabled")))
+  in
+  match
+    match str params "type" with
+    | Some "apiKey" -> policy_gate "api"
+    | Some ("chatgpt" | "chatgptDeviceCode") -> policy_gate "chatgpt"
+    | _ -> None
+  with
+  | Some rejected -> rejected
+  | None -> (
   match str params "type" with
   | None -> no_notify (missing "type")
   | Some "apiKey" -> (
@@ -1689,7 +1718,7 @@ let login_start env state params =
               "unknown variant `%s`, expected one of `apiKey`, `chatgpt`, \
                `chatgptDeviceCode`, `chatgptAuthTokens`, `amazonBedrock`, \
                `amazonBedrockAccessKeys`"
-              other))
+              other)))
 
 (* ---------- feedback/upload (feedback_processor.rs) ----------
    Validation, concurrency cap, tag normalization and response

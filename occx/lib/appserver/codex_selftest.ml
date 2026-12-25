@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2785 && V.blocked_count = 634
+     (V.consistent_count = 2833 && V.blocked_count = 586
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -25636,6 +25636,513 @@ for line in sys.stdin:
           let _, status = Unix.waitpid [] pid in
           Unix.close write_fd;
           status = Unix.WEXITED 0));
+
+
+  (* deepening round 53: enterprise account, workspace switching,
+     rate limits, config-requirements login, cyber/daybreak *)
+  (let module A =
+     Codex_appserver.Codex_appserver_account_enterprise_access_semantics
+   in
+   check_eq "deepening53 modules transcribed" "7"
+     (string_of_int (List.length A.transcribed_modules));
+   check "effective login methods table"
+     (let eff req cfg =
+        A.effective_login_methods
+          (A.login_policy_of_files ~requirements_text:req
+             ~config_text:cfg)
+      in
+      eff None None = [ "api"; "chatgpt" ]
+      && eff (Some "allow_remote_control = false\n") None
+         = [ "api"; "chatgpt" ]
+      && eff (Some "allowed_login_methods = ['api']\n") None = [ "api" ]
+      && eff (Some "allowed_login_methods = ['chatgpt']\n") None
+         = [ "chatgpt" ]
+      && eff
+           (Some "allowed_login_methods = ['chatgpt', 'api', 'api']\n")
+           None
+         = [ "api"; "chatgpt" ]
+      && eff None (Some "forced_login_method = 'api'\n") = [ "api" ]
+      && eff None (Some "forced_login_method = 'chatgpt'\n")
+         = [ "chatgpt" ]
+      && eff (Some "allowed_login_methods = ['chatgpt', 'api']\n")
+           (Some "forced_login_method = 'api'\n")
+         = [ "api" ]
+      && eff (Some "allowed_chatgpt_workspaces = []\n") None = [ "api" ]
+      && eff (Some "allowed_chatgpt_workspaces = ['managed']\n")
+           (Some "forced_chatgpt_workspace_id = ['other']\n")
+         = [ "api" ]
+      && eff (Some "allowed_chatgpt_workspaces = ['managed']\n")
+           (Some "forced_chatgpt_workspace_id = ['other', 'managed']\n")
+         = [ "api"; "chatgpt" ]
+      && eff
+           (Some
+              "allowed_login_methods = ['api']\n\
+               allowed_chatgpt_workspaces = ['managed']\n")
+           (Some "forced_chatgpt_workspace_id = ['other']\n")
+         = [ "api" ]
+      && eff None (Some "forced_chatgpt_workspace_id = []\n")
+         = [ "api"; "chatgpt" ]
+      && eff None (Some "forced_chatgpt_workspace_id = ['managed']\n")
+         = [ "api"; "chatgpt" ]
+      && not
+           (A.requirements_present ~has_requirements:false
+              ~allowed_login_methods:[ "api"; "chatgpt" ])
+      && A.requirements_present ~has_requirements:true
+           ~allowed_login_methods:[ "api"; "chatgpt" ]
+      && A.requirements_present ~has_requirements:false
+           ~allowed_login_methods:[ "api" ]
+      && A.supports_independent_speed_modes
+      && (match
+            A.validate_managed_login_methods (Some [ "saml" ])
+          with
+          | Error message ->
+              let needle = "allowed_login_methods" in
+              let rec contains i =
+                i + String.length needle <= String.length message
+                && (String.sub message i (String.length needle)
+                    = needle
+                    || contains (i + 1))
+              in
+              contains 0
+          | Ok () -> false)
+      && A.validate_managed_login_methods (Some [ "api"; "chatgpt" ])
+         = Ok ()
+      && A.login_start_gate
+           (A.login_policy_of_files
+              ~requirements_text:
+                (Some "allowed_login_methods = ['api']\n")
+              ~config_text:None)
+           "chatgpt"
+         = Error
+             ( -32600,
+               "ChatGPT login is disabled. Use API key login \
+                instead." )
+      && A.bedrock_api_only_account = ("amazonBedrock", false, false)
+      && A.bedrock_api_only_chatgpt_requests = 0);
+   check "enterprise logout and login lifecycle"
+     ((A.logout_outcome ~policy_load_failure:false
+         ~cleanup_failure:true)
+        .A.auth_json_removed
+      && (A.logout_outcome ~policy_load_failure:false
+            ~cleanup_failure:true)
+           .A.enterprise_credential_deleted
+      && not
+           (A.logout_outcome ~policy_load_failure:true
+              ~cleanup_failure:false)
+             .A.enterprise_credential_deleted
+      && (A.logout_outcome ~policy_load_failure:true
+            ~cleanup_failure:false)
+           .A.revoke_token_hint
+         = "refresh_token"
+      && A.logout_bundle_requests_per_workspace = 1
+      && A.remote_logout_revoke_requests = 1
+      && A.enterprise_disabled_login_error "disabled-enterprise"
+         = "mcpServer/oauth/login: MCP server \
+            'disabled-enterprise' is disabled."
+      && A.enterprise_cancelled_error
+         = "Enterprise sign-in was cancelled."
+      && A.enterprise_mismatch_error
+         = "enterprise sign-in no longer matches the active \
+            account or configuration"
+      && A.enterprise_cancel_status = "canceled"
+      && A.enterprise_replacement_login_id_differs
+      && A.enterprise_credential_scopes_present = [ false; true ]
+      && not A.enterprise_rejected_operation_replayed
+      && not A.enterprise_revert_revokes_ema
+      && A.enterprise_auth_status = "oAuth"
+      && A.enterprise_modern_protocol_version = "2026-07-28"
+      && A.enterprise_ordinary_protocol_version = "2025-06-18"
+      && A.enterprise_resource_exchanges_after_renewals = 3
+      && A.enterprise_changed_tools_empty
+      && A.enterprise_changed_resources_empty
+      && A.enterprise_changed_ordinary_unchanged
+      && A.enterprise_relogin_fences_old_threads
+      && not A.enterprise_same_account_replacement_adopted
+      && not A.enterprise_account_read_blocks_ordinary
+      && A.enterprise_logout_bound_seconds = 15
+      && A.enterprise_total_resource_exchanges = 8);
+   check "enterprise grant rejection and storage decisions"
+     (A.grant_rejection_class (Some "invalid_client")
+      = A.Admin_config_error
+      && A.grant_rejection_class (Some "invalid_scope")
+         = A.Admin_config_error
+      && A.grant_rejection_class
+           (Some "insufficient_user_authentication")
+         = A.Reauthentication_required
+      && A.grant_rejection_class (Some "invalid_grant")
+         = A.Reauthentication_required
+      && A.grant_rejection_class None = A.Reauthentication_required
+      && A.invalid_scope_error_fragment
+         = "IdentityProvider: HTTP 400: invalid_scope"
+      && A.step_up_auth_status = "bearerToken"
+      && A.step_up_error_fragment = "contact your administrator"
+      && A.storage_disabled_call_errors
+      && A.storage_disabled_entries_built = 0
+      && A.storage_disabled_exchanges = 0
+      && A.storage_reenabled_recovers
+      && not A.storage_grant_replaced_while_disabled_adopted
+      && A.enterprise_storage_disabled_error
+         = "mcpServer/oauth/login: local MCP OAuth credential \
+            storage is disabled by `mcp_oauth_credentials_store`"
+      && A.enterprise_setup_cancelled_error
+         = "mcpServer/oauth/login: enterprise sign-in was cancelled"
+      && A.enterprise_setup_account_change_bound_seconds = 15
+      && A.enterprise_setup_disabled_entries_built = 0);
+   check "workspace switch validation decisions"
+     (A.switch_rejected_before_exchange A.Switch_pending_login
+      && A.switch_rejected_before_exchange A.Switch_requires_sign_in
+      && A.switch_rejected_before_exchange A.Switch_browser_sign_in
+      && A.switch_rejected_before_exchange
+           A.Switch_government_workspace
+      && not (A.switch_rejected_before_exchange A.Switch_success)
+      && A.switch_rollback_exchange A.Switch_missing_workspace
+      && A.switch_rollback_exchange A.Switch_duplicate_workspace
+      && A.switch_rollback_exchange A.Switch_invalid_routing
+      && A.switch_rollback_exchange A.Switch_unauthorized
+      && not (A.switch_rollback_exchange A.Switch_success)
+      && A.switch_error_fragment A.Switch_pending_login
+         = Some "current login"
+      && A.switch_error_fragment A.Switch_requires_sign_in
+         = Some "requires a new sign-in"
+      && A.switch_error_fragment A.Switch_government_workspace
+         = Some "government workspaces"
+      && A.switch_error_fragment A.Switch_unauthorized
+         = Some "Workspace validation failed"
+      && A.switch_wrong_session_fragment
+         = "active managed account session"
+      && A.switch_failure_preserves_auth
+      && A.sso_query_keys
+         = [ "current_workspace_id"; "allowed_workspace_id";
+             "login_hint"; "connection" ]
+      && A.sso_query_absent_keys = [ "prompt"; "reauth" ]
+      && A.switch_success_turn_status = "interrupted"
+      && A.switch_success_plan_type = "business"
+      && A.switch_success_inference_requests = 2
+      && A.switch_same_workspace_noop
+      && A.switch_next_turn_turn_state_header = None
+      && A.unmanaged_sessions_empty
+      && not A.unmanaged_switching_supported
+      && A.unmanaged_add_switch_error_code = -32600);
+   check "saved logins sharing a workspace decisions"
+     (A.saved_add_blocked_error
+      = "Your workspace does not allow adding or switching accounts"
+      && A.saved_cancel_status = 200
+      && A.saved_cancel_body = "Cancellation requested"
+      && A.saved_declined_error
+         = "Login server error: Sign-in failed: access_denied"
+      && A.saved_rejected_error
+         = "Login server error: Sign-in completed but credentials \
+            could not be saved locally."
+      && A.saved_stale_success_status = 409
+      && A.saved_callback_redirect_status = 302
+      && A.saved_final_session_count = 2
+      && A.saved_add_limit_fragment = "two accounts"
+      && A.saved_switch_error_code = -32600
+      && A.saved_revoke_requests = 0);
+   check "rate limit snapshot and nudge decisions"
+     (A.rate_limit_usage_path = "/api/codex/usage"
+      && A.rate_limit_reset_credits_path
+         = "/api/codex/rate-limit-reset-credits"
+      && A.rate_limit_window_minutes 3600 = 60
+      && A.rate_limit_window_minutes 86400 = 1440
+      && A.rate_limit_window_minutes 1800 = 30
+      && A.spend_control_unit "ent26" = "usd"
+      && A.spend_control_unit "pro" = "credit"
+      && A.reset_credit_known "codex_rate_limits" = "codexRateLimits"
+      && A.reset_credit_known "future_reset_type" = "unknown"
+      && A.reset_credit_known "future_status" = "unknown"
+      && A.rate_limit_available_count_source
+         = "reset_credits_endpoint"
+      && not A.rate_limit_agent_assertion_header
+      && A.nudge_path
+         = "/api/codex/accounts/send_add_credits_nudge_email"
+      && A.nudge_body_credit_type = "usage_limit"
+      && A.nudge_status_of_http 200 = Ok "sent"
+      && A.nudge_status_of_http 429 = Ok "cooldownActive"
+      && A.nudge_status_of_http 500
+         = Error (-32603, "failed to notify workspace owner")
+      && A.runtime_headers A.Runtime_disabled = (true, false)
+      && A.runtime_headers A.Dual_header = (true, true)
+      && A.runtime_headers A.Assertion_only = (false, false)
+      && not A.runtime_registration_auth_headers
+      && A.runtime_host_auth_stable_across_restart
+      && A.runtime_public_key_rotates
+      && A.runtime_idempotency_key_rotates
+      && A.runtime_min_distinct_proofs = 4);
+   check "cyber program and daybreak decisions"
+     (A.daybreak_start_gate ~ephemeral:true
+        ~daybreak_enabled:(Some true)
+      = Error
+          ( -32600,
+            "daybreakEnabled is not supported for ephemeral \
+             threads" )
+      && A.daybreak_start_gate ~ephemeral:false
+           ~daybreak_enabled:(Some false)
+         = Ok (Some false)
+      && A.access_programs_body None = None
+      && A.access_programs_body (Some "daybreakBlue")
+         = Some ("cyber", "daybreak_blue")
+      && A.access_programs_body (Some "daybreakRed")
+         = Some ("cyber", "daybreak_red")
+      && A.access_programs_body (Some "standard")
+         = Some ("cyber", "standard")
+      && A.api_key_cyber_gate ~forwarding_enabled:false
+           ~discovery_enabled:true (Some "daybreakBlue")
+         = Error
+             ( "Cyber access programs are disabled for this \
+                API-key session.",
+               "other" )
+      && A.api_key_cyber_gate ~forwarding_enabled:true
+           ~discovery_enabled:false (Some "daybreakRed")
+         = Ok (Some ("cyber", "daybreak_red"))
+      && A.api_key_cyber_gate ~forwarding_enabled:false
+           ~discovery_enabled:false None
+         = Ok None
+      && A.cyber_rejection_status = 403
+      && A.cyber_rejection_code = "access_program_not_enabled"
+      && not A.cyber_rejection_falls_back
+      && A.daybreak_metadata_independent
+      && A.daybreak_fork_inherits
+      && not A.daybreak_turn_program_rewrites_metadata
+      && A.pat_whoami_path = "/v1/user-auth-credential/whoami"
+      && A.pat_forwards_program = Some ("cyber", "daybreak_blue")
+      && A.daybreak_verified_access_queries
+           ~provenance:A.Selected_root ~model_call:true
+         = 1
+      && A.daybreak_verified_access_queries
+           ~provenance:A.Installed_plugin ~model_call:true
+         = 0
+      && A.daybreak_entitlement_attached
+           ~provenance:A.Selected_root ~model_call:true
+      && not
+           (A.daybreak_entitlement_attached
+              ~provenance:A.Selected_root ~model_call:false)
+      && not
+           (A.daybreak_entitlement_attached
+              ~provenance:A.Unowned_server ~model_call:true)
+      && not
+           (A.daybreak_entitlement_attached
+              ~provenance:A.Api_key_direct ~model_call:true)
+      && not
+           (A.daybreak_entitlement_attached
+              ~provenance:A.Unlisted_server ~model_call:true)
+      && A.daybreak_entitlement_shape
+         = (1, "cyber_trusted_access", 1, "granted", "tac1", "user",
+            false)
+      && A.daybreak_caller_entitlement_stripped
+      && not A.daybreak_token_in_metadata);
+   check "remote control auth owner decisions"
+     (A.relay_enroll_or_refresh
+      && not A.relay_subscribe_cursor_header
+      && not A.relay_replacement_replays_unacked
+      && A.relay_old_client_pong_status = "unknown"
+      && A.relay_preserved_on_login
+           ~before:{ A.user = "user-a"; account = "account-a" }
+           ~after:{ A.user = "user-a"; account = "account-a" }
+      && not
+           (A.relay_preserved_on_login
+              ~before:{ A.user = "user-a"; account = "account-a" }
+              ~after:{ A.user = "user-b"; account = "account-a" })
+      && not
+           (A.relay_preserved_on_login
+              ~before:{ A.user = "user-a"; account = "account-a" }
+              ~after:{ A.user = "user-a"; account = "account-b" })
+      && A.relay_status_after_owner_change = "disabled"
+      && A.pairing_discarded_on_owner_change
+      && A.pairing_next_request_is_sentinel
+      && A.client_revoke_path "environment-id" "old-client"
+         = "/backend-api/wham/remote/control/environments/\
+            environment-id/clients/old-client"
+      && A.revoke_retry_client ~refreshed_same_user:true
+         = Some "old-client"
+      && A.revoke_retry_client ~refreshed_same_user:false = None
+      && A.queued_revoke_discarded_on_owner_change
+      && A.client_management_works_while_disabled
+      && A.remote_logout_revoke_requests = 1
+      && A.enroll_path
+         = "/backend-api/wham/remote/control/server/enroll"
+      && A.first_unauthorized_enroll_recovers
+      && A.public_client_registrations = 2
+      && A.public_client_list_requests = 4
+      && A.public_client_revoke_requests = 2
+      && A.public_client_dual_header_requests = 3
+      && A.public_client_distinct_proofs = 6
+      && A.public_client_host = "chatgpt.com");
+   check "config requirements login policy in production"
+     (let home53 =
+        Filename.concat (Filename.get_temp_dir_name ())
+          (Printf.sprintf "occx-appserver-selftest53-%d" (Unix.getpid ()))
+      in
+      (try Unix.mkdir home53 0o755 with Unix.Unix_error _ -> ());
+      let write53 name text =
+        let oc = open_out_bin (Filename.concat home53 name) in
+        output_string oc text;
+        close_out oc
+      in
+      write53 "requirements.toml" "allowed_login_methods = ['api']\n";
+      (try Sys.remove (Filename.concat home53 "config.toml")
+       with Sys_error _ -> ());
+      (try Sys.remove (Filename.concat home53 "auth.json")
+       with Sys_error _ -> ());
+      let session53 =
+        S.create_session { test_config with codex_home = home53 }
+      in
+      ignore
+        (feed session53
+           {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest53","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+      ignore (feed session53 {|{"method":"initialized"}|});
+      let ask53 line =
+        List.find_map
+          (fun l ->
+            let json = parse_exn l in
+            if J.find "id" json <> None then Some json else None)
+          (feed session53 line)
+        |> Option.value ~default:J.Null
+      in
+      let result53 json =
+        Option.value (J.find "result" json) ~default:J.Null
+      in
+      let error53 json =
+        Option.value (J.find "error" json) ~default:J.Null
+      in
+      let allowed53 json =
+        match J.find "requirements" (result53 json) with
+        | Some requirements -> (
+            match J.find "allowedLoginMethods" requirements with
+            | Some (J.Array items) -> List.filter_map J.as_string items
+            | _ -> [])
+        | None -> []
+      in
+      let read1 =
+        ask53 {|{"id":2,"method":"configRequirements/read","params":{}}|}
+      in
+      let chatgpt_login =
+        ask53
+          {|{"id":3,"method":"account/login/start","params":{"type":"chatgpt"}}|}
+      in
+      let api_login =
+        ask53
+          {|{"id":4,"method":"account/login/start","params":{"type":"apiKey","apiKey":"sk-test53"}}|}
+      in
+      write53 "requirements.toml"
+        "allowed_login_methods = ['chatgpt']\n";
+      let read2 =
+        ask53 {|{"id":5,"method":"configRequirements/read","params":{}}|}
+      in
+      write53 "requirements.toml"
+        "allowed_login_methods = ['saml']\n";
+      let read3 =
+        ask53 {|{"id":6,"method":"configRequirements/read","params":{}}|}
+      in
+      allowed53 read1 = [ "api" ]
+      && J.find "supportsIndependentSpeedModes" (result53 read1)
+         = Some (J.Bool true)
+      && J.string_field "message" (error53 chatgpt_login)
+         = Some
+             "ChatGPT login is disabled. Use API key login instead."
+      && J.find "result" api_login <> None
+      && allowed53 read2 = [ "api" ]
+      && (match J.string_field "message" (error53 read3) with
+          | Some message ->
+              let needle = "allowed_login_methods" in
+              let rec contains i =
+                i + String.length needle <= String.length message
+                && (String.sub message i (String.length needle)
+                    = needle
+                    || contains (i + 1))
+              in
+              contains 0
+          | None -> false));
+   check "daybreak thread metadata in production"
+     (let home53b =
+        Filename.concat (Filename.get_temp_dir_name ())
+          (Printf.sprintf "occx-appserver-selftest53b-%d"
+             (Unix.getpid ()))
+      in
+      (try Unix.mkdir home53b 0o755 with Unix.Unix_error _ -> ());
+      List.iter
+        (fun name ->
+          try Sys.remove (Filename.concat home53b name)
+          with Sys_error _ -> ())
+        [ "requirements.toml"; "config.toml"; "auth.json" ];
+      let session53b =
+        S.create_session { test_config with codex_home = home53b }
+      in
+      ignore
+        (feed session53b
+           {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest53b","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+      ignore (feed session53b {|{"method":"initialized"}|});
+      let ask53b line =
+        List.find_map
+          (fun l ->
+            let json = parse_exn l in
+            if J.find "id" json <> None then Some json else None)
+          (feed session53b line)
+        |> Option.value ~default:J.Null
+      in
+      let thread_of json =
+        match J.find "result" json with
+        | Some result ->
+            Option.value (J.find "thread" result) ~default:J.Null
+        | None -> J.Null
+      in
+      let unrestricted =
+        ask53b
+          {|{"id":2,"method":"configRequirements/read","params":{}}|}
+      in
+      let started =
+        ask53b
+          {|{"id":3,"method":"thread/start","params":{"daybreakEnabled":true}}|}
+      in
+      let thread_id =
+        Option.value (J.string_field "id" (thread_of started))
+          ~default:""
+      in
+      let ephemeral =
+        ask53b
+          {|{"id":4,"method":"thread/start","params":{"daybreakEnabled":true,"ephemeral":true}}|}
+      in
+      let updated =
+        ask53b
+          (Printf.sprintf
+             {|{"id":5,"method":"thread/metadata/update","params":{"threadId":%S,"daybreakEnabled":false}}|}
+             thread_id)
+      in
+      ignore
+        (ask53b
+           (Printf.sprintf
+              {|{"id":60,"method":"thread/read","params":{"threadId":%S,"includeTurns":true}}|}
+              thread_id));
+      let forked =
+        ask53b
+          (Printf.sprintf
+             {|{"id":6,"method":"thread/fork","params":{"threadId":%S}}|}
+             thread_id)
+      in
+      (check "daybreak unrestricted requirements null"
+         (match J.find "result" unrestricted with
+          | Some result -> J.find "requirements" result = Some J.Null
+          | None -> false);
+       check "daybreak staged on thread start"
+         (thread_id <> ""
+          && J.find "daybreakEnabled" (thread_of started)
+             = Some (J.Bool true));
+       check "daybreak ephemeral rejected in production"
+         (match J.find "error" ephemeral with
+          | Some error ->
+              J.find "code" error = Some (J.Number "-32600")
+              && J.string_field "message" error
+                 = Some
+                     "daybreakEnabled is not supported for \
+                      ephemeral threads"
+          | None -> false);
+       check "daybreak metadata update flips"
+         (J.find "daybreakEnabled" (thread_of updated)
+          = Some (J.Bool false));
+       check "daybreak fork inherits"
+         (J.find "daybreakEnabled" (thread_of forked)
+          = Some (J.Bool false));
+       true)));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

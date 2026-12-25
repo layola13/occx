@@ -783,3 +783,34 @@ header; stdio SIGTERM/SIGINT now exits cleanly instead of
 dying by the signal.  Live listeners, signal delivery, process
 trees, SQLite log store, OTel collectors and model turns stay
 behind these decisions.
+Deepening round 53 (enterprise account, workspace switching,
+rate limits, config-requirements login, cyber/daybreak,
+remote-control auth; appserver round52 dispatch): executable
+decision core for all 7 blocked account_enterprise_tests.rs, all
+7 blocked account_workspace_switching.rs, all 7 blocked
+rate_limits.rs, all 7 blocked config_requirements_login.rs, all
+7 blocked cyber_access_program.rs, all 6 blocked
+daybreak_access.rs and all 7 blocked remote_control_auth.rs
+entries in `codex_appserver_account_enterprise_access_semantics.ml`
+(logout persisted-workspace reload and policy-load failure,
+enterprise login replacement/cancel/mismatch/storage/setup
+decisions, grant-rejection classification, switch
+rejected-before-exchange vs rollback table and SSO shape, saved
+logins sharing a workspace, rate-limit snapshot/nudge/runtime-auth
+mapping, effective allowedLoginMethods with running-policy
+snapshot and invalid-entry rejection, cyber forwarding gates and
+403 no-fallback, daybreak staging/metadata/fork and selected-root
+entitlement provenance, relay owner identity and queued
+pairing/revoke discard); generic-note modules stay 0, all 300
+inventory modules stay Partial, census verdicts advance 2,785
+consistent / 634 blocked -> 2,833 consistent / 586 blocked (48
+blocked -> consistent, 0 real differences).  Production
+deviations fixed: configRequirements/read no longer always
+returns requirements:null and account/login/start now honors the
+managed/forced login policy (snapshot at processors-context
+creation, fresh invalid allowed_login_methods still errors);
+thread daybreakEnabled is staged/flipped/fork-inherited/
+session_meta-persisted instead of always null, with the upstream
+ephemeral -32600 rejection.  Live OAuth, keyrings, discovery,
+saved-login stores, usage backends, model turns, MCP servers and
+the relay stay behind these decisions.

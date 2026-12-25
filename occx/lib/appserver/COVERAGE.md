@@ -7104,3 +7104,70 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 11 new deepening52 pins; full appserver selftest
   1123 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/app51).
+
+## Deepening round 53 (enterprise account, workspace switching, rate limits, config-requirements login, cyber/daybreak, remote-control auth)
+
+- New `codex_appserver_account_enterprise_access_semantics.ml`
+  (7 transcribed modules): logout reloading the persisted
+  workspace/policy (per-workspace bundle, refresh-token revoke,
+  null account/updated, cleanup failure tolerated, policy-load
+  failure deleting no enterprise credential), enterprise login
+  lifecycle (disabled-server rejection, replacement/cancel
+  completions, account/config mismatch, replacement-scope
+  credential, rejected-operation non-replay with bearer renewal,
+  revert keeping EMA, bulk=selected status, modern vs legacy MCP
+  handshake, dedicated IdP registration, changed-config clearing,
+  relogin fencing, same-account replacement refusal, account-read
+  isolation, grant-rejection classification, step-up admin error,
+  stalled-login logout bound), storage-refresh transitions and
+  setup storage policy/account-change cancellation, workspace
+  switch validation (rejected-before-exchange vs rollback table,
+  wrong-session, SSO query shape, success close/interrupt/plan/
+  header sequence, unmanaged empty list), saved logins sharing a
+  workspace (blocked add, cancel/decline/reject completions,
+  stale 409 vs 302 commit-before-success, two-account limit),
+  rate-limit snapshot mapping (window minutes, spend unit,
+  unknown reset values, credits-endpoint count, no assertion on
+  custom endpoint), add-credits nudge body/sent/cooldown/failure,
+  runtime-auth sharing/rotation modes, effective
+  allowedLoginMethods table (managed/forced/workspace
+  intersection, normalization, null collapse, invalid entry,
+  api-only Bedrock), cyber program forwarding (explicit wire
+  values, api-key feature gate, 403 no-fallback, PAT), daybreak
+  staging/ephemeral rejection/metadata independence/fork
+  inheritance, daybreak entitlement only for selected-root model
+  calls, and remote-control auth owner identity (same-owner
+  refresh preserves relay, owner change retires/discards
+  pairing/queued revoke, revoke retry owner binding,
+  logout/login/enable 401 recovery, public client runtime auth
+  counts).  Live OAuth issuers, callback servers, keyrings,
+  accounts/check discovery, saved-login stores, ChatGPT usage
+  backends, model turns, MCP servers and the relay stay behind
+  these decisions.  ococ overlap (provider/auth handling; no
+  app-server enterprise MCP login, accountSession switching,
+  configRequirements login policy or daybreak/cyber surface)
+  registered only.
+- Production deviations fixed: `configRequirements/read` always
+  returned `requirements: null` and `account/login/start` ignored
+  the managed/forced login policy; both now share the effective
+  login-methods decision, snapshotted when the processors context
+  is created (running auth policy: later requirements.toml edits
+  do not move allowedLoginMethods or the login gate, while a
+  fresh invalid `allowed_login_methods` entry still errors on
+  read naming the key; `allowRemoteControl` is reported when
+  configured).  Thread `daybreakEnabled` was always null and
+  `thread/metadata/update` dropped it; it is now staged at
+  thread/start, rejected for ephemeral threads with the upstream
+  -32600 wording, flipped by metadata/update, inherited by
+  non-ephemeral forks and persisted in session_meta.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,785 consistent / 634 blocked -> 2,833 consistent / 586
+  blocked (7 account_enterprise + 7 account_workspace_switching
+  + 7 rate_limits + 7 config_requirements_login + 7
+  cyber_access_program + 6 daybreak_access + 7 remote_control_auth
+  entries blocked -> consistent, 0 real differences).
+- Selftest: 16 new deepening53 checks; full appserver selftest
+  1139 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/appserver52).

@@ -1063,6 +1063,17 @@ let handle_thread_start session id params =
               (Option.value (J.string_field "projectId" raw)
                  ~default:"")));
     ]
+  else if
+    (* daybreakEnabled is staged until persistence; ephemeral
+       threads reject it (cyber_access_program.rs) *)
+    Option.value p.P.ephemeral ~default:false
+    && J.bool_field "daybreakEnabled" raw <> None
+  then
+    [
+      respond_error id
+        (R.invalid_request
+           "daybreakEnabled is not supported for ephemeral threads");
+    ]
   else if environment_request_error session raw <> None then
     [
       respond_error id
@@ -1211,6 +1222,7 @@ let handle_thread_start session id params =
         ?reasoning_effort:defaults.reasoning_effort
         ?history_mode:(J.string_field "historyMode" raw)
         ?originator:(originator_of_session session)
+        ?daybreak_enabled:(J.bool_field "daybreakEnabled" raw)
         ()
     in
     thread.Store.rollout_path <-

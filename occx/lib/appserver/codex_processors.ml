@@ -24,6 +24,8 @@ module Permissions_history = Codex_appserver_permissions_history_account_semanti
 module Archive = Codex_feedback_archive
 module Catalog = Codex_appserver_catalog_registry
 module Config_origins = Codex_appserver_config_origins
+module Account_access =
+  Codex_appserver_account_enterprise_access_semantics
 
 
 type command_session = {
@@ -57,6 +59,10 @@ type context = {
   environments : (string, string) Hashtbl.t;
   mutable extra_skill_roots : string list;
   backend_state : Account_marketplace.state;
+  (* Running auth-policy snapshot taken at context creation
+     (auth manager upstream): later requirements.toml edits do
+     not move allowedLoginMethods or the login gate. *)
+  login_policy : Account_access.login_policy;
   command_sessions : (string, command_session) Hashtbl.t;
   pty_sizes : (string, int * int) Hashtbl.t;
   event_streams : (string, string) Hashtbl.t;
@@ -72,6 +78,10 @@ type context = {
 
 let create_context ~store ~codex_home ~cwd ~cli_version
     ~default_model_provider ~notify ~mcp_registry ?originator () =
+  let login_policy = Account_access.login_policy_snapshot codex_home in
+  let backend_state = Account_marketplace.create_state () in
+  backend_state.Account_marketplace.allowed_login_methods <-
+    Account_access.effective_login_methods login_policy;
   {
     store;
     codex_home;
@@ -88,7 +98,8 @@ let create_context ~store ~codex_home ~cwd ~cli_version
     experimental = Hashtbl.create 8;
     environments = Hashtbl.create 4;
     extra_skill_roots = [];
-    backend_state = Account_marketplace.create_state ();
+    backend_state;
+    login_policy;
     command_sessions = Hashtbl.create 4;
     pty_sizes = Hashtbl.create 4;
     event_streams = Hashtbl.create 4;
@@ -1450,6 +1461,9 @@ let dispatch ctx id wire raw_params =
                    ~default:thread.Store.cwd)
               ~ephemeral:fork_ephemeral
               ~forked_from_id:thread.Store.id
+              ?daybreak_enabled:
+                (if fork_ephemeral then None
+                 else thread.Store.daybreak_enabled)
               ~approval_policy:
                 (match J.find "approvalPolicy" params with
                 | Some (J.String _ as policy) -> policy
@@ -2458,6 +2472,11 @@ let dispatch ctx id wire raw_params =
                                      then J.Null
                                      else J.Object updated)
                               | None -> ());
+                              (match daybreak with
+                               | Some (J.Bool enabled) ->
+                                   thread.Store.daybreak_enabled <-
+                                     Some enabled
+                               | _ -> ());
                               ok id
                                 (J.Object
                                    [
@@ -4427,13 +4446,59 @@ let dispatch ctx id wire raw_params =
                        ]);
               };
           ])
-  | "configRequirements/read" ->
-      ok id
-        (J.Object
-           [
-             ("supportsIndependentSpeedModes", J.Bool true);
-             ("requirements", J.Null);
-           ])
+  | "configRequirements/read" -> (
+      (* config_processor.rs config_requirements_read: requirements
+         are re-read fresh (an invalid allowed_login_methods entry
+         errors naming the key), while allowedLoginMethods comes
+         from the running auth-policy snapshot; no requirements
+         plus the default [api; chatgpt] collapses to null. *)
+      let requirements_text =
+        Account_access.read_file_opt
+          (Filename.concat ctx.codex_home "requirements.toml")
+      in
+      let fresh_managed =
+        Option.bind requirements_text (fun text ->
+            Account_access.toml_string_array_value text
+              "allowed_login_methods")
+      in
+      match Account_access.validate_managed_login_methods fresh_managed with
+      | Error message -> invalid id message
+      | Ok () ->
+          let allowed =
+            Account_access.effective_login_methods ctx.login_policy
+          in
+          let has_requirements =
+            match requirements_text with
+            | Some text -> String.trim text <> ""
+            | None -> false
+          in
+          let requirements =
+            if
+              Account_access.requirements_present ~has_requirements
+                ~allowed_login_methods:allowed
+            then
+              J.Object
+                ([
+                   ( "allowedLoginMethods",
+                     J.Array (List.map (fun m -> J.String m) allowed) );
+                 ]
+                @
+                match
+                  Option.bind requirements_text (fun text ->
+                      Account_access.toml_bool_value text
+                        "allow_remote_control")
+                with
+                | Some allow ->
+                    [ ("allowRemoteControl", J.Bool allow) ]
+                | None -> [])
+            else J.Null
+          in
+          ok id
+            (J.Object
+               [
+                 ("supportsIndependentSpeedModes", J.Bool true);
+                 ("requirements", requirements);
+               ]))
   | "config/mcpServer/reload" ->
       (* mcp_processor.rs reload: drop live clients and reconnect
          enabled servers from the registry populated at entry
