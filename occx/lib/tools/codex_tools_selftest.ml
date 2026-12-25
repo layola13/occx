@@ -17904,6 +17904,173 @@ let () =
          | Ok line -> contains line "api.example.com"
          | Error _ -> false))
 
+module Body55 = Codex_tools.Codex_body_let_error_combinator_semantics
+module Body55_core =
+  Codex_tools.Codex_core_body_let_error_combinator_semantics
+module Body55_mcp =
+  Codex_tools.Codex_mcp_body_let_error_combinator_semantics
+module Body55_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_error_combinator_semantics
+module Body55_tools =
+  Codex_tools.Codex_tools_body_let_error_combinator_semantics
+
+let body55_all =
+  Body55_core.all_occurrences @ Body55_mcp.all_occurrences
+  @ Body55_rmcp.all_occurrences @ Body55_tools.all_occurrences
+
+let () =
+  check "body55 error combinator let bodied occurrences total 501"
+    (Body55_core.bodied_occurrences + Body55_mcp.bodied_occurrences
+     + Body55_rmcp.bodied_occurrences
+     + Body55_tools.bodied_occurrences = 501
+     && List.length body55_all = 501
+     && List.length Body55_core.all_occurrences = 108
+     && List.length Body55_mcp.all_occurrences = 46
+     && List.length Body55_rmcp.all_occurrences = 105
+     && List.length Body55_tools.all_occurrences = 242
+     && Body55.count_tail_kind "map_err" body55_all = 310
+     && Body55.count_tail_kind "ok_or_else" body55_all = 163
+     && Body55.count_tail_kind "ok_or" body55_all = 28
+     && Body55.count_tail_kind_agree body55_all = 501
+     && Body55.count_pattern_kind_agree body55_all = 501
+     && Body55.count_error_combinator body55_all = 501);
+  check "body55 pattern context terminator totals"
+    (Body55.count_pattern_kind "ident" body55_all = 473
+     && Body55.count_pattern_kind "mut-ident" body55_all = 17
+     && Body55.count_pattern_kind "tuple" body55_all = 11
+     && Body55.count_mutable body55_all = 17
+     && Body55.count_context "after-semicolon" body55_all = 328
+     && Body55.count_context "block-head" body55_all = 130
+     && Body55.count_context "after-close-brace" body55_all = 43
+     && Body55.count_terminator "semicolon" body55_all = 501);
+  check "body55 scan totals"
+    (Body55.count_test_source body55_all = 136
+     && Body55.count_single_line body55_all = 31
+     && Body55.count_argument_form "closure" body55_all = 310
+     && Body55.count_argument_form "path" body55_all = 163
+     && Body55.count_argument_form "ident" body55_all = 23
+     && Body55.count_argument_form "struct-literal" body55_all = 3
+     && Body55.count_argument_form "string-literal" body55_all = 2
+     && Body55.count_remaps_error body55_all = 310
+     && Body55.count_supplies_error_from_option body55_all = 191
+     && Body55.count_lazy_error body55_all = 473
+     && Body55.count_propagates_error body55_all = 495
+     && Body55.count_has_await body55_all = 212
+     && Body55.count_has_try body55_all = 497);
+  check "body55 registry rewritten object ok_or_else semantics"
+    (match
+       Body55.find ~source:"core/src/tools/registry.rs" ~line:293
+         Body55_core.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let object = input.as_object_mut().ok_or_else(|| { \
+            FunctionCallError::RespondToModel( \"expected an object for \
+            rewritten tool arguments\".to_string(), ) })?;"
+         && Body55.binding_name occ = "object"
+         && Body55.tail_kind occ = "ok_or_else"
+         && Body55.is_ok_or_else occ
+         && Body55.supplies_error_from_option occ
+         && Body55.is_lazy_error occ
+         && Body55.argument_form occ = "closure"
+         && Body55.closure_param occ = ""
+         && Body55.try_suffix_count occ = 1
+         && Body55.run ~check:Body55.is_error_combinator occ
+     | None -> false);
+  check "body55 encrypted parameter ok_or string semantics"
+    (match
+       Body55.find ~source:"core/src/tools/multi_agent_tool.rs"
+         ~line:61 Body55_core.all_occurrences
+     with
+     | Some occ ->
+         Body55.binding_name occ = "property"
+         && Body55.is_ok_or occ
+         && Body55.supplies_error_from_option occ
+         && not (Body55.is_lazy_error occ)
+         && Body55.argument_form occ = "string-literal"
+         && Body55.error_argument_text occ
+            = "\"schema omits an encrypted parameter\""
+     | None -> false);
+  check "body55 unknown process ok_or struct literal semantics"
+    (match
+       Body55.find
+         ~source:"core/src/unified_exec/process_manager.rs"
+         ~line:1022 Body55_core.all_occurrences
+     with
+     | Some occ ->
+         Body55.binding_name occ = "entry"
+         && Body55.is_ok_or occ
+         && Body55.argument_form occ = "struct-literal"
+         && Body55.error_argument_text occ
+            = "UnifiedExecError::UnknownProcessId { process_id }"
+     | None -> false);
+  check "body55 delegate closed session and rmcp map_err path semantics"
+    ((match
+        Body55.find ~source:"code-mode-host/src/grpc/delegate.rs"
+          ~line:33 Body55_tools.all_occurrences
+      with
+      | Some occ ->
+          Body55.binding_name occ = "session"
+          && Body55.is_ok_or_else occ
+          && Body55.argument_form occ = "closure"
+          && contains (Body55.error_argument_text occ)
+               "code-mode session is closed"
+      | None -> false)
+     && (match
+           Body55.find
+             ~source:"rmcp-client/src/bounded_stdio_transport.rs"
+             ~line:130 Body55_rmcp.all_occurrences
+         with
+         | Some occ ->
+             Body55.binding_name occ = "message"
+             && Body55.is_mutable occ && Body55.is_map_err occ
+             && Body55.remaps_error occ
+             && not (Body55.supplies_error_from_option occ)
+             && Body55.argument_form occ = "path"
+             && Body55.error_argument_text occ = "io::Error::other"
+         | None -> false));
+  check "body55 span totals"
+    (List.fold_left (fun acc o -> acc + Body55.span_lines o) 0
+       body55_all
+     = 2751
+     && List.fold_left
+          (fun acc o -> max acc (Body55.span_lines o))
+          0 body55_all
+        = 66);
+  (* Negative probes: the bodied ok_or_else sites must
+     actually constrain -- a rewritten hook input that
+     is not an object is rejected with the bodied
+     wording while an object repeating its selector is
+     accepted and one changing it is rejected, and a
+     dead code-mode session is rejected as closed
+     while a live one upgrades. *)
+  check "body55 negative probe rewritten arguments object constrains"
+    (Registry.preserve_hook_selector (Json.String "x")
+       "environment_id" (Json.String "env-a")
+     = Error
+         (Registry.Respond_to_model
+            "expected an object for rewritten tool arguments")
+     && Registry.preserve_hook_selector
+          (Json.Object [ ("environment_id", Json.String "env-a") ])
+          "environment_id" (Json.String "env-a")
+        = Ok (Json.Object [ ("environment_id", Json.String "env-a") ])
+     && (match
+           Registry.preserve_hook_selector
+             (Json.Object [ ("environment_id", Json.String "env-b") ])
+             "environment_id" (Json.String "env-a")
+         with
+         | Error (Registry.Respond_to_model message) ->
+             contains message "cannot change"
+         | _ -> false));
+  check "body55 negative probe closed code-mode session rejected"
+    (let module CM =
+       Codex_tools.Codex_code_mode_type_surface_semantics
+     in
+     CM.grpc_delegate_upgrade { CM.session = ref None }
+     = Error "code-mode session is closed"
+     && CM.grpc_delegate_upgrade { CM.session = ref (Some 7) }
+        = Ok 7)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

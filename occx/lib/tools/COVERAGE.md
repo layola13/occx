@@ -1,5 +1,121 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 55 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, literal-value let bindings 476 round 52, plain
+place-expression let bindings 495 round 53, panic-variant extraction
+let bindings 517 round 54, 51,460 remaining); this round bodies the
+next coherent family, the remaining error-supplying combinator let
+bindings -- the initializer-tail partition of the [let] primary lens
+where the bound value is produced by a tail combinator that supplies
+or remaps the error channel and passes the success value through
+untouched: [let <pat> = <expr>.map_err(f)?;] (310), [.ok_or_else(f)?;]
+(163) and [.ok_or(e)?;] (28), 501 occurrences. The success-side
+combinators [.map] / [.and_then] and the defaulting [.unwrap_or*]
+tails are their own later families. Masked census as in round 30
+(string/comment/char-literal masked for detection, original text kept
+for verbatim excerpts; 636 files), reproducing round 30's [let]
+21,822 exactly as a census check (if-let 1,036, while-let 56 and
+let-chain heads 232 inside it, excluded from this family as in earlier
+rounds). An error-combinator let occurrence is a [let] statement whose
+whole initializer, after stripping trailing [?] try operators, ends in
+a [.map_err(...)] / [.ok_or_else(...)] / [.ok_or(...)] method call:
+551 in all, of which 50 were already bodied in rounds 40-54 under
+their pattern or initializer partitions; this round bodies the
+remaining 501 and no occurrence is deducted twice. Patterns: plain
+identifier 473, [mut] identifier 17, tuple destructure 11; no struct,
+slice, discard, type-ascribed or let-else form remains in the family.
+Binding names led by [session] 36, [goal] 25, [response] / [started] /
+[actual] 16. Test-file 136, production-file 365 -- the most
+production-heavy let family so far; 15 of 18 crates carry any:
+rmcp-client 105, code-mode-host 100, core/tools 93, code-mode-runtime
+62, codex-mcp 46, ext/goal 35, code-mode 20, core/unified_exec 15,
+execpolicy 12, shell-command 4, apply-patch 3, exec-server-protocol
+3, tools 1, code-mode-protocol 1, file-watcher 1; git-utils,
+file-search and file-system none. Contexts: after [;] 328, block head
+after [{] 130, after [}] 43. Terminator [;] throughout. Error argument
+forms: closure 310 (every [ok_or_else] bar 5 and 152 of the [map_err]
+sites; closure parameters [||] 158 on the [ok_or_else] side, [|err|]
+56, [|_|] 53, [|error|] 32, [|source|] 9 on the [map_err] side),
+function/constructor path passed as a function pointer 163
+([map_err(io::Error::other)], [map_err(anyhow::Error::msg)],
+[map_err(FunctionCallError::RespondToModel)] and the unit-variant
+[ok_or] paths), plain identifier 23, struct literal 3 (the
+unified-exec [ok_or(UnifiedExecError::UnknownProcessId { process_id })]
+sites), string literal 2 (both [ok_or("schema omits an encrypted
+parameter")]). Suffixes: [?] propagation 492, [??] double propagation
+3, no suffix 6 (the binding takes the [Result] itself). Bodies: 31
+single-line, spans total 2,751 lines, longest 66; the initializer
+itself awaits in 212 and carries a [?] in 497. Verbatim full-text
+presence in prior body text (whitespace-normalised): 3 of 501 already
+present inside earlier bodies and re-bodied here so the cluster
+denominator closes. This round bodies all 501 semantic 1:1 (source,
+line, end_line, pattern_kind, tail_kind, context, terminator, binding
+text verbatim with whitespace outside string literals collapsed and
+comments dropped, since collapsing would let a line comment swallow
+the following code; shared core
+codex_body_let_error_combinator_semantics.ml (627) derives [pattern] /
+[binding_name], [initializer_text], [pattern_kind] and [tail_kind]
+(agreeing with every registry field), [remaps_error] /
+[supplies_error_from_option] / [is_lazy_error] /
+[error_argument_text] / [argument_form] / [closure_param] /
+[try_suffix_count] / [has_await] / [has_try] on the masked
+initializer; host effects via run's check callback):
+- codex_core_body_let_error_combinator_semantics.ml (810): core 108
+  (test-file 13; core/tools 93, core/unified_exec 15).
+- codex_mcp_body_let_error_combinator_semantics.ml (296): codex-mcp 46.
+- codex_rmcp_client_body_let_error_combinator_semantics.ml (702):
+  rmcp-client 105.
+- codex_tools_body_let_error_combinator_semantics.ml (1,421):
+  remaining crates 242 (code-mode-host 100, code-mode-runtime 62,
+  ext/goal 35, code-mode 20, execpolicy 12, shell-command 4,
+  apply-patch 3, exec-server-protocol 3, tools 1,
+  code-mode-protocol 1, file-watcher 1).
+Recount after this round: remaining error-supplying combinator
+[let <pat> = <expr>.map_err(..)/ok_or_else(..)/ok_or(..);] absent 0 of
+501; body primary-lens remaining 50,959 of 64,250 registered by lens
+(let 13,806, macro 11,181, if 4,867, match 1,502, for-loop 1,233,
+while 117, loop 101, return 0, break 0, continue 0, [?] 5,795,
+[.await] 6,995, async block 302, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and the unpartitioned
+expression-statement layer from round 30. Note the macro remainder
+still contains the assert-family occurrences already bodied as test
+assertion steps in earlier rounds, not subtracted, since this census
+registers occurrences, not renamed-body equivalence; likewise the
+inner [let]/[match]/[.await]/[?] and other occurrences inside these
+501 binding texts stay in their own lens remainders. Sampled
+error-supply decisions (registry rewritten-arguments
+[ok_or_else(|| FunctionCallError::RespondToModel("expected an object
+for rewritten tool arguments"))], multi-agent encrypted-parameter
+[ok_or("schema omits an encrypted parameter")], unified-exec
+[ok_or(UnifiedExecError::UnknownProcessId { process_id })],
+code-mode-host delegate [ok_or_else(|| "code-mode session is
+closed".to_string())] and process-metrics
+[map_err(|_| Status::resource_exhausted("process metrics collector is
+busy"))]) match the bodied texts and the corresponding production
+surfaces; no production deviation found this round. Negative probes
+added: a rewritten hook input that is not an object is rejected with
+the bodied wording while an object repeating its selector is accepted
+and one changing it is rejected, and a dead code-mode session is
+rejected as closed while a live one upgrades. ococ overlap: OCaml
+[Result.map_error] / [Option.to_result] supply the same error value
+but there is no method-tail combinator grammar or eager [ok_or]
+argument surface; registered only, no replacement. Selftest +10 checks
+added (1,781 total).
+
 Completeness deepening round 54 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
