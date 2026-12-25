@@ -6645,3 +6645,71 @@ network-proxy 5, linux-sandbox 9, sandboxing 5,
 execpolicy-rules 6, bwrap build 2, mxc 2; next sweep
 enforcement + retained_instructions cluster.  No push
 (integrator).
+
+## Completeness deepening round 41: guardian-context enforcement/retained/registry (2026-12-25)
+
+Census at 0bbee3a1 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 40 left guardian-context absent-by-name
+enforcement 4, retained_instructions 3, lib register_for,
+preparation retained_message_view/pool_mut; deepened the whole
+enforcement + retained-instructions pipeline plus the lib.rs
+registry/trait surface, 55 bodies semantic 1:1 in
+codex_guardian_context_enforcement_retained_semantics.ml (1,854
+lines, semantic name, <= 2,000): enforcement 13 (Budgeted
+constructors/map/Debug with upstream six-priority order and
+Historical retention, planned_action_content, admit_enclosing_call
+{byte cap, framing + elastic supporting-row charge, insert after
+protected approval start, fixed-image prompt recheck removal},
+retain_new_native_messages {required/protected-preferring stable
+dedup, empty-id agent skip, conflicting payload rejects unchanged,
+frame flag take}, retain_images detail mutation, enforce_budget
+{checked remaining, notice reservation, candidate framing,
+history truncation Allow-only oldest-first with MIN 32 and
+observation recording, oversized-candidate pre-eviction, priority
+sort eviction, message-section byte recording, final fit recheck},
+retain_content), retained_instructions 18 (item Debug, legacy
+duplicate-order detection, scoped labels with pre-filter legacy
+enumeration and actor/shadow local-assistant filter, render scoped
+{stable-order source proof, verified-answer skip, empty complete
+assistant skip, incomplete user/assistant omission notices inserted
+assistant-first}, retained_assistant_message fit gate, section
+scope/contribute with known-empty preservation and legacy START,
+retained_instructions filter + Default reset, prepend,
+retain_new/selected instructions, prune_omission_notices
+{availability-changed insertion, framing-only section drop},
+required_transcript_sources, remove_delivered_instructions
+{Fixed exact vs Elastic id+revision, capped-copy truncation
+supersession}, omission_state/is_omission_notice exact-notice
+matching, assistant_fits re-export), lib 15 (scope includes,
+SectionHistory defaults, Vec/array items, SectionError Display,
+default_registry 13 contributors in registration order with
+history/request sources and scopes, register/register_for,
+prepare actor intro, collect first-error abort), preparation 3
+(ContextBudgeting Default, retained_message_view Fixed view vs
+Elastic borrowed, assistant_fits/answer_fits 900-token gates),
+native_tool_call 2 (planned_call, frame_native_agent_action
+send_message wording + END section), truncation 3
+(truncate_content_to_fit binary search with no-save restore,
+record_budget via allocation_section mapping, record_item/add_bytes
+BTree-order totals), authorization 1 (GuardianRootMessage render
+all arms, role line labelling).  Shallow-projection deviation
+registered: composition/budget module budget_priority lacks
+Tool/SelectedExecResult/AudioTranscript, orders Commentary/Image
+before Tool_description, retention has no Historical; this module
+carries upstream order/arms enforce_budget depends on.  Host
+effects (native content identity/serialized lengths, retained
+source lookup, fixed_message_view, non-retained contributor
+bodies, image admission, fixed-image estimation) enter as injected
+fields/callbacks; no platform arms, platform_verified = false.
+Approximations in module header (envelope projections, mutable
+delivery fields, assoc-list maps, Cow pair, OCaml int).
+ococ overlap registered only: no ococ guardian-context
+enforcement/retained code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox41 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r41 selftest exe green; selftest 420
+checks, all pass (417 + 3 new).  Remaining absent-by-name:
+guardian-context 1 (preparation/transcript/window pool_mut),
+network-proxy 5, linux-sandbox 9, sandboxing 5,
+execpolicy-rules 6, bwrap build 2, mxc 2; next sweep
+linux-sandbox + sandboxing cluster.  No push (integrator).

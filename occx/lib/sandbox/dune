@@ -96,7 +96,8 @@
   codex_guardian_review_session_setup_semantics
   codex_guardian_host_fragment_semantics
   codex_guardian_reviewer_outcome_evidence_semantics
-  codex_guardian_context_history_reviews_semantics)
+  codex_guardian_context_history_reviews_semantics
+  codex_guardian_context_enforcement_retained_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

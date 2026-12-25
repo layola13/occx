@@ -14614,6 +14614,258 @@ let () =
              = "audio transcript (recording submitted on user turn \"t1\")"
          | None -> false));
 
+
+  check "guardian context enforcement round41"
+    (let module A = Codex_guardian_context_enforcement_retained_semantics in
+     let module C = Codex_guardian_context_composition_budget_semantics in
+     let text_item retention text =
+       { (A.budgeted_required (A.section_content_of_string text)) with
+         A.budgeted_retention = retention }
+     in
+     let td = String.make 400 'a' and img = String.make 400 'b' in
+     let composed = A.composed_context_default () in
+     composed.A.composed_sections <-
+       [ { A.section_id = "conversation_transcript";
+           section_delivery =
+             A.Delivery_user_content
+               [ text_item A.Retention_required "keep";
+                 text_item
+                   (A.Retention_optional A.Priority_tool_description) td;
+                 text_item (A.Retention_optional A.Priority_image) img ] } ];
+     let current = A.estimated_tokens composed in
+     let td_tokens =
+       A.section_content_tokens (A.section_content_of_string td)
+     in
+     let notice_tokens =
+       A.section_tokens
+         { A.section_id = "budget_omission";
+           section_delivery =
+             A.delivery_user_content
+               [ A.budgeted_required (C.Input_text "") ] }
+     in
+     (* Needed equals the tool-description candidate exactly, so
+        priority order evicts it and keeps the image candidate. *)
+     (match
+        A.enforce_budget composed
+          { C.max_input_tokens = current - td_tokens + notice_tokens;
+            existing_context_tokens = 0 }
+          "" A.History_preserve
+      with
+      | Ok fitted ->
+          List.map
+            (fun section ->
+              List.map
+                (fun item ->
+                  match item.A.budgeted_content with
+                  | A.Content_other (C.Input_text text) ->
+                      if String.length text > 10 then
+                        String.make 1 text.[0]
+                      else text
+                  | _ -> "?")
+                (A.user_content_items section))
+            fitted.A.composed_sections
+          = [ [ "keep"; "b" ]; [ "" ] ]
+          && List.length fitted.A.composed_truncations = 1
+      | Error _ -> false)
+     (* Enclosing call inserts after the protected approval start. *)
+     && (let composed = A.composed_context_default () in
+         composed.A.composed_sections <-
+           [ { A.section_id = "planned_action";
+               section_delivery =
+                 A.Delivery_user_content
+                   [ A.budgeted_protected
+                       (A.section_content_of_string
+                          A.approval_request_start);
+                     A.budgeted_required
+                       (A.section_content_of_string "act") ] } ];
+         composed.A.composed_enclosing_call <-
+           Some
+             { A.pending_call =
+                 { A.enclosing_tool = "exec"; enclosing_arguments = "ls";
+                   enclosing_max_bytes = 1_000 };
+               pending_fixed_image_budget = None };
+         A.admit_enclosing_call composed 100_000 None;
+         match composed.A.composed_sections with
+         | [ section ] ->
+             (match A.user_content_items section with
+              | [ _; inserted; _ ] ->
+                  inserted.A.budgeted_retention
+                  = A.Retention_optional A.Priority_tool_description
+                  &&
+                  (match inserted.A.budgeted_content with
+                   | A.Content_other (C.Input_text text) ->
+                       text
+                       = "Enclosing call for this review: \
+                          {\"arguments\":\"ls\",\"tool\":\"exec\"}\n"
+                   | _ -> false)
+              | _ -> false)
+         | _ -> false)
+     && A.budgeted_debug
+          (A.budgeted_optional "x" A.Priority_selected_exec_result)
+        = "Budgeted { retention: Optional(SelectedExecResult), protected: \
+           false, .. }");
+
+  check "guardian context native registry round41"
+    (let module A = Codex_guardian_context_enforcement_retained_semantics in
+     let envelope id author =
+       { A.envelope_item =
+           A.Native_agent_message
+             { agent_id = Some id; agent_author = author;
+               agent_recipient = "root"; agent_content_key = "body" };
+         envelope_metadata = None; envelope_serialized_len = 10;
+         envelope_estimate_tokens = 3; envelope_content = [] }
+     in
+     let message_section retention envelope =
+       { A.section_id = "conversation_transcript";
+         section_delivery =
+           A.Delivery_message
+             { (A.budgeted_required envelope) with
+               A.budgeted_retention = retention } }
+     in
+     (* Optional duplicate of admitted history leaves; a conflicting
+        payload under the same ID rejects without changing sections. *)
+     let composed = A.composed_context_default () in
+     composed.A.composed_sections <-
+       [ message_section
+           (A.Retention_optional A.Priority_commentary)
+           (envelope "m1" "agent");
+         message_section A.Retention_required (envelope "m2" "agent") ];
+     A.retain_new_native_messages composed [ envelope "m1" "agent" ]
+     = Ok ()
+     && List.length composed.A.composed_sections = 1
+     && (let composed = A.composed_context_default () in
+         composed.A.composed_sections <-
+           [ message_section A.Retention_required (envelope "m1" "other") ];
+         A.retain_new_native_messages composed [ envelope "m1" "agent" ]
+         = Error A.Conflicting_native_message
+         && List.length composed.A.composed_sections = 1)
+     (* Default registry: sync/conversation excludes async-only and
+        the retained section (no retained context); actor prepare
+        prepends the pending intro and drops conversation-only
+        contributors. *)
+     && (let registry =
+           A.default_registry (fun name _input ->
+               Ok (Some (A.Section_named name)))
+         in
+         let names sections =
+           List.map
+             (function
+               | A.Section_named name -> name
+               | A.Section_pending_action_intro -> "intro"
+               | A.Section_retained_user_instructions _ -> "retained")
+             sections
+         in
+         let input scope =
+           { A.input_target = A.Target_sync;
+             input_history =
+               { (A.section_history_of_items []) with
+                 A.history_scope = (fun () -> scope) };
+             input_planned_action_present = true }
+         in
+         (match A.registry_collect registry (input A.History_conversation) with
+          | Ok sections ->
+              names sections
+              = [ "RootConversationSection"; "SenderUserMessagesSection";
+                  "TrustedUserAnswersSection";
+                  "ConversationTranscriptSection";
+                  "TranscriptImagesSection"; "NodeReplEvidenceSection";
+                  "PermissionContextSection"; "PlannedActionSection(Shared)";
+                  "PlannedActionSection(SyncOnly)" ]
+          | Error _ -> false)
+         &&
+         match A.registry_prepare registry (input A.History_actor) with
+         | Ok collected ->
+             names collected.A.collected_sections
+             = [ "intro"; "RootConversationSection";
+                 "ConversationTranscriptSection"; "PermissionContextSection";
+                 "PlannedActionSection(Shared)";
+                 "PlannedActionSection(SyncOnly)" ]
+         | Error _ -> false)
+     && A.section_error_display (A.Evidence_limit_exceeded "request_budget")
+        = "evidence exceeds limits for section request_budget");
+
+  check "guardian context retained round41"
+    (let module A = Codex_guardian_context_enforcement_retained_semantics in
+     let message text complete =
+       { A.retained_turn_id = "t1"; retained_message_id = Some "m1";
+         retained_text = text; retained_complete = complete }
+     in
+     let context =
+       { A.ordered_entries =
+           [ (A.Order_inherited 0, A.Entry_user_message (message "do x" true));
+             (A.Order_local 1, A.Entry_assistant_message (message "ok" true));
+             (A.Order_local 2, A.Entry_user_message (message "partial" false)) ];
+         user_messages_complete = true;
+         has_omitted_assistant_messages = false;
+         source_of_entry = (fun _ -> None);
+         fixed_message_view = (fun () -> assert false) }
+     in
+     let fragments =
+       A.render_scoped_instructions context A.History_conversation
+         (fun m -> Some (A.Root_assistant m.A.retained_text))
+     in
+     List.map (fun f -> f.A.instruction_content) fragments
+     = [ A.retained_user_omission;
+         "Retained source order: inherited 0\nuser: do x\n";
+         "Retained source order: 1\nassistant: ok\n" ]
+     (* Actor scope keeps only local assistant entries, with the
+        pre-filter enumeration label under legacy duplicate orders. *)
+     && (let legacy =
+           { context with
+             A.ordered_entries =
+               [ (A.Order_local 0, A.Entry_user_message (message "u" true));
+                 (A.Order_local 0, A.Entry_assistant_message (message "a" true)) ] }
+         in
+         A.has_legacy_order legacy
+         && List.map
+              (fun f -> f.A.instruction_content)
+              (A.render_scoped_instructions legacy A.History_actor
+                 (fun m -> Some (A.Root_assistant m.A.retained_text)))
+            = [ "Retained source order: 1\nassistant: a\n" ])
+     (* Delivered-source removal plus omission pruning: a section of
+        only framing + the already-reported omission is dropped. *)
+     && (let source =
+           { A.source_id =
+               { A.source_message_id = "m1"; source_turn_id = "t1";
+                 source_role = A.Source_user };
+             source_revision = "r1"; source_complete = true }
+         in
+         let composed = A.composed_context_default () in
+         composed.A.composed_sections <-
+           [ { A.section_id = "retained_user_instructions";
+               section_delivery =
+                 A.Delivery_user_content
+                   [ A.budgeted_protected
+                       (A.section_content_of_string
+                          (A.retained_start ^ "\n"));
+                     { (A.budgeted_required
+                          (A.section_content_of_string "grant"))
+                       with
+                       A.budgeted_source = Some source };
+                     A.budgeted_protected
+                       (A.section_content_of_string
+                          (A.retained_user_omission ^ "\n"));
+                     A.budgeted_protected
+                       (A.section_content_of_string
+                          (A.retained_end ^ "\n")) ] } ];
+         let history =
+           [ { A.envelope_item = A.Native_other "message";
+               envelope_metadata =
+                 Some
+                   { A.metadata_guardian_sources = [ source ];
+                     metadata_guardian_retained_omissions =
+                       Some
+                         { A.omissions_user_instructions = true;
+                           omissions_assistant_context = false } };
+               envelope_serialized_len = 0; envelope_estimate_tokens = 0;
+               envelope_content = [] } ]
+         in
+         A.retain_new_instructions composed history;
+         composed.A.composed_sections = [])
+     && A.assistant_fits 3_568 3_600
+     && not (A.assistant_fits 3_569 0)
+     && A.answer_fits 3_600 && not (A.answer_fits 0));
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
