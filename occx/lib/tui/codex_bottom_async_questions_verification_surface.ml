@@ -28,7 +28,11 @@ let other_label ~other_selected ~draft_text ~placeholder
     match draft_text with
     | None -> placeholder
     | Some text ->
-        let text = String.trim text in
+        (* Rust str::trim is Unicode White_Space, not
+           OCaml String.trim (ASCII only). *)
+        let text =
+          Codex_markdown_table_render.trim_whitespace text
+        in
         if text = "" then placeholder
         else
           let text =

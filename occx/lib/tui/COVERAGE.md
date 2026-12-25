@@ -8009,3 +8009,41 @@ selftest +2 checks (key code activation dots reader
 surface; key code census registry pins; 619 checks ok).
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Key-code occurrence round two (tui line, 2026-12-25)
+
+Completeness deepening round fifty-nine.  Next chunk
+embodied: occurrences 701..1,400 of the key-event
+branch census in path-component order
+(src/app/dots/reader_tests.rs:2034 KeyCode::Char(ch)
+.. src/app/tests/background_exit_tests.rs:822
+KeyCode::Char('x'); Char 231, Esc 128, Enter 123,
+Left 31, Tab 31, F 31, Right 20, Down 19, Up 18,
+End 15, Home 13, PageUp 9, Backspace 8, PageDown 8,
+Insert 5, BackTab 5, Delete 3, Null 1, Modifier 1)
+across 47 files in
+codex_key_code_dots_reader_to_background_exit_surface
+(819 lines), each entry carrying source, line, variant,
+parenthesised argument and trimmed source line, reusing
+the round fifty-eight semantic category classifier and
+Codex_key.code mapping.  Census registry pins updated:
+embodied 1,400, residual 6,016 of 7,416 (85 embodied
+files; next occurrence
+src/app/tests/background_task_defaults_tests.rs:1246
+KeyCode::Up); no cross-track sums.
+
+Production deviation fixed:
+Codex_bottom_async_questions_verification_surface
+.other_label trimmed the saved draft with OCaml
+String.trim (ASCII whitespace only) -- it now follows
+bottom_pane/async_questions/input.rs other_label, where
+Rust str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides,
+so an NBSP-only draft falls back to the placeholder and
+ideographic-space padding is removed from the Other
+label exactly as upstream.  Working spinner and
+approval overlay semantics untouched.  selftest +1
+check (key code dots reader background exit surface;
+620 checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
