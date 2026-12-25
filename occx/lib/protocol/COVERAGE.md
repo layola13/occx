@@ -8862,3 +8862,114 @@ census pins + 2 pin-count checks; initial runs died
 on a full /tmp tmpfs before TMPDIR was set for the
 run as well as the build, and the tuple-initializer
 fix needed its comma at paren depth one).
+
+## Round 45 — inherent-body let (state) cluster (2026-12-25)
+
+Eighth bodied cluster of the round-38 body occurrence
+layer: the let lens bodied whole -- its last cluster,
+state, 628 of 1,738 occurrences in 157 inherent
+bodies over 34 files (runtime/memories.rs 112,
+runtime/threads.rs 72, runtime/projects.rs 52,
+runtime/logs.rs 39, nfs_migration.rs 38, runtime.rs
+37, runtime/thread_attachments.rs 36, sqlite.rs 32,
+runtime/goals.rs 31, sqlite/rollout_images.rs 22,
+runtime/thread_section_order.rs 20,
+nfs_migration/replacement.rs 19,
+runtime/queued_items.rs 18, sqlite/private.rs 13,
+and twenty files with nine or fewer; busiest body
+StateRuntime::init_inner, 26).  With round 43's
+protocol/rollout cluster (558) and round 44's
+residual cluster (552) the let lens is complete.
+Every occurrence is registered verbatim as the let
+text to its terminator (semicolon 572, body brace
+46, chain && 10; whitespace outside string literals
+collapsed, comments removed) in
+`codex_inherent_body_let_state_registry.ml` (691
+lines / 628 entries) with per-method agreement
+against the round-38 body registry let counts for
+state bodies and zero entries elsewhere; semantics
+in `codex_inherent_body_let_state_surface.ml` (22
+pins), counts in
+`codex_inherent_body_let_state_census.ml` (12 pins).
+The keyword records the binding context:
+let_statement 550, if_let 51, let_else 22, let_chain
+5, while_let 0.
+
+Corpus shape, audited occurrence by occurrence:
+pattern ident 537, tuple_variant 76 (Some 61, Err
+12, Ok 3), tuple 9 (all arity two, channel ends and
+pool pairs), struct_pattern 3, wildcard 2, path 1.
+The context/pattern agreement of rounds 43 and 44
+mostly holds, with one audited exception new to
+this cluster: the one path pattern is a unit variant
+in an if-let (let Recovery::Installed =
+replacement.resume(check_access).await?,
+nfs_migration.rs), binding nothing and testing the
+variant alone; the two wildcards are awaited
+completion signals dropped at once, no struct
+pattern carries a .. rest, and 3 patterns bind a mut
+inside.  Every let mut (108) and type annotation
+(42, String and Option<i64>/i64 sqlx column types
+leading) is on a plain statement.  Initializers:
+question 254 (149 ending .await? -- the async
+database cluster; 233 texts contain an await),
+method_call 163, call 86 (callees led by new 36,
+to_string 22, timestamp 18, rows_affected 13 over
+83 distinct names), ident 41, await 21, match 20,
+if 10, literal 7, reference 6, unsafe_block 4 (the
+libsqlite3 FFI), struct_literal 3, operator 3,
+async_block 2, block 2, field 2, closure 2, array 1
+(the [0u8; 20] header buffer), macro 1 (matches!).
+Continuation chain_and 10 against let_chain 5:
+eight && are followed by a boolean conjunct and
+three let chains follow one.  Of the 22 let-else
+else blocks, 17 reach return, 2 diverge by
+anyhow::bail! after a rollback, 1 breaks, 1
+continues and 1 diverges by unreachable!: every one
+diverges.  Semantics bodied: rounds 43/44's site
+parser and evaluation model reused, with two
+production deviations fixed in the state surface
+without touching the earlier registries or pins -- a
+bare angle comparison was not an operator, so let
+deleted = ...rows_affected() > 0; classified other
+(the parser knew >=, <=, == and != but left < and >
+alone for fear of turbofish), now a top-level single
+< or > with an operand before it is a comparison
+while a ::<...> turbofish is tracked by angle depth
+and an if/match initializer keeps its form; and an
+else block diverging by anyhow::bail! (2 sites) was
+not recognised as diverging, now bail diverges and
+the divergence is named.  The round-38 let_else
+secondary lens was again approximate: it registers
+21 for this cluster against the exact 22 (the long
+awaited query in get_phase2_input_selection), now
+superseded by the exact count while the if_let,
+while_let and let_mut secondary lenses agree body
+for body.  ococ overlap registered only; nothing
+reused.
+
+Remaining: primary body occurrences 1,159 of 5,457
+(macro 324, loop/transfer 659, effect 569, match
+366, state question 642, protocol/rollout let 558,
+residual let 552 and state let 628 bodied; if 840
+and question 319 remain, registered by lens), a raw
+occurrence sum across lenses including
+already-bodied assert occurrences with no equivalent
+deduction, plus the secondary overlapping lenses;
+absent pub/private/variant/field-name/field-type/
+derive-set/cfg-arm/serde-attribute/generator-
+attribute/manual-impl/method-signature 0; shallow
+pins 0.  Next cluster: the if lens (840, in parts),
+or the remaining 319 question occurrences outside
+state.
+
+Selftest round 45: `TMPDIR=~/workspace/.tmp-cache/
+pro45/run dune build -j 2 --build-dir
+~/workspace/.tmp-cache/pro45/build occx/lib/
+protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run with the same TMPDIR (not a
+subset): 2,367 ok, 0 FAIL, "all self-checks passed"
+(+36 over round 44's 2,331: 22 surface pins + 12
+census pins + 2 pin-count checks; the first run was
+lost to a runtime restart with buffered output
+empty, rerun whole).

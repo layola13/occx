@@ -3596,6 +3596,30 @@ let () =
      .Codex_inherent_body_let_residual_census
      .check_count
      = 12);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("inherent body let state surface: " ^ name)
+        ok)
+    Codex_protocol
+    .Codex_inherent_body_let_state_surface.checks;
+  check "inherent body let state surface pin count"
+    (Codex_protocol
+     .Codex_inherent_body_let_state_surface
+     .check_count
+     = 22);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("inherent body let state census: " ^ name)
+        ok)
+    Codex_protocol
+    .Codex_inherent_body_let_state_census.checks;
+  check "inherent body let state census pin count"
+    (Codex_protocol
+     .Codex_inherent_body_let_state_census
+     .check_count
+     = 12);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
