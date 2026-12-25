@@ -19783,6 +19783,189 @@ let () =
          | Ok _ -> false))
 
 
+
+module Body64 = Codex_tools.Codex_body_let_await_chain_semantics
+module Body64_core =
+  Codex_tools.Codex_core_body_let_await_chain_semantics
+module Body64_mcp =
+  Codex_tools.Codex_mcp_body_let_await_chain_semantics
+module Body64_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_await_chain_semantics
+module Body64_tools =
+  Codex_tools.Codex_tools_body_let_await_chain_semantics
+
+let body64_all =
+  Body64_core.all_occurrences @ Body64_mcp.all_occurrences
+  @ Body64_rmcp.all_occurrences @ Body64_tools.all_occurrences
+
+let () =
+  check "body64 await chain let bodied occurrences total 517"
+    (Body64_core.bodied_occurrences + Body64_mcp.bodied_occurrences
+     + Body64_rmcp.bodied_occurrences
+     + Body64_tools.bodied_occurrences = 517
+     && List.length body64_all = 517
+     && List.length Body64_core.all_occurrences = 187
+     && List.length Body64_mcp.all_occurrences = 61
+     && List.length Body64_rmcp.all_occurrences = 104
+     && List.length Body64_tools.all_occurrences = 165
+     && Body64.count_pattern_kind_agree body64_all = 517
+     && Body64.count_chain_kind_agree body64_all = 517
+     && Body64.count_await_chain body64_all = 517);
+  check "body64 pattern kind totals"
+    (Body64.count_pattern_kind "ident" body64_all = 461
+     && Body64.count_pattern_kind "mut-ident" body64_all = 35
+     && Body64.count_pattern_kind "tuple" body64_all = 21
+     && Body64.count_mutable body64_all = 35);
+  check "body64 chain kind totals"
+    (Body64.count_chain_kind "expect" body64_all = 393
+     && Body64.count_chain_kind "context" body64_all = 41
+     && Body64.count_chain_kind "err" body64_all = 27
+     && Body64.count_chain_kind "ok" body64_all = 12
+     && Body64.count_chain_kind "unwrap" body64_all = 11
+     && Body64.count_expect_chain body64_all = 393
+     && Body64.count_context_chain body64_all = 41
+     && Body64.count_err_chain body64_all = 27
+     && Body64.count_ok_chain body64_all = 12
+     && Body64.count_unwrap_chain body64_all = 11);
+  check "body64 context terminator fallible totals"
+    (Body64.count_context "after-semicolon" body64_all = 457
+     && Body64.count_context "block-head" body64_all = 41
+     && Body64.count_context "after-close-brace" body64_all = 19
+     && Body64.count_terminator "semicolon" body64_all = 517
+     && Body64.count_fallible_tail body64_all = 61
+     && Body64.count_try_before_chain 0 body64_all = 480
+     && Body64.count_try_before_chain 1 body64_all = 30
+     && Body64.count_try_before_chain 2 body64_all = 7);
+  check "body64 scan totals"
+    (Body64.count_test_source body64_all = 423
+     && Body64.count_single_line body64_all = 78
+     && Body64.count_binding_name "output" body64_all = 40
+     && Body64.count_binding_name "root" body64_all = 39
+     && Body64.count_binding_name "event" body64_all = 20
+     && Body64.count_closure_argument body64_all = 27
+     && List.fold_left
+          (fun acc o -> acc + Body64.expect_count o)
+          0 body64_all
+        = 467);
+  check "body64 network approval fail closed chain semantics"
+    (match
+       Body64.find ~source:"core/src/tools/network_approval.rs"
+         ~line:1382 Body64_core.all_occurrences
+     with
+     | Some occ ->
+         Body64.binding_name occ = "network_proxy"
+         && Body64.chain_kind occ = "map_err"
+         && Body64.try_before_chain_count occ = 0
+         && Body64.is_fallible_tail occ = false
+         && not (Body64.is_test_source occ)
+         && Body64.run ~check:Body64.is_await_chain occ
+     | None -> false);
+  check "body64 sandbox read ok chain semantics"
+    ((match
+        Body64.find ~source:"apply-patch/src/lib.rs" ~line:510
+          Body64_tools.all_occurrences
+      with
+      | Some occ ->
+          occ.text
+          = "let deleted_content = fs .read_file_text(&path_uri, \
+             ReadFileOptions { follow_symlinks }, sandbox) .await \
+             .ok();"
+          && Body64.is_ok_chain occ
+          && not (Body64.is_test_source occ)
+      | None -> false)
+     && (match
+           Body64.find ~source:"core/src/unified_exec/process.rs"
+             ~line:458 Body64_core.all_occurrences
+         with
+         | Some occ ->
+             occ.text = "let exit_code = exit_rx.await.ok();"
+             && Body64.is_ok_chain occ
+             && Body64.await_count occ = 1
+         | None -> false));
+  check "body64 span totals"
+    (List.fold_left (fun acc o -> acc + Body64.span_lines o) 0 body64_all
+     = 3157
+     && List.fold_left
+          (fun acc o -> max acc (Body64.span_lines o))
+          0 body64_all
+        = 52);
+  (* Negative probes: the await-chain shape must actually
+     constrain -- an await tail (rounds 61-63), a synchronous
+     [expect] chain, an [.await] buried inside a closure
+     argument, a [match]-scrutinee [.await] and a let-else form
+     are not this family; a parenthesised [.await] inside a
+     message must not mint a chain, and a [?] directly on the
+     [.await] must be counted before the chain, not as part of
+     it.  A forbidden shape slipping through as a value is the
+     fail-open this probe guards. *)
+  check "body64 negative probe shape rejected"
+    (let probe text =
+       { Body64.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; chain_kind = "expect";
+         context = "block-head"; terminator = "semicolon"; text }
+     in
+     not
+       (Body64.is_await_chain
+          (probe "let tools = client.list_tools(params).await;"))
+     && not
+          (Body64.is_await_chain
+             (probe "let tools = client.list_tools(params).await?;"))
+     && not
+          (Body64.is_await_chain
+             (probe "let tools = client.list_tools(params).expect(\"t\");"))
+     && not
+          (Body64.is_await_chain
+             (probe
+                "let task = tokio::spawn(async move { fut.await });"))
+     && not
+          (Body64.is_await_chain
+             (probe
+                "let legacy = match probe(&response).await { _ => \
+                 true };"))
+     && not
+          (Body64.is_await_chain
+             (probe
+                "let Some(tools) = client.next().await else { return \
+                 };"))
+     && not
+          (Body64.is_await_chain
+             (probe "let msg = fetch(\"x.await.expect(y)\");"))
+     && Body64.is_await_chain
+          (probe "let tools = client.list_tools(params).await.expect(\"t\");")
+     && Body64.is_await_chain
+          (probe "let tools = client.list_tools(params).await?.context(\"c\")?;")
+     && Body64.try_before_chain_count
+          (probe "let tools = client.list_tools(params).await??.expect(\"t\");")
+        = 2
+     && Body64.chain_kind
+          (probe "let proxy = env.info().await.map_err(|e| e)?.capabilities;")
+        = "map_err"
+     && Body64.chain_kind
+          (probe "let n = fut.await.id;")
+        = "field:id");
+  (* Sandbox/approval constraint probe (standing): the
+     network-approval chain above propagates a capability error
+     before [network_proxy] binds, and the apply-patch [ok()]
+     chain records its error as inexact rather than swallowing
+     it; likewise the production directory check yields its
+     value only on success, and a missing directory is an error
+     before any name is bound -- a forbidden path must not slip
+     through as a value. *)
+  check "body64 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body64-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
