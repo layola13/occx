@@ -9464,3 +9464,71 @@ passed" (+22 over round 52's 2,670: 21 probes + count pin;
 first pre-fix run 2,677 ok / 15 FAIL, exactly the deviations
 above; runs CPU-starved by concurrent tracks). Remaining
 primary body occurrences 0 (unchanged).
+
+Round 54 continued (tool-call lifecycle event negative
+probes; the sandbox-policy half of round 54 landed as
+1a1a51bf): 34 new adversarial probes in the new sibling
+file codex_tool_call_event_negative_probes.ml over
+mcp_startup_update/complete, mcp_tool_call_begin/
+progress/end, web_search_begin/end,
+image_generation_begin/end, exec_command_begin/
+output_delta/end, terminal_interaction,
+view_image_tool_call and dynamic_tool_call_response,
+each triggered valid and adversarial through
+event_msg_of_json (main path, reached from rollout
+replay) plus the tool_call_event_gate sub-path
+re-exported from the binary protocol entry; wiring
+registry 16 points, every registered point has a
+caller. First run: 2,729 ok / 32 FAIL (31 probes + the
+binary-entry gate; the 3 controls passed), all real
+deviations verified against upstream protocol.rs /
+mcp.rs / items.rs / dynamic_tools.rs / ext-items
+image_generation.rs: (1) exec near-miss declined/
+failure degraded to completed, missing exit_code to
+0, malformed parsed_cmd elements and non-string
+command elements dropped/blanked, source near-miss to
+agent, output-delta stream near-miss to stdout and
+invalid base64 chunk to empty; (2) mcp startup
+near-miss state to starting, failed without error and
+reason near-miss accepted, malformed startup-complete
+elements dropped, invocation identity/arguments
+fabricated, read_only_hint wrong type to Some false,
+app-ui display-mode near-miss to inline, result
+malformed to fabricated Err, duration malformed to
+zero, and CallToolResult isError (camelCase upstream)
+unread so an error result read as success; (3) web
+search / image generation identity, query, action,
+status, image ref, failure, saved_path (relative
+accepted), revised_prompt and input-image elements
+fabricated or dropped; (4) dynamic response success,
+content elements, error and arguments fabricated or
+dropped; (5) duplicate known fields let the first
+spelling win. All now strict serde-form errors via
+*_of_json_result forms in codex_protocol_types.ml +
+codex_event_payloads.ml (duration, invocation, app
+ui, call-tool result, startup status/failure, image
+ref/failure/input, dynamic content item), wired into
+the fifteen event_msg arms; total decoders kept for
+other callers, call_tool_result total decoder now
+reads camelCase structuredContent/isError/_meta with
+snake fallback. Controls pin upstream defaults: mcp
+turn_id, exec source/started_at_ms/aggregated_output,
+web-search serde(other) action, image_metadata
+DefaultOnError, required-but-nullable arguments/
+error/revised_prompt. Registered divergences, not
+probed: exec cwd / view-image path are PathUri
+upstream but plain strings in internal fixtures
+(type-strict only); CallToolResult dual spellings
+both validated, dual presence is an error. ococ
+overlap registered only; nothing reused.
+
+Selftest round 54 continued: TMPDIR=~/workspace/
+.tmp-cache/proto54b dune build -j 2 --build-dir
+~/workspace/.tmp-cache/proto54b/build occx/lib/
+protocol/codex_protocol_selfcheck.exe; full protocol
+selfcheck: 2,761 ok, 0 FAIL, "all self-checks
+passed" (+36 over the 2,725 pre-round total: 34
+probes + count pin + binary-entry gate; first pre-fix
+run 2,729 ok / 32 FAIL, exactly the deviations
+above; runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

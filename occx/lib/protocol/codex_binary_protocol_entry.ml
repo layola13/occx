@@ -2074,3 +2074,7 @@ let hook_run_gate_entry = Codex_constraint_negative_probes.hook_run_gate
 (* Approval-event constraint gate (round 53 wiring). *)
 let approval_event_gate_entry =
   Codex_approval_event_negative_probes.approval_event_gate
+
+(* Tool-call event constraint gate (round 54 wiring). *)
+let tool_call_event_gate_entry =
+  Codex_tool_call_event_negative_probes.tool_call_event_gate

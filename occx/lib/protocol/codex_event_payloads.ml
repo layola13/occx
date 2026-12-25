@@ -1585,17 +1585,30 @@ let call_tool_result_to_json r =
       ("_meta", r.ctr_meta);
     ]
 
+(* CallToolResult is rename_all camelCase upstream
+   (structuredContent / isError / _meta); internal
+   fixtures also carry the snake spellings, so read
+   camel first, then snake (round 54: an isError=true
+   result previously read as success). *)
 let call_tool_result_of_json j =
+  let opt_field camel snake =
+    match J.find camel j with
+    | Some J.Null -> None
+    | Some v -> Some v
+    | None -> (
+        match J.find snake j with
+        | None | Some J.Null -> None
+        | Some v -> Some v)
+  in
   Ok
     {
       ctr_content = J.array_or j "content";
-      ctr_structured_content =
-        (match J.find "structured_content" j with
-         | None | Some J.Null -> None
-         | Some v -> Some v);
-      ctr_is_error = J.opt_bool j "is_error";
-      ctr_meta =
-        (match J.find "_meta" j with None | Some J.Null -> None | Some v -> Some v);
+      ctr_structured_content = opt_field "structuredContent" "structured_content";
+      ctr_is_error =
+        (match J.opt_bool j "isError" with
+         | Some _ as b -> b
+         | None -> J.opt_bool j "is_error");
+      ctr_meta = opt_field "_meta" "meta";
     }
 
 (* mcp.rs plain_output_text: unannotated text block only; JSON/fenced
@@ -4000,3 +4013,191 @@ let mcp_tool_call_result_of_json = function
 let mcp_tool_call_result_is_success = function
   | Mcp_result_ok r -> not (Option.value r.ctr_is_error ~default:false)
   | Mcp_result_err _ -> false
+
+(* ---------- Round 54 strict forms for tool-call event
+   payloads: serde-form errors instead of total-decoder
+   defaults. Total decoders above stay for other callers;
+   event_msg arms validate through these first. ---------- *)
+
+let no_duplicate_fields_r ctx j keys =
+  match j with
+  | J.Object fields ->
+      let rec go = function
+        | [] -> Ok ()
+        | key :: rest ->
+            if List.length (List.filter (fun (k, _) -> k = key) fields) > 1
+            then Error (Printf.sprintf "%s: duplicate field `%s`" ctx key)
+            else go rest
+      in
+      go keys
+  | _ -> Error (Printf.sprintf "%s: expected object" ctx)
+
+let req_u64_r ctx j key =
+  let* v = req_field_r ctx j key in
+  match J.as_int64 v with
+  | Some i when i >= 0L -> Ok i
+  | _ -> Error (Printf.sprintf "%s.%s: expected u64" ctx key)
+
+let default_opt_bool_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.Bool b) -> Ok (Some b)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+(* std Duration serde: {secs: u64, nanos: u32}, both
+   required; Duration::new normalizes nanos, so no
+   upper bound below u32 is imposed here. *)
+let duration_of_json_result j =
+  let ctx = "duration" in
+  let* () = no_duplicate_fields_r ctx j [ "secs"; "nanos" ] in
+  let* secs = req_u64_r ctx j "secs" in
+  let* nanos = req_u64_r ctx j "nanos" in
+  if nanos > 4294967295L then Error "duration.nanos: expected u32"
+  else Ok { secs; nanos }
+
+let mcp_invocation_of_json_result j =
+  let ctx = "mcp_invocation" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "server"; "environment_id"; "tool"; "arguments" ]
+  in
+  let* _ = req_string_r ctx j "server" in
+  let* _ = default_opt_string_r ctx j "environment_id" in
+  let* _ = req_string_r ctx j "tool" in
+  (* arguments: Option<Value> without serde(default),
+     required but nullable *)
+  let* _ = req_field_r ctx j "arguments" in
+  mcp_invocation_of_json j
+
+let mcp_app_ui_of_json_result j =
+  let ctx = "mcp_app_ui" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "resourceUri"; "preferredModelDisplayMode" ]
+  in
+  let* _ = req_string_r ctx j "resourceUri" in
+  let* _ =
+    req_enum_r ctx j "preferredModelDisplayMode"
+      mcp_app_display_mode_of_string
+  in
+  mcp_app_ui_of_json j
+
+let call_tool_result_of_json_result j =
+  let ctx = "call_tool_result" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "content"; "structuredContent"; "structured_content"; "isError";
+        "is_error"; "_meta"; "meta" ]
+  in
+  let* () =
+    if
+      (J.find "structuredContent" j <> None
+      && J.find "structured_content" j <> None)
+      || (J.find "isError" j <> None && J.find "is_error" j <> None)
+      || (J.find "_meta" j <> None && J.find "meta" j <> None)
+    then Error (ctx ^ ": duplicate field (dual spelling)")
+    else Ok ()
+  in
+  let* content = req_field_r ctx j "content" in
+  let* () =
+    match content with
+    | J.Array _ -> Ok ()
+    | _ -> Error (ctx ^ ".content: expected array")
+  in
+  let* _ = default_opt_bool_r ctx j "isError" in
+  let* _ = default_opt_bool_r ctx j "is_error" in
+  call_tool_result_of_json j
+
+let mcp_tool_call_result_of_json_result = function
+  | J.Object [ ("Ok", body) ] -> (
+      match call_tool_result_of_json_result body with
+      | Ok r -> Ok (Mcp_result_ok r)
+      | Error e -> Error e)
+  | J.Object [ ("Err", J.String message) ] -> Ok (Mcp_result_err message)
+  | _ -> Error "mcp_tool_call_result: expected Ok/Err object"
+
+let mcp_startup_status_of_json_result j =
+  let ctx = "mcp_startup_status" in
+  let* () = no_duplicate_fields_r ctx j [ "state"; "error"; "reason" ] in
+  let* state = req_string_r ctx j "state" in
+  match state with
+  | "starting" | "ready" | "cancelled" -> mcp_startup_status_of_json j
+  | "failed" ->
+      let* _ = req_string_r ctx j "error" in
+      let* _ =
+        default_opt_string_r ctx j "reason" |> function
+        | Ok (None | Some "reauthentication_required") -> Ok ()
+        | Ok (Some other) ->
+            Error
+              (Printf.sprintf "%s.reason: unknown variant `%s`" ctx other)
+        | Error e -> Error e
+      in
+      mcp_startup_status_of_json j
+  | other ->
+      Error (Printf.sprintf "%s.state: unknown variant `%s`" ctx other)
+
+let mcp_startup_failure_of_json_result j =
+  let ctx = "mcp_startup_failure" in
+  let* () = no_duplicate_fields_r ctx j [ "server"; "error" ] in
+  let* _ = req_string_r ctx j "server" in
+  let* _ = req_string_r ctx j "error" in
+  mcp_startup_failure_of_json j
+
+(* GeneratedImageRef untagged: fileId wins when both are
+   present (migration records); a present-but-wrong-typed
+   spelling is an error, neither present is an error. *)
+let generated_image_ref_of_json_result j =
+  let* () = no_duplicate_fields_r "generated_image_ref" j [ "fileId"; "result" ] in
+  let* _ = default_opt_string_r "generated_image_ref" j "fileId" in
+  let* _ = default_opt_string_r "generated_image_ref" j "result" in
+  generated_image_ref_of_json j
+
+let image_generation_failure_of_json_result j =
+  let ctx = "image_generation_failure" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "limitId"; "resetsAt" ] in
+  let* tag = req_string_r ctx j "type" in
+  match tag with
+  | "usageLimitExceeded" ->
+      let* _ = req_string_r ctx j "limitId" in
+      (* resets_at: Option<i64> without serde(default) *)
+      let* _ = req_opt_int64_r ctx j "resetsAt" in
+      image_generation_failure_of_json j
+  | other ->
+      Error (Printf.sprintf "%s.type: unknown variant `%s`" ctx other)
+
+let image_generation_input_image_of_json_result j =
+  let ctx = "image_generation_input_image" in
+  let* () = no_duplicate_fields_r ctx j [ "path"; "pathUri"; "sha256" ] in
+  let* _ = req_string_r ctx j "path" in
+  (* path_uri: Option without serde(default) in the
+     event struct's rename_all camelCase form *)
+  let* path_uri = req_opt_string_r ctx j "pathUri" in
+  let* () =
+    match path_uri with
+    | None -> Ok ()
+    | Some s -> (
+        match environment_path_uri_of_string s with
+        | Ok _ -> Ok ()
+        | Error _ -> Error (ctx ^ ".pathUri: invalid path uri"))
+  in
+  let* _ = req_string_r ctx j "sha256" in
+  image_generation_input_image_of_json j
+
+let dynamic_tool_call_output_content_item_of_json_result j =
+  let ctx = "dynamic_tool_call_output_content_item" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "text"; "imageUrl"; "audioUrl" ]
+  in
+  let* tag = req_string_r ctx j "type" in
+  match tag with
+  | "inputText" ->
+      let* _ = req_string_r ctx j "text" in
+      dynamic_tool_call_output_content_item_of_json j
+  | "inputImage" ->
+      let* _ = req_string_r ctx j "imageUrl" in
+      dynamic_tool_call_output_content_item_of_json j
+  | "inputAudio" ->
+      let* _ = req_string_r ctx j "audioUrl" in
+      dynamic_tool_call_output_content_item_of_json j
+  | other ->
+      Error (Printf.sprintf "%s.type: unknown variant `%s`" ctx other)

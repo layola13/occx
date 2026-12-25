@@ -3694,6 +3694,30 @@ let () =
     Codex_protocol.Codex_sandbox_policy_negative_probes.checks;
   check "sandbox policy negative probe count"
     (Codex_protocol.Codex_sandbox_policy_negative_probes.check_count = 32);
+  List.iter
+    (fun (name, ok) ->
+      check ("tool call event negative probe: " ^ name) ok)
+    Codex_protocol.Codex_tool_call_event_negative_probes.checks;
+  check "tool call event negative probe count"
+    (Codex_protocol.Codex_tool_call_event_negative_probes.check_count = 34);
+  check "binary entry tool call gate intercepts declined near-miss"
+    (match
+       Entry.tool_call_event_gate_entry
+         (J.Object
+            [ ("type", J.String "exec_command_end");
+              ("call_id", J.String "exec-1");
+              ("turn_id", J.String "turn-1");
+              ("command", J.Array [ J.String "ls" ]);
+              ("cwd", J.String "/work");
+              ("parsed_cmd", J.Array []);
+              ("exit_code", J.Number "0");
+              ( "duration",
+                J.Object
+                  [ ("secs", J.Number "0"); ("nanos", J.Number "0") ] );
+              ("status", J.String "decline") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry managed policy gate intercepts shadow"
     (let module P = Codex_protocol.Codex_constraint_negative_probes in
      match

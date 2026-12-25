@@ -143,6 +143,72 @@ let default_opt_typed_field_r _ctx j key decode =
   | Some v -> (
       match decode v with Ok x -> Ok (Some x) | Error e -> Error e)
 
+
+(* Round 54 strict validators for tool-call lifecycle
+   events: same pattern as rounds 52-53, total decoders
+   fill fields only after these pass. *)
+let no_duplicate_fields_r ctx j keys =
+  match j with
+  | J.Object fields ->
+      let rec go = function
+        | [] -> Ok ()
+        | key :: rest ->
+            if List.length (List.filter (fun (k, _) -> k = key) fields) > 1
+            then Error (Printf.sprintf "%s: duplicate field `%s`" ctx key)
+            else go rest
+      in
+      go keys
+  | _ -> Error (Printf.sprintf "%s: expected object" ctx)
+
+let req_string_list_field_r ctx j key =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some (J.Array xs) ->
+      if List.for_all (function J.String _ -> true | _ -> false) xs then Ok xs
+      else Error (Printf.sprintf "%s.%s: expected string array" ctx key)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let req_list_field_r ctx j key decode =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some (J.Array xs) ->
+      let rec go = function
+        | [] -> Ok ()
+        | x :: rest -> (
+            match decode x with Ok _ -> go rest | Error e -> Error e)
+      in
+      go xs
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let default_list_field_r ctx j key decode =
+  match J.find key j with
+  | None -> Ok ()
+  | Some _ -> req_list_field_r ctx j key decode
+
+let default_opt_bool_field_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.Bool b) -> Ok (Some b)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let default_enum_field_r ctx j key of_string =
+  match J.find key j with
+  | None -> Ok ()
+  | Some (J.String v) -> (
+      match of_string v with
+      | Some _ -> Ok ()
+      | None ->
+          Error (Printf.sprintf "%s.%s: unknown variant `%s`" ctx key v))
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let default_opt_u64_field_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some v -> (
+      match J.as_int64 v with
+      | Some i when i >= 0L -> Ok (Some i)
+      | _ -> Error (Printf.sprintf "%s.%s: expected u64" ctx key))
+
 let enum_or of_string j key default =
   match Option.bind (J.opt_string j key) of_string with
   | Some v -> v
@@ -4678,6 +4744,267 @@ let collab_waiting_end_event_of_json_result j =
       statuses = _statuses;
     }
 
+
+(* Round 54 strict forms (protocol.rs tool-call events):
+   required fields and enum spellings are serde-strict,
+   upstream serde(default) fields stay defaulted. *)
+let mcp_startup_update_event_of_json_result j =
+  let ctx = "mcp_startup_update" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "server"; "environment_id"; "status"; "duration_ms" ]
+  in
+  let* _ = req_string_field_r ctx j "server" in
+  let* _ = default_opt_string_field_r ctx j "environment_id" in
+  let* _ =
+    req_typed_field_r ctx j "status" P.mcp_startup_status_of_json_result
+  in
+  let* _ = default_opt_u64_field_r ctx j "duration_ms" in
+  Ok (mcp_startup_update_event_of_json j)
+
+let mcp_startup_complete_event_of_json_result j =
+  let ctx = "mcp_startup_complete" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "ready"; "failed"; "cancelled" ]
+  in
+  let* _ = req_string_list_field_r ctx j "ready" in
+  let* () =
+    req_list_field_r ctx j "failed" P.mcp_startup_failure_of_json_result
+  in
+  let* _ = req_string_list_field_r ctx j "cancelled" in
+  Ok (mcp_startup_complete_event_of_json j)
+
+let mcp_tool_call_common_fields_r ctx j extra_keys =
+  let* () =
+    no_duplicate_fields_r ctx j
+      ([ "type"; "call_id"; "turn_id"; "invocation"; "connector_id";
+         "mcp_app_resource_uri"; "mcp_app_ui"; "link_id"; "app_name";
+         "action_name"; "plugin_id"; "read_only_hint" ]
+      @ extra_keys)
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_string_field_r ctx j "turn_id" in
+  let* _ =
+    req_typed_field_r ctx j "invocation" P.mcp_invocation_of_json_result
+  in
+  let* _ = default_opt_string_field_r ctx j "connector_id" in
+  let* _ = default_opt_string_field_r ctx j "mcp_app_resource_uri" in
+  let* _ =
+    default_opt_typed_field_r ctx j "mcp_app_ui" P.mcp_app_ui_of_json_result
+  in
+  let* _ = default_opt_string_field_r ctx j "link_id" in
+  let* _ = default_opt_string_field_r ctx j "app_name" in
+  let* _ = default_opt_string_field_r ctx j "action_name" in
+  let* _ = default_opt_string_field_r ctx j "plugin_id" in
+  let* _ = default_opt_bool_field_r ctx j "read_only_hint" in
+  Ok ()
+
+let mcp_tool_call_begin_event_of_json_result j =
+  let* () = mcp_tool_call_common_fields_r "mcp_tool_call_begin" j [] in
+  Ok (mcp_tool_call_begin_event_of_json j)
+
+let mcp_tool_call_progress_event_of_json_result j =
+  let ctx = "mcp_tool_call_progress" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "call_id"; "turn_id"; "message" ]
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = req_string_field_r ctx j "turn_id" in
+  let* _ = req_string_field_r ctx j "message" in
+  Ok (mcp_tool_call_progress_event_of_json j)
+
+let mcp_tool_call_end_event_of_json_result j =
+  let ctx = "mcp_tool_call_end" in
+  let* () = mcp_tool_call_common_fields_r ctx j [ "duration"; "result" ] in
+  let* _ = req_typed_field_r ctx j "duration" P.duration_of_json_result in
+  let* result =
+    req_typed_field_r ctx j "result" P.mcp_tool_call_result_of_json_result
+  in
+  (* total decoder would re-read the result; keep the
+     strictly decoded value (camelCase isError) *)
+  Ok { (mcp_tool_call_end_event_of_json j) with result }
+
+let web_search_begin_event_of_json_result j =
+  let ctx = "web_search_begin" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "call_id" ] in
+  let* _ = req_string_field_r ctx j "call_id" in
+  Ok (web_search_begin_event_of_json j)
+
+let web_search_end_event_of_json_result j =
+  let ctx = "web_search_end" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "call_id"; "query"; "action"; "results" ]
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = req_string_field_r ctx j "query" in
+  let* _ =
+    req_typed_field_r ctx j "action" Models.web_search_action_of_json
+  in
+  let* () =
+    match J.find "results" j with
+    | None | Some J.Null | Some (J.Array _) -> Ok ()
+    | Some _ -> Error (ctx ^ ".results: expected array")
+  in
+  Ok (web_search_end_event_of_json j)
+
+let image_generation_begin_event_of_json_result j =
+  let ctx = "image_generation_begin" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "call_id" ] in
+  let* _ = req_string_field_r ctx j "call_id" in
+  Ok (image_generation_begin_event_of_json j)
+
+let image_generation_end_event_of_json_result j =
+  let ctx = "image_generation_end" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "saved_path_uri"; "call_id"; "status"; "revised_prompt";
+        "fileId"; "result"; "transparent_background"; "failure";
+        "saved_path"; "input_images"; "generation_id"; "image_metadata" ]
+  in
+  let* _ = default_opt_string_field_r ctx j "saved_path_uri" in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = req_string_field_r ctx j "status" in
+  (* revised_prompt: Option without serde(default) *)
+  let* _ = req_opt_string_field_r ctx j "revised_prompt" in
+  let* _ = P.generated_image_ref_of_json_result j in
+  let* _ = default_opt_bool_field_r ctx j "transparent_background" in
+  let* _ =
+    default_opt_typed_field_r ctx j "failure"
+      P.image_generation_failure_of_json_result
+  in
+  let* saved_path = default_opt_string_field_r ctx j "saved_path" in
+  let* () =
+    match saved_path with
+    | None -> Ok ()
+    | Some path when P.saved_image_path_is_absolute path -> Ok ()
+    | Some _ -> Error (ctx ^ ".saved_path: expected absolute path")
+  in
+  let* () =
+    default_list_field_r ctx j "input_images"
+      P.image_generation_input_image_of_json_result
+  in
+  let* _ = default_opt_string_field_r ctx j "generation_id" in
+  (* image_metadata is DefaultOnError upstream: any
+     shape is accepted and defaults, never probed *)
+  Ok (image_generation_end_event_of_json j)
+
+let exec_command_common_fields_r ctx j extra_keys =
+  let* () =
+    no_duplicate_fields_r ctx j
+      ([ "type"; "call_id"; "plugin_id"; "script_path"; "process_id";
+         "turn_id"; "command"; "cwd"; "parsed_cmd"; "source";
+         "interaction_input" ]
+      @ extra_keys)
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_opt_string_field_r ctx j "plugin_id" in
+  let* _ = default_opt_string_field_r ctx j "script_path" in
+  let* _ = default_opt_string_field_r ctx j "process_id" in
+  let* _ = req_string_field_r ctx j "turn_id" in
+  let* _ = req_string_list_field_r ctx j "command" in
+  (* cwd is PathUri upstream, plain string in this
+     tree's fixtures: type-strict only, registered *)
+  let* _ = req_string_field_r ctx j "cwd" in
+  let* () =
+    req_list_field_r ctx j "parsed_cmd" Approvals.parsed_command_of_json
+  in
+  let* () =
+    default_enum_field_r ctx j "source" P.exec_command_source_of_string
+  in
+  let* _ = default_opt_string_field_r ctx j "interaction_input" in
+  Ok ()
+
+let exec_command_begin_event_of_json_result j =
+  let ctx = "exec_command_begin" in
+  let* () = exec_command_common_fields_r ctx j [ "started_at_ms" ] in
+  let* _ = default_int64_field_r ctx j "started_at_ms" in
+  Ok (exec_command_begin_event_of_json j)
+
+let exec_command_output_delta_event_of_json_result j =
+  let ctx = "exec_command_output_delta" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "call_id"; "stream"; "chunk" ]
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = req_enum_field_r ctx j "stream" P.exec_output_stream_of_string in
+  let* chunk = req_string_field_r ctx j "chunk" in
+  let* () =
+    match P.base64_decode chunk with
+    | Ok _ -> Ok ()
+    | Error e -> Error (ctx ^ ".chunk: " ^ e)
+  in
+  Ok (exec_command_output_delta_event_of_json j)
+
+let terminal_interaction_event_of_json_result j =
+  let ctx = "terminal_interaction" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "call_id"; "process_id"; "stdin" ]
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = req_string_field_r ctx j "process_id" in
+  let* _ = req_string_field_r ctx j "stdin" in
+  Ok (terminal_interaction_event_of_json j)
+
+let exec_command_end_event_of_json_result j =
+  let ctx = "exec_command_end" in
+  let* () =
+    exec_command_common_fields_r ctx j
+      [ "completed_at_ms"; "aggregated_output"; "exit_code"; "duration";
+        "status" ]
+  in
+  let* _ = default_int64_field_r ctx j "completed_at_ms" in
+  let* _ = default_string_field_r ctx j "aggregated_output" in
+  let* exit_code = req_int64_field_r ctx j "exit_code" in
+  let* () =
+    if exit_code < -2147483648L || exit_code > 2147483647L then
+      Error (ctx ^ ".exit_code: expected i32")
+    else Ok ()
+  in
+  let* _ = req_typed_field_r ctx j "duration" P.duration_of_json_result in
+  let* _ = req_enum_field_r ctx j "status" P.exec_command_status_of_string in
+  Ok (exec_command_end_event_of_json j)
+
+let view_image_tool_call_event_of_json_result j =
+  let ctx = "view_image_tool_call" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "environment_id"; "call_id"; "path" ]
+  in
+  let* _ = default_opt_string_field_r ctx j "environment_id" in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = req_string_field_r ctx j "path" in
+  Ok (view_image_tool_call_event_of_json j)
+
+let dynamic_tool_call_response_event_of_json_result j =
+  let ctx = "dynamic_tool_call_response" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "call_id"; "turn_id"; "completed_at_ms"; "namespace";
+        "tool"; "arguments"; "content_items"; "success"; "error";
+        "duration" ]
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = req_string_field_r ctx j "turn_id" in
+  let* _ = default_int64_field_r ctx j "completed_at_ms" in
+  let* _ = default_opt_string_field_r ctx j "namespace" in
+  let* _ = req_string_field_r ctx j "tool" in
+  let* () =
+    match J.find "arguments" j with
+    | Some _ -> Ok ()
+    | None -> Error (ctx ^ ": missing field `arguments`")
+  in
+  let* () =
+    req_list_field_r ctx j "content_items"
+      P.dynamic_tool_call_output_content_item_of_json_result
+  in
+  let* _ = req_bool_field_r ctx j "success" in
+  (* error: Option without serde(default) *)
+  let* _ = req_opt_string_field_r ctx j "error" in
+  let* _ = req_typed_field_r ctx j "duration" P.duration_of_json_result in
+  Ok (dynamic_tool_call_response_event_of_json j)
+
 let event_msg_of_json j =
   match J.opt_string j "type" with
   | Some "error" -> Ok (Error_event (error_event_of_json j))
@@ -4980,24 +5307,24 @@ let event_msg_of_json j =
   | Some "environment_disconnected" -> Ok (EnvironmentDisconnected_event (environment_connection_event_of_json j))
   | Some "thread_goal_updated" -> Ok (ThreadGoalUpdated_event (thread_goal_updated_event_of_json j))
   | Some "thread_queue_changed" -> Ok (ThreadQueueChanged_event (thread_queue_changed_event_of_json j))
-  | Some "mcp_startup_update" -> Ok (McpStartupUpdate_event (mcp_startup_update_event_of_json j))
-  | Some "mcp_startup_complete" -> Ok (McpStartupComplete_event (mcp_startup_complete_event_of_json j))
-  | Some "mcp_tool_call_begin" -> Ok (McpToolCallBegin_event (mcp_tool_call_begin_event_of_json j))
-  | Some "mcp_tool_call_progress" -> Ok (McpToolCallProgress_event (mcp_tool_call_progress_event_of_json j))
-  | Some "mcp_tool_call_end" -> Ok (McpToolCallEnd_event (mcp_tool_call_end_event_of_json j))
-  | Some "web_search_begin" -> Ok (WebSearchBegin_event (web_search_begin_event_of_json j))
-  | Some "web_search_end" -> Ok (WebSearchEnd_event (web_search_end_event_of_json j))
-  | Some "image_generation_begin" -> Ok (ImageGenerationBegin_event (image_generation_begin_event_of_json j))
-  | Some "image_generation_end" -> Ok (ImageGenerationEnd_event (image_generation_end_event_of_json j))
-  | Some "exec_command_begin" -> Ok (ExecCommandBegin_event (exec_command_begin_event_of_json j))
-  | Some "exec_command_output_delta" -> Ok (ExecCommandOutputDelta_event (exec_command_output_delta_event_of_json j))
-  | Some "terminal_interaction" -> Ok (TerminalInteraction_event (terminal_interaction_event_of_json j))
-  | Some "exec_command_end" -> Ok (ExecCommandEnd_event (exec_command_end_event_of_json j))
-  | Some "view_image_tool_call" -> Ok (ViewImageToolCall_event (view_image_tool_call_event_of_json j))
+  | Some "mcp_startup_update" -> (match mcp_startup_update_event_of_json_result j with Ok e -> Ok (McpStartupUpdate_event e) | Error e -> Error e)
+  | Some "mcp_startup_complete" -> (match mcp_startup_complete_event_of_json_result j with Ok e -> Ok (McpStartupComplete_event e) | Error e -> Error e)
+  | Some "mcp_tool_call_begin" -> (match mcp_tool_call_begin_event_of_json_result j with Ok e -> Ok (McpToolCallBegin_event e) | Error e -> Error e)
+  | Some "mcp_tool_call_progress" -> (match mcp_tool_call_progress_event_of_json_result j with Ok e -> Ok (McpToolCallProgress_event e) | Error e -> Error e)
+  | Some "mcp_tool_call_end" -> (match mcp_tool_call_end_event_of_json_result j with Ok e -> Ok (McpToolCallEnd_event e) | Error e -> Error e)
+  | Some "web_search_begin" -> (match web_search_begin_event_of_json_result j with Ok e -> Ok (WebSearchBegin_event e) | Error e -> Error e)
+  | Some "web_search_end" -> (match web_search_end_event_of_json_result j with Ok e -> Ok (WebSearchEnd_event e) | Error e -> Error e)
+  | Some "image_generation_begin" -> (match image_generation_begin_event_of_json_result j with Ok e -> Ok (ImageGenerationBegin_event e) | Error e -> Error e)
+  | Some "image_generation_end" -> (match image_generation_end_event_of_json_result j with Ok e -> Ok (ImageGenerationEnd_event e) | Error e -> Error e)
+  | Some "exec_command_begin" -> (match exec_command_begin_event_of_json_result j with Ok e -> Ok (ExecCommandBegin_event e) | Error e -> Error e)
+  | Some "exec_command_output_delta" -> (match exec_command_output_delta_event_of_json_result j with Ok e -> Ok (ExecCommandOutputDelta_event e) | Error e -> Error e)
+  | Some "terminal_interaction" -> (match terminal_interaction_event_of_json_result j with Ok e -> Ok (TerminalInteraction_event e) | Error e -> Error e)
+  | Some "exec_command_end" -> (match exec_command_end_event_of_json_result j with Ok e -> Ok (ExecCommandEnd_event e) | Error e -> Error e)
+  | Some "view_image_tool_call" -> (match view_image_tool_call_event_of_json_result j with Ok e -> Ok (ViewImageToolCall_event e) | Error e -> Error e)
   | Some "request_permissions" -> (match request_permissions_event_of_json_result j with Ok e -> Ok (RequestPermissions_event e) | Error e -> Error e)
   | Some "request_user_input" -> (match request_user_input_event_of_json_result j with Ok e -> Ok (RequestUserInput_event e) | Error e -> Error e)
   | Some "dynamic_tool_call_request" -> Ok (DynamicToolCallRequest_event (dynamic_tool_call_request_of_json j))
-  | Some "dynamic_tool_call_response" -> Ok (DynamicToolCallResponse_event (dynamic_tool_call_response_event_of_json j))
+  | Some "dynamic_tool_call_response" -> (match dynamic_tool_call_response_event_of_json_result j with Ok e -> Ok (DynamicToolCallResponse_event e) | Error e -> Error e)
   | Some "elicitation_request" -> (match elicitation_request_event_of_json_result j with Ok e -> Ok (ElicitationRequest_event e) | Error e -> Error e)
   | Some "elicitation_abandoned" -> (match elicitation_abandoned_event_of_json_result j with Ok e -> Ok (ElicitationAbandoned_event e) | Error e -> Error e)
   | Some "guardian_assessment" -> (match guardian_assessment_event_of_json_result j with Ok e -> Ok (GuardianAssessment_event e) | Error e -> Error e)
