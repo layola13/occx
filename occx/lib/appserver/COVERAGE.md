@@ -6523,3 +6523,52 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 13 new deepening41 pins; full appserver selftest
   1022 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/appserver40).
+
+## Deepening round 42 (client cloud connection/facade)
+
+- New `codex_appserver_client_cloud_connection_semantics.ml`
+  (9 transcribed modules): CLI cloud connect policy (selected-
+  workspace check, device policy unenforceable even when the
+  workspace also sets it, workload grants ignored in every layer,
+  client-transport change rejected, disallowed workspace rejected),
+  rejected metadata preserving the loaded thread (section feature
+  rejection -32601 vs plain -32000), queued archive rechecking the
+  saved login (interrupt overtakes, sign-in-changed never sent,
+  shutdown drain 33), failed-archive loaded list tracking the
+  attachment not cached metadata, dropping in-flight read/start
+  unblocking the worker, failed replacement keeping the old thread
+  admissible, initial voice event parking the coding snapshot,
+  outgoing burst retaining only live replies and retained replies
+  continuing across selection until turn finish, prepared-resume
+  archived classification for the requested thread only, busy
+  selection stopping after 1 inline / 32 background batches,
+  parked selection restoring admission with stale-settings and
+  login-refusal guards, prepared resume keeping the previous stream
+  until handoff, successful reopen superseding only earlier
+  same-thread losses, policy-blocked send as preflight rejection,
+  accepted idle reconnect reporting changed login (PAT reopen
+  message), idle releasing a status-parked reply, attachment
+  status/inventory tracking with loss-before-detach, device model
+  defaults reloaded and catalog-validated (ultra never sent,
+  catalog unavailable sends nothing), and the lib.rs facade
+  (initialize form capability, session source, typed
+  roundtrip/errors/sources, drop cancellation, tiny capacity,
+  lossless notifications, remote metadata/roundtrips/large frame/
+  auth header/duplicate id/notifications/backpressure/server
+  requests/disconnect/lagged, runtime-args forwarding, shutdown
+  drain).  The shutdown-promptness wall-clock entry stays blocked;
+  live cloud/in-process/websocket backends, auth files and real
+  timers stay behind these decisions.  ococ overlap (JSON-RPC
+  framing, client-handle facade) registered only.
+- Production deviations fixed: none found on this surface; no
+  production code changed.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,225 consistent / 1,194 blocked -> 2,274 consistent / 1,145
+  blocked (25 connection_tests + 24 lib entries blocked ->
+  consistent; 1 wall-clock shutdown entry remains blocked, 0 real
+  differences).
+- Selftest: 13 new deepening42 pins; full appserver selftest
+  1036 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/appserver41).

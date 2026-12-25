@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2225 && V.blocked_count = 1194
+     (V.consistent_count = 2274 && V.blocked_count = 1145
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -23440,6 +23440,284 @@ for line in sys.stdin:
       && T.auth_load_decision ~has_auth:true ~uses_codex_backend:true
            ~has_account_id:false ~reloaded:true
          = T.Auth_waiting_for_account_id));
+
+
+  (* deepening round 42: client cloud connection / facade *)
+  (let module T =
+     Codex_appserver.Codex_appserver_client_cloud_connection_semantics
+   in
+   check_eq "deepening42 modules transcribed" "9"
+     (string_of_int (List.length T.transcribed_modules));
+   check "cli cloud policy selected workspace transport device"
+     (T.cli_connect_decision ~workload_identity_selected:false
+        ~production_backend:true
+        ~device_fields:
+          [ T.Allowed_sandbox_modes; T.Workload_grants; T.Hooks_feature ]
+        ~selected_workspace_fields:[ T.Allowed_web_search_modes ]
+        ~client_transport_changed:false ~selected_workspace:"new-workspace"
+        ~allowed_workspaces:[] ~has_chatgpt_login:true
+        ~fedramp_account:false ~has_account_id:true
+        ~credential_expired:false
+      = T.Connect
+      && T.cli_connect_error
+           (T.cli_connect_decision ~workload_identity_selected:false
+              ~production_backend:true ~device_fields:[]
+              ~selected_workspace_fields:[]
+              ~client_transport_changed:true
+              ~selected_workspace:"new-workspace" ~allowed_workspaces:[]
+              ~has_chatgpt_login:true ~fedramp_account:false
+              ~has_account_id:true ~credential_expired:false)
+         = Some T.login_requirements_changed_message
+      && T.device_remainder_rejected
+           [ T.Workload_grants; T.Hooks_feature ]
+         = false
+      && T.device_remainder_rejected
+           [ T.Other_execution_policy "allowed_approval_policies" ]
+      && T.cli_connect_error
+           (T.cli_connect_decision ~workload_identity_selected:false
+              ~production_backend:true
+              ~device_fields:[ T.Allowed_chatgpt_workspaces ]
+              ~selected_workspace_fields:[]
+              ~client_transport_changed:false
+              ~selected_workspace:"new-workspace"
+              ~allowed_workspaces:[ "allowed-workspace" ]
+              ~has_chatgpt_login:true ~fedramp_account:false
+              ~has_account_id:true ~credential_expired:false)
+         = Some T.sign_in_to_use_cloud_message);
+   check "metadata rejection preserves loaded section codes"
+     (let loaded : T.loaded_thread =
+        { thread_id = "t"; name = "Old"; section_id = Some "s";
+          section_entered_at = Some 42 }
+      in
+      T.metadata_mutation_outcome ~rejected:true loaded
+      = (loaded, `Mutation_error, false)
+      && T.section_list_error_code ~grpc_status:3
+           ~grpc_message:"thread sections are not enabled"
+         = -32601
+      && T.section_list_error_code ~grpc_status:3
+           ~grpc_message:"invalid cursor"
+         = -32000
+      && T.section_list_error_code ~grpc_status:14
+           ~grpc_message:"unavailable"
+         = -32000);
+   check "queued archive login recheck shutdown drain counts"
+     (T.queued_archive_decision ~login_read_finished:false
+        ~login_still_current:true ~shutdown:false
+      = T.Archive_deferred_until_login_read
+      && T.queued_archive_decision ~login_read_finished:true
+           ~login_still_current:false ~shutdown:false
+         = T.Archive_rejected_sign_in_changed
+      && T.queued_archive_server_requests
+           T.Archive_rejected_sign_in_changed
+         = 1
+      && T.queued_archive_server_requests
+           T.Shutdown_drains_deferred_with_errors
+         = 33
+      && T.deferred_queue_capacity = 32);
+   check "loaded list attachment not cache drop unblocks"
+     (T.loaded_list_decision ~attachment_live:false ~eof_observed:false
+      = T.Empty_after_eof
+      && T.loaded_list_decision ~attachment_live:false ~eof_observed:true
+         = T.Empty_after_observed_disconnect
+      && T.loaded_list_decision ~attachment_live:true ~eof_observed:true
+         = T.Live_attachment
+      && T.drop_unblocks_worker ~caller_dropped:true ~rpc_in_flight:true
+      && T.worker_proceeds_after_abandon T.Abandoned_start
+           ~caller_dropped:true
+      && T.worker_proceeds_after_abandon T.Abandoned_read
+           ~caller_dropped:true);
+   check "replacement keeps old voice burst retained reply"
+     (T.replacement_outcome ~succeeded:false ~already_subscribed:false
+      = `Keep_old_admissible
+      && T.replacement_outcome ~succeeded:true ~already_subscribed:false
+         = `Install_and_release_old
+      && T.replacement_outcome ~succeeded:false ~already_subscribed:true
+         = `Reuse_existing_stream
+      && T.admit_after_replacement ~installed_thread:"old"
+           ~requested_thread:"old"
+      && not
+           (T.admit_after_replacement ~installed_thread:"old"
+              ~requested_thread:"new")
+      && T.missing_attachment_error = (-32602, "missingReplyAttachment")
+      && T.voice_event_parks_snapshot ~coding_turn_running:true
+         = `Park_with_turn
+      && T.burst_retained ~live:true && T.burst_released ~live:false
+      && T.retained_reply_decision ~turn_finished:false
+           ~both_rows_visible:false
+         = T.Retain_until_turn_finishes
+      && T.retained_reply_decision ~turn_finished:true
+           ~both_rows_visible:false
+         = T.Release_on_completion
+      && T.retained_reply_decision ~turn_finished:true
+           ~both_rows_visible:true
+         = T.Idle_stream_survives_completion);
+   check "prepared resume archived busy parked handoff"
+     (T.prepared_resume_error ~requested_thread:"a" ~archived_thread:"a"
+      = (-32600, "Cloud conversation a is archived.", true)
+      && T.prepared_resume_error ~requested_thread:"b"
+           ~archived_thread:"a"
+         = (-32000, T.may_have_resumed_message, false)
+      && T.busy_selection_attempts ~background:false = 1
+      && T.busy_selection_attempts ~background:true = 32
+      && not (T.busy_selection_result ~selected_within_budget:false)
+      && T.parked_selection_decision ~thread_known:true
+           ~caller_left_during_handoff:false ~settings_stale:false
+           ~login_refused:false
+         = T.Select_and_restore_admission
+      && T.parked_selection_decision ~thread_known:false
+           ~caller_left_during_handoff:false ~settings_stale:false
+           ~login_refused:false
+         = T.Not_selected
+      && T.admission_after_selection ~selected_thread:"b"
+           ~requested_thread:"b" ~known_disconnected:true
+         = false
+      && not
+           (T.history_read_needed ~busy:true
+              ~continuously_observed:true)
+      && T.prepared_generation ~committed:true = 2
+      && T.prepared_generation ~committed:false = 1
+      && T.settings_reusable_after_resume
+           ~parked_stream_covered_read:true
+      && not T.events_visible_before_handoff);
+   check "reopen supersedes earlier same thread losses only"
+     (T.delivered_losses
+        [ ("reopened", true); ("different", false); ("reopened", false) ]
+      = [ "different"; "reopened" ]
+      && T.loss_superseded ~loss_thread:"reopened"
+           ~reopened_thread:"reopened" ~reopen_succeeded:true
+           ~loss_before_reopen:true
+      && not
+           (T.loss_superseded ~loss_thread:"different"
+              ~reopened_thread:"reopened" ~reopen_succeeded:true
+              ~loss_before_reopen:true));
+   check "preflight idle reconnect blocked recovery idle release"
+     (T.send_rejection ~policy_blocked:true
+      = Some (-32602, T.cloud_recovery_network_blocked)
+      && T.idle_reconnect_decision ~login_current:false
+           ~personal_access_token:false ~reconnect_requested:false
+         = T.Send_denied_preflight
+      && T.idle_reconnect_message T.Send_denied_preflight
+         = T.queued_send_denied_message
+      && T.idle_reconnect_message
+           T.Reconnect_accepted_reports_changed_login
+         = T.sign_in_again
+      && T.idle_reconnect_decision ~login_current:false
+           ~personal_access_token:true ~reconnect_requested:true
+         = T.Reconnect_refused_reopen_message
+      && not
+           (T.reconnect_idle_accepted ~personal_access_token:true
+              ~has_idle_recovery:true)
+      && T.blocked_recovery_message 7
+         = Some "Your account no longer has access to this cloud \
+                 conversation."
+      && T.blocked_recovery_message 14 = None
+      && T.idle_releases_parked ~status_is_idle:true
+           ~parked_on_status_alone:true);
+   check "attachment inventory status tracking loss detach"
+     (T.inventory_event_of ~attached_thread:"t" ~event_thread:"t"
+        ~kind:`Status
+      = T.Status_changed "t"
+      && T.inventory_event_of ~attached_thread:"t" ~event_thread:"x"
+           ~kind:`Turn_started
+         = T.No_inventory_event
+      && T.inventory_event_of ~attached_thread:"t" ~event_thread:"x"
+           ~kind:`Archived
+         = T.Archived "x"
+      && T.inventory_event_of ~attached_thread:"t" ~event_thread:"x"
+           ~kind:`Unarchived
+         = T.Unarchived "x"
+      && T.status_after_loss ~last_status:(Some "idle") = Some "idle"
+      && T.status_after_fresh_attach = None
+      && not T.has_attachment_after_detach
+      && T.loss_published_before_detach);
+   check "model defaults merge ultra catalog explicit"
+     (T.merge_model_defaults
+        [ (Some "cloud-model", Some "high"); (None, Some "low") ]
+      = (Some "cloud-model", Some "low")
+      && T.sendable_effort (Some "ultra") = None
+      && T.model_default_decision ~config_readable:true
+           ~saved_model:(Some "cloud-model") ~saved_effort:(Some "high")
+           ~catalog_available:true ~catalog_current:true
+           ~model_hidden:false ~model_cyber:false ~model_is_reserve:false
+           ~effort_supported:true ~default_effort_ultra:false
+           ~explicit_model:None
+         = T.Saved_model_and_effort ("cloud-model", Some "high")
+      && T.model_default_decision ~config_readable:true
+           ~saved_model:(Some "cloud-model") ~saved_effort:(Some "high")
+           ~catalog_available:false ~catalog_current:true
+           ~model_hidden:false ~model_cyber:false ~model_is_reserve:false
+           ~effort_supported:true ~default_effort_ultra:false
+           ~explicit_model:None
+         = T.Native_defaults
+      && T.model_default_decision ~config_readable:true
+           ~saved_model:(Some "cloud-model") ~saved_effort:(Some "high")
+           ~catalog_available:true ~catalog_current:true
+           ~model_hidden:false ~model_cyber:false ~model_is_reserve:false
+           ~effort_supported:true ~default_effort_ultra:false
+           ~explicit_model:(Some "cloud-model")
+         = T.Explicit_model_plus_saved_effort (Some "high")
+      && T.model_catalog_timeout_secs = 2
+      && T.model_catalog_page_limit = 10);
+   check "facade initialize session typed errors drop capacity"
+     (T.initialize_form_capability
+        ~mcp_server_openai_form_elicitation:true
+      && T.runtime_args_forward ~same_config:true
+           ~same_environment_manager:true ~has_default_environment:true
+           ~form_capability:true
+      && T.applied_session_source "exec" = "exec"
+      && T.started_thread_visible ~started_id:"t" ~read_id:"t"
+      && T.typed_error_message ~method_name:"thread/read"
+           ~message:"internal" ~code:(-32603)
+           ~data:(Some "{\"detail\":\"config lock mismatch\"}")
+         = "thread/read failed: internal (code -32603), data: \
+            {\"detail\":\"config lock mismatch\"}"
+      && T.typed_error_has_source T.Typed_transport_error
+      && not
+           (T.typed_error_has_source
+              (T.Typed_json_rpc_error "thread/read"))
+      && T.drop_decision ~queued:false ~caller_dropped:true
+         = T.Blocked_send_cancelled
+      && T.drop_decision ~queued:true ~caller_dropped:true
+         = T.Reply_wait_cancelled
+      && T.clamped_capacity 0 = 1 && T.roundtrip_supported ~capacity:1
+      && not T.lossless_notifications_block_requests);
+   check "remote metadata roundtrip large auth duplicate"
+     (T.platform_metadata ~arm:`Remote
+        ~reported_family:(Some "future-family") ~reported_os:None
+        ~local_family:"unix" ~local_os:"linux"
+      = (Some "future-family", None)
+      && T.platform_metadata ~arm:`Cloud ~reported_family:None
+           ~reported_os:None ~local_family:"unix" ~local_os:"linux"
+         = (None, None)
+      && T.remote_roundtrip ~transport:`Unix_socket
+           ~initialize_done:true ~method_name:"account/read"
+      && T.large_frame_accepted
+           ~padding_bytes:T.large_frame_padding_bytes
+      && T.auth_header_included ~configured:true
+      && T.duplicate_request_decision ~id_already_pending:true
+         = `Reject_duplicate_keep_original
+      && T.duplicate_request_error ~method_name:"account/read"
+           ~request_id:"1"
+         = "account/read transport error: duplicate remote app-server \
+            request id `1`");
+   check "remote notifications backpressure server requests events"
+     (T.notification_event_delivered ~connected:true
+      && T.backpressure_transcript_order
+         = [ "agent_message_delta"; "item_completed"; "turn_completed" ]
+      && T.lagged_marker ~skipped:1 = 1
+      && T.server_request_resolution ~known_method:true
+           ~request_id:"srv-1" ~response_id:"srv-1"
+      && T.server_request_during_initialize_delivered
+           ~initialize_done:true
+      && T.unknown_server_request_error "thread/unknown"
+         = ( -32601,
+             "unsupported remote app-server request `thread/unknown`" )
+      && T.disconnect_event ~socket_closed:true = T.Disconnected_event
+      && T.next_event_lagged ~skipped:3 = T.Lagged_event 3
+      && T.shutdown_waits_for_drain ~drain_completed:true
+      && T.shutdown_promptness_stays_blocked
+      && T.shutdown_timeout_secs = 5
+      && T.in_process_shutdown_timeout_secs = 45));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

@@ -496,3 +496,35 @@ blocked -> consistent, 0 real differences).  The 2 concurrent
 handshake-overload timing entries stay blocked; live
 websocket/HTTP, sqlite enrollment, auth endpoints and real timers
 stay behind these decisions.
+Deepening round 42 (client cloud connection/facade; appserver
+round41 dispatch): executable decision core for all 25 blocked
+cloud_backend/connection_tests.rs and 24 of 25 blocked lib.rs
+entries in `codex_appserver_client_cloud_connection_semantics.ml`
+(CLI cloud policy for the workspace selected at connect with
+device-policy rejection, workload-grant ignoring and
+client-transport change rejection, rejected-metadata loaded-thread
+preservation with section feature-rejection codes, queued-archive
+saved-login recheck and shutdown drain counts, failed-archive
+loaded list tracking attachment not cached metadata, dropping
+in-flight read/start unblocking the worker, failed replacement
+keeping the old thread, voice snapshot parking, burst/retained
+native reply retention, prepared-resume archived classification,
+busy-selection budgets, parked selection restoring admission,
+prepared handoff generation/settings reuse, reopen superseding
+only earlier same-thread losses, policy preflight rejection,
+accepted idle reconnect reporting changed login, idle release on
+status alone, attachment status/inventory tracking, device model
+defaults reload/catalog validation, initialize form capability,
+session source, typed roundtrip/errors/sources, drop cancellation,
+tiny-capacity and lossless-notification rules, remote platform
+metadata, websocket/unix roundtrips, large-frame acceptance, auth
+header, duplicate-id original waiter, notifications/backpressure
+transcript preservation, server-request resolution including
+during initialize, unknown-request rejection, disconnect and
+lagged events, runtime-args forwarding, shutdown drain wait);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 2,225 consistent / 1,194 blocked
+-> 2,274 consistent / 1,145 blocked (49 blocked -> consistent, 0
+real differences).  The shutdown-promptness wall-clock entry stays
+blocked; live cloud/in-process/websocket backends, auth files and
+real timers stay behind these decisions.
