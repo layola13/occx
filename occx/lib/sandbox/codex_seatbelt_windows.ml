@@ -459,38 +459,109 @@ let ancestors_of path =
   List.rev (go [] path)
 
 let join_path dir name =
-  if dir = "/" then "/" ^ name else dir ^ "/" ^ name
+  if name = "" then dir
+  else if dir = "/" then "/" ^ name
+  else if dir = "" then name
+  else dir ^ "/" ^ name
+
+(* absolutize::normalize_path: drop CurDir, pop on ParentDir
+   (popping the root is a no-op), collapse separators. *)
+let absolutize_lexical path =
+  let absolute = is_absolute path in
+  let stack =
+    List.fold_left
+      (fun stack component ->
+        match component with
+        | "." -> stack
+        | ".." -> ( match stack with [] -> [] | _ :: rest -> rest)
+        | normal -> normal :: stack)
+      []
+      (String.split_on_char '/' path |> List.filter (fun c -> c <> ""))
+  in
+  let joined = String.concat "/" (List.rev stack) in
+  if absolute then "/" ^ joined else if joined = "" then "." else joined
+
+(* Path::strip_prefix: relative remainder, "" for equal paths. *)
+let strip_prefix_path path prefix =
+  if not (starts_with path prefix) then None
+  else if path = prefix then Some ""
+  else if prefix = "/" then
+    Some (String.sub path 1 (String.length path - 1))
+  else
+    Some
+      (String.sub path (String.length prefix + 1)
+         (String.length path - String.length prefix - 1))
+
+(* BTreeSet<PathBuf> order: component-wise lexicographic. *)
+let compare_path_components a b =
+  let components path =
+    String.split_on_char '/' path |> List.filter (fun c -> c <> "")
+  in
+  let rec go xs ys =
+    match (xs, ys) with
+    | [], [] -> 0
+    | [], _ -> -1
+    | _, [] -> 1
+    | x :: xs, y :: ys ->
+        let c = String.compare x y in
+        if c <> 0 then c else go xs ys
+  in
+  go (components a) (components b)
 
 (* normalize_path_for_sandbox: relative entries are refused
    outright (AbsolutePathBuf would silently resolve them against
-   cwd); canonical form wins when it exists. *)
+   cwd); the absolutized form is canonicalized when possible and
+   kept logical otherwise. *)
 let normalize_path_for_sandbox path =
   if not (is_absolute path) then None
   else
-    match (try Some (Unix.realpath path) with Unix.Unix_error _ -> None) with
+    let absolute = absolutize_lexical path in
+    match
+      (try Some (Unix.realpath absolute) with Unix.Unix_error _ -> None)
+    with
     | Some canonical -> Some canonical
-    | None -> Some path
+    | None -> Some absolute
 
-(* normalize_system_aliases: /tmp, /var, /etc are trusted system
-   aliases for their /private counterparts on macOS. *)
+(* normalize_system_aliases: only a top-level component that is
+   actually a symlink on the host rewrites, to its canonical
+   target (macOS /tmp -> /private/tmp); remaining components keep
+   their logical spelling.  NotFound and non-symlink top-level
+   components keep the path; other metadata errors propagate. *)
 let normalize_top_level_alias path =
-  let aliases =
-    [ ("/tmp", "/private/tmp");
-      ("/var", "/private/var");
-      ("/etc", "/private/etc") ]
+  let top_level =
+    List.find_opt
+      (fun ancestor ->
+        match parent_of ancestor with
+        | Some parent -> parent_of parent = None
+        | None -> false)
+      (ancestors_of path)
   in
-  let rec go = function
-    | [] -> Ok path
-    | (alias, target) :: rest ->
-        if path = alias then Ok target
-        else if starts_with path alias then
-          Ok
-            (target
-            ^ String.sub path (String.length alias)
-                (String.length path - String.length alias))
-        else go rest
-  in
-  go aliases
+  match top_level with
+  | None -> Ok path
+  | Some top -> (
+      match
+        (try Ok (Unix.lstat top) with
+         | Unix.Unix_error (Unix.ENOENT, _, _) -> Error `Not_found
+         | Unix.Unix_error (e, _, _) ->
+             Error (`Io (Unix.error_message e)))
+      with
+      | Error `Not_found -> Ok path
+      | Error (`Io message) -> Error message
+      | Ok st when st.Unix.st_kind <> Unix.S_LNK -> Ok path
+      | Ok _ -> (
+          match
+            (try Ok (Unix.realpath top)
+             with Unix.Unix_error (e, _, _) ->
+               Error (Unix.error_message e))
+          with
+          | Error message -> Error message
+          | Ok canonical ->
+              let suffix =
+                match strip_prefix_path path top with
+                | Some suffix -> suffix
+                | None -> ""
+              in
+              Ok (absolutize_lexical (join_path canonical suffix))))
 
 let normalize_top_level_alias_for_sandbox path =
   match normalize_top_level_alias path with
@@ -1331,10 +1402,9 @@ let create_seatbelt_command_args_with_profile params profile
                            && starts_with physical covering
                         then begin
                           let relative =
-                            String.sub physical
-                              (String.length covering + 1)
-                              (String.length physical
-                               - String.length covering - 1)
+                            match strip_prefix_path physical covering with
+                            | Some relative -> relative
+                            | None -> ""
                           in
                           add_ancestors_under covering physical;
                           List.iter
@@ -1344,15 +1414,15 @@ let create_seatbelt_command_args_with_profile params profile
                                  descendants of the nested grant. *)
                               if starts_with path physical then
                                 exclusions := path :: !exclusions
-                              else if starts_with path nested.root then
-                                let suffix =
-                                  String.sub path
-                                    (String.length nested.root)
-                                    (String.length path
-                                     - String.length nested.root)
-                                in
-                                exclusions :=
-                                  (physical ^ suffix) :: !exclusions)
+                              else
+                                match
+                                  strip_prefix_path path nested.root
+                                with
+                                | Some suffix ->
+                                    exclusions :=
+                                      join_path physical suffix
+                                      :: !exclusions
+                                | None -> ())
                             nested.read_only_subpaths;
                           names :=
                             !names
@@ -1634,7 +1704,8 @@ let protect_credential_files command paths =
                                        file path"
                               | Ok logical ->
                                   let spellings =
-                                    List.sort_uniq String.compare
+                                    List.sort_uniq
+                                      compare_path_components
                                       [ path; logical; canonical ]
                                   in
                                   List.iter
@@ -1732,7 +1803,12 @@ let protect_credential_files command paths =
                                                                 .length
                                                                   prefix)
                                                              = prefix)
-                                                        command
+                                                        (List.filteri
+                                                           (fun i _ ->
+                                                             i >= 3
+                                                             && i
+                                                                < separator)
+                                                           command)
                                                     in
                                                     if exists then
                                                       error :=

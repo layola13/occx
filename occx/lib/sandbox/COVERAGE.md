@@ -6962,3 +6962,84 @@ absent-by-name: network-proxy 5, sandboxing seatbelt residual,
 execpolicy-rules 6, mxc 2, linux bwrap.rs filesystem-arg helpers;
 next sweep seatbelt + execpolicy-rules cluster.  No push
 (integrator).
+
+## Completeness deepening round 46: seatbelt + execpolicy-rules (2026-12-25)
+
+Census at 10c0b3d4 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 45 left seatbelt + execpolicy-rules as
+the next sweep; deepened that cluster, 85 bodies semantic 1:1
+split across codex_seatbelt_terminal_semantics.ml (1,448 lines,
+30 bodies) and codex_execpolicy_rules_semantics.ml (884 lines,
+55 bodies), both semantic names, <= 2,000: seatbelt 21
+(prepare/profile selection, preparation-error Display, profile
+and unix-socket defaults, from_allowlist with warn-and-drop,
+proxy_policy_inputs, normalize_path_for_sandbox with lexical
+absolutize, unix_socket_policy sorted/deduped params,
+build_seatbelt_network_policy restricted/full/disabled arms with
+TLS-trust placement, root_absolute_path, nested_symlink_component
+top-level-alias exemption, normalize_top_level_alias_for_sandbox
+host-symlink-only rewrite, write_exclusions logical+resolved,
+normalize_writable_root_for_sandbox symlink rejection with
+CODEX_HOME opt-out wording, build_seatbelt_access_policy anchor
+denies, protected-metadata regex, unreadable-glob policy with
+ancestor unlink denies except global literal basenames,
+canonicalize_glob_static_prefix_for_sandbox, is_literal_basename,
+glob regex Exact/Subtree, create_seatbelt_command_args test
+wrapper + with_profile assembly projection, nested-grant
+restriction inheritance with strip_prefix/join semantics),
+daemon protection_policy, scratch paths/read_roots,
+protect_credential_files (16 cap, hardlink rule, standard-alias
+ancestors, -D window collision check, component-ordered
+spellings), terminal_queries process byte machine +
+respond_to_terminal_queries factored pump (responses to writer,
+pending flushed at stream end), execpolicy-rules 55 (Decision
+parse vs serde prompt-user split, Error Display/with_location/
+location, executable lookup keys both cfg arms, file_name
+semantics, canonical_key, alternatives/tokens_equal/
+matches_prefix, RuleMatch decision/with_resolved_program/Debug,
+network protocol parse/as_policy_string,
+normalize_network_rule_host Unicode trim/whitespace, prefix
+program/matches, example validation with Debug renderings,
+RequirementsExecPolicy fingerprint/eq, Policy
+new/from_parts/empty/accessors/get_allowed_prefixes/add rules/
+set host executables/preserves_managed_requirements/
+contains_prefix_rule/merge_overlay/compiled_network_domains/
+check family/matches family/candidates exact-then-canonical/
+host-executable retain filter, can_weaken_fallback,
+upsert_domain, render_pattern_token, Evaluation
+is_match/from_matches).  Constraint probes in selftest:
+relative socket entries dropped with warning, restricted-empty
+socket policy empty, writable-root symlink rejection and
+opt-out, credential parameter collision only inside the -D
+window, terminal queries across chunk splits, candidates order,
+host-executable suppression, managed-requirement weakening and
+network-denial override rejected.  Production deviations fixed:
+protect_credential_files scanned the whole command for -D
+collisions (upstream command[3..separator]) and sorted spellings
+by string (upstream BTreeSet<Path> component order);
+create_seatbelt nested relative/rebase arithmetic broke at
+covering root "/"; normalize_path_for_sandbox kept ./.. where
+AbsolutePathBuf absolutizes and normalize_top_level_alias
+hardcoded /private rewrites where normalize_system_aliases only
+rewrites an actual host symlink; executable_path_lookup_key
+missed trailing-slash file names and accepted "."/"..";
+candidates interleaved canonical rules; validate_not_match and
+prefix_rule_debug renderings were invented shapes, now derived
+Rust Debug (error Display Debug lists likewise);
+preserves_managed_requirements used unfiltered candidates as
+host fallbacks; normalize_network_rule_host was ASCII-only
+where Rust trim/is_whitespace are Unicode.  Host effects
+(canonicalize, symlink/stat metadata, daemon directory, stream
+pump) enter as injected fields/callbacks; no platform arms,
+platform_verified = false.  Approximations in module headers
+(string paths with component semantics, ordered-assoc JSON,
+canonical_key and SBPL templates delegated to verified
+production).  ococ overlap registered only: no ococ
+seatbelt/execpolicy code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sbx46 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r46 selftest exe green; selftest 435
+checks, all pass (432 + 3 new).  Remaining absent-by-name:
+network-proxy 5, execpolicy parser/amend residual, mxc 2,
+linux bwrap.rs filesystem-arg helpers; next sweep linux bwrap
+filesystem-arg + network-proxy residual.  No push (integrator).

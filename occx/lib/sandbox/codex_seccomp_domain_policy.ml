@@ -702,7 +702,24 @@ let preserves_managed_requirements (snapshot : E.policy) (managed : E.policy) =
                   with
                   | Some paths when not (List.mem program paths) -> false
                   | _ ->
-                      let fallbacks = E.candidates managed basename in
+                      (* host_executable_rules retain: canonical
+                         rules under a different name keep their
+                         own declaration restriction. *)
+                      let fallbacks =
+                        List.filter
+                          (fun (rule : E.prefix_rule) ->
+                            rule.pattern.first = basename
+                            ||
+                            match
+                              List.assoc_opt
+                                (E.executable_lookup_key
+                                   rule.pattern.first)
+                                managed.host_executables_by_name
+                            with
+                            | None -> true
+                            | Some paths -> List.mem program paths)
+                          (E.candidates managed basename)
+                      in
                       List.exists
                         (fun (rule : E.prefix_rule) ->
                           (not

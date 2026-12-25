@@ -15817,6 +15817,315 @@ let () =
                  raw_os_error = Some 1 }));
 
 
+  check "seatbelt network and socket policy round46"
+    (let module A = Codex_seatbelt_terminal_semantics in
+     let warnings = ref [] in
+     let allowlist =
+       A.unix_domain_socket_policy_from_allowlist
+         ~canonicalize:(fun _ -> None)
+         ~warn:(fun message -> warnings := message :: !warnings)
+         [ "relative.sock"; "/run/a.sock" ] [ "/run/extra.sock" ]
+     in
+     allowlist = A.Restricted [ "/run/a.sock"; "/run/extra.sock" ]
+     && List.length !warnings = 1
+     && Codex_bwrap.contains (List.hd !warnings) "relative.sock"
+     && (A.unix_socket_policy (A.Restricted [])).rules = ""
+     && Codex_bwrap.contains
+          (A.unix_socket_policy A.Allow_all).rules
+          "(allow network-outbound (remote unix-socket))"
+     && (let policy =
+           A.unix_socket_policy
+             (A.Restricted [ "/run/b.sock"; "/run/a.sock"; "/run/a.sock" ])
+         in
+         List.map
+           (fun (param : A.seatbelt_path_parameter) ->
+             (param.name, param.path))
+           policy.path_parameters
+         = [ ("UNIX_SOCKET_PATH_0", "/run/a.sock");
+             ("UNIX_SOCKET_PATH_1", "/run/b.sock") ])
+     && A.normalize_path_for_sandbox ~canonicalize:(fun _ -> None)
+          "/a/./b/../c"
+        = Some "/a/c"
+     && A.normalize_path_for_sandbox ~canonicalize:(fun _ -> None) "a/b"
+        = None
+     && Codex_seatbelt_windows.normalize_path_for_sandbox
+          "/nonexistent-occx46/./a/../b"
+        = Some "/nonexistent-occx46/b"
+     && A.nested_symlink_component
+          ~is_symlink:(fun path -> path = "/a/b")
+          "/a/b/c"
+        = Some "/a/b"
+     && A.nested_symlink_component
+          ~is_symlink:(fun path -> path = "/tmp")
+          "/tmp/x"
+        = None
+     && (match
+           A.normalize_writable_root_for_sandbox
+             ~is_symlink:(fun path -> path = "/a/b")
+             ~canonicalize:(fun _ -> None)
+             ~metadata:(fun _ -> Ok true)
+             ~root:"/a/b" ~physical:"/real"
+             ~allowed_symlinked_codex_home:None
+         with
+         | Error (A.File_system message) ->
+             Codex_bwrap.contains message "allow_symlinked_codex_home"
+         | Ok _ -> false)
+     && A.normalize_writable_root_for_sandbox
+          ~is_symlink:(fun _ -> true)
+          ~canonicalize:(fun _ -> None)
+          ~metadata:(fun _ -> Ok true)
+          ~root:"/a/b" ~physical:"/real"
+          ~allowed_symlinked_codex_home:(Some "/a")
+        = Ok ("/real", A.Subpath)
+     && (let disabled =
+           A.build_seatbelt_network_policy ~network_enabled:false
+             ~enforce_managed_network:false A.proxy_policy_inputs_default
+         in
+         disabled.rules = "" && disabled.path_parameters = [])
+     && (let full =
+           A.build_seatbelt_network_policy ~network_enabled:true
+             ~enforce_managed_network:false A.proxy_policy_inputs_default
+         in
+         Codex_bwrap.contains full.rules "(allow network-outbound)"
+         && Codex_bwrap.contains full.rules "TrustEvaluationAgent")
+     && (let restricted =
+           A.build_seatbelt_network_policy ~network_enabled:true
+             ~enforce_managed_network:true
+             { A.proxy_policy_inputs_default with ports = [ 3128 ] }
+         in
+         Codex_bwrap.contains restricted.rules "localhost:3128"
+         && Codex_bwrap.contains restricted.rules "TrustEvaluationAgent"
+         && not (Codex_bwrap.contains restricted.rules "(allow network-inbound)"))
+     && (let enforced =
+           A.build_seatbelt_network_policy ~network_enabled:false
+             ~enforce_managed_network:true A.proxy_policy_inputs_default
+         in
+         enforced.rules <> ""
+         && not (Codex_bwrap.contains enforced.rules "TrustEvaluationAgent"))
+     && (let glob =
+           A.build_seatbelt_unreadable_glob_policy
+             ~canonicalize:(fun _ -> None)
+             [ "/**/secret" ]
+         in
+         Codex_bwrap.contains glob "(deny file-read*"
+         && not (Codex_bwrap.contains glob "file-write-unlink"))
+     && (let glob =
+           A.build_seatbelt_unreadable_glob_policy
+             ~canonicalize:(fun _ -> None)
+             [ "/repo/*.key" ]
+         in
+         Codex_bwrap.contains glob "file-write-unlink"
+         && Codex_bwrap.contains glob "^/repo$")
+     && A.nested_grant_restrictions ~covering:"/" ~nested_root:"/link"
+          ~physical:"/a"
+          ~nested_exclusions:[ "/link/x"; "/a/y" ]
+          ~nested_metadata_names:[ ".git" ]
+        = ([ "/" ], [ "/a/x"; "/a/y" ], [ "a/.git" ]));
+
+  check "seatbelt credential and terminal round46"
+    (let module A = Codex_seatbelt_terminal_semantics in
+     let host : A.credential_host =
+       { canonicalize = (fun path -> Some path);
+         file_metadata = (fun _ -> Some (true, 1));
+         normalize_alias = (fun path -> Some path);
+         ancestor_metadata = (fun _ -> Some (false, 0, None)) }
+     in
+     let command =
+       [ "/usr/bin/sandbox-exec"; "-p"; "policy"; "--";
+         "-DCODEX_CREDENTIAL_FILE_0=/evil"; "cmd" ]
+     in
+     (match A.protect_credential_files ~host command [ "/a/cred" ] with
+      | Ok protected ->
+          Codex_bwrap.contains (List.nth protected 2)
+            "(deny file-link file-clone)"
+          && List.mem "-DCODEX_CREDENTIAL_FILE_0=/a/cred" protected
+          && List.mem "-DCODEX_CREDENTIAL_FILE_0=/evil" protected
+      | Error _ -> false)
+     && (match
+           A.protect_credential_files ~host
+             [ "/usr/bin/sandbox-exec"; "-p"; "policy";
+               "-DCODEX_CREDENTIAL_FILE_0=/x"; "--"; "cmd" ]
+             [ "/a/cred" ]
+         with
+         | Error message ->
+             message = "credential file Seatbelt parameter already exists"
+         | Ok _ -> false)
+     && (let cred = Filename.concat ws "cred46" in
+         let oc = open_out cred in
+         output_string oc "secret";
+         close_out oc;
+         match
+           Codex_seatbelt_windows.protect_credential_files
+             [ "/usr/bin/sandbox-exec"; "-p"; "policy"; "--";
+               "-DCODEX_CREDENTIAL_FILE_0=/evil"; "cmd" ]
+             [ cred ]
+         with
+         | Ok protected ->
+             List.mem "-DCODEX_CREDENTIAL_FILE_0=/evil" protected
+         | Error _ -> false)
+     && (match A.protection_policy "/private/tmp/daemon-501" with
+         | Ok policy ->
+             Codex_bwrap.contains policy
+               "(deny network-outbound (remote unix-socket"
+             && Codex_bwrap.contains policy "(literal \"/\")"
+         | Error _ -> false)
+     && A.scratch_paths () = Ok [ "/private/tmp"; "/private/var/tmp" ]
+     && (match A.scratch_read_roots [ "/private/tmp" ] [ "/private/tmp/x" ] with
+         | [ root ] -> root.excluded_subpaths = [ "/private/tmp/x" ]
+         | _ -> false)
+     && (let responder = A.terminal_query_responder_default () in
+         let output1, responses1 =
+           A.terminal_query_process responder "\x1b[5"
+         in
+         let output2, responses2 =
+           A.terminal_query_process responder "nrest"
+         in
+         output1 = "" && responses1 = "" && output2 = "rest"
+         && responses2 = "\x1b[0n")
+     && (let responder = A.terminal_query_responder_default () in
+         let _, responses =
+           A.terminal_query_process responder "\x1b[?25$p"
+         in
+         responses = "\x1b[?25;0$y")
+     && (let outputs = ref [] in
+         let responses = ref [] in
+         A.respond_to_terminal_queries
+           ~writer_alive:(fun () -> true)
+           ~send_response:(fun bytes -> responses := bytes :: !responses)
+           ~send_output:(fun bytes -> outputs := bytes :: !outputs)
+           [ "\x1b[6n"; "abc\x1b[5" ];
+         List.rev !responses = [ "\x1b[1;1R" ]
+         && List.rev !outputs = [ "abc"; "\x1b[5" ]));
+
+  check "execpolicy rules matching round46"
+    (let module A = Codex_execpolicy_rules_semantics in
+     let rule ?(canonical = false) first rest decision : A.prefix_rule =
+       { pattern = { canonical_matching = canonical; first; rest };
+         decision;
+         justification = None }
+     in
+     A.decision_parse "prompt-user"
+     = Error (Codex_execpolicy.Invalid_decision "prompt-user")
+     && A.decision_deserialize "prompt-user" = Ok A.Prompt_user
+     && A.decision_serialize A.Prompt_user = "prompt-user"
+     && A.executable_path_lookup_key ~windows:true "/usr/bin/Git.EXE/"
+        = Some "git"
+     && A.executable_path_lookup_key ~windows:false ".." = None
+     && A.executable_path_lookup_key ~windows:false "/a/b/" = Some "b"
+     && Codex_execpolicy.executable_path_lookup_key "/a/b/" = Some "b"
+     && Codex_execpolicy.executable_path_lookup_key ".." = None
+     && A.normalize_network_rule_host " [EXAMPLE.com.]:443 "
+        = Ok "example.com"
+     && A.normalize_network_rule_host "\xc2\xa0example.com\xc2\xa0"
+        = Ok "example.com"
+     && (match A.normalize_network_rule_host "exa\xc2\xa0mple.com" with
+         | Error (Codex_execpolicy.Invalid_rule message) ->
+             message = "network_rule host cannot contain whitespace"
+         | _ -> false)
+     && Codex_execpolicy.normalize_network_rule_host
+          "\xe3\x80\x80example.com\xe3\x80\x80"
+        = Ok "example.com"
+     && (let policy =
+           A.policy_new
+             [ rule ~canonical:true "GIT" [] A.Allow;
+               rule "git" [] A.Prompt ]
+         in
+         List.map
+           (fun (r : A.prefix_rule) -> r.pattern.first)
+           (A.candidates policy "git")
+         = [ "git"; "GIT" ]
+         && List.map
+              (fun (r : Codex_execpolicy.prefix_rule) -> r.pattern.first)
+              (Codex_execpolicy.candidates policy "git")
+            = [ "git"; "GIT" ])
+     && (let policy =
+           A.policy_from_parts
+             ~rules:[ rule "git" [ A.Single "status" ] A.Allow ]
+             ~network_rules:[]
+             ~host_executables_by_name:[ ("git", [ "/usr/bin/git" ]) ]
+         in
+         let options = { A.resolve_host_executables = true } in
+         (match
+            A.matches_for_command_with_options ~windows:false policy
+              [ "/usr/bin/git"; "status" ]
+              ~heuristics_fallback:None options
+          with
+          | [ A.Prefix_rule_match { resolved_program = Some "/usr/bin/git"; _ } ]
+            ->
+              true
+          | _ -> false)
+         && A.matches_for_command_with_options ~windows:false policy
+              [ "/opt/git"; "status" ]
+              ~heuristics_fallback:None options
+            = [])
+     && (let policy =
+           A.policy_new
+             [ rule "git" [] A.Allow; rule "rm" [] A.Forbidden ]
+         in
+         let evaluation =
+           A.check_multiple ~windows:false policy
+             [ [ "git"; "status" ]; [ "rm"; "-rf" ] ]
+             ~heuristics_fallback:(fun _ -> A.Prompt)
+         in
+         evaluation.decision = A.Forbidden
+         && A.evaluation_is_match evaluation
+         && (let fallback =
+               A.check ~windows:false policy [ "unknown" ]
+                 ~heuristics_fallback:(fun _ -> A.Prompt)
+             in
+             fallback.decision = A.Prompt
+             && not (A.evaluation_is_match fallback)))
+     && (let managed =
+           match
+             A.add_network_rule
+               (A.policy_new [ rule "git" [] A.Forbidden ])
+               ~host:"example.com" ~protocol:A.Https
+               ~decision:A.Forbidden ~justification:None
+           with
+           | Ok policy -> policy
+           | Error _ -> A.policy_empty ()
+         in
+         let requirements = A.requirements_exec_policy_new managed in
+         A.preserves_managed_requirements ~windows:false managed requirements
+         && (let weakened =
+               { managed with
+                 Codex_execpolicy.rules =
+                   managed.Codex_execpolicy.rules
+                   @ [ rule "/usr/bin/git" [] A.Allow ] }
+             in
+             not
+               (A.preserves_managed_requirements ~windows:false weakened
+                  requirements))
+         && (match
+               A.add_network_rule managed ~host:"example.com"
+                 ~protocol:A.Https ~decision:A.Allow ~justification:None
+             with
+             | Ok overridden ->
+                 not
+                   (A.preserves_managed_requirements ~windows:false
+                      overridden requirements)
+             | Error _ -> false)
+         && A.requirements_eq requirements
+              (A.requirements_exec_policy_new
+                 (A.policy_new
+                    (List.rev managed.Codex_execpolicy.rules))))
+     && (let policy = A.policy_new [ rule "git" [] A.Allow ] in
+         match A.validate_not_match_examples ~windows:false policy
+                 [ [ "git"; "status" ] ]
+         with
+         | Error (Codex_execpolicy.Example_did_match { rule = rendered; _ }) ->
+             Codex_bwrap.contains rendered "PrefixRuleMatch {"
+         | _ -> false)
+     && (let policy =
+           A.policy_new
+             [ rule "git" [ A.Alts [ "status"; "diff" ] ] A.Allow;
+               rule "git" [ A.Alts [ "status"; "diff" ] ] A.Allow;
+               rule "cargo" [] A.Allow ]
+         in
+         A.get_allowed_prefixes policy
+         = [ [ "cargo" ]; [ "git"; "[status|diff]" ] ]));
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

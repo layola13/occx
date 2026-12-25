@@ -49,6 +49,29 @@ type rule_error =
       location : error_location option;
     }
 
+(* Rust Debug for String / Vec<String>: quoted, with escapes. *)
+let debug_string text =
+  let buf = Buffer.create (String.length text + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | '\x00' -> Buffer.add_string buf "\\0"
+      | c when Char.code c < 0x20 || Char.code c = 0x7f ->
+          Buffer.add_string buf (Printf.sprintf "\\u{%x}" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    text;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let debug_string_list items =
+  "[" ^ String.concat ", " (List.map debug_string items) ^ "]"
+
 let rule_error_to_string = function
   | Invalid_decision s -> "invalid decision: " ^ s
   | Invalid_pattern s -> "invalid pattern element: " ^ s
@@ -56,9 +79,9 @@ let rule_error_to_string = function
   | Invalid_rule s -> "invalid rule: " ^ s
   | Example_did_not_match { rules; examples; _ } ->
       Printf.sprintf
-        "expected every example to match at least one rule. rules: [%s]; \
-         unmatched examples: [%s]"
-        (String.concat "; " rules) (String.concat "; " examples)
+        "expected every example to match at least one rule. rules: %s; \
+         unmatched examples: %s"
+        (debug_string_list rules) (debug_string_list examples)
   | Example_did_match { rule; example; _ } ->
       Printf.sprintf "expected example to not match rule `%s`: %s" rule example
 
@@ -114,12 +137,28 @@ let decision_parse raw =
 
 let executable_lookup_key raw = raw
 
+(* Path::file_name: trailing separators are ignored; root, ".",
+   and ".." have no file name. *)
 let executable_path_lookup_key path =
-  match String.rindex_opt path '/' with
-  | Some i ->
-      let name = String.sub path (i + 1) (String.length path - i - 1) in
-      if name = "" then None else Some (executable_lookup_key name)
-  | None -> if path = "" then None else Some (executable_lookup_key path)
+  let trimmed =
+    let rec strip s =
+      if String.length s > 1 && s.[String.length s - 1] = '/' then
+        strip (String.sub s 0 (String.length s - 1))
+      else s
+    in
+    strip path
+  in
+  if trimmed = "" || trimmed = "/" || trimmed = "." || trimmed = ".." then
+    None
+  else
+    let name =
+      match String.rindex_opt trimmed '/' with
+      | Some i ->
+          String.sub trimmed (i + 1) (String.length trimmed - i - 1)
+      | None -> trimmed
+    in
+    if name = "" || name = "." || name = ".." then None
+    else Some (executable_lookup_key name)
 
 (* ---- rule.rs ---- *)
 
@@ -407,17 +446,64 @@ type network_rule = {
   justification : string option;
 }
 
+(* Unicode White_Space (char::is_whitespace / str::trim). *)
+let unicode_whitespace_prefix_len s i =
+  let n = String.length s in
+  if i >= n then 0
+  else
+    match s.[i] with
+    | ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r' -> 1
+    | '\xc2' when i + 1 < n && (s.[i + 1] = '\x85' || s.[i + 1] = '\xa0') ->
+        2 (* U+0085, U+00A0 *)
+    | '\xe1' when i + 2 < n && s.[i + 1] = '\x9a' && s.[i + 2] = '\x80' ->
+        3 (* U+1680 *)
+    | '\xe2'
+      when i + 2 < n && s.[i + 1] = '\x80'
+           && ((s.[i + 2] >= '\x80' && s.[i + 2] <= '\x8a')
+              || s.[i + 2] = '\xa8' || s.[i + 2] = '\xa9'
+              || s.[i + 2] = '\xaf') ->
+        3 (* U+2000..U+200A, U+2028, U+2029, U+202F *)
+    | '\xe2' when i + 2 < n && s.[i + 1] = '\x81' && s.[i + 2] = '\x9f' ->
+        3 (* U+205F *)
+    | '\xe3' when i + 2 < n && s.[i + 1] = '\x80' && s.[i + 2] = '\x80' ->
+        3 (* U+3000 *)
+    | _ -> 0
+
 let trim s =
   let n = String.length s in
   let i = ref 0 in
-  while !i < n && (s.[!i] = ' ' || s.[!i] = '\t' || s.[!i] = '\r' || s.[!i] = '\n') do
-    incr i
-  done;
-  let j = ref (n - 1) in
-  while !j >= !i && (s.[!j] = ' ' || s.[!j] = '\t' || s.[!j] = '\r' || s.[!j] = '\n') do
-    decr j
-  done;
-  if !j < !i then "" else String.sub s !i (!j - !i + 1)
+  let rec skip_prefix () =
+    let len = unicode_whitespace_prefix_len s !i in
+    if len > 0 then begin
+      i := !i + len;
+      skip_prefix ()
+    end
+  in
+  skip_prefix ();
+  let j = ref n in
+  let rec skip_suffix () =
+    let rec try_len len =
+      if len = 0 then 0
+      else if
+        !j - len >= !i && unicode_whitespace_prefix_len s (!j - len) = len
+      then len
+      else try_len (len - 1)
+    in
+    let len = try_len 3 in
+    if len > 0 then begin
+      j := !j - len;
+      skip_suffix ()
+    end
+  in
+  skip_suffix ();
+  if !j <= !i then "" else String.sub s !i (!j - !i)
+
+let contains_unicode_whitespace s =
+  let rec go i =
+    i < String.length s
+    && (unicode_whitespace_prefix_len s i > 0 || go (i + 1))
+  in
+  go 0
 
 let is_all_digits s =
   s <> ""
@@ -497,10 +583,7 @@ let normalize_network_rule_host raw =
             (Invalid_rule
                "network_rule host must be a specific host; wildcards are not \
                 allowed")
-        else if
-          String.exists
-            (fun c -> c = ' ' || c = '\t' || c = '\n' || c = '\r')
-            normalized
+        else if contains_unicode_whitespace normalized
         then
           Error (Invalid_rule "network_rule host cannot contain whitespace")
         else Ok normalized
@@ -520,13 +603,48 @@ let render_pattern_token = function
   | Single value -> value
   | Alts alternatives -> "[" ^ String.concat "|" alternatives ^ "]"
 
+let decision_debug = function
+  | Allow -> "Allow"
+  | Prompt -> "Prompt"
+  | Prompt_user -> "PromptUser"
+  | Forbidden -> "Forbidden"
+
+let pattern_token_debug = function
+  | Single value -> Printf.sprintf "Single(%s)" (debug_string value)
+  | Alts alternatives ->
+      Printf.sprintf "Alts(%s)" (debug_string_list alternatives)
+
+(* Derived Rust Debug for PrefixRule / RuleMatch, used inside
+   example-validation error text. *)
 let prefix_rule_debug rule =
-  (* Approximation of Rust Debug for PrefixRule, used only inside
-     example-validation error text. *)
-  Printf.sprintf "PrefixRule { pattern: [%s], decision: %s }"
-    (String.concat ", "
-       (rule.pattern.first :: List.map render_pattern_token rule.pattern.rest))
-    (decision_to_string rule.decision)
+  Printf.sprintf
+    "PrefixRule { pattern: PrefixPattern { canonical_matching: %b, \
+     first: %s, rest: [%s] }, decision: %s, justification: %s }"
+    rule.pattern.canonical_matching
+    (debug_string rule.pattern.first)
+    (String.concat ", " (List.map pattern_token_debug rule.pattern.rest))
+    (decision_debug rule.decision)
+    (match rule.justification with
+     | None -> "None"
+     | Some text -> "Some(" ^ debug_string text ^ ")")
+
+let rule_match_debug = function
+  | Prefix_rule_match { matched_prefix; decision; resolved_program;
+                        justification } ->
+      Printf.sprintf
+        "PrefixRuleMatch { matched_prefix: %s, decision: %s, \
+         resolved_program: %s, justification: %s }"
+        (debug_string_list matched_prefix)
+        (decision_debug decision)
+        (match resolved_program with
+         | None -> "None"
+         | Some path -> "Some(" ^ debug_string path ^ ")")
+        (match justification with
+         | None -> "None"
+         | Some text -> "Some(" ^ debug_string text ^ ")")
+  | Heuristics_rule_match { command; decision } ->
+      Printf.sprintf "HeuristicsRuleMatch { command: %s, decision: %s }"
+        (debug_string_list command) (decision_debug decision)
 
 (* shlex::try_join approximation for example rendering. *)
 let shlex_join args =
@@ -639,15 +757,21 @@ let compiled_network_domains policy =
       | Prompt | Prompt_user -> (allowed, denied))
     ([], []) policy.network_rules
 
-(* candidates(): exact-program rules plus canonical-matching rules
-   whose folded program equals the folded command program. *)
+(* candidates(): exact-program rules first, then
+   canonical-matching rules under other spellings of the folded
+   program. *)
 let candidates policy program =
-  List.filter
-    (fun rule ->
-      rule.pattern.first = program
-      || (rule.pattern.canonical_matching
-          && canonical_key rule.pattern.first = canonical_key program))
-    policy.rules
+  let exact =
+    List.filter (fun rule -> rule.pattern.first = program) policy.rules
+  in
+  let insensitive =
+    List.filter
+      (fun rule ->
+        rule.pattern.canonical_matching && rule.pattern.first <> program
+        && canonical_key rule.pattern.first = canonical_key program)
+      policy.rules
+  in
+  exact @ insensitive
 
 let match_exact_rules policy cmd =
   match cmd with
@@ -778,12 +902,7 @@ let validate_not_match_examples policy not_matches =
         | rule :: _ ->
             Error
               (Example_did_match
-                 { rule =
-                     (match rule with
-                      | Prefix_rule_match { matched_prefix; _ } ->
-                          shlex_join matched_prefix
-                      | Heuristics_rule_match { command; _ } ->
-                          shlex_join command);
+                 { rule = rule_match_debug rule;
                    example = shlex_join example;
                    location = None }))
   in
