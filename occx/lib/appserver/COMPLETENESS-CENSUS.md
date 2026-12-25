@@ -471,3 +471,28 @@ consistent / 1,244 blocked (51 blocked -> consistent, 0 real
 differences).  The invalid-custom-CA entry stays blocked on the
 platform TLS stack; live websocket/HTTP/TLS, sqlite enrollment,
 auth endpoints and real timers stay behind these decisions.
+Deepening round 41 (remote-control enrollment/pairing/refresh;
+appserver round40 dispatch): executable decision core for all 21
+blocked remote_control/tests.rs, all 17 blocked
+tests/pairing_tests.rs, 8 of 10 blocked websocket_refresh_tests.rs,
+both blocked tests/clients_tests.rs and both blocked auth.rs
+entries in `codex_appserver_remote_control_enrollment_pairing_semantics.ml`
+(desired-state persisted/startup/resolve/replacement rules, enable
+gates with durable-preference preservation, persistence commit
+admission and committed-disable rejection, enrollment
+reuse/persisted/replace selection with shutdown-cancellable network
+enroll only, refresh requirement skew/expiry/next-refresh gates,
+proactive-fallback vs required/explicit-deadline refresh failure,
+shared retry deadline across pairing/status/websocket, http-mode
+enroll/refresh-before-connect and 404/unauthorized/disconnect
+steps, pairing auth-error/NotFound single-recovery attempts with
+account-change/disable discard, pairing error kinds and
+backend/decode/expiry context formats, client list/revoke
+validation/query/401-recovery, runtime-auth origin/account/header
+and auth-load reload decisions); generic-note modules stay 0, all
+300 inventory modules stay Partial, census verdicts advance 2,175
+consistent / 1,244 blocked -> 2,225 consistent / 1,194 blocked (50
+blocked -> consistent, 0 real differences).  The 2 concurrent
+handshake-overload timing entries stay blocked; live
+websocket/HTTP, sqlite enrollment, auth endpoints and real timers
+stay behind these decisions.

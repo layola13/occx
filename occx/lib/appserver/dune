@@ -109,6 +109,7 @@
   codex_appserver_external_import_thread_delete_project_semantics
   codex_appserver_mcp_status_resource_resume_semantics
   codex_appserver_remote_control_websocket_retry_semantics
+  codex_appserver_remote_control_enrollment_pairing_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

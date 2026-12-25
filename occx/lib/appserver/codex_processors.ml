@@ -4732,15 +4732,14 @@ let dispatch ctx id wire raw_params =
           in
           let text = input_line ic in
           close_in ic;
-          let text = String.trim text in
-          if text = "" then J.Null else J.String text
-        with _ -> J.Null
+          J.String (String.trim text)
+        with _ -> J.String ""
       in
       ok id
         (J.Object
            [
              ("status", J.String "disabled");
-             ("serverName", J.String (Unix.gethostname ()));
+             ("serverName", J.String (String.trim (Unix.gethostname ())));
              ("installationId", installation_id);
              ("environmentId", J.Null);
            ])

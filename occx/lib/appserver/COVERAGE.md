@@ -6480,3 +6480,46 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 15 new deepening40 pins; full appserver selftest
   1009 checks, 0 failures (dune -j 2, unique build dir and TMPDIR
   under ~/workspace/.tmp-cache/appserver39).
+
+## Deepening round 41 (remote-control enrollment/pairing/refresh)
+
+- New `codex_appserver_remote_control_enrollment_pairing_semantics.ml`
+  (12 transcribed modules): desired-state/startup/resolve/session-
+  replacement, enable gates + durable preference preservation,
+  persistence commit admission (shutdown/auth, committed disable
+  rejecting later enrollment saves, preference upsert fallback),
+  enrollment reuse/persisted/replace selection (only network enroll
+  is shutdown-cancellable; cached durable enable completes after
+  shutdown), server-token refresh requirement (5-minute skew,
+  expiry, next-refresh deferral), refresh failure split (proactive
+  transient fallback to the valid token vs required or explicit
+  Retry-After deadline surfacing, 24-36s backoff deferral), one
+  shared retry deadline for pairing/status/websocket, http-mode
+  enroll/refresh-before-connect with explicit-404 re-enroll,
+  generic-404 preserve, stale-preserve on failed re-enroll,
+  unauthorized refresh and reconnect steps, pairing single-recovery
+  attempts (auth-error clear+refresh, NotFound replace, second
+  failure unavailable) with account-change/disable response discard,
+  pairing status code selection, error kinds and backend/decode/
+  expiry context formats, client list/revoke validation, query
+  order and 401 auth recovery, runtime-auth unsupported-origin
+  rejection, registered-account mismatch, account-header
+  replacement and auth-load reload/waiting decisions.  The 2
+  concurrent handshake-overload timing entries stay blocked; live
+  websocket/HTTP, sqlite enrollment, auth endpoints and real timers
+  stay behind these decisions.  ococ overlap (JSON framing)
+  registered only.
+- Production deviation fixed: `remoteControl/status/read` now
+  returns the trimmed hostname as serverName and a string
+  installationId (empty when unreadable) instead of null, matching
+  the upstream String fields.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,175 consistent / 1,244 blocked -> 2,225 consistent / 1,194
+  blocked (21 tests + 17 pairing + 8 websocket_refresh + 2 clients
+  + 2 auth entries blocked -> consistent; 2 concurrent-handshake
+  entries remain blocked, 0 real differences).
+- Selftest: 13 new deepening41 pins; full appserver selftest
+  1022 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/appserver40).

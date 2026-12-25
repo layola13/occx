@@ -1880,7 +1880,9 @@ for line in sys.stdin:
     (let r =
        result10 {|{"id":5,"method":"remoteControl/status/read","params":{}}|}
      in
-     J.string_field "serverName" r = Some (Unix.gethostname ()));
+     J.string_field "serverName" r = Some (String.trim (Unix.gethostname ()))
+     && J.string_field "installationId" r <> None
+     && J.find "environmentId" r = Some J.Null);
   check "gatewayOAuth/read defaults"
     (let r =
        result10 {|{"id":6,"method":"account/gatewayOAuth/read","params":{}}|}
@@ -3868,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2175 && V.blocked_count = 1244
+     (V.consistent_count = 2225 && V.blocked_count = 1194
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -23125,6 +23127,319 @@ for line in sys.stdin:
       && T.initialize_forward_failure.spawn_detached_close
       && T.legacy_mapping_cleared_on_close
            ~legacy_stream_id:(Some "s") ~closing_stream_id:"s"));
+
+  (* deepening round 41: remote-control enrollment/pairing/refresh *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_remote_control_enrollment_pairing_semantics
+   in
+   check_eq "deepening41 modules transcribed" "12"
+     (string_of_int (List.length T.transcribed_modules));
+   check "desired state persisted startup resolve replacement"
+     (T.desired_of_persisted ~remote_control_enabled:(Some true)
+      = T.Enabled (Some true)
+      && T.desired_of_persisted ~remote_control_enabled:(Some false)
+         = T.Disabled
+      && T.desired_of_persisted ~remote_control_enabled:None = T.Disabled
+      && T.startup_decision ~policy_disabled:false ~has_state_db:true
+           ~mode:T.Enabled_ephemeral ~url_valid:false
+         = T.Startup_invalid_url
+      && T.startup_decision ~policy_disabled:false ~has_state_db:true
+           ~mode:T.Disabled_ephemeral ~url_valid:false
+         = T.Startup_desired T.Disabled
+      && T.startup_decision ~policy_disabled:false ~has_state_db:false
+           ~mode:T.Enabled_ephemeral ~url_valid:true
+         = T.Startup_desired T.Disabled
+      && T.startup_decision ~policy_disabled:true ~has_state_db:true
+           ~mode:T.Resolve_persisted ~url_valid:true
+         = T.Startup_desired T.Disabled
+      && T.resolve_decision ~policy_disabled:true ~current:T.Unknown
+           ~has_state_db:true
+         = T.Resolve_false_by_requirements
+      && T.resolve_apply ~current:(T.Enabled None) ~persisted:T.Disabled
+         = T.Enabled None
+      && T.replacement_desired ~previous_authenticated:(Some true)
+           ~previous_desired:(T.Enabled (Some true)) ~startup:T.Unknown
+         = T.Disabled
+      && T.replacement_desired ~previous_authenticated:(Some false)
+           ~previous_desired:(T.Enabled None) ~startup:T.Disabled
+         = T.Enabled None);
+   check "enable gates preference preservation status publish"
+     (T.enable_decision ~policy_disabled:true ~has_state_db:true
+        ~auth_current:true ~current:T.Disabled
+        ~persistence_preference:None
+      = T.Enable_disabled_by_requirements
+      && T.enable_decision ~policy_disabled:false ~has_state_db:false
+           ~auth_current:true ~current:T.Disabled
+           ~persistence_preference:None
+         = T.Enable_unavailable
+      && T.enable_decision ~policy_disabled:false ~has_state_db:true
+           ~auth_current:false ~current:T.Disabled
+           ~persistence_preference:None
+         = T.Enable_authentication_changed
+      && T.enable_decision ~policy_disabled:false ~has_state_db:true
+           ~auth_current:true ~current:(T.Enabled (Some true))
+           ~persistence_preference:None
+         = T.Enable_ok (T.Enabled (Some true), false)
+      && T.enable_status_publish T.Connected = None
+      && T.enable_status_publish T.Errored = Some T.Connecting
+      && T.status_environment_id ~status:T.Disabled_status
+           ~environment_id:(Some "env")
+         = None
+      && T.status_environment_id ~status:T.Connecting
+           ~environment_id:(Some "env")
+         = Some "env"
+      && T.disable_keeps_enrollment);
+   check "persistence commit admission committed disable fallback"
+     (T.commit_decision ~tasks_closed:true ~auth_current:true
+      = T.Commit_shutting_down
+      && T.commit_decision ~tasks_closed:false ~auth_current:false
+         = T.Commit_auth_changed
+      && T.save_enrollment_preference T.Disabled
+         = Error "remote control disabled during enrollment"
+      && T.save_enrollment_preference (T.Enabled None) = Ok None
+      && T.set_preference_decision ~updated_rows:0 ~has_fallback:true
+         = T.Preference_upsert_fallback
+      && T.set_preference_decision ~updated_rows:1 ~has_fallback:true
+         = T.Preference_row_updated
+      && T.set_preference_publishes_disabled ~enabled:false
+      && not (T.set_preference_publishes_disabled ~enabled:true));
+   check "enrollment selection reuse persisted replace shutdown"
+     (let e : T.enrollment =
+        { account_id = "a"; server_id = "s"; environment_id = "env";
+          server_name = "old"; has_token = true; expires_at = Some 2000;
+          next_refresh_at = None }
+      in
+      T.load_decision ~selection:T.Reuse_or_create ~current:(Some e)
+        ~persisted:None ~account_id:"a" ~server_name:"new" ~has_state_db:true
+      = T.Reuse_in_memory e
+      && (match
+            T.load_decision ~selection:T.Reuse_or_create
+              ~current:(Some { e with account_id = "b" })
+              ~persisted:(Some e) ~account_id:"a" ~server_name:"new"
+              ~has_state_db:true
+          with
+          | T.Reuse_persisted p -> p.server_name = "new"
+          | _ -> false)
+      && T.load_decision ~selection:T.Replace_existing ~current:(Some e)
+           ~persisted:(Some e) ~account_id:"a" ~server_name:"new"
+           ~has_state_db:true
+         = T.Enroll_new
+      && T.durable_enable_decision ~load:(T.Reuse_in_memory e)
+           ~shutdown:true
+         = T.Durable_enable_cached
+      && T.durable_enable_decision ~load:T.Enroll_new ~shutdown:true
+         = T.Durable_enable_cancelled_by_shutdown
+      && T.enable_account_recheck ~enrolled_account_id:"a"
+           ~current_account_id:"b"
+         = Error "remote control account changed during enrollment"
+      && T.replace_current ~current:(Some e)
+           ~next:{ e with has_token = false }
+         <> None
+      && T.replace_current ~current:(Some e)
+           ~next:{ e with server_id = "rotated-away" }
+         = None);
+   check "refresh requirement skew expiry deferral gate"
+     (let e : T.enrollment =
+        { account_id = "a"; server_id = "s"; environment_id = "env";
+          server_name = "n"; has_token = true; expires_at = Some 1000;
+          next_refresh_at = None }
+      in
+      T.refresh_requirement ~now:699 e = T.Not_needed
+      && T.refresh_requirement ~now:700 e = T.Proactive
+      && T.refresh_requirement ~now:1000 e = T.Required
+      && T.refresh_requirement ~now:700
+           { e with next_refresh_at = Some 900 }
+         = T.Not_needed
+      && T.refresh_requirement ~now:700 { e with has_token = false }
+         = T.Required
+      && T.refresh_precheck ~now:1000
+           { e with next_refresh_at = Some 1100 }
+         = Some (T.Refresh_deferred 1100)
+      && T.pairing_token_gate ~now:1000 e
+         = Error T.pairing_unavailable_message);
+   check "refresh failure proactive fallback required explicit deadline"
+     (let valid : T.enrollment =
+        { account_id = "a"; server_id = "s"; environment_id = "env";
+          server_name = "n"; has_token = true; expires_at = Some 1000;
+          next_refresh_at = None }
+      in
+      let transient retry_at : T.refresh_error =
+        { status = Some 502; timed_out = false; retry_at }
+      in
+      T.refresh_failure_outcome ~now:700 valid (transient None)
+        ~backoff_sample_secs:30
+      = T.Refresh_proactive_fallback 730
+      && T.refresh_failure_outcome ~now:700 valid (transient (Some 900))
+           ~backoff_sample_secs:30
+         = T.Refresh_failed (Some 900)
+      && T.refresh_failure_outcome ~now:1000 valid (transient None)
+           ~backoff_sample_secs:99
+         = T.Refresh_failed (Some 1036)
+      && T.refresh_failure_outcome ~now:700 valid
+           { status = Some 404; timed_out = false; retry_at = None }
+           ~backoff_sample_secs:30
+         = T.Refresh_failed None
+      && T.refresh_deferral ~now:700 ~retry_at:(Some 650)
+           ~backoff_sample_secs:1
+         = 724);
+   check "shared retry deadline blocks max transient only"
+     (T.retry_deadline_blocks ~now:100 ~retry_at:(Some 101)
+      && not (T.retry_deadline_blocks ~now:101 ~retry_at:(Some 101))
+      && T.record_retry_deadline ~current:(Some 200)
+           ~incoming:(Some 150) ~is_transient:true
+         = Some 200
+      && T.record_retry_deadline ~current:(Some 200)
+           ~incoming:(Some 300) ~is_transient:false
+         = Some 200);
+   check "connect sequence waits enroll refresh failure steps"
+     (T.connect_step ~has_auth:false ~has_account_id:false
+        ~requires_client_name:false ~has_client_name:false
+        ~has_enrollment:false ~needs_refresh:false
+      = T.Wait_for_auth
+      && T.connect_step ~has_auth:true ~has_account_id:false
+           ~requires_client_name:false ~has_client_name:false
+           ~has_enrollment:false ~needs_refresh:false
+         = T.Wait_for_account_id
+      && T.connect_step ~has_auth:true ~has_account_id:true
+           ~requires_client_name:true ~has_client_name:false
+           ~has_enrollment:true ~needs_refresh:false
+         = T.Wait_for_client_name
+      && T.connect_step ~has_auth:true ~has_account_id:true
+           ~requires_client_name:false ~has_client_name:false
+           ~has_enrollment:false ~needs_refresh:false
+         = T.Enroll_before_connect
+      && T.connect_step ~has_auth:true ~has_account_id:true
+           ~requires_client_name:false ~has_client_name:false
+           ~has_enrollment:true ~needs_refresh:true
+         = T.Refresh_before_connect
+      && T.connect_failure_step ~explicit_missing_server:true
+           ~generic_404:false ~refresh_not_found:false
+           ~reenroll_failed:false ~unauthorized:false ~disconnected:false
+         = T.Reenroll_after_missing_server
+      && T.connect_failure_step ~explicit_missing_server:false
+           ~generic_404:true ~refresh_not_found:false
+           ~reenroll_failed:false ~unauthorized:false ~disconnected:false
+         = T.Preserve_after_generic_404
+      && T.connect_failure_step ~explicit_missing_server:false
+           ~generic_404:false ~refresh_not_found:true
+           ~reenroll_failed:true ~unauthorized:false ~disconnected:false
+         = T.Preserve_stale_after_failed_reenroll
+      && T.connect_failure_step ~explicit_missing_server:false
+           ~generic_404:false ~refresh_not_found:false
+           ~reenroll_failed:false ~unauthorized:true ~disconnected:false
+         = T.Refresh_after_unauthorized
+      && T.handle_transition ~was_enabled:true ~now_enabled:false
+         = T.Stop_connections
+      && T.handle_transition ~was_enabled:false ~now_enabled:true
+         = T.Restart_connections
+      && T.route_virtual_client ~known_clients:[ "phone" ]
+           ~client_id:"phone");
+   check "pairing gates attempts recovery discard"
+     (T.pairing_gate ~policy_disabled:false ~desired:T.Disabled
+        ~auth_loaded:true
+      = T.Pairing_not_enabled
+      && T.pairing_first_attempt ~auth_error:true ~not_found:false
+           ~retry_at_present:false
+         = T.Pairing_retry_after_refresh
+      && T.pairing_first_attempt ~auth_error:false ~not_found:true
+           ~retry_at_present:false
+         = T.Pairing_replace_and_retry
+      && T.pairing_second_attempt ~auth_error:false ~not_found:true
+           ~retry_at_present:false
+         = T.Pairing_replace_then_unavailable
+      && T.pairing_second_attempt ~auth_error:true ~not_found:false
+           ~retry_at_present:false
+         = T.Pairing_clear_then_unavailable
+      && T.pairing_second_attempt ~auth_error:false ~not_found:false
+           ~retry_at_present:true
+         = T.Pairing_record_retry_after
+      && T.pre_refresh_not_found ~is_status:true
+         = T.Replace_then_unavailable
+      && T.pre_refresh_not_found ~is_status:false
+         = T.Replace_and_continue
+      && T.pairing_refresh_recovery ~recovered:true
+           ~recovered_account_id:(Some "b") ~enrollment_account_id:"a"
+         = T.Recovery_clear_token_unavailable
+      && T.pairing_refresh_recovery ~recovered:false
+           ~recovered_account_id:None ~enrollment_account_id:"a"
+         = T.Recovery_clear_token_surface_error
+      && not
+           (T.pairing_response_accepted ~request_account_id:"a"
+              ~current_account_id:"b" ~desired:(T.Enabled None))
+      && not
+           (T.pairing_response_accepted ~request_account_id:"a"
+              ~current_account_id:"a" ~desired:T.Disabled));
+   check "pairing status code kinds error context formats"
+     (T.pairing_status_code ~pairing_code:(Some "x")
+        ~manual_pairing_code:None
+      = Ok (`Pairing_code "x")
+      && T.pairing_status_code ~pairing_code:(Some "x")
+           ~manual_pairing_code:(Some "y")
+         = Error
+             "remote control pairing status accepts either pairingCode \
+              or manualPairingCode, not both"
+      && T.pairing_error_kind ~is_status:false 404 = T.Not_found
+      && T.pairing_error_kind ~is_status:true 410 = T.Invalid_input
+      && T.pairing_error_carries_retry 503
+      && T.is_auth_error ~kind:T.Permission_denied ~policy_denied:false
+      && not
+           (T.is_auth_error ~kind:T.Permission_denied ~policy_denied:true)
+      && T.pairing_backend_error ~is_status:false ~url:"https://x/pair"
+           ~status_text:"503 Service Unavailable"
+           ~request_ids:"x-request-id: request-123" ~body:"{}"
+         = "remote control pairing failed at `https://x/pair`: HTTP 503 \
+            Service Unavailable, request IDs: x-request-id: request-123, \
+            body: {}"
+      && String.length (T.body_preview (String.make 5000 'x')) = 4096);
+   check "clients validation query retry kinds decode context"
+     (T.clients_list_validation ~environment_id:"" ~limit:None
+      = Error "remote control client list requires environmentId"
+      && T.clients_list_validation ~environment_id:"env" ~limit:(Some 101)
+         = Error "remote control client list limit must be between 1 and 100"
+      && T.clients_list_validation ~environment_id:"env" ~limit:(Some 100)
+         = Ok ()
+      && T.clients_revoke_validation ~environment_id:"env" ~client_id:""
+         = Error "remote control client revoke requires clientId"
+      && T.clients_list_query ~cursor:(Some "c") ~limit:(Some 2)
+           ~order:(Some `Desc)
+         = [ ("cursor", "c"); ("limit", "2"); ("order", "desc") ]
+      && T.clients_retry_after_unauthorized ~status:401 ~recovered:true
+      && not (T.clients_retry_after_unauthorized ~status:403 ~recovered:true)
+      && T.clients_success_error_kind 404 = T.Not_found
+      && T.clients_decode_error ~url:"https://x/clients"
+           ~status_text:"200 OK" ~request_ids:"none" ~body:"{"
+           ~decode_error:"eof"
+         = "failed to parse remote control client list response from \
+            `https://x/clients`: HTTP 200 OK, request IDs: none, body: {, \
+            decode error: eof");
+   check "runtime auth origin account header auth load decisions"
+     (T.runtime_request_decision ~runtime_configured:true
+        ~endpoint_is_openai:true ~origin_supported:false ~slot_ready:true
+      = T.Runtime_reject_unsupported_origin
+      && T.runtime_request_decision ~runtime_configured:true
+           ~endpoint_is_openai:false ~origin_supported:false
+           ~slot_ready:false
+         = T.Runtime_bearer_fallback
+      && T.runtime_request_decision ~runtime_configured:true
+           ~endpoint_is_openai:true ~origin_supported:true
+           ~slot_ready:false
+         = T.Runtime_not_initialized
+      && T.runtime_account_check ~registered_account_id:"other"
+           ~account_id:"mine"
+         = Error "chatgpt-account-id does not match"
+      && T.account_header_values ~selected:"mine"
+           ~provider_values:[ "a"; "b" ]
+         = [ "mine" ]
+      && T.auth_load_decision ~has_auth:false ~uses_codex_backend:false
+           ~has_account_id:false ~reloaded:false
+         = T.Auth_reload_once
+      && T.auth_load_decision ~has_auth:true ~uses_codex_backend:false
+           ~has_account_id:false ~reloaded:true
+         = T.Auth_api_key_unsupported
+      && T.auth_load_decision ~has_auth:true ~uses_codex_backend:true
+           ~has_account_id:false ~reloaded:true
+         = T.Auth_waiting_for_account_id));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
