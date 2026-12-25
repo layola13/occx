@@ -16290,6 +16290,31 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
 
+  (* --- round51 linux bwrap filesystem-arg helpers --- *)
+  let module Bf = Codex_linux_bwrap_filesystem_args_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Bf.probe_passed then
+        Printf.printf "  bwrap filesystem-arg probe FAILED: %s\n"
+          probe.Bf.probe_name)
+    Bf.negative_probes;
+  check "linux bwrap filesystem-arg negative probes round51"
+    (List.for_all
+       (fun probe -> probe.Bf.probe_passed)
+       Bf.negative_probes
+     && Bf.negative_probes_pass);
+  check "linux bwrap filesystem-arg counts round51"
+    (Bf.deepened_count = 58
+     && List.length Bf.negative_probes = 42
+     && not Bf.platform_verified);
+  check "bwrap unreadable mask mode round51"
+    (match
+       Codex_bwrap.unreadable_mask_mounts [ ws ]
+     with
+     | [ { Codex_bwrap.op = Codex_bwrap.Tmpfs (Some 0); _ };
+         { Codex_bwrap.op = Codex_bwrap.Remount_read_only; _ } ] -> true
+     | _ -> false);
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

@@ -102,8 +102,22 @@ let strip_prefix path prefix =
 let is_within_allowed_write_paths path allowed =
   List.exists (starts_with path) allowed
 
+(* PathBuf Ord is component-wise, not string order:
+   /a/b sorts before /a-b. *)
+let compare_path a b =
+  let rec go xs ys =
+    match (xs, ys) with
+    | [], [] -> 0
+    | [], _ :: _ -> -1
+    | _ :: _, [] -> 1
+    | x :: xs, y :: ys ->
+        let c = String.compare x y in
+        if c <> 0 then c else go xs ys
+  in
+  go (components a) (components b)
+
 let sort_dedup paths =
-  let sorted = List.sort String.compare paths in
+  let sorted = List.sort compare_path paths in
   let rec go = function
     | a :: (b :: _ as rest) -> if a = b then go rest else a :: go rest
     | l -> l
@@ -294,10 +308,17 @@ let proc_access_mask probe access path =
         match String.split_on_char '/' rel with
         | name :: rest
           when name = "self" || name = "thread-self"
-               || (name <> ""
+               || (let digits =
+                     if String.length name > 0 && name.[0] = '+' then
+                       String.sub name 1 (String.length name - 1)
+                     else name
+                   in
+                   digits <> ""
                    && String.for_all
                         (fun c -> c >= '0' && c <= '9')
-                        name) ->
+                        digits
+                   && (try int_of_string digits <= 4294967295
+                       with _ -> false)) ->
             Some rest
         | _ -> None)
   in
@@ -391,9 +412,14 @@ let mount_target_parent_dir_mounts probe mount_target anchor =
   match dir with
   | None -> []
   | Some dir ->
-      ancestors dir
-      |> List.filter (fun p -> p <> anchor && starts_with p anchor)
-      |> List.rev
+      (* take_while (!= anchor): an anchor that is not an
+         ancestor emits every ancestor up to the root. *)
+      let rec take acc = function
+        | [] -> acc
+        | p :: _ when p = anchor -> acc
+        | p :: rest -> take (p :: acc) rest
+      in
+      take [] (ancestors dir)
       |> List.map (fun p -> B.at (B.Dir None) p)
 
 (* check_mask_ancestors: a missing parent needs a mask at or above
@@ -777,22 +803,22 @@ let plan_read_only_mount probe mounts ~root ~mount_root ~path
   if not (valid_utf8 suffix) then
     Error "sandbox read-only mount path must be valid UTF-8"
   else
-    let rec find_mask = function
-      | [] -> Ok target
+    (* Upstream overwrites [mask] at each missing ancestor
+       while climbing, so a missing chain masks its first
+       (shallowest) missing component. *)
+    let rec find_mask mask = function
+      | [] -> Ok mask
       | p :: rest -> (
           match plan_file_type probe mounts p with
-          | None -> (
-              match find_mask rest with
-              | Ok _ -> Ok p
-              | Error _ as e -> e)
+          | None -> find_mask p rest
           | Some kind ->
               if p <> target && kind <> Kind_dir then
                 if probe.active_synthetic_target p = None then
                   Error "Not a directory (os error 20)"
                 else Ok p
-              else Ok target)
+              else Ok mask)
     in
-    match find_mask (ancestors target) with
+    match find_mask target (ancestors target) with
     | Error _ as e -> e
     | Ok mask ->
         List.iter
@@ -867,9 +893,10 @@ let validate_mount_source ~physical_denials ~source ~access
          (debug_path source))
   else
     match
+      (* source.ancestors().find: the deepest denied ancestor. *)
       List.find_opt
-        (fun denied -> List.mem denied (ancestors source))
-        physical_denials
+        (fun ancestor -> List.mem ancestor physical_denials)
+        (ancestors source)
     with
     | Some denied when not (allows_reopening ~source ~denied ~access) ->
         Error
@@ -1251,7 +1278,20 @@ let physical_path probe path =
    root. Root-level scans (prefix "" or "/") are refused. *)
 let split_glob_pattern pattern cwd =
   let absolute =
-    if P.is_absolute pattern then pattern else join_path cwd pattern
+    (* AbsolutePathBuf::resolve_path_against_base absolutizes
+       lexically: "." drops, ".." pops (capped at the root). *)
+    let joined =
+      if P.is_absolute pattern then pattern else join_path cwd pattern
+    in
+    let rec norm acc = function
+      | [] -> List.rev acc
+      | ".." :: rest -> (
+          match acc with
+          | _ :: tail -> norm tail rest
+          | [] -> norm [] rest)
+      | name :: rest -> norm (name :: acc) rest
+    in
+    join_components "/" (norm [] (components joined))
   in
   let n = String.length absolute in
   let rec find i =

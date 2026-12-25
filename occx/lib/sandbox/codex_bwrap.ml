@@ -61,6 +61,23 @@ type mount = { dest : string; op : op }
 
 let at op dest = { dest; op }
 
+(* PathBuf Ord is component-wise, not string order:
+   /a/b sorts before /a-b (BTreeMap/BTreeSet<PathBuf>). *)
+let compare_path a b =
+  let comps p =
+    String.split_on_char '/' p |> List.filter (fun c -> c <> "" && c <> ".")
+  in
+  let rec go xs ys =
+    match (xs, ys) with
+    | [], [] -> 0
+    | [], _ :: _ -> -1
+    | _ :: _, [] -> 1
+    | x :: xs, y :: ys ->
+        let c = String.compare x y in
+        if c <> 0 then c else go xs ys
+  in
+  go (comps a) (comps b)
+
 let op_mode = function
   | Tmpfs mode | Dir mode -> mode
   | Data (_, mode) -> Some mode
@@ -212,7 +229,7 @@ let full_filesystem_mounts options =
 let filesystem_mounts policy ~cwd options =
   let writable = get_writable_roots_with_cwd policy ~cwd in
   let writable =
-    List.sort (fun a b -> String.compare a.root b.root) writable
+    List.sort (fun a b -> compare_path a.root b.root) writable
   in
   let mounts = ref [ at (Read (Path "/")) "/"; at Dev "/dev" ] in
   List.iter
@@ -249,6 +266,59 @@ let filesystem_mounts policy ~cwd options =
   if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ];
   !mounts
 
+(* append_existing_unreadable_path_args: an existing
+   unreadable directory is hidden by a tmpfs sealed
+   read-only, mode 0, or 0o111 (execute-only) when a
+   writable descendant must stay traversable -- its parent
+   --dirs are recreated inside the tmpfs before the seal.
+   Files (and everything else) get a file mask. *)
+let unreadable_mask_mounts ?(writable_roots = []) paths =
+  let starts_with path prefix =
+    path = prefix
+    || (String.length path > String.length prefix
+        && String.sub path 0 (String.length prefix + 1)
+           = (if prefix = "/" then "/" else prefix ^ "/"))
+  in
+  let parent_dirs descendant anchor =
+    let dir =
+      if is_dir descendant then descendant
+      else
+        match String.rindex_opt descendant '/' with
+        | Some 0 -> "/"
+        | Some i -> String.sub descendant 0 i
+        | None -> descendant
+    in
+    let rec ancestors p acc =
+      if p = anchor || p = "/" then p :: acc
+      else
+        match String.rindex_opt p '/' with
+        | Some 0 -> ancestors "/" (p :: acc)
+        | Some i -> ancestors (String.sub p 0 i) (p :: acc)
+        | None -> p :: acc
+    in
+    ancestors dir []
+    |> List.filter (fun p -> p <> anchor)
+    |> List.map (fun p -> at (Dir None) p)
+  in
+  List.concat_map
+    (fun path ->
+      if is_dir path then
+        let descendants =
+          writable_roots
+          |> List.filter (fun root ->
+                 root <> path && starts_with root path)
+          |> List.stable_sort (fun a b ->
+                 compare
+                   (List.length (String.split_on_char '/' a))
+                   (List.length (String.split_on_char '/' b)))
+        in
+        let mode = if descendants = [] then 0 else 0o111 in
+        [ at (Tmpfs (Some mode)) path ]
+        @ List.concat_map (fun d -> parent_dirs d path) descendants
+        @ [ at Remount_read_only path ]
+      else [ at File_mask path ])
+    paths
+
 (* Mounts for a resolved [filesystem_plan]: full-read plans reuse
    the ro-bind / / shape with the plan's exact writable roots (no
    legacy cwd/tmp defaults are added); restricted plans are the
@@ -258,7 +328,7 @@ let filesystem_mounts policy ~cwd options =
    binds, before --proc. *)
 let filesystem_plan_mounts plan options =
   let writable =
-    List.sort (fun a b -> String.compare a.root b.root) plan.writable_roots
+    List.sort (fun a b -> compare_path a.root b.root) plan.writable_roots
   in
   let mounts =
     ref
@@ -299,14 +369,11 @@ let filesystem_plan_mounts plan options =
           wr.read_only_subpaths
       end)
     writable;
-  List.iter
-    (fun path ->
-      if is_dir path then
-        mounts :=
-          !mounts @ [ at (Tmpfs (Some 0o555)) path; at Remount_read_only path ]
-      else if path_exists path then
-        mounts := !mounts @ [ at File_mask path ])
-    plan.unreadable_paths;
+  mounts :=
+    !mounts
+    @ unreadable_mask_mounts
+        ~writable_roots:(List.map (fun wr -> wr.root) writable)
+        (List.filter path_exists plan.unreadable_paths);
   if options.mask_wsl_interop then
     mounts := !mounts @ [ at (Tmpfs None) wsl_interop_dir ];
   if options.mask_wslg_distro then
@@ -779,6 +846,9 @@ let glob_match pattern path =
           if pi >= lp then si >= ls
           else
             match pattern.[pi] with
+            | '\\' ->
+                pi + 1 < lp && si < ls && path.[si] = pattern.[pi + 1]
+                && go (pi + 2) (si + 1)
             | '*' ->
                 if pi + 1 < lp && pattern.[pi + 1] = '*' then
                   (* ** : any chars incl '/'; **/ also matches empty *)
@@ -795,16 +865,20 @@ let glob_match pattern path =
             | '?' -> si < ls && path.[si] <> '/' && go (pi + 1) (si + 1)
             | '[' -> (
                 let neg, start =
-                  if pi + 1 < lp && (pattern.[pi + 1] = '!' || pattern.[pi + 1] = '^')
-                  then (true, pi + 2)
+                  if pi + 1 < lp && pattern.[pi + 1] = '!' then
+                    (true, pi + 2)
                   else (false, pi + 1)
+                in
+                let scan_from =
+                  if start < lp && pattern.[start] = ']' then start + 1
+                  else start
                 in
                 let rec scan j =
                   if j >= lp then None
-                  else if pattern.[j] = ']' && j > start then Some j
+                  else if pattern.[j] = ']' then Some j
                   else scan (j + 1)
                 in
-                match scan start with
+                match scan scan_from with
                 | None -> si < ls && path.[si] = '[' && go (pi + 1) (si + 1)
                 | Some close ->
                     if si >= ls || path.[si] = '/' then false
@@ -865,9 +939,14 @@ let split_glob_pattern pattern ~cwd =
         in
         if glob = "" then None else Some (search_root, glob, absolute)
 
-(* expand_unreadable_globs: walk each search root (max_depth cap),
-   collect logical matches plus canonical symlink targets, sorted,
-   capped at MAX_UNREADABLE_GLOB_MATCHES with upstream wording. *)
+(* expand_unreadable_globs / expand_globs / glob_files:
+   group patterns by search root, walk each root (hidden and
+   ignored included, child symlinks not followed, regular
+   files only), collect logical matches plus canonical
+   symlink targets, component-order sorted, capped at
+   MAX_UNREADABLE_GLOB_MATCHES naming the search root.
+   Search-root inspection and walk errors are Fatal except
+   absent / non-directory roots, which have no matches. *)
 let expand_unreadable_globs ~patterns ~cwd ~max_depth =
   if patterns = [] || max_depth = Some 0 then Ok []
   else
@@ -885,61 +964,115 @@ let expand_unreadable_globs ~patterns ~cwd ~max_depth =
                       pattern with a non-root directory prefix"
                      pattern)
           | Some (root, _glob, absolute) -> (
-              match (try Some (Unix.stat root) with _ -> None) with
-              | Some st when st.Unix.st_kind = Unix.S_DIR ->
+              match
+                (try Ok (Unix.stat root)
+                 with Unix.Unix_error (e, _, _) -> Error e)
+              with
+              | Ok st when st.Unix.st_kind = Unix.S_DIR ->
                   by_root := (root, absolute) :: !by_root
-              | Some _ -> ()
-              | None -> ()))
+              | Ok _ -> ()
+              | Error (Unix.ENOENT | Unix.ENOTDIR) -> ()
+              | Error e ->
+                  error :=
+                    Some
+                      (Printf.sprintf
+                         "failed to inspect unreadable glob search root %s: \
+                          %s"
+                         root (Unix.error_message e))))
       patterns;
     match !error with
     | Some e -> Error e
     | None ->
         let found = ref [] in
-        let add p = if not (List.mem p !found) then found := p :: !found in
+        let add root p =
+          if not (List.mem p !found) then begin
+            found := p :: !found;
+            if List.length !found > max_unreadable_glob_matches then
+              error :=
+                Some
+                  (Printf.sprintf
+                     "unreadable glob expansion for %s matched more than %d \
+                      paths"
+                     root max_unreadable_glob_matches)
+          end
+        in
+        let has_symlinked_component path =
+          let rec go prefix = function
+            | [] -> false
+            | name :: rest ->
+                let current = join prefix name in
+                (try (Unix.lstat current).Unix.st_kind = Unix.S_LNK
+                 with _ -> false)
+                || go current rest
+          in
+          go "/"
+            (String.split_on_char '/' path
+             |> List.filter (fun c -> c <> "" && c <> "."))
+        in
         List.iter
           (fun (root, absolute_pattern) ->
+            let matches = ref 0 in
             let rec walk depth dir =
-              let entries =
-                try Array.to_list (Sys.readdir dir) with _ -> []
-              in
-              List.iter
-                (fun name ->
-                  let path = join dir name in
-                  if glob_match absolute_pattern path then begin
-                    add path;
-                    (try
-                       let canon = Unix.realpath path in
-                       if canon <> path then add canon
-                     with _ -> ())
-                  end;
-                  let depth_ok =
-                    match max_depth with
-                    | None -> true
-                    | Some d -> depth < d
-                  in
-                  if depth_ok && is_dir path then walk (depth + 1) path)
-                entries
+              if !error = None then
+                match
+                  (try Ok (Array.to_list (Sys.readdir dir))
+                   with Sys_error msg -> Error msg)
+                with
+                | Error msg ->
+                    error :=
+                      Some
+                        (Printf.sprintf
+                           "failed to enumerate unreadable glob paths under \
+                            %s: %s"
+                           root msg)
+                | Ok entries ->
+                    List.iter
+                      (fun name ->
+                        if !error = None then begin
+                          let path = join dir name in
+                          let kind =
+                            try
+                              Some (Unix.lstat path).Unix.st_kind
+                            with _ -> None
+                          in
+                          (match kind with
+                           | Some Unix.S_REG ->
+                               if glob_match absolute_pattern path then begin
+                                 if !matches = max_unreadable_glob_matches
+                                 then
+                                   error :=
+                                     Some
+                                       (Printf.sprintf
+                                          "unreadable glob expansion for %s \
+                                           matched more than %d paths"
+                                          root
+                                          max_unreadable_glob_matches)
+                                 else begin
+                                   incr matches;
+                                   add root path;
+                                   if has_symlinked_component path then
+                                     try
+                                       let canon = Unix.realpath path in
+                                       if canon <> path then add root canon
+                                     with _ -> ()
+                                 end
+                               end
+                           | Some Unix.S_DIR ->
+                               let depth_ok =
+                                 match max_depth with
+                                 | None -> true
+                                 | Some d -> depth < d
+                               in
+                               if depth_ok then walk (depth + 1) path
+                           | _ -> ())
+                        end)
+                      entries
             in
             walk 1 root)
           !by_root;
-        let sorted = List.sort String.compare !found in
-        if List.length sorted > max_unreadable_glob_matches then
-          Error
-            (Printf.sprintf
-               "unreadable glob expansion matched more than %d paths"
-               max_unreadable_glob_matches)
-        else Ok sorted
-
-(* mask_denial / append_existing_unreadable_path_args: an existing
-   unreadable path is hidden by an empty file mask (file) or a
-   read-only tmpfs (directory); a missing one by a synthetic mask. *)
-let unreadable_mask_mounts paths =
-  List.concat_map
-    (fun path ->
-      if is_dir path then
-        [ at (Tmpfs (Some 0o555)) path; at Remount_read_only path ]
-      else [ at File_mask path ])
-    paths
+        (match !error with
+         | Some e -> Error e
+         | None -> Ok (List.sort compare_path !found))
 
 (* ---- restricted-read planner (bwrap.rs create_filesystem_args,
    restricted branch): tmpfs root, scoped --ro-bind read roots
@@ -954,7 +1087,7 @@ let restricted_filesystem_mounts ~read_roots ~writable_roots
         mounts := !mounts @ [ at (Read (Path root)) root ])
     read_roots;
   let writable =
-    List.sort (fun a b -> String.compare a.root b.root) writable_roots
+    List.sort (fun a b -> compare_path a.root b.root) writable_roots
   in
   List.iter
     (fun wr ->
@@ -976,7 +1109,11 @@ let restricted_filesystem_mounts ~read_roots ~writable_roots
             else mounts := !mounts @ [ at Empty_file sub ])
         wr.read_only_subpaths)
     writable;
-  mounts := !mounts @ unreadable_mask_mounts unreadable_paths;
+  mounts :=
+    !mounts
+    @ unreadable_mask_mounts
+        ~writable_roots:(List.map (fun wr -> wr.root) writable)
+        unreadable_paths;
   if options.mask_wsl_interop then
     mounts := !mounts @ [ at (Tmpfs None) wsl_interop_dir ];
   if options.mask_wslg_distro then

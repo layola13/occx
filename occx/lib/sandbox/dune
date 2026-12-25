@@ -107,6 +107,7 @@
   codex_guardian_denial_enforcement_semantics
   codex_guardian_context_caps_image_budget_semantics
   codex_guardian_context_section_contributors_semantics
+  codex_linux_bwrap_filesystem_args_semantics
   codex_sandbox_negative_interception_probes)
  (libraries unix threads)
  (foreign_stubs

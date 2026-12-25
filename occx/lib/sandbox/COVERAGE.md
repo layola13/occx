@@ -7252,3 +7252,66 @@ or sandbox-probe code.  Build: TMPDIR=
 network-proxy 5, execpolicy parser/amend residual, mxc 2,
 linux bwrap.rs filesystem-arg helpers; guardian
 absent-by-name 0, plan-only 0.  No push (integrator).
+
+## Completeness deepening round 51: linux bwrap filesystem-arg helpers (2026-12-25)
+
+Census at e85d0619 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Guardian absent-by-name stays 0 (since
+round 43); this round clears the residual ledger's oldest
+entry, the linux-sandbox bwrap.rs filesystem-arg helpers,
+embodied semantic 1:1 under upstream names in
+codex_linux_bwrap_filesystem_args_semantics.ml (semantic name,
+1,879 lines): 58 bodies -- BwrapOptions::default,
+should_unshare_network, ProcAccess::mask,
+FileIdentity::from_metadata, SyntheticMountTarget surface (8),
+create_bwrap_command_args / create_full_filesystem_args /
+create_filesystem_args, MountPlanning::check_cancelled,
+verify_pin, opened_path, check_restriction_case, MountSources
+pin/finish_reads/last_covering/covering/file_type/mask_empty/
+bind/record/read_source/read_destination,
+validate_mount_source, finish_bind, expand_unreadable_globs /
+expand_globs / split_glob_pattern / glob_files, path_to_string,
+path_depth, canonical_target_if_symlinked_path,
+append_mount_target_parent_dir_args, check_mask_ancestors,
+plan_read_only_mount, append_read_only_subpath_args,
+mask_denial, validate_unreadable_root,
+append_existing_unreadable_path_args,
+is_within_allowed_write_paths, transient_empty_metadata_path,
+directory_is_empty, first_writable_symlink_component_in_path,
+find_first_non_existent_component, plus Rust path algebra
+(components/ancestors/starts_with/strip_prefix/component Ord,
+absolutize) and the globset matcher.  Host effects enter
+through an injected host record; 42 negative/constraint
+probes, all pass; platform_verified = false.
+
+Production deviations fixed, all found by adversarial probes:
+plan_read_only_mount masked the carveout itself for a missing
+chain where upstream masks the first missing component;
+validate_mount_source picked the first sorted denial where
+upstream finds the deepest denied ancestor; ProcAccess::mask
+rejected /proc/+<pid>/fd (Rust u32 parse accepts '+') and
+accepted overflowing pids; append_mount_target_parent_dir_args
+dropped ancestors when the anchor was not an ancestor
+(upstream take_while emits to the root) and emitted parent
+--dirs deepest-first where bwrap needs shallowest-first; path
+sorting was string order where PathBuf Ord is component order
+(/a/b before /a-b); unreadable directory masks used mode
+0o555 where upstream seals 0 (0o111 only with a writable
+descendant, whose parent --dirs are recreated before the
+seal); expand_unreadable_globs matched directories, followed
+child symlinks, swallowed search-root/walk errors, and dropped
+the search root from the cap wording (upstream: regular files
+only, follow_links false, Fatal); the managed-profile
+resolver dropped deny roots/globs entirely under a root write
+grant and swallowed glob-expansion errors -- fail-open, now
+the writable "/" root is synthesized with deny masks under it
+and expansion errors propagate.  ococ overlap registered
+only: no ococ bwrap mount planner.  Build: TMPDIR=
+~/workspace/.tmp-cache/sand51 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r51 selftest exe green; selftest
+450 checks, all pass (447 + 3 new), interception probes still
+blocked.  Remaining absent-by-name: network-proxy 5,
+execpolicy parser/amend residual, mxc 2; linux bwrap.rs
+filesystem-arg helpers cleared, guardian absent-by-name 0,
+plan-only 0.  No push (integrator).

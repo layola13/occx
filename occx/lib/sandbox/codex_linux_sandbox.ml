@@ -950,61 +950,91 @@ let resolve_permission_profile ~sandbox_policy_cwd profile_json =
                       e.entry_access = `Write && e.entry_path = Some "/")
                     resolved
                 in
-                if root_write then
-                  Ok
-                    { policy =
-                        (if network_access then Danger_full_access
-                         else
-                           External_sandbox
-                             { network_access = Restricted });
-                      filesystem_plan = None; implicit_tmpdir_root }
-                else
-                  let unreadable =
-                    List.filter_map
-                      (fun e ->
-                        if e.entry_access = `Deny then e.entry_path
-                        else None)
-                      resolved
-                  in
-                  let unreadable_globs =
-                    List.filter_map
-                      (fun e ->
-                        if e.entry_access = `Deny then e.entry_glob
-                        else None)
-                      resolved
-                  in
-                  let glob_masks =
-                    List.concat_map
-                      (fun pattern ->
-                        match
-                          Codex_bwrap.expand_unreadable_globs
-                            ~patterns:[ pattern ]
-                            ~cwd:sandbox_policy_cwd ~max_depth:None
-                        with
-                        | Ok paths -> paths
-                        | Error _ -> [])
-                      unreadable_globs
-                  in
-                  let policy =
-                    if writable = [] then
-                      Read_only { network_access }
+                let unreadable =
+                  List.filter_map
+                    (fun e ->
+                      if e.entry_access = `Deny then e.entry_path else None)
+                    resolved
+                in
+                let unreadable_globs =
+                  List.filter_map
+                    (fun e ->
+                      if e.entry_access = `Deny then e.entry_glob else None)
+                    resolved
+                in
+                (* Glob expansion errors are Fatal upstream
+                   (expand_globs); never fail open by dropping
+                   the deny masks. *)
+                let glob_masks =
+                  List.fold_left
+                    (fun acc pattern ->
+                      match acc with
+                      | Error _ as e -> e
+                      | Ok paths -> (
+                          match
+                            Codex_bwrap.expand_unreadable_globs
+                              ~patterns:[ pattern ]
+                              ~cwd:sandbox_policy_cwd ~max_depth:None
+                          with
+                          | Ok expanded -> Ok (paths @ expanded)
+                          | Error _ as e -> e))
+                    (Ok []) unreadable_globs
+                in
+                (match glob_masks with
+                | Error _ as e -> e
+                | Ok glob_masks ->
+                    let deny_paths = dedup_paths (unreadable @ glob_masks) in
+                    if root_write && deny_paths = [] then
+                      Ok
+                        { policy =
+                            (if network_access then Danger_full_access
+                             else
+                               External_sandbox
+                                 { network_access = Restricted });
+                          filesystem_plan = None; implicit_tmpdir_root }
+                    else if root_write then
+                      (* Full disk write with deny roots/globs
+                         still needs bwrap masks: upstream
+                         synthesizes the writable "/" root and
+                         masks the denials under it
+                         (create_bwrap_command_args /
+                         create_filesystem_plan). *)
+                      Ok
+                        { policy =
+                            (if network_access then Danger_full_access
+                             else
+                               External_sandbox
+                                 { network_access = Restricted });
+                          filesystem_plan =
+                            Some
+                              { Codex_bwrap.read_roots = None;
+                                writable_roots =
+                                  [ { root = "/";
+                                      read_only_subpaths = [];
+                                      protected_metadata_names = [];
+                                      protected_entries = [] } ];
+                                unreadable_paths = deny_paths };
+                          implicit_tmpdir_root }
                     else
-                      Workspace_write
-                        { writable_roots =
-                            List.map (fun wr -> wr.root) writable;
-                          network_access;
-                          exclude_tmpdir_env_var = true;
-                          exclude_slash_tmp = true }
-                  in
-                  Ok
-                    { policy;
-                      filesystem_plan =
-                        Some
-                          { Codex_bwrap.read_roots;
-                            writable_roots = writable;
-                            unreadable_paths =
-                              dedup_paths (unreadable @ glob_masks) };
-                      implicit_tmpdir_root }
+                      let policy =
+                        if writable = [] then
+                          Read_only { network_access }
+                        else
+                          Workspace_write
+                            { writable_roots =
+                                List.map (fun wr -> wr.root) writable;
+                              network_access;
+                              exclude_tmpdir_env_var = true;
+                              exclude_slash_tmp = true }
+                      in
+                      Ok
+                        { policy;
+                          filesystem_plan =
+                            Some
+                              { Codex_bwrap.read_roots;
+                                writable_roots = writable;
+                                unreadable_paths = deny_paths };
+                          implicit_tmpdir_root })
             | None ->
                 Error
                   "invalid permission profile JSON: missing field \
