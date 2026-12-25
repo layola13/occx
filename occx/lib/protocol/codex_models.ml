@@ -34,6 +34,71 @@ let image_detail_of_string = function
 let opt_image_detail j key =
   match J.opt_string j key with Some s -> image_detail_of_string s | None -> None
 
+(* Strict serde-form helpers (round 51 negative probes):
+   required fields may not be absent, Option fields may be
+   absent/null but a present wrong-typed value is an Error,
+   never a silent None / dropped element / exception. *)
+let ( >>= ) r f = match r with Ok v -> f v | Error e -> Error e
+
+let map_result f xs =
+  let rec go acc = function
+    | [] -> Ok (List.rev acc)
+    | x :: rest -> f x >>= fun v -> go (v :: acc) rest
+  in
+  go [] xs
+
+let type_error key expected =
+  Error ("invalid type for `" ^ key ^ "`, expected " ^ expected)
+
+let req_string_r j key =
+  match J.find key j with
+  | Some (J.String v) -> Ok v
+  | None -> Error ("missing field `" ^ key ^ "`")
+  | Some _ -> type_error key "a string"
+
+let opt_string_r j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.String v) -> Ok (Some v)
+  | Some _ -> type_error key "a string"
+
+let req_array_r j key =
+  match J.find key j with
+  | Some (J.Array xs) -> Ok xs
+  | None -> Error ("missing field `" ^ key ^ "`")
+  | Some _ -> type_error key "a sequence"
+
+let opt_array_r j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.Array xs) -> Ok (Some xs)
+  | Some _ -> type_error key "a sequence"
+
+let string_element = function
+  | J.String v -> Ok v
+  | _ -> Error "invalid type: expected a string element"
+
+let req_string_list_r j key = req_array_r j key >>= map_result string_element
+
+let opt_string_list_r j key =
+  opt_array_r j key >>= function
+  | None -> Ok None
+  | Some xs -> map_result string_element xs >>= fun ys -> Ok (Some ys)
+
+let opt_detail_r j =
+  match J.find "detail" j with
+  | None | Some J.Null -> Ok None
+  | Some (J.String v) -> (
+      match image_detail_of_string v with
+      | Some d -> Ok (Some d)
+      | None -> Error ("unknown variant `" ^ v ^ "` for `detail`"))
+  | Some _ -> type_error "detail" "a string"
+
+let req_field_r j key =
+  match J.find key j with
+  | Some v -> Ok v
+  | None -> Error ("missing field `" ^ key ^ "`")
+
 (* ImageReference / AudioReference (models.rs, untagged, flattened) *)
 type image_reference = Image_inline of string (* image_url *) | Image_file of string (* file_id *)
 type audio_reference = Audio_inline of string (* audio_url *) | Audio_file of string
@@ -113,23 +178,18 @@ let content_item_to_json = function
 
 let content_item_of_json j =
   match J.opt_string j "type" with
-  | Some "input_text" -> Ok (Input_text { text = J.req_string "content_item" j "text" })
-  | Some "input_image" -> (
-      match image_reference_of_json j with
-      | Ok image -> Ok (Input_image { image; detail = opt_image_detail j "detail" })
-      | Error e -> Error e)
-  | Some "input_audio" -> (
-      match audio_reference_of_json j with
-      | Ok audio -> Ok (Input_audio { audio })
-      | Error e -> Error e)
+  | Some "input_text" ->
+      req_string_r j "text" >>= fun text -> Ok (Input_text { text })
+  | Some "input_image" ->
+      image_reference_of_json j >>= fun image ->
+      opt_detail_r j >>= fun detail -> Ok (Input_image { image; detail })
+  | Some "input_audio" ->
+      audio_reference_of_json j >>= fun audio -> Ok (Input_audio { audio })
   | Some "output_text" ->
-      Ok
-        (Output_text
-           {
-             text = J.req_string "content_item" j "text";
-             annotations = J.opt_array j "annotations";
-             logprobs = J.opt_array j "logprobs";
-           })
+      req_string_r j "text" >>= fun text ->
+      opt_array_r j "annotations" >>= fun annotations ->
+      opt_array_r j "logprobs" >>= fun logprobs ->
+      Ok (Output_text { text; annotations; logprobs })
   | Some other -> Error (Printf.sprintf "unknown content item type: %s" other)
   | None -> Error "content_item: missing type"
 
@@ -150,11 +210,11 @@ let agent_content_to_json = function
 
 let agent_content_of_json j =
   match J.opt_string j "type" with
-  | Some "input_text" -> Ok (Agent_input_text { text = J.req_string "agent_content" j "text" })
+  | Some "input_text" ->
+      req_string_r j "text" >>= fun text -> Ok (Agent_input_text { text })
   | Some "encrypted_content" ->
-      Ok
-        (Agent_encrypted_content
-           { encrypted_content = J.req_string "agent_content" j "encrypted_content" })
+      req_string_r j "encrypted_content" >>= fun encrypted_content ->
+      Ok (Agent_encrypted_content { encrypted_content })
   | Some other -> Error (Printf.sprintf "unknown agent message content type: %s" other)
   | None -> Error "agent_content: missing type"
 
@@ -181,7 +241,8 @@ let reasoning_summary_item_to_json (Summary_text { text }) =
 
 let reasoning_summary_item_of_json j =
   match J.opt_string j "type" with
-  | Some "summary_text" -> Ok (Summary_text { text = J.req_string "reasoning_summary" j "text" })
+  | Some "summary_text" ->
+      req_string_r j "text" >>= fun text -> Ok (Summary_text { text })
   | Some other -> Error (Printf.sprintf "unknown reasoning summary type: %s" other)
   | None -> Error "reasoning_summary: missing type"
 
@@ -194,8 +255,9 @@ let reasoning_content_item_to_json = function
 let reasoning_content_item_of_json j =
   match J.opt_string j "type" with
   | Some "reasoning_text" ->
-      Ok (Reasoning_text { text = J.req_string "reasoning_content" j "text" })
-  | Some "text" -> Ok (Reasoning_plain_text { text = J.req_string "reasoning_content" j "text" })
+      req_string_r j "text" >>= fun text -> Ok (Reasoning_text { text })
+  | Some "text" ->
+      req_string_r j "text" >>= fun text -> Ok (Reasoning_plain_text { text })
   | Some other -> Error (Printf.sprintf "unknown reasoning content type: %s" other)
   | None -> Error "reasoning_content: missing type"
 
@@ -244,21 +306,29 @@ let local_shell_action_to_json (Local_shell_exec a) =
 let local_shell_action_of_json j =
   match J.opt_string j "type" with
   | Some "exec" ->
-      let env =
-        match J.find "env" j with
-        | Some (J.Object pairs) ->
-            Some (List.filter_map (fun (k, v) -> J.opt (fun s -> (k, s)) (J.as_string v)) pairs)
-        | _ -> None
-      in
+      req_string_list_r j "command" >>= fun command ->
+      (match J.find "timeout_ms" j with
+       | None | Some J.Null -> Ok None
+       | Some (J.Number n)
+         when n <> "" && String.for_all (fun c -> c >= '0' && c <= '9') n -> (
+           try Ok (Some (Int64.of_string n))
+           with _ -> type_error "timeout_ms" "an unsigned 64-bit integer")
+       | Some _ -> type_error "timeout_ms" "an unsigned 64-bit integer")
+      >>= fun timeout_ms ->
+      opt_string_r j "working_directory" >>= fun working_directory ->
+      (match J.find "env" j with
+       | None | Some J.Null -> Ok None
+       | Some (J.Object pairs) ->
+           map_result
+             (fun (k, v) -> string_element v >>= fun s -> Ok (k, s))
+             pairs
+           >>= fun pairs -> Ok (Some pairs)
+       | Some _ -> type_error "env" "a map")
+      >>= fun env ->
+      opt_string_r j "user" >>= fun user ->
       Ok
         (Local_shell_exec
-           {
-             command = J.string_list j "command";
-             timeout_ms = J.opt_int64 j "timeout_ms";
-             working_directory = J.opt_string j "working_directory";
-             env;
-             user = J.opt_string j "user";
-           })
+           { command; timeout_ms; working_directory; env; user })
   | Some other -> Error (Printf.sprintf "unknown local shell action type: %s" other)
   | None -> Error "local_shell_action: missing type"
 
@@ -293,18 +363,15 @@ let web_search_action_to_json = function
 let web_search_action_of_json j =
   match J.opt_string j "type" with
   | Some "search" ->
-      Ok
-        (Web_search
-           {
-             query = J.opt_string j "query";
-             queries =
-               (match J.opt_array j "queries" with
-                | None -> None
-                | Some xs -> Some (List.filter_map J.as_string xs));
-           })
-  | Some "open_page" -> Ok (Web_open_page { url = J.opt_string j "url" })
+      opt_string_r j "query" >>= fun query ->
+      opt_string_list_r j "queries" >>= fun queries ->
+      Ok (Web_search { query; queries })
+  | Some "open_page" ->
+      opt_string_r j "url" >>= fun url -> Ok (Web_open_page { url })
   | Some "find_in_page" ->
-      Ok (Web_find_in_page { url = J.opt_string j "url"; pattern = J.opt_string j "pattern" })
+      opt_string_r j "url" >>= fun url ->
+      opt_string_r j "pattern" >>= fun pattern ->
+      Ok (Web_find_in_page { url; pattern })
   | Some _unknown_future_tag -> Ok Web_other
   | None -> Error "web_search_action: missing field `type`"
 
@@ -336,19 +403,16 @@ let fco_item_to_json = function
 
 let fco_item_of_json j =
   match J.opt_string j "type" with
-  | Some "input_text" -> Ok (Fco_input_text { text = J.req_string "fco_item" j "text" })
-  | Some "input_image" -> (
-      match image_reference_of_json j with
-      | Ok image -> Ok (Fco_input_image { image; detail = opt_image_detail j "detail" })
-      | Error e -> Error e)
-  | Some "input_audio" -> (
-      match audio_reference_of_json j with
-      | Ok audio -> Ok (Fco_input_audio { audio })
-      | Error e -> Error e)
+  | Some "input_text" ->
+      req_string_r j "text" >>= fun text -> Ok (Fco_input_text { text })
+  | Some "input_image" ->
+      image_reference_of_json j >>= fun image ->
+      opt_detail_r j >>= fun detail -> Ok (Fco_input_image { image; detail })
+  | Some "input_audio" ->
+      audio_reference_of_json j >>= fun audio -> Ok (Fco_input_audio { audio })
   | Some "encrypted_content" ->
-      Ok
-        (Fco_encrypted_content
-           { encrypted_content = J.req_string "fco_item" j "encrypted_content" })
+      req_string_r j "encrypted_content" >>= fun encrypted_content ->
+      Ok (Fco_encrypted_content { encrypted_content })
   | Some other -> Error (Printf.sprintf "unknown function call output content type: %s" other)
   | None -> Error "fco_item: missing type"
 
@@ -424,17 +488,20 @@ let base_instructions_to_json bi =
     ]
 
 let base_instructions_of_json j =
-  let provenance =
-    match J.find "provenance" j with
-    | Some p -> (
-        match J.opt_string p "type" with
-        | Some "custom" -> Some Provenance_custom
-        | Some "model" ->
-            Some (Provenance_model { model = Option.value (J.opt_string p "model") ~default:"" })
-        | _ -> None)
-    | None -> None
-  in
-  Ok { text = J.req_string "base_instructions" j "text"; provenance }
+  req_string_r j "text" >>= fun text ->
+  (match J.find "provenance" j with
+   | None | Some J.Null -> Ok None
+   | Some (J.Object _ as p) -> (
+       match J.opt_string p "type" with
+       | Some "custom" -> Ok (Some Provenance_custom)
+       | Some "model" ->
+           req_string_r p "model" >>= fun model ->
+           Ok (Some (Provenance_model { model }))
+       | Some other ->
+           Error ("unknown variant `" ^ other ^ "` for `provenance`")
+       | None -> Error "missing field `type` for `provenance`")
+   | Some _ -> type_error "provenance" "a struct")
+  >>= fun provenance -> Ok { text; provenance }
 
 
 (* ---- Depth: permissions entry types (protocol/src/permissions.rs) ---- *)
@@ -1167,37 +1234,63 @@ let passthrough_to_json p =
          p.pt_executed_tool_calls);
       ("tool_calls_complete", J.opt J.bool p.pt_tool_calls_complete) ]
 
+(* turn_id / create_time carry no DefaultOnError upstream,
+   so a wrong-typed value fails the whole item; the
+   content_* fields degrade to None. The plain wrapper
+   keeps the legacy event-caller behaviour of degrading
+   the two strict fields to None instead of failing. *)
+let passthrough_of_json_result j =
+  opt_string_r j "turn_id" >>= fun pt_turn_id ->
+  (match J.find "create_time" j with
+   | None | Some J.Null -> Ok None
+   | Some (J.Number n) -> Ok (Some n)
+   | Some _ -> type_error "create_time" "a number")
+  >>= fun pt_create_time ->
+  Ok
+    { pt_turn_id;
+      pt_create_time;
+      (* Option<u64> with DefaultOnError: negative, fractional,
+         non-number and overflowing values degrade to None rather
+         than preventing the item from loading. *)
+      pt_content_token_count =
+        (match J.find "content_token_count" j with
+         | Some (J.Number n)
+           when n <> ""
+                && String.for_all (fun c -> c >= '0' && c <= '9') n -> (
+             try Some (Int64.of_string n) with _ -> None)
+         | Some (J.Number "-0") -> Some 0L
+         | _ -> None);
+      pt_content_item_kinds =
+        (match J.opt_array j "content_item_kinds" with
+         | None -> None
+         | Some xs ->
+             let ss = List.filter_map J.as_string xs in
+             if List.length ss = List.length xs then Some ss else None);
+      pt_content_item_metadata =
+        (match J.opt_array j "content_item_metadata" with
+         | None -> None
+         | Some xs -> Some (List.map content_item_metadata_of_json xs));
+      (* skip_deserializing: rollout reloads cannot fake host records *)
+      pt_cell_id = None;
+      pt_executed_tool_calls = None;
+      pt_tool_calls_complete = None }
+
 let passthrough_of_json j =
-  (* DefaultOnError fields degrade to None on malformed input upstream *)
-  { pt_turn_id = J.opt_string j "turn_id";
-    pt_create_time =
-      (match J.find "create_time" j with
-       | Some (J.Number n) -> Some n | _ -> None);
-    (* Option<u64> with DefaultOnError: negative, fractional,
-       non-number and overflowing values degrade to None rather
-       than preventing the item from loading. *)
-    pt_content_token_count =
-      (match J.find "content_token_count" j with
-       | Some (J.Number n)
-         when n <> ""
-              && String.for_all (fun c -> c >= '0' && c <= '9') n -> (
-           try Some (Int64.of_string n) with _ -> None)
-       | Some (J.Number "-0") -> Some 0L
-       | _ -> None);
-    pt_content_item_kinds =
-      (match J.opt_array j "content_item_kinds" with
-       | None -> None
-       | Some xs ->
-           let ss = List.filter_map J.as_string xs in
-           if List.length ss = List.length xs then Some ss else None);
-    pt_content_item_metadata =
-      (match J.opt_array j "content_item_metadata" with
-       | None -> None
-       | Some xs -> Some (List.map content_item_metadata_of_json xs));
-    (* skip_deserializing: rollout reloads cannot fake host records *)
-    pt_cell_id = None;
-    pt_executed_tool_calls = None;
-    pt_tool_calls_complete = None }
+  match passthrough_of_json_result j with
+  | Ok p -> p
+  | Error _ -> (
+      let stripped =
+        J.Object
+          (match j with
+           | J.Object fs ->
+               List.filter
+                 (fun (k, _) -> k <> "turn_id" && k <> "create_time")
+                 fs
+           | _ -> [])
+      in
+      match passthrough_of_json_result stripped with
+      | Ok p -> p
+      | Error _ -> passthrough_default)
 
 let passthrough_set_turn_id_if_missing p turn_id =
   if turn_id = "" then p
@@ -1225,9 +1318,9 @@ let configuration_reasoning_to_json r =
   J.obj [ ("effort", J.some (J.String r.reasoning_effort)) ]
 
 let configuration_reasoning_of_json j =
-  match J.opt_string j "effort" with
-  | Some e -> Ok { reasoning_effort = e }
-  | None -> Error "configuration_reasoning: missing field `effort`"
+  req_string_r j "effort" >>= fun effort ->
+  if effort = "" then Error "reasoning_effort must not be empty"
+  else Ok { reasoning_effort = effort }
 
 (* PermissionProfile (models.rs, tag="type", snake_case):
    managed { file_system, network } | disabled | external { network }.
@@ -1691,15 +1784,6 @@ let response_item_to_json = function
         ]
   | Other_item raw -> raw
 
-let ( >>= ) r f = match r with Ok v -> f v | Error e -> Error e
-
-let map_result f xs =
-  let rec go acc = function
-    | [] -> Ok (List.rev acc)
-    | x :: rest -> f x >>= fun v -> go (v :: acc) rest
-  in
-  go [] xs
-
 let response_item_of_json j =
   (* OptionalWireItemId (response_item_id.rs): the raw wire
      id is a plain string or null/absent; the structured
@@ -1733,204 +1817,173 @@ let response_item_of_json j =
   if wire_id_invalid then
     Error "invalid type: map, expected a string for field `id`"
   else
-  let passthrough =
+  let passthrough_r =
     match J.find "internal_chat_message_metadata_passthrough" j with
-    | Some (J.Object _ as v) -> Some (passthrough_of_json v)
-    | _ -> None
+    | None | Some J.Null -> Ok None
+    | Some (J.Object _ as v) ->
+        passthrough_of_json_result v >>= fun p -> Ok (Some p)
+    | Some _ ->
+        type_error "internal_chat_message_metadata_passthrough" "a struct"
   in
-  match J.opt_string j "type" with
-  | Some "additional_tools" ->
-      Ok
-        (Additional_tools
-           {
-             id = J.opt_string j "id";
-             role = J.req_string "response_item" j "role";
-             tools = J.array_or j "tools";
-           })
-  | Some "message" ->
-      map_result content_item_of_json (J.array_or j "content") >>= fun content ->
-      Ok
-        (Message
-           {
-             encrypted_content = J.opt_string j "encrypted_content";
-             status = J.opt_string j "status";
-             id = J.opt_string j "id";
-             role = J.req_string "response_item" j "role";
-             content;
-             phase =
-               (match J.opt_string j "phase" with
-                | Some s -> message_phase_of_string s
-                | None -> None);
-             passthrough;
-           })
-  | Some "agent_message" ->
-      map_result agent_content_of_json (J.array_or j "content") >>= fun content ->
-      Ok
-        (Agent_message
-           {
-             id = J.opt_string j "id";
-             author = J.req_string "response_item" j "author";
-             recipient = J.req_string "response_item" j "recipient";
-             content;
-             passthrough;
-           })
-  | Some "reasoning" ->
-      map_result reasoning_summary_item_of_json (J.array_or j "summary")
-      >>= fun summary ->
-      (match J.opt_array j "content" with
-       | None -> Ok None
-       | Some xs -> map_result reasoning_content_item_of_json xs >>= fun ys -> Ok (Some ys))
-      >>= fun content ->
-      Ok
-        (Reasoning
-           {
-             id = J.opt_string j "id";
-             summary;
-             content;
-             encrypted_content = J.opt_string j "encrypted_content";
-             passthrough;
-           })
-  | Some "local_shell_call" ->
-      local_shell_status_of_string (J.req_string "response_item" j "status")
-      >>= fun status ->
-      local_shell_action_of_json (J.field "response_item" j "action") >>= fun action ->
-      Ok
-        (Local_shell_call
-           {
-             encrypted_content = J.opt_string j "encrypted_content";
-             id = J.opt_string j "id";
-             call_id = J.opt_string j "call_id";
-             status;
-             action;
-             passthrough;
-           })
-  | Some "function_call" ->
-      Ok
-        (Function_call
-           {
-             encrypted_content = J.opt_string j "encrypted_content";
-             status = J.opt_string j "status";
-             id = J.opt_string j "id";
-             name = J.req_string "response_item" j "name";
-             namespace = J.opt_string j "namespace";
-             arguments = J.req_string "response_item" j "arguments";
-             encrypted_function_args =
-               (match J.opt_array j "encrypted_function_args" with
-                | None -> None
-                | Some xs -> Some (List.filter_map J.as_string xs));
-             call_id = J.req_string "response_item" j "call_id";
-             passthrough;
-           })
-  | Some "tool_search_call" ->
-      Ok
-        (Tool_search_call
-           {
-             encrypted_content = J.opt_string j "encrypted_content";
-             id = J.opt_string j "id";
-             call_id = J.opt_string j "call_id";
-             status = J.opt_string j "status";
-             execution = J.req_string "response_item" j "execution";
-             arguments = Option.value (J.find "arguments" j) ~default:J.Null;
-             passthrough;
-           })
-  | Some "function_call_output" ->
-      fco_payload_of_json (J.field "response_item" j "output") >>= fun output ->
-      Ok
-        (Function_call_output
-           {
-             id = J.opt_string j "id";
-             call_id = J.opt_string j "call_id";
-             name = J.opt_string j "name";
-             namespace = J.opt_string j "namespace";
-             output;
-             passthrough;
-           })
-  | Some "custom_tool_call" ->
-      Ok
-        (Custom_tool_call
-           {
-             encrypted_content = J.opt_string j "encrypted_content";
-             id = J.opt_string j "id";
-             status = J.opt_string j "status";
-             call_id = J.req_string "response_item" j "call_id";
-             name = J.req_string "response_item" j "name";
-             namespace = J.opt_string j "namespace";
-             input = J.req_string "response_item" j "input";
-             passthrough;
-           })
-  | Some "custom_tool_call_output" ->
-      fco_payload_of_json (J.field "response_item" j "output") >>= fun output ->
-      Ok
-        (Custom_tool_call_output
-           {
-             id = J.opt_string j "id";
-             call_id = J.req_string "response_item" j "call_id";
-             name = J.opt_string j "name";
-             output;
-             passthrough;
-           })
-  | Some "tool_search_output" ->
-      Ok
-        (Tool_search_output
-           {
-             id = J.opt_string j "id";
-             call_id = J.opt_string j "call_id";
-             status = J.req_string "response_item" j "status";
-             execution = J.req_string "response_item" j "execution";
-             tools = J.array_or j "tools";
-             passthrough;
-           })
-  | Some "web_search_call" ->
-      Ok
-        (Web_search_call
-           {
-             encrypted_content = J.opt_string j "encrypted_content";
-             id = J.opt_string j "id";
-             status = J.opt_string j "status";
-             action =
-               (match J.find "action" j with
-                | None | Some J.Null -> None
-                | Some a -> (
-                    match web_search_action_of_json a with Ok v -> Some v | Error _ -> None));
-             passthrough;
-           })
-  | Some "image_generation_call" ->
-      Ok
-        (Image_generation_call
-           {
-             encrypted_content = J.opt_string j "encrypted_content";
-             id = J.opt_string j "id";
-             status = J.req_string "response_item" j "status";
-             revised_prompt = J.opt_string j "revised_prompt";
-             result = J.req_string "response_item" j "result";
-             passthrough;
-           })
-  | Some ("compaction" | "compaction_summary") ->
-      Ok
-        (Compaction
-           {
-             id = J.opt_string j "id";
-             encrypted_content = J.req_string "response_item" j "encrypted_content";
-             passthrough;
-           })
-  | Some "configuration_update" ->
-      (match J.find "reasoning" j with
-       | Some r ->
-           (match configuration_reasoning_of_json r with
-            | Ok reasoning -> Ok (Configuration_update { reasoning })
-            | Error e -> Error e)
-       | None -> Error "configuration_update: missing field `reasoning`")
-  | Some "compaction_trigger" -> Ok Compaction_trigger
-  | Some "context_compaction" ->
-      Ok
-        (Context_compaction
-           {
-             id = J.opt_string j "id";
-             encrypted_content = J.opt_string j "encrypted_content";
-             passthrough;
-           })
-  | Some _ -> Ok (Other_item j)
-  | None -> Error "response_item: missing type"
+  match passthrough_r with
+  | Error e -> Error e
+  | Ok passthrough -> (
+      match J.opt_string j "type" with
+      | Some "additional_tools" ->
+          req_string_r j "role" >>= fun role ->
+          req_array_r j "tools" >>= fun tools ->
+          Ok (Additional_tools { id = J.opt_string j "id"; role; tools })
+      | Some "message" ->
+          req_array_r j "content" >>= map_result content_item_of_json
+          >>= fun content ->
+          req_string_r j "role" >>= fun role ->
+          opt_string_r j "encrypted_content" >>= fun encrypted_content ->
+          opt_string_r j "status" >>= fun status ->
+          opt_string_r j "phase" >>= fun phase_s ->
+          (match phase_s with
+           | None -> Ok None
+           | Some v -> (
+               match message_phase_of_string v with
+               | Some ph -> Ok (Some ph)
+               | None -> Error ("unknown variant `" ^ v ^ "` for `phase`")))
+          >>= fun phase ->
+          Ok
+            (Message
+               { encrypted_content; status; id = J.opt_string j "id";
+                 role; content; phase; passthrough })
+      | Some "agent_message" ->
+          req_array_r j "content" >>= map_result agent_content_of_json
+          >>= fun content ->
+          req_string_r j "author" >>= fun author ->
+          req_string_r j "recipient" >>= fun recipient ->
+          Ok
+            (Agent_message
+               { id = J.opt_string j "id"; author; recipient; content;
+                 passthrough })
+      | Some "reasoning" ->
+          req_array_r j "summary"
+          >>= map_result reasoning_summary_item_of_json >>= fun summary ->
+          opt_array_r j "content" >>= fun content_xs ->
+          (match content_xs with
+           | None -> Ok None
+           | Some xs ->
+               map_result reasoning_content_item_of_json xs >>= fun ys ->
+               Ok (Some ys))
+          >>= fun content ->
+          opt_string_r j "encrypted_content" >>= fun encrypted_content ->
+          Ok
+            (Reasoning
+               { id = J.opt_string j "id"; summary; content;
+                 encrypted_content; passthrough })
+      | Some "local_shell_call" ->
+          req_string_r j "status" >>= local_shell_status_of_string
+          >>= fun status ->
+          req_field_r j "action" >>= local_shell_action_of_json
+          >>= fun action ->
+          opt_string_r j "encrypted_content" >>= fun encrypted_content ->
+          opt_string_r j "call_id" >>= fun call_id ->
+          Ok
+            (Local_shell_call
+               { encrypted_content; id = J.opt_string j "id"; call_id;
+                 status; action; passthrough })
+      | Some "function_call" ->
+          req_string_r j "name" >>= fun name ->
+          req_string_r j "arguments" >>= fun arguments ->
+          req_string_r j "call_id" >>= fun call_id ->
+          opt_string_r j "encrypted_content" >>= fun encrypted_content ->
+          opt_string_r j "status" >>= fun status ->
+          opt_string_r j "namespace" >>= fun namespace ->
+          opt_string_list_r j "encrypted_function_args"
+          >>= fun encrypted_function_args ->
+          Ok
+            (Function_call
+               { encrypted_content; status; id = J.opt_string j "id";
+                 name; namespace; arguments; encrypted_function_args;
+                 call_id; passthrough })
+      | Some "tool_search_call" ->
+          req_string_r j "execution" >>= fun execution ->
+          req_field_r j "arguments" >>= fun arguments ->
+          opt_string_r j "encrypted_content" >>= fun encrypted_content ->
+          opt_string_r j "call_id" >>= fun call_id ->
+          opt_string_r j "status" >>= fun status ->
+          Ok
+            (Tool_search_call
+               { encrypted_content; id = J.opt_string j "id"; call_id;
+                 status; execution; arguments; passthrough })
+      | Some "function_call_output" ->
+          req_field_r j "output" >>= fco_payload_of_json >>= fun output ->
+          opt_string_r j "call_id" >>= fun call_id ->
+          opt_string_r j "name" >>= fun name ->
+          opt_string_r j "namespace" >>= fun namespace ->
+          Ok
+            (Function_call_output
+               { id = J.opt_string j "id"; call_id; name; namespace;
+                 output; passthrough })
+      | Some "custom_tool_call" ->
+          req_string_r j "call_id" >>= fun call_id ->
+          req_string_r j "name" >>= fun name ->
+          req_string_r j "input" >>= fun input ->
+          opt_string_r j "encrypted_content" >>= fun encrypted_content ->
+          opt_string_r j "status" >>= fun status ->
+          opt_string_r j "namespace" >>= fun namespace ->
+          Ok
+            (Custom_tool_call
+               { encrypted_content; id = J.opt_string j "id"; status;
+                 call_id; name; namespace; input; passthrough })
+      | Some "custom_tool_call_output" ->
+          req_string_r j "call_id" >>= fun call_id ->
+          req_field_r j "output" >>= fco_payload_of_json >>= fun output ->
+          opt_string_r j "name" >>= fun name ->
+          Ok
+            (Custom_tool_call_output
+               { id = J.opt_string j "id"; call_id; name; output;
+                 passthrough })
+      | Some "tool_search_output" ->
+          req_string_r j "status" >>= fun status ->
+          req_string_r j "execution" >>= fun execution ->
+          req_array_r j "tools" >>= fun tools ->
+          opt_string_r j "call_id" >>= fun call_id ->
+          Ok
+            (Tool_search_output
+               { id = J.opt_string j "id"; call_id; status; execution;
+                 tools; passthrough })
+      | Some "web_search_call" ->
+          opt_string_r j "encrypted_content" >>= fun encrypted_content ->
+          opt_string_r j "status" >>= fun status ->
+          (match J.find "action" j with
+           | None | Some J.Null -> Ok None
+           | Some a ->
+               web_search_action_of_json a >>= fun v -> Ok (Some v))
+          >>= fun action ->
+          Ok
+            (Web_search_call
+               { encrypted_content; id = J.opt_string j "id"; status;
+                 action; passthrough })
+      | Some "image_generation_call" ->
+          req_string_r j "status" >>= fun status ->
+          req_string_r j "result" >>= fun result ->
+          opt_string_r j "encrypted_content" >>= fun encrypted_content ->
+          opt_string_r j "revised_prompt" >>= fun revised_prompt ->
+          Ok
+            (Image_generation_call
+               { encrypted_content; id = J.opt_string j "id"; status;
+                 revised_prompt; result; passthrough })
+      | Some ("compaction" | "compaction_summary") ->
+          req_string_r j "encrypted_content" >>= fun encrypted_content ->
+          Ok
+            (Compaction
+               { id = J.opt_string j "id"; encrypted_content; passthrough })
+      | Some "configuration_update" ->
+          req_field_r j "reasoning" >>= configuration_reasoning_of_json
+          >>= fun reasoning -> Ok (Configuration_update { reasoning })
+      | Some "compaction_trigger" -> Ok Compaction_trigger
+      | Some "context_compaction" ->
+          opt_string_r j "encrypted_content" >>= fun encrypted_content ->
+          Ok
+            (Context_compaction
+               { id = J.opt_string j "id"; encrypted_content; passthrough })
+      | Some _ -> Ok (Other_item j)
+      | None -> Error "response_item: missing type")
 
 (* UserInput (user_input.rs, tag="type", snake_case) *)
 let max_user_input_text_chars = 1 lsl 20
@@ -1958,13 +2011,32 @@ let text_element_to_json te =
         J.some (match te.placeholder with None -> J.Null | Some s -> J.String s) );
     ]
 
+let text_element_of_json_result j =
+  req_field_r j "byte_range" >>= fun range ->
+  (match range with
+   | J.Object _ -> Ok ()
+   | _ -> type_error "byte_range" "a struct")
+  >>= fun () ->
+  let usize key =
+    match J.find key range with
+    | Some (J.Number n)
+      when n <> "" && String.for_all (fun c -> c >= '0' && c <= '9') n -> (
+        try Ok (Int64.to_int (Int64.of_string n))
+        with _ -> type_error key "an unsigned integer")
+    | None -> Error ("missing field `" ^ key ^ "`")
+    | Some _ -> type_error key "an unsigned integer"
+  in
+  usize "start" >>= fun start ->
+  usize "end" >>= fun end_ ->
+  opt_string_r j "placeholder" >>= fun placeholder ->
+  Ok { start; end_; placeholder }
+
+(* Legacy event-caller wrapper: degrades to a zero range
+   instead of failing the enclosing event. *)
 let text_element_of_json j =
-  let range = Option.value (J.find "byte_range" j) ~default:(J.Object []) in
-  {
-    start = Int64.to_int (J.int64_or range "start" 0L);
-    end_ = Int64.to_int (J.int64_or range "end" 0L);
-    placeholder = J.opt_string j "placeholder";
-  }
+  match text_element_of_json_result j with
+  | Ok te -> te
+  | Error _ -> { start = 0; end_ = 0; placeholder = J.opt_string j "placeholder" }
 
 let user_input_to_json = function
   | User_text { text; text_elements } ->
@@ -2009,42 +2081,28 @@ let user_input_to_json = function
 let user_input_of_json j =
   match J.opt_string j "type" with
   | Some "text" ->
-      Ok
-        (User_text
-           {
-             text = J.req_string "user_input" j "text";
-             text_elements = List.map text_element_of_json (J.array_or j "text_elements");
-           })
-  | Some "image" -> (
-      match image_reference_of_json j with
-      | Ok image -> Ok (User_image { image; detail = opt_image_detail j "detail" })
-      | Error e -> Error e)
+      req_string_r j "text" >>= fun text ->
+      (match J.find "text_elements" j with
+       | None -> Ok []
+       | Some (J.Array xs) -> map_result text_element_of_json_result xs
+       | Some _ -> type_error "text_elements" "a sequence")
+      >>= fun text_elements -> Ok (User_text { text; text_elements })
+  | Some "image" ->
+      image_reference_of_json j >>= fun image ->
+      opt_detail_r j >>= fun detail -> Ok (User_image { image; detail })
   | Some "local_image" ->
-      Ok
-        (User_local_image
-           {
-             path = J.req_string "user_input" j "path";
-             detail = opt_image_detail j "detail";
-           })
-  | Some "audio" -> (
-      match audio_reference_of_json j with
-      | Ok audio -> Ok (User_audio { audio })
-      | Error e -> Error e)
-  | Some "local_audio" -> Ok (User_local_audio { path = J.req_string "user_input" j "path" })
+      req_string_r j "path" >>= fun path ->
+      opt_detail_r j >>= fun detail -> Ok (User_local_image { path; detail })
+  | Some "audio" ->
+      audio_reference_of_json j >>= fun audio -> Ok (User_audio { audio })
+  | Some "local_audio" ->
+      req_string_r j "path" >>= fun path -> Ok (User_local_audio { path })
   | Some "skill" ->
-      Ok
-        (User_skill
-           {
-             name = J.req_string "user_input" j "name";
-             path = J.req_string "user_input" j "path";
-           })
+      req_string_r j "name" >>= fun name ->
+      req_string_r j "path" >>= fun path -> Ok (User_skill { name; path })
   | Some "mention" ->
-      Ok
-        (User_mention
-           {
-             name = J.req_string "user_input" j "name";
-             path = J.req_string "user_input" j "path";
-           })
+      req_string_r j "name" >>= fun name ->
+      req_string_r j "path" >>= fun path -> Ok (User_mention { name; path })
   | Some other -> Error (Printf.sprintf "unknown user input type: %s" other)
   | None -> Error "user_input: missing type"
 

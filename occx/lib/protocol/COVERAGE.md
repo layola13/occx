@@ -9325,3 +9325,46 @@ passed" (+41 over round 49's 2,568; first pre-fix run
 CPU-starved by concurrent tracks, about eight minutes
 wall each). Remaining primary body occurrences 0
 (unchanged).
+
+Round 51 (constraint negative probes extended to the
+models / response-item / user-input wire; primary
+occurrence already 0, unchanged): 35 new adversarial
+probes (167 total) over ContentItem detail/annotations/
+logprobs, agent/reasoning text, LocalShellAction command/
+timeout_ms/env/working_directory/user, WebSearchAction
+query/queries/url/pattern (unknown tag stays Other,
+serde(other) control), BaseInstructions provenance,
+every ResponseItem variant's required Vec/String fields
+and wrong-typed Option fields (message phase, reasoning
+summary/content, encrypted_function_args, tool-search
+arguments, function/custom output, web-search action,
+compaction, configuration-update empty effort,
+passthrough turn_id/create_time which carry no
+DefaultOnError upstream), UserInput text_elements/
+TextElement byte_range/placeholder and detail, and FCO
+detail. First run: 2,611 ok / 33 FAIL (the 2 controls
+passed), all 33 real deviations in codex_models.ml,
+verified against upstream models.rs / user_input.rs:
+required fields defaulted to empty/Null or raised
+exceptions instead of Error, wrong-typed Option fields
+silently cleared to None, non-string list elements and
+env values dropped, near-miss detail/phase/provenance
+spellings cleared, negative/fractional timeout_ms and
+byte ranges accepted or zeroed, malformed passthrough
+and web-search action dropped. All now strict
+serde-form errors via shared req/opt result helpers in
+codex_models.ml; passthrough_of_json and
+text_element_of_json keep legacy degrading wrappers for
+event callers, with strict *_result forms used by
+response_item_of_json / user_input_of_json. ococ
+overlap registered only; nothing reused.
+
+Selftest round 51: TMPDIR=~/workspace/.tmp-cache/
+proto51 dune build -j 2 --build-dir
+~/workspace/.tmp-cache/proto51/build occx/lib/
+protocol/codex_protocol_selfcheck.exe clean; full
+protocol selfcheck: 2,644 ok, 0 FAIL, "all self-checks
+passed" (+35 over round 50's 2,609; first pre-fix run
+2,611 ok / 33 FAIL, exactly the deviations above; runs
+CPU-starved by concurrent tracks). Remaining primary
+body occurrences 0 (unchanged).

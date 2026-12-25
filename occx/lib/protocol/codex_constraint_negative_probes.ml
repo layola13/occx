@@ -1,4 +1,4 @@
-(* Protocol rounds 48-50: correctness negative probes +
+(* Protocol rounds 48-51: correctness negative probes +
    wiring-reachability audit for constraint-shaped surface
    (permissions / sandbox / override parameters / protocol
    validation). Primary occurrence census is complete, so
@@ -1175,6 +1175,416 @@ let checks =
                  ("cmd", J.String "rg x");
                  ("query", J.Number "7") ])) );
 
+    (* ---- round 51: models / response-item / user-input
+       wire strictness (models.rs, user_input.rs). Option
+       fields may be absent or null upstream, but a present
+       wrong-typed value is a serde error; required Vec /
+       String fields may not be absent; no exception may
+       escape instead of Error. ---- *)
+    ( "content image rejects near-miss and non-string detail",
+      is_error_safe (fun () ->
+          Models.content_item_of_json
+            (obj
+               [ ("type", J.String "input_image");
+                 ("image_url", J.String "data:x");
+                 ("detail", J.String "highh") ]))
+      && is_error_safe (fun () ->
+             Models.content_item_of_json
+               (obj
+                  [ ("type", J.String "input_image");
+                    ("file_id", J.String "f1");
+                    ("detail", J.Number "7") ])) );
+    ( "content output text rejects non-array annotations logprobs",
+      is_error_safe (fun () ->
+          Models.content_item_of_json
+            (obj
+               [ ("type", J.String "output_text");
+                 ("text", J.String "hi");
+                 ("annotations", J.String "x") ]))
+      && is_error_safe (fun () ->
+             Models.content_item_of_json
+               (obj
+                  [ ("type", J.String "output_text");
+                    ("text", J.String "hi");
+                    ("logprobs", J.Number "7") ])) );
+    ( "content text requires string text without exception",
+      is_error_safe (fun () ->
+          Models.content_item_of_json
+            (obj [ ("type", J.String "input_text") ]))
+      && is_error_safe (fun () ->
+             Models.agent_content_of_json
+               (obj [ ("type", J.String "encrypted_content") ]))
+      && is_error_safe (fun () ->
+             Models.reasoning_summary_item_of_json
+               (obj [ ("type", J.String "summary_text") ])) );
+    ( "local shell rejects dropped command elements and missing command",
+      is_error_safe (fun () ->
+          Models.local_shell_action_of_json
+            (obj
+               [ ("type", J.String "exec");
+                 ("command", J.Array [ J.String "rm"; J.Number "7" ]) ]))
+      && is_error_safe (fun () ->
+             Models.local_shell_action_of_json
+               (obj [ ("type", J.String "exec") ]))
+      && is_error_safe (fun () ->
+             Models.local_shell_action_of_json
+               (obj
+                  [ ("type", J.String "exec");
+                    ("command", J.String "rm") ])) );
+    ( "local shell rejects negative fractional string timeout",
+      let shell timeout =
+        Models.local_shell_action_of_json
+          (obj
+             [ ("type", J.String "exec");
+               ("command", J.Array [ J.String "ls" ]);
+               ("timeout_ms", timeout) ])
+      in
+      is_error_safe (fun () -> shell (J.Number "-1"))
+      && is_error_safe (fun () -> shell (J.Number "1.5"))
+      && is_error_safe (fun () -> shell (J.String "100")) );
+    ( "local shell rejects non-string env value and non-object env",
+      let shell env =
+        Models.local_shell_action_of_json
+          (obj
+             [ ("type", J.String "exec");
+               ("command", J.Array [ J.String "ls" ]);
+               ("env", env) ])
+      in
+      is_error_safe (fun () -> shell (obj [ ("A", J.Number "7") ]))
+      && is_error_safe (fun () -> shell (J.String "A=1")) );
+    ( "local shell rejects non-string working directory and user",
+      let shell key =
+        Models.local_shell_action_of_json
+          (obj
+             [ ("type", J.String "exec");
+               ("command", J.Array [ J.String "ls" ]);
+               (key, J.Number "7") ])
+      in
+      is_error_safe (fun () -> shell "working_directory")
+      && is_error_safe (fun () -> shell "user") );
+    ( "web search action rejects non-string query and queries element",
+      is_error_safe (fun () ->
+          Models.web_search_action_of_json
+            (obj [ ("type", J.String "search"); ("query", J.Number "7") ]))
+      && is_error_safe (fun () ->
+             Models.web_search_action_of_json
+               (obj
+                  [ ("type", J.String "search");
+                    ( "queries",
+                      J.Array [ J.String "x"; J.Number "7" ] ) ]))
+      && is_error_safe (fun () ->
+             Models.web_search_action_of_json
+               (obj
+                  [ ("type", J.String "search");
+                    ("queries", J.String "x") ])) );
+    ( "web search action rejects non-string url and pattern",
+      is_error_safe (fun () ->
+          Models.web_search_action_of_json
+            (obj [ ("type", J.String "open_page"); ("url", J.Number "7") ]))
+      && is_error_safe (fun () ->
+             Models.web_search_action_of_json
+               (obj
+                  [ ("type", J.String "find_in_page");
+                    ("pattern", J.Bool true) ])) );
+    ( "web search action unknown tag stays other control",
+      Models.web_search_action_of_json
+        (obj [ ("type", J.String "future_action") ])
+      = Ok Models.Web_other );
+    ( "base instructions rejects unknown and malformed provenance",
+      is_error_safe (fun () ->
+          Models.base_instructions_of_json
+            (obj
+               [ ("text", J.String "t");
+                 ( "provenance",
+                   obj [ ("type", J.String "modell") ] ) ]))
+      && is_error_safe (fun () ->
+             Models.base_instructions_of_json
+               (obj
+                  [ ("text", J.String "t");
+                    ( "provenance",
+                      obj [ ("type", J.String "model") ] ) ]))
+      && is_error_safe (fun () ->
+             Models.base_instructions_of_json
+               (obj
+                  [ ("text", J.String "t");
+                    ("provenance", J.String "custom") ])) );
+    ( "base instructions requires string text without exception",
+      is_error_safe (fun () -> Models.base_instructions_of_json (obj []))
+      && is_error_safe (fun () ->
+             Models.base_instructions_of_json
+               (obj [ ("text", J.Number "7") ])) );
+    ( "response message requires content array",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "message");
+                 ("role", J.String "user") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "message");
+                    ("role", J.String "user");
+                    ("content", J.String "hi") ])) );
+    ( "response message rejects near-miss phase and non-string optionals",
+      let msg extra =
+        Models.response_item_of_json
+          (obj
+             ([ ("type", J.String "message");
+                ("role", J.String "assistant");
+                ("content", J.Array []) ]
+              @ extra))
+      in
+      is_error_safe (fun () -> msg [ ("phase", J.String "final") ])
+      && is_error_safe (fun () -> msg [ ("phase", J.Number "7") ])
+      && is_error_safe (fun () -> msg [ ("status", J.Number "7") ])
+      && is_error_safe (fun () ->
+             msg [ ("encrypted_content", J.Bool true) ]) );
+    ( "response message requires role without exception",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "message");
+                 ("content", J.Array []) ])) );
+    ( "response additional tools requires tools array",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "additional_tools");
+                 ("role", J.String "developer") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "additional_tools");
+                    ("role", J.String "developer");
+                    ("tools", J.String "x") ])) );
+    ( "response reasoning requires summary and typed content",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj [ ("type", J.String "reasoning") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "reasoning");
+                    ("summary", J.Array []);
+                    ("content", J.String "x") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "reasoning");
+                    ("summary", J.Array []);
+                    ("encrypted_content", J.Number "7") ])) );
+    ( "response function call rejects dropped encrypted args element",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "function_call");
+                 ("name", J.String "f");
+                 ("arguments", J.String "{}");
+                 ("call_id", J.String "c1");
+                 ( "encrypted_function_args",
+                   J.Array [ J.String "a"; J.Number "7" ] ) ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "function_call");
+                    ("name", J.String "f");
+                    ("arguments", J.String "{}");
+                    ("call_id", J.String "c1");
+                    ("namespace", J.Number "7") ])) );
+    ( "response tool search call requires arguments and typed call id",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "tool_search_call");
+                 ("execution", J.String "client") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "tool_search_call");
+                    ("execution", J.String "client");
+                    ("arguments", obj []);
+                    ("call_id", J.Number "7") ])) );
+    ( "response function output requires output without exception",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj [ ("type", J.String "function_call_output") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "custom_tool_call_output");
+                    ("call_id", J.String "c1") ])) );
+    ( "response web search call rejects malformed action",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "web_search_call");
+                 ("action", obj [ ("query", J.String "x") ]) ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "web_search_call");
+                    ("action", J.String "search") ])) );
+    ( "response compaction requires encrypted content typed",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj [ ("type", J.String "compaction") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "context_compaction");
+                    ("encrypted_content", J.Number "7") ])) );
+    ( "configuration update rejects empty and non-string effort",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "configuration_update");
+                 ( "reasoning",
+                   obj [ ("effort", J.String "") ] ) ]))
+      && is_error_safe (fun () ->
+             Models.configuration_reasoning_of_json
+               (obj [ ("effort", J.Number "7") ])) );
+    ( "response unknown type stays other and missing type errors",
+      (match
+         Models.response_item_of_json
+           (obj [ ("type", J.String "future_item") ])
+       with
+       | Ok (Models.Other_item _) -> true
+       | _ -> false)
+      && is_error_safe (fun () -> Models.response_item_of_json (obj [])) );
+    ( "response passthrough rejects non-object and non-string turn id",
+      let msg pt =
+        Models.response_item_of_json
+          (obj
+             [ ("type", J.String "message");
+               ("role", J.String "user");
+               ("content", J.Array []);
+               ("internal_chat_message_metadata_passthrough", pt) ])
+      in
+      is_error_safe (fun () -> msg (J.String "x"))
+      && is_error_safe (fun () -> msg (obj [ ("turn_id", J.Number "7") ]))
+      && is_error_safe (fun () ->
+             msg (obj [ ("create_time", J.String "now") ])) );
+    ( "user input rejects non-array text elements",
+      is_error_safe (fun () ->
+          Models.user_input_of_json
+            (obj
+               [ ("type", J.String "text");
+                 ("text", J.String "hi");
+                 ("text_elements", J.String "x") ])) );
+    ( "user input text element requires byte range",
+      is_error_safe (fun () ->
+          Models.user_input_of_json
+            (obj
+               [ ("type", J.String "text");
+                 ("text", J.String "hi");
+                 ( "text_elements",
+                   J.Array [ obj [ ("placeholder", J.Null) ] ] ) ])) );
+    ( "user input text element rejects negative fractional range",
+      let elem start end_ =
+        Models.user_input_of_json
+          (obj
+             [ ("type", J.String "text");
+               ("text", J.String "hi");
+               ( "text_elements",
+                 J.Array
+                   [ obj
+                       [ ( "byte_range",
+                           obj
+                             [ ("start", start); ("end", end_) ] );
+                         ("placeholder", J.Null) ] ] ) ])
+      in
+      is_error_safe (fun () -> elem (J.Number "-1") (J.Number "2"))
+      && is_error_safe (fun () -> elem (J.Number "0") (J.Number "1.5"))
+      && is_error_safe (fun () -> elem (J.String "0") (J.Number "2")) );
+    ( "user input text element rejects non-string placeholder",
+      is_error_safe (fun () ->
+          Models.user_input_of_json
+            (obj
+               [ ("type", J.String "text");
+                 ("text", J.String "hi");
+                 ( "text_elements",
+                   J.Array
+                     [ obj
+                         [ ( "byte_range",
+                             obj
+                               [ ("start", J.Number "0");
+                                 ("end", J.Number "2") ] );
+                           ("placeholder", J.Number "7") ] ] ) ])) );
+    ( "user input rejects near-miss detail and missing skill path",
+      is_error_safe (fun () ->
+          Models.user_input_of_json
+            (obj
+               [ ("type", J.String "local_image");
+                 ("path", J.String "/tmp/a.png");
+                 ("detail", J.String "originaal") ]))
+      && is_error_safe (fun () ->
+             Models.user_input_of_json
+               (obj
+                  [ ("type", J.String "skill");
+                    ("name", J.String "s") ])) );
+    ( "fco image rejects near-miss detail",
+      is_error_safe (fun () ->
+          Models.fco_item_of_json
+            (obj
+               [ ("type", J.String "input_image");
+                 ("image_url", J.String "data:x");
+                 ("detail", J.String "loww") ])) );
+    ( "response agent message requires content author recipient",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "agent_message");
+                 ("author", J.String "a");
+                 ("recipient", J.String "b") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "agent_message");
+                    ("recipient", J.String "b");
+                    ("content", J.Array []) ])) );
+    ( "response local shell requires status and action typed",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "local_shell_call");
+                 ("status", J.String "completed") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "local_shell_call");
+                    ("status", J.String "completed");
+                    ("call_id", J.Number "7");
+                    ( "action",
+                      obj
+                        [ ("type", J.String "exec");
+                          ("command", J.Array []) ] ) ])) );
+    ( "response tool search output requires tools array",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "tool_search_output");
+                 ("status", J.String "completed");
+                 ("execution", J.String "client") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "tool_search_output");
+                    ("status", J.String "completed");
+                    ("execution", J.String "client");
+                    ("tools", J.String "x") ])) );
+    ( "response image generation requires status result typed optionals",
+      is_error_safe (fun () ->
+          Models.response_item_of_json
+            (obj
+               [ ("type", J.String "image_generation_call");
+                 ("status", J.String "completed") ]))
+      && is_error_safe (fun () ->
+             Models.response_item_of_json
+               (obj
+                  [ ("type", J.String "image_generation_call");
+                    ("status", J.String "completed");
+                    ("result", J.String "b64");
+                    ("revised_prompt", J.Number "7") ])) );
   ]
 
 let check_count = List.length checks
