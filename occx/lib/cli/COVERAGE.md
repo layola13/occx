@@ -6101,3 +6101,91 @@ copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Literal details are key names,
 argv words and counts only, no fixture credential
 values.
+
+## Completeness deepening round 35: live-test helper-body conversion/ownership surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds 20/22/24/26-34
+transcribed the helper definitions, imports, attributes
+and helper-body async/time, filesystem, JSON, network,
+environment/configuration, process-launch,
+assertion/failure, text and collection/iterator
+surfaces, but no round extracted how the 141 helper fns
+themselves convert and own values -- the literal .into()
+argv/env words the scenario builders push, the
+String::from_utf8[_lossy] decoding of captured
+stdout/stderr, and the clone/as_*/display borrowing.
+Independently re-extracted from upstream 52baeae over
+all 67 live-test .rs files (string/comment/raw-string
+aware, nested fn bodies excluded from their parent and
+counted in their own row, closure bodies included; the
+fn census reconciles exactly 565 = 424 cases + 141
+helpers, the row set and order equal the round-20
+Helper_fn set and the round-34 rows with async
+agreement): 318 entries in 66 helpers, 75 converting
+nothing in-body.  Async-led: 36 of 55 async helpers
+carry entries against 30 of 86 sync.  Domains
+integration 274/41, exec 36/20, support 8/5, doctor
+0/0; 39 files define helpers, 24 carry entries; max 116
+in worktree_start_and_fork, then daemon_startup 78 --
+the two scenario helpers hold 194 of the 318.  Into 113
+in only 6 helpers (103 literal receivers, 102 string
+literals 61 distinct, -c x5, plus numeric 1000; 6 named,
+4 chain), From_utf8_lossy 38/23 (stderr 24, bytes 9),
+From_utf8 11/10 (String:: 10, str:: 1), Clone 28/13,
+Display 27/13 (chain 8, source 4), To_vec 10/3 (6
+byte-literal terminal replies), Into_owned 10/9 all
+chain, To_owned 5/2, Path_new 8 all in
+worktree_start_and_fork (checkout 4), As_path 8
+(socket_path 4), As_ref 7/2, As_bytes 5, To_path_buf 5,
+To_str 4, As_deref/As_mut/As_os_str 3 each (program x3),
+From_path 8/6 (AbsolutePathBuf::from_absolute_path 5 in
+two spellings, PathBuf::from literal releases and
+std::path::PathBuf::from dynamic format!, i32::from),
+From_string 3 (ThreadId::from_string), Parse_path 2
+(Url::parse), From_str_path 1 (toml::from_str), Parse 3
+(u32/i64/inferred), Try_into 4 all chain, Cast 4 (usize
+2, u32, u64), As_slice/Into_bytes/Into_inner/
+Into_path_buf/To_abs_path 1 each.  Details empty 144,
+literal: 103, constructor spellings 63, cast/parse
+targets 7, dynamic: 10; receivers literal 111, chain 58,
+stderr 29, stdout 10, bytes 9.  One literal .into()
+detail is a fixture test-token value, registered
+redacted as literal:<test-token>; byte-literal to_vec
+receivers registered as literal without copying bytes.
+As_str excluded (round 28 Accessor transcribed all 27).
+Outside the taxonomy, counted: to_string 76 /
+to_string_lossy 11 (round 33), fn-reference conversions
+10 (str::to_owned 4, Into::into 2, String::as_str 2,
+Vec::as_slice, ToString::to_string; already in round
+34 Map fn: details), String::new 10, ::default() 11,
+serde_json::from_str 12 / to_vec 5 path forms (round
+28); zero census try_from, borrow, deref.  Deepened in
+codex_cli_live_test_helper_conversion_surface (949
+lines, typed kind/domain variants, wired into
+codex_cli_selftest; selftest total 1,456 + 26 = 1,482
+checks, 0 failures; dune build -j 2, isolated build
+dir + TMPDIR=~/workspace/.tmp-cache).  Goldens pin every
+aggregate, the exact round-20/round-34 row-set and
+order equality and async agreement, per-domain splits,
+detail shapes and overlaps.
+
+Recheck of rounds 27/33/34 against this extractor
+(registered, earlier rounds not rewritten): every
+outside-taxonomy count they registered for this surface
+reproduces exactly -- clone 28 in 13, String::from_utf8
+48 in 26, into_owned 10 in 9, to_owned 5, to_str 4,
+parse 3 in 2, Path::new 8 in 1, PathBuf::from 2,
+to_vec 10, as_slice 1 -- receiver naming normalized.
+No漏登记 found.  No production deviation found this
+round.  Remaining untranscribed cli surface: none
+known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper conversion data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Literal details are key names,
+argv words and counts only, one fixture test-token
+value redacted.
