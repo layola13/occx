@@ -8084,3 +8084,43 @@ background task app tests surface; 621 checks ok).
 ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Key-code occurrence round four (tui line, 2026-12-26)
+
+Completeness deepening round sixty-one.  Next chunk
+embodied: occurrences 2,101..2,800 of the key-event
+branch census in path-component order
+(src/app/tests.rs:4425 KeyCode::Char('-') ..
+src/bottom_pane/chat_composer/slash_input.rs:843
+KeyCode::Tab; Char 278, Enter 102, Esc 67, Tab 64,
+Down 31, Left 30, Up 30, F 25, Backspace 18, Right 17,
+End 8, Insert 6, PageDown 6, Null 5, Delete 5,
+PageUp 3, Home 2, BackTab 2, Modifier 1) across 41
+files in codex_key_code_app_tests_to_slash_input_surface
+(823 lines), each entry carrying source, line, variant,
+parenthesised argument and trimmed source line, reusing
+the round fifty-eight semantic category classifier and
+Codex_key.code mapping.  Census registry pins updated:
+embodied 2,800, residual 4,616 of 7,416 (173 embodied
+files; next occurrence
+src/bottom_pane/chat_composer/slash_input.rs:855
+KeyCode::Tab); no cross-track sums.
+
+Production deviation fixed:
+Codex_async_questions_layout_selection_turn_end_surface
+.split_option_text trimmed the option label and detail
+lines with OCaml String.trim (ASCII whitespace only) and
+dropped empty detail lines -- it now follows
+turn_end_questions.rs parse_body (lines 260-265),
+text.trim_end().split_once('\n'), label.trim() and
+detail.lines().map(str::trim).join(" "), where Rust
+str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace /
+trim_end_whitespace) decides, so NBSP / ideographic-space
+padding is removed from label and detail and a blank
+detail line survives the join as an extra space exactly
+as upstream.  Working spinner and approval overlay
+semantics untouched.  selftest +1 check (key code app
+tests slash input surface; 622 checks ok).  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.

@@ -5106,6 +5106,9 @@ let () =
   check "key code background task app tests surface"
     Codex_key_code_background_task_app_tests_surface
     .key_code_background_task_app_tests_pin;
+  check "key code app tests slash input surface"
+    Codex_key_code_app_tests_to_slash_input_surface
+    .key_code_app_tests_slash_input_pin;
   check "key code census registry pins"
     Codex_key_code_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

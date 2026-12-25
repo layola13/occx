@@ -636,18 +636,30 @@ let parse_body_valid ~prompt ~labels ~recommended
       | None -> true
       | Some number -> number >= 1 && number <= List.length labels)
 
-(* Option label/detail split at the first Markdown break;
-   detail lines join with spaces. *)
+(* Option label/detail split (turn_end_questions.rs
+   parse_body): text.trim_end().split_once('\n'),
+   label.trim(), detail.lines().map(str::trim).join(" ")
+   -- Rust Unicode White_Space trim throughout, and empty
+   detail lines survive the join as extra spaces. *)
 let split_option_text text =
-  match String.index_opt text '\n' with
-  | None -> (String.trim text, None)
+  let trimmed_end =
+    Codex_markdown_table_render.trim_end_whitespace text
+  in
+  match String.index_opt trimmed_end '\n' with
+  | None ->
+      ( Codex_markdown_table_render.trim_whitespace text,
+        None )
   | Some split ->
-      let label = String.trim (String.sub text 0 split) in
+      let label =
+        Codex_markdown_table_render.trim_whitespace
+          (String.sub trimmed_end 0 split)
+      in
       let detail =
-        String.sub text (split + 1) (String.length text - split - 1)
+        String.sub trimmed_end (split + 1)
+          (String.length trimmed_end - split - 1)
         |> String.split_on_char '\n'
-        |> List.map String.trim
-        |> List.filter (fun line -> line <> "")
+        |> List.map
+             Codex_markdown_table_render.trim_whitespace
         |> String.concat " "
       in
       (label, if detail = "" then None else Some detail)

@@ -1,5 +1,6 @@
 (* Key-code occurrence census registry (opened round
-   fifty-eight, extended rounds fifty-nine and sixty).  Definition:
+   fifty-eight, extended rounds fifty-nine to sixty-one).
+   Definition:
    every named-variant occurrence of crossterm KeyCode
    (regex (?<![A-Za-z0-9_])KeyCode::([A-Za-z]+);
    ModifierKeyCode:: and glob imports KeyCode::* excluded)
@@ -18,9 +19,14 @@
    the next 700 in
    codex_key_code_background_task_app_tests_surface
    (app/tests/background_task_defaults_tests.rs:1246 ..
-   app/tests.rs:4419).  Embodied 2,100, residual 5,316,
-   to be embodied in path order in later rounds (next
-   occurrence: src/app/tests.rs:4425 KeyCode::Char('-')).  No cross-track sums; this ledger counts
+   app/tests.rs:4419); round sixty-one embodies the next
+   700 in codex_key_code_app_tests_to_slash_input_surface
+   (app/tests.rs:4425 ..
+   bottom_pane/chat_composer/slash_input.rs:843).
+   Embodied 2,800, residual 4,616, to be embodied in
+   path order in later rounds (next occurrence:
+   src/bottom_pane/chat_composer/slash_input.rs:855
+   KeyCode::Tab).  No cross-track sums; this ledger counts
    key-event branch occurrences only and says nothing
    about correctness, which the differential re-scan
    verifies.  ococ overlap registered only; no
@@ -33,26 +39,28 @@ module S2 =
 
 module S3 = Codex_key_code_background_task_app_tests_surface
 
+module S4 = Codex_key_code_app_tests_to_slash_input_surface
+
 (* (variant, upstream total, embodied, residual) *)
 let variant_ledger =
-  [ ("Char", 2893, 742, 2151); ("Enter", 1357, 408, 949);
-    ("Esc", 837, 338, 499); ("Down", 352, 76, 276);
-    ("Tab", 323, 98, 225); ("Up", 323, 49, 274);
-    ("F", 287, 79, 208); ("Left", 208, 66, 142);
-    ("Right", 203, 57, 146); ("Backspace", 137, 28, 109);
-    ("Home", 91, 38, 53); ("End", 90, 34, 56);
-    ("PageDown", 86, 24, 62); ("BackTab", 66, 27, 39);
-    ("PageUp", 62, 20, 42); ("Delete", 42, 6, 36);
-    ("Insert", 23, 5, 18); ("Modifier", 19, 4, 15);
-    ("Null", 12, 1, 11); ("CapsLock", 1, 0, 1);
+  [ ("Char", 2893, 1020, 1873); ("Enter", 1357, 510, 847);
+    ("Esc", 837, 405, 432); ("Down", 352, 107, 245);
+    ("Tab", 323, 162, 161); ("Up", 323, 79, 244);
+    ("F", 287, 104, 183); ("Left", 208, 96, 112);
+    ("Right", 203, 74, 129); ("Backspace", 137, 46, 91);
+    ("Home", 91, 40, 51); ("End", 90, 42, 48);
+    ("PageDown", 86, 30, 56); ("BackTab", 66, 29, 37);
+    ("PageUp", 62, 23, 39); ("Delete", 42, 11, 31);
+    ("Insert", 23, 11, 12); ("Modifier", 19, 5, 14);
+    ("Null", 12, 6, 6); ("CapsLock", 1, 0, 1);
     ("Menu", 1, 0, 1); ("PrintScreen", 1, 0, 1);
     ("ScrollLock", 1, 0, 1); ("Pause", 1, 0, 1) ]
 
 let total_occurrences = 7416
-let embodied_occurrences = 2100
-let residual_occurrences = 5316
+let embodied_occurrences = 2800
+let residual_occurrences = 4616
 let upstream_files = 399
-let embodied_files = 133
+let embodied_files = 173
 
 let census_pins_hold =
   List.length variant_ledger = 24
@@ -73,14 +81,16 @@ let census_pins_hold =
          && S.count_variant variant
             + S2.count_variant variant
             + S3.count_variant variant
+            + S4.count_variant variant
             = embodied)
        variant_ledger
   && List.length S.embodied_entries
      + List.length S2.embodied_entries
      + List.length S3.embodied_entries
+     + List.length S4.embodied_entries
      = embodied_occurrences
   && List.length
        (List.sort_uniq String.compare
           (S.distinct_files @ S2.distinct_files
-           @ S3.distinct_files))
+           @ S3.distinct_files @ S4.distinct_files))
      = embodied_files
