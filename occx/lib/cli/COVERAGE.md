@@ -6370,3 +6370,100 @@ copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Names, forms and counts only,
 no template or fixture values (concat! fixture text
 not copied).
+
+## Completeness deepening round 38: live-test helper-body scalar-literal surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-37 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow and macro-invocation surfaces, but no
+round extracted the scalar constants the 141 helper
+fns themselves spell -- the timeout budgets, mock
+status codes and expect counts, terminal sizes, tuple
+step flags and None placeholders, each previously
+counted only as the argument of its own round's
+taxonomy.  Independently re-extracted from upstream
+52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included, digits inside type
+names such as u64/i32 and tuple-field indices such
+as self.0 never counted; the fn census reconciles
+exactly 565 = 424 cases + 141 helpers, the row set
+and order equal the round-20 Helper_fn set and the
+round-37 rows with async agreement): 291 entries in
+60 helpers, 81 spelling no scalar constant in-body.
+Async-led: 35 of 55 async helpers carry entries (215)
+against 25 of 86 sync (76).  Domains integration
+197/38, exec 79/15, support 12/5, doctor 3/2; 39
+files define helpers, 23 carry entries; max 65 in
+worktree_start_and_fork, then
+assert_pat_registry_reload 30 and unix_sock_body 26
+-- the three hold 121 of the 291.  Integer_literal
+173 in 39 (0 x39, 1 x29, 200 x19, 10 x10, 30 x9;
+status 401/503 x2, 400/403/502, JSON-RPC codes
+32600/32601/32603 as negated operands; suffixed only
+0i32/0u8 x2 each, underscored only 60_000, radix only
+0o644, no float/hex/binary), Bool_literal 69 in 23
+(false 39, true 30; tuple element 23, json_value 10,
+kill_on_drop 8 all true, Ok 7, Value::Bool 5; no bool
+pattern or condition-position bool), None_literal 42
+in 17 construction-only, never a pattern (field value
+20, block tail 6, Ok 5, borrowed operand:& 5; the one
+qualified SandboxType::None enum variant excluded),
+Char_literal 6 in 4 (replace('\\') x2, replace('/'),
+starts_with('Z'), starts_with('['), split_once(':')),
+Byte_literal 1 (push(b'\n')).  Contexts: path: 70
+(from_secs 26, from_millis 6, new 28), method: 44,
+field: 32, tuple 25, comparison 16, free: 16, macro:
+and json_value 13 each, index 12, operand: 11,
+block_value 9; 67 distinct contexts, 51 distinct
+subjects.  Outside the taxonomy, counted: string
+literals 1950, byte strings 63, raw strings 18 + 1
+raw byte string in helper bodies (contents belong to
+the text/fixture rounds, never copied); json null and
+unit () are not scalar spellings.  Deepened in
+codex_cli_live_test_helper_literal_surface (897
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,526 + 21 = 1,547 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache).  Goldens pin every aggregate, the exact
+round-20/round-37 row-set and order equality and
+async agreement, per-domain splits, subject/context
+shapes and overlaps.
+
+Recheck of rounds 26/28/29/31/33 against this
+extractor (registered, earlier rounds not rewritten):
+round 26 Duration_ctor 33 in 16 reproduces as 34
+literals (from_secs 30 x9, 10 x6, 45 x4, 5 x3, 1 x2,
+11/15 singletons; from_millis 10 x3, 50/250/25; the
+conditional 90/45 pair inside one ctor); round 29
+Template_new 24 reproduces as 22 literal status codes
+under path:new (200 x16, 503 x2, 400/401/403/502) plus
+2 variable-status ctors, Mock_expect 10 as
+method:expect 8 (1 x6, 2, 0) plus the expect(1..)
+range bound and 1 variable; round 31 kill_on_drop 8
+always true reproduces exactly; round 33 take literal
+4000 x5 and 200 reproduces with one further
+take(4096) its prose did not separate, and its
+starts_with('Z') char argument is registered here;
+round 28's dynamic-key {(flag): false} is one of the
+13 json_value entries.  The漏登记 is the scalar layer
+itself: 291 constants no round registered as a
+surface, in particular the 23 tuple step flags, 42
+constructed Nones, 6 char + 1 byte literals, 0o644 and
+60_000.  No production deviation found this round.
+Remaining untranscribed cli surface: none known; live
+replay of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper literal data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Spellings, contexts and values
+only, no string or fixture contents.
