@@ -8264,3 +8264,86 @@ selfcheck run (not a subset): 2,117 ok, 0 FAIL,
 "all self-checks passed" (+41 over round 37's 2,076:
 24 surface pins + 14 census pins + 2 pin-count checks
 + 1 associated-const correction pin).
+
+## Round 39 — inherent-body iteration / abrupt-transfer cluster (2026-12-25)
+
+Second bodied cluster of the round-38 body occurrence
+layer: six primary lenses cleared whole as one cluster
+-- the iteration family (for 141, while 9, loop 7) and
+the abrupt-transfer family without the question lens
+(return 446, break 14, continue 42), 659 occurrences in
+286 of the 1,458 inherent bodies (per-keyword bodies:
+for 98, while 7, loop 6, return 243, break 10, continue
+21; per crate: protocol 195, state 162, rollout 108,
+app-server-protocol 60, utils/path-uri 57, history 53,
+utils/absolute-path 9, utils/json-equality 8,
+utils/model-facing-id 4, prompts 3, none in
+utils/string, utils/output-truncation or
+utils/redacted-string).  Every occurrence is registered
+verbatim (whitespace outside string literals collapsed,
+comments removed; loop headers to their body brace,
+transfers to their semicolon or match-arm comma) in
+`codex_inherent_body_loop_transfer_registry.ml` (692
+lines / 659 entries) with per-method agreement against
+the round-38 body registry lens counts; semantics in
+`codex_inherent_body_loop_transfer_surface.ml` (22
+pins), counts in
+`codex_inherent_body_loop_transfer_census.ml` (10
+pins).
+
+Corpus shape, audited occurrence by occurrence: no
+loop carries a label and no break/continue names one,
+so every break/continue targets the innermost loop;
+every break/continue is bare; returns are bare (unit)
+44, semicolon-terminated 422, match-arm-comma 24
+(break 12/2, continue 39/3).  Return values classify
+Ok 121, Err 87, None 61, bare 44, bool 44, plain
+expression 23, self/Self 20, path 18, Some 16, struct
+literal 4, parenthesised 4, macro 2, if/match
+conditional 2, tuple constructor 0.  For patterns are
+a single identifier 121 or a pair destructure 20;
+iterables borrow shared 27, mutably 9, by value 105
+(one range, `0..4`).  While splits while-let 3
+(agreeing with the round-38 secondary while_let lens)
+and plain condition 6; the 7 plain loops sit in
+rollout (5) and state (2).  Semantics bodied:
+loop-header parsing (for pattern/iterable split at the
+top-level `in`, while-let pattern/scrutinee, plain
+condition), transfer parsing (label and value),
+return-value classification, pattern/iterable shape,
+transfer-target resolution over a loop-nesting stack,
+and the control-flow execution model (sequencing
+short-circuits on abrupt transfer; a loop consumes its
+own break/continue; return propagates through loops;
+while tests before the first iteration; while-let ends
+on pattern mismatch; plain loop exits only via
+break/return/question).
+
+No production deviation found this round; the one
+extraction discrepancy (PathUri::for_file_link return
+count) was an audit-tool masking bug on a zero-hash
+raw string, not an upstream or registry error -- the
+registry count 4 was correct.  ococ overlap registered
+only; nothing reused.
+
+Remaining: primary body occurrences 4,474 of 5,457
+(macro 324 and loop/transfer 659 bodied; let 1,738,
+if 840, match 366, question 961, await 557, async
+block 8, unsafe 4 remain, registered by lens), a raw
+occurrence sum across lenses including already-bodied
+assert occurrences with no equivalent deduction, plus
+the secondary overlapping lenses; absent
+pub/private/variant/field-name/field-type/derive-set/
+cfg-arm/serde-attribute/generator-attribute/
+manual-impl/method-signature 0; shallow pins 0.  Next
+cluster: the let/if/match binding and branch lenses,
+or the question/await effect lenses.
+
+Selftest round 39: `TMPDIR=~/workspace/.tmp-cache/
+protocol39/run dune build -j 2 --build-dir
+~/workspace/.tmp-cache/protocol39/build occx/lib/
+protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run (not a subset): 2,151 ok,
+0 FAIL, "all self-checks passed" (+34 over round 38's
+2,117: 22 surface pins + 10 census pins + 2 pin-count
+checks).

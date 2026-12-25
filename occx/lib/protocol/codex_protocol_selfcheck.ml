@@ -3492,6 +3492,22 @@ let () =
     Codex_protocol.Codex_inherent_body_census.checks;
   check "inherent body census pin count"
     (Codex_protocol.Codex_inherent_body_census.check_count = 14);
+  List.iter
+    (fun (name, ok) ->
+      check ("inherent body loop transfer surface: " ^ name) ok)
+    Codex_protocol.Codex_inherent_body_loop_transfer_surface.checks;
+  check "inherent body loop transfer surface pin count"
+    (Codex_protocol.Codex_inherent_body_loop_transfer_surface
+     .check_count
+     = 22);
+  List.iter
+    (fun (name, ok) ->
+      check ("inherent body loop transfer census: " ^ name) ok)
+    Codex_protocol.Codex_inherent_body_loop_transfer_census.checks;
+  check "inherent body loop transfer census pin count"
+    (Codex_protocol.Codex_inherent_body_loop_transfer_census
+     .check_count
+     = 10);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
