@@ -6567,3 +6567,81 @@ production body-deepened across rounds 22-25 + 39; next sweep
 sandbox-adjacent crates (guardian-context, network-proxy,
 linux/windows sandbox, execpolicy) for shallow-only bodies.
 No push (integrator).
+
+## Completeness deepening round 40: guardian-context history/reviews/developer/transcript (2026-12-25)
+
+Census at afe4d7f8 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 39 left a sweep of sandbox-adjacent
+crates (guardian-context, network-proxy, linux/windows sandbox,
+execpolicy) for shallow-only bodies; a non-test function-name
+sweep (separate *_tests.rs and inline #[cfg(test)] excluded)
+found guardian-context absent-by-name bodies concentrated in
+history.rs 7, reviews.rs 5, developer.rs 4, enforcement.rs 4,
+retained_instructions.rs 3, transcript.rs 2, transcript_record.rs
+2 (network-proxy 5, linux-sandbox 9, sandboxing 5,
+execpolicy-rules 6 smaller).  Deepened the five files forming one
+evidence pipeline plus the audio collector transcript.rs calls,
+57 bodies semantic 1:1 in
+codex_guardian_context_history_reviews_semantics.ml (1,527 lines,
+semantic name, <= 2,000): history 17 (Debug/Default/new, record
+factored {compaction exclusion incl. summary-kind, audio arm,
+reasoning ciphertext arm with fields-then-projection measure,
+oversized user-image bounded-text fallback, same-kind eviction
+fixed-count/elastic-byte with generation bump}, reset,
+truncate_before {id-or-item boundary, evicted-boundary discards
+all, acceptance-order retain with ambiguous-assistant/function
+drop and inherited keep}, checkpoint, reviewable_items,
+invalidate_projection, generation, SectionHistory items,
+audio_projection {metadata-then-header-copy measure, outer-item
+charge, empty-inline-audio slot, image second pass},
+BoundedSize copy_field/measure_envelope with reasoning double
+charge/copy_fitting_parts comma charging/write budget wording/
+flush), developer 6 (new newest-first suffix charging with intro
+once and per-suffix token rounding, entry_tokens, retain_suffix
+first-selected drain, wire_bytes empty-zero, content,
+into_message review-id metadata only when non-empty), reviews 12
+(Debug count-only non-exhaustive, fits_body/fits_entry whole
+envelope, retain, for_budgeting elastic unvalidated,
+try_from_fragments 8/1000-token rejection, into_annotated/
+developer message, retain_new_reviews delivered-id dedup dropping
+emptied section, async-only scope, contribute empty-absent,
+render_review_evidence reused), transcript_record 15 (new author/
+label/audio/hook derivation, text/format/is_quoted_line/rendered,
+replace_text refresh-on-change, sync_suffix/bytes,
+frame_for_sync, into_content_item, refresh rendered cache,
+Display, write_quoted_line, FormatWriter write/flush),
+transcript 6 (is_inherited_manual_approval, options Default,
+shared scope, contribute, collect_transcript,
+collect_transcript_for_review {non-conversation scope filter,
+audio first, developer hook/approval part gating, compaction
+summary as assistant, protected-assistant phase/inter-agent gate,
+agent encrypted native vs shadow-mail omission, proposed-call
+cursor placeholder, native multi-agent namespace gate, pending
+call omission, selected-exec/node-repl/generic output labels,
+no-call-id non-text fallback, reasoning/shell/web-search arms,
+blank drop, scheduled heartbeat, retained-source proof gating,
+single enclosing-call promotion}), audio_transcripts 1
+(collect_audio_transcript labels/omission/blank).  Production
+deviation fixed in codex_guardian_transcript.ml: render_record
+retained-order rendering split on '\n' so empty text emitted one
+blank line where Rust str::lines yields none, and trailing '\r'
+survived where lines() strips it.  Host effects (serde byte
+lengths of opaque items/metadata and projected shapes,
+executed-tool-call metadata bytes, retained labels/root render,
+audio pairing, node-repl server recognition, heartbeat/origin)
+enter as injected fields/callbacks; no platform arms,
+platform_verified = false.  Approximations in module header
+(envelope/item projections, size_of constant, assoc tool-name
+map, Debug quoted-id spelling, OCaml int for usize/u64).  ococ
+overlap registered only: no ococ guardian-context
+history/review/transcript code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox40 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r40 selftest exe green; selftest 417
+checks, all pass (414 + 3 new).  Remaining absent-by-name:
+guardian-context 10 (enforcement 4, retained_instructions 3,
+lib register_for, preparation retained_message_view/pool_mut),
+network-proxy 5, linux-sandbox 9, sandboxing 5,
+execpolicy-rules 6, bwrap build 2, mxc 2; next sweep
+enforcement + retained_instructions cluster.  No push
+(integrator).

@@ -14456,6 +14456,164 @@ let () =
                  && A.review_evidence_record_storage_bytes first > 256
              | [] -> false)));
 
+  check "guardian context history round40"
+    (let module A = Codex_guardian_context_history_reviews_semantics in
+     let module T = Codex_guardian_transcript in
+     let user text =
+       { (A.plain_envelope
+            (A.Message
+               { id = None; role = "user";
+                 content = [ A.input_text_part text ]; phase = None;
+                 passthrough = None; encrypted_content = None; status = None;
+                 is_inter_agent_content = false; origin_heartbeat = false;
+                 heartbeat = None }))
+         with A.env_item_json_len = 100 }
+     in
+     let history =
+       A.transcript_history_new ~generation:5 ~budgeting:T.Budgeting_fixed
+     in
+     (* Compaction output is excluded; ordinary items append. *)
+     A.transcript_history_record history
+       { (user "summary") with
+         A.env_metadata =
+           Some { A.default_metadata with A.meta_compaction_output = true } };
+     A.transcript_history_record history (user "hello");
+     A.transcript_history_record history (user "world");
+     List.length (A.transcript_history_checkpoint history) = 2
+     && A.transcript_history_generation history = 5
+     && A.transcript_history_debug history
+        = "TranscriptHistory { items: 2, generation: 5 }"
+     (* truncate_before an evicted/unknown boundary discards all. *)
+     && (A.transcript_history_truncate_before history (user "absent");
+         A.transcript_history_checkpoint history = []
+         && A.transcript_history_generation history = 6)
+     (* Oversized item is skipped, not truncated. *)
+     && (A.transcript_history_record history
+           { (user "big") with
+             A.env_item_json_len = A.max_bytes_per_kind + 1 };
+         A.transcript_history_checkpoint history = []));
+
+  check "guardian context reviews developer round40"
+    (let module A = Codex_guardian_context_history_reviews_semantics in
+     let module T = Codex_guardian_transcript in
+     let reviews =
+       [ { A.review_id = "r1"; review_fragment = "<guardian_sync_review>a</guardian_sync_review>" };
+         { A.review_id = "r2"; review_fragment = "<guardian_sync_review>b</guardian_sync_review>" } ]
+     in
+     (match A.previous_reviews_for_budgeting reviews T.Budgeting_fixed with
+      | Ok kept ->
+          A.previous_reviews_debug kept = "PreviousReviews { count: 2, .. }"
+          && (A.previous_reviews_into_annotated_message kept)
+               .A.delivered_guardian_review_ids
+             = Some [ "r1"; "r2" ]
+          (* Dedup against committed history drops the section when
+             every review was already delivered. *)
+          && A.retain_new_reviews
+               [ A.Section_previous_reviews kept ]
+               [ { (A.plain_envelope (A.Other_item { kind = "x"; id = None }))
+                   with
+                   A.env_metadata =
+                     Some
+                       { A.default_metadata with
+                         A.meta_guardian_review_ids = [ "r1"; "r2" ] } } ]
+             = []
+      | Error _ -> false)
+     (* Fixed validation rejects 9 fragments; elastic does not. *)
+     && (match
+           A.previous_reviews_for_budgeting
+             (List.init 9 (fun i ->
+                  { A.review_id = string_of_int i; review_fragment = "x" }))
+             T.Budgeting_fixed
+         with
+         | Error (T.Err_evidence_limit_exceeded "previous_reviews") -> true
+         | _ -> false)
+     && A.previous_reviews_fits_body "ok" 1_000
+     && not (A.previous_reviews_fits_body (String.make 5_000 'x') 100)
+     (* Empty developer group has zero wire bytes; retain_suffix
+        with no selection drains. *)
+     && A.developer_message_wire_bytes
+          (A.developer_message_new ~intro:"intro" [])
+        = 0
+     && A.developer_message_entry_tokens
+          (A.developer_message_retain_suffix
+             (A.developer_message_new ~intro:"intro"
+                [ ("one", None); ("two", None) ])
+             (fun _ -> false))
+        = []);
+
+  check "guardian context transcript collect round40"
+    (let module A = Codex_guardian_context_history_reviews_semantics in
+     let module T = Codex_guardian_transcript in
+     let message role text =
+       A.plain_envelope
+         (A.Message
+            { id = None; role; content = [ A.input_text_part text ];
+              phase = None; passthrough = None; encrypted_content = None;
+              status = None; is_inter_agent_content = false;
+              origin_heartbeat = false; heartbeat = None })
+     in
+     let call =
+       A.plain_envelope
+         (A.Function_call
+            { id = None; name = "exec"; namespace = None; arguments = "ls";
+              call_id = "c1"; passthrough = None })
+     in
+     let output =
+       A.plain_envelope
+         (A.Custom_tool_call_output
+            { id = None; call_id = "c1"; name = Some "exec";
+              output_text = Some "done"; output_parts = None;
+              output_success = Some true; passthrough = None })
+     in
+     let history =
+       { A.sh_scope = A.History_conversation;
+         sh_items =
+           List.map
+             (fun envelope -> (envelope, None, None))
+             [ message "user" "hi"; call; output; message "assistant" "ok" ];
+         sh_retained_context = None;
+         sh_audio_transcripts_for = (fun _ -> []);
+         sh_render_root_user = (fun text -> text);
+         sh_is_node_repl_backed_server = (fun _ -> false) }
+     in
+     let config =
+       { A.config_options = A.conversation_transcript_options_default;
+         config_entry_limits =
+           { A.message_tokens = 1_000; tool_tokens = 1_000;
+             node_repl_output_tokens = 1_000 } }
+     in
+     let entries = A.collect_transcript history config in
+     List.map (fun (e : T.transcript_entry) -> T.entry_kind_role e.T.kind)
+       entries
+     = [ "user"; "tool exec call"; "tool exec result"; "assistant" ]
+     (* Transcript record cache + sync framing + lines() fix. *)
+     && (let record =
+           A.transcript_record_new ~kind:T.Kind_user ~index:3 ~text:"a\r\nb"
+             ~retained_source_order:(Some "1") ~format:T.Format_line
+             ~suffix:""
+         in
+         A.transcript_record_display record
+         = "[3] Retained source order: 1\nuser: a\nuser: b\n"
+         && A.transcript_record_sync_bytes record ~prefix:">> "
+            = String.length (A.transcript_record_display record) + 3 + 1
+         && (let empty =
+               A.transcript_record_new ~kind:T.Kind_user ~index:0 ~text:""
+                 ~retained_source_order:(Some "1") ~format:T.Format_line
+                 ~suffix:""
+             in
+             A.transcript_record_display empty
+             = "[0] Retained source order: 1\n"))
+     (* Audio transcript labels keep the quoted turn id. *)
+     && (match
+           A.collect_audio_transcript
+             (A.Audio_user_input { turn_id = "t1"; text = "hello" })
+             A.conversation_transcript_options_default
+         with
+         | Some entry ->
+             T.entry_kind_role entry.T.kind
+             = "audio transcript (recording submitted on user turn \"t1\")"
+         | None -> false));
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

@@ -352,12 +352,25 @@ let render_record record =
           Buffer.add_string buf
             (Printf.sprintf "[%d] Retained source order: %s\n" record.index
                order);
-          let lines = String.split_on_char '\n' record.text in
-          (* Rust str::lines drops a trailing empty segment. *)
+          (* Rust str::lines: empty text yields no lines, a final
+             line ending yields no trailing empty line, and each
+             line drops a trailing carriage return. *)
           let lines =
-            match List.rev lines with
-            | "" :: rest when record.text <> "" -> List.rev rest
-            | _ -> lines
+            if record.text = "" then []
+            else
+              let lines = String.split_on_char '\n' record.text in
+              let lines =
+                match List.rev lines with
+                | "" :: rest -> List.rev rest
+                | _ -> lines
+              in
+              List.map
+                (fun line ->
+                  let len = String.length line in
+                  if len > 0 && line.[len - 1] = '\r' then
+                    String.sub line 0 (len - 1)
+                  else line)
+                lines
           in
           List.iter
             (fun line ->
