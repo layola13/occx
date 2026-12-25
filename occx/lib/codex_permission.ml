@@ -1,6 +1,8 @@
 (* Stage-1 hybrid permission gate (user decision 2026-12-23,
-   revisitable): sandbox execution layer deferred, exec_command
-   runs directly; the permission gate is opencode-style popup
+   revisitable): exec_command first attempts run under the OS
+   sandbox (assembly sandbox_prefix, root-wired to this binary's
+   sandbox arm); a sandbox denial retries unsandboxed only after
+   this gate approves escalation.  The gate is opencode-style popup
    interaction reusing ococ lib/permission.ml semantics
    (Allow/Deny/Ask ruleset, last-match wins, wildcard pattern
    matching, Once/Always/Reject replies, non-interactive reject
@@ -217,7 +219,13 @@ let ask_popup ~cmd ~prefix =
       let selected = ref 0 in
       let rec loop () =
         let text, options = render_popup ~cmd ~prefix ~selected:!selected in
-        write text;
+        (* Redraw on a tick: the TUI working spinner repaints the
+           alternate screen while the turn thread blocks here, so a
+           single write is overwritten and the popup invisible. *)
+        write ("\027[H\027[2J" ^ text);
+        let ready, _, _ = Unix.select [ fd ] [] [] 0.25 in
+        if ready = [] then loop ()
+        else
         let buf = Bytes.create 8 in
         let n = Unix.read fd buf 0 8 in
         if n = 0 then Reject

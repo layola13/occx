@@ -162,6 +162,13 @@ type host = {
      is the approval prefix rule candidate *)
   approve_exec :
     cmd:string -> escalated:bool -> prefix:string list -> (unit, string) result;
+  (* argv prefix wrapping the shell in the OS sandbox
+     (orchestrator.rs first attempt); [] = no sandbox
+     (danger-full-access / external).  A sandboxed attempt
+     that fails with a sandbox denial is retried unsandboxed
+     only after approve_exec ~escalated:true (the approval
+     popup), mirroring upstream retry-after-denial. *)
+  sandbox_prefix : string list;
   approve_patch : patch:string -> (unit, string) result;
   (* MCP approval prompt; called only when the approval mode
      requires it.  None = no interactive prompt available:
@@ -268,6 +275,7 @@ let default_host ~cwd =
     cwd;
     client_version = "0.164.0-alpha.9";
     approve_exec = (fun ~cmd:_ ~escalated:_ ~prefix:_ -> Ok ());
+    sandbox_prefix = [];
     approve_patch = (fun ~patch:_ -> Ok ());
     approve_mcp = None;
     on_command = (fun _ _ _ -> ());
@@ -370,10 +378,48 @@ let exec_command_handler host manager : Registry.handler =
                 with
                 | Error e -> Error e
                 | Ok () -> (
-                    match
-                      Exec.run_exec_command manager ~cwd:host.cwd
-                        ~allow_login_shell:true args
-                    with
+                    (* First attempt under the sandbox (unless the
+                       model already requested escalation, which the
+                       approval above covered); on a sandbox denial,
+                       ask approval and retry unsandboxed
+                       (orchestrator.rs retry-after-denial). *)
+                    let run prefix_argv =
+                      Exec.run_exec_command_with_prefix manager
+                        ~cwd:host.cwd ~allow_login_shell:true
+                        ~prefix:prefix_argv args
+                    in
+                    let denial (output : Exec.exec_output) =
+                      output.Exec.exit_code <> Some 0
+                      && List.exists
+                           (fun needle ->
+                             let hay = output.Exec.raw_output in
+                             let n = String.length hay in
+                             let m = String.length needle in
+                             let rec find i =
+                               i + m <= n
+                               && (String.sub hay i m = needle
+                                   || find (i + 1))
+                             in
+                             find 0)
+                           [ "Read-only file system";
+                             "Operation not permitted";
+                             "Permission denied" ]
+                    in
+                    let result =
+                      if escalated || host.sandbox_prefix = [] then
+                        run []
+                      else
+                        match run host.sandbox_prefix with
+                        | Ok output when denial output -> (
+                            match
+                              host.approve_exec ~cmd:args.Exec.cmd
+                                ~escalated:true ~prefix
+                            with
+                            | Ok () -> run []
+                            | Error _ -> Ok output)
+                        | other -> other
+                    in
+                    match result with
                     | Error e -> Error (Exec.exec_command_failed_message e)
                     | Ok output ->
                         host.on_command args.Exec.cmd output.Exec.raw_output

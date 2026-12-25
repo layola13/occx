@@ -179,6 +179,21 @@ let create ctx =
           Permission.gate ctx.permission ~approval
             ~cmd:("apply_patch\n" ^ patch) ~escalated:false
             ~prefix:[ "apply_patch" ]);
+      (* Sandbox first attempt: wrap the shell in this binary's
+         own sandbox arm (verified bwrap/seccomp launch) unless
+         danger-full-access.  Resolved CLI/config mode wins via
+         the OCCX_RESOLVED_SANDBOX_MODE bridge. *)
+      sandbox_prefix =
+        (let mode =
+           match Sys.getenv_opt "OCCX_RESOLVED_SANDBOX_MODE" with
+           | Some m -> m
+           | None ->
+               Cfg.sandbox_mode_to_string
+                 (Option.value ctx.config.sandbox_mode
+                    ~default:Cfg.Workspace_write)
+         in
+         if mode = "danger-full-access" then []
+         else [ Sys.executable_name; "sandbox"; "--" ]);
       approve_mcp =
         (if ctx.interactive then
            Some
