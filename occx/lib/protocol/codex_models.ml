@@ -50,6 +50,43 @@ let map_result f xs =
 let type_error key expected =
   Error ("invalid type for `" ^ key ^ "`, expected " ^ expected)
 
+(* Sandbox full-logic scan (round 54): serde reports a
+   duplicated known field instead of letting the first
+   spelling win; duplicated unknown fields stay ignored.
+   Legacy read/write roots are Vec<AbsolutePathBuf>, so a
+   relative root is the verbatim no-guard deserialize
+   error and an absolute root normalizes. *)
+let duplicate_known_field j names =
+  match j with
+  | J.Object fields ->
+      List.find_opt
+        (fun name ->
+          List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+        names
+  | _ -> None
+
+let check_no_duplicate_fields j names =
+  match duplicate_known_field j names with
+  | Some name -> Error ("duplicate field `" ^ name ^ "`")
+  | None -> Ok ()
+
+let normalize_absolute_path path =
+  let components =
+    List.fold_left
+      (fun acc component ->
+        match component with
+        | "" | "." -> acc
+        | ".." -> ( match acc with _ :: rest -> rest | [] -> [])
+        | _ -> component :: acc)
+      [] (String.split_on_char '/' path)
+  in
+  "/" ^ String.concat "/" (List.rev components)
+
+let absolute_path_of_string path =
+  if String.length path > 0 && path.[0] = '/' then
+    Ok (normalize_absolute_path path)
+  else Error "AbsolutePathBuf deserialized without a base path"
+
 let req_string_r j key =
   match J.find key j with
   | Some (J.String v) -> Ok v
@@ -552,6 +589,11 @@ let special_path_to_json = function
    (forward-compat, permissions.rs) but a wrong-typed
    subpath is still an error. *)
 let special_path_of_json j =
+  match
+    check_no_duplicate_fields j [ "kind"; "source"; "subpath"; "path" ]
+  with
+  | Error e -> Error e
+  | Ok () ->
   let subpath =
     match J.find "subpath" j with
     | None | Some J.Null -> Ok None
@@ -562,7 +604,10 @@ let special_path_of_json j =
   | Some "inherited_metadata" -> (
       match J.find "source" j with
       | Some (J.String source) ->
-          Ok (Special_inherited_metadata { source })
+          (* source is AbsolutePathBuf upstream *)
+          Result.map
+            (fun source -> Special_inherited_metadata { source })
+            (absolute_path_of_string source)
       | None -> Error "missing field `source`"
       | Some _ -> Error "invalid type for `source`, expected a string")
   | Some "root" -> Ok Special_root
@@ -602,11 +647,34 @@ let file_system_path_to_json = function
               ("value", J.some (special_path_to_json value)) ]
 
 let file_system_path_of_json j =
+  match
+    check_no_duplicate_fields j [ "type"; "path"; "pattern"; "value" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "type" with
   | Some "path" ->
-      (match J.opt_string j "path" with
-       | Some p -> Ok (Fs_path p)
-       | None -> Error "file_system_path: missing field `path`")
+      (match J.find "path" j with
+       | Some (J.String p) ->
+           (* RawFileSystemPath::Path converts through
+              path_uri_from_raw upstream: a native absolute
+              path (POSIX or Windows spelling) or a file://
+              URI; a plain relative spelling fails both
+              arms and must not become a grant. *)
+           if
+             Codex_path_uri.legacy_app_path_string_infer_absolute_path_convention
+               { Codex_path_uri.laps_value = p }
+             <> None
+             || (match Codex_path_uri.path_uri_parse p with
+                 | Ok _ -> true
+                 | Error _ -> false)
+           then Ok (Fs_path p)
+           else
+             Error
+               ("invalid permission path `" ^ p
+              ^ "`: not an absolute path or file URI")
+       | None -> Error "file_system_path: missing field `path`"
+       | Some _ -> Error "invalid type for `path`, expected a string")
   | Some "glob_pattern" ->
       (match J.opt_string j "pattern" with
        | Some p -> Ok (Fs_glob_pattern p)
@@ -617,7 +685,7 @@ let file_system_path_of_json j =
                     | Ok sp -> Ok (Fs_special sp) | Error e -> Error e)
        | None -> Error "file_system_path: missing field `value`")
   | Some other -> Error ("unknown variant `" ^ other ^ "` for file_system_path")
-  | None -> Error "file_system_path: missing field `type`"
+  | None -> Error "file_system_path: missing field `type`")
 
 type missing_path_behavior = Missing_skip
 
@@ -649,6 +717,12 @@ let fs_entry_to_json e =
        J.opt (fun Missing_skip -> J.String "skip") e.missing_path_behavior) ]
 
 let fs_entry_of_json j =
+  match
+    check_no_duplicate_fields j
+      [ "path"; "access"; "missing_path_behavior" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.find "path" j with
   | None -> Error "file_system_sandbox_entry: missing field `path`"
   | Some pj ->
@@ -702,7 +776,7 @@ let fs_entry_of_json j =
                           ^ "` for missing_path_behavior")
                      | Some _ ->
                          Error
-                           "invalid type for `missing_path_behavior`, expected a string"))))
+                           "invalid type for `missing_path_behavior`, expected a string")))))
 
 let fs_entries_of_json xs =
   let rec go acc = function
@@ -775,6 +849,12 @@ let fs_policy_to_json p =
    Option<usize> -- negative or wrong-typed is an error,
    never silently unbounded. *)
 let fs_policy_of_json j =
+  match
+    check_no_duplicate_fields j
+      [ "kind"; "entries"; "glob_scan_max_depth" ]
+  with
+  | Error e -> Error e
+  | Ok () ->
   let entries =
     match J.find "entries" j with
     | None -> Ok []
@@ -819,6 +899,12 @@ let managed_fs_to_json = function
   | Managed_unrestricted -> J.obj [ ("type", J.some (J.String "unrestricted")) ]
 
 let managed_fs_of_json j =
+  match
+    check_no_duplicate_fields j
+      [ "type"; "entries"; "glob_scan_max_depth" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "type" with
   | Some "restricted" -> (
       (* strict (rounds 49-50): entries is a required
@@ -852,7 +938,7 @@ let managed_fs_of_json j =
       | Error e, _ | _, Error e -> Error e)
   | Some "unrestricted" -> Ok Managed_unrestricted
   | Some other -> Error ("unknown variant `" ^ other ^ "` for managed_file_system_permissions")
-  | None -> Error "managed_file_system_permissions: missing field `type`"
+  | None -> Error "managed_file_system_permissions: missing field `type`")
 
 let managed_fs_from_sandbox_policy (p : file_system_sandbox_policy) =
   match p.fs_kind with
@@ -922,6 +1008,14 @@ let fsp_to_json p =
           ("glob_scan_max_depth", J.opt J.int p.fsp_glob_scan_max_depth) ]
 
 let fsp_of_json j =
+  match j with
+  | J.Object _ -> (
+      match
+        check_no_duplicate_fields j
+          [ "entries"; "glob_scan_max_depth"; "read"; "write" ]
+      with
+      | Error e -> Error e
+      | Ok () ->
   let has k = J.find k j <> None in
   if has "entries" || has "glob_scan_max_depth" then
     (* CanonicalFileSystemPermissions is deny_unknown_fields; the
@@ -992,7 +1086,13 @@ let fsp_of_json j =
            | None | Some J.Null -> Ok None
            | Some (J.Array xs)
              when List.for_all (fun x -> J.as_string x <> None) xs ->
-               Ok (Some (List.filter_map J.as_string xs))
+               (* roots are Vec<AbsolutePathBuf> upstream *)
+               (match
+                  map_result absolute_path_of_string
+                    (List.filter_map J.as_string xs)
+                with
+                | Ok roots -> Ok (Some roots)
+                | Error e -> Error e)
            | Some _ ->
                Error
                  ("invalid type for `" ^ k
@@ -1000,7 +1100,11 @@ let fsp_of_json j =
          in
          (match (roots "read", roots "write") with
           | Ok read, Ok write -> Ok (fsp_from_read_write_roots read write)
-          | Error e, _ | _, Error e -> Error e))
+          | Error e, _ | _, Error e -> Error e)))
+  | _ ->
+      (* both untagged arms are structs upstream: a
+         non-object is an error, never an empty policy *)
+      Error "invalid type for `file_system`, expected a struct"
 
 type network_permissions = { net_enabled : bool option }
 let network_permissions_is_empty n = n.net_enabled = None
@@ -1029,14 +1133,23 @@ let additional_profile_to_json p =
    wrong-typed value is an error, never silently treated
    as no permission requested. *)
 let additional_profile_of_json j =
+  match j with
+  | J.Object _ -> (
+      match check_no_duplicate_fields j [ "network"; "file_system" ] with
+      | Error e -> Error e
+      | Ok () ->
   let add_network =
     match J.find "network" j with
     | None | Some J.Null -> Ok None
     | Some (J.Object _ as n) -> (
-        match J.find "enabled" n with
-        | None | Some J.Null -> Ok (Some { net_enabled = None })
-        | Some (J.Bool b) -> Ok (Some { net_enabled = Some b })
-        | Some _ ->
+        match
+          ( check_no_duplicate_fields n [ "enabled" ],
+            J.find "enabled" n )
+        with
+        | Error e, _ -> Error e
+        | Ok (), (None | Some J.Null) -> Ok (Some { net_enabled = None })
+        | Ok (), Some (J.Bool b) -> Ok (Some { net_enabled = Some b })
+        | Ok (), Some _ ->
             Error "invalid type for `enabled`, expected a boolean")
     | Some _ -> Error "invalid type for `network`, expected a struct"
   in
@@ -1050,7 +1163,11 @@ let additional_profile_of_json j =
   match (add_network, add_file_system) with
   | Ok add_network, Ok add_file_system ->
       Ok { add_network; add_file_system }
-  | Error e, _ | _, Error e -> Error e
+  | Error e, _ | _, Error e -> Error e)
+  | _ ->
+      (* AdditionalPermissionProfile is a struct upstream:
+         a non-object is an error, never an empty request *)
+      Error "invalid type for `additional_permissions`, expected a struct"
 
 (* SandboxEnforcement (models.rs, snake_case) *)
 type sandbox_enforcement = Enforce_managed | Enforce_disabled | Enforce_external
@@ -1362,6 +1479,11 @@ let permission_profile_to_json = function
    arms upstream instead of defaulting to an empty
    restricted profile. *)
 let permission_profile_of_json j =
+  match
+    check_no_duplicate_fields j [ "type"; "file_system"; "network" ]
+  with
+  | Error e -> Error e
+  | Ok () ->
   let required_network =
     match J.find "network" j with
     | Some (J.String n) -> network_sandbox_policy_of_string n
@@ -1405,11 +1527,15 @@ let permission_profile_of_json j =
              match J.find "network" j with
              | None | Some J.Null -> Ok Network_restricted
              | Some (J.Object _ as n) -> (
-                 match J.find "enabled" n with
-                 | Some (J.Bool true) -> Ok Network_enabled
-                 | None | Some J.Null | Some (J.Bool false) ->
+                 match
+                   ( check_no_duplicate_fields n [ "enabled" ],
+                     J.find "enabled" n )
+                 with
+                 | Error e, _ -> Error e
+                 | Ok (), Some (J.Bool true) -> Ok Network_enabled
+                 | Ok (), (None | Some J.Null | Some (J.Bool false)) ->
                      Ok Network_restricted
-                 | Some _ ->
+                 | Ok (), Some _ ->
                      Error
                        "invalid type for `enabled`, expected a boolean")
              | Some _ ->
@@ -1457,6 +1583,9 @@ let active_permission_profile_to_json a =
    and extends Option<String>; a missing or wrong-typed
    field is an Error, never an exception or silent None. *)
 let active_permission_profile_of_json j =
+  match check_no_duplicate_fields j [ "id"; "extends" ] with
+  | Error e -> Error e
+  | Ok () -> (
   match (J.find "id" j, J.find "extends" j) with
   | Some (J.String id), (None | Some J.Null) -> Ok { id; extends = None }
   | Some (J.String id), Some (J.String extends) ->
@@ -1464,7 +1593,7 @@ let active_permission_profile_of_json j =
   | Some (J.String _), Some _ ->
       Error "invalid type for `extends`, expected a string"
   | None, _ -> Error "missing field `id`"
-  | Some _, _ -> Error "invalid type for `id`, expected a string"
+  | Some _, _ -> Error "invalid type for `id`, expected a string")
 
 (* ResponseItem (models.rs, tag="type", snake_case; alias
    compaction_summary for compaction; serde(other) -> Other).

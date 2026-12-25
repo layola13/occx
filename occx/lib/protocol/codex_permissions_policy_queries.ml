@@ -668,31 +668,45 @@ let sandbox_policy_get_writable_roots_with_cwd probe sandbox_policy cwd =
 (* WritableRoot::is_path_writable (protocol.rs): under the
    root, outside every read-only subpath, not a protected
    entry, and the first relative component is not a
-   protected metadata name. *)
+   protected metadata name. Rust Path comparison is
+   component-wise, so "." / duplicate-separator / trailing
+   -separator spellings must not slip past the protected
+   clauses (round 54 sandbox scan, mirroring the
+   Codex_config_types transcription). *)
 let writable_root_is_path_writable (root : Enforcement.writable_root) path =
+  let components p =
+    ( String.length p > 0 && p.[0] = '/',
+      List.filter
+        (fun component -> component <> "" && component <> ".")
+        (String.split_on_char '/' p) )
+  in
   let under root path =
-    path = root
-    || (String.length path > String.length root
-        && String.sub path 0 (String.length root) = root
-        && (root = "/" || path.[String.length root] = '/'))
+    let root_absolute, root_components = components root in
+    let path_absolute, path_components = components path in
+    let rec prefix = function
+      | [], _ -> true
+      | _ :: _, [] -> false
+      | r :: rs, p :: ps -> r = p && prefix (rs, ps)
+    in
+    root_absolute = path_absolute && prefix (root_components, path_components)
   in
   under root.wr_root path
   && not
        (List.exists
           (fun sub -> under sub path)
           root.wr_read_only_subpaths)
-  && not (List.mem path root.wr_protected_entries)
   && not
-       (let relative =
-          if path = root.wr_root then ""
-          else if root.wr_root = "/" then
-            String.sub path 1 (String.length path - 1)
-          else
-            String.sub path
-              (String.length root.wr_root + 1)
-              (String.length path - String.length root.wr_root - 1)
+       (List.exists
+          (fun entry -> components entry = components path)
+          root.wr_protected_entries)
+  && not
+       (let _, root_components = components root.wr_root in
+        let _, path_components = components path in
+        let rec drop n = function
+          | [] -> []
+          | _ :: rest as xs -> if n <= 0 then xs else drop (n - 1) rest
         in
-        match String.split_on_char '/' relative with
+        match drop (List.length root_components) path_components with
         | first :: _ -> List.mem first root.wr_protected_metadata_names
         | [] -> false)
 

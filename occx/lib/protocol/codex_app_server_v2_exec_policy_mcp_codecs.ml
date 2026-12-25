@@ -249,13 +249,28 @@ let check_legacy_access json field label =
       | _ -> Error "missing field `type`")
 
 let sandbox_policy_of_json json =
-  match J.find "type" json with
-  | Some (J.String "dangerFullAccess") -> Ok Sandbox_danger_full_access
-  | Some (J.String "readOnly") ->
+  (* serde duplicate known field is an error, not
+     first-spelling-wins (round 54 sandbox scan) *)
+  let duplicate =
+    match json with
+    | J.Object fields ->
+        List.find_opt
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields)
+            > 1)
+          [ "type"; "access"; "readOnlyAccess"; "writableRoots";
+            "networkAccess"; "excludeTmpdirEnvVar"; "excludeSlashTmp" ]
+    | _ -> None
+  in
+  match (duplicate, J.find "type" json) with
+  | Some name, _ -> Error ("duplicate field `" ^ name ^ "`")
+  | None, Some (J.String "dangerFullAccess") ->
+      Ok Sandbox_danger_full_access
+  | None, Some (J.String "readOnly") ->
       let* () = check_legacy_access json "access" "readOnly.access" in
       let* network_access = bool_field_default json "networkAccess" in
       Ok (Sandbox_read_only { network_access })
-  | Some (J.String "externalSandbox") -> (
+  | None, Some (J.String "externalSandbox") -> (
       match J.find "networkAccess" json with
       | None -> Ok (Sandbox_external_sandbox
                       { network_access = Network_restricted })
@@ -265,7 +280,7 @@ let sandbox_policy_of_json json =
               Sandbox_external_sandbox { network_access })
             (network_access_of_string value)
       | Some _ -> Error "invalid type for `networkAccess`")
-  | Some (J.String "workspaceWrite") ->
+  | None, Some (J.String "workspaceWrite") ->
       let* () =
         check_legacy_access json "readOnlyAccess"
           "workspaceWrite.readOnlyAccess"
@@ -282,12 +297,12 @@ let sandbox_policy_of_json json =
         (Sandbox_workspace_write
            { writable_roots; network_access; exclude_tmpdir_env_var;
              exclude_slash_tmp })
-  | Some (J.String other) ->
+  | None, Some (J.String other) ->
       Error
         ("unknown variant `" ^ other
        ^ "`, expected one of `dangerFullAccess`, `readOnly`, \
           `externalSandbox`, `workspaceWrite`")
-  | _ -> Error "missing field `type`"
+  | None, _ -> Error "missing field `type`"
 
 let sandbox_policy_to_json = function
   | Sandbox_danger_full_access ->

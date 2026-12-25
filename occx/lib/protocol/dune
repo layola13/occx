@@ -189,6 +189,7 @@
   codex_state_sqlite_validation_images_surface_semantics
   codex_state_log_maintenance_surface_semantics
   codex_protocol_turn_permission_event_surface
+  codex_sandbox_policy_negative_probes
   codex_app_server_absent_wire_surface
   codex_rollout_state_wrapper_surface
   codex_attribute_impl_field_census

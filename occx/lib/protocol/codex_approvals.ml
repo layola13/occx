@@ -8,6 +8,22 @@
 module J = Codex_json
 module Models = Codex_models
 
+(* Sandbox full-logic scan (round 54): serde reports a
+   duplicated known field instead of first-spelling-wins. *)
+let check_no_duplicate_fields j names =
+  match j with
+  | J.Object fields -> (
+      match
+        List.find_opt
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields)
+            > 1)
+          names
+      with
+      | Some name -> Error ("duplicate field `" ^ name ^ "`")
+      | None -> Ok ())
+  | _ -> Ok ()
+
 (* ExecPolicyAmendment: serde transparent over Vec<String> *)
 type exec_policy_amendment = { command : string list }
 
@@ -54,6 +70,9 @@ let network_approval_context_to_json c =
    strings; a missing or wrong-typed field is an Error,
    not an exception escaping the codec. *)
 let network_approval_context_of_json j =
+  match check_no_duplicate_fields j [ "host"; "protocol" ] with
+  | Error e -> Error e
+  | Ok () -> (
   match (J.find "host" j, J.find "protocol" j) with
   | Some (J.String host), Some (J.String protocol) ->
       Result.map
@@ -61,7 +80,7 @@ let network_approval_context_of_json j =
         (network_approval_protocol_of_string protocol)
   | None, _ -> Error "missing field `host`"
   | _, None -> Error "missing field `protocol`"
-  | Some _, _ -> Error "invalid type for `host`, expected a string"
+  | Some _, _ -> Error "invalid type for `host`, expected a string")
 
 (* NetworkPolicyRuleAction / NetworkPolicyAmendment (approvals.rs).
    Amendment shape verified from ReviewDecision usage; fields host/action. *)
@@ -85,6 +104,9 @@ let network_policy_amendment_to_json a =
    unknown action must never degrade to Rule_allow
    (round 48 negative probe: fail-open). *)
 let network_policy_amendment_of_json j =
+  match check_no_duplicate_fields j [ "host"; "action" ] with
+  | Error e -> Error e
+  | Ok () -> (
   match (J.opt_string j "host", J.opt_string j "action") with
   | Some host, Some "allow" -> Ok { host; action = Rule_allow }
   | Some host, Some "deny" -> Ok { host; action = Rule_deny }
@@ -93,7 +115,7 @@ let network_policy_amendment_of_json j =
       Error
         (Printf.sprintf
            "network_policy_amendment: unknown variant `%s` for action" other)
-  | _, None -> Error "network_policy_amendment: missing field `action`"
+  | _, None -> Error "network_policy_amendment: missing field `action`")
 
 (* ReviewDecision (protocol.rs, snake_case externally tagged) *)
 type review_decision =
@@ -458,9 +480,21 @@ let exec_approval_request_of_json j =
   (* rename environmentId, alias environment_id: serde reports
      a duplicate field when both spellings appear (round 34;
      previously the canonical name silently won) *)
-  if J.find "environmentId" j <> None && J.find "environment_id" j <> None
-  then Error "duplicate field `environmentId`"
-  else
+  match
+    check_no_duplicate_fields j
+      [ "kind"; "call_id"; "plugin_id"; "script_path"; "approval_id";
+        "turn_id"; "environmentId"; "environment_id"; "started_at_ms";
+        "command"; "cwd"; "reason"; "network_approval_context";
+        "proposed_execpolicy_amendment";
+        "proposed_network_policy_amendments"; "additional_permissions";
+        "available_decisions"; "parsed_cmd" ]
+  with
+  | Error e -> Error e
+  | Ok ()
+    when J.find "environmentId" j <> None
+         && J.find "environment_id" j <> None ->
+      Error "duplicate field `environmentId`"
+  | Ok () ->
     let* kind =
       match J.find "kind" j with
       | None -> Ok Approval_command
@@ -651,6 +685,11 @@ let apply_patch_approval_request_to_json e =
    correctly typed -- never dropped to None/[] . *)
 let apply_patch_approval_request_of_json j =
   let ( let* ) = Result.bind in
+  let* () =
+    check_no_duplicate_fields j
+      [ "call_id"; "turn_id"; "started_at_ms"; "changes";
+        "environment_cwd"; "reason"; "grant_root" ]
+  in
   let required_string name =
     match J.find name j with
     | Some (J.String v) -> Ok v

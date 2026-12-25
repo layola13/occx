@@ -295,10 +295,55 @@ let granular_of_json j =
     mcp_elicitations = J.bool_or j "mcp_elicitations" false;
   }
 
+(* Sandbox full-logic scan (round 54): serde struct/variant
+   decoding reports a duplicated known field instead of
+   letting the first spelling win (J.find is first-match);
+   duplicated unknown fields stay ignored, as upstream.
+   AbsolutePathBuf fields (SandboxPolicy writable_roots)
+   deserialize only from an already-absolute path when no
+   AbsolutePathBufGuard base is set -- the verbatim upstream
+   error -- and normalize "." / ".." / duplicate separators
+   (absolutize). No production caller installs a guard
+   around this codec, so a relative or home-relative root
+   is an error here, never a silently widened writable
+   root. *)
+let duplicate_known_field j names =
+  match j with
+  | J.Object fields ->
+      List.find_opt
+        (fun name ->
+          List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+        names
+  | _ -> None
+
+let normalize_absolute_path path =
+  let components =
+    List.fold_left
+      (fun acc component ->
+        match component with
+        | "" | "." -> acc
+        | ".." -> ( match acc with _ :: rest -> rest | [] -> [])
+        | _ -> component :: acc)
+      [] (String.split_on_char '/' path)
+  in
+  "/" ^ String.concat "/" (List.rev components)
+
+let absolute_path_of_string path =
+  if String.length path > 0 && path.[0] = '/' then
+    Ok (normalize_absolute_path path)
+  else Error "AbsolutePathBuf deserialized without a base path"
+
 (* Strict serde form: sandbox_approval/rules/mcp_elicitations are
    required bools; only skill_approval/request_permissions carry
    #[serde(default)]. *)
 let granular_of_json_result j =
+  match
+    duplicate_known_field j
+      [ "sandbox_approval"; "rules"; "skill_approval";
+        "request_permissions"; "mcp_elicitations" ]
+  with
+  | Some name -> Error ("duplicate field `" ^ name ^ "`")
+  | None ->
   let required name =
     match J.find name j with
     | Some (J.Bool value) -> Ok value
@@ -419,16 +464,30 @@ let sandbox_policy_of_json j =
     | None -> Ok []
     | Some (J.Array xs)
       when List.for_all (fun x -> J.as_string x <> None) xs ->
-        Ok (List.filter_map J.as_string xs)
+        (* writable_roots are Vec<AbsolutePathBuf> upstream *)
+        let rec go acc = function
+          | [] -> Ok (List.rev acc)
+          | x :: rest -> (
+              match absolute_path_of_string x with
+              | Ok root -> go (root :: acc) rest
+              | Error e -> Error e)
+        in
+        go [] (List.filter_map J.as_string xs)
     | Some _ -> Error ("invalid type for `" ^ name ^ "`, expected a sequence")
   in
-  match J.opt_string j "type" with
-  | Some "danger-full-access" -> Ok Danger_full_access
-  | Some "read-only" ->
+  let duplicate =
+    duplicate_known_field j
+      [ "type"; "writable_roots"; "network_access";
+        "exclude_tmpdir_env_var"; "exclude_slash_tmp" ]
+  in
+  match (duplicate, J.opt_string j "type") with
+  | Some name, _ -> Error ("duplicate field `" ^ name ^ "`")
+  | None, Some "danger-full-access" -> Ok Danger_full_access
+  | None, Some "read-only" ->
       Result.map
         (fun network_access -> Read_only { network_access })
         (bool_field "network_access")
-  | Some "external-sandbox" -> (
+  | None, Some "external-sandbox" -> (
       match J.find "network_access" j with
       | None -> Ok (External_sandbox { network_access = Network_restricted })
       | Some (J.String s) ->
@@ -437,7 +496,7 @@ let sandbox_policy_of_json j =
             (network_access_of_string s)
       | Some _ ->
           Error "invalid type for `network_access`, expected a string")
-  | Some "workspace-write" -> (
+  | None, Some "workspace-write" -> (
       match
         ( string_list_field "writable_roots",
           bool_field "network_access",
@@ -455,8 +514,9 @@ let sandbox_policy_of_json j =
       | Error e, _, _, _ | _, Error e, _, _ | _, _, Error e, _
       | _, _, _, Error e ->
           Error e)
-  | Some other -> Error (Printf.sprintf "unknown sandbox policy type: %s" other)
-  | None -> Error "sandbox_policy: missing type"
+  | None, Some other ->
+      Error (Printf.sprintf "unknown sandbox policy type: %s" other)
+  | None, None -> Error "sandbox_policy: missing type"
 
 (* WritableRoot (protocol.rs): root + read-only subpaths protecting
    .git/.codex etc. Not serde-serialized upstream (runtime type). *)
@@ -467,11 +527,28 @@ type writable_root = {
   protected_metadata_names : string list;
 }
 
+(* Rust Path comparison is component-wise: duplicate
+   separators, "." components and a trailing separator do
+   not change the path, while ".." stays a component (the
+   caller absolutizes). A string-prefix transcription let
+   "/work/./.git/config" and "/work//.git/config" slip
+   past the protected-subpath and metadata-name clauses
+   (round 54 sandbox scan). *)
+let path_components path =
+  ( String.length path > 0 && path.[0] = '/',
+    List.filter
+      (fun component -> component <> "" && component <> ".")
+      (String.split_on_char '/' path) )
+
 let is_path_under ~root path =
-  path = root
-  || (String.length path > String.length root
-      && String.sub path 0 (String.length root) = root
-      && (root = "/" || path.[String.length root] = '/'))
+  let root_absolute, root_components = path_components root in
+  let path_absolute, path_components = path_components path in
+  let rec prefix = function
+    | [], _ -> true
+    | _ :: _, [] -> false
+    | r :: rs, p :: ps -> r = p && prefix (rs, ps)
+  in
+  root_absolute = path_absolute && prefix (root_components, path_components)
 
 (* WritableRoot::is_path_writable (protocol.rs): under the
    root, outside every read-only subpath, not a protected
@@ -481,17 +558,22 @@ let is_path_under ~root path =
    policy-queries transcription already had them). *)
 let writable_root_is_path_writable wr path =
   is_path_under ~root:wr.root path
-  && not (List.exists (fun sub -> is_path_under ~root:sub path) wr.read_only_subpaths)
-  && not (List.mem path wr.protected_entries)
   && not
-       (let relative =
-          if path = wr.root then ""
-          else if wr.root = "/" then String.sub path 1 (String.length path - 1)
-          else
-            String.sub path (String.length wr.root + 1)
-              (String.length path - String.length wr.root - 1)
+       (List.exists
+          (fun sub -> is_path_under ~root:sub path)
+          wr.read_only_subpaths)
+  && not
+       (List.exists
+          (fun entry -> path_components entry = path_components path)
+          wr.protected_entries)
+  && not
+       (let _, root_components = path_components wr.root in
+        let _, components = path_components path in
+        let rec drop n = function
+          | [] -> []
+          | _ :: rest as xs -> if n <= 0 then xs else drop (n - 1) rest
         in
-        match String.split_on_char '/' relative with
+        match drop (List.length root_components) components with
         | first :: _ -> List.mem first wr.protected_metadata_names
         | [] -> false)
 

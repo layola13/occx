@@ -34,6 +34,22 @@ module Path_uri = Codex_path_uri
 
 let ( let* ) = Result.bind
 let is_error = function Error _ -> true | Ok _ -> false
+
+(* Sandbox full-logic scan (round 54): serde reports a
+   duplicated known field instead of first-spelling-wins. *)
+let check_no_duplicate_fields j names =
+  match j with
+  | J.Object fields -> (
+      match
+        List.find_opt
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields)
+            > 1)
+          names
+      with
+      | Some name -> Error ("duplicate field `" ^ name ^ "`")
+      | None -> Ok ())
+  | _ -> Ok ()
 let opt_or_null f = function None -> J.Null | Some v -> f v
 
 (* ---- approvals.rs ---- *)
@@ -157,6 +173,12 @@ let raw_file_system_sandbox_entry_to_json (e : raw_file_system_sandbox_entry) =
     ]
 
 let raw_file_system_sandbox_entry_of_json j =
+  match
+    check_no_duplicate_fields j
+      [ "path"; "access"; "missing_path_behavior" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.find "path" j with
   | None -> Error "raw_file_system_sandbox_entry: missing field `path`"
   | Some pj -> (
@@ -170,22 +192,29 @@ let raw_file_system_sandbox_entry_of_json j =
               | Error e -> Error e
               | Ok raw_entry_access ->
                   let* raw_entry_missing_path_behavior =
-                    match J.opt_string j "missing_path_behavior" with
-                    | None -> Ok None
-                    | Some s -> (
+                    (* Option<...MissingPathBehavior>: absent or
+                       null only; a wrong-typed value is an
+                       error, never silently no-skip *)
+                    match J.find "missing_path_behavior" j with
+                    | None | Some J.Null -> Ok None
+                    | Some (J.String s) -> (
                         match
                           file_system_sandbox_entry_missing_path_behavior_of_string
                             s
                         with
                         | Ok b -> Ok (Some b)
                         | Error e -> Error e)
+                    | Some _ ->
+                        Error
+                          "invalid type for `missing_path_behavior`, \
+                           expected a string"
                   in
                   Ok
                     {
                       raw_entry_path;
                       raw_entry_access;
                       raw_entry_missing_path_behavior;
-                    })))
+                    }))))
 
 (* TryFrom<RawFileSystemSandboxEntry> for FileSystemSandboxEntry:
    inherited-metadata boundaries are Linux/macOS only, deny-only,
@@ -244,16 +273,46 @@ let raw_file_system_sandbox_policy_to_json (p : raw_file_system_sandbox_policy) 
     ]
 
 let raw_file_system_sandbox_policy_of_json j =
+  match
+    check_no_duplicate_fields j
+      [ "kind"; "entries"; "glob_scan_max_depth" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "kind" with
   | None -> Error "raw_file_system_sandbox_policy: missing field `kind`"
   | Some k -> (
       match Models.fs_kind_of_string k with
       | Error e -> Error e
       | Ok raw_policy_kind ->
+          (* RawFileSystemSandboxPolicy (permissions.rs):
+             entries is #[serde(default)] Vec<...> and
+             glob_scan_max_depth Option<usize>; a present
+             non-array entries (deny entries included) or a
+             wrong-typed/negative depth is an error, never
+             silently dropped to an empty/unbounded policy *)
           let entries_json =
             match J.find "entries" j with
-            | Some (J.Array xs) -> xs
-            | _ -> []
+            | None -> Ok []
+            | Some (J.Array xs) -> Ok xs
+            | Some _ ->
+                Error "invalid type for `entries`, expected a sequence"
+          in
+          let depth =
+            match J.find "glob_scan_max_depth" j with
+            | None | Some J.Null -> Ok None
+            | Some v -> (
+                match J.as_int64 v with
+                | Some n when n >= 0L -> Ok (Some (Int64.to_int n))
+                | Some n ->
+                    Error
+                      (Printf.sprintf
+                         "invalid value: integer `%Ld`, expected a usize"
+                         n)
+                | None ->
+                    Error
+                      "invalid type for `glob_scan_max_depth`, expected \
+                       a usize")
           in
           let rec go acc = function
             | [] -> Ok (List.rev acc)
@@ -262,14 +321,15 @@ let raw_file_system_sandbox_policy_of_json j =
                 | Ok e -> go (e :: acc) rest
                 | Error e -> Error e)
           in
+          let* entries_json = entries_json in
+          let* raw_policy_glob_scan_max_depth = depth in
           let* raw_policy_entries = go [] entries_json in
           Ok
             {
               raw_policy_kind;
-              raw_policy_glob_scan_max_depth =
-                Option.bind (J.find "glob_scan_max_depth" j) J.as_int;
+              raw_policy_glob_scan_max_depth;
               raw_policy_entries;
-            })
+            }))
 
 let file_system_sandbox_policy_of_raw p =
   let rec go acc = function

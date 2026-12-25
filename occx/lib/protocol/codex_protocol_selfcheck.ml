@@ -3688,6 +3688,12 @@ let () =
     Codex_protocol.Codex_approval_event_negative_probes.checks;
   check "approval event negative probe count"
     (Codex_protocol.Codex_approval_event_negative_probes.check_count = 21);
+  List.iter
+    (fun (name, ok) ->
+      check ("sandbox policy negative probe: " ^ name) ok)
+    Codex_protocol.Codex_sandbox_policy_negative_probes.checks;
+  check "sandbox policy negative probe count"
+    (Codex_protocol.Codex_sandbox_policy_negative_probes.check_count = 32);
   check "binary entry managed policy gate intercepts shadow"
     (let module P = Codex_protocol.Codex_constraint_negative_probes in
      match
