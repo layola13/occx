@@ -3872,7 +3872,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 3191 && V.blocked_count = 228
+     (V.consistent_count = 3243 && V.blocked_count = 176
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -28864,6 +28864,264 @@ for line in sys.stdin:
          created
       && Sys.is_directory (Filename.concat unique_dir "run/data")
       && Sys.is_directory (Filename.concat unique_dir "run/logs"))));
+
+  (* deepening round 61: requirements/policy decision core *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_requirements_policy_decision_semantics
+   in
+   check_eq "deepening61 modules transcribed" "25"
+     (string_of_int (List.length M.transcribed_modules));
+   check "requirements collapse and application defaults"
+     (M.requirements_collapses ~meaningful_fields:0
+      && not (M.requirements_collapses ~meaningful_fields:1)
+      && M.supports_independent_speed_modes
+      && M.application_network_default_enabled
+      && M.normalize_application_domain "GOV.example.com."
+         = "gov.example.com"
+      && M.application_domain_valid "gov.example.com"
+      && not (M.application_domain_valid "*.example.com")
+      && M.agent_network_tables
+         = [ "network_proxy"; "experimental_network";
+             "permissions.network" ]
+      && M.application_storage_fields
+         = [ "defaultProjectParent"; "projectlessWorkspaceRoot" ]);
+   check "browser and import policy materialization"
+     (List.length M.browser_use_fields = 8
+      && not (M.browser_use_materializes ~set_fields:0)
+      && M.browser_use_materializes ~set_fields:1
+      && M.import_policy_field = "allowExternalBrowserSettingsImport");
+   check "managed exec keeps completion-only command tool"
+     (M.managed_exec_tools ~unified_exec:false ~shell_tool:true
+      = [ "exec_command" ]
+      && M.managed_exec_tools ~unified_exec:true ~shell_tool:true
+         = [ "exec_command"; "write_stdin" ]
+      && not M.managed_exec_session_banner);
+   check "embedded transports blocked until policy published"
+     (not (M.embedded_client_allowed M.Bound)
+      && not (M.embedded_client_allowed M.Activated)
+      && not (M.embedded_client_allowed M.Republished_same)
+      && M.embedded_client_allowed M.Requirements_removed
+      && not (M.embedded_client_allowed M.Malformed_reload)
+      && M.embedded_client_allowed M.Recovered
+      && M.bootstrap_unrelated_endpoint_denial = M.Destination
+      && M.stale_load_denial = M.Revoked
+      && M.cloud_application_network_denies
+           ~bundle_has_application_network:true);
+   check "overlapping reloads publish in order"
+     (not (M.reload_fetch_starts ~earlier_in_flight:true)
+      && M.reload_fetch_starts ~earlier_in_flight:false
+      && M.load_valid ~load_revision:2 ~current_revision:2
+           ~rules_changed:true
+      && not
+           (M.load_valid ~load_revision:1 ~current_revision:2
+              ~rules_changed:true)
+      && M.load_valid ~load_revision:1 ~current_revision:2
+           ~rules_changed:false
+      && M.cloud_change_supersedes ~bundle_changed:true
+      && not (M.startup_bundle_fetch_allowed
+                ~local_policy_restrictive:true)
+      && M.explicit_reload_turn_status = "failed");
+   check "provider conflict blocks inputs only"
+     (M.provider_conflict_error_code = -32600
+      && List.mem "turn/start" M.provider_blocked_methods
+      && List.mem "thread/queue/start" M.provider_blocked_methods
+      && List.mem "thread/goal/get" M.provider_allowed_methods
+      && not (List.mem "thread/goal/get" M.provider_blocked_methods)
+      && not M.malformed_system_defaults_block_turn);
+   check "protected model forces auto review"
+     (M.protected_reviewer ~protected:true ~guardian_enabled:true
+        ~explicit_user:true ~surface:`Start
+      = M.Forced_auto_review
+      && M.protected_reviewer ~protected:true ~guardian_enabled:true
+           ~explicit_user:true ~surface:`Settings_update
+         = M.Rejected
+      && M.protected_reviewer ~protected:true ~guardian_enabled:false
+           ~explicit_user:false ~surface:`Start
+         = M.Rejected
+      && M.protected_reviewer ~protected:false ~guardian_enabled:true
+           ~explicit_user:true ~surface:`Turn_start
+         = M.As_requested
+      && M.reviewer_after_leaving_protected
+           ~explicit_auto_review:false ~requested:"user"
+         = "user"
+      && M.reviewer_after_leaving_protected
+           ~explicit_auto_review:true ~requested:"user"
+         = "auto_review"
+      && M.global_reviewer_forced ~allowed_reviewers:[ "auto_review" ]
+      && M.auto_review_error_code = -32600);
+   check "legacy permission profile fails closed"
+     (M.legacy_permission_profile_error_code = -32602
+      && List.length M.legacy_permission_profile_methods = 4
+      && M.unknown_fields_ignored
+      && M.builtin_permission_profiles
+         = [ ":read-only"; ":workspace"; ":danger-full-access" ]
+      && not (M.profile_allowed_for_cwd ~cwd_has_glob_syntax:true)
+      && M.profile_allowed_for_cwd ~cwd_has_glob_syntax:false);
+   check "external import concurrency decisions"
+     (not M.detect_blocks_config_reads
+      && M.import_returns_before_background_finish
+      && not M.concurrent_checkpoint_loses_update
+      && M.memory_import_after_consolidation.failures = 1
+      && not M.memory_import_after_consolidation.legacy_written
+      && not M.memory_import_after_consolidation.memory_written
+      && M.memory_import_after_consolidation.retry_succeeds);
+   check "models refresh and in-process decisions"
+     (M.refresh_blocked_error_kind = "InvalidData"
+      && not M.refresh_logs_provider_token
+      && M.catalog_reload_recovers_after_cloud_failure
+      && M.catalog_reload_restores_original_project
+      && M.bootstrap_discovery_survives_identity
+      && M.account_access_after_identity = M.Revoked
+      && M.bootstrap_after_shutdown = M.Unavailable
+      && M.reconnect_reuses_writer
+      && not M.detached_events_redirected
+      && M.backup_failure_preserves_damaged_path
+      && M.shutdown_action ~forced:false ~admitted_in_flight:1
+           ~connections:0
+         = M.Noop
+      && M.shutdown_action ~forced:true ~admitted_in_flight:1
+           ~connections:1
+         = M.Finish
+      && M.debug_test_config_overrides_loader_path);
+   check "attestation envelope and stderr sqlite"
+     (M.attestation_header M.Att_ok (Some "v1.opaque-client-payload")
+      = "{\"v\":1,\"s\":0,\"t\":\"v1.opaque-client-payload\"}"
+      && M.attestation_header M.Att_timeout None = "{\"v\":1,\"s\":1}"
+      && M.attestation_header M.Att_malformed None = "{\"v\":1,\"s\":4}"
+      && M.stderr_sqlite_rows = [ (1, 4096); (2, 0) ]
+      && M.stderr_sqlite_log_lines = 4
+      && M.stderr_sqlite_timing_fields = [ "time.busy"; "time.idle" ]);
+   check "time skills memory rollout recovery decisions"
+     (not
+        (M.thread_start_time_ok ~clock_source:"external"
+           ~native_provider:false)
+      && M.thread_start_time_ok ~clock_source:"external"
+           ~native_provider:true
+      && M.host_skill_requests = 3
+      && M.host_skill_initial_rows = [ 1; 2; 2 ]
+      && M.host_skill_runtime_rows = [ 0; 1; 1 ]
+      && M.memory_directory ~version:None ~has_v1_workspace:true
+         = "v1"
+      && M.memory_directory ~version:(Some "v2") ~has_v1_workspace:true
+         = "v2"
+      && not (M.memory_summary_present ~use_memories:false
+                ~file_present:true)
+      && M.migrated_history_mode = "paginated"
+      && M.sqlite_recovery_backups = 2
+      && M.state_recovery_restores_threads);
+   (* production probes: requirements projection + auto review *)
+   (let contains needle line =
+      let rec find i =
+        i + String.length needle <= String.length line
+        && (String.sub line i (String.length needle) = needle
+            || find (i + 1))
+      in
+      find 0
+    in
+    let home61 =
+      Filename.concat (Filename.get_temp_dir_name ())
+        (Printf.sprintf "occx-appserver-selftest61-%d" (Unix.getpid ()))
+    in
+    (try Unix.mkdir home61 0o755 with Unix.Unix_error _ -> ());
+    let write61 name text =
+      let oc = open_out_bin (Filename.concat home61 name) in
+      output_string oc text;
+      close_out oc
+    in
+    write61 "requirements.toml"
+      "allow_remote_control = false\n\
+       chatgpt_base_url = \"https://managed.example.com/backend-api/\"\n\
+       [application.network.domains]\n\
+       \"GOV.example.com.\" = \"allow\"\n\
+       \"github.com\" = \"deny\"\n\
+       [browser_use]\nallow_webmcp = true\n\
+       [in_app_browser]\n\
+       allow_external_browser_settings_import = false\n\
+       [auto_review]\nrequired_on_models = [\"protected-model\"]\n";
+    write61 "config.toml" "[features]\nguardian_approval = true\n";
+    let session =
+      S.create_session { test_config with codex_home = home61 }
+    in
+    ignore
+      (feed session
+         {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest61","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+    ignore (feed session {|{"method":"initialized"}|});
+    let requirements =
+      feed session
+        {|{"id":2,"method":"configRequirements/read","params":{}}|}
+    in
+    check "requirements read exposes application and policies"
+      (List.exists
+         (fun line ->
+           contains {|"gov.example.com":"allow"|} line
+           && contains {|"github.com":"deny"|} line
+           && contains
+                {|"chatgptBaseUrl":"https://managed.example.com/backend-api/"|}
+                line
+           && contains {|"allowWebmcp":true|} line
+           && contains {|"allowExternalBrowserSettingsImport":false|}
+                line
+           && contains {|"requiredOnModels":["protected-model"]|} line)
+         requirements);
+    let started =
+      feed session
+        {|{"id":3,"method":"thread/start","params":{"cwd":"/tmp","model":"protected-model","approvalsReviewer":"user"}}|}
+    in
+    check "protected model start forces auto review reviewer"
+      (List.exists
+         (fun line -> contains {|"approvalsReviewer":"auto_review"|} line)
+         started);
+    let legacy =
+      feed session
+        {|{"id":4,"method":"thread/start","params":{"permissionProfile":{"network":{"enabled":false}}}}|}
+    in
+    check "legacy permissionProfile rejects in production"
+      (List.exists
+         (fun line ->
+           contains "-32602" line
+           && contains "permissionProfile` is no longer supported" line)
+         legacy);
+    write61 "requirements.toml"
+      "[application.network.domains]\n'*.example.com' = 'allow'\n";
+    let invalid_domain =
+      feed session
+        {|{"id":5,"method":"configRequirements/read","params":{}}|}
+    in
+    check "invalid application domain rejects requirements read"
+      (List.exists
+         (fun line -> contains "application.network.domains" line)
+         invalid_domain);
+    write61 "requirements.toml"
+      "[in_app_browser]\n\
+       allow_external_browser_settings_import = \"false\"\n";
+    let invalid_import =
+      feed session
+        {|{"id":6,"method":"configRequirements/read","params":{}}|}
+    in
+    check "invalid import policy rejects requirements read"
+      (List.exists
+         (fun line ->
+           contains "allow_external_browser_settings_import" line)
+         invalid_import);
+    write61 "requirements.toml"
+      "[auto_review]\nrequired_on_models = [\"protected-model\"]\n";
+    write61 "config.toml" "[features]\nguardian_approval = false\n";
+    let session61b =
+      S.create_session { test_config with codex_home = home61 }
+    in
+    ignore
+      (feed session61b
+         {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest61b","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+    ignore (feed session61b {|{"method":"initialized"}|});
+    let disabled =
+      feed session61b
+        {|{"id":2,"method":"thread/start","params":{"cwd":"/tmp","model":"protected-model"}}|}
+    in
+    check "protected model without guardian rejects start"
+      (List.exists
+         (fun line -> contains "you need to use auto review" line)
+         disabled)));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

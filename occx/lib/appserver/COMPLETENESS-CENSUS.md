@@ -1058,3 +1058,50 @@ core.threads.live gauge.  Live executors, daemon processes,
 sockets, model turns, sqlite stores and websocket handshakes
 stay behind these decisions; the non-UTF8 redirect, windows
 daemon and macOS bundle entries stay blocked.
+Deepening round 61 (requirements/policy, application network,
+model provider/auto-review, external import, refresh/bootstrap/
+storage, attestation/stderr, memory/rollout/recovery; appserver
+round60 dispatch): executable decision core for all 3 blocked
+config_requirements_application.rs, the blocked
+config_requirements_desktop.rs, the blocked
+config_requirements_browser_use_tests.rs, all 3 blocked
+config_requirements_in_app_browser.rs, the blocked
+config_requirements_exec_tests.rs, all 4 blocked
+application_network_tests.rs, both blocked
+application_network.rs, all 4 blocked
+model_provider_enforcement_tests.rs, all 4 blocked
+model_auto_review.rs, both blocked request_validation.rs,
+both blocked permission_profile_list.rs, 2 blocked
+external_agent_config.rs, the blocked
+external_agent_import_sync.rs, the blocked
+external_agent_memory_concurrency.rs, all 3 blocked
+models_refresh_worker_tests.rs, both blocked
+in_process_bootstrap_tests.rs, all 3 blocked
+in_process_storage_tests.rs, both blocked lib_tests.rs, both
+blocked attestation.rs, all 3 blocked stderr_logging_tests.rs,
+the blocked current_time.rs, the blocked host_skills.rs, the
+blocked memory_read.rs, the blocked rollout_migration.rs and
+both blocked sqlite_recovery.rs entries in
+`codex_appserver_requirements_policy_decision_semantics.ml`
+(application/browser/import policy projection and validation,
+managed exec tool surface, embedded policy publication order
+and revocation, provider-conflict input blocking, protected
+model auto-review forcing, legacy permissionProfile rejection,
+project profile discovery, external import concurrency,
+refresh/bootstrap/storage recovery, attestation envelope,
+stderr sqlite completion, external-time gate, host-skill
+refresh counts, memory version selection, rollout migration
+context, sqlite recovery reporting); generic-note modules
+stay 0, all 300 inventory modules stay Partial, census
+verdicts advance 3,191 consistent / 228 blocked -> 3,243
+consistent / 176 blocked (52 blocked -> consistent, 0 real
+differences).  Production deviations fixed:
+configRequirements/read omitted application, browserUse,
+inAppBrowser, network, chatgptBaseUrl and autoReview fields
+and accepted invalid application domains / import-policy
+types; thread/start|resume|fork defaults ignored
+[auto_review] required_on_models instead of forcing the
+auto_review approvals reviewer (rejecting when guardian
+approval is disabled).  Live model turns, sockets, sqlite
+stores, filesystem watchers and cloud fetches stay behind
+these decisions; windows/macOS platform entries stay blocked.

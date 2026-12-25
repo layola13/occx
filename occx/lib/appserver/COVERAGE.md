@@ -7541,3 +7541,44 @@ one unrelated sigterm check flaked once and passed on rerun);
   subdirectories created); full appserver selftest 1288
   checks, 0 failures (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver59).
+
+## Deepening round 61 (appserver round60 dispatch)
+
+- Requirements/policy decision core in
+  `codex_appserver_requirements_policy_decision_semantics.ml`:
+  config-requirements application/desktop/browser-use/in-app-
+  browser/exec projection and validation, application network
+  publication order/revocation and reload cancellation, model
+  provider conflict input blocking, protected-model auto-review
+  forcing, legacy permissionProfile rejection, permission
+  profile discovery/root resolution, external-agent import
+  concurrency, models-refresh/bootstrap/storage recovery,
+  shutdown admission, attestation envelope, stderr sqlite
+  completion, external-time gate, host-skill refresh counts,
+  memory version selection, rollout migration context and
+  sqlite recovery reporting.  Live model turns, sockets, sqlite
+  stores, filesystem watchers and cloud fetches stay behind
+  these decisions.  ococ overlap (no managed requirements.toml
+  policy, application network policy or protected-model auto
+  review surface) registered only.
+- Production deviations fixed: `configRequirements/read`
+  omitted application, browserUse, inAppBrowser, network,
+  chatgptBaseUrl and autoReview fields and accepted invalid
+  application domains / import-policy types;
+  thread/start|resume|fork defaults ignored [auto_review]
+  required_on_models instead of forcing the auto_review
+  approvals reviewer (rejecting when guardian approval is
+  disabled).
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  3,191 consistent / 228 blocked -> 3,243 consistent / 176
+  blocked (52 entries across 25 files blocked -> consistent,
+  0 real differences; windows/macOS platform entries stay
+  blocked).
+- Selftest: 19 new deepening61 checks incl. production probes
+  (requirements projection fields, protected-model reviewer
+  forcing, legacy permissionProfile rejection, invalid domain
+  and import-policy rejection, guardian-disabled rejection);
+  full appserver selftest 1307 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver60).

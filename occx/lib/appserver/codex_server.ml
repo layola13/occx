@@ -681,6 +681,62 @@ let resolve_thread_defaults session raw cwd =
         Option.value (pick "approvals_reviewer")
           ~default:session.config.approvals_reviewer
   in
+  (* Protected-model auto review (requirements.toml
+     [auto_review] required_on_models, config constraint.rs):
+     the reviewer is forced to auto_review on start/resume/fork
+     defaults, and with guardian_approval disabled the load
+     fails naming the model (deepening61). *)
+  let protected_model =
+    match model with
+    | None -> None
+    | Some model_name -> (
+        let requirements =
+          match
+            read_text_opt
+              (Filename.concat session.config.codex_home
+                 "requirements.toml")
+          with
+          | None -> J.Object []
+          | Some text -> (
+              match
+                Codex_appserver_config_origins.parse_toml text
+              with
+              | Ok value -> value
+              | Error _ -> J.Object [])
+        in
+        match J.find "auto_review" requirements with
+        | Some review -> (
+            match J.find "required_on_models" review with
+            | Some (J.Array models)
+              when List.exists
+                     (function
+                       | J.String name -> name = model_name | _ -> false)
+                     models ->
+                Some model_name
+            | _ -> None)
+        | None -> None)
+  in
+  let guardian_enabled =
+    let feature_value config =
+      match J.find "features" config with
+      | Some features -> (
+          match J.find "guardian_approval" features with
+          | Some (J.Bool enabled) -> Some enabled
+          | Some (J.Object inner) -> (
+              match List.assoc_opt "enabled" inner with
+              | Some (J.Bool enabled) -> Some enabled
+              | _ -> None)
+          | _ -> None)
+      | None -> None
+    in
+    match feature_value overrides with
+    | Some enabled -> enabled
+    | None -> Option.value (feature_value user) ~default:true
+  in
+  let approvals_reviewer =
+    if protected_model <> None && guardian_enabled then "auto_review"
+    else approvals_reviewer
+  in
   let reasoning_effort =
     match J.string_field "model_reasoning_effort" overrides with
     | Some _ as found -> found
@@ -726,6 +782,10 @@ let resolve_thread_defaults session raw cwd =
                       Store.resolve_permission_profile user profile)))
   in
   match sandbox_result with
+  | _ when protected_model <> None && not guardian_enabled ->
+      Error
+        (Codex_appserver_requirements_policy_decision_semantics
+         .auto_review_error (Option.get protected_model))
   | Error message ->
       Error ("failed to load configuration: " ^ message)
   | Ok (sandbox_policy, active_permission_profile) ->

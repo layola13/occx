@@ -226,6 +226,172 @@ let requirement_feature_fields ctx =
       | Ok value -> explicit_feature_fields value
       | Error _ -> [])
 
+(* Managed requirements projection for configRequirements/read
+   (config_processor.rs + protocol v2/config.rs): application,
+   browserUse, inAppBrowser, agent network, chatgptBaseUrl and
+   autoReview fields null-filled like upstream; empty
+   browser_use/in_app_browser tables alone collapse to null. *)
+module Requirements_policy =
+  Codex_appserver_requirements_policy_decision_semantics
+
+let req_field value key =
+  match value with
+  | J.Object fields -> List.assoc_opt key fields
+  | _ -> None
+
+let req_opt value key =
+  Option.value (req_field value key) ~default:J.Null
+
+let req_domains value =
+  match value with
+  | J.Object fields ->
+      J.Object
+        (List.map
+           (fun (domain, permission) ->
+             ( Requirements_policy.normalize_application_domain domain,
+               permission ))
+           fields)
+  | _ -> J.Object []
+
+let req_application_wire toml =
+  match req_field toml "application" with
+  | None -> J.Null
+  | Some application ->
+      let network =
+        match req_field application "network" with
+        | None -> J.Null
+        | Some network ->
+            J.Object
+              [
+                ( "enabled",
+                  match req_field network "enabled" with
+                  | Some (J.Bool _ as enabled) -> enabled
+                  | _ -> J.Bool true );
+                ( "domains",
+                  req_domains
+                    (Option.value (req_field network "domains")
+                       ~default:(J.Object [])) );
+              ]
+      in
+      let storage =
+        match req_field application "storage" with
+        | None -> J.Null
+        | Some storage ->
+            J.Object
+              [
+                ( "defaultProjectParent",
+                  req_opt storage "default_project_parent" );
+                ( "projectlessWorkspaceRoot",
+                  req_opt storage "projectless_workspace_root" );
+              ]
+      in
+      J.Object [ ("network", network); ("storage", storage) ]
+
+let req_browser_use_wire toml =
+  match req_field toml "browser_use" with
+  | Some (J.Object fields) when fields <> [] ->
+      let browser = J.Object fields in
+      J.Object
+        [
+          ("extension", req_opt browser "extension");
+          ("allowWebmcp", req_opt browser "allow_webmcp");
+          ( "bypassNetworkSandboxPolicy",
+            req_opt browser "bypass_network_sandbox_policy" );
+          ("allowHistoryAccess", req_opt browser "allow_history_access");
+          ("disableAutoReview", req_opt browser "disable_auto_review");
+          ( "allowGlobalPersistentApproval",
+            req_opt browser "allow_global_persistent_approval" );
+          ("defaultOriginPolicy", req_opt browser "default_origin_policy");
+          ("origins", req_opt browser "origins");
+        ]
+  | _ -> J.Null
+
+let req_in_app_browser_wire toml =
+  match req_field toml "in_app_browser" with
+  | None -> J.Null
+  | Some browser ->
+      J.Object
+        [
+          ( "allowExternalBrowserSettingsImport",
+            req_opt browser "allow_external_browser_settings_import" );
+        ]
+
+let req_agent_network_wire toml =
+  let domains_of table =
+    match req_field toml table with
+    | Some value -> req_field value "domains"
+    | None -> None
+  in
+  let permissions_domains =
+    match req_field toml "permissions" with
+    | Some permissions -> (
+        match req_field permissions "network" with
+        | Some network -> req_field network "domains"
+        | None -> None)
+    | None -> None
+  in
+  match
+    List.find_map Fun.id
+      [
+        domains_of "network_proxy";
+        domains_of "experimental_network";
+        permissions_domains;
+      ]
+  with
+  | None -> J.Null
+  | Some domains -> J.Object [ ("domains", req_domains domains) ]
+
+let req_auto_review_wire toml =
+  match req_field toml "auto_review" with
+  | None -> J.Null
+  | Some review ->
+      J.Object
+        [
+          ("requiredOnModels", req_opt review "required_on_models");
+          ("ignoreRules", req_opt review "ignore_rules");
+        ]
+
+(* Fresh-parse validation: wildcard application domains and a
+   non-boolean import policy fail the read naming the key. *)
+let req_validate toml =
+  let application_domains =
+    match req_field toml "application" with
+    | Some application -> (
+        match req_field application "network" with
+        | Some network -> (
+            match req_field network "domains" with
+            | Some (J.Object fields) -> List.map fst fields
+            | _ -> [])
+        | None -> [])
+    | None -> []
+  in
+  if
+    List.exists
+      (fun domain ->
+        not (Requirements_policy.application_domain_valid domain))
+      application_domains
+  then Error Requirements_policy.invalid_application_domain_error
+  else
+    match req_field toml "in_app_browser" with
+    | Some browser -> (
+        match
+          req_field browser "allow_external_browser_settings_import"
+        with
+        | None | Some (J.Bool _) -> Ok ()
+        | Some _ -> Error Requirements_policy.invalid_import_policy_error)
+    | None -> Ok ()
+
+let req_meaningful toml =
+  match toml with
+  | J.Object fields ->
+      List.exists
+        (fun (key, value) ->
+          match (key, value) with
+          | ("browser_use" | "in_app_browser"), J.Object [] -> false
+          | _ -> true)
+        fields
+  | _ -> false
+
 (* Trusted thread project config: <cwd>/.codex/config.toml
    [features], only when the user config marks the cwd trusted
    (projects."<cwd>".trust_level = "trusted"). *)
@@ -4632,17 +4798,24 @@ let dispatch ctx id wire raw_params =
             Account_access.toml_string_array_value text
               "allowed_login_methods")
       in
-      match Account_access.validate_managed_login_methods fresh_managed with
-      | Error message -> invalid id message
-      | Ok () ->
+      let parsed_requirements =
+        match requirements_text with
+        | None -> J.Object []
+        | Some text -> (
+            match Config_origins.parse_toml text with
+            | Ok value -> value
+            | Error _ -> J.Object [])
+      in
+      match
+        ( Account_access.validate_managed_login_methods fresh_managed,
+          req_validate parsed_requirements )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok (), Ok () ->
           let allowed =
             Account_access.effective_login_methods ctx.login_policy
           in
-          let has_requirements =
-            match requirements_text with
-            | Some text -> String.trim text <> ""
-            | None -> false
-          in
+          let has_requirements = req_meaningful parsed_requirements in
           let requirements =
             if
               Account_access.requirements_present ~has_requirements
@@ -4652,6 +4825,14 @@ let dispatch ctx id wire raw_params =
                 ([
                    ( "allowedLoginMethods",
                      J.Array (List.map (fun m -> J.String m) allowed) );
+                   ( "chatgptBaseUrl",
+                     req_opt parsed_requirements "chatgpt_base_url" );
+                   ("application", req_application_wire parsed_requirements);
+                   ("browserUse", req_browser_use_wire parsed_requirements);
+                   ( "inAppBrowser",
+                     req_in_app_browser_wire parsed_requirements );
+                   ("network", req_agent_network_wire parsed_requirements);
+                   ("autoReview", req_auto_review_wire parsed_requirements);
                  ]
                 @ (match
                      Option.bind requirements_text (fun text ->
