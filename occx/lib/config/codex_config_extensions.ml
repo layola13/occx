@@ -141,7 +141,78 @@ type skills_config = {
   raw : T.value;
 }
 
+(* Strict SkillsConfig decode validity (skills_config.rs
+   serde): SkillsConfig / SkillConfig / BundledSkillsConfig
+   carry only #[schemars(deny_unknown_fields)], so unknown
+   fields are accepted by serde; known fields must type-check,
+   SkillConfig.enabled is required, max_context_tokens is
+   NonZeroUsize, catalog_layout is the SkillCatalogLayout
+   snake_case enum.  A duplicate known field is a serde
+   duplicate-field error. *)
+let skills_config_strictly_valid raw =
+  let field_ok entries key check =
+    match List.filter (fun (k, _) -> k = key) entries with
+    | [] -> true
+    | [ (_, v) ] -> check v
+    | _ -> false
+  in
+  let bool_field entries key =
+    field_ok entries key (function T.Boolean _ -> true | _ -> false)
+  in
+  let skill_entry_valid = function
+    | T.Table entries ->
+        (* path is AbsolutePathBuf and the TryFrom<toml::Value>
+           decode bundled/rules use installs no base guard, so
+           a relative spelling (incl. "~/...") fails the whole
+           decode (round 66); name is a String, and a datetime
+           deserializes as its string spelling *)
+        field_ok entries "path" (function
+          | T.String s -> String.length s > 0 && s.[0] = '/'
+          | _ -> false)
+        && field_ok entries "name" (function
+             | T.String _ | T.Datetime _ -> true
+             | _ -> false)
+        && (match List.filter (fun (k, _) -> k = "enabled") entries with
+           | [ (_, T.Boolean _) ] -> true
+           | _ -> false)
+    | _ -> false
+  in
+  match raw with
+  | T.Table entries ->
+      field_ok entries "catalog_layout" (function
+        | T.String ("legacy" | "descriptions" | "descriptions_and_names") ->
+            true
+        | _ -> false)
+      && field_ok entries "bundled" (function
+           | T.Table bundled -> bool_field bundled "enabled"
+           | _ -> false)
+      && bool_field entries "include_instructions"
+      && field_ok entries "max_context_tokens" (function
+           | T.Integer i -> i > 0L
+           | _ -> false)
+      && field_ok entries "config" (function
+           | T.Array xs -> List.for_all skill_entry_valid xs
+           | _ -> false)
+  | _ -> false
+
+(* Extraction over the strict decode (round 66): a table that
+   fails skills_config_strictly_valid decodes to the default
+   whole, as upstream TryFrom errors and the bundled/rules
+   consumers warn-and-skip; the previous body silently dropped
+   ill-typed fields and defaulted a missing/ill-typed
+   SkillConfig.enabled to true.  Datetime name/path spellings
+   extract as their string form. *)
 let decode_skills_config raw =
+  if not (skills_config_strictly_valid raw) then
+    {
+      catalog_layout = None;
+      bundled_enabled = None;
+      include_instructions = None;
+      max_context_tokens = None;
+      config = [];
+      raw;
+    }
+  else
   let config =
     match T.get "config" raw with
     | Some (T.Array xs) ->
@@ -151,10 +222,12 @@ let decode_skills_config raw =
               path =
                 (match T.get "path" entry with
                 | Some (T.String s) -> Some s
+                | Some (T.Datetime (s, _)) -> Some s
                 | _ -> None);
               name =
                 (match T.get "name" entry with
                 | Some (T.String s) -> Some s
+                | Some (T.Datetime (s, _)) -> Some s
                 | _ -> None);
               enabled =
                 (match T.get "enabled" entry with
@@ -291,55 +364,6 @@ let resolve_disabled_paths rules skills =
   in
   List.sort String.compare disabled
 
-(* Strict SkillsConfig decode validity (skills_config.rs
-   serde): SkillsConfig / SkillConfig / BundledSkillsConfig
-   carry only #[schemars(deny_unknown_fields)], so unknown
-   fields are accepted by serde; known fields must type-check,
-   SkillConfig.enabled is required, max_context_tokens is
-   NonZeroUsize, catalog_layout is the SkillCatalogLayout
-   snake_case enum.  A duplicate known field is a serde
-   duplicate-field error. *)
-let skills_config_strictly_valid raw =
-  let field_ok entries key check =
-    match List.filter (fun (k, _) -> k = key) entries with
-    | [] -> true
-    | [ (_, v) ] -> check v
-    | _ -> false
-  in
-  let bool_field entries key =
-    field_ok entries key (function T.Boolean _ -> true | _ -> false)
-  in
-  let skill_entry_valid = function
-    | T.Table entries ->
-        field_ok entries "path" (function
-          | T.String _ -> true
-          | _ -> false)
-        && field_ok entries "name" (function
-             | T.String _ -> true
-             | _ -> false)
-        && (match List.filter (fun (k, _) -> k = "enabled") entries with
-           | [ (_, T.Boolean _) ] -> true
-           | _ -> false)
-    | _ -> false
-  in
-  match raw with
-  | T.Table entries ->
-      field_ok entries "catalog_layout" (function
-        | T.String ("legacy" | "descriptions" | "descriptions_and_names") ->
-            true
-        | _ -> false)
-      && field_ok entries "bundled" (function
-           | T.Table bundled -> bool_field bundled "enabled"
-           | _ -> false)
-      && bool_field entries "include_instructions"
-      && field_ok entries "max_context_tokens" (function
-           | T.Integer i -> i > 0L
-           | _ -> false)
-      && field_ok entries "config" (function
-           | T.Array xs -> List.for_all skill_entry_valid xs
-           | _ -> false)
-  | _ -> false
-
 (* bundled_skills_enabled_from_stack over the effective
    (merged) config: no [skills] table, or a [skills] table
    that fails the strict decode, defaults to enabled (upstream
@@ -356,39 +380,52 @@ let bundled_skills_enabled_of_effective effective =
         | _ -> true
 
 (* ScopedSkillsConfig (skills_config.rs): the one skills type
-   with serde deny_unknown_fields; required defaults to []. *)
+   with serde deny_unknown_fields; required defaults to [].
+   Entries decode in document order (round 66): an unknown key
+   errors where it sits, interleaved with present-field type
+   errors, a duplicate required errors before its second value
+   decodes, and datetime elements deserialize as their string
+   spelling.  The previous body pre-scanned unknown keys over
+   the whole table, kept the first duplicate, and rejected
+   datetime elements. *)
 let decode_scoped_skills_config raw =
   match raw with
-  | T.Table entries -> (
-      match List.find_opt (fun (k, _) -> k <> "required") entries with
-      | Some (k, _) ->
-          Error
-            (Printf.sprintf "unknown field `%s`, expected `required`" k)
-      | None -> (
-          match T.get "required" raw with
-          | None -> Ok []
-          | Some (T.Array xs) ->
-              if
-                List.for_all
-                  (function T.String _ -> true | _ -> false)
-                  xs
-              then
-                Ok
-                  (List.filter_map
-                     (function T.String s -> Some s | _ -> None)
-                     xs)
-              else
+  | T.Table entries ->
+      let rec go seen required = function
+        | [] -> Ok (Option.value required ~default:[])
+        | (k, v) :: rest -> (
+            match k with
+            | "required" ->
+                if seen then
+                  Error "duplicate field `required`"
+                else (
+                  match v with
+                  | T.Array xs ->
+                      let rec elements acc = function
+                        | [] -> Ok (List.rev acc)
+                        | T.String s :: rest -> elements (s :: acc) rest
+                        | T.Datetime (s, _) :: rest ->
+                            elements (s :: acc) rest
+                        | x :: _ ->
+                            Error
+                              (Printf.sprintf
+                                 "invalid type: %s, expected a string"
+                                 (T.unexpected x))
+                      in
+                      (match elements [] xs with
+                      | Ok ys -> go true (Some ys) rest
+                      | Error _ as e -> e)
+                  | _ ->
+                      Error
+                        (Printf.sprintf
+                           "invalid type: %s, expected a sequence"
+                           (T.unexpected v)))
+            | _ ->
                 Error
                   (Printf.sprintf
-                     "invalid type: %s, expected a string"
-                     (T.unexpected
-                        (List.find
-                           (function T.String _ -> false | _ -> true)
-                           xs)))
-          | Some v ->
-              Error
-                (Printf.sprintf "invalid type: %s, expected a sequence"
-                   (T.unexpected v))))
+                     "unknown field `%s`, expected `required`" k))
+      in
+      go false None entries
   | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct ScopedSkillsConfig"

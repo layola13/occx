@@ -16073,5 +16073,579 @@ all "inv" (fun src -> err src = gateway_err)
                  = Some [ ("PATH", "exclude") ]
              | Error _ -> false)));
 
+  check "round66 skills config typed decode strict arms"
+    (let module Sk = Codex_config.Codex_config_skills_config_toml in
+     let decode src =
+       match T.parse src with
+       | Ok v -> Sk.decode v
+       | Error e -> Error e.message
+     in
+     let err src expected = decode src = Error expected in
+     (* defaults + full valid decode *)
+     decode "" = Ok Sk.default_skills_config
+     && decode
+          "catalog_layout='descriptions_and_names'\n\
+           include_instructions=false\nmax_context_tokens=1200\n\
+           [bundled]\nenabled=false\n\
+           [[config]]\nname='demo'\nenabled=false\n\
+           [[config]]\npath='/tmp/skills/demo/SKILL.md'\nenabled=true\n"
+        = Ok
+            {
+              Sk.catalog_layout = Some Sk.Descriptions_and_names;
+              bundled = Some { Sk.bundled_enabled = false };
+              include_instructions = Some false;
+              max_context_tokens = Some 1200L;
+              config =
+                [
+                  { Sk.path = None; name = Some "demo"; enabled = false };
+                  {
+                    Sk.path = Some "/tmp/skills/demo/SKILL.md";
+                    name = None;
+                    enabled = true;
+                  };
+                ];
+            }
+     (* schemars-only deny: unknown ignored even repeated/ill-typed,
+        at every level *)
+     && Sk.decode
+          (T.Table
+             [
+               ("bogus", T.Integer 1L);
+               ("bogus", T.String "x");
+               ("bogus_table", T.Table [ ("x", T.Array [ T.Integer 1L ]) ]);
+             ])
+        = Ok Sk.default_skills_config
+     && decode "[bundled]\nbogus=1\n"
+        = Ok
+            {
+              Sk.default_skills_config with
+              bundled = Some Sk.default_bundled;
+            }
+     && Sk.decode
+          (T.Table
+             [
+               ( "config",
+                 T.Array
+                   [
+                     T.Table
+                       [
+                         ("name", T.String "a");
+                         ("enabled", T.Boolean true);
+                         ("bogus", T.Integer 1L);
+                         ("bogus", T.Integer 2L);
+                       ];
+                   ] );
+             ])
+        = Ok
+            {
+              Sk.default_skills_config with
+              config =
+                [ { Sk.path = None; name = Some "a"; enabled = true } ];
+            }
+     (* bundled enabled defaults true; empty config vec decodes *)
+     && decode "config=[]\n" = Ok Sk.default_skills_config
+     && Sk.bundled_enabled_of None
+     && Sk.bundled_enabled_of (Some Sk.default_bundled)
+     && not (Sk.bundled_enabled_of (Some { Sk.bundled_enabled = false }))
+     (* duplicate known field before second value decodes;
+        ill-typed first sighting beats the duplicate *)
+     && (match
+           Sk.decode
+             (T.Table
+                [
+                  ("include_instructions", T.Boolean true);
+                  ("include_instructions", T.Integer 1L);
+                ])
+         with
+        | Error e -> e = "duplicate field `include_instructions`"
+        | Ok _ -> false)
+     && (match
+           Sk.decode
+             (T.Table
+                [
+                  ("include_instructions", T.Integer 1L);
+                  ("include_instructions", T.Boolean true);
+                ])
+         with
+        | Error e ->
+            e
+            = "invalid type: integer `1`, expected a boolean"
+        | Ok _ -> false)
+     && (match
+           Sk.decode
+             (T.Table
+                [
+                  ( "bundled",
+                    T.Table
+                      [
+                        ("enabled", T.Boolean true);
+                        ("enabled", T.Integer 1L);
+                      ] );
+                ])
+         with
+        | Error e -> e = "duplicate field `enabled`"
+        | Ok _ -> false)
+     && (match
+           Sk.decode
+             (T.Table
+                [
+                  ( "config",
+                    T.Array
+                      [
+                        T.Table
+                          [
+                            ("name", T.String "a");
+                            ("name", T.Integer 1L);
+                            ("enabled", T.Boolean true);
+                          ];
+                      ] );
+                ])
+         with
+        | Error e -> e = "duplicate field `name`"
+        | Ok _ -> false)
+     (* document-order first error, both directions *)
+     && err "include_instructions=1\nmax_context_tokens=0\n"
+          "invalid type: integer `1`, expected a boolean"
+     && err "max_context_tokens=0\ninclude_instructions=1\n"
+          "invalid value: integer `0`, expected a nonzero usize"
+     && err "bogus=1\ninclude_instructions='yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     (* struct wording at every level *)
+     && Sk.decode (T.Integer 7L)
+        = Error "invalid type: integer `7`, expected struct SkillsConfig"
+     && Sk.decode (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct SkillsConfig"
+     && err "bundled='invalid'\n"
+          "invalid type: string \"invalid\", expected struct \
+           BundledSkillsConfig"
+     && err "bundled=1\n"
+          "invalid type: integer `1`, expected struct \
+           BundledSkillsConfig"
+     && err "config=['x']\n"
+          "invalid type: string \"x\", expected struct SkillConfig"
+     && err "config={}\n" "invalid type: map, expected a sequence"
+     && err "config=1\n" "invalid type: integer `1`, expected a sequence"
+     (* catalog_layout derive enum: unknown variant + enum-Unexpected
+        wording incl. table/sequence/bool/float arms, case-sensitive *)
+     && err "catalog_layout='typo'\n"
+          "unknown variant `typo`, expected one of `legacy`, \
+           `descriptions`, `descriptions_and_names`"
+     && err "catalog_layout='Legacy'\n"
+          "unknown variant `Legacy`, expected one of `legacy`, \
+           `descriptions`, `descriptions_and_names`"
+     && err "catalog_layout=1\n"
+          "invalid type: integer `1`, expected enum SkillCatalogLayout"
+     && err "catalog_layout=true\n"
+          "invalid type: boolean `true`, expected enum \
+           SkillCatalogLayout"
+     && err "catalog_layout=1.5\n"
+          "invalid type: floating point `1.5`, expected enum \
+           SkillCatalogLayout"
+     && err "catalog_layout=[]\n"
+          "invalid type: sequence, expected enum SkillCatalogLayout"
+     && err "catalog_layout={}\n"
+          "invalid type: map, expected enum SkillCatalogLayout"
+     && err "catalog_layout=2026-01-01\n"
+          "unknown variant `2026-01-01`, expected one of `legacy`, \
+           `descriptions`, `descriptions_and_names`"
+     && decode "catalog_layout='legacy'\n"
+        = Ok
+            {
+              Sk.default_skills_config with
+              catalog_layout = Some Sk.Legacy;
+            }
+     && decode "catalog_layout='descriptions'\n"
+        = Ok
+            {
+              Sk.default_skills_config with
+              catalog_layout = Some Sk.Descriptions;
+            }
+     (* NonZeroUsize arms *)
+     && err "max_context_tokens=-1\n"
+          "invalid value: integer `-1`, expected a nonzero usize"
+     && err "max_context_tokens=1.5\n"
+          "invalid type: floating point `1.5`, expected a nonzero usize"
+     && err "max_context_tokens='1200'\n"
+          "invalid type: string \"1200\", expected a nonzero usize"
+     && err "max_context_tokens=true\n"
+          "invalid type: boolean `true`, expected a nonzero usize"
+     && err "max_context_tokens=[]\n"
+          "invalid type: sequence, expected a nonzero usize"
+     && decode "max_context_tokens=9223372036854775807\n"
+        = Ok
+            {
+              Sk.default_skills_config with
+              max_context_tokens = Some 9223372036854775807L;
+            }
+     (* bool scalar arms *)
+     && err "[bundled]\nenabled='no'\n"
+          "invalid type: string \"no\", expected a boolean"
+     && err "config=[{name='a',enabled=1}]\n"
+          "invalid type: integer `1`, expected a boolean"
+     (* SkillConfig.enabled required: missing at end of entry,
+        present-field errors beat it, next element not reached *)
+     && err "config=[{name='a'}]\n" "missing field `enabled`"
+     && err "config=[{}]\n" "missing field `enabled`"
+     && err "config=[{name=1}]\n"
+          "invalid type: integer `1`, expected a string"
+     && err "config=[{path=1}]\n"
+          "invalid type: integer `1`, expected path string"
+     && err "config=[{name='a'},{name=1,enabled=true}]\n"
+          "missing field `enabled`"
+     && err "config=[{name='a',enabled=true},{name='b'}]\n"
+          "missing field `enabled`"
+     (* name String: datetime spelling decodes *)
+     && decode "config=[{name=2026-01-01,enabled=true}]\n"
+        = Ok
+            {
+              Sk.default_skills_config with
+              config =
+                [
+                  {
+                    Sk.path = None;
+                    name = Some "2026-01-01";
+                    enabled = true;
+                  };
+                ];
+            }
+     && err "config=[{name=[],enabled=true}]\n"
+          "invalid type: sequence, expected a string");
+
+  check "round66 skills path guard and scoped deny arms"
+    (let module Sk = Codex_config.Codex_config_skills_config_toml in
+     let decode src =
+       match T.parse src with
+       | Ok v -> Sk.decode v
+       | Error e -> Error e.message
+     in
+     let path_of result =
+       match result with
+       | Ok { Sk.config = [ entry ]; _ } -> entry.Sk.path
+       | _ -> None
+     in
+     (* absolute path absolutize-normalized without a base *)
+     path_of (decode "config=[{path='/tmp//a/./b/../c/SKILL.md',enabled=true}]\n")
+     = Some "/tmp/a/c/SKILL.md"
+     && path_of (decode "config=[{path='/',enabled=true}]\n") = Some "/"
+     && path_of (decode "config=[{path='/a/../../b',enabled=true}]\n")
+        = Some "/b"
+     (* relative spellings fail without a base, before home
+        expansion: plain, dot, empty, tilde forms *)
+     && decode "config=[{path='skills/demo/SKILL.md',enabled=true}]\n"
+        = Error "AbsolutePathBuf deserialized without a base path"
+     && decode "config=[{path='./demo',enabled=true}]\n"
+        = Error "AbsolutePathBuf deserialized without a base path"
+     && decode "config=[{path='',enabled=true}]\n"
+        = Error "AbsolutePathBuf deserialized without a base path"
+     && decode "config=[{path='~',enabled=true}]\n"
+        = Error "AbsolutePathBuf deserialized without a base path"
+     && decode "config=[{path='~/skills/demo',enabled=true}]\n"
+        = Error "AbsolutePathBuf deserialized without a base path"
+     && decode "config=[{path='~user/skills',enabled=true}]\n"
+        = Error "AbsolutePathBuf deserialized without a base path"
+     (* datetime path is a relative string spelling *)
+     && decode "config=[{path=2026-01-01,enabled=true}]\n"
+        = Error "AbsolutePathBuf deserialized without a base path"
+     (* with a base: relative resolves, tilde expands against
+        the guard home, ~user stays relative, absolute ignores
+        the base, empty is the base *)
+     && path_of
+          (Sk.decode ~base:"/cfg" ~home:"/home/u"
+             (parse_exn "config=[{path='skills/demo',enabled=true}]\n"))
+        = Some "/cfg/skills/demo"
+     && path_of
+          (Sk.decode ~base:"/cfg" ~home:"/home/u"
+             (parse_exn "config=[{path='../demo',enabled=true}]\n"))
+        = Some "/demo"
+     && path_of
+          (Sk.decode ~base:"/cfg" ~home:"/home/u"
+             (parse_exn "config=[{path='~',enabled=true}]\n"))
+        = Some "/home/u"
+     && path_of
+          (Sk.decode ~base:"/cfg" ~home:"/home/u"
+             (parse_exn "config=[{path='~/skills//demo',enabled=true}]\n"))
+        = Some "/home/u/skills/demo"
+     && path_of
+          (Sk.decode ~base:"/cfg" ~home:"/home/u"
+             (parse_exn "config=[{path='~user/skills',enabled=true}]\n"))
+        = Some "/cfg/~user/skills"
+     && path_of
+          (Sk.decode ~base:"/cfg" ~home:"/home/u"
+             (parse_exn "config=[{path='/abs/demo',enabled=true}]\n"))
+        = Some "/abs/demo"
+     && path_of
+          (Sk.decode ~base:"/cfg" ~home:"/home/u"
+             (parse_exn "config=[{path='',enabled=true}]\n"))
+        = Some "/cfg"
+     && path_of
+          (Sk.decode ~base:"/cfg" (parse_exn
+             "config=[{path='~/skills',enabled=true}]\n"))
+        = Some "/cfg/~/skills"
+     (* ScopedSkillsConfig: serde deny_unknown_fields, document
+        order both directions, duplicate before second decode,
+        datetime elements, struct/sequence/string wording *)
+     && Sk.decode_scoped (parse_exn "") = Ok Sk.default_scoped
+     && Sk.decode_scoped (parse_exn "required=['a','b']\n")
+        = Ok { Sk.required = [ "a"; "b" ] }
+     && Sk.decode_scoped (parse_exn "required=[]\n")
+        = Ok Sk.default_scoped
+     && Sk.decode_scoped (parse_exn "extra=1\n")
+        = Error "unknown field `extra`, expected `required`"
+     && Sk.decode_scoped (parse_exn "required='a'\nextra=1\n")
+        = Error "invalid type: string \"a\", expected a sequence"
+     && Sk.decode_scoped (parse_exn "extra=1\nrequired='a'\n")
+        = Error "unknown field `extra`, expected `required`"
+     && Sk.decode_scoped
+          (T.Table
+             [
+               ("required", T.Array [ T.String "a" ]);
+               ("required", T.Integer 1L);
+             ])
+        = Error "duplicate field `required`"
+     && Sk.decode_scoped (parse_exn "required=[2026-01-01]\n")
+        = Ok { Sk.required = [ "2026-01-01" ] }
+     && Sk.decode_scoped (parse_exn "required=[1]\n")
+        = Error "invalid type: integer `1`, expected a string"
+     && Sk.decode_scoped (parse_exn "required=[[]]\n")
+        = Error "invalid type: sequence, expected a string"
+     && Sk.decode_scoped (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct \
+             ScopedSkillsConfig"
+     (* extensions consumers stricted to the same surface:
+        relative path invalid whole, datetime name valid *)
+     && not
+          (Ext.skills_config_strictly_valid
+             (parse_exn "config=[{path='rel/demo',enabled=false}]\n"))
+     && not
+          (Ext.skills_config_strictly_valid
+             (parse_exn "config=[{path='~/demo',enabled=false}]\n"))
+     && Ext.skills_config_strictly_valid
+          (parse_exn "config=[{path='/abs/demo',enabled=false}]\n")
+     && Ext.skills_config_strictly_valid
+          (parse_exn "config=[{name=2026-01-01,enabled=false}]\n")
+     (* decode_skills_config no longer fail-opens: malformed
+        decodes to the default whole *)
+     && (Ext.decode_skills_config
+           (parse_exn "config=[{name='a',enabled='yes'}]\n"))
+          .Ext.config
+        = []
+     && (Ext.decode_skills_config (parse_exn "config=[{name='a'}]\n"))
+          .Ext.config
+        = []
+     && (Ext.decode_skills_config
+           (parse_exn
+              "include_instructions=false\n\
+               config=[{path='rel',enabled=false}]\n"))
+          .Ext.include_instructions
+        = None
+     && (match
+           (Ext.decode_skills_config
+              (parse_exn "config=[{name=2026-01-01,enabled=false}]\n"))
+             .Ext.config
+         with
+        | [ entry ] ->
+            entry.Ext.name = Some "2026-01-01" && not entry.Ext.enabled
+        | _ -> false)
+     (* bundled over effective: relative-path malformation
+        re-enables, as the strict decode fails whole *)
+     && Ext.bundled_skills_enabled_of_effective
+          (parse_exn
+             "[skills.bundled]\nenabled=false\n\
+              [[skills.config]]\npath='rel/demo'\nenabled=false\n")
+     (* scoped consumer: same document-order/duplicate/datetime *)
+     && Ext.decode_scoped_skills_config
+          (parse_exn "required='a'\nextra=1\n")
+        = Error "invalid type: string \"a\", expected a sequence"
+     && Ext.decode_scoped_skills_config
+          (T.Table
+             [
+               ("required", T.Array [ T.String "a" ]);
+               ("required", T.Integer 1L);
+             ])
+        = Error "duplicate field `required`"
+     && Ext.decode_scoped_skills_config
+          (parse_exn "required=[2026-01-01]\n")
+        = Ok [ "2026-01-01" ]);
+
+  check "round66 skills encode debug and config wiring"
+    (let module Sk = Codex_config.Codex_config_skills_config_toml in
+     let decode src =
+       match T.parse src with
+       | Ok v -> Sk.decode v
+       | Error e -> Error e.message
+     in
+     let encoded src =
+       match decode src with
+       | Ok t -> Sk.encode t
+       | Error _ -> T.String "error"
+     in
+     (* encode: None/empty-vec skipped, declaration order,
+        unknown dropped, bundled/enabled materialize *)
+     encoded "" = T.Table []
+     && encoded "config=[]\nbogus=1\n" = T.Table []
+     && encoded
+          "max_context_tokens=5\ncatalog_layout='descriptions'\n\
+           [bundled]\n"
+        = T.Table
+            [
+              ("catalog_layout", T.String "descriptions");
+              ("bundled", T.Table [ ("enabled", T.Boolean true) ]);
+              ("max_context_tokens", T.Integer 5L);
+            ]
+     && encoded
+          "config=[{enabled=false},{name='a',enabled=true},\
+           {path='/x',name='b',enabled=false}]\n"
+        = T.Table
+            [
+              ( "config",
+                T.Array
+                  [
+                    T.Table [ ("enabled", T.Boolean false) ];
+                    T.Table
+                      [
+                        ("name", T.String "a");
+                        ("enabled", T.Boolean true);
+                      ];
+                    T.Table
+                      [
+                        ("path", T.String "/x");
+                        ("name", T.String "b");
+                        ("enabled", T.Boolean false);
+                      ];
+                  ] );
+            ]
+     && Sk.encode_scoped Sk.default_scoped = T.Table []
+     && Sk.encode_scoped { Sk.required = [ "a" ] }
+        = T.Table [ ("required", T.Array [ T.String "a" ]) ]
+     (* encode does not re-validate *)
+     && Sk.encode
+          {
+            Sk.default_skills_config with
+            config =
+              [
+                {
+                  Sk.path = Some "relative/demo";
+                  name = None;
+                  enabled = true;
+                };
+              ];
+            max_context_tokens = Some 0L;
+          }
+        = T.Table
+            [
+              ("max_context_tokens", T.Integer 0L);
+              ( "config",
+                T.Array
+                  [
+                    T.Table
+                      [
+                        ("path", T.String "relative/demo");
+                        ("enabled", T.Boolean true);
+                      ];
+                  ] );
+            ]
+     (* round trip *)
+     && (match
+           decode
+             "catalog_layout='legacy'\ninclude_instructions=true\n\
+              [bundled]\nenabled=false\n\
+              [[config]]\npath='/tmp/demo/SKILL.md'\nenabled=false\n"
+         with
+        | Ok t -> Sk.decode (Sk.encode t) = Ok t
+        | Error _ -> false)
+     (* derived Debug *)
+     && Sk.debug Sk.default_skills_config
+        = "SkillsConfig { catalog_layout: None, bundled: None, \
+           include_instructions: None, max_context_tokens: None, \
+           config: [] }"
+     && Sk.debug
+          {
+            Sk.catalog_layout = Some Sk.Descriptions_and_names;
+            bundled = Some { Sk.bundled_enabled = false };
+            include_instructions = Some true;
+            max_context_tokens = Some 1200L;
+            config =
+              [
+                {
+                  Sk.path = Some "/tmp/demo/SKILL.md";
+                  name = Some "demo";
+                  enabled = false;
+                };
+              ];
+          }
+        = "SkillsConfig { catalog_layout: \
+           Some(DescriptionsAndNames), bundled: \
+           Some(BundledSkillsConfig { enabled: false }), \
+           include_instructions: Some(true), max_context_tokens: \
+           Some(1200), config: [SkillConfig { path: \
+           Some(AbsolutePathBuf(\"/tmp/demo/SKILL.md\")), name: \
+           Some(\"demo\"), enabled: false }] }"
+     && Sk.debug_scoped { Sk.required = [ "a"; "b" ] }
+        = "ScopedSkillsConfig { required: [\"a\", \"b\"] }"
+     && Sk.catalog_layout_debug Sk.Legacy = "Legacy"
+     && Sk.default_catalog_layout = Sk.Legacy
+     && not (Sk.catalog_layout_is_grouped Sk.Legacy)
+     && Sk.catalog_layout_is_grouped Sk.Descriptions
+     && Sk.catalog_layout_is_grouped Sk.Descriptions_and_names
+     && Sk.catalog_layout_of_string "Legacy" = None
+     (* ConfigToml wiring: path + wording through Ty.decode *)
+     && (let err_path src =
+           match T.parse src with
+           | Ok v -> (
+               match Ty.decode v with
+               | Error e -> Some (e.Ty.path, e.Ty.message)
+               | Ok _ -> None)
+           | Error _ -> None
+         in
+         err_path "[skills]\ncatalog_layout=1\n"
+         = Some
+             ( [ "skills"; "catalog_layout" ],
+               "invalid type: integer `1`, expected enum \
+                SkillCatalogLayout" )
+         && err_path "[skills]\ncatalog_layout='typo'\n"
+            = Some
+                ( [ "skills"; "catalog_layout" ],
+                  "unknown variant `typo`, expected one of `legacy`, \
+                   `descriptions`, `descriptions_and_names`" )
+         && err_path "[skills]\ncatalog_layout=true\n"
+            = Some
+                ( [ "skills"; "catalog_layout" ],
+                  "invalid type: boolean `true`, expected enum \
+                   SkillCatalogLayout" )
+         && err_path "[skills]\nmax_context_tokens=0\n"
+            = Some
+                ( [ "skills"; "max_context_tokens" ],
+                  "invalid value: integer `0`, expected a nonzero \
+                   usize" )
+         (* datetime path spelling decodes under the guard *)
+         && err_path
+              "[[skills.config]]\npath=2026-01-01\nenabled=true\n"
+            = None
+         && err_path
+              "[[skills.config]]\npath='rel/demo'\nenabled=true\n"
+            = None
+         && err_path "[[skills.config]]\nname='a'\n"
+            = Some ([ "skills"; "config" ], "missing field `enabled`")
+         && (match
+               Ty.decode
+                 (T.Table
+                    [
+                      ( "skills",
+                        T.Table
+                          [
+                            ("include_instructions", T.Boolean true);
+                            ("include_instructions", T.Integer 1L);
+                          ] );
+                    ])
+             with
+            | Error e ->
+                e.Ty.path = [ "skills" ]
+                && e.Ty.message
+                   = "duplicate field `include_instructions`"
+            | Ok _ -> false)));
+
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

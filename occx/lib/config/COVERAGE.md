@@ -9675,3 +9675,82 @@ only reachable programmatically since TOML text rejects
 duplicate keys at parse; the runtime ShellEnvironmentPolicy
 Debug (WildMatchPattern rendering) stays unpinned; schemars
 shapes stay with the schema track.
+
+## Completeness deepening round 66 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(318 total).  One new semantic file
+(codex_config_skills_config_toml.ml, 408 lines).
+
+Cluster: skills_config.rs typed serde surface (previously the
+round-55 selector/rules bodies and a bool-only strict-validity
+gate, with no decode/encode/Debug bodies).  Exact pins in three
+new checks (~117 assertion arms: schemars-only deny unknown keys
+ignored even repeated/ill-typed at SkillsConfig/Bundled/
+SkillConfig level vs ScopedSkillsConfig serde
+deny_unknown_fields in document order both directions;
+duplicate known field before the second value decodes vs
+ill-typed first sighting, document-order first error both
+directions, struct wording at every level; catalog_layout
+derive-enum unknown-variant (case-sensitive, datetime spelling)
+and enum-Unexpected wording incl. table/sequence/bool/float
+arms; NonZeroUsize zero/negative invalid-value vs other-type
+invalid-type arms and i64-max; SkillConfig.enabled required
+with missing-field at end of entry beating the next element and
+losing to present-field errors; datetime name decoding;
+AbsolutePathBuf path absolutize-normalized, relative/dot/empty/
+tilde/~user spellings failing without a base before home
+expansion, and with a base resolving relative, expanding
+~/~ against the guard home, ~user staying relative, absolute
+ignoring the base, empty meaning the base; Scoped duplicate
+required and datetime elements; Serialize None/empty-vec
+skipped in declaration order, unknown dropped,
+bundled/enabled materialized, no re-validation on encode,
+round trip; derived Debug incl. AbsolutePathBuf tuple and
+NonZeroUsize inner; catalog default/is_grouped; ConfigToml
+wiring path+wording incl. datetime/relative path under the
+guard, missing enabled, duplicate known field through
+Ty.decode).
+
+Production fixes from the deepened pins: the ConfigToml
+decoder reported a non-string catalog_layout with the custom
+string-only "unit variant" wording instead of the derive-enum
+"expected enum SkillCatalogLayout" (new FDeriveEnum check;
+other FEnum fields keep their wording pending their own pins),
+and rejected a datetime path spelling (FPath/FPathList now
+accept Datetime like FString).  skills_config_strictly_valid
+accepted a relative SkillConfig.path, but the
+TryFrom<toml::Value> decode bundled/rules use installs no
+base guard, so upstream fails the whole decode (bundled
+re-enables, the rules layer skips); it now requires an
+absolute spelling and accepts a datetime name.
+decode_skills_config silently dropped ill-typed fields and
+defaulted a missing/ill-typed enabled to true -- fail-open on
+an enablement surface; a malformed table now decodes to the
+default whole, mirroring warn-and-skip.  The scoped consumer
+pre-scanned unknown keys over the whole table (beating an
+earlier ill-typed required), kept the first duplicate
+required, and rejected datetime elements; it now decodes in
+document order like the typed body.
+
+ococ overlap registration (registration only, no linking):
+ococ has no skills-config surface.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 318, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: the typed decode takes base/home as
+injected facts (the live guard thread-locals and dirs
+home_dir passwd fallback stay platform capture); Windows
+path spellings (drive/UNC/backslash tilde arm) are not
+pinned; duplicate known fields and duplicate unknown keys
+are only reachable programmatically since TOML text rejects
+duplicate keys at parse; schemars shapes stay with the
+schema track.

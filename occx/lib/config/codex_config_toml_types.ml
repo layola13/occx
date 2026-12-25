@@ -2807,6 +2807,7 @@ type field_check =
   | FNonZero of string
   | FFloat
   | FEnum of string list
+  | FDeriveEnum of string * string list
   | FEnumAlias of string list * string list
   | FEnumAtParent of string list
   | FStringList
@@ -2924,7 +2925,7 @@ let rec check_value path check value =
   | FBool, v -> invalid_type path v "a boolean"
   | FString, (T.String _ | T.Datetime _) -> Ok ()
   | FString, v -> invalid_type path v "a string"
-  | FPath, T.String _ -> Ok ()
+  | FPath, (T.String _ | T.Datetime _) -> Ok ()
   | FPath, v -> invalid_type path v "path string"
   | FInt expected, T.Integer i ->
       let unsigned =
@@ -2985,6 +2986,13 @@ let rec check_value path check value =
       if List.mem s variants then Ok ()
       else unknown_variant path s variants
   | FEnum _, _ -> invalid_unit_variant path
+  (* derive enum (round 66): a non-string is the
+     "expected enum <Name>" wording, not unit-variant; a
+     datetime deserializes as its string spelling *)
+  | FDeriveEnum (_name, variants), (T.String s | T.Datetime (s, _)) ->
+      if List.mem s variants then Ok ()
+      else unknown_variant path s variants
+  | FDeriveEnum (name, _), v -> invalid_type path v ("enum " ^ name)
   (* serde enum with #[serde(alias)]: the alias spelling
      decodes, but unknown-variant wording lists only the
      canonical variants (ApprovalsReviewer guardian_subagent,
@@ -3014,7 +3022,7 @@ let rec check_value path check value =
   | FPathList, T.Array xs ->
       let rec go = function
         | [] -> Ok ()
-        | T.String _ :: rest -> go rest
+        | (T.String _ | T.Datetime _) :: rest -> go rest
         | v :: _ -> invalid_type path v "path string"
       in
       go xs
@@ -4488,7 +4496,9 @@ let remaining_field_checks : (string * field_check) list =
         ( "SkillsConfig",
           [
             ( "catalog_layout",
-              FEnum [ "legacy"; "descriptions"; "descriptions_and_names" ]
+              FDeriveEnum
+                ( "SkillCatalogLayout",
+                  [ "legacy"; "descriptions"; "descriptions_and_names" ] )
             );
             ( "bundled",
               FTable ("BundledSkillsConfig", [ ("enabled", FBool) ]) );
