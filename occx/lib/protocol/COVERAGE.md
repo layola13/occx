@@ -8454,3 +8454,103 @@ full protocol selfcheck run (not a subset): 2,187 ok,
 0 FAIL, "all self-checks passed" (+36 over round 39's
 2,151: 22 surface pins + 12 census pins + 2 pin-count
 checks).
+
+## Round 41 — inherent-body match cluster (2026-12-25)
+
+Fourth bodied cluster of the round-38 body occurrence
+layer: one primary lens cleared whole -- the match
+lens, 366 occurrences in 300 of the 1,458 inherent
+bodies (per crate: protocol 162, app-server-protocol
+61, rollout 51, history 37, state 33, utils/path-uri
+11, prompts 6, utils/json-equality 2,
+utils/model-facing-id 2, utils/absolute-path 1, none
+in utils/string, utils/output-truncation or
+utils/redacted-string; 353 in source bodies, 13 in
+macro_rules definition bodies).  Every occurrence is
+registered verbatim as the whole match expression
+(whitespace outside string literals collapsed,
+comments removed) in
+`codex_inherent_body_match_registry.ml` (404 lines /
+366 entries) with per-method agreement against the
+round-38 body registry match counts and per-body arm
+agreement against its secondary match_arm counts;
+semantics in `codex_inherent_body_match_surface.ml`
+(22 pins), counts in
+`codex_inherent_body_match_census.ml` (12 pins).
+
+Corpus shape, audited occurrence by occurrence: the
+13 macro-definition matches are 12 single repetition
+arms `$(Pattern => body,)*` (11 in
+app-server-protocol common.rs, 1 in v2/shared.rs),
+counted as written, so 1 arm each however many
+variants they expand to, plus into_client_response
+with a repetition arm and 2 concrete arms; the other
+6 single-arm matches are source matches.  Arm counts
+as written: 1 arm 18, 2 arms 193, 3 arms 82, 4 arms
+34, 5 arms 11, 6 arms 7, 7 arms 6, then a tail to
+the widest 43 (ThreadHistoryBuilder::handle_event);
+1,213 arms in all, 240 with a block body.  That
+accounts for the secondary match_arm lens (1,215)
+whole: 1,213 arms in these matches plus the 2
+tokio::select! arms in SqliteReclamationWorker::
+spawn, the one body with match arms but no match
+keyword.  The busiest body matches 6 times
+(StateRuntime::init_inner); 42 matches sit inside
+another match, 2 at nesting depth 2.  Scrutinees:
+self 125, bare identifier 120 (item 16, part 8,
+value/c 7 each), reference 37, method call 34, field
+path 21, plain call 15, tuple 11, `?` propagation 3
+-- the match is overwhelmingly over a value already
+in hand.  Arm patterns: tuple variant 359, plain
+path 313, struct variant 207, or-pattern 128,
+wildcard 76, string literal 51, binding-or-const 30,
+tuple 30, macro metavariable 13, at-binding 2, slice
+1, numeric literal 3 (0, 1 and the 2.. range); 197
+arms carry a `..` rest, 46 arms in 39 matches carry
+a guard, no arm uses a ref or mut binding (match
+ergonomics does that work).  Commonest patterns:
+wildcard 76, Err(err) 28, None 27 -- the
+Result/Option two-arm match is the idiom of the
+owned crates.  Semantics bodied: match-expression
+parsing (scrutinee, arm segmentation into
+pattern/guard/body, macro-repetition arms,
+literal-aware scanning), scrutinee and pattern shape
+classification, catch-all/unreachable-arm detection,
+and the evaluation model (arms in written order,
+first pattern match with holding guard wins, failing
+guard falls through, bindings in scope in guard and
+body, no catch-all means compiler-checked
+exhaustiveness rather than a default arm).
+
+No production deviation found this round; the two
+extraction discrepancies were audit-tool bugs fixed
+before registration (a raw string without hashes,
+`r"\\?\"`, desynchronising the masker in
+utils/path-uri, and string-literal patterns being
+skipped as masked whitespace in arm segmentation) --
+the registry counts agreed with the round-38 lens
+counts throughout.  ococ overlap registered only;
+nothing reused.
+
+Remaining: primary body occurrences 3,539 of 5,457
+(macro 324, loop/transfer 659, effect 569 and match
+366 bodied; let 1,738, if 840, question 961 remain,
+registered by lens), a raw occurrence sum across
+lenses including already-bodied assert occurrences
+with no equivalent deduction, plus the secondary
+overlapping lenses (match_arm now accounted for
+whole, above); absent pub/private/variant/field-
+name/field-type/derive-set/cfg-arm/serde-attribute/
+generator-attribute/manual-impl/method-signature 0;
+shallow pins 0.  Next cluster: the let/if binding
+and branch lenses, or the question lens.
+
+Selftest round 41: `TMPDIR=~/workspace/.tmp-cache/
+protocol41/run dune build -j 2 --build-dir
+~/workspace/.tmp-cache/protocol41/build occx/lib/
+protocol/codex_protocol_selfcheck.exe` clean (one
+unbound-value error for a non-recursive literal
+scanner, fixed); full protocol selfcheck run (not a
+subset): 2,223 ok, 0 FAIL, "all self-checks passed"
+(+36 over round 40's 2,187: 22 surface pins + 12
+census pins + 2 pin-count checks).

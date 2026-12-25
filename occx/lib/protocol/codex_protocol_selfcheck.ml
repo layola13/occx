@@ -3524,6 +3524,22 @@ let () =
     (Codex_protocol.Codex_inherent_body_effect_census
      .check_count
      = 12);
+  List.iter
+    (fun (name, ok) ->
+      check ("inherent body match surface: " ^ name) ok)
+    Codex_protocol.Codex_inherent_body_match_surface.checks;
+  check "inherent body match surface pin count"
+    (Codex_protocol.Codex_inherent_body_match_surface
+     .check_count
+     = 22);
+  List.iter
+    (fun (name, ok) ->
+      check ("inherent body match census: " ^ name) ok)
+    Codex_protocol.Codex_inherent_body_match_census.checks;
+  check "inherent body match census pin count"
+    (Codex_protocol.Codex_inherent_body_match_census
+     .check_count
+     = 12);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
