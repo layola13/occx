@@ -1623,8 +1623,17 @@ let session_network_proxy_runtime_to_json r =
       ("socks_addr", J.some (J.String r.socks_addr));
     ]
 
+(* Strict serde form (round 60 negative probes): both bind
+   addresses are required Strings upstream, never fabricated
+   empty; duplicate known fields are errors. *)
 let session_network_proxy_runtime_of_json j =
-  Ok { http_addr = str_or j "http_addr"; socks_addr = str_or j "socks_addr" }
+  let ctx = "SessionNetworkProxyRuntime" in
+  let* () =
+    no_duplicate_fields_early_r ctx j [ "http_addr"; "socks_addr" ]
+  in
+  let* http_addr = req_string_r ctx j "http_addr" in
+  let* socks_addr = req_string_r ctx j "socks_addr" in
+  Ok { http_addr; socks_addr }
 
 (* ---------- ThreadGoal (protocol.rs, camelCase) ----------------------- *)
 
@@ -3866,6 +3875,58 @@ let sub_agent_activity_kind_of_string = function
   | "completed" -> Some Sub_agent_completed
   | _ -> None
 
+(* AgentPath (agent_path.rs, serde try_from String; round 60):
+   /root[/segment...] or exactly /morpheus; segments are
+   lowercase letters, digits, underscores; `root`, `.`, `..`
+   reserved as names. Error wording verbatim upstream. *)
+let agent_path_of_string_result path =
+  let validate_name name =
+    if name = "" then Error "agent_name must not be empty"
+    else if name = "root" then Error "agent_name `root` is reserved"
+    else if name = "." || name = ".." then
+      Error (Printf.sprintf "agent_name `%s` is reserved" name)
+    else if String.contains name '/' then
+      Error "agent_name must not contain `/`"
+    else if
+      not
+        (String.for_all
+           (fun ch ->
+             (ch >= 'a' && ch <= 'z')
+             || (ch >= '0' && ch <= '9')
+             || ch = '_')
+           name)
+    then
+      Error
+        "agent_name must use only lowercase letters, digits, and \
+         underscores"
+    else Ok ()
+  in
+  if path = "/morpheus" then Ok path
+  else if String.length path = 0 || path.[0] <> '/' then
+    Error "absolute agent paths must start with `/root` or be `/morpheus`"
+  else
+    let stripped = String.sub path 1 (String.length path - 1) in
+    match String.split_on_char '/' stripped with
+    | [] -> Error "absolute agent path must not be empty"
+    | root :: segments ->
+        if root <> "root" then
+          Error
+            "absolute agent paths must start with `/root` or be \
+             `/morpheus`"
+        else if
+          String.length stripped > 0
+          && stripped.[String.length stripped - 1] = '/'
+        then Error "absolute agent path must not end with `/`"
+        else
+          let rec check = function
+            | [] -> Ok path
+            | segment :: rest -> (
+                match validate_name segment with
+                | Ok () -> check rest
+                | Error _ as error -> error)
+          in
+          check segments
+
 (* HashMap<ThreadId, AgentStatus> *)
 type agent_statuses = (string * agent_status) list
 
@@ -3956,13 +4017,25 @@ let guardian_response_attribution_to_json a =
       ("incomplete_error", J.some (J.Bool a.gra_incomplete_error));
     ]
 
+(* Strict serde form (round 60): parent_turn_id / model are
+   required Strings; incomplete_error is serde(default) bool,
+   so a present wrong type errors instead of defaulting. *)
 let guardian_response_attribution_of_json j =
-  Ok
-    {
-      gra_parent_turn_id = str_or j "parent_turn_id";
-      gra_model = str_or j "model";
-      gra_incomplete_error = J.bool_or j "incomplete_error" false;
-    }
+  let ctx = "GuardianResponseAttribution" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "parent_turn_id"; "model"; "incomplete_error" ]
+  in
+  let* gra_parent_turn_id = req_string_r ctx j "parent_turn_id" in
+  let* gra_model = req_string_r ctx j "model" in
+  let* gra_incomplete_error =
+    match J.find "incomplete_error" j with
+    | None -> Ok false
+    | Some (J.Bool b) -> Ok b
+    | Some _ ->
+        Error (ctx ^ ".incomplete_error: expected bool")
+  in
+  Ok { gra_parent_turn_id; gra_model; gra_incomplete_error }
 
 type response_usage_metadata = {
   rum_amount : string option;
@@ -3978,10 +4051,16 @@ let response_usage_metadata_to_json m =
         J.some (match m.rum_metadata with None -> J.Null | Some v -> v) );
     ]
 
+(* Strict serde form (round 60): amount is Option<String>
+   (missing-as-None, wrong type errors, never cleared);
+   metadata is Option<Value>, any present value is kept. *)
 let response_usage_metadata_of_json j =
+  let ctx = "ResponseUsageMetadata" in
+  let* () = no_duplicate_fields_early_r ctx j [ "amount"; "metadata" ] in
+  let* rum_amount = default_opt_string_r ctx j "amount" in
   Ok
     {
-      rum_amount = J.opt_string j "amount";
+      rum_amount;
       rum_metadata =
         (match J.find "metadata" j with
          | None | Some J.Null -> None

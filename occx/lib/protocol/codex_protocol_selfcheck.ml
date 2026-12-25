@@ -3730,6 +3730,20 @@ let () =
   check "thread state event negative probe count"
     (Codex_protocol.Codex_thread_state_event_negative_probes.check_count
      = 24);
+  List.iter
+    (fun (name, ok) ->
+      check ("session collab event negative probe: " ^ name) ok)
+    Codex_protocol.Codex_session_collab_event_negative_probes.checks;
+  check "session collab event negative probe count"
+    (Codex_protocol.Codex_session_collab_event_negative_probes.check_count
+     = 25);
+  check "binary entry session collab gate intercepts missing session id"
+    (match
+       Entry.session_collab_event_gate_entry
+         (J.Object [ ("type", J.String "session_configured") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry thread state gate intercepts missing environment id"
     (match
        Entry.thread_state_event_gate_entry

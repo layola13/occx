@@ -6087,6 +6087,266 @@ let exited_review_mode_event_of_json_result j =
     { turn_id; item_id; review_output;
       extra = extra_fields j [ "turn_id"; "item_id"; "review_output" ] }
 
+
+(* Round 60 strict forms for session / dynamic-request /
+   raw-response / private-session / collab-begin /
+   sub-agent-activity events: required identity, enum and
+   nested fields are never fabricated, degraded or
+   defaulted; Option fields are missing-as-None with wrong
+   types as errors; duplicate known fields are errors.
+   Total decoders above stay for other callers. *)
+let session_configured_event_of_json_result j =
+  let ctx = "SessionConfiguredEvent" in
+  let known =
+    [
+      "session_id"; "thread_id"; "forked_from_id"; "parent_thread_id";
+      "thread_source"; "thread_name"; "model"; "model_provider_id";
+      "service_tier"; "approval_policy"; "approvals_reviewer";
+      "permission_profile"; "sandbox_policy";
+      "active_permission_profile"; "cwd"; "reasoning_effort";
+      "network_proxy"; "rollout_path";
+    ]
+  in
+  let* () = no_duplicate_fields_r ctx j ("type" :: known) in
+  let* session_id = req_string_field_r ctx j "session_id" in
+  let* thread_id_opt = default_opt_string_field_r ctx j "thread_id" in
+  let* forked_from_id = default_opt_string_field_r ctx j "forked_from_id" in
+  let* parent_thread_id =
+    default_opt_string_field_r ctx j "parent_thread_id"
+  in
+  let* thread_source =
+    let* raw = default_opt_string_field_r ctx j "thread_source" in
+    Ok (Option.map thread_source_of_string raw)
+  in
+  let* thread_name = default_opt_string_field_r ctx j "thread_name" in
+  let* model = req_string_field_r ctx j "model" in
+  let* model_provider_id = req_string_field_r ctx j "model_provider_id" in
+  let* service_tier = default_opt_string_field_r ctx j "service_tier" in
+  let* approval_policy =
+    req_typed_field_r ctx j "approval_policy" Cfg.ask_for_approval_of_json
+  in
+  let* approvals_reviewer =
+    match J.find "approvals_reviewer" j with
+    | None -> Ok Cfg.Reviewer_user
+    | Some v -> Cfg.approvals_reviewer_of_json v
+  in
+  let* cwd = req_string_field_r ctx j "cwd" in
+  (* Upstream Wire decodes both profile fields: a malformed
+     permission_profile or legacy sandbox_policy is a hard
+     error even when the other is usable, and neither
+     present is missing_field, never a fabricated disabled
+     profile. *)
+  let* sandbox_policy =
+    default_opt_typed_field_r ctx j "sandbox_policy"
+      Cfg.sandbox_policy_of_json
+  in
+  let* permission_profile_opt =
+    default_opt_typed_field_r ctx j "permission_profile"
+      Models.permission_profile_of_json
+  in
+  let* permission_profile =
+    match (permission_profile_opt, sandbox_policy) with
+    | Some profile, _ -> Ok profile
+    | None, Some policy ->
+        Ok (permission_profile_of_legacy_sandbox_policy ~cwd policy)
+    | None, None ->
+        Error (ctx ^ ": missing field `permission_profile`")
+  in
+  let* active_permission_profile =
+    default_opt_typed_field_r ctx j "active_permission_profile"
+      Models.active_permission_profile_of_json
+  in
+  let* reasoning_effort =
+    default_opt_typed_field_r ctx j "reasoning_effort"
+      Cfg.reasoning_effort_of_json
+  in
+  let* network_proxy =
+    default_opt_typed_field_r ctx j "network_proxy"
+      P.session_network_proxy_runtime_of_json
+  in
+  let* rollout_path = default_opt_string_field_r ctx j "rollout_path" in
+  Ok
+    {
+      session_id;
+      thread_id = Option.value thread_id_opt ~default:session_id;
+      forked_from_id;
+      parent_thread_id;
+      thread_source;
+      thread_name;
+      model;
+      model_provider_id;
+      service_tier;
+      approval_policy;
+      approvals_reviewer;
+      permission_profile;
+      active_permission_profile;
+      cwd;
+      reasoning_effort;
+      network_proxy;
+      rollout_path;
+      extra = extra_fields j known;
+    }
+
+let dynamic_tool_call_request_of_json_result j =
+  let ctx = "DynamicToolCallRequest" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "callId"; "turnId"; "startedAtMs"; "namespace"; "tool";
+        "arguments" ]
+  in
+  let* _ = req_string_field_r ctx j "callId" in
+  let* _ = req_string_field_r ctx j "turnId" in
+  let* _ = default_int64_field_r ctx j "startedAtMs" in
+  let* _ = default_opt_string_field_r ctx j "namespace" in
+  let* _ = req_string_field_r ctx j "tool" in
+  let* _ =
+    match J.find "arguments" j with
+    | Some _ -> Ok ()
+    | None -> Error (ctx ^ ": missing field `arguments`")
+  in
+  Ok (dynamic_tool_call_request_of_json j)
+
+let raw_response_item_event_of_json_result j =
+  let ctx = "RawResponseItemEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "item" ] in
+  let* item = req_typed_field_r ctx j "item" Models.response_item_of_json in
+  Ok { item; extra = extra_fields j [ "item" ] }
+
+let raw_response_completed_event_of_json_result j =
+  let ctx = "RawResponseCompletedEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "response_id"; "guardian"; "token_usage"; "usage_metadata" ]
+  in
+  let* response_id = req_string_field_r ctx j "response_id" in
+  let* guardian =
+    default_opt_typed_field_r ctx j "guardian"
+      P.guardian_response_attribution_of_json
+  in
+  let* token_usage =
+    default_opt_typed_field_r ctx j "token_usage"
+      token_usage_of_json_result
+  in
+  let* usage_metadata =
+    default_opt_typed_field_r ctx j "usage_metadata"
+      P.response_usage_metadata_of_json
+  in
+  Ok
+    {
+      response_id;
+      guardian;
+      token_usage;
+      usage_metadata;
+      extra =
+        extra_fields j
+          [ "response_id"; "guardian"; "token_usage"; "usage_metadata" ];
+    }
+
+(* PrivateSessionEvent is in-process upstream (serde(skip)
+   variant); the externally tagged shape is the occx
+   lossless convention, decoded strictly so a malformed
+   payload cannot fabricate an interrupted TurnAborted. *)
+let private_session_event_of_json_result j =
+  let ctx = "PrivateSessionEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "thread_id"; "event" ] in
+  let* thread_id = req_string_field_r ctx j "thread_id" in
+  let* event =
+    match J.find "event" j with
+    | None -> Error (ctx ^ ": missing field `event`")
+    | Some (J.Object [ ("RecordedItem", body) ]) ->
+        let* item = raw_response_item_event_of_json_result body in
+        Ok (Private_recorded_item item)
+    | Some (J.Object [ ("TurnAborted", body) ]) ->
+        let* aborted = turn_aborted_event_of_json_result body in
+        Ok (Private_turn_aborted aborted)
+    | Some (J.Object [ (other, _) ]) ->
+        Error (Printf.sprintf "%s.event: unknown variant `%s`" ctx other)
+    | Some _ -> Error (ctx ^ ".event: expected externally tagged object")
+  in
+  Ok { thread_id; event; extra = extra_fields j [ "thread_id"; "event" ] }
+
+let collab_agent_spawn_begin_event_of_json_result j =
+  let ctx = "CollabAgentSpawnBeginEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "call_id"; "started_at_ms"; "sender_thread_id"; "prompt";
+        "model"; "reasoning_effort" ]
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_int64_field_r ctx j "started_at_ms" in
+  let* _ = req_string_field_r ctx j "sender_thread_id" in
+  let* _ = req_string_field_r ctx j "prompt" in
+  let* _ = req_string_field_r ctx j "model" in
+  let* _ =
+    req_typed_field_r ctx j "reasoning_effort" Cfg.reasoning_effort_of_json
+  in
+  Ok (collab_agent_spawn_begin_event_of_json j)
+
+let collab_agent_interaction_begin_event_of_json_result j =
+  let ctx = "CollabAgentInteractionBeginEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "call_id"; "started_at_ms"; "sender_thread_id";
+        "receiver_thread_id"; "prompt" ]
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_int64_field_r ctx j "started_at_ms" in
+  let* _ = req_string_field_r ctx j "sender_thread_id" in
+  let* _ = req_string_field_r ctx j "receiver_thread_id" in
+  let* _ = req_string_field_r ctx j "prompt" in
+  Ok (collab_agent_interaction_begin_event_of_json j)
+
+let collab_close_begin_event_of_json_result j =
+  let ctx = "CollabCloseBeginEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "call_id"; "started_at_ms"; "sender_thread_id";
+        "receiver_thread_id" ]
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_int64_field_r ctx j "started_at_ms" in
+  let* _ = req_string_field_r ctx j "sender_thread_id" in
+  let* _ = req_string_field_r ctx j "receiver_thread_id" in
+  Ok (collab_close_begin_event_of_json j)
+
+let collab_resume_begin_event_of_json_result j =
+  let ctx = "CollabResumeBeginEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "call_id"; "started_at_ms"; "sender_thread_id";
+        "receiver_thread_id"; "receiver_agent_nickname";
+        "receiver_agent_role" ]
+  in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* _ = default_int64_field_r ctx j "started_at_ms" in
+  let* _ = req_string_field_r ctx j "sender_thread_id" in
+  let* _ = req_string_field_r ctx j "receiver_thread_id" in
+  let* _ = default_opt_string_field_r ctx j "receiver_agent_nickname" in
+  let* _ = default_opt_string_field_r ctx j "receiver_agent_role" in
+  Ok (collab_resume_begin_event_of_json j)
+
+let sub_agent_activity_event_of_json_result j =
+  let ctx = "SubAgentActivityEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "model"; "reasoning_effort"; "event_id"; "occurred_at_ms";
+        "agent_thread_id"; "agent_path"; "kind" ]
+  in
+  let* _ = default_opt_string_field_r ctx j "model" in
+  let* _ =
+    default_opt_typed_field_r ctx j "reasoning_effort"
+      Cfg.reasoning_effort_of_json
+  in
+  let* _ = req_string_field_r ctx j "event_id" in
+  let* _ = default_int64_field_r ctx j "occurred_at_ms" in
+  let* _ = req_string_field_r ctx j "agent_thread_id" in
+  let* agent_path = req_string_field_r ctx j "agent_path" in
+  let* _ = P.agent_path_of_string_result agent_path in
+  let* _ =
+    req_enum_field_r ctx j "kind" P.sub_agent_activity_kind_of_string
+  in
+  Ok (sub_agent_activity_event_of_json j)
+
 let event_msg_of_json j =
   match J.opt_string j "type" with
   | Some "error" -> (
@@ -6143,69 +6403,10 @@ let event_msg_of_json j =
       | Ok (item_id, summary_index) ->
           Ok (Agent_reasoning_section_break_event { item_id; summary_index })
       | Error e -> Error e)
-  | Some "session_configured" ->
-      let session_id = Option.value (J.opt_string j "session_id") ~default:"" in
-      let cwd = Option.value (J.opt_string j "cwd") ~default:"" in
-      (* legacy rollouts only have sandbox_policy: project it into the
-         canonical permission_profile (upstream Deserialize) *)
-      let permission_profile =
-        match J.find "permission_profile" j with
-        | Some v -> (
-            match Models.permission_profile_of_json v with
-            | Ok p -> p
-            | Error _ -> Models.Permission_disabled)
-        | None -> (
-            match J.find "sandbox_policy" j with
-            | Some v -> (
-                match Cfg.sandbox_policy_of_json v with
-                | Ok policy -> permission_profile_of_legacy_sandbox_policy ~cwd policy
-                | Error _ -> Models.Permission_disabled)
-            | None -> Models.Permission_disabled)
-      in
-      Ok
-        (Session_configured_event
-           {
-             session_id;
-             thread_id =
-               Option.value (J.opt_string j "thread_id") ~default:session_id;
-             forked_from_id = J.opt_string j "forked_from_id";
-             parent_thread_id = J.opt_string j "parent_thread_id";
-             thread_source =
-               (match J.opt_string j "thread_source" with
-                | Some s -> Some (thread_source_of_string s)
-                | None -> None);
-             thread_name = J.opt_string j "thread_name";
-             model = Option.value (J.opt_string j "model") ~default:"";
-             model_provider_id =
-               Option.value (J.opt_string j "model_provider_id") ~default:"";
-             service_tier = J.opt_string j "service_tier";
-             approval_policy =
-               typed_or Cfg.ask_for_approval_of_json j "approval_policy"
-                 Cfg.On_request;
-             approvals_reviewer =
-               typed_or Cfg.approvals_reviewer_of_json j "approvals_reviewer"
-                 Cfg.Reviewer_user;
-             permission_profile;
-             active_permission_profile =
-               P.opt_map Models.active_permission_profile_of_json j
-                 "active_permission_profile";
-             cwd;
-             reasoning_effort =
-               P.opt_map Cfg.reasoning_effort_of_json j "reasoning_effort";
-             network_proxy =
-               P.opt_map P.session_network_proxy_runtime_of_json j "network_proxy";
-             rollout_path = J.opt_string j "rollout_path";
-             extra =
-               extra_fields j
-                 [
-                   "session_id"; "thread_id"; "forked_from_id";
-                   "parent_thread_id"; "thread_source"; "thread_name"; "model";
-                   "model_provider_id"; "service_tier"; "approval_policy";
-                   "approvals_reviewer"; "permission_profile"; "sandbox_policy";
-                   "active_permission_profile"; "cwd"; "reasoning_effort";
-                   "network_proxy"; "rollout_path";
-                 ];
-           })
+  | Some "session_configured" -> (
+      match session_configured_event_of_json_result j with
+      | Ok e -> Ok (Session_configured_event e)
+      | Error e -> Error e)
   | Some "exec_approval_request" -> (
       match Approvals.exec_approval_request_of_json j with
       | Ok e -> Ok (Exec_approval_request_event e)
@@ -6254,7 +6455,7 @@ let event_msg_of_json j =
   | Some "view_image_tool_call" -> (match view_image_tool_call_event_of_json_result j with Ok e -> Ok (ViewImageToolCall_event e) | Error e -> Error e)
   | Some "request_permissions" -> (match request_permissions_event_of_json_result j with Ok e -> Ok (RequestPermissions_event e) | Error e -> Error e)
   | Some "request_user_input" -> (match request_user_input_event_of_json_result j with Ok e -> Ok (RequestUserInput_event e) | Error e -> Error e)
-  | Some "dynamic_tool_call_request" -> Ok (DynamicToolCallRequest_event (dynamic_tool_call_request_of_json j))
+  | Some "dynamic_tool_call_request" -> (match dynamic_tool_call_request_of_json_result j with Ok e -> Ok (DynamicToolCallRequest_event e) | Error e -> Error e)
   | Some "dynamic_tool_call_response" -> (match dynamic_tool_call_response_event_of_json_result j with Ok e -> Ok (DynamicToolCallResponse_event e) | Error e -> Error e)
   | Some "elicitation_request" -> (match elicitation_request_event_of_json_result j with Ok e -> Ok (ElicitationRequest_event e) | Error e -> Error e)
   | Some "elicitation_abandoned" -> (match elicitation_abandoned_event_of_json_result j with Ok e -> Ok (ElicitationAbandoned_event e) | Error e -> Error e)
@@ -6268,9 +6469,9 @@ let event_msg_of_json j =
   | Some "realtime_conversation_list_voices_response" -> (match realtime_conversation_list_voices_response_event_of_json_result j with Ok e -> Ok (RealtimeConversationListVoicesResponse_event e) | Error e -> Error e)
   | Some "entered_review_mode" -> (match entered_review_mode_event_of_json_result j with Ok e -> Ok (EnteredReviewMode_event e) | Error e -> Error e)
   | Some "exited_review_mode" -> (match exited_review_mode_event_of_json_result j with Ok e -> Ok (ExitedReviewMode_event e) | Error e -> Error e)
-  | Some "raw_response_item" -> Ok (RawResponseItem_event (raw_response_item_event_of_json j))
-  | Some "raw_response_completed" -> Ok (RawResponseCompleted_event (raw_response_completed_event_of_json j))
-  | Some "private_session_event" -> Ok (PrivateSessionEvent_event (private_session_event_of_json j))
+  | Some "raw_response_item" -> (match raw_response_item_event_of_json_result j with Ok e -> Ok (RawResponseItem_event e) | Error e -> Error e)
+  | Some "raw_response_completed" -> (match raw_response_completed_event_of_json_result j with Ok e -> Ok (RawResponseCompleted_event e) | Error e -> Error e)
+  | Some "private_session_event" -> (match private_session_event_of_json_result j with Ok e -> Ok (PrivateSessionEvent_event e) | Error e -> Error e)
   | Some "item_started" -> (
       match item_started_event_of_json_result j with
       | Ok e -> Ok (ItemStarted_event e)
@@ -6303,12 +6504,12 @@ let event_msg_of_json j =
       match reasoning_raw_content_delta_event_of_json_result j with
       | Ok e -> Ok (ReasoningRawContentDelta_event e)
       | Error e -> Error e)
-  | Some "collab_agent_spawn_begin" -> Ok (CollabAgentSpawnBegin_event (collab_agent_spawn_begin_event_of_json j))
+  | Some "collab_agent_spawn_begin" -> (match collab_agent_spawn_begin_event_of_json_result j with Ok e -> Ok (CollabAgentSpawnBegin_event e) | Error e -> Error e)
   | Some "collab_agent_spawn_end" -> (
       match collab_agent_spawn_end_event_of_json_result j with
       | Ok e -> Ok (CollabAgentSpawnEnd_event e)
       | Error e -> Error e)
-  | Some "collab_agent_interaction_begin" -> Ok (CollabAgentInteractionBegin_event (collab_agent_interaction_begin_event_of_json j))
+  | Some "collab_agent_interaction_begin" -> (match collab_agent_interaction_begin_event_of_json_result j with Ok e -> Ok (CollabAgentInteractionBegin_event e) | Error e -> Error e)
   | Some "collab_agent_interaction_end" -> (
       match collab_agent_interaction_end_event_of_json_result j with
       | Ok e -> Ok (CollabAgentInteractionEnd_event e)
@@ -6321,17 +6522,17 @@ let event_msg_of_json j =
       match collab_waiting_end_event_of_json_result j with
       | Ok e -> Ok (CollabWaitingEnd_event e)
       | Error e -> Error e)
-  | Some "collab_close_begin" -> Ok (CollabCloseBegin_event (collab_close_begin_event_of_json j))
+  | Some "collab_close_begin" -> (match collab_close_begin_event_of_json_result j with Ok e -> Ok (CollabCloseBegin_event e) | Error e -> Error e)
   | Some "collab_close_end" -> (
       match collab_close_end_event_of_json_result j with
       | Ok e -> Ok (CollabCloseEnd_event e)
       | Error e -> Error e)
-  | Some "collab_resume_begin" -> Ok (CollabResumeBegin_event (collab_resume_begin_event_of_json j))
+  | Some "collab_resume_begin" -> (match collab_resume_begin_event_of_json_result j with Ok e -> Ok (CollabResumeBegin_event e) | Error e -> Error e)
   | Some "collab_resume_end" -> (
       match collab_resume_end_event_of_json_result j with
       | Ok e -> Ok (CollabResumeEnd_event e)
       | Error e -> Error e)
-  | Some "sub_agent_activity" -> Ok (SubAgentActivity_event (sub_agent_activity_event_of_json j))
+  | Some "sub_agent_activity" -> (match sub_agent_activity_event_of_json_result j with Ok e -> Ok (SubAgentActivity_event e) | Error e -> Error e)
   | Some _ -> Ok (Raw_event j)
   | None -> Error "event_msg: missing type"
 

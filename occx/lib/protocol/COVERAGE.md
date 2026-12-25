@@ -9830,3 +9830,70 @@ binary-entry gate; the pre-fix run and one postfix run
 were lost to a full /tmp tmpfs and a runtime restart,
 rerun clean). Remaining primary body occurrences 0
 (unchanged).
+
+Round 60 (session / dynamic-request / raw-response /
+private-session / collab-begin / sub-agent-activity event
+negative probes; primary occurrence already 0, unchanged):
+25 new adversarial probes in the new sibling file
+codex_session_collab_event_negative_probes.ml over
+session_configured / dynamic_tool_call_request /
+raw_response_item / raw_response_completed /
+private_session_event / collab_agent_spawn_begin /
+collab_agent_interaction_begin / collab_close_begin /
+collab_resume_begin / sub_agent_activity, each triggered
+valid and adversarial through event_msg_of_json (main path)
+plus the session_collab_event_gate sub-path re-exported
+from the binary protocol entry; wiring registry 15 points,
+every registered point has a caller. First run: 2,910 ok /
+24 FAIL (23 probes + the binary-entry gate; the 2 controls
+passed), all real deviations verified against upstream
+protocol.rs / dynamic_tools.rs / response_usage.rs /
+agent_path.rs: (1) session identity / model / cwd
+fabricated empty, approval policy near-miss defaulted to
+on-request, malformed permission_profile and legacy
+sandbox_policy degraded to disabled (a privilege widening)
+and a missing profile pair fabricated disabled, Option
+fields cleared on wrong type, reviewer near-miss
+defaulted, active profile / network proxy nested fields
+fabricated; (2) dynamic request identity fabricated empty,
+snake_case call_id accepted where the wire is camelCase
+callId, missing arguments fabricated null; (3) missing /
+malformed raw item degraded to Other, raw-completed
+identity fabricated, token usage / guardian / usage
+metadata nested fields zeroed or cleared; (4) private
+session payload fabricated an interrupted TurnAborted
+(occx externally tagged convention; no upstream serde
+form); (5) collab-begin identity / prompt / model
+fabricated, spawn reasoning effort defaulted to medium,
+resume Option fields cleared; (6) sub-agent kind near-miss
+defaulted to started and agent_path unvalidated; (7)
+duplicate known fields let the first spelling win. All now
+strict serde-form errors via *_of_json_result forms in
+codex_protocol_types.ml wired into the ten event_msg arms,
+plus strict session_network_proxy_runtime_of_json /
+guardian_response_attribution_of_json /
+response_usage_metadata_of_json and
+agent_path_of_string_result in codex_event_payloads.ml
+(valid fixtures unchanged). Controls pin upstream
+defaults: thread_id falls back to session_id,
+approvals_reviewer / started_at_ms / occurred_at_ms serde
+defaults, legacy sandbox_policy projection when
+permission_profile is absent or null, thread_source
+arbitrary Feature string, Option fields missing-as-None,
+ResponseItem unknown future tag as Other, unit events
+context_compacted / shutdown_complete, unknown extra
+fields ignored. Registered divergence, not probed:
+session/thread ids are UUIDs and cwd an AbsolutePathBuf
+upstream, but the occx wire carries plain strings and
+established fixtures use non-UUID ids. ococ overlap
+registered only; nothing reused.
+
+Selftest round 60: TMPDIR=~/workspace/.tmp-cache/proto60
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+proto60/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+2,934 ok, 0 FAIL, "all self-checks passed" (+27 over the
+2,907 pre-round total: 25 probes + count pin +
+binary-entry gate; first pre-fix run 2,910 ok / 24 FAIL,
+exactly the deviations above). Remaining primary body
+occurrences 0 (unchanged).
