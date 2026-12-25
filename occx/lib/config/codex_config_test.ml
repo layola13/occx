@@ -14631,7 +14631,7 @@ all "inv" (fun src -> err src = gateway_err)
      && err "approvals_reviewer = 'bogus'\n"
           "unknown variant `bogus`, expected `user` or `auto_review`"
      && err "approvals_reviewer = 7\n"
-          "invalid type: unit variant, expected string only"
+          "invalid type: integer `7`, expected enum ApprovalsReviewer"
      && err "model_reasoning_summary = 'bogus'\n"
           "unknown variant `bogus`, expected one of `auto`, `concise`, \
            `detailed`, `none`"
@@ -16645,6 +16645,660 @@ all "inv" (fun src -> err src = gateway_err)
                 && e.Ty.message
                    = "duplicate field `include_instructions`"
             | Ok _ -> false)));
+
+
+  check "round67 apps config typed serde decode flatten"
+    (let module Apps = Codex_config.Codex_config_apps_config_toml in
+     let decode src =
+       match T.parse src with
+       | Ok v -> Apps.decode v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let field src f =
+       match decode src with Ok c -> f c | Error _ -> false
+     in
+     decode "" = Ok Apps.default_apps_config
+     && Apps.default_apps_default.Apps.ad_enabled
+     && Apps.default_apps_default.Apps.ad_destructive_enabled
+     && Apps.default_apps_default.Apps.ad_open_world_enabled
+     && Apps.default_app_config.Apps.ac_enabled
+     && Apps.default_approvals_reviewer = Apps.User
+     && Apps.default_app_tool_approval = Apps.Auto
+     (* full _default + per-app, sorted canonical map order *)
+     && field
+          "[zeta]\nenabled=false\n[_default]\nenabled=false\n\
+           approvals_reviewer='guardian_subagent'\n\
+           destructive_enabled=false\nopen_world_enabled=false\n\
+           default_tools_approval_mode='approve'\n[alpha]\n\
+           omit_tools_from=['direct','code_mode']\n\
+           approvals_reviewer='user'\ndestructive_enabled=true\n\
+           default_tools_enabled=false\n"
+          (fun c ->
+            (match c.Apps.cfg_default with
+            | Some d ->
+                (not d.Apps.ad_enabled)
+                && d.Apps.ad_approvals_reviewer = Some Apps.Auto_review
+                && not d.Apps.ad_destructive_enabled
+                && not d.Apps.ad_open_world_enabled
+                && d.Apps.ad_default_tools_approval_mode
+                   = Some Apps.Approve
+            | None -> false)
+            && List.map fst c.Apps.cfg_apps = [ "alpha"; "zeta" ]
+            && (match List.assoc_opt "alpha" c.Apps.cfg_apps with
+               | Some a ->
+                   a.Apps.ac_omit_tools_from
+                   = Some [ Apps.Direct; Apps.Code_mode ]
+                   && a.Apps.ac_approvals_reviewer = Some Apps.User
+                   && a.Apps.ac_destructive_enabled = Some true
+                   && a.Apps.ac_open_world_enabled = None
+                   && a.Apps.ac_default_tools_enabled = Some false
+               | None -> false))
+     (* unknown keys ignored in _default/app, repeated/ill-typed *)
+     && Apps.decode
+          (T.Table
+             [
+               ( "_default",
+                 T.Table
+                   [
+                     ("bogus", T.Integer 1L);
+                     ("bogus", T.String "x");
+                     ("enabled", T.Boolean false);
+                   ] );
+               ( "x",
+                 T.Table
+                   [ ("bogus", T.Integer 1L); ("bogus", T.Boolean true) ]
+               );
+             ])
+        = Ok
+            {
+              Apps.cfg_default =
+                Some
+                  {
+                    Apps.default_apps_default with
+                    Apps.ad_enabled = false;
+                  };
+              cfg_apps = [ ("x", Apps.default_app_config) ];
+            }
+     (* duplicate known field before second value decodes *)
+     && Apps.decode_apps_default
+          (T.Table
+             [ ("enabled", T.Boolean true); ("enabled", T.Integer 7L) ])
+        = Error "duplicate field `enabled`"
+     && Apps.decode_apps_default
+          (T.Table
+             [ ("enabled", T.Integer 7L); ("enabled", T.Boolean true) ])
+        = Error "invalid type: integer `7`, expected a boolean"
+     && Apps.decode_app_config
+          (T.Table
+             [
+               ("tools", T.Table []);
+               ("tools", T.Integer 7L);
+             ])
+        = Error "duplicate field `tools`"
+     (* duplicate _default: before second value, beats buffered
+        app errors, ill-typed first _default beats duplicate *)
+     && Apps.decode
+          (T.Table
+             [
+               ("x", T.Table [ ("enabled", T.String "yes") ]);
+               ("_default", T.Table []);
+               ("_default", T.Integer 7L);
+             ])
+        = Error "duplicate field `_default`"
+     && Apps.decode
+          (T.Table
+             [
+               ("_default", T.Table [ ("enabled", T.String "no") ]);
+               ("_default", T.Table []);
+             ])
+        = Error "invalid type: string \"no\", expected a boolean"
+     (* flatten buffering: _default error beats earlier app error *)
+     && err
+          "[x]\nenabled='yes'\n[_default]\nenabled='no'\n"
+          "invalid type: string \"no\", expected a boolean"
+     && err
+          "[_default]\nenabled=true\n[b]\nenabled='x'\n\
+           [a]\nenabled=1\n"
+          "invalid type: string \"x\", expected a boolean"
+     (* duplicate app key: every sighting decodes, last wins *)
+     && Apps.decode
+          (T.Table
+             [
+               ("x", T.Table [ ("enabled", T.Boolean false) ]);
+               ("x", T.Table []);
+             ])
+        = Ok
+            {
+              Apps.default_apps_config with
+              Apps.cfg_apps = [ ("x", Apps.default_app_config) ];
+            }
+     && Apps.decode
+          (T.Table
+             [
+               ("x", T.Table [ ("enabled", T.String "yes") ]);
+               ("x", T.Table []);
+             ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     (* derive enum wording: unknown lists canonical only,
+        non-string expected enum, datetime spelling decodes as
+        string (unknown variant here) *)
+     && err "[_default]\napprovals_reviewer='bogus'\n"
+          "unknown variant `bogus`, expected `user` or `auto_review`"
+     && err "[_default]\napprovals_reviewer=7\n"
+          "invalid type: integer `7`, expected enum ApprovalsReviewer"
+     && err "[_default]\napprovals_reviewer=true\n"
+          "invalid type: boolean `true`, expected enum ApprovalsReviewer"
+     && err "[_default]\ndefault_tools_approval_mode='bogus'\n"
+          "unknown variant `bogus`, expected one of `auto`, `prompt`, \
+           `writes`, `approve`"
+     && err "[_default]\ndefault_tools_approval_mode=7\n"
+          "invalid type: integer `7`, expected enum AppToolApproval"
+     && err "[x]\nomit_tools_from=['bogus']\n"
+          "unknown variant `bogus`, expected one of `code_mode`, \
+           `deferred`, `direct`"
+     && err "[x]\nomit_tools_from=[7]\n"
+          "invalid type: integer `7`, expected enum ToolExposureSurface"
+     && err "[x]\nomit_tools_from='direct'\n"
+          "invalid type: string \"direct\", expected a sequence"
+     && err "[x]\nomit_tools_from=[2026-01-01]\n"
+          "unknown variant `2026-01-01`, expected one of `code_mode`, \
+           `deferred`, `direct`"
+     && err "[x]\napprovals_reviewer=[]\n"
+          "invalid type: sequence, expected enum ApprovalsReviewer"
+     (* struct wording at every level *)
+     && Apps.decode (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct AppsConfigToml"
+     && Apps.decode_apps_default (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             AppsDefaultConfig"
+     && Apps.decode_app_config (T.Array [])
+        = Error "invalid type: sequence, expected struct AppConfig"
+     && err "x=5\n"
+          "invalid type: integer `5`, expected struct AppConfig"
+     && err "_default=5\n"
+          "invalid type: integer `5`, expected struct AppsDefaultConfig");
+
+  check "round67 apps tools links for_tool restrict preapprovals"
+    (let module Apps = Codex_config.Codex_config_apps_config_toml in
+     let decode src =
+       match T.parse src with
+       | Ok v -> Apps.decode v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let app_of src =
+       match decode src with
+       | Ok c -> List.assoc_opt "x" c.Apps.cfg_apps
+       | Error _ -> None
+     in
+     (* tools/links flatten maps, sorted, duplicate last-wins *)
+     (match
+        app_of
+          "[x.tools.zeta]\nenabled=false\napproval_mode='writes'\n\
+           approvals_reviewer='guardian_subagent'\n\
+           [x.tools.alpha]\n[x.links.l2]\n\
+           default_tools_approval_mode='prompt'\n[x.links.l1]\n\
+           approvals_reviewer='user'\n"
+      with
+     | Some a -> (
+         (match a.Apps.ac_tools with
+         | Some tools ->
+             List.map fst tools.Apps.tools_map = [ "alpha"; "zeta" ]
+             && (match List.assoc_opt "zeta" tools.Apps.tools_map with
+                | Some t ->
+                    t.Apps.at_enabled = Some false
+                    && t.Apps.at_approval_mode = Some Apps.Writes
+                    && t.Apps.at_approvals_reviewer
+                       = Some Apps.Auto_review
+                | None -> false)
+             && Apps.for_tool tools ~name:"zeta" ~title:(Some "alpha")
+                = List.assoc_opt "zeta" tools.Apps.tools_map
+             && Apps.for_tool tools ~name:"missing"
+                  ~title:(Some "alpha")
+                = List.assoc_opt "alpha" tools.Apps.tools_map
+             && Apps.for_tool tools ~name:"missing" ~title:None = None
+             && Apps.for_tool tools ~name:"missing"
+                  ~title:(Some "also-missing")
+                = None
+         | None -> false)
+         &&
+         match a.Apps.ac_links with
+         | Some links ->
+             List.map fst links.Apps.links_map = [ "l1"; "l2" ]
+             && (match List.assoc_opt "l2" links.Apps.links_map with
+                | Some l ->
+                    l.Apps.al_default_tools_approval_mode
+                    = Some Apps.Prompt
+                    && l.Apps.al_approvals_reviewer = None
+                | None -> false)
+         | None -> false)
+     | None -> false)
+     && Apps.decode_app_tools
+          (T.Table
+             [
+               ("t", T.Table [ ("enabled", T.Boolean false) ]);
+               ("t", T.Table []);
+             ])
+        = Ok { Apps.tools_map = [ ("t", Apps.default_app_tool) ] }
+     && Apps.decode_app_tools
+          (T.Table
+             [
+               ("t", T.Table [ ("enabled", T.String "yes") ]);
+               ("t", T.Table []);
+             ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && Apps.decode_app_links
+          (T.Table
+             [
+               ("l", T.Table [ ("approvals_reviewer", T.String "user") ]);
+               ("l", T.Table []);
+             ])
+        = Ok { Apps.links_map = [ ("l", Apps.default_app_link) ] }
+     (* unknown keys ignored inside tool/link entries *)
+     && Apps.decode_app_tool
+          (T.Table [ ("bogus", T.Integer 1L); ("bogus", T.Boolean true) ])
+        = Ok Apps.default_app_tool
+     && Apps.decode_app_link
+          (T.Table [ ("bogus", T.Integer 1L); ("bogus", T.Boolean true) ])
+        = Ok Apps.default_app_link
+     (* duplicate known inside tool/link *)
+     && Apps.decode_app_tool
+          (T.Table
+             [
+               ("approval_mode", T.String "auto");
+               ("approval_mode", T.Integer 7L);
+             ])
+        = Error "duplicate field `approval_mode`"
+     && Apps.decode_app_link
+          (T.Table
+             [
+               ("approvals_reviewer", T.Integer 7L);
+               ("approvals_reviewer", T.String "user");
+             ])
+        = Error "invalid type: integer `7`, expected enum ApprovalsReviewer"
+     (* document order inside app: first ill-typed wins *)
+     && err "[x]\nenabled='yes'\ndefault_tools_enabled=1\n"
+          "invalid type: string \"yes\", expected a boolean"
+     && err "[x]\ndefault_tools_enabled=1\nenabled='yes'\n"
+          "invalid type: integer `1`, expected a boolean"
+     (* struct wording for tools/links and their entries *)
+     && Apps.decode_app_tools (T.Integer 7L)
+        = Error "invalid type: integer `7`, expected struct AppToolsConfig"
+     && Apps.decode_app_links (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct AppLinksConfig"
+     && Apps.decode_app_tool (T.Boolean true)
+        = Error "invalid type: boolean `true`, expected struct AppToolConfig"
+     && Apps.decode_app_link (T.Array [])
+        = Error "invalid type: sequence, expected struct AppLinkConfig"
+     && err "[x]\ntools=5\n"
+          "invalid type: integer `5`, expected struct AppToolsConfig"
+     && err "[x]\nlinks=5\n"
+          "invalid type: integer `5`, expected struct AppLinksConfig"
+     && err "[x.tools]\nt=5\n"
+          "invalid type: integer `5`, expected struct AppToolConfig"
+     && err "[x.links]\nl=5\n"
+          "invalid type: integer `5`, expected struct AppLinkConfig"
+     && err "[x.tools.t]\napproval_mode=7\n"
+          "invalid type: integer `7`, expected enum AppToolApproval"
+     && err "[x.links.l]\ndefault_tools_approval_mode='bogus'\n"
+          "unknown variant `bogus`, expected one of `auto`, `prompt`, \
+           `writes`, `approve`"
+     (* restrict_to matrix *)
+     && Apps.restrict_to Apps.Prompt Apps.Approve = Apps.Prompt
+     && Apps.restrict_to Apps.Approve Apps.Prompt = Apps.Prompt
+     && Apps.restrict_to Apps.Approve Apps.Auto = Apps.Auto
+     && Apps.restrict_to Apps.Writes Apps.Approve = Apps.Writes
+     && Apps.restrict_to Apps.Auto Apps.Auto = Apps.Auto
+     && Apps.restrict_to Apps.Writes Apps.Writes = Apps.Writes
+     && Apps.restrict_to Apps.Auto Apps.Writes = Apps.Prompt
+     && Apps.restrict_to Apps.Writes Apps.Auto = Apps.Prompt
+     && Apps.restrict_to Apps.Approve Apps.Approve = Apps.Approve
+     (* remove_tool_preapprovals at every scope, None preserved *)
+     && (match
+           decode
+             "[_default]\ndefault_tools_approval_mode='approve'\n\
+              [x]\ndefault_tools_approval_mode='approve'\n\
+              [x.tools.t]\napproval_mode='approve'\n\
+              [x.tools.u]\napproval_mode='prompt'\n\
+              [x.links.l]\ndefault_tools_approval_mode='approve'\n\
+              [y]\n"
+         with
+        | Ok c ->
+            let c = Apps.remove_tool_preapprovals c in
+            (match c.Apps.cfg_default with
+            | Some d ->
+                d.Apps.ad_default_tools_approval_mode = Some Apps.Auto
+            | None -> false)
+            && (match List.assoc_opt "x" c.Apps.cfg_apps with
+               | Some a ->
+                   a.Apps.ac_default_tools_approval_mode = Some Apps.Auto
+                   && (match a.Apps.ac_tools with
+                      | Some tools ->
+                          (match
+                             List.assoc_opt "t" tools.Apps.tools_map
+                           with
+                          | Some t ->
+                              t.Apps.at_approval_mode = Some Apps.Auto
+                          | None -> false)
+                          && (match
+                                List.assoc_opt "u" tools.Apps.tools_map
+                              with
+                             | Some t ->
+                                 t.Apps.at_approval_mode = Some Apps.Prompt
+                             | None -> false)
+                      | None -> false)
+                   && (match a.Apps.ac_links with
+                      | Some links -> (
+                          match
+                            List.assoc_opt "l" links.Apps.links_map
+                          with
+                          | Some l ->
+                              l.Apps.al_default_tools_approval_mode
+                              = Some Apps.Auto
+                          | None -> false)
+                      | None -> false)
+               | None -> false)
+            && (match List.assoc_opt "y" c.Apps.cfg_apps with
+               | Some a -> a.Apps.ac_default_tools_approval_mode = None
+               | None -> false)
+        | Error _ -> false));
+
+  check "round67 apps encode debug wiring"
+    (let module Apps = Codex_config.Codex_config_apps_config_toml in
+     (* Serialize: enabled materializes, true destructive/open
+        world skip, None skips, declaration order, _default
+        first, maps sorted, guardian alias canonicalizes *)
+     Apps.encode Apps.default_apps_config = T.Table []
+     && Apps.encode_apps_default Apps.default_apps_default
+        = T.Table [ ("enabled", T.Boolean true) ]
+     && Apps.encode_app_config Apps.default_app_config
+        = T.Table [ ("enabled", T.Boolean true) ]
+     && Apps.encode
+          {
+            Apps.cfg_default =
+              Some
+                {
+                  Apps.ad_enabled = false;
+                  ad_approvals_reviewer = Some Apps.Auto_review;
+                  ad_destructive_enabled = false;
+                  ad_open_world_enabled = true;
+                  ad_default_tools_approval_mode = Some Apps.Approve;
+                };
+            cfg_apps =
+              [
+                ( "zeta",
+                  {
+                    Apps.default_app_config with
+                    Apps.ac_tools = Some Apps.default_app_tools;
+                    ac_links = Some Apps.default_app_links;
+                    ac_omit_tools_from = Some [];
+                  } );
+                ( "alpha",
+                  {
+                    Apps.ac_enabled = false;
+                    ac_omit_tools_from =
+                      Some [ Apps.Deferred; Apps.Direct ];
+                    ac_approvals_reviewer = Some Apps.User;
+                    ac_destructive_enabled = Some true;
+                    ac_open_world_enabled = Some false;
+                    ac_default_tools_approval_mode = Some Apps.Writes;
+                    ac_default_tools_enabled = Some true;
+                    ac_tools =
+                      Some
+                        {
+                          Apps.tools_map =
+                            [
+                              ( "t",
+                                {
+                                  Apps.at_enabled = Some true;
+                                  at_approval_mode = Some Apps.Prompt;
+                                  at_approvals_reviewer =
+                                    Some Apps.Auto_review;
+                                } );
+                            ];
+                        };
+                    ac_links =
+                      Some
+                        {
+                          Apps.links_map =
+                            [
+                              ( "l",
+                                {
+                                  Apps.al_approvals_reviewer =
+                                    Some Apps.User;
+                                  al_default_tools_approval_mode =
+                                    Some Apps.Auto;
+                                } );
+                            ];
+                        };
+                  } );
+              ];
+          }
+        = T.Table
+            [
+              ( "_default",
+                T.Table
+                  [
+                    ("enabled", T.Boolean false);
+                    ("approvals_reviewer", T.String "auto_review");
+                    ("destructive_enabled", T.Boolean false);
+                    ("default_tools_approval_mode", T.String "approve");
+                  ] );
+              ( "alpha",
+                T.Table
+                  [
+                    ("enabled", T.Boolean false);
+                    ( "omit_tools_from",
+                      T.Array [ T.String "deferred"; T.String "direct" ] );
+                    ("approvals_reviewer", T.String "user");
+                    ("destructive_enabled", T.Boolean true);
+                    ("open_world_enabled", T.Boolean false);
+                    ("default_tools_approval_mode", T.String "writes");
+                    ("default_tools_enabled", T.Boolean true);
+                    ( "tools",
+                      T.Table
+                        [
+                          ( "t",
+                            T.Table
+                              [
+                                ("enabled", T.Boolean true);
+                                ("approval_mode", T.String "prompt");
+                                ( "approvals_reviewer",
+                                  T.String "auto_review" );
+                              ] );
+                        ] );
+                    ( "links",
+                      T.Table
+                        [
+                          ( "l",
+                            T.Table
+                              [
+                                ("approvals_reviewer", T.String "user");
+                                ( "default_tools_approval_mode",
+                                  T.String "auto" );
+                              ] );
+                        ] );
+                  ] );
+              ( "zeta",
+                T.Table
+                  [
+                    ("enabled", T.Boolean true);
+                    ("omit_tools_from", T.Array []);
+                    ("tools", T.Table []);
+                    ("links", T.Table []);
+                  ] );
+            ]
+     (* round trip *)
+     && (match
+           T.parse
+             "[_default]\nenabled=false\n[x]\n\
+              omit_tools_from=['direct']\n[x.tools.t]\n\
+              approval_mode='approve'\n[x.links.l]\n\
+              approvals_reviewer='user'\n"
+         with
+        | Ok v -> (
+            match Apps.decode v with
+            | Ok c -> Apps.decode (Apps.encode c) = Ok c
+            | Error _ -> false)
+        | Error _ -> false)
+     (* derived Debug *)
+     && Apps.debug Apps.default_apps_config
+        = "AppsConfigToml { default: None, apps: {} }"
+     && Apps.debug_apps_default Apps.default_apps_default
+        = "AppsDefaultConfig { enabled: true, approvals_reviewer: \
+           None, destructive_enabled: true, open_world_enabled: \
+           true, default_tools_approval_mode: None }"
+     && Apps.debug_app_config
+          {
+            Apps.default_app_config with
+            Apps.ac_omit_tools_from = Some [ Apps.Code_mode ];
+            ac_tools =
+              Some
+                {
+                  Apps.tools_map =
+                    [ ("t", Apps.default_app_tool) ];
+                };
+          }
+        = "AppConfig { enabled: true, omit_tools_from: \
+           Some([CodeMode]), approvals_reviewer: None, \
+           destructive_enabled: None, open_world_enabled: None, \
+           default_tools_approval_mode: None, \
+           default_tools_enabled: None, tools: \
+           Some(AppToolsConfig { tools: {\"t\": AppToolConfig { \
+           enabled: None, approval_mode: None, \
+           approvals_reviewer: None }} }), links: None }"
+     && Apps.debug_app_link Apps.default_app_link
+        = "AppLinkConfig { approvals_reviewer: None, \
+           default_tools_approval_mode: None }"
+     && Apps.approvals_reviewer_debug Apps.Auto_review = "AutoReview"
+     && Apps.app_tool_approval_debug Apps.Writes = "Writes"
+     && Apps.tool_exposure_surface_debug Apps.Deferred = "Deferred"
+     && Apps.approvals_reviewer_of_string "guardian_subagent"
+        = Some Apps.Auto_review
+     && Apps.approvals_reviewer_of_string "AutoReview" = None
+     && Apps.app_tool_approval_of_string "Approve" = None
+     && Apps.tool_exposure_surface_of_string "code-mode" = None
+     (* ConfigToml wiring: path + wording through Ty.decode *)
+     && (let err_path src =
+           match T.parse src with
+           | Ok v -> (
+               match Ty.decode v with
+               | Error e -> Some (e.Ty.path, e.Ty.message)
+               | Ok _ -> None)
+           | Error _ -> None
+         in
+         err_path "apps=7\n"
+         = Some
+             ( [ "apps" ],
+               "invalid type: integer `7`, expected struct \
+                AppsConfigToml" )
+         && err_path "plugins=7\n"
+            = Some
+                ( [ "plugins" ],
+                  "invalid type: integer `7`, expected struct \
+                   PluginsConfigToml" )
+         && err_path "[apps._default]\napprovals_reviewer=7\n"
+            = Some
+                ( [ "apps"; "_default"; "approvals_reviewer" ],
+                  "invalid type: integer `7`, expected enum \
+                   ApprovalsReviewer" )
+         && err_path "approvals_reviewer=7\n"
+            = Some
+                ( [ "approvals_reviewer" ],
+                  "invalid type: integer `7`, expected enum \
+                   ApprovalsReviewer" )
+         && err_path "[profiles.p]\napprovals_reviewer=7\n"
+            = Some
+                ( [ "profiles"; "p"; "approvals_reviewer" ],
+                  "invalid type: integer `7`, expected enum \
+                   ApprovalsReviewer" )
+         && err_path "[apps.x]\ndefault_tools_approval_mode=7\n"
+            = Some
+                ( [ "apps" ],
+                  "invalid type: integer `7`, expected enum \
+                   AppToolApproval" )
+         && err_path "[apps.x]\nomit_tools_from=[7]\n"
+            = Some
+                ( [ "apps" ],
+                  "invalid type: integer `7`, expected enum \
+                   ToolExposureSurface" )
+         && err_path "[apps.x]\ntools=5\n"
+            = Some
+                ( [ "apps" ],
+                  "invalid type: integer `5`, expected struct \
+                   AppToolsConfig" )
+         && err_path "[apps.x.tools]\nt=5\n"
+            = Some
+                ( [ "apps" ],
+                  "invalid type: integer `5`, expected struct \
+                   AppToolConfig" )
+         && err_path "[apps.x]\nlinks=5\n"
+            = Some
+                ( [ "apps" ],
+                  "invalid type: integer `5`, expected struct \
+                   AppLinksConfig" )
+         (* duplicate _default through Ty.decode (programmatic) *)
+         && (match
+               Ty.decode
+                 (T.Table
+                    [
+                      ( "apps",
+                        T.Table
+                          [
+                            ("x", T.Table [ ("enabled", T.String "yes") ]);
+                            ("_default", T.Table []);
+                            ("_default", T.Integer 7L);
+                          ] );
+                    ])
+             with
+            | Error e ->
+                e.Ty.path = [ "apps" ]
+                && e.Ty.message = "duplicate field `_default`"
+            | Ok _ -> false)
+         && (match
+               Ty.decode
+                 (T.Table
+                    [
+                      ( "plugins",
+                        T.Table
+                          [
+                            ("_default", T.Table []);
+                            ("_default", T.Integer 7L);
+                          ] );
+                    ])
+             with
+            | Error e ->
+                e.Ty.path = [ "plugins" ]
+                && e.Ty.message = "duplicate field `_default`"
+            | Ok _ -> false)
+         (* PluginConfig.apps now shape-checked, errors flatten
+            at [plugins] *)
+         && err_path "[plugins.p.apps.x]\nenabled='yes'\n"
+            = Some
+                ( [ "plugins" ],
+                  "invalid type: string \"yes\", expected a boolean" )
+         && err_path "[plugins.p.apps.x.tools.t]\napproval_mode=7\n"
+            = Some
+                ( [ "plugins" ],
+                  "invalid type: integer `7`, expected enum \
+                   AppToolApproval" )
+         && err_path "[plugins.p.apps]\nx=5\n"
+            = Some
+                ( [ "plugins" ],
+                  "invalid type: integer `5`, expected struct AppConfig" )
+         && err_path "[plugins.p.mcp_servers.s]\ndefault_tools_approval_mode=7\n"
+            = Some
+                ( [ "plugins" ],
+                  "invalid type: integer `7`, expected enum \
+                   AppToolApproval" )
+         && err_path
+              "[apps._default]\napprovals_reviewer='guardian_subagent'\n\
+               [apps.x.tools.t]\napproval_mode='approve'\n"
+            = None));
 
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;

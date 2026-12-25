@@ -2808,7 +2808,7 @@ type field_check =
   | FFloat
   | FEnum of string list
   | FDeriveEnum of string * string list
-  | FEnumAlias of string list * string list
+  | FEnumAlias of string * string list * string list
   | FEnumAtParent of string list
   | FStringList
   | FPathList
@@ -2838,7 +2838,8 @@ type field_check =
   | FIntList of string
   | FStringListMap
   | FEnumMap of string list
-  | FEnumList of string list
+  | FEnumList of string * string list
+  | FStructMapOf of string * string * (string * field_check) list
   | FFlattenIntMap of string
   | FWebSearchTool
   | FHookEvents
@@ -2907,7 +2908,23 @@ let hook_event_names =
     "Interrupt";
   ]
 
-let rec check_value path check value =
+(* _default sightings of an FApps/FPlugins table, in document
+   order: the first decodes, a second is duplicate-field before
+   its value decodes (round 67). *)
+let rec check_default_field path struct_name fields = function
+  | [] -> Ok ()
+  | ("_default", v) :: rest -> (
+      match
+        check_value (path @ [ "_default" ]) (FTable (struct_name, fields)) v
+      with
+      | Error _ as e -> e
+      | Ok () ->
+          if List.mem_assoc "_default" rest then
+            err path "duplicate field `_default`"
+          else Ok ())
+  | _ :: rest -> check_default_field path struct_name fields rest
+
+and check_value path check value =
   match (check, value) with
   | FAny, _ -> Ok ()
   | FSecretSource, T.Table [ ((("env_var" | "file") as _key), payload) ] -> (
@@ -2993,14 +3010,17 @@ let rec check_value path check value =
       if List.mem s variants then Ok ()
       else unknown_variant path s variants
   | FDeriveEnum (name, _), v -> invalid_type path v ("enum " ^ name)
-  (* serde enum with #[serde(alias)]: the alias spelling
-     decodes, but unknown-variant wording lists only the
-     canonical variants (ApprovalsReviewer guardian_subagent,
-     round 63) *)
-  | FEnumAlias (variants, aliases), T.String s ->
+  (* derive enum with #[serde(alias)] (round 67): the alias
+     spelling decodes, but unknown-variant wording lists only
+     the canonical variants (ApprovalsReviewer
+     guardian_subagent, round 63); a non-string is the derive
+     "expected enum <Name>" wording and a datetime deserializes
+     as its string spelling, as FDeriveEnum *)
+  | FEnumAlias (_name, variants, aliases), (T.String s | T.Datetime (s, _))
+    ->
       if List.mem s variants || List.mem s aliases then Ok ()
       else unknown_variant path s variants
-  | FEnumAlias _, _ -> invalid_unit_variant path
+  | FEnumAlias (name, _, _), v -> invalid_type path v ("enum " ^ name)
   | FEnumAtParent variants, v ->
       check_value (parent_path path) (FEnum variants) v
   | FStringList, T.Array xs -> check_string_elements path xs
@@ -3126,14 +3146,14 @@ let rec check_value path check value =
          (errors stop at [apps]) and buffered after _default
          however the document interleaves them (round 28).
          Unknown _default keys are ignored, matching serde
-         without deny_unknown_fields. *)
+         without deny_unknown_fields.  A duplicate _default is a
+         duplicate-field error before its second value decodes
+         and beats buffered per-app errors; an ill-typed first
+         _default beats the duplicate (round 67; previously the
+         second sighting was silently dropped). *)
       let* () =
-        match List.assoc_opt "_default" entries with
-        | None -> Ok ()
-        | Some v ->
-            check_value (path @ [ "_default" ])
-              (FTable ("AppsDefaultConfig", default_fields))
-              v
+        check_default_field path "AppsDefaultConfig" default_fields
+          entries
       in
       check_map_values path
         (List.filter (fun (k, _) -> k <> "_default") entries)
@@ -3141,19 +3161,16 @@ let rec check_value path check value =
           match v with
           | T.Table inner -> check_table_fields_flat path app_fields inner
           | _ -> invalid_type path v "struct AppConfig")
-  | FApps _, v -> invalid_type path v "a map"
+  | FApps _, v -> invalid_type path v "struct AppsConfigToml"
   | FPlugins (default_fields, plugin_fields), T.Table entries ->
       (* PluginsConfigToml: _default is a named
          PluginsDefaultConfig field (full error path, only
          `enabled`); per-plugin entries are flatten (errors
-         stop at [plugins]) and buffered after _default *)
+         stop at [plugins]) and buffered after _default;
+         duplicate _default as FApps (round 67) *)
       let* () =
-        match List.assoc_opt "_default" entries with
-        | None -> Ok ()
-        | Some v ->
-            check_value (path @ [ "_default" ])
-              (FTable ("PluginsDefaultConfig", default_fields))
-              v
+        check_default_field path "PluginsDefaultConfig" default_fields
+          entries
       in
       check_map_values path
         (List.filter (fun (k, _) -> k <> "_default") entries)
@@ -3162,7 +3179,7 @@ let rec check_value path check value =
           | T.Table inner ->
               check_table_fields_flat path plugin_fields inner
           | _ -> invalid_type path v "struct PluginConfig")
-  | FPlugins _, v -> invalid_type path v "a map"
+  | FPlugins _, v -> invalid_type path v "struct PluginsConfigToml"
   | FArrayOfTable name, T.Array xs ->
       let rec go = function
         | [] -> Ok ()
@@ -3466,16 +3483,28 @@ let rec check_value path check value =
       check_map_values path entries (fun k v ->
           check_value (path @ [ k ]) (FEnum variants) v)
   | FEnumMap _, v -> invalid_type path v "a map"
-  | FEnumList variants, T.Array xs ->
+  | FEnumList (name, variants), T.Array xs ->
+      (* Vec<derive enum> (round 67): elements carry the derive
+         "expected enum <Name>" wording, not unit-variant *)
       let rec go = function
         | [] -> Ok ()
         | x :: rest -> (
-            match check_value path (FEnum variants) x with
+            match check_value path (FDeriveEnum (name, variants)) x with
             | Ok () -> go rest
             | Error _ as e -> e)
       in
       go xs
   | FEnumList _, v -> invalid_type path v "a sequence"
+  | FStructMapOf (_struct_name, entry_name, fields), T.Table entries ->
+      (* struct wrapping a #[serde(flatten)] HashMap (round 67:
+         AppToolsConfig / AppLinksConfig): entries are the map
+         values, checked flat at this path *)
+      check_map_values path entries (fun _k v ->
+          match v with
+          | T.Table inner -> check_table_fields_flat path fields inner
+          | _ -> invalid_type path v ("struct " ^ entry_name))
+  | FStructMapOf (struct_name, _, _), v ->
+      invalid_type path v ("struct " ^ struct_name)
   | FFlattenIntMap expected, T.Table entries ->
       (* flatten map: serde_path_to_error stops at the parent *)
       check_map_values path entries (fun _k v ->
@@ -3597,11 +3626,11 @@ and check_value_flat path check value =
           (List.filter (fun e -> not (is_flatten e)) entries)
       in
       check_table_fields_flat path fields (List.filter is_flatten entries)
-  | FMapOf (_name, fields), T.Table entries ->
+  | FMapOf (name, fields), T.Table entries ->
       check_map_values path entries (fun _k v ->
           match v with
           | T.Table inner -> check_table_fields_flat path fields inner
-          | _ -> invalid_type path v "a map")
+          | _ -> invalid_type path v ("struct " ^ name))
   | FArrayTableReq (name, required, fields), T.Array xs ->
       (* present-field errors beat missing-required, as in the
          non-flat arms (round 26) *)
@@ -4235,6 +4264,57 @@ let tools_toml_check =
               ] ) );
       ] )
 
+(* AppsConfigToml cluster field checks (types.rs, round 67),
+   shared by the top-level [apps] table and PluginConfig.apps
+   (which was missing from the plugin field table, so a
+   plugin's per-app settings were never shape-checked). *)
+let approvals_reviewer_check =
+  FEnumAlias
+    ("ApprovalsReviewer", [ "user"; "auto_review" ], [ "guardian_subagent" ])
+
+let app_tool_approval_check =
+  FDeriveEnum
+    ("AppToolApproval", [ "auto"; "prompt"; "writes"; "approve" ])
+
+let apps_default_fields =
+  [
+    ("enabled", FBool);
+    ("approvals_reviewer", approvals_reviewer_check);
+    ("destructive_enabled", FBool);
+    ("open_world_enabled", FBool);
+    ("default_tools_approval_mode", app_tool_approval_check);
+  ]
+
+let app_config_fields =
+  [
+    ("enabled", FBool);
+    ( "omit_tools_from",
+      FEnumList ("ToolExposureSurface", [ "code_mode"; "deferred"; "direct" ])
+    );
+    ("approvals_reviewer", approvals_reviewer_check);
+    ("destructive_enabled", FBool);
+    ("open_world_enabled", FBool);
+    ("default_tools_approval_mode", app_tool_approval_check);
+    ("default_tools_enabled", FBool);
+    ( "tools",
+      FStructMapOf
+        ( "AppToolsConfig",
+          "AppToolConfig",
+          [
+            ("enabled", FBool);
+            ("approval_mode", app_tool_approval_check);
+            ("approvals_reviewer", approvals_reviewer_check);
+          ] ) );
+    ( "links",
+      FStructMapOf
+        ( "AppLinksConfig",
+          "AppLinkConfig",
+          [
+            ("approvals_reviewer", approvals_reviewer_check);
+            ("default_tools_approval_mode", app_tool_approval_check);
+          ] ) );
+  ]
+
 (* ConfigProfile (profile_toml.rs) fields, declaration order *)
 let profile_fields =
   [
@@ -4242,7 +4322,7 @@ let profile_fields =
     ("service_tier", FString);
     ("model_provider", FString);
     ("approval_policy", FApproval);
-    ("approvals_reviewer", FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ]));
+    ("approvals_reviewer", approvals_reviewer_check);
     ("sandbox_mode", FEnum [ "read-only"; "workspace-write"; "danger-full-access" ]);
     ("model_reasoning_effort", FReasoningEffort);
     ("plan_mode_reasoning_effort", FReasoningEffort);
@@ -4529,10 +4609,11 @@ let remaining_field_checks : (string * field_check) list =
                   [
                     ("enabled", FBool);
                     ( "default_tools_approval_mode",
-                      FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
+                      app_tool_approval_check );
                     ("enabled_tools", FStringList);
                     ("disabled_tools", FStringList);
                   ] ) );
+            ("apps", FMapOf ("AppConfig", app_config_fields));
           ] ) );
     ( "marketplaces",
       FMapOf
@@ -4560,48 +4641,7 @@ let remaining_field_checks : (string * field_check) list =
       FTable ("AnalyticsConfigToml", [ ("enabled", FBool) ]) );
     ( "feedback",
       FTable ("FeedbackConfigToml", [ ("enabled", FBool) ]) );
-    ( "apps",
-      FApps
-        ( [
-            ("enabled", FBool);
-            ( "approvals_reviewer",
-              FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ]) );
-            ("destructive_enabled", FBool);
-            ("open_world_enabled", FBool);
-            ( "default_tools_approval_mode",
-              FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
-          ],
-          [
-            ("enabled", FBool);
-            ( "omit_tools_from",
-              FEnumList [ "code_mode"; "deferred"; "direct" ] );
-            ( "approvals_reviewer",
-              FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ]) );
-            ("destructive_enabled", FBool);
-            ("open_world_enabled", FBool);
-            ( "default_tools_approval_mode",
-              FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
-            ("default_tools_enabled", FBool);
-            ( "tools",
-              FMapOf
-                ( "AppToolConfig",
-                  [
-                    ("enabled", FBool);
-                    ( "approval_mode",
-                      FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
-                    ( "approvals_reviewer",
-                      FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ]) );
-                  ] ) );
-            ( "links",
-              FMapOf
-                ( "AppLinkConfig",
-                  [
-                    ( "approvals_reviewer",
-                      FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ]) );
-                    ( "default_tools_approval_mode",
-                      FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
-                  ] ) );
-          ] ) );
+    ("apps", FApps (apps_default_fields, app_config_fields));
     ("desktop", FMapAny);
     ( "otel",
       FTable
@@ -4691,7 +4731,7 @@ let validate_field root (key, value) =
   | "approval_policy" -> ignore_result (decode_approval_policy root)
   | "approvals_reviewer" ->
       check_value [ key ]
-        (FEnumAlias ([ "user"; "auto_review" ], [ "guardian_subagent" ])) value
+        approvals_reviewer_check value
   | "sandbox_mode" ->
       check_value [ key ]
         (FEnum [ "read-only"; "workspace-write"; "danger-full-access" ])

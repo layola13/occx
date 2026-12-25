@@ -84,7 +84,11 @@ let decode_string_list = function
 
 (* Plain serde enum: unknown-variant lists the canonical
    variants only (aliases accepted by [of_string] are not
-   listed); a non-string is the unit-variant wording. *)
+   listed); a non-string is the unit-variant wording.
+   ApprovalsReviewer is a derive enum and carries the derive
+   "expected enum ApprovalsReviewer" wording instead
+   (round 67); the other enums here keep their wording
+   pending their own pins. *)
 let decode_enum variants of_string = function
   | T.String s -> (
       match of_string s with
@@ -101,6 +105,19 @@ let decode_enum variants of_string = function
                    ^ String.concat ", "
                        (List.map (Printf.sprintf "`%s`") many))))
   | _ -> Error "invalid type: unit variant, expected string only"
+
+let decode_approvals_reviewer = function
+  | T.String s | T.Datetime (s, _) -> (
+      match Ty.approvals_reviewer_of_string s with
+      | Some v -> Ok v
+      | None ->
+          Error
+            (Printf.sprintf
+               "unknown variant `%s`, expected `user` or `auto_review`" s))
+  | v ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected enum ApprovalsReviewer"
+           (T.unexpected v))
 
 let opt decode value =
   let* v = decode value in
@@ -688,12 +705,7 @@ let decode_config_profile ~base ~home value =
           Ok { acc with approval_policy = decoded } );
       ( "approvals_reviewer",
         fun acc v ->
-          let* decoded =
-            opt
-              (decode_enum [ "user"; "auto_review" ]
-                 Ty.approvals_reviewer_of_string)
-              v
-          in
+          let* decoded = opt decode_approvals_reviewer v in
           Ok { acc with approvals_reviewer = decoded } );
       ( "sandbox_mode",
         fun acc v ->

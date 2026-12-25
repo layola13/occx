@@ -9754,3 +9754,84 @@ pinned; duplicate known fields and duplicate unknown keys
 are only reachable programmatically since TOML text rejects
 duplicate keys at parse; schemars shapes stay with the
 schema track.
+
+## Completeness deepening round 67 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(321 total).  One new semantic file
+(codex_config_apps_config_toml.ml, 668 lines).
+
+Cluster: types.rs AppsConfigToml typed serde surface
+(previously the round-28 flatten field-check table, with no
+decode/encode/Debug bodies).  Exact pins in three new checks
+(~110 assertion arms: schemars-only deny unknown keys ignored
+even repeated/ill-typed at AppsDefaultConfig/AppConfig/
+AppToolConfig/AppLinkConfig level; duplicate known field before
+the second value decodes vs ill-typed first sighting,
+document-order first error; _default direct decode with
+duplicate _default beating buffered per-app errors and an
+ill-typed first _default beating the duplicate; flatten apps /
+tools / links HashMaps sorted canonical with exact-duplicate
+last-wins after decoding every sighting; enabled /
+destructive / open-world true defaults; ApprovalsReviewer
+guardian_subagent alias with canonical-only unknown-variant
+wording, AppToolApproval and ToolExposureSurface derive-enum
+unknown-variant and enum-Unexpected wording incl. sequence and
+datetime arms; struct wording at every level incl.
+AppToolsConfig/AppLinksConfig; for_tool name-then-title,
+restrict_to matrix, remove_tool_preapprovals at
+default/app/tool/link scopes with None preserved; Serialize
+enabled materialized, destructive/open-world skipped when true,
+None skipped in declaration order with _default first, empty
+tools/links/omit list materialized, alias canonicalized, round
+trip; derived Debug incl. HashMap braces; ConfigToml wiring
+path+wording incl. duplicate _default, plugin apps, and
+approvals_reviewer at top level and under profiles).
+
+Production fixes from the deepened pins: a duplicate _default
+in [apps] (and the identical [plugins] shape) was silently
+dropped -- the second sighting was never shape-checked
+(fail-open); it is now a duplicate-field error before its
+value decodes, beating buffered flatten errors.  PluginConfig
+.apps was missing from the plugin field table entirely, so a
+plugin's per-app settings (enabled, tools, links, approval
+modes) were never shape-checked; the app field table is now
+shared between [apps] and PluginConfig.apps.  ApprovalsReviewer,
+AppToolApproval and ToolExposureSurface are derive enums, but
+the ConfigToml decoder reported a non-string with the custom
+string-only "unit variant" wording (FEnumAlias/FEnum/FEnumList;
+new named FEnumAlias and FEnumList arms, FDeriveEnum for
+approval modes, incl. the plugin mcp_servers approval mode and
+the profile typed decoder, one old pin corrected); a datetime
+spelling now deserializes as its string.  Non-table [apps] /
+[plugins] reported "expected a map" instead of struct
+AppsConfigToml / PluginsConfigToml, tools/links non-tables
+reported "a map" instead of struct AppToolsConfig /
+AppLinksConfig (new FStructMapOf check), and a non-table entry
+inside a flatten map reported "a map" instead of its struct
+name.  The typed AppsConfigToml cluster decode, encode, Debug,
+for_tool, restrict_to and remove_tool_preapprovals bodies had
+no bodies; all added in the new file with upstream semantics.
+
+ococ overlap registration (registration only, no linking):
+ococ has no apps-config surface.  Nothing verified to reuse.
+No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 321, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: HashMap iteration order is unspecified
+upstream and canonicalized sorted here, including in Debug and
+encode; duplicate known fields and duplicate map keys are only
+reachable programmatically since TOML text rejects duplicate
+keys at parse; PluginMcpServerConfig.tools / ema_auth are
+still missing from the plugin field table (plugins cluster);
+the remaining FEnum fields keep their unit-variant wording
+pending their own pins; schemars shapes stay with the schema
+track.
