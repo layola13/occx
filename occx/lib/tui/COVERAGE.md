@@ -6671,3 +6671,106 @@ only (mini/tui_input/tui_dialog/tui_notty shapes named
 in module headers); no replacement.  Only
 occx/lib/tui/ files changed; not committed, not
 pushed.
+
+### Body-implementation round thirty-six (tui line, 2026-12-25)
+
+Completeness deepening round thirty-five: 350 more
+registered declarations moved to semantic 1:1 bodies --
+app declarations 24-373 of the app_account registry
+(agent_center navigation..loaded_threads
+thread_spawn_source), transcribed as ordered
+setup/act/check/snapshot step scenarios over the
+already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow
+upstream), plus executable semantic pins for the
+pure-logic assertions (agent navigation spawn order,
+adjacent wrap, picker subtitle and active label,
+overview discovery dedupe/merge/search/pin order,
+grouping persistence and directory keys, overview
+usage group sums, notification thread targeting,
+marketplace add-source resolution and plugin
+remote-section errors, config reasoning ephemeral
+clearing, dots preview/automation gates and desktop
+history wording); registry entries removed,
+residual 1,794 -> 1,444 of 25,710 (12,060 name-present
+before + 12,206 body + 1,444 residual), still entirely
+inline-test declarations.  New modules (semantic names,
+each <= 2000 lines, 4,902 lines total):
+
+- codex_agent_center_navigation_overview_actions_checks
+  (685; agent_center 13, agent_navigation 7,
+  agent_status_feed 2, action_progress 2,
+  agents_overview_actions mod, actions_tests 22;
+  47 declarations, 46 scenarios).
+- codex_overview_discovery_pins_preload_checks (548;
+  discovery 34, pins 3, preload 1; 38 scenarios).
+- codex_overview_rows_details_refresh_checks (515;
+  agents_overview_tests 39 incl. static;
+  39 declarations, 38 scenarios).
+- codex_overview_grouping_command_usage_checks (585;
+  agents_overview_tests 38 incl. enum, usage 2;
+  40 declarations, 39 scenarios).
+- codex_event_targets_requests_background_cloud_checks
+  (514; app_server_event_targets 8, app_server_requests
+  10, background_requests 10, cloud_environments 2,
+  cloud_open 2, cloud_task_reads 1, composer_hints 4;
+  37 scenarios).
+- codex_config_panel_persistence_connector_daemon_checks
+  (585; config_panel 10, config_persistence 21,
+  connector_mentions 4 incl. enum, daemon_menu 4;
+  39 declarations, 38 scenarios).
+- codex_dots_automation_directory_checks (431; dots
+  automation 8, directory 18, history 1, images 1;
+  32 scenarios).
+- codex_dots_reader_reply_history_checks (494; dots
+  reader 31, replies 1, reply 3; 35 scenarios).
+- codex_dots_reply_empty_history_input_checks (545;
+  dots reply 10, sending 1, empty_state_animation 6,
+  experimental_features 5, history_completion 3,
+  history_pagination 8, history_ui 4, input mod +
+  ownership 3, loaded_threads 2; 43 declarations,
+  42 scenarios).
+
+The app_account registry keeps its tail (122 entries,
+loaded_threads subagent tree..provider_tests).
+Production deviations fixed: plugin remote-section
+error classification in
+codex_app_background_requests_catalog required
+access+mismatch instead of workspace+(access|mismatch),
+missed the request/status unavailable catch, applied
+the plugin-disabled step to every section instead of
+Shared with me only, and invented a generic
+enable-sharing next step -- it now follows
+plugin_remote_section_error_next_step exactly (empty
+next step leaves the bare error), with the
+sharing-disabled error tuple added;
+marketplace_add_source_plan just joined cwd and source
+-- marketplace_add_source_for_request now splits the
+last #ref/@ref suffix, resolves only ./ ../ .\\ ..\\
+and bare ./.. bases against cwd with lexical
+absolutize, and leaves owner/repo and ~/ sources
+unchanged; agent picker naming in
+codex_app_agent_navigation_workspace trimmed only
+space/tab/newline and trimmed the agent_path label --
+trim is now Rust Unicode White_Space and the label
+keeps the raw path when its trim is non-empty;
+overview usage in
+codex_app_agents_overview_actions_discovery was a
+fixed two-line formatter -- usage_lines_of_groups now
+follows usage_lines (tokens record wins, group sums
+are None on empty/missing/negative counts so partial
+totals never show, compact in/out joined by the
+middle dot, credits suppressed for native-USD plans
+and negative micros, USD cost appended when
+formattable, member usage hidden), and preview_truncate
+cut bytes instead of 512 chars.  Host effects are
+explicit ordered steps; guard order, wording,
+constants and asserted outcomes follow upstream.
+selftest +9 body checks (540 total).  Remaining
+residual by kind: fn 1,357, const 49, struct 4, enum
+19, mod 12, type 3, static 0, trait 0 -- all
+inline-test declarations.  ococ overlap registered
+only (mini/tui_input/tui_dialog/tui_notty shapes named
+in module headers); no replacement.  Only
+occx/lib/tui/ files changed; not committed, not
+pushed.

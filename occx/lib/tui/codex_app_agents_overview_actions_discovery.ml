@@ -379,6 +379,79 @@ let usage_lines ~input_tokens ~output_tokens ~credits =
   [ "Tokens: " ^ input_tokens ^ " in / " ^ output_tokens ^ " out";
     "Est. usage: " ^ credits ^ " credits" ]
 
+(* usage_lines (agents_overview_usage.rs): token totals
+   come from the tokens record when present, else the
+   per-group sum -- a group sum is None when there are no
+   groups or any group count is missing/negative, so
+   incomplete billing never shows partial totals; each
+   present side renders "{compact} in/out" joined by
+   " \xc2\xb7 ".  Estimate line (hidden for member usage):
+   credits unless a native-USD plan or negative micros,
+   plus the estimated/native USD cost when formattable,
+   joined the same way; empty value lists drop the line. *)
+let usage_lines_of_groups ~tokens ~groups ~credits_micros
+    ~native_usd_plan ~native_micros ~estimated_micros
+    ~member_usage_hidden =
+  let sum pick =
+    match groups with
+    | [] -> None
+    | _ ->
+        List.fold_left
+          (fun acc group ->
+            match (acc, pick group) with
+            | Some total, Some n when n >= 0 -> Some (total + n)
+            | _ -> None)
+          (Some 0) groups
+  in
+  let input =
+    match tokens with
+    | Some (input, _) -> Some input
+    | None -> sum fst
+  in
+  let output =
+    match tokens with
+    | Some (_, output) -> Some output
+    | None -> sum snd
+  in
+  let token_parts =
+    (match input with
+     | Some n ->
+         [ Codex_status_card.format_tokens_compact n ^ " in" ]
+     | None -> [])
+    @ (match output with
+       | Some n ->
+           [ Codex_status_card.format_tokens_compact n ^ " out" ]
+       | None -> [])
+  in
+  let estimate_parts =
+    if member_usage_hidden then []
+    else
+      (match credits_micros with
+       | Some micros when (not native_usd_plan) && micros >= 0 ->
+           [ Codex_status_card.format_credit_micros micros
+             ^ " credits" ]
+       | _ -> [])
+      @ (match
+           Codex_status_card.thread_cost_micros
+             ~native_usd_plan ~native_micros ~estimated_micros
+         with
+         | Some micros ->
+             (match
+                Codex_status_card.format_estimated_usd_micros
+                  micros
+              with
+              | Some cost -> [ cost ]
+              | None -> [])
+         | None -> [])
+  in
+  (match token_parts with
+   | [] -> []
+   | parts -> [ "Tokens: " ^ String.concat " \xc2\xb7 " parts ])
+  @ (match estimate_parts with
+     | [] -> []
+     | parts ->
+         [ "Est. usage: " ^ String.concat " \xc2\xb7 " parts ])
+
 let usage_finish_plan ~pending_thread ~pending_id
     ~thread ~id =
   pending_thread = Some thread && pending_id = Some id
@@ -394,9 +467,18 @@ let detail_attention_wording = function
 
 (* preview capped PREVIEW_CHARS=512 chars; markdown
    preview strips to text; agent prefix "Agent: ". *)
+(* take(PREVIEW_CHARS) counts chars, not bytes. *)
 let preview_truncate s =
-  if String.length s <= preview_chars then s
-  else String.sub s 0 preview_chars
+  let cps = Codex_fuzzy_match.codepoints s in
+  if List.length cps <= preview_chars then s
+  else
+    let rec take n = function
+      | [] -> 0
+      | cp :: rest ->
+          if n = 0 then 0
+          else Codex_unicode_context.utf8_len cp + take (n - 1) rest
+    in
+    String.sub s 0 (take preview_chars cps)
 
 let request_preview_plan ~has_request = has_request
 

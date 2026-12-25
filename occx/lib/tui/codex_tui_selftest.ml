@@ -4503,6 +4503,47 @@ let () =
      && M.resume_transcript_activity_agent_center_pin
      && M.activitykind_decl <> ""
      && M.wheel_down_const <> "");
+  check "body agent center navigation overview actions checks"
+    (let module M = Codex_agent_center_navigation_overview_actions_checks in
+     List.length M.all_scenarios = 46
+     && M.agent_center_navigation_overview_actions_pin
+     && M.progress_tests_decl <> "");
+  check "body overview discovery pins preload checks"
+    (let module M = Codex_overview_discovery_pins_preload_checks in
+     List.length M.all_scenarios = 38
+     && M.overview_discovery_pins_preload_pin);
+  check "body overview rows details refresh checks"
+    (let module M = Codex_overview_rows_details_refresh_checks in
+     List.length M.all_scenarios = 38
+     && M.overview_rows_details_refresh_pin
+     && M.overview_timestamp_const <> "");
+  check "body overview grouping command usage checks"
+    (let module M = Codex_overview_grouping_command_usage_checks in
+     List.length M.all_scenarios = 39
+     && M.overview_grouping_command_usage_pin
+     && M.resumeroundtrip_decl <> "");
+  check "body event targets requests background cloud checks"
+    (let module M = Codex_event_targets_requests_background_cloud_checks in
+     List.length M.all_scenarios = 37
+     && M.event_targets_requests_background_cloud_pin);
+  check "body config panel persistence connector daemon checks"
+    (let module M = Codex_config_panel_persistence_connector_daemon_checks in
+     List.length M.all_scenarios = 38
+     && M.config_panel_persistence_connector_daemon_pin
+     && M.mockresponses_decl <> "");
+  check "body dots automation directory checks"
+    (let module M = Codex_dots_automation_directory_checks in
+     List.length M.all_scenarios = 32
+     && M.dots_automation_directory_pin);
+  check "body dots reader reply history checks"
+    (let module M = Codex_dots_reader_reply_history_checks in
+     List.length M.all_scenarios = 35
+     && M.dots_reader_reply_history_pin);
+  check "body dots reply empty history input checks"
+    (let module M = Codex_dots_reply_empty_history_input_checks in
+     List.length M.all_scenarios = 42
+     && M.dots_reply_empty_history_input_pin
+     && M.ownership_tests_decl <> "");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

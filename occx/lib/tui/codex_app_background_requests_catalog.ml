@@ -188,18 +188,20 @@ let remote_section_label = function
   | _ -> "OpenAI Curated"
 
 (* plugin_remote_section_error_next_step classification
-   in order (substring, lowercased upstream):
+   in order (substring, ASCII-lowercased upstream):
    api-key auth; authentication/not signed/logged in;
-   plugins/sharing disabled feature; access mismatch;
-   not found/404; old build/update/stale; service
-   unavailable/503/failed to send; disabled by admin;
-   plugin disabled; else generic enable-sharing. *)
+   plugins/sharing disabled feature; workspace with
+   access or mismatch; not found/404; old build/update/
+   stale; service unavailable/503/failed to send/any
+   request/status mention; disabled by admin; plugin
+   disabled only for the Shared with me section; else
+   no next step (message stays the bare error). *)
 let contains_sub hay needle =
   let lh = String.length hay and ln = String.length needle in
   let rec go i = i + ln <= lh && (String.sub hay i ln = needle || go (i+1)) in
   ln = 0 || go 0
 
-let plugin_error_next_step error =
+let plugin_error_next_step ~label error =
   let e = String.lowercase_ascii error in
   if contains_sub e "api key auth is not supported" then
     "Sign in with ChatGPT auth; API key auth cannot load remote plugin catalogs"
@@ -212,7 +214,9 @@ let plugin_error_next_step error =
           || contains_sub e "plugin sharing is not enabled"
           || contains_sub e "feature disabled" then
     "Ask a workspace admin to enable Codex plugins or plugin sharing"
-  else if contains_sub e "access" && contains_sub e "mismatch" then
+  else if contains_sub e "workspace"
+          && (contains_sub e "access"
+              || contains_sub e "mismatch") then
     "Switch to the matching workspace or ask the sharer for access"
   else if contains_sub e "not found" || contains_sub e "status 404" then
     "Check that you are signed in to the correct workspace and still have access"
@@ -222,19 +226,30 @@ let plugin_error_next_step error =
   else if contains_sub e "service unavailable"
           || contains_sub e "temporarily unavailable"
           || contains_sub e "status 503"
-          || contains_sub e "failed to send" then
+          || contains_sub e "failed to send"
+          || contains_sub e "request"
+          || contains_sub e "status" then
     "Try again later; local plugin functionality is still available"
   else if contains_sub e "disabled by admin"
           || contains_sub e "admin disabled" then
     "Ask a workspace admin to confirm plugin access"
-  else if contains_sub e "plugin" && contains_sub e "disabled" then
+  else if label = "Shared with me"
+          && contains_sub e "plugin"
+          && contains_sub e "disabled" then
     "Ask the sharer or a workspace admin to confirm plugin access"
-  else
-    "Enable plugin sharing for this Codex session to load shared plugins"
+  else ""
 
 let plugin_error_message ~label ~error =
-  error ^ " " ^ plugin_error_next_step error
-  |> fun s -> if label = "" then s else s
+  match plugin_error_next_step ~label error with
+  | "" -> error
+  | next_step -> error ^ " " ^ next_step
+
+(* plugin_sharing_disabled_remote_section_error targets
+   the shared-with-me section. *)
+let plugin_sharing_disabled_error =
+  ("shared-with-me", "Shared with me",
+   "Enable plugin sharing for this Codex session to load \
+    shared plugins")
 
 (* hide_cli_only: remove openai-bundled marketplace from
    CLI list.  Plugin list cwd must be absolute; location
@@ -245,11 +260,61 @@ let hide_cli_marketplaces names =
 
 let plugin_cwd_plan ~is_absolute = is_absolute
 
-(* marketplace_add_source: relative local paths resolved
-   against cwd; #ref / @ref suffixes preserved; remote
-   sources unchanged. *)
-let marketplace_add_source_plan ~is_relative_local ~cwd ~source =
-  if is_relative_local then cwd ^ "/" ^ source else source
+(* marketplace_add_source_for_request: split a trailing
+   #ref (preferred) or @ref suffix at the last separator;
+   only "."/".." or ./ ../ .\\ ..\\ prefixed bases are
+   resolved against cwd (lexical absolutize: "." dropped,
+   ".." pops, never above root) and the suffix reattached;
+   every other source (owner/repo, ~/...) is unchanged. *)
+let marketplace_add_source_for_request ~cwd source =
+  let split_last sep =
+    let rec go i =
+      if i < 0 then None
+      else if source.[i] = sep then
+        Some (String.sub source 0 i,
+              String.sub source i (String.length source - i))
+      else go (i - 1)
+    in
+    go (String.length source - 1)
+  in
+  let base, suffix =
+    match split_last '#' with
+    | Some _ as hit -> (match hit with
+        | Some (b, s) -> (b, s) | None -> (source, ""))
+    | None ->
+        (match split_last '@' with
+         | Some (b, s) -> (b, s)
+         | None -> (source, ""))
+  in
+  let starts prefix =
+    String.length base >= String.length prefix
+    && String.sub base 0 (String.length prefix) = prefix
+  in
+  if base = "." || base = ".." || starts "./" || starts "../"
+     || starts ".\\" || starts "..\\" then
+    let unix_base =
+      String.map (fun c -> if c = '\\' then '/' else c) base
+    in
+    let components path =
+      List.filter (fun c -> c <> "" && c <> ".")
+        (String.split_on_char '/' path)
+    in
+    let resolved =
+      List.fold_left
+        (fun acc comp ->
+          if comp = ".." then
+            (match List.rev acc with
+             | _ :: rest -> List.rev rest
+             | [] -> [])
+          else acc @ [ comp ])
+        (components cwd) (components unix_base)
+    in
+    "/" ^ String.concat "/" resolved ^ suffix
+  else source
+
+let marketplace_add_source_plan ~is_relative_local:_ ~cwd
+    ~source =
+  marketplace_add_source_for_request ~cwd source
 
 (* ---- feedback ---- *)
 (* share target eligibility, submit spawn, cloud flush,
@@ -287,7 +352,7 @@ let app_background_requests_catalog_pins_hold =
      = Some rate_limit_reset_timeout_secs
   && rate_timeout_plan Origin_startup_prefetch = None
   && hide_cli_marketplaces [ "openai-bundled"; "mine" ] = [ "mine" ]
-  && plugin_error_next_step "status 404 not found"
+  && plugin_error_next_step ~label:"Workspace" "status 404 not found"
      = "Check that you are signed in to the correct workspace and still have access"
   && remote_section_label "shared-with-me" = "Shared with me"
   && feedback_params_plan ~include_logs:false ~has_thread:true

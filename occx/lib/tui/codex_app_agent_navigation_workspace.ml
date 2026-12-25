@@ -17,19 +17,8 @@
    calls as decision plans, Style as tags. *)
 
 (* ---- multi_agents.rs naming/shortcuts ---- *)
-let trim s =
-  let n = String.length s in
-  let rec lo i =
-    if i < n && (s.[i] = ' ' || s.[i] = '\t' || s.[i] = '\n')
-    then lo (i + 1) else i
-  in
-  let rec hi i =
-    if i > 0 && (s.[i - 1] = ' ' || s.[i - 1] = '\t'
-                 || s.[i - 1] = '\n')
-    then hi (i - 1) else i
-  in
-  let a = lo 0 and b = hi n in
-  if b <= a then "" else String.sub s a (b - a)
+(* Rust str::trim: Unicode White_Space both ends. *)
+let trim = Codex_markdown_table_render.trim_whitespace
 
 let non_empty_trimmed = function
   | None -> None
@@ -473,7 +462,11 @@ let active_agent_label st ~current ~root =
            | Some e ->
                (match
                   (if is_primary then None
-                   else non_empty_trimmed e.agent_path)
+                   else
+                     match e.agent_path with
+                     | Some path when trim path <> "" ->
+                         Some path
+                     | _ -> None)
                 with
                 | Some path -> "`" ^ path ^ "`"
                 | None ->
