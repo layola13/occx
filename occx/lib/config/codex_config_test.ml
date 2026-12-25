@@ -9242,5 +9242,243 @@ all "inv" (fun src -> err src = gateway_err)
             = ("Other", "OSS setup failed: pull failed")));
 
 
+  (* Round 48: json-to-toml conversion arms, json-equality
+     exact-decimal / repeated-key / depth-limit semantics,
+     redacted-string and cached-string wrapper bodies, exact
+     against utils/json-to-toml, utils/json-equality (incl.
+     its unit tests), utils/redacted-string and
+     utils/cached-str (incl. its unit tests). *)
+  check "json-to-toml + json-equality exact"
+    (let module J = JsonValues in
+     let num s = J.json_to_toml (J.Json_number s) in
+     let eq a b = J.json_equivalent a b && J.json_equivalent b a in
+     let neq a b =
+       not (J.json_equivalent a b) && not (J.json_equivalent b a)
+     in
+     let repeat n s =
+       let buf = Buffer.create (n * String.length s) in
+       for _ = 1 to n do
+         Buffer.add_string buf s
+       done;
+       Buffer.contents buf
+     in
+     J.json_to_toml J.Json_null = T.String ""
+     && J.json_to_toml (J.Json_bool true) = T.Boolean true
+     && J.json_to_toml (J.Json_bool false) = T.Boolean false
+     && J.json_to_toml (J.Json_string "s") = T.String "s"
+     && num "123" = T.Integer 123L
+     && num "9223372036854775807" = T.Integer Int64.max_int
+     && num "-9223372036854775808" = T.Integer Int64.min_int
+     && num "9223372036854775808" = T.Float 9223372036854775808.
+     && num "18446744073709551615"
+        = T.Float 18446744073709551616.
+     && num "-0" = T.Integer 0L
+     && (match num "-0.0" with
+         | T.Float f -> f = 0. && 1. /. f = neg_infinity
+         | _ -> false)
+     && num "1.0" = T.Float 1.
+     && num "1e2" = T.Float 100.
+     && num "1.25" = T.Float 1.25
+     && J.json_to_toml
+          (J.Json_array [ J.Json_bool true; J.Json_number "1" ])
+        = T.Array [ T.Boolean true; T.Integer 1L ]
+     && J.json_to_toml (J.Json_array []) = T.Array []
+     && J.json_to_toml (J.Json_object []) = T.Table []
+     && J.json_to_toml
+          (J.Json_object
+             [ ( "outer",
+                 J.Json_object [ ("inner", J.Json_number "2") ] )
+             ])
+        = T.Table
+            [ ("outer", T.Table [ ("inner", T.Integer 2L) ]) ]
+     && J.json_to_toml
+          (J.Json_object
+             [ ("a", J.Json_number "1");
+               ("b", J.Json_number "2");
+               ("a", J.Json_number "3") ])
+        = T.Table [ ("a", T.Integer 3L); ("b", T.Integer 2L) ]
+     && J.json_to_toml
+          (J.Json_array [ J.Json_null; J.Json_null ])
+        = T.Array [ T.String ""; T.String "" ]
+     && eq
+          {|{"id":1,"a":[{"s":"\"],{","t":[[]]},{}],"b":{"\u006b":"x"},"c":null}|}
+          {|{ "id":1.0,"c":null,"b":{"k":"\u0078"},"\u0061":[{"t":[ [] ],"s":"\"],{"},{}] }|}
+     && eq
+          (repeat 60 {|{"first":true,"v":|} ^ "[1,2]"
+           ^ repeat 60 "}")
+          (repeat 60 {|{"v":|} ^ "[1,2]"
+           ^ repeat 60 {|,"first":true}|})
+     && (let deep = repeat 1000 "[" ^ "0" ^ repeat 1000 "]" in
+         eq ("[" ^ deep ^ "]") ("[ " ^ deep ^ "]")
+         && neq deep (repeat 1000 "[" ^ "0.0" ^ repeat 1000 "]"))
+     && eq (repeat 63 "[" ^ "0" ^ repeat 63 "]")
+          (repeat 63 "[" ^ "0.0" ^ repeat 63 "]")
+     && neq (repeat 64 "[" ^ "0" ^ repeat 64 "]")
+          (repeat 64 "[" ^ "0.0" ^ repeat 64 "]")
+     && eq (repeat 64 "[" ^ "0" ^ repeat 64 "]")
+          (repeat 64 "[" ^ " 0" ^ repeat 64 "]")
+     && neq (repeat 65 "[" ^ "0" ^ repeat 65 "]")
+          (repeat 64 "[" ^ "[ 0]" ^ repeat 64 "]")
+     && eq (repeat 10 "[" ^ "0" ^ repeat 10 "]")
+          (repeat 10 "[ " ^ "0" ^ repeat 10 " ]")
+     && List.for_all
+          (fun (a, b) -> neq a b)
+          [ ("9007199254740993", "9007199254740992");
+            ("[1.00000000000000001]", "[1]");
+            ("1.25000000000000001", "1.25");
+            ("1e-500", "0");
+            ("-0", "0");
+            ("-0.0", "0");
+            ("[-0e3]", "[0]");
+            ("10e9223372036854775807", "1");
+            ("-1.0", "1");
+            ({|"1.0"|}, "1");
+            ("[2,1]", "[1,2]");
+            ("[1]", "[1,2]");
+            ({|"a b"|}, {|"ab"|});
+            ({|{"a":2,"a":1}|}, {|{"a":1}|});
+            ( {|{"a":1,"b":0}|},
+              {|{"b":0,"\u0061":2,"a":1}|} );
+            ({|{"a":1,"b":0}|}, {|{"b":0,"c":1}|});
+            ({|{"a":[],"b":{}}|}, {|{"b":[],"a":{}}|}) ]
+     && eq
+          ("[" ^ repeat 2000 {|{"a":1,"b":2},|} ^ "1]")
+          ("[" ^ repeat 2000 {|{"b":2,"a":1},|} ^ "1.0]")
+     && (let fields =
+           List.init 1000 (fun i ->
+               Printf.sprintf {|"k%d":%d|} i i)
+         in
+         eq
+           ("{" ^ String.concat "," fields ^ "}")
+           ("{" ^ String.concat ", " (List.rev fields) ^ "}"))
+     && J.decimal_parts "0.0120" = Some (false, "12", -3L)
+     && J.decimal_parts "12e-3" = Some (false, "12", -3L)
+     && J.decimal_parts "-0" = Some (true, "0", 0L)
+     && J.decimal_parts "-0.000e10" = Some (true, "0", 0L)
+     && J.decimal_parts "100" = Some (false, "1", 2L)
+     && J.decimal_parts "1E+2" = Some (false, "1", 2L)
+     && J.decimal_parts "0.00100" = Some (false, "1", -3L)
+     && J.decimal_parts "10.10" = Some (false, "101", -1L)
+     && J.decimal_parts "12300e-2" = Some (false, "123", 0L)
+     && J.decimal_parts "9007199254740993"
+        = Some (false, "9007199254740993", 0L)
+     && J.decimal_parts "1e9223372036854775807"
+        = Some (false, "1", Int64.max_int)
+     && J.decimal_parts "10e9223372036854775807" = None
+     && J.decimal_parts "1e-9223372036854775808"
+        = Some (false, "1", Int64.min_int)
+     && J.decimal_parts "0.1e-9223372036854775808" = None
+     && J.decimal_parts "1e00000000000000000005"
+        = Some (false, "1", 5L)
+     && J.decimal_parts "1e99999999999999999999" = None
+     && eq "1" "1.0" && eq "1" "10e-1" && eq "1" "0.1e1"
+     && eq "-0" "-0.0" && eq "1e-500" "10e-501"
+     && eq {|{"a":1e99999999999999999999,"b":1}|}
+          {|{"b":1,"a":1e99999999999999999999}|}
+     && neq {|{"a":1e99999999999999999999,"b":1}|}
+          {|{"b":1,"a":1e99999999999999999998}|}
+     && eq {|"\u0061"|} {|"a"|} && eq {|"\/"|} {|"/"|}
+     && eq {|"\ud83d\ude00"|} "\"\240\159\152\128\""
+     && eq {|{"a":1,"a":2,"b":3}|} {|{"a":1,"a":2,"b":3}|}
+     && neq {|{"b":0,"a":1,"a":2}|} {|{"a":1,"b":0}|}
+     && neq {|{"a":1,"b":2,"c":3}|}
+          {|{"a":1,"c":3,"b":2,"b":9}|}
+     && eq {|{"a":{"x":1,"x":2},"b":1}|}
+          {|{"b":1,"a":{"x":1,"x":2}}|}
+     && neq {|{"a":{"x":1,"x":2},"b":1}|}
+          {|{"b":1,"a":{"x":2,"x":1}}|}
+     && eq "true" "true" && neq "true" "false"
+     && neq "true" "null" && neq "[]" "{}"
+     && eq "[ ]" "[]" && eq "{ }" "{}"
+     && neq {|{"a":[]}|} {|{"a":{}}|});
+
+  check "redacted + cached string exact"
+    (let module J = JsonValues in
+     let secret = J.redacted_of_string "secret-value" in
+     let empty = J.redacted_default () in
+     let wrapped = J.serde_redacted_of_redacted secret in
+     J.redacted_debug secret = "<redacted>"
+     && J.redacted_debug empty = "<redacted>"
+     && J.redacted_serialize secret = "secret-value"
+     && J.redacted_as_str secret = "secret-value"
+     && J.redacted_into_inner secret = "secret-value"
+     && J.redacted_as_str empty = ""
+     && J.redacted_equal
+          (J.redacted_deserialize "x")
+          (J.redacted_of_string "x")
+     && not
+          (J.redacted_equal secret (J.redacted_of_string "other"))
+     && J.redacted_json_schema_type = "string"
+     && (let original = J.redacted_of_string "before" in
+         let clone = J.redacted_clone original in
+         J.redacted_set_inner original "after";
+         J.redacted_as_str original = "after"
+         && J.redacted_as_str clone = "before"
+         && J.redacted_serialize clone = "before")
+     && J.serde_redacted_placeholder = "[redacted]"
+     && J.serde_redacted_serialize wrapped = "[redacted]"
+     && J.serde_redacted_serialize
+          (J.serde_redacted_deserialize "")
+        = "[redacted]"
+     && J.serde_redacted_debug wrapped
+        = "SerdeRedactedString(<redacted>)"
+     && J.serde_redacted_equal wrapped
+          (J.serde_redacted_deserialize "secret-value")
+     && not
+          (J.serde_redacted_equal wrapped
+             (J.serde_redacted_deserialize "other"))
+     && (let source = J.redacted_of_string "moved" in
+         let held = J.serde_redacted_of_redacted source in
+         J.redacted_set_inner source "changed";
+         J.serde_redacted_equal held
+           (J.serde_redacted_deserialize "moved"))
+     && (let text = J.cached_str_of_string "local message override" in
+         let decoded =
+           J.cached_str_deserialize "local message override"
+         in
+         let cloned = J.cached_str_clone text in
+         J.cached_str_serialize text = "local message override"
+         && J.cached_str_as_str text
+            == J.cached_str_as_str decoded
+         && J.cached_str_as_str text
+            == J.cached_str_as_str cloned
+         && J.cached_str_as_cow text == J.cached_str_as_str text
+         && J.cached_str_borrow text == J.cached_str_as_str text
+         && not (J.cached_str_is_inline text))
+     && (let short = J.cached_str_deserialize "\xc3\xa9" in
+         J.cached_str_is_inline short
+         && J.cached_str_as_cow short = "\xc3\xa9"
+         && J.cached_str_as_cow short
+            == J.cached_str_as_str short)
+     && J.cached_str_is_inline (J.cached_str_of_string "1234567")
+     && not
+          (J.cached_str_is_inline
+             (J.cached_str_of_string "12345678"))
+     && J.cached_str_as_str (J.cached_str_default ()) = ""
+     && J.cached_str_is_inline (J.cached_str_default ())
+     && J.cached_str_equal
+          (J.cached_str_of_string "same long string")
+          (J.cached_str_of_string "same long string")
+     && J.cached_str_compare
+          (J.cached_str_of_string "a")
+          (J.cached_str_of_string "b")
+        < 0
+     && J.cached_str_compare
+          (J.cached_str_of_string "aa")
+          (J.cached_str_of_string "a")
+        > 0
+     && J.cached_str_compare
+          (J.cached_str_of_string "a")
+          (J.cached_str_of_string "a")
+        = 0
+     && J.cached_str_debug (J.cached_str_of_string "a\"b\nc")
+        = "\"a\\\"b\\nc\""
+     && J.cached_str_display (J.cached_str_of_string "plain")
+        = "plain"
+     && J.cached_str_json_schema_type = "string"
+     && J.cached_str_ts_name = "string"
+     && J.cached_str_ts_inline = "string"
+     && J.cached_str_ts_inline_flattened = "string");
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

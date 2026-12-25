@@ -8249,3 +8249,88 @@ are Unicode 15.1.0 while the Rust std tables track their
 own Unicode versions; async transport / OAuth session
 manager / production-loader timing stay with their owning
 tracks.
+
+## Completeness deepening round 48 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Two new config_test check names
+(265 total).  No new file.
+
+Cluster: json-to-toml conversion arms + json-equality
+exact-decimal/repeated-key/depth-limit semantics + redacted
+and cached string wrapper bodies (utils/json-to-toml,
+utils/json-equality incl. its unit tests,
+utils/redacted-string, utils/cached-str incl. its unit
+tests; previously one shape pin each in config_test plus
+scan-module goldens).  Exact pins in two new checks (~105
+assertion arms: null/bool/string, i64 max/min, u64-only
+magnitudes falling to Float, -0 integer vs -0.0 float sign,
+1.0/1e2 float arms, upstream array/object cases, repeated
+object keys collapsing to the last value at the first
+position; the upstream reordered-fields escape/bracket case,
+60-level reorder around a nested leaf, the 1000-deep
+recursion-limit pair, 63-vs-64-vs-65 array nesting boundary
+for semantic vs byte-identical comparison, all 17 upstream
+different-values/repeated-keys pairs, 2000-row reordered
+objects, 1000-field reversed object, decimal_parts sign/
+digits/exponent incl. i64 exponent extremes, checked
+add/sub overflow declines and leading-zero exponents,
+huge-exponent identical spelling nested under reorder,
+surrogate-pair and slash escapes, prefix vs divergent
+repeated keys; redacted default/clone independence/
+DerefMut write/schema type, serde-redacted placeholder/
+derived Debug/move-on-wrap/equality, cached long-string
+storage sharing across deserialize and clone, short é
+inline with borrowed cow, 7/8 inline boundary, default,
+Ord arms, Debug escaping, schema/TS spellings).
+
+Production fixes from the deepened pins:
+- json_equivalent compared semantically at every depth, so
+  a 1000-deep 0 vs 0.0 (and any respelling past the limit)
+  wrongly matched, and an identical huge-exponent number
+  nested under a reorder wrongly declined (decimal_parts
+  overflow).  Nodes now keep their exact source slice and
+  compare() mirrors upstream: byte-compare leaves and
+  subtrees with at most one indexed span entry, and at
+  remaining depth 0 only byte identity matches.
+- json_to_toml kept repeated object keys as duplicate table
+  entries; collect into toml::value::Table replaces the
+  earlier value in place, now modelled.
+- RedactedString had no Default/DerefMut/Clone-independence
+  body and SerdeRedactedString aliased its source; the
+  inner string is now mutable per handle, clones copy, and
+  wrapping moves (copies) as upstream.  CachedStr gained
+  Default/Clone/as_cow/Borrow/schema/TS-flattened arms.
+
+ococ overlap registration (registration only, no linking):
+ococ lib has no json-to-toml conversion, no exact-decimal
+JSON equality, no redacted-string wrapper and no interned
+cached-string body.  Nothing verified to reuse.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 265, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: string_cache DefaultAtom exact inline
+capacity and static-atom set are crate goldens (7-byte model
+pinned as-is); serde_json Number Display at the unreachable
+json_to_toml fallback arm is a crate golden; json-equality
+inputs are serde-validated RawValue text, so invalid-text
+behaviour is outside the surface, and its span-index
+performance shape is not observable; ts-rs decl/
+decl_concrete spellings for String are crate goldens;
+duplicate keys in a programmatically built raw table are
+not modeled as serde duplicate-field errors; the datetime
+Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+dirs::home_dir passwd fallback and the Windows "~\\"
+expansion arm are platform capture; Windows WTF-8 OsStr
+Debug (unpaired surrogates) is platform capture; the
+grapheme-extend and general-category tables are Unicode
+15.1.0 while the Rust std tables track their own Unicode
+versions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

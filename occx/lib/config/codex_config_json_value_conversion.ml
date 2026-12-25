@@ -90,8 +90,21 @@ let rec json_to_toml = function
   | Json_string s -> Toml.String s
   | Json_array items -> Toml.Array (List.map json_to_toml items)
   | Json_object entries ->
+      (* collect into toml::value::Table: inserting a repeated
+         key replaces the earlier value in place (the first
+         position is kept under preserve_order, which the
+         config crate enables); a serde_json Map input has
+         already collapsed repeats the same way. *)
+      let insert table (key, value) =
+        if List.mem_assoc key table then
+          List.map
+            (fun (k, v) -> if k = key then (k, value) else (k, v))
+            table
+        else table @ [ (key, value) ]
+      in
       Toml.Table
-        (List.map (fun (k, v) -> (k, json_to_toml v)) entries)
+        (List.fold_left insert []
+           (List.map (fun (k, v) -> (k, json_to_toml v)) entries))
 
 (* ---------- exact decimal parts (json-equality) ---------- *)
 
@@ -182,13 +195,20 @@ let json_equality_max_depth = 64
    already validated upstream; here invalid text simply
    declines (None), which equivalent() reads as not-equal
    unless the two texts are byte-identical. *)
-type json_node =
-  | Node_null
-  | Node_bool of bool
-  | Node_number of string
-  | Node_string of string
-  | Node_array of json_node list
-  | Node_object of (string * json_node) list
+(* Each node keeps its exact source slice: upstream compare
+   byte-compares leaves / shallow subtrees (spans.len() <= 1)
+   and, at the recursion limit, only byte-identical subtrees
+   match, so formatting, key order, escapes and number
+   spelling inside such a subtree are all significant. *)
+type json_node = { node_raw : string; node_kind : json_node_kind }
+
+and json_node_kind =
+  | Kind_null
+  | Kind_bool of bool
+  | Kind_number of string
+  | Kind_string of string
+  | Kind_array of json_node list
+  | Kind_object of (string * json_node) list
 
 let parse_json_node text =
   let n = String.length text in
@@ -282,13 +302,21 @@ let parse_json_node text =
   in
   let rec parse_value () =
     skip_ws ();
+    let start = !pos in
+    match parse_kind () with
+    | Some kind ->
+        Some
+          { node_raw = String.sub text start (!pos - start);
+            node_kind = kind }
+    | None -> None
+  and parse_kind () =
     match peek () with
     | Some '{' ->
         incr pos;
         skip_ws ();
         if peek () = Some '}' then (
           incr pos;
-          Some (Node_object []))
+          Some (Kind_object []))
         else
           let rec members acc =
             skip_ws ();
@@ -312,7 +340,7 @@ let parse_json_node text =
                            | Some '}' ->
                                incr pos;
                                Some
-                                 (Node_object
+                                 (Kind_object
                                     (List.rev
                                        ((key, value) :: acc)))
                            | _ -> None)))
@@ -324,7 +352,7 @@ let parse_json_node text =
         skip_ws ();
         if peek () = Some ']' then (
           incr pos;
-          Some (Node_array []))
+          Some (Kind_array []))
         else
           let rec items acc =
             match parse_value () with
@@ -337,19 +365,19 @@ let parse_json_node text =
                      items (value :: acc)
                  | Some ']' ->
                      incr pos;
-                     Some (Node_array (List.rev (value :: acc)))
+                     Some (Kind_array (List.rev (value :: acc)))
                  | _ -> None)
           in
           items []
     | Some '"' -> (
         match parse_string () with
-        | Some s -> Some (Node_string s)
+        | Some s -> Some (Kind_string s)
         | None -> None)
     | Some 't' ->
-        if expect "true" then Some (Node_bool true) else None
+        if expect "true" then Some (Kind_bool true) else None
     | Some 'f' ->
-        if expect "false" then Some (Node_bool false) else None
-    | Some 'n' -> if expect "null" then Some Node_null else None
+        if expect "false" then Some (Kind_bool false) else None
+    | Some 'n' -> if expect "null" then Some Kind_null else None
     | Some (('-' | '0' .. '9')) ->
         let start = !pos in
         while
@@ -361,7 +389,7 @@ let parse_json_node text =
         do
           incr pos
         done;
-        Some (Node_number (String.sub text start (!pos - start)))
+        Some (Kind_number (String.sub text start (!pos - start)))
     | _ -> None
   in
   match parse_value () with
@@ -370,27 +398,74 @@ let parse_json_node text =
       if !pos = n then Some node else None
   | None -> None
 
+(* Upstream index(): a container earns a span entry only when
+   it contains a nested container, and only within the first
+   MAX_DEPTH + 1 nesting levels.  compare() byte-compares
+   when the subtree holds at most one such entry (leaves and
+   their immediate parents) or the recursion budget is spent;
+   with the budget spent, anything but byte identity declines
+   (checked_sub).  [depth] is the remaining budget, so indexed
+   entries are the qualifying containers within [depth] levels
+   below this node, itself included. *)
+let node_children node =
+  match node.node_kind with
+  | Kind_array items -> items
+  | Kind_object fields -> List.map snd fields
+  | Kind_null | Kind_bool _ | Kind_number _ | Kind_string _ -> []
+
+let node_is_container node =
+  match node.node_kind with
+  | Kind_array _ | Kind_object _ -> true
+  | Kind_null | Kind_bool _ | Kind_number _ | Kind_string _ ->
+      false
+
+let span_entries_at_most_one depth node =
+  let rec count budget node =
+    (* returns the entry count, capped at 2 *)
+    if budget < 0 then 0
+    else
+      let own =
+        if
+          node_is_container node
+          && List.exists node_is_container (node_children node)
+        then 1
+        else 0
+      in
+      let rec sum acc = function
+        | [] -> acc
+        | child :: rest ->
+            if acc >= 2 then acc
+            else sum (acc + count (budget - 1) child) rest
+      in
+      sum own (node_children node)
+  in
+  count depth node <= 1
+
 (* compare_fields semantics: common in-order prefix compares
    pairwise (repeated keys there are fine); once keys diverge
    the remaining right fields are indexed by name and a
    repeated remaining key, a missing key, or leftovers decline. *)
 let rec json_nodes_equivalent depth left right =
-  if depth < 0 then false
+  if
+    (depth = 0 || span_entries_at_most_one depth left)
+    && left.node_raw = right.node_raw
+  then true
+  else if depth <= 0 then false
   else
-    match (left, right) with
-    | Node_null, Node_null -> true
-    | Node_bool a, Node_bool b -> a = b
-    | Node_string a, Node_string b -> a = b
-    | Node_number a, Node_number b -> (
+    match (left.node_kind, right.node_kind) with
+    | Kind_null, Kind_null -> true
+    | Kind_bool a, Kind_bool b -> a = b
+    | Kind_string a, Kind_string b -> a = b
+    | Kind_number a, Kind_number b -> (
         match (decimal_parts a, decimal_parts b) with
         | Some x, Some y -> x = y
         | _ -> false)
-    | Node_array xs, Node_array ys ->
+    | Kind_array xs, Kind_array ys ->
         List.length xs = List.length ys
         && List.for_all2
              (json_nodes_equivalent (depth - 1))
              xs ys
-    | Node_object xs, Node_object ys ->
+    | Kind_object xs, Kind_object ys ->
         json_fields_equivalent depth xs ys
     | _ -> false
 
@@ -436,26 +511,45 @@ let json_equivalent left_text right_text =
 
 (* ---------- redacted strings (utils/redacted-string) ---------- *)
 
-type redacted_string = Redacted of string
+(* DerefMut upstream: the inner String is mutable in place;
+   Clone copies it, so a clone never observes later writes.
+   Default is the empty string; serde is transparent both
+   ways and the derived JsonSchema is String's schema. *)
+type redacted_string = { mutable redacted_inner : string }
 
-let redacted_of_string s = Redacted s
-let redacted_into_inner (Redacted s) = s
-let redacted_as_str (Redacted s) = s
+let redacted_of_string s = { redacted_inner = s }
+let redacted_default () = redacted_of_string ""
+let redacted_clone r = redacted_of_string r.redacted_inner
+let redacted_into_inner r = r.redacted_inner
+let redacted_as_str r = r.redacted_inner
+let redacted_set_inner r s = r.redacted_inner <- s
 let redacted_debug _ = "<redacted>"
-let redacted_serialize (Redacted s) = s
-let redacted_deserialize s = Redacted s
-let redacted_equal a b = redacted_into_inner a = redacted_into_inner b
+let redacted_serialize r = r.redacted_inner
+let redacted_deserialize s = redacted_of_string s
+let redacted_equal a b = a.redacted_inner = b.redacted_inner
+let redacted_json_schema_type = "string"
 
+(* SerdeRedactedString: no Deref, no into_inner and no
+   JsonSchema upstream; Deserialize is transparent over the
+   inner RedactedString, Serialize always writes the
+   placeholder, Debug is derived over the redacted inner. *)
 type serde_redacted_string = Serde_redacted of redacted_string
 
 let serde_redacted_placeholder = "[redacted]"
-let serde_redacted_of_redacted r = Serde_redacted r
+(* From<RedactedString> moves the value upstream, so the
+   wrapper owns its copy: later writes through the source
+   handle are not observable through it. *)
+let serde_redacted_of_redacted r =
+  Serde_redacted (redacted_clone r)
+let serde_redacted_clone (Serde_redacted r) =
+  Serde_redacted (redacted_clone r)
 let serde_redacted_serialize _ = serde_redacted_placeholder
 let serde_redacted_deserialize s =
-  Serde_redacted (Redacted s)
+  Serde_redacted (redacted_of_string s)
 let serde_redacted_debug (Serde_redacted r) =
-  (* derived Debug over the inner RedactedString *)
   "SerdeRedactedString(" ^ redacted_debug r ^ ")"
+let serde_redacted_equal (Serde_redacted a) (Serde_redacted b) =
+  redacted_equal a b
 
 (* ---------- cached strings (utils/cached-str) ---------- *)
 
@@ -482,6 +576,14 @@ let cached_str_of_string s =
         Cached s
 
 let cached_str_as_str (Cached s) = s
+(* as_cow / Borrow<str>: a borrowed view of the same storage,
+   never a copy, for inline and shared strings alike. *)
+let cached_str_as_cow (Cached s) = s
+let cached_str_borrow (Cached s) = s
+(* Clone shares the atom storage; Default is the empty
+   (inline) string. *)
+let cached_str_clone (Cached s) = Cached s
+let cached_str_default () = cached_str_of_string ""
 let cached_str_is_inline (Cached s) =
   String.length s <= cached_str_inline_capacity
 let cached_str_equal a b =
@@ -492,8 +594,12 @@ let cached_str_debug (Cached s) = Codex_toml.rust_debug_string s
 let cached_str_display (Cached s) = s
 let cached_str_serialize (Cached s) = s
 let cached_str_deserialize s = cached_str_of_string s
+(* schemars(with = "String") and the manual TS impl delegate
+   every name/inline spelling to String's. *)
+let cached_str_json_schema_type = "string"
 let cached_str_ts_name = "string"
 let cached_str_ts_inline = "string"
+let cached_str_ts_inline_flattened = "string"
 
 let json_value_conversion_remaining_long_tail =
   [ "string_cache DefaultAtom exact inline capacity and \
@@ -501,5 +607,7 @@ let json_value_conversion_remaining_long_tail =
     "serde_json Number u64 Display / f64 rendering at the \
      json_to_toml fallback arm is a crate golden";
     "json-equality span-index performance shape is not \
-     observable; depth-64 boundary byte behaviour is a \
-     crate golden" ]
+     observable; inputs are serde-validated RawValue text, \
+     so invalid-text behaviour is outside the surface";
+    "ts-rs decl/decl_concrete spellings for String are crate \
+     goldens; name/inline/inline_flattened are pinned" ]
