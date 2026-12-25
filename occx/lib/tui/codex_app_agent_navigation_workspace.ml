@@ -51,6 +51,122 @@ let picker_subtitle =
   ^ " previous, " ^ next_agent_shortcut ^ " next."
 let no_agents_wording = "No agents available yet."
 
+(* previous/next_agent_shortcut_matches: canonical
+   alt+Left / alt+Right via is_press (Press or Repeat,
+   normalized parts), plus -- macOS only, and only when
+   the caller allows the word-motion fallback (empty
+   composer) -- alt+b / alt+f with exactly ALT modifiers
+   on Press/Repeat.  [macos] is the cfg target. *)
+let agent_shortcut_matches ~macos ~allow_word_motion_fallback
+    ~kind ~arrow ~fallback_char (ev : Codex_key.event) =
+  let press_or_repeat = kind = `Press || kind = `Repeat in
+  let normalized = Codex_key.normalize_event ev in
+  let canonical =
+    press_or_repeat
+    && normalized.Codex_key.code = arrow
+    && normalized.Codex_key.modifiers = Codex_key.alt
+  in
+  let fallback =
+    macos && allow_word_motion_fallback && press_or_repeat
+    && ev.Codex_key.code = Codex_key.Char fallback_char
+    && ev.Codex_key.modifiers = Codex_key.alt
+  in
+  canonical || fallback
+
+let previous_agent_shortcut_matches ~macos
+    ~allow_word_motion_fallback ~kind ev =
+  agent_shortcut_matches ~macos ~allow_word_motion_fallback
+    ~kind ~arrow:Codex_key.Left ~fallback_char:'b' ev
+
+let next_agent_shortcut_matches ~macos
+    ~allow_word_motion_fallback ~kind ev =
+  agent_shortcut_matches ~macos ~allow_word_motion_fallback
+    ~kind ~arrow:Codex_key.Right ~fallback_char:'f' ev
+
+(* sub_agent_activity_display: Started hints running,
+   Interrupted/Completed stop liveness, Interacted is
+   not displayed at all; an unparseable agent thread id
+   also yields None. *)
+type sub_agent_activity_kind =
+  | Activity_started
+  | Activity_interacted
+  | Activity_interrupted
+  | Activity_completed
+
+type sub_agent_activity_display = {
+  activity_thread_id : string;
+  activity_agent_path : string;
+  activity_is_running_hint : bool;
+}
+
+(* ThreadId::from_string is Uuid::parse_str: hyphenated,
+   simple (32 hex), braced and urn forms all parse, and
+   the value displays canonical hyphenated lowercase. *)
+let parse_thread_id text =
+  let hex c =
+    (c >= '0' && c <= '9')
+    || (c >= 'a' && c <= 'f')
+    || (c >= 'A' && c <= 'F')
+  in
+  let digits =
+    let stripped =
+      if
+        String.length text >= 9
+        && String.lowercase_ascii (String.sub text 0 9)
+           = "urn:uuid:"
+      then String.sub text 9 (String.length text - 9)
+      else if
+        String.length text >= 2 && text.[0] = '{'
+        && text.[String.length text - 1] = '}'
+      then String.sub text 1 (String.length text - 2)
+      else text
+    in
+    if String.length stripped = 36 then
+      let ok =
+        List.for_all
+          (fun i ->
+            if i = 8 || i = 13 || i = 18 || i = 23 then
+              stripped.[i] = '-'
+            else hex stripped.[i])
+          (List.init 36 Fun.id)
+      in
+      if ok then
+        Some
+          (String.concat ""
+             (String.split_on_char '-' stripped))
+      else None
+    else if
+      String.length stripped = 32
+      && List.for_all
+           (fun i -> hex stripped.[i])
+           (List.init 32 Fun.id)
+    then Some stripped
+    else None
+  in
+  match digits with
+  | None -> None
+  | Some digits ->
+      let d = String.lowercase_ascii digits in
+      Some
+        (String.sub d 0 8 ^ "-" ^ String.sub d 8 4 ^ "-"
+         ^ String.sub d 12 4 ^ "-" ^ String.sub d 16 4 ^ "-"
+         ^ String.sub d 20 12)
+
+let sub_agent_activity_display ~kind ~agent_thread_id
+    ~agent_path =
+  match kind with
+  | Activity_interacted -> None
+  | Activity_started | Activity_interrupted
+  | Activity_completed -> (
+      match parse_thread_id agent_thread_id with
+      | None -> None
+      | Some thread_id ->
+          Some
+            { activity_thread_id = thread_id;
+              activity_agent_path = agent_path;
+              activity_is_running_hint =
+                kind = Activity_started })
+
 (* ---- agent_navigation.rs ---- *)
 type picker_entry = {
   nickname : string option;

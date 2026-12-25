@@ -139,6 +139,85 @@ let oss_select_options =
 let oss_move_left_keys = [ "Left"; "ctrl-h" ]
 let oss_move_right_keys = [ "Right"; "ctrl-l" ]
 
+let lmstudio_oss_provider_id = "lmstudio"
+let ollama_oss_provider_id = "ollama"
+let oss_provider_ids =
+  [ lmstudio_oss_provider_id; ollama_oss_provider_id ]
+
+type oss_selection_state = {
+  mutable oss_selected_option : int;
+  mutable oss_done : bool;
+  mutable oss_selection : string option;
+}
+
+let oss_selection_new () =
+  { oss_selected_option = 0; oss_done = false;
+    oss_selection = None }
+
+let oss_is_complete state = state.oss_done
+
+(* OssSelectionWidget::handle_key_event: only Press acts
+   (Repeat/Release leave state untouched, though a done
+   widget still returns its selection); ctrl-c cancels,
+   Left/ctrl-h/Up/k and Right/ctrl-l/Down/j wrap the
+   selection without confirming (j/k/Up/Down match on
+   code alone, any modifiers), Enter picks the selected
+   provider, Esc picks LM Studio, 1/2 pick directly even
+   when unavailable, and l/o match case-insensitively.
+   Raw C0 ctrl-h/ctrl-l reports normalize to those chords
+   via Codex_key.normalize_event, as is_press does. *)
+let oss_handle_key_event state ~kind (ev : Codex_key.event) =
+  let send_decision selection =
+    state.oss_selection <- Some selection;
+    state.oss_done <- true
+  in
+  if kind = `Press then begin
+    (* Move keys go through is_press normalization (raw
+       C0 ctrl-h/ctrl-l, exact plain Left/Right); every
+       other arm matches the raw code/modifiers. *)
+    let normalized = Codex_key.normalize_event ev in
+    let nm = normalized.Codex_key.modifiers in
+    let m = ev.Codex_key.modifiers in
+    let move_left =
+      (normalized.Codex_key.code = Codex_key.Left
+       && nm = Codex_key.no_mods)
+      || (normalized.Codex_key.code = Codex_key.Char 'h'
+          && nm = Codex_key.ctrl)
+      || ev.Codex_key.code = Codex_key.Up
+      || ev.Codex_key.code = Codex_key.Char 'k'
+    in
+    let move_right =
+      (normalized.Codex_key.code = Codex_key.Right
+       && nm = Codex_key.no_mods)
+      || (normalized.Codex_key.code = Codex_key.Char 'l'
+          && nm = Codex_key.ctrl)
+      || ev.Codex_key.code = Codex_key.Down
+      || ev.Codex_key.code = Codex_key.Char 'j'
+    in
+    match ev.Codex_key.code with
+    | Codex_key.Char 'c' when m.Codex_key.ctrl ->
+        send_decision "__CANCELLED__"
+    | _ when move_left ->
+        state.oss_selected_option <-
+          (state.oss_selected_option + 1) mod 2
+    | _ when move_right ->
+        state.oss_selected_option <-
+          (state.oss_selected_option + 1) mod 2
+    | Codex_key.Enter ->
+        send_decision
+          (List.nth oss_provider_ids state.oss_selected_option)
+    | Codex_key.Esc -> send_decision lmstudio_oss_provider_id
+    | Codex_key.Char '1' -> send_decision lmstudio_oss_provider_id
+    | Codex_key.Char '2' -> send_decision ollama_oss_provider_id
+    | Codex_key.Char c -> (
+        match Char.lowercase_ascii c with
+        | 'l' -> send_decision lmstudio_oss_provider_id
+        | 'o' -> send_decision ollama_oss_provider_id
+        | _ -> ())
+    | _ -> ()
+  end;
+  if state.oss_done then state.oss_selection else None
+
 (* ---- projectless.rs ---- *)
 
 type applied_defaults = {

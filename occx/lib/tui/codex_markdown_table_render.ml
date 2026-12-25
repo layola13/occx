@@ -161,13 +161,43 @@ let cell_display_width cell =
     (fun acc line -> max acc (line_display_width line.hl_line))
     0 cell.cell_lines
 
+(* Rust str::split_whitespace: Unicode White_Space
+   separators (tabs, newlines, NBSP, ideographic space),
+   not just ' '; empty pieces dropped. *)
+let split_whitespace text =
+  List.map
+    (fun (start, stop) -> String.sub text start (stop - start))
+    (Codex_bidi_masking.whitespace_tokens text)
+
+(* Rust str::trim / trim_end: Unicode White_Space. *)
+let trim_whitespace_bounds text =
+  let cps = Array.of_list (Codex_fuzzy_match.codepoints text) in
+  let offs = Array.make (Array.length cps + 1) 0 in
+  Array.iteri
+    (fun i cp ->
+      offs.(i + 1) <- offs.(i) + Codex_unicode_context.utf8_len cp)
+    cps;
+  let lo = ref 0 and hi = ref (Array.length cps) in
+  while !lo < !hi && Codex_bidi_masking.is_whitespace cps.(!lo) do
+    incr lo
+  done;
+  while !hi > !lo && Codex_bidi_masking.is_whitespace cps.(!hi - 1) do
+    decr hi
+  done;
+  (offs.(!lo), offs.(!hi))
+
+let trim_whitespace text =
+  let lo, hi = trim_whitespace_bounds text in
+  String.sub text lo (hi - lo)
+
+let trim_end_whitespace text =
+  let _, hi = trim_whitespace_bounds text in
+  String.sub text 0 hi
+
 let longest_token_width text =
   List.fold_left
     (fun acc token -> max acc (Wrapping.display_width token))
-    0
-    (List.filter
-       (fun token -> token <> "")
-       (String.split_on_char ' ' text))
+    0 (split_whitespace text)
 
 let normalize_row row column_count =
   let truncated =
@@ -195,11 +225,7 @@ let collect_table_column_metrics header rows column_count =
           let cell = List.nth row column in
           max_width := max !max_width (cell_display_width cell);
           let plain = plain_text cell in
-          let tokens =
-            List.filter
-              (fun token -> token <> "")
-              (String.split_on_char ' ' plain)
-          in
+          let tokens = split_whitespace plain in
           List.iter
             (fun token ->
               let token_width = Wrapping.display_width token in
@@ -215,11 +241,7 @@ let collect_table_column_metrics header rows column_count =
         rows;
       let avg_words =
         if !total_cells = 0 then
-          float_of_int
-            (List.length
-               (List.filter
-                  (fun token -> token <> "")
-                  (String.split_on_char ' ' header_plain)))
+          float_of_int (List.length (split_whitespace header_plain))
         else float_of_int !total_words /. float_of_int !total_cells
       in
       let avg_width =
@@ -550,16 +572,21 @@ let looks_like_html_content text =
   go 0
 
 let looks_like_html_label_line text =
-  let trimmed = String.trim text in
+  let trimmed = trim_whitespace text in
   let len = String.length trimmed in
   if len = 0 || trimmed.[len - 1] <> ':' then false
   else
+    (* trim_end_matches(':') strips every trailing colon. *)
+    let rec strip idx =
+      if idx > 0 && trimmed.[idx - 1] = ':' then strip (idx - 1)
+      else idx
+    in
     let prefix =
-      String.trim (String.sub trimmed 0 (len - 1))
+      trim_whitespace (String.sub trimmed 0 (strip len))
     in
     List.exists
       (fun word -> String.lowercase_ascii word = "html")
-      (String.split_on_char ' ' prefix)
+      (split_whitespace prefix)
 
 let is_spillover_row row next_row =
   match first_non_empty_only_text row.row_cells with
@@ -571,14 +598,7 @@ let is_spillover_row row next_row =
       then true
       else if looks_like_html_content first_text then true
       else
-        let trimmed_end =
-          let rec trim idx =
-            if idx > 0 && first_text.[idx - 1] = ' ' then
-              trim (idx - 1)
-            else idx
-          in
-          String.sub first_text 0 (trim (String.length first_text))
-        in
+        let trimmed_end = trim_end_whitespace first_text in
         if
           trimmed_end <> ""
           && trimmed_end.[String.length trimmed_end - 1] = ':'

@@ -4458,6 +4458,51 @@ let () =
     (let module M = Codex_key_capture_replacement_startup_checks in
      List.length M.all_scenarios = 32
      && M.key_capture_replacement_startup_pin);
+  check "body daemon lookup live wrap auth checks"
+    (let module M = Codex_daemon_lookup_live_wrap_auth_checks in
+     List.length M.all_scenarios = 43
+     && M.daemon_lookup_live_wrap_auth_pin);
+  check "body local settings managed markdown copy checks"
+    (let module M = Codex_local_settings_managed_markdown_copy_checks in
+     List.length M.all_scenarios = 38
+     && M.local_settings_managed_markdown_copy_pin
+     && M.model_tests_decl <> "");
+  check "body markdown copy render table checks"
+    (let module M = Codex_markdown_copy_render_table_checks in
+     List.length M.all_scenarios = 44
+     && M.markdown_copy_render_table_pin);
+  check "body markdown stream migration motion checks"
+    (let module M = Codex_markdown_stream_migration_motion_checks in
+     List.length M.all_scenarios = 38
+     && M.markdown_stream_migration_motion_pin);
+  check "body multi agents named lookup oss checks"
+    (let module M = Codex_multi_agents_named_lookup_oss_checks in
+     List.length M.all_scenarios = 32
+     && M.multi_agents_named_lookup_oss_pin
+     && M.child_env_const <> ""
+     && M.presentation_tests_decl <> "");
+  check "body pager permission reactive resume footer checks"
+    (let module M = Codex_pager_permission_reactive_resume_footer_checks in
+     List.length M.all_scenarios = 38
+     && M.pager_permission_reactive_resume_footer_pin
+     && M.key_a_const <> ""
+     && M.key_b_const <> ""
+     && M.color_tests_decl <> ""
+     && M.pagination_error_tests_decl <> "");
+  check "body resume hint progress transcript checks"
+    (let module M = Codex_resume_hint_progress_transcript_checks in
+     List.length M.all_scenarios = 42
+     && M.resume_hint_progress_transcript_pin);
+  check "body resume density navigation checks"
+    (let module M = Codex_resume_density_navigation_checks in
+     List.length M.all_scenarios = 33
+     && M.resume_density_navigation_pin);
+  check "body resume transcript activity agent center checks"
+    (let module M = Codex_resume_transcript_activity_agent_center_checks in
+     List.length M.all_scenarios = 33
+     && M.resume_transcript_activity_agent_center_pin
+     && M.activitykind_decl <> ""
+     && M.wheel_down_const <> "");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

@@ -360,6 +360,7 @@ let zero_width_ranges : (int * int) array = [|
   (65024, 65039);
   (65056, 65071);
   (65279, 65279);
+  (65438, 65439); (* FF9E/FF9F halfwidth sound marks: zero width, display_width adds the bump *)
   (65529, 65531);
   (66045, 66045);
   (66272, 66272);

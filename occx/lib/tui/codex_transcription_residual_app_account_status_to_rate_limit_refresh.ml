@@ -7,7 +7,11 @@
    members, whitespace-collapsed).  Registry transcription
    only; bodies are not claimed implemented.  Generated
    by declaration scan; regenerate on baseline bumps.
-   ococ overlap: registry only, no replacement. *)
+   ococ overlap: registry only, no replacement.
+   Body round thirty-five (completeness deepening round
+   thirty-four): first 23 entries (activity_groups..
+   agent_center rename) moved to body modules; 472
+   remain. *)
 
 type entry = {
   source : string; kind : string; name : string;
@@ -15,52 +19,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/app/activity_groups_tests.rs:12"; kind = "enum"; name = "ActivityKind";
-    detail = "enum ActivityKind { Computer, Exploration }" };
-  { source = "src/app/activity_groups_tests.rs:74"; kind = "fn"; name = "older_page_hydration_keeps_pending_computer_and_exploration_completion";
-    detail = "async fn older_page_hydration_keeps_pending_computer_and_exploration_completion()" };
-  { source = "src/app/activity_groups_tests.rs:148"; kind = "fn"; name = "trailing_reasoning_identity_rejects_identical_text_from_another_turn";
-    detail = "async fn trailing_reasoning_identity_rejects_identical_text_from_another_turn()" };
-  { source = "src/app/activity_groups_tests.rs:193"; kind = "fn"; name = "every_page_split_folds_reasoning_before_answer_and_completion_boundaries";
-    detail = "async fn every_page_split_folds_reasoning_before_answer_and_completion_boundaries()" };
-  { source = "src/app/activity_groups_tests.rs:255"; kind = "fn"; name = "failed_exploration_retains_following_reasoning_at_every_page_split";
-    detail = "async fn failed_exploration_retains_following_reasoning_at_every_page_split()" };
-  { source = "src/app/agent_center_tests.rs:13"; kind = "const"; name = "WHEEL_DOWN";
-    detail = "const WHEEL_DOWN: MouseEvent = MouseEvent { kind: ScrollDown, column: 6, row: 5, modifiers: KeyModifiers::NONE, }" };
-  { source = "src/app/agent_center_tests.rs:20"; kind = "fn"; name = "painted_row";
-    detail = "pub(super) fn painted_row(text: &str, label: &str) -> u16" };
-  { source = "src/app/agent_center_tests.rs:46"; kind = "fn"; name = "starting_task_follows_its_project_and_preserves_the_live_page";
-    detail = "async fn starting_task_follows_its_project_and_preserves_the_live_page()" };
-  { source = "src/app/agent_center_tests.rs:109"; kind = "fn"; name = "starting_task_respects_the_status_filter";
-    detail = "async fn starting_task_respects_the_status_filter()" };
-  { source = "src/app/agent_center_tests.rs:149"; kind = "fn"; name = "task_progress_follows_the_visible_status";
-    detail = "async fn task_progress_follows_the_visible_status()" };
-  { source = "src/app/agent_center_tests.rs:222"; kind = "fn"; name = "dot_row_shares_task_columns_before_the_pinned_group";
-    detail = "async fn dot_row_shares_task_columns_before_the_pinned_group()" };
-  { source = "src/app/agent_center_tests.rs:345"; kind = "fn"; name = "live_center_jumps_preserve_selection_across_refreshes";
-    detail = "async fn live_center_jumps_preserve_selection_across_refreshes()" };
-  { source = "src/app/agent_center_tests.rs:374"; kind = "fn"; name = "live_center_keeps_status_order_across_progress_refreshes";
-    detail = "async fn live_center_keeps_status_order_across_progress_refreshes()" };
-  { source = "src/app/agent_center_tests.rs:468"; kind = "fn"; name = "failed_background_worker_only_needs_attention_for_a_pending_request";
-    detail = "async fn failed_background_worker_only_needs_attention_for_a_pending_request()" };
-  { source = "src/app/agent_center_tests.rs:498"; kind = "fn"; name = "live_center_sorts_arrivals_and_status_transitions_by_update_time";
-    detail = "async fn live_center_sorts_arrivals_and_status_transitions_by_update_time()" };
-  { source = "src/app/agent_center_tests.rs:630"; kind = "fn"; name = "live_center_status_order_tracks_updates_while_filtered_and_pinned";
-    detail = "async fn live_center_status_order_tracks_updates_while_filtered_and_pinned()" };
-  { source = "src/app/agent_center_tests.rs:693"; kind = "fn"; name = "live_center_columns";
-    detail = "async fn live_center_columns()" };
-  { source = "src/app/agent_center_tests.rs:805"; kind = "fn"; name = "holding_stop_after_wheeling_reveals_the_task_until_a_fresh_press";
-    detail = "async fn holding_stop_after_wheeling_reveals_the_task_until_a_fresh_press() -> Result<()>" };
-  { source = "src/app/agent_center_tests.rs:876"; kind = "fn"; name = "live_center_pages_visible_rows_without_wrapping";
-    detail = "async fn live_center_pages_visible_rows_without_wrapping()" };
-  { source = "src/app/agent_center_tests.rs:1071"; kind = "fn"; name = "live_center_pages_full_task_rows_and_restores_the_first_heading";
-    detail = "async fn live_center_pages_full_task_rows_and_restores_the_first_heading()" };
-  { source = "src/app/agent_center_tests.rs:1154"; kind = "fn"; name = "live_center_navigates_sections";
-    detail = "async fn live_center_navigates_sections()" };
-  { source = "src/app/agent_center_tests.rs:1201"; kind = "fn"; name = "live_center_metadata_clips_at_grapheme_boundaries";
-    detail = "async fn live_center_metadata_clips_at_grapheme_boundaries()" };
-  { source = "src/app/agent_center_tests.rs:1240"; kind = "fn"; name = "live_center_rename_retains_target_when_status_leaves_filter";
-    detail = "async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result<()>" };
   { source = "src/app/agent_center_tests.rs:1334"; kind = "fn"; name = "escape_returns_to_a_chat_that_is_still_starting";
     detail = "async fn escape_returns_to_a_chat_that_is_still_starting()" };
   { source = "src/app/agent_center_tests.rs:1343"; kind = "fn"; name = "live_center_navigation_and_complete_hints";

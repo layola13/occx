@@ -6565,3 +6565,109 @@ only (mini/tui_input/tui_dialog/tui_notty shapes named
 in module headers); no replacement.  Only
 occx/lib/tui/ files changed; not committed, not
 pushed.
+
+### Body-implementation round thirty-five (tui line, 2026-12-25)
+
+Completeness deepening round thirty-four: 350 more
+registered declarations moved to semantic 1:1 bodies --
+the root_keymap_setup tail (327, lib_tests daemon
+auto-connect..resume_picker esc-with-query) plus app
+declarations 1-23 (activity_groups..agent_center
+rename), transcribed as ordered
+setup/act/check/snapshot step scenarios over the
+already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow
+upstream), plus executable semantic pins for the
+pure-logic assertions (live-wrap halfwidth sound marks
+and fragmentation invariance, markdown fence
+unwrapping, table column classification/floors and
+spillover, reduced-motion fallbacks, multi-agent
+shortcut matching and sub-agent liveness, npm
+readiness, OSS picker key handling, resume footer
+hints/progress/search/truncation and relative time,
+agent picker naming); registry entries removed,
+residual 2,144 -> 1,794 of 25,710 (12,060 name-present
+before + 11,856 body + 1,794 residual), still entirely
+inline-test declarations.  New modules (semantic names,
+each <= 2000 lines, 5,105 lines total):
+
+- codex_daemon_lookup_live_wrap_auth_checks (638;
+  lib_tests 29, line_truncation 1, live_wrap 6,
+  local_chatgpt_auth 7; 43 scenarios).
+- codex_local_settings_managed_markdown_copy_checks
+  (553; local_settings 8, managed_new_thread 7,
+  managed_worktree 5 incl. mod, markdown 19;
+  39 declarations, 38 scenarios).
+- codex_markdown_copy_render_table_checks (608;
+  markdown_copy 4, markdown_render 40; 44 scenarios).
+- codex_markdown_stream_migration_motion_checks (549;
+  markdown_stream 30, model_migration 6, motion 2;
+  38 scenarios).
+- codex_multi_agents_named_lookup_oss_checks (544;
+  multi_agents 11, named_session_lookup 11,
+  npm_registry 5, oss_selection 4 incl. const + mod,
+  oss_selection_tests 3; 34 declarations,
+  32 scenarios).
+- codex_pager_permission_reactive_resume_footer_checks
+  (531; pager_overlay 8, permission_discovery 2,
+  reactive 4, realtime_call 6 incl. 2 consts,
+  resume_permissions 1, resume_picker 21 incl. 2 mods;
+  42 declarations, 38 scenarios).
+- codex_resume_hint_progress_transcript_checks (663;
+  resume_picker hint/progress/transcript 42;
+  42 scenarios).
+- codex_resume_density_navigation_checks (497;
+  resume_picker density/paging/navigation 33;
+  33 scenarios).
+- codex_resume_transcript_activity_agent_center_checks
+  (522; resume_picker transcript/scrolling 12,
+  activity_groups 5 incl. enum, agent_center 18 incl.
+  const; 35 declarations, 33 scenarios).
+
+The root_keymap_setup residual registry module is
+emptied (0 entries); the app_account registry keeps
+its tail (472 entries, agent_center navigation..
+provider_tests).  Production deviations fixed: table
+column metrics in codex_markdown_table_render split
+tokens on ' ' only -- they now follow Rust
+split_whitespace (Unicode White_Space: tabs, newlines,
+NBSP, ideographic space) for longest-token, body-token
+and header word counts, looks_like_html_label_line
+strips every trailing colon with Unicode trimming and
+split_whitespace, and spillover label detection trims
+Unicode whitespace instead of spaces only; the OSS
+provider picker had only key lists -- oss_handle_key_event
+in codex_named_session_osc_gateway_oss_projectless_surface
+now implements handle_key_event exactly (Press only,
+ctrl-c cancel, Left/ctrl-h/Up/k and Right/ctrl-l/Down/j
+wrap without confirming, Enter/Esc/1/2/l/o selection,
+raw C0 ctrl-h/ctrl-l through is_press normalization);
+multi-agent shortcut matching and sub-agent activity
+display were name-only -- previous/next_agent_shortcut_
+matches (alt+arrow is_press, macOS-only alt+b/alt+f
+word-motion fallback gated by the caller) and
+sub_agent_activity_display (Interacted hidden, Started
+running hint, Interrupted/Completed stop liveness,
+Uuid::parse_str thread ids) now live in
+codex_app_agent_navigation_workspace; resume picker
+footer in codex_resume_picker_surface retained hints
+count-first instead of Compact-before-KeyOnly, fitted
+the transcript-loading row through the dropping path,
+labelled ctrl hints "ctrl-c" instead of the Linux "^c"
+display label and measured hint/progress widths in
+bytes -- retention order, loading-row Wide/Compact/
+KeyOnly fit, ^ labels and display-width measurement
+now follow upstream, search_line said "Search"/bare
+query instead of "Type to search"/"Search: {query}",
+and truncate_text cut bytes instead of graphemes with
+the limit-3 + "..." ellipsis rule.  Host effects are
+explicit ordered steps; guard order, wording,
+constants and asserted outcomes follow upstream.
+selftest +9 body checks (531 total).  Remaining
+residual by kind: fn 1,702, const 49, struct 4, enum
+21, mod 14, type 3, static 1, trait 0 -- all
+inline-test declarations.  ococ overlap registered
+only (mini/tui_input/tui_dialog/tui_notty shapes named
+in module headers); no replacement.  Only
+occx/lib/tui/ files changed; not committed, not
+pushed.

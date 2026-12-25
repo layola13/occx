@@ -350,15 +350,27 @@ let parse_timestamp_str ts =
 let list_viewport_width width =
   max 0 (width - picker_list_horizontal_inset)
 
+(* text_formatting::truncate_text: the limit counts
+   graphemes, not bytes or cells; overflow keeps
+   limit-3 graphemes plus "..." when limit >= 3, else
+   the first [limit] graphemes with no ellipsis. *)
 let truncate_text text width =
-  if String.length text <= width then text
-  else String.sub text 0 (max 0 width)
+  let graphemes = Codex_buffer_grapheme_diff.graphemes text in
+  if List.length graphemes <= width then text
+  else if width >= 3 then
+    String.concat ""
+      (List.filteri (fun i _ -> i < width - 3) graphemes)
+    ^ "..."
+  else
+    String.concat ""
+      (List.filteri (fun i _ -> i < max 0 width) graphemes)
 
 let search_line ~inline_error ~query width =
   match inline_error with
   | Some error -> truncate_text error width
   | None ->
-      if query = "" then "Search" else truncate_text query width
+      if query = "" then "Type to search"
+      else truncate_text ("Search: " ^ query) width
 
 let draw_picker ~title ~width ~height =
   (title, width, height)
@@ -377,12 +389,18 @@ type picker_footer_hint = {
 
 type footer_hint_label_mode = Wide | Compact | Key_only
 
+(* footer_hints_width measures display width (arrow and
+   modifier glyphs are one cell, several bytes). *)
 let hint_width hint mode =
-  String.length hint.key
+  Codex_buffer_grapheme_diff.display_width hint.key
   +
   match mode with
-  | Wide -> 1 + String.length hint.wide_label
-  | Compact -> 1 + String.length hint.compact_label
+  | Wide ->
+      1 + Codex_buffer_grapheme_diff.display_width hint.wide_label
+  | Compact ->
+      1
+      + Codex_buffer_grapheme_diff.display_width
+          hint.compact_label
   | Key_only -> 0
 
 let footer_hints_width hints mode =
@@ -415,7 +433,9 @@ let fit_footer_hints hints mode width =
   fit_footer_hint_refs hints mode width
 
 (* Wide at/above the compact breakpoint, else compact,
-   else drop lowest-priority hints until a row fits. *)
+   else drop lowest-priority hints: upstream tries every
+   retain count in Compact before any KeyOnly row, so a
+   shorter labelled row beats a longer key-only row. *)
 let hint_line_for_row hints width =
   let wide =
     if width >= footer_compact_breakpoint then
@@ -433,22 +453,28 @@ let hint_line_for_row hints width =
             |> List.sort (fun (_, a) (_, b) ->
                    compare a.priority b.priority)
           in
-          let rec try_count count =
-            if count <= 0 then ""
-            else
-              let candidate =
-                List.filteri (fun i _ -> i < count) retained
-                |> List.sort (fun (a, _) (b, _) -> compare a b)
-                |> List.map snd
-              in
-              match fit_footer_hint_refs candidate Compact width with
-              | Some line -> line
-              | None -> (
-                  match fit_footer_hint_refs candidate Key_only width with
-                  | Some line -> line
-                  | None -> try_count (count - 1))
+          let candidate count =
+            List.filteri (fun i _ -> i < count) retained
+            |> List.sort (fun (a, _) (b, _) -> compare a b)
+            |> List.map snd
           in
-          try_count (List.length retained))
+          let rec try_mode modes =
+            match modes with
+            | [] -> ""
+            | mode :: rest ->
+                let rec try_count count =
+                  if count <= 0 then try_mode rest
+                  else
+                    match
+                      fit_footer_hint_refs (candidate count)
+                        mode width
+                    with
+                    | Some line -> line
+                    | None -> try_count (count - 1)
+                in
+                try_count (List.length retained)
+          in
+          try_mode [ Compact; Key_only ])
 
 type footer_state = {
   transcript_loading : bool;
@@ -470,10 +496,23 @@ let footer_hint_lines state width =
     let hints =
       [ { key = "loading"; wide_label = "transcript";
           compact_label = "transcript"; priority = 0 };
-        { key = "ctrl-c"; wide_label = "quit";
+        { key = "^c"; wide_label = "quit";
           compact_label = "quit"; priority = 1 } ]
     in
-    [ hint_line_for_row hints width; "" ]
+    (* Transcript-loading row fits Wide, then Compact,
+       then KeyOnly over both hints; it never drops one. *)
+    let line =
+      match fit_footer_hints hints Wide width with
+      | Some line -> line
+      | None -> (
+          match fit_footer_hints hints Compact width with
+          | Some line -> line
+          | None -> (
+              match fit_footer_hints hints Key_only width with
+              | Some line -> line
+              | None -> ""))
+    in
+    [ line; "" ]
   else
     let action =
       if state.status = Archived then "restore"
@@ -505,7 +544,7 @@ let footer_hint_lines state width =
      | None -> ());
     if state.has_rows && state.archive_available then
       first :=
-        { key = "ctrl-a"; wide_label = "archive";
+        { key = "^a"; wide_label = "archive";
           compact_label = "archive"; priority = 2 }
         :: !first;
     (match state.cancel_key with
@@ -517,7 +556,7 @@ let footer_hint_lines state width =
      | None -> ());
     let first =
       List.rev !first
-      @ [ { key = "ctrl-c"; wide_label = ctrl_c_label;
+      @ [ { key = "^c"; wide_label = ctrl_c_label;
             compact_label = ctrl_c_label; priority = 2 };
           { key = "tab"; wide_label = "focus sort/filter";
             compact_label = "focus"; priority = 7 } ]
@@ -528,11 +567,11 @@ let footer_hint_lines state width =
                compact_label = "option"; priority = 8 } ])
     in
     let second =
-      [ { key = "ctrl-o"; wide_label = density_label;
+      [ { key = "^o"; wide_label = density_label;
           compact_label = density_compact; priority = 3 };
-        { key = "ctrl-t"; wide_label = "transcript";
+        { key = "^t"; wide_label = "transcript";
           compact_label = "preview"; priority = 4 };
-        { key = "ctrl-e"; wide_label = "expand";
+        { key = "^e"; wide_label = "expand";
           compact_label = "exp"; priority = 6 } ]
       @ (if state.browse_keys = "" then []
          else
@@ -577,7 +616,12 @@ let picker_footer_progress_label ~directory_load_failed ~rows
         Printf.sprintf " %d/%s · %d%% " position total percent;
         Printf.sprintf " %d%% " percent ]
     in
-    match List.find_opt (fun l -> String.length l < width) labels with
+    match
+      List.find_opt
+        (fun l ->
+          Codex_buffer_grapheme_diff.display_width l < width)
+        labels
+    with
     | Some label -> label
     | None -> ""
 
