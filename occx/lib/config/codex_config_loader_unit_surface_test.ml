@@ -686,7 +686,7 @@ let () =
      write_file (repo ^ "/.git") "gitdir: here";
      write_file (repo ^ "/child/.codex/config.toml") "model = 'project'\n";
      trust_home home repo "trusted";
-     write_file (home ^ "/relative.md") "instructions\n";
+     write_file (repo ^ "/child/relative.md") "instructions\n";
      let result =
        Loader.load
          {
@@ -700,10 +700,11 @@ let () =
          }
      in
      effective_get result [ "model" ] = Some (T.String "project")
-     (* session-flag relative paths stay verbatim; only layer files
-        resolve against their own directory *)
+     (* SessionFlags layer paths resolve against cwd
+        (loader/mod.rs cli_overrides_layer resolve_layer_paths);
+        the upstream case only asserts the load succeeds *)
      && effective_get result [ "model_instructions_file" ]
-        = Some (T.String "relative.md"));
+        = Some (T.String (repo ^ "/child/relative.md")));
 
   check "project_config_cannot_override_configured_credential_broker_hosts"
     (let sanitized, ignored =

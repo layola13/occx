@@ -73,6 +73,10 @@ type load_options = {
   session_overrides : (string * T.value) list;
   ignore_user_config : bool;
   ignore_project_config : bool;
+  (* LoaderOverrides.ignore_user_and_project_exec_policy_rules
+     (--ignore-rules): user/project layers contribute no
+     rules/*.rules files to exec-policy loading. *)
+  ignore_user_and_project_exec_policy_rules : bool;
   strict_config : bool;
   (* trust decision for [cwd]'s project, from the merged user/system
      config's [projects] table; None = no decision (untrusted) *)
@@ -100,6 +104,7 @@ let default_options ~codex_home =
     session_overrides = [];
     ignore_user_config = false;
     ignore_project_config = false;
+    ignore_user_and_project_exec_policy_rules = false;
     strict_config = false;
     project_trust = None;
     system_config_path = system_config_toml_file_unix;
@@ -124,7 +129,26 @@ type load_result = {
      disabled project layer, and the key a trust grant writes *)
   project_trust : Codex_config_toml_types.trust_level option;
   project_trust_key : string option;
+  ignore_user_and_project_exec_policy_rules : bool;
 }
+
+(* policy_files (core/src/exec_policy.rs): config folders of the
+   enabled layers, low-to-high precedence, skipping user/project
+   layers when --ignore-rules is set.  Disabled (untrusted)
+   project layers contribute nothing. *)
+let exec_policy_folders result =
+  List.filter_map
+    (fun (layer : L.config_layer) ->
+      if L.is_disabled layer then None
+      else if
+        result.ignore_user_and_project_exec_policy_rules
+        &&
+        match layer.name with
+        | L.User _ | L.Project _ -> true
+        | _ -> false
+      then None
+      else L.config_folder layer)
+    result.layers
 
 let read_file path =
   try
@@ -339,10 +363,21 @@ let project_root_markers_validated layers merged =
            (Codex_config_toml_types.unexpected value))
         None
 
-(* resolve_relative_paths_in_config_toml: AbsolutePathBuf fields
-   resolve against the layer file's directory, preserving unknown
-   keys. *)
-let resolve_layer_paths base_dir value =
+(* resolve_relative_paths_in_config_toml / resolve_layer_paths
+   (loader/mod.rs): AbsolutePathBuf fields resolve against the
+   layer's base directory (file layers: the file's directory;
+   session flags: cwd, else codex_home; explicit packaged
+   defaults: the file's directory), preserving unknown keys.
+   The upstream typed round trip is all-or-nothing: a layer that
+   fails ConfigToml deserialization is returned unresolved, so
+   an invalid sandbox_mode in a lower layer also blocks that
+   layer's path resolution (a higher override can still rescue
+   the merged decode; remaining relative roots then resolve
+   against codex_home in the final typed decode below).
+   AbsolutePathBuf::resolve_path_against_base: "~" and "~/..."
+   expand against HOME, other "~name" stays a relative path,
+   "." / ".." segments normalize lexically. *)
+let resolve_absolute_path ~base_dir path =
   let normalize path =
     let absolute = String.starts_with ~prefix:"/" path in
     let parts = String.split_on_char '/' path in
@@ -355,48 +390,110 @@ let resolve_layer_paths base_dir value =
     in
     (if absolute then "/" else "") ^ String.concat "/" (go [] parts)
   in
-  let resolve path =
-    if String.starts_with ~prefix:"/" path then normalize path
-    else if String.starts_with ~prefix:"~/" path then
-      normalize
-        (Filename.concat
-           (try Sys.getenv "HOME" with Not_found -> "~")
-           (String.sub path 2 (String.length path - 2)))
-    else normalize (Filename.concat base_dir path)
+  let home = try Sys.getenv "HOME" with Not_found -> "~" in
+  if String.starts_with ~prefix:"/" path then normalize path
+  else if path = "~" then normalize home
+  else if String.starts_with ~prefix:"~/" path then
+    normalize
+      (Filename.concat home
+         (String.sub path 2 (String.length path - 2)))
+  else normalize (Filename.concat base_dir path)
+
+let resolve_layer_paths base_dir value =
+  (* without_status_line_provider (config_layer_source.rs): the
+     typed round trip ignores tui.status_line_provider, whose
+     validity is judged per layer source elsewhere. *)
+  let gate_value =
+    match value with
+    | T.Table entries -> (
+        match List.assoc_opt "tui" entries with
+        | Some (T.Table tui)
+          when List.mem_assoc "status_line_provider" tui ->
+            let tui =
+              List.filter
+                (fun (k, _) -> k <> "status_line_provider")
+                tui
+            in
+            if tui = [] then
+              T.Table (List.filter (fun (k, _) -> k <> "tui") entries)
+            else
+              T.Table
+                (List.map
+                   (fun (k, v) ->
+                     if k = "tui" then (k, T.Table tui) else (k, v))
+                   entries)
+        | _ -> value)
+    | _ -> value
   in
-  let path_fields =
-    [
-      "model_instructions_file";
-      "model_catalog_json";
-      "js_repl_node_path";
-      "experimental_compact_prompt_file";
-      "sqlite_home";
-      "log_dir";
-    ]
-  in
-  match value with
-  | T.Table entries ->
-      T.Table
-        (List.map
-           (fun (k, v) ->
-             if List.mem k path_fields then
-               match v with
-               | T.String path -> (k, T.String (resolve path))
-               | _ -> (k, v)
-             else if k = "js_repl_node_module_dirs" then
-               match v with
-               | T.Array xs ->
+  match Codex_config_toml_types.decode gate_value with
+  | Error _ -> value
+  | Ok _ -> (
+      let resolve = resolve_absolute_path ~base_dir in
+      let resolve_string = function
+        | T.String path -> T.String (resolve path)
+        | other -> other
+      in
+      let resolve_string_list = function
+        | T.Array xs -> T.Array (List.map resolve_string xs)
+        | other -> other
+      in
+      (* ConfigToml AbsolutePathBuf fields (config_toml.rs) plus
+         SandboxWorkspaceWrite.writable_roots (types.rs). *)
+      let path_fields =
+        [
+          "model_instructions_file";
+          "model_catalog_json";
+          "js_repl_node_path";
+          "experimental_compact_prompt_file";
+          "sqlite_home";
+          "log_dir";
+        ]
+      in
+      let resolve_profile_table = function
+        | T.Table entries ->
+            T.Table
+              (List.map
+                 (fun (k, v) ->
+                   if List.mem k path_fields then (k, resolve_string v)
+                   else if k = "js_repl_node_module_dirs" then
+                     (k, resolve_string_list v)
+                   else (k, v))
+                 entries)
+        | other -> other
+      in
+      match value with
+      | T.Table entries ->
+          T.Table
+            (List.map
+               (fun (k, v) ->
+                 if List.mem k path_fields then (k, resolve_string v)
+                 else if k = "js_repl_node_module_dirs" then
+                   (k, resolve_string_list v)
+                 else if k = "sandbox_workspace_write" then
                    ( k,
-                     T.Array
-                       (List.map
-                          (function
-                            | T.String path -> T.String (resolve path)
-                            | other -> other)
-                          xs) )
-               | _ -> (k, v)
-             else (k, v))
-           entries)
-  | _ -> value
+                     match v with
+                     | T.Table fields ->
+                         T.Table
+                           (List.map
+                              (fun (fk, fv) ->
+                                if fk = "writable_roots" then
+                                  (fk, resolve_string_list fv)
+                                else (fk, fv))
+                              fields)
+                     | other -> other )
+                 else if k = "profiles" then
+                   ( k,
+                     match v with
+                     | T.Table profiles ->
+                         T.Table
+                           (List.map
+                              (fun (name, profile) ->
+                                (name, resolve_profile_table profile))
+                              profiles)
+                     | other -> other )
+                 else (k, v))
+               entries)
+      | _ -> value)
 
 let load_file_layer source path =
   match read_file path with
@@ -551,7 +648,15 @@ let validate_client_config (cfg : Codex_config_toml_types.config_toml) =
                         | Some profile -> (
                             match T.get "extends" profile with
                             | Some (T.String parent) ->
-                                if List.mem parent builtins then Ok ()
+                                (* extensible_builtin_parent_profile
+                                   (core/src/config/permissions.rs):
+                                   only :read-only and :workspace
+                                   can be extended;
+                                   :danger-full-access cannot *)
+                                if
+                                  List.mem parent
+                                    [ ":read-only"; ":workspace" ]
+                                then Ok ()
                                 else if
                                   String.length parent > 0
                                   && parent.[0] = ':'
@@ -1671,6 +1776,16 @@ let load options =
     | Ok contents -> (
         match T.parse contents with
         | Ok v ->
+            (* explicit packaged-defaults file resolves its
+               AbsolutePathBuf fields against its directory; the
+               embedded defaults layer is not resolved
+               (loader/mod.rs). *)
+            let v =
+              match options.packaged_defaults_path with
+              | Some path ->
+                  resolve_layer_paths (Filename.dirname path) v
+              | None -> v
+            in
             add
               (L.make_layer ~raw_toml:contents
                  (L.Packaged_defaults
@@ -1793,7 +1908,11 @@ let load options =
   in
   let session = cli_parsed @ options.session_overrides in
   let session_value =
-    Codex_config_merge.build_cli_overrides_layer session
+    (* SessionFlags layer paths resolve against cwd (else
+       codex_home), loader/mod.rs cli_overrides_layer. *)
+    resolve_layer_paths
+      (Option.value options.cwd ~default:options.codex_home)
+      (Codex_config_merge.build_cli_overrides_layer session)
   in
   (* project: .codex/config.toml discovered in cwd and every parent
      directory up to the filesystem root (loader/project_discovery.rs
@@ -2041,6 +2160,12 @@ let load options =
                       ~trusted_provider_env_keys:broker_provider_env_keys
                       config
                   in
+                  (* Upstream sanitizes before resolve_layer_paths
+                     (discover_project_layers ->
+                     load_project_layers), so a denylisted key's
+                     invalid value cannot block path resolution
+                     for the surviving keys. *)
+                  let config = resolve_layer_paths dot_codex config in
                   if trusted && ignored_keys <> [] then
                     project_warnings :=
                       Printf.sprintf
@@ -2077,11 +2202,7 @@ let load options =
                  | Ok None -> make (T.Table []) true
                  | Ok (Some contents) -> (
                      match parse_layer ~path:file contents with
-                     | Ok value ->
-                         make
-                           (resolve_layer_paths
-                              (Filename.dirname file) value)
-                           true
+                     | Ok value -> make value true
                      | Error e ->
                          if trusted then Error e
                          else make (T.Table []) false))
@@ -2308,7 +2429,32 @@ let load options =
       Error
         (record_load_error
            (D.load_error_of_decode ~path:e.path ~message:e.message))
-  | Ok config -> (
+  | Ok config ->
+      (* Final ConfigToml decode runs under an AbsolutePathBufGuard
+         rooted at codex_home (core/src/config/mod.rs), so any
+         writable_roots still relative after layer resolution
+         (e.g. from a layer whose typed round trip failed and was
+         rescued by a higher override) resolve against codex_home,
+         never against the process cwd. *)
+      let config =
+        match config.sandbox_workspace_write with
+        | None -> config
+        | Some write ->
+            {
+              config with
+              sandbox_workspace_write =
+                Some
+                  {
+                    write with
+                    writable_roots =
+                      List.map
+                        (resolve_absolute_path
+                           ~base_dir:options.codex_home)
+                        write.writable_roots;
+                  };
+            }
+      in
+      (
       match
         match validate_client_config config with
         | Error _ as e -> e
@@ -2326,6 +2472,8 @@ let load options =
               constrained;
               project_trust = derived_project_trust;
               project_trust_key = derived_project_trust_key;
+              ignore_user_and_project_exec_policy_rules =
+                options.ignore_user_and_project_exec_policy_rules;
             })
 
 

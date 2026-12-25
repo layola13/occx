@@ -100,6 +100,21 @@ let hooks_config_folder layer =
 
 let is_disabled layer = layer.disabled_reason <> None
 
+(* config_folder (state.rs ConfigLayerEntry): the folder whose
+   rules/*.rules files join exec-policy loading.  Packaged
+   defaults, MDM, enterprise-managed, session flags and legacy
+   managed layers contribute none. *)
+let config_folder layer =
+  match layer.name with
+  | Packaged_defaults _ | Mdm _ | Enterprise_managed _ | Session_flags
+  | Legacy_managed_config_toml_from_file _
+  | Legacy_managed_config_toml_from_mdm ->
+      None
+  | System { file } | User { file; _ } ->
+      let parent = Filename.dirname file in
+      if parent = file then None else Some parent
+  | Project { dot_codex_folder } -> Some dot_codex_folder
+
 (* Insert keeping ascending precedence order (loader/mod.rs
    insert_layer_by_precedence). *)
 let insert_layer_by_precedence layers layer =

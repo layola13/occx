@@ -291,6 +291,58 @@ let resolve_profile entries profile_name parent_profile =
       | [] -> Error (Undefined_profile { profile_name })
       | root :: rest ->
           (* profiles is root-first already (pushed child..root, consed) *)
+          (* merge_permission_profiles (permissions_toml.rs): the
+             parent's description/extends are cleared before each
+             merge, so the result keeps the selected profile's
+             declaration metadata (description and extends); when
+             both sides declare network domains, domain keys are
+             normalize_host-ed first so a child entry overrides a
+             differently-spelled parent entry for the same host. *)
+          let normalize_domains raw =
+            match T.get_path [ "network"; "domains" ] raw with
+            | Some (T.Table domains) ->
+                let normalized =
+                  List.fold_left
+                    (fun acc (pattern, permission) ->
+                      let pattern =
+                        Codex_config_merge.normalize_host pattern
+                      in
+                      if List.mem_assoc pattern acc then
+                        List.map
+                          (fun (k, v) ->
+                            if k = pattern then (k, permission)
+                            else (k, v))
+                          acc
+                      else acc @ [ (pattern, permission) ])
+                    [] domains
+                in
+                (match raw with
+                | T.Table fields ->
+                    T.Table
+                      (List.map
+                         (fun (k, v) ->
+                           if k <> "network" then (k, v)
+                           else
+                             match v with
+                             | T.Table network ->
+                                 ( k,
+                                   T.Table
+                                     (List.map
+                                        (fun (nk, nv) ->
+                                          if nk = "domains" then
+                                            (nk, T.Table normalized)
+                                          else (nk, nv))
+                                        network) )
+                             | other -> (k, other))
+                         fields)
+                | other -> other)
+            | _ -> raw
+          in
+          let has_domains raw =
+            match T.get_path [ "network"; "domains" ] raw with
+            | Some (T.Table _) -> true
+            | _ -> false
+          in
           let merged_raw =
             List.fold_left
               (fun acc profile ->
@@ -304,11 +356,17 @@ let resolve_profile entries profile_name parent_profile =
                            fields)
                   | other -> other
                 in
-                Codex_config_merge.merge_toml_values parent_raw profile.raw)
+                let parent_raw, child_raw =
+                  if has_domains parent_raw && has_domains profile.raw
+                  then
+                    (normalize_domains parent_raw, normalize_domains profile.raw)
+                  else (parent_raw, profile.raw)
+                in
+                Codex_config_merge.merge_toml_values parent_raw child_raw)
               root.raw rest
           in
           (match decode_profile merged_raw with
-          | Ok p -> Ok { p with extends = None }
+          | Ok p -> Ok p
           | Error e -> Error (Undefined_profile { profile_name = e })))
 
 (* network domain helpers *)
