@@ -189,6 +189,55 @@ let () =
            (List.length lines))
         false);
 
+  (* deepening35 production: additionalContext name validation
+     rejects turn/start before any turn is started (experimental
+     session, since additionalContext is experimental-gated) *)
+  (let session35 = S.create_session test_config in
+   ignore
+     (feed session35
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest35","version":"0.1"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["thread/started"]}}}|});
+   ignore (feed session35 {|{"method":"initialized"}|});
+   let thread35 =
+     match
+       feed session35
+         {|{"id":2,"method":"thread/start","params":{"cwd":"/tmp"}}|}
+     with
+     | [ line ] ->
+         let result = Option.get (J.find "result" (parse_exn line)) in
+         let thread = Option.get (J.find "thread" result) in
+         Option.value (J.string_field "id" thread) ~default:""
+     | _ -> ""
+   in
+   check "deepening35 thread started" (thread35 <> "");
+   (match
+      feed session35
+        (Printf.sprintf
+           {|{"id":65,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"inspect tab"}],"additionalContext":{"custom_source":{"kind":"untrusted","value":"source value","name":"agent.browser"}}}}|}
+           thread35)
+    with
+   | [ line ] ->
+       let error = Option.get (J.find "error" (parse_exn line)) in
+       check_eq "additionalContext bad name code" "-32600"
+         (match J.find "code" error with
+         | Some (J.Number n) -> n
+         | _ -> "?");
+       check_eq "additionalContext bad name wording"
+         "additional context name must match [a-z][a-z0-9_]{0,63}"
+         (Option.value (J.string_field "message" error) ~default:"?")
+   | _ -> check "additionalContext rejection single" false);
+   match
+     feed session35
+       (Printf.sprintf
+          {|{"id":66,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"rejected input"}],"additionalContext":{"application":{"kind":"application","value":"rejected context","name":"browser"}}}}|}
+          thread35)
+   with
+   | [ line ] ->
+       let error = Option.get (J.find "error" (parse_exn line)) in
+       check_eq "additionalContext application name wording"
+         "additional context name is only supported for untrusted context"
+         (Option.value (J.string_field "message" error) ~default:"?")
+   | _ -> check "additionalContext application rejection single" false);
+
   (* turn/start -> turn/started notification + response *)
   let turn_id = ref "" in
   (match
@@ -3795,7 +3844,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1882 && V.blocked_count = 1537
+     (V.consistent_count = 1931 && V.blocked_count = 1488
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -21008,6 +21057,400 @@ for line in sys.stdin:
          = Some
              "`experimentalDisablePredictionMcp` requires \
               `experimentalPredictionMode: true`"));
+
+  (* deepening round 35: turn input / client metadata core *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_turn_input_client_metadata_semantics
+   in
+   check_eq "deepening35 modules transcribed" "14"
+     (string_of_int (List.length T.transcribed_modules));
+   check "additional context name validation shapes"
+     (let entry name =
+        { T.value = "v"; T.kind = T.Untrusted; T.name }
+      in
+      T.validate_context_entry (entry (Some "browser")) = Ok ()
+      && T.validate_context_entry (entry (Some "a")) = Ok ()
+      && T.validate_context_entry (entry (Some "browser_2")) = Ok ()
+      && T.validate_context_entry
+           (entry (Some (String.make 64 'a')))
+         = Ok ()
+      && T.validate_context_entry (entry None) = Ok ()
+      && T.validate_context_entry (entry (Some "agent.browser"))
+         = Error
+             "additional context name must match [a-z][a-z0-9_]{0,63}"
+      && T.validate_context_entry
+           (entry (Some (String.make 65 'a')))
+         = Error
+             "additional context name must match [a-z][a-z0-9_]{0,63}");
+   check "additional context application name rejected first"
+     (T.validate_context_entry
+        { T.value = "v"; T.kind = T.Application;
+          T.name = Some "browser" }
+      = Error
+          "additional context name is only supported for untrusted \
+           context"
+      && T.validate_context_map
+           [
+             ( "b",
+               { T.value = "v"; T.kind = T.Untrusted;
+                 T.name = Some "Bad" } );
+             ( "a",
+               { T.value = "v"; T.kind = T.Application;
+                 T.name = Some "browser" } );
+           ]
+         = Error
+             "additional context name is only supported for \
+              untrusted context");
+   check "additional context keep replace clear"
+     (let cur =
+        [ ("k", { T.value = "v"; T.kind = T.Untrusted; T.name = None }) ]
+      in
+      T.apply_context_update ~current:cur T.Keep = cur
+      && T.apply_context_update ~current:cur (T.Replace []) = []
+      && T.context_history_retained_after_clear);
+   check "additional context tool output rendering"
+     ((match
+         T.render_context_entry ~tool_outputs:true ~key:"custom_source"
+           { T.value = "source value"; T.kind = T.Untrusted;
+             T.name = Some "browser" }
+       with
+      | T.Tool_output
+          { output_name; output_namespace; output_text;
+            output_call_id } ->
+          output_name = "browser" && output_namespace = "agent"
+          && output_text = "source value" && output_call_id = None
+      | T.Context_message _ -> false)
+      && (match
+            T.render_context_entry ~tool_outputs:true
+              ~key:"custom_source"
+              { T.value = "source value"; T.kind = T.Untrusted;
+                T.name = None }
+          with
+         | T.Tool_output { output_name; _ } ->
+             output_name = "custom_source"
+         | T.Context_message _ -> false));
+   check "additional context legacy message rendering"
+     ((match
+         T.render_context_entry ~tool_outputs:false
+           ~key:"custom_source"
+           { T.value = "source value"; T.kind = T.Untrusted;
+             T.name = Some "browser" }
+       with
+      | T.Context_message { message_role; message_text } ->
+          message_role = "user" && message_text
+             = "<external_custom_source>source value</external_custom_source>"
+      | T.Tool_output _ -> false)
+      && (match
+            T.render_context_entry ~tool_outputs:true
+              ~key:"application"
+              { T.value = "ctx"; T.kind = T.Application; T.name = None }
+          with
+         | T.Context_message { message_role; message_text } ->
+             message_role = "developer"
+             && message_text = "<application>ctx</application>"
+         | T.Tool_output _ -> false));
+   check "derived tool name from unnamed source key"
+     (T.tool_name_from_key "Browser Tab/\t\195\169-_2"
+      = "Browser_Tab_2"
+      && T.tool_name_from_key "Browser_Tab_2" = "Browser_Tab_2"
+      && T.tool_name_from_key ("!" ^ String.make 128 'A' ^ "z")
+         = String.make 128 'A'
+      && T.tool_name_from_key "!?" = "untrusted_content");
+   check "additional context selection getter and injected keys"
+     (let part getter injected =
+        T.partition_context_keys ~getter_enabled:getter
+          ~injected_keys:injected [ "automation_run" ]
+      in
+      part false None = ([ "automation_run" ], [])
+      && part true None = ([], [ "automation_run" ])
+      && part true (Some []) = ([], [ "automation_run" ])
+      && part true (Some [ "automation_run" ])
+         = ([ "automation_run" ], [])
+      && not T.deferred_index_can_defer);
+   check "deferred world state index entry"
+     ((match
+        T.deferred_index_entry [ "automation_run"; "automation_run" ]
+      with
+     | Some (key, entry) ->
+         key = "deferred_world_state_keys"
+         && entry.T.value = "{\"keys\":[\"automation_run\"]}"
+         && entry.T.kind = T.Untrusted
+         && (match
+               T.render_context_entry ~tool_outputs:true ~key entry
+             with
+            | T.Tool_output { output_name; output_namespace; _ } ->
+                output_name = "deferred_world_state_keys"
+                && output_namespace = "agent"
+            | T.Context_message _ -> false)
+     | None -> false)
+      && T.deferred_index_entry [] = None);
+   check "scheduled prompt record each run and preview"
+     (let text =
+        "Automation: Project report\nAutomation ID: project-report\n\
+         Automation memory: /automations/project-report/memory.md\n\
+         Last run: never\n\nCheck the project."
+      in
+      let entries =
+        [
+          ( "automation_run",
+            { T.value = text; T.kind = T.Untrusted;
+              T.name = Some "automation_run" } );
+          ( "browser_tabs",
+            { T.value = "Project page"; T.kind = T.Untrusted;
+              T.name = Some "browser_tabs" } );
+        ]
+      in
+      (match
+         T.scheduled_prompt_record ~input_empty:true
+           ~source:"automation_run" entries
+       with
+      | Some record ->
+          record.T.record_name = "automation_run"
+          && record.T.record_namespace = "agent"
+          && record.T.record_output = text
+          && record.T.record_kind = "automation"
+          && not record.T.record_is_steer
+      | None -> false)
+      && T.scheduled_prompt_record ~input_empty:false
+           ~source:"automation_run" entries
+         = None
+      && T.scheduled_prompt_preview text = "Check the project.");
+   check "tool call metadata stripped from raw notification"
+     (T.public_passthrough_fields
+        [ "turn_id"; "executed_tool_calls"; "tool_calls_complete";
+          "cell_id" ]
+      = [ "turn_id" ]
+      && T.model_follow_up_keeps_executed_calls
+      && T.captured_tool_result_metadata ~analytics_enabled:None
+      && T.captured_tool_result_metadata
+           ~analytics_enabled:(Some true)
+      && not
+           (T.captured_tool_result_metadata
+              ~analytics_enabled:(Some false)));
+   check "raw response usage amount verbatim and exclude header"
+     (T.usage_amount ~upstream_metadata_amount:None = None
+      && T.usage_amount ~upstream_metadata_amount:(Some "0")
+         = Some "0"
+      && T.usage_amount
+           ~upstream_metadata_amount:
+             (Some "0.12345678901234567890")
+         = Some "0.12345678901234567890"
+      && T.x_codex_exclude ~retain_usage_attribution:true = "tools"
+      && T.x_codex_exclude ~retain_usage_attribution:false
+         = "tools,usage.attribution"
+      && T.retain_usage_attribution ~experimental_raw_events:true
+      && not (T.retain_usage_attribution ~experimental_raw_events:false));
+   check "personality override reported base instructions kept"
+     (T.personality_override_report ~first:T.Pragmatic
+        ~next:T.Friendly
+      = T.Friendly
+      && T.personality_override_report ~first:T.Friendly
+           ~next:T.Pragmatic
+         = T.Pragmatic
+      && T.personality_override_report ~first:T.Friendly
+           ~next:T.Personality_none
+         = T.Personality_none
+      && T.personality_wire T.Personality_none = "none"
+      && T.personality_override_preserves_base_instructions);
+   check "originator header defaults to client name"
+     (T.originator_header ~service_name:None
+        ~client_name:"codex-test-originator"
+      = Some "codex-test-originator");
+   check "direct input rejected only v2 thread spawn subagent"
+     (T.direct_input_rejection ~uses_v2_runtime:true
+        ~thread_spawn_subagent:true
+      = Some
+          ( -32600,
+            "direct app-server input is not allowed for multi-agent \
+             v2 sub-agents" )
+      && T.direct_input_rejection ~uses_v2_runtime:false
+           ~thread_spawn_subagent:true
+         = None
+      && T.direct_input_rejection ~uses_v2_runtime:true
+           ~thread_spawn_subagent:false
+         = None
+      && T.listed_can_accept_direct_input ~uses_v2_runtime:true
+           ~thread_spawn_subagent:true
+         = Some false
+      && List.length T.direct_input_guarded_methods = 17
+      && List.mem "turn/start" T.direct_input_guarded_methods
+      && List.mem "thread/goal/clear" T.direct_input_guarded_methods);
+   check "inject items agent mail exception"
+     (T.inject_items_allowed [ T.Agent_message ]
+      && not (T.inject_items_allowed [ T.Developer_message ])
+      && not
+           (T.inject_items_allowed
+              [ T.Agent_message; T.Developer_message ])
+      && not (T.inject_items_allowed [ T.Wrapped_item ]));
+   check "command execution process id launch failure"
+     (let started = T.command_started ~launched_process_id:None in
+      let completed =
+        T.command_completed ~launched_process_id:None
+          ~exit_code:None ~diagnostic:(Some "missing cwd")
+      in
+      started.T.process_id = None
+      && started.T.status = T.In_progress
+      && completed.T.process_id = started.T.process_id
+      && completed.T.status = T.Failed
+      && completed.T.exit_code = Some (-1)
+      && completed.T.duration_ms = Some 0
+      && (match completed.T.aggregated_output with
+         | Some output ->
+             String.length output > 38
+             && String.sub output 0 38
+                = "Failed to create unified exec process:"
+         | None -> false));
+   check "command execution process id success agrees"
+     (let started =
+        T.command_started ~launched_process_id:(Some "uexec-1")
+      in
+      let completed =
+        T.command_completed ~launched_process_id:(Some "uexec-1")
+          ~exit_code:(Some 0) ~diagnostic:None
+      in
+      started.T.process_id = completed.T.process_id
+      && completed.T.status = T.Completed
+      && completed.T.exit_code = Some 0);
+   check "trusted plugin attribution relative script path"
+     (T.plugin_attribution
+        ~plugin_id:"google-calendar@openai-api-curated"
+        ~plugin_root:"/home/plugins/cache/openai-api-curated/google-calendar/01234567"
+        ~script_path:
+          "/home/plugins/cache/openai-api-curated/google-calendar/01234567/scripts/run.sh"
+      = Some ("google-calendar@openai-api-curated", "scripts/run.sh")
+      && T.plugin_script_path ~plugin_root:"/root"
+           ~script_path:"/elsewhere/run.sh"
+         = None);
+   check "client metadata reserved keys filtered"
+     (T.filter_extra_metadata
+        [
+          ("parent_response_id", "client-correlation");
+          ("fiber_run_id", "fiber-start-123");
+          ("origin", "gaas");
+          ("context_window_id", "client-supplied");
+          ("turn_trigger", "client-supplied");
+          ("thread_id", "spoofed-thread");
+          ("turn_id", "spoofed-turn");
+        ]
+      = [
+          ("parent_response_id", "client-correlation");
+          ("fiber_run_id", "fiber-start-123");
+          ("origin", "gaas");
+        ]
+      && List.length T.reserved_metadata_keys = 41
+      && T.initial_window_number = 0
+      && T.turn_metadata_nested_key = "x-codex-turn-metadata"
+      && not (List.mem "parent_response_id" T.flat_client_metadata_keys));
+   check "client metadata replacement patch and dictation capture"
+     (let start =
+        {
+          T.replacement =
+            Some
+              [
+                ("fiber_run_id", "fiber-start-123");
+                ("codex_app_used_dictation", "false");
+                ("source", "snapshot-source");
+                ("start_only", "start-value");
+                ( "misalignment_override",
+                  "{\"review_target\":\"RB._~:-opaque\"}" );
+              ];
+          T.patch = Some [ ("source", "initial-source") ];
+        }
+      in
+      let used, start = T.take_dictation start in
+      let current = T.update_client_metadata ~current:[] start in
+      used = Some false
+      && List.assoc_opt "source" current = Some "initial-source"
+      && List.assoc_opt "codex_app_used_dictation" current = None
+      && List.assoc_opt "fiber_run_id" current
+         = Some "fiber-start-123");
+   check "client metadata steer patch keeps start only replacement drops"
+     (let current =
+        [
+          ("fiber_run_id", "fiber-start-123");
+          ("source", "initial-source");
+          ("start_only", "start-value");
+          ( "misalignment_override",
+            "{\"review_target\":\"RB._~:-opaque\"}" );
+        ]
+      in
+      let steer =
+        [
+          ("fiber_run_id", "fiber-steer-456");
+          ("origin", "gaas");
+          ("source", "steer-source");
+          ("misalignment_override", "{\"review_target\":\"RC\"}");
+        ]
+      in
+      let patched =
+        T.update_client_metadata ~current
+          { T.replacement = None; T.patch = Some steer }
+      in
+      let replaced =
+        T.update_client_metadata ~current
+          { T.replacement = Some steer; T.patch = None }
+      in
+      List.assoc_opt "start_only" patched = Some "start-value"
+      && List.assoc_opt "start_only" replaced = None
+      && List.assoc_opt "source" patched = Some "steer-source"
+      && List.assoc_opt "origin" replaced = Some "gaas"
+      && List.assoc_opt "misalignment_override" patched
+         = Some "{\"review_target\":\"RB._~:-opaque\"}"
+      && List.assoc_opt "misalignment_override" replaced
+         = Some "{\"review_target\":\"RB._~:-opaque\"}"
+      && T.analytics_turn_source patched = Some "steer-source");
+   check "subagent inherits spawn metadata without routing intent"
+     (T.client_metadata_for_child
+        [
+          ("cost_center", "before");
+          ("parent_response_id", "root-only");
+          ("mcp_request_meta", "{\"selected_connector_ids\":[]}");
+          ("misalignment_override", "{\"review_target\":\"root-only\"}");
+        ]
+      = [ ("cost_center", "before") ]
+      && T.spawn_parent_turn_id ~spawning_turn_id:"turn-1" = "turn-1");
+   check "lineage fields fork review subagent"
+     (T.lineage_fields (T.Fork_lineage "source-1")
+      = [ ("forked_from_thread_id", "source-1") ]
+      && T.lineage_fields (T.Review_lineage "thread-1")
+         = [ ("parent_thread_id", "thread-1") ]
+      && T.subagent_header (T.Review_lineage "thread-1")
+         = Some "review"
+      && T.lineage_fields
+           (T.Subagent_lineage ("parent-1", "guardian"))
+         = [ ("parent_thread_id", "parent-1");
+             ("subagent_kind", "guardian") ]
+      && T.clear_forked_from_when_parent
+           [ ("parent_thread_id", "p"); ("forked_from_thread_id", "f") ]
+         = [ ("parent_thread_id", "p") ]);
+   check "workspace kind inference tui project assignment"
+     (T.infer_workspace_kind ~client_name:(Some "codex-tui")
+        ~has_client_user_message_id:true ~assigned_to_project:true
+      = Some "project"
+      && T.infer_workspace_kind ~client_name:(Some "codex-tui")
+           ~has_client_user_message_id:true
+           ~assigned_to_project:false
+         = Some "projectless"
+      && T.infer_workspace_kind ~client_name:(Some "codex-tui")
+           ~has_client_user_message_id:false
+           ~assigned_to_project:true
+         = None
+      && T.infer_workspace_kind ~client_name:(Some "other")
+           ~has_client_user_message_id:true
+           ~assigned_to_project:true
+         = None
+      && T.workspace_kind ~client_value:(Some "custom")
+           ~inferred:(Some "project")
+         = Some "custom");
+   check "extra metadata bounds and key shape"
+     (T.max_extra_metadata_entries = 16
+      && T.max_extra_metadata_key_bytes = 64
+      && T.max_extra_metadata_value_bytes = 128
+      && T.valid_extra_metadata_key "fiber_run_id"
+      && not (T.valid_extra_metadata_key "1bad")
+      && not (T.valid_extra_metadata_key "bad key")));
+
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

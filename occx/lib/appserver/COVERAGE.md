@@ -6079,3 +6079,49 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 24 new deepening34 pins; full appserver selftest
   885 checks, 0 failures (dune -j 2, unique build dir and TMPDIR
   under ~/workspace/.tmp-cache/appserver33).
+
+### Completeness deepening round 35 (turn input/client metadata; appserver round34 dispatch)
+
+- New `codex_appserver_turn_input_client_metadata_semantics.ml`
+  (738 lines): executable decision core for all 34 blocked
+  `app-server/tests/suite/v2/turn_start.rs` entries and all 15
+  blocked `client_metadata.rs` entries (both files now have no
+  blocked entries): additional-context name validation
+  (untrusted-only, `[a-z][a-z0-9_]{0,63}`, key-order first
+  failure), keep/replace/clear update, tool-output vs legacy
+  message rendering with derived tool names (space/charset/
+  128-cap/`untrusted_content`), getter + injected-keys deferral
+  selection with the `deferred_world_state_keys` index,
+  context-only scheduled-prompt record per run + header-stripped
+  preview; executed-tool-call metadata stripped from raw
+  notifications but kept in model follow-up/rollout, analytics
+  tri-state capture; raw usage amount verbatim + breakdown
+  defaults and `x-codex-exclude` attribution retention;
+  personality override reporting with base instructions kept;
+  originator defaulting to the initialize client name;
+  direct-input rejection for multi-agent-v2 thread-spawn
+  subagents (17 guarded methods, agent-mail inject exception,
+  `canAcceptDirectInput=false`); command process-id presence/
+  launch-failure shape and trusted plugin id + relative
+  scriptPath; client-metadata reserved-key filtering (41 keys),
+  replacement/patch merge with targeted misalignment
+  continuation survival, dictation capture/removal, child spawn
+  inheritance without routing intent, fork/review/subagent
+  lineage fields, codex-tui workspace-kind inference. Live
+  model/process/MCP/websocket execution stays behind these
+  decisions. ococ overlap (JSON framing) registered only.
+- Production deviation fixed in `codex_server.ml`: turn/start
+  and turn/steer accepted any `additionalContext`; upstream
+  validates entries before turn state/MCP policy changes, now
+  enforced with verbatim errors at -32600 (named application
+  entry, malformed untrusted name), pinned by production feed
+  checks.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,882 consistent / 1,537 blocked -> 1,931 consistent / 1,488
+  blocked (34 turn_start + 15 client_metadata entries blocked ->
+  consistent, 0 real differences).
+- Selftest: 30 new deepening35 pins; full appserver selftest
+  915 checks, 0 failures (dune -j 2, unique build dir
+  and TMPDIR under ~/workspace/.tmp-cache/appserver34).

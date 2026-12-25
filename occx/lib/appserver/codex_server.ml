@@ -2210,6 +2210,45 @@ let execute_turn session thread input_json client_turn_id
             model_warnings,
             started @ hook_messages @ item_messages @ completion )
 
+
+(* additionalContext validation (turn_processor.rs +
+   protocol AdditionalContextEntry::validate, deepening35):
+   entries are validated in key order before any turn state or
+   MCP policy changes; a named application entry or a name
+   outside [a-z][a-z0-9_]{0,63} rejects the whole request with
+   the verbatim upstream message at -32600. *)
+let additional_context_error params =
+  let module T =
+    Codex_appserver_turn_input_client_metadata_semantics
+  in
+  match params with
+  | None -> None
+  | Some json -> (
+      match J.find "additionalContext" json with
+      | None | Some J.Null -> None
+      | Some (J.Object fields) ->
+          let entries =
+            List.map
+              (fun (key, entry) ->
+                ( key,
+                  {
+                    T.value =
+                      Option.value (J.string_field "value" entry)
+                        ~default:"";
+                    T.kind =
+                      (if J.string_field "kind" entry
+                          = Some "application"
+                       then T.Application
+                       else T.Untrusted);
+                    T.name = J.string_field "name" entry;
+                  } ))
+              fields
+          in
+          (match T.validate_context_map entries with
+          | Ok () -> None
+          | Error message -> Some message)
+      | Some _ -> None)
+
 let handle_turn_start session id params =
   match P.turn_start_params_of_json params with
   | Error err ->
@@ -2217,6 +2256,13 @@ let handle_turn_start session id params =
   | Ok p -> (
       match loaded_thread session p.P.thread_id with
       | None -> thread_not_found id p.P.thread_id
+      | Some _thread when additional_context_error params <> None ->
+          [
+            respond_error id
+              (R.invalid_request
+                 (Option.value (additional_context_error params)
+                    ~default:""));
+          ]
       | Some _thread
         when environment_request_error session
                (match params with
@@ -2277,6 +2323,13 @@ let handle_turn_steer session id params =
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
       match loaded_thread session p.P.thread_id with
+      | Some _thread when additional_context_error params <> None ->
+          [
+            respond_error id
+              (R.invalid_request
+                 (Option.value (additional_context_error params)
+                    ~default:""));
+          ]
       | Some thread -> (
           match thread.Store.active_turn_id with
           | Some active when active = p.P.expected_turn_id ->

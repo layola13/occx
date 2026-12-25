@@ -369,3 +369,18 @@ modules stay 0, all 300 inventory modules stay Partial, census
 verdicts advance 1,826 consistent / 1,593 blocked -> 1,882
 consistent / 1,537 blocked (56 blocked -> consistent, 0 real
 differences).
+Deepening round 35 (turn input, client metadata): executable
+decision core for all 34 blocked turn_start.rs and all 15
+blocked client_metadata.rs entries in
+`codex_appserver_turn_input_client_metadata_semantics.ml`
+(additional-context validation/rendering/deferral selection,
+scheduled-prompt records, tool-call metadata stripping, raw
+usage amount + x-codex-exclude, personality override,
+originator, direct-input rejection for v2 subagents, command
+process-id/plugin attribution, client-metadata reserved-key
+filtering, replacement/patch/dictation capture, child spawn
+inheritance, lineage and workspace-kind inference); generic-note
+modules stay 0, all 300 inventory modules stay Partial, census
+verdicts advance 1,882 consistent / 1,537 blocked -> 1,931
+consistent / 1,488 blocked (49 blocked -> consistent, 0 real
+differences).
