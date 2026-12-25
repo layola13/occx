@@ -1,5 +1,141 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 42 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async
+move] blocks 417 round 35, success-constructor
+returns 463 round 36, empty returns 541 round 37,
+error-constructor returns 619 round 38, plain-value
+returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482
+round 40, let-match bindings 532 round 41, 57,961
+remaining); this round bodies the next coherent
+family, the let conditional/block bindings
+[let <pattern> = if <condition> { .. } else { .. };]
+and [let <pattern> = { .. };] -- the block-headed
+value-selection partition of the [let] primary lens,
+where the bound value is produced by a conditional
+expression or a bare block (the [match]-headed
+sibling was bodied in round 41) -- 514 occurrences
+(if-headed 440, block-headed 74).  Masked census as
+in round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim excerpts;
+636 files), with one masking correction: a hashless
+raw string [r".."] (and [br".."]) is now masked as a
+raw string instead of an escaped string, which had
+let one [r"C:\"] in execpolicy tests swallow the
+following code.  Census checks reproduce round 30's
+[matches!] 703, [while] 117, [loop] 101, [.await]
+6,995, [?] 5,795, [break] 135, [continue] 304 and
+unsafe blocks 48 exactly, and [let] recounts 21,822,
+exactly the registered figure (round 41's mask had
+it one under); the same correction moves [if] to
+4,868, [return] to 2,198, [match] to 1,504 and the
+macro total to 13,406 over 70 distinct paths after
+the 3 [macro_rules!] definitions, each a few over
+the registered figure, so registered figures are
+kept for the lens arithmetic.  A let conditional/
+block occurrence is a [let] statement whose
+right-hand side head is the [if] keyword or an
+opening brace, whatever the pattern: plain
+identifier 442, tuple destructuring 41, [mut]
+identifier 16, type-ascribed identifier 14, struct
+destructuring 1; no constructor-pattern
+([Some]/[Ok]/[Err]) occurrence exists, so this
+family does not overlap the let-else family bodied
+in round 40, and its right-hand side head differs
+from round 41's [match], so no occurrence is
+deducted twice.  Every if-headed occurrence carries
+an [else] (a value-producing [if] must), 53 open
+with an [if let] condition (let-chains included),
+42 [else if] links join the chains: two-branch
+410, three-branch 25, four-branch 3, five-branch 1,
+ten-branch 1, plus the 74 single block bodies.
+Test-file 132, production-file 382; 17 of 18 crates
+carry any: core/tools 146, rmcp-client 134,
+codex-mcp 73, shell-command 36, code-mode-runtime
+31, core/unified_exec 29, git-utils 15,
+code-mode-host 13, ext/goal 9, code-mode-protocol
+8, code-mode 7, file-watcher 4, apply-patch 3,
+exec-server-protocol 2, file-search 2, execpolicy
+1, file-system 1; tools none.  Contexts (what
+immediately precedes the binding): after [;] 339,
+block head after [{] 121, after [}] 45, after a
+[#[cfg(..)]] attribute 9.  What follows the
+conditional/block: plain [;] 504, a method chain
+([.unwrap_or_else(..)], [.ok_or_else(..)] and kin)
+8, the try operator [?;] 2.  Conditions: 7 contain
+an [.await] suspension, 2 a [?] try operator; 11
+occurrences nest inside another such binding's
+branches and are counted as their own occurrences,
+as the census counts them.  Bodies: 23 single-line,
+spans total 6,214 lines, longest 112.  Verbatim
+full-text presence in prior body text
+(OCaml-escaped, whitespace-normalised): 30 of 514
+already present inside earlier bodies and re-bodied
+here so the cluster denominator closes.  This round
+bodies all 514 semantic 1:1 (source, line, end_line,
+kind, pattern_kind, context, terminator, binding
+text verbatim with whitespace outside string
+literals collapsed and comments dropped, since
+collapsing would let a line comment swallow the
+following code; shared core
+codex_body_let_conditional_semantics.ml (626)
+derives [pattern], [condition],
+[first_branch_block], [suffix], [branch_count],
+[else_if_count], [has_else], [is_if_let],
+[is_mutable] / [is_typed], [has_await] /
+[has_question_mark] on the condition, trying each
+candidate then-brace and accepting only a parse
+whose then/else chain plus suffix reaches the
+statement end; host effects via run's check
+callback):
+- codex_core_body_let_conditional_semantics.ml
+  (1754): core/tools + core/unified_exec 175
+  (test-file 23).
+- codex_mcp_body_let_conditional_semantics.ml (830):
+  codex-mcp 73 (test-file 8).
+- codex_rmcp_client_body_let_conditional_semantics.ml
+  (1153): rmcp-client 134 (test-file 68).
+- codex_tools_body_let_conditional_semantics.ml
+  (1276): remaining crates 132 (test-file 33;
+  shell-command 36, code-mode-runtime 31, git-utils
+  15, code-mode-host 13, ext/goal 9,
+  code-mode-protocol 8, code-mode 7, file-watcher 4,
+  apply-patch 3, exec-server-protocol 2, file-search
+  2, execpolicy 1, file-system 1).
+Recount after this round: [let <pattern> = if ..]
+and [let <pattern> = { .. }] absent 0 of 514; body
+primary-lens remaining 57,447 of 64,250 registered
+by lens (let 20,294 including the 334 other-pattern
+let-else bindings, macro 11,181, if 4,867, match
+1,502, for-loop 1,233, while 117, loop 101, return
+0, break 0, continue 0, [?] 5,795, [.await] 6,995,
+async block 302, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and the
+unpartitioned expression-statement layer from round
+30.  Note the macro remainder still contains the
+assert-family occurrences already bodied as test
+assertion steps in earlier rounds, not subtracted,
+since this census registers occurrences, not
+renamed-body equivalence; likewise the inner [let]/
+[if]/[.await]/[?] and other occurrences inside
+these 514 binding texts stay in their own lens
+remainders.  Sampled let-conditional decisions
+(plugin plural/separator/ending provenance note,
+brokered zsh [-lc] -> [-lfc] flag, incremental-tools
+[true]/[false] label) match the bodied texts and
+the corresponding production surfaces; no
+production deviation found this round.  ococ
+overlap: OCaml spells the conditional [let .. = if
+.. then .. else ..] with no branch braces and the
+block [let .. = begin .. end], and has no [if let]
+condition form; registered only, no replacement.
+Selftest +8 checks added (1,639 total).
+
 Completeness deepening round 41 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

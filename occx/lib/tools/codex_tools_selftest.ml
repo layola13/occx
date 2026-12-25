@@ -15664,6 +15664,143 @@ let () =
          && not (Body41.is_typed struct_occ)
      | _ -> false)
 
+module Body42 = Codex_tools.Codex_body_let_conditional_semantics
+module Body42_core =
+  Codex_tools.Codex_core_body_let_conditional_semantics
+module Body42_mcp = Codex_tools.Codex_mcp_body_let_conditional_semantics
+module Body42_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_conditional_semantics
+module Body42_tools =
+  Codex_tools.Codex_tools_body_let_conditional_semantics
+
+let body42_all =
+  Body42_core.all_occurrences @ Body42_mcp.all_occurrences
+  @ Body42_rmcp.all_occurrences @ Body42_tools.all_occurrences
+
+let () =
+  check "body42 let conditional/block bodied occurrences total 514"
+    (Body42_core.bodied_occurrences + Body42_mcp.bodied_occurrences
+     + Body42_rmcp.bodied_occurrences
+     + Body42_tools.bodied_occurrences = 514
+     && List.length body42_all = 514
+     && List.length Body42_core.all_occurrences = 175
+     && List.length Body42_mcp.all_occurrences = 73
+     && List.length Body42_rmcp.all_occurrences = 134
+     && List.length Body42_tools.all_occurrences = 132
+     && Body42.count_kind "if" body42_all = 440
+     && Body42.count_kind "block" body42_all = 74
+     && Body42.count_pattern_kind "ident" body42_all = 442
+     && Body42.count_pattern_kind "tuple" body42_all = 41
+     && Body42.count_pattern_kind "ident-mut" body42_all = 16
+     && Body42.count_pattern_kind "ident-typed" body42_all = 14
+     && Body42.count_pattern_kind "struct" body42_all = 1);
+  check "body42 context terminator totals"
+    (Body42.count_context "after-semicolon" body42_all = 339
+     && Body42.count_context "block-head" body42_all = 121
+     && Body42.count_context "after-close-brace" body42_all = 45
+     && Body42.count_context "after-attribute" body42_all = 9
+     && Body42.count_terminator "semicolon" body42_all = 504
+     && Body42.count_terminator "method-chain" body42_all = 8
+     && Body42.count_terminator "try-semicolon" body42_all = 2);
+  check "body42 branch else if-let pattern totals"
+    (Body42.total_branches body42_all = 996
+     && Body42.total_else_ifs body42_all = 42
+     && Body42.count_with_else body42_all = 440
+     && Body42.count_if_let body42_all = 53
+     && Body42.count_mutable body42_all = 19
+     && Body42.count_typed body42_all = 14
+     && Body42.count_test_source body42_all = 132
+     && Body42.count_single_line body42_all = 23);
+  check "body42 condition scan totals"
+    (Body42.count_with_await body42_all = 7
+     && Body42.count_with_question_mark body42_all = 2);
+  check "body42 plugin plural let-if semantics"
+    (match
+       Body42.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:1068
+         Body42_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let plural = if plugin_names.len() == 1 { \"\" } \
+            else { \"s\" };"
+         && Body42.pattern occ = "plural"
+         && Body42.condition occ = "plugin_names.len() == 1"
+         && Body42.suffix occ = ";"
+         && Body42.branch_count occ = 2
+         && Body42.has_else occ
+         && Body42.is_if occ
+         && Body42.is_ident occ
+         && Body42.is_single_line occ
+         && not (Body42.is_test_source occ)
+     | None -> false);
+  check "body42 brokered zsh flag and incremental tools label"
+    (match
+       ( Body42.find ~source:"core/src/tools/runtimes/mod.rs"
+           ~line:328 Body42_core.all_occurrences,
+         Body42.find ~source:"core/src/tools/router.rs" ~line:542
+           Body42_core.all_occurrences )
+     with
+     | Some flag_occ, Some label_occ ->
+         Body42.pattern flag_occ = "brokered_zsh_flag"
+         && Body42.condition flag_occ = "flag == \"-lc\""
+         && Body42.first_branch_block flag_occ = "{ \"-lfc\" }"
+         && Body42.pattern label_occ = "incremental_tools"
+         && Body42.condition label_occ = "incremental_tools"
+         && Body42.branch_count label_occ = 2
+         && Body42.run
+              ~check:(fun o -> Body42.count_kind "if" [ o ] = 1)
+              label_occ
+     | _ -> false);
+  check "body42 method-chain and try suffix let-if semantics"
+    (match
+       ( Body42.find
+           ~source:"code-mode-protocol/src/json_schema_types.rs"
+           ~line:313 Body42_tools.all_occurrences,
+         Body42.find ~source:"codex-mcp/src/agent_plugin_config.rs"
+           ~line:399 Body42_mcp.all_occurrences )
+     with
+     | Some type_occ, Some path_occ ->
+         type_occ.terminator = "method-chain"
+         && Body42.suffix type_occ
+            = ".unwrap_or_else(TypeExpression::unknown);"
+         && Body42.pattern type_occ = "referenced_type"
+         && Body42.condition type_occ
+            = "self.nested_schema_resource_depth > 0"
+         && path_occ.terminator = "try-semicolon"
+         && Body42.suffix path_occ = "?;"
+         && Body42.pattern path_occ = "absolute"
+         && Body42.condition path_occ = "path.is_absolute()"
+     | _ -> false);
+  check "body42 block lock scope struct pattern and ten-branch chain"
+    (match
+       ( Body42.find ~source:"code-mode-host/src/grpc/routing.rs"
+           ~line:61 Body42_tools.all_occurrences,
+         Body42.find ~source:"rmcp-client/src/perform_oauth_login.rs"
+           ~line:796 Body42_rmcp.all_occurrences,
+         Body42.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:493
+           Body42_mcp.all_occurrences )
+     with
+     | Some block_occ, Some struct_occ, Some chain_occ ->
+         Body42.is_block block_occ
+         && Body42.pattern block_occ = "abandoned"
+         && Body42.condition block_occ = ""
+         && Body42.branch_count block_occ = 1
+         && not (Body42.has_else block_occ)
+         && Body42.span_lines block_occ = 11
+         && Body42.is_struct struct_occ
+         && Body42.is_if_let struct_occ
+         && Body42.pattern struct_occ
+            = "PreparedOAuthLogin { oauth_state, \
+               authorization_server_issuer, redirect_uri, }"
+         && not (Body42.is_typed struct_occ)
+         && Body42.pattern chain_occ = "reason"
+         && Body42.condition chain_occ
+            = "*is_authentication_required"
+         && Body42.branch_count chain_occ = 10
+         && Body42.else_if_count chain_occ = 8
+         && Body42.has_else chain_occ
+     | _ -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
