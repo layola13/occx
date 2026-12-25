@@ -31462,6 +31462,447 @@ for line in sys.stdin:
    check "threadSection/delete second delete is not-found"
      (List.exists (contains69 "thread section not found:") deleted_again));
 
+
+  (* deepening round 70 (dispatch round 69): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); project/*
+     + thread/metadata/update projectId production arms
+     wired fail-closed with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_project_production_wiring_semantics
+   in
+   let contains70 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   check "deepening70 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 5);
+   let no_resolve _ = None in
+   check "project create validation order key, threads, name, roots"
+     (M.validate_create ~resolve:no_resolve ~name:"  " ~roots:[]
+        ~thread_ids:[] ~idempotency_key:""
+      = Error "idempotencyKey must not be empty"
+      && M.validate_create ~resolve:no_resolve ~name:"  " ~roots:[]
+           ~thread_ids:[ "t1"; "t1" ] ~idempotency_key:"k"
+         = Error "duplicate thread id: t1"
+      && M.validate_create ~resolve:no_resolve ~name:"  "
+           ~roots:[ "relative" ] ~thread_ids:[] ~idempotency_key:"k"
+         = Error "project name must not be empty"
+      && M.validate_create ~resolve:no_resolve ~name:"Work"
+           ~roots:[ "~/work" ] ~thread_ids:[] ~idempotency_key:"k"
+         = Error
+             "invalid project root: path is not absolute: ~/work"
+      && M.validate_create ~resolve:no_resolve ~name:"Work"
+           ~roots:[ "/a"; "/a" ] ~thread_ids:[] ~idempotency_key:"k"
+         = Error "duplicate project root: /a"
+      && M.validate_create
+           ~resolve:(fun _ -> Some "/real")
+           ~name:"Work" ~roots:[ "/link"; "/real" ] ~thread_ids:[]
+           ~idempotency_key:"k"
+         = Error "duplicate resolved project root: /real"
+      && M.validate_create ~resolve:no_resolve ~name:" Work "
+           ~roots:[ "/a" ] ~thread_ids:[ "t1" ]
+           ~idempotency_key:"k"
+         = Ok ("Work", [ "/a" ], [ "t1" ], "k"));
+   let uuid_a = "11111111-1111-7111-8111-111111111111" in
+   let uuid_b = "22222222-2222-7222-8222-222222222222" in
+   let uuid_c = "33333333-3333-7333-8333-333333333333" in
+   let rows =
+     [
+       { M.row_id = uuid_a; row_position = 0; row_recency_at_ms = None };
+       {
+         M.row_id = uuid_b;
+         row_position = 1;
+         row_recency_at_ms = Some 5000;
+       };
+       {
+         M.row_id = uuid_c;
+         row_position = 2;
+         row_recency_at_ms = Some 9000;
+       };
+     ]
+   in
+   let page_ids = function
+     | Ok (page, next) ->
+         (List.map (fun row -> row.M.row_id) page, next)
+     | Error _ -> ([], None)
+   in
+   check "project list paging, cursor binding, recency nulls last"
+     (M.resolve_sort ~sort_key:None
+        ~sort_direction:(Some M.Desc)
+      = Error "sortDirection requires sortKey"
+      && M.resolve_sort ~sort_key:(Some M.Recency_at)
+           ~sort_direction:None
+         = Ok (M.Recency_at, M.Desc)
+      && M.clamp_limit None = 25 && M.clamp_limit (Some 0) = 1
+      && M.clamp_limit (Some 500) = 100
+      && page_ids
+           (M.list_page ~sort_key:M.Position ~sort_direction:M.Asc
+              ~cursor:None ~limit:2 rows)
+         = ([ uuid_a; uuid_b ], Some ("1|" ^ uuid_b))
+      && page_ids
+           (M.list_page ~sort_key:M.Position ~sort_direction:M.Asc
+              ~cursor:(Some ("1|" ^ uuid_b)) ~limit:2 rows)
+         = ([ uuid_c ], None)
+      && page_ids
+           (M.list_page ~sort_key:M.Recency_at
+              ~sort_direction:M.Desc ~cursor:None ~limit:2 rows)
+         = ( [ uuid_c; uuid_b ],
+             Some ("v1|recencyAt|desc|5000|" ^ uuid_b) )
+      && page_ids
+           (M.list_page ~sort_key:M.Recency_at
+              ~sort_direction:M.Asc ~cursor:None ~limit:2 rows)
+         = ( [ uuid_b; uuid_c ],
+             Some ("v1|recencyAt|asc|9000|" ^ uuid_c) )
+      && page_ids
+           (M.list_page ~sort_key:M.Recency_at
+              ~sort_direction:M.Desc
+              ~cursor:(Some ("v1|recencyAt|desc|5000|" ^ uuid_b))
+              ~limit:2 rows)
+         = ([ uuid_a ], None)
+      && (match
+            M.list_page ~sort_key:M.Position ~sort_direction:M.Asc
+              ~cursor:
+                (Some ("v1|recencyAt|desc|5000|" ^ uuid_b))
+              ~limit:2 rows
+          with
+         | Error message -> message = M.invalid_cursor_message
+         | Ok _ -> false)
+      && (match
+            M.parse_cursor ~sort_key:M.Position
+              ~sort_direction:M.Asc "01|not-a-uuid"
+          with
+         | Error message -> message = M.invalid_cursor_message
+         | Ok _ -> false));
+   check "project move and assignment decisions fail closed"
+     (M.move_decision ~ids:[ "a"; "b"; "c" ] ~project_id:"c"
+        ~before_project_id:(Some "a")
+      = Ok (M.Moved, [ "c"; "a"; "b" ])
+      && M.move_decision ~ids:[ "a"; "b"; "c" ] ~project_id:"c"
+           ~before_project_id:None
+         = Ok (M.Unchanged, [ "a"; "b"; "c" ])
+      && M.move_decision ~ids:[ "a"; "b" ] ~project_id:"a"
+           ~before_project_id:(Some "a")
+         = Error "project a cannot be moved before itself"
+      && M.move_decision ~ids:[ "a"; "b" ] ~project_id:"a"
+           ~before_project_id:(Some "zzz")
+         = Error "before project not found: zzz"
+      && M.apply_assignment (Some "p1")
+           (M.assignment_of_param None)
+         = Some "p1"
+      && M.apply_assignment (Some "p1")
+           (M.assignment_of_param (Some ""))
+         = None
+      && M.apply_assignment None
+           (M.assignment_of_param (Some "p2"))
+         = Some "p2");
+   let home70 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest70-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home70 0o755 with Unix.Unix_error _ -> ());
+   let config70 = { S.default_config with codex_home = home70 } in
+   let session = S.create_session config70 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest70","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc70 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let extract70 field lines =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find field result with
+                     | Some obj -> J.string_field "id" obj
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None lines
+   in
+   let create70 id name key =
+     rpc70 id "project/create"
+       (Printf.sprintf
+          {|{"name":"%s","roots":[{"path":"%s"}],"idempotencyKey":"%s"}|}
+          name home70 key)
+   in
+   let created_a = create70 2 " Alpha " "key-a" in
+   let created_b = create70 3 "Beta" "key-b" in
+   let created_c = create70 4 "Gamma" "key-c" in
+   let pid_a = Option.value (extract70 "project" created_a) ~default:"" in
+   let pid_b = Option.value (extract70 "project" created_b) ~default:"" in
+   let pid_c = Option.value (extract70 "project" created_c) ~default:"" in
+   check "project/create trims name, recencyAt null without members"
+     (pid_a <> "" && pid_b <> "" && pid_c <> ""
+      && List.exists (contains70 {|"name":"Alpha"|}) created_a
+      && List.exists (contains70 {|"recencyAt":null|}) created_a);
+   let page1 = rpc70 5 "project/list" {|{"limit":2}|} in
+   let page2 =
+     rpc70 6 "project/list"
+       (Printf.sprintf {|{"limit":2,"cursor":"1|%s"}|} pid_b)
+   in
+   check "project/list limit pages with legacy position cursor"
+     (List.exists
+        (fun line ->
+          contains70 {|"name":"Alpha"|} line
+          && contains70 {|"name":"Beta"|} line
+          && contains70
+               (Printf.sprintf {|"nextCursor":"1|%s"|} pid_b)
+               line)
+        page1
+      && List.exists
+           (fun line ->
+             contains70 {|"name":"Gamma"|} line
+             && contains70 {|"nextCursor":null|} line)
+           page2);
+   let bad_cursor =
+     rpc70 7 "project/list" {|{"cursor":"garbage"}|}
+   in
+   let mismatched_cursor =
+     rpc70 8 "project/list"
+       (Printf.sprintf
+          {|{"cursor":"v1|recencyAt|desc|null|%s"}|} pid_a)
+   in
+   check "project/list rejects malformed and mismatched cursors -32602"
+     (List.exists
+        (fun line ->
+          contains70 {|"code":-32602|} line
+          && contains70 "invalid project cursor:" line)
+        bad_cursor
+      && List.exists (contains70 "invalid project cursor:")
+           mismatched_cursor);
+   let relative_root =
+     rpc70 9 "project/create"
+       {|{"name":"Work","roots":[{"path":"relative/work"}],"idempotencyKey":"key-rel"}|}
+   in
+   let duplicate_root =
+     rpc70 10 "project/create"
+       {|{"name":"Work","roots":[{"path":"/a"},{"path":"/a"}],"idempotencyKey":"key-dup"}|}
+   in
+   let empty_key_and_name =
+     rpc70 11 "project/create"
+       {|{"name":"  ","roots":[],"idempotencyKey":""}|}
+   in
+   check "project/create rejects relative/duplicate roots, key first"
+     (List.exists
+        (contains70
+           "invalid project root: path is not absolute: relative/work")
+        relative_root
+      && List.exists (contains70 "duplicate project root: /a")
+           duplicate_root
+      && List.exists (contains70 "idempotencyKey must not be empty")
+           empty_key_and_name);
+   let update_empty_name =
+     rpc70 12 "project/update"
+       (Printf.sprintf {|{"projectId":"%s","name":"  "}|} pid_a)
+   in
+   let update_unknown_empty_name =
+     rpc70 13 "project/update"
+       {|{"projectId":"nope","name":"  "}|}
+   in
+   let read_a =
+     rpc70 14 "project/read"
+       (Printf.sprintf {|{"projectId":"%s"}|} pid_a)
+   in
+   check "project/update empty name rejected before lookup, name kept"
+     (List.exists
+        (fun line ->
+          contains70 {|"code":-32602|} line
+          && contains70 "project name must not be empty" line)
+        update_empty_name
+      && List.exists (contains70 "project name must not be empty")
+           update_unknown_empty_name
+      && List.exists (contains70 {|"name":"Alpha"|}) read_a);
+   let update_same =
+     rpc70 15 "project/update"
+       (Printf.sprintf {|{"projectId":"%s","name":"Alpha"}|} pid_a)
+   in
+   let update_rename =
+     rpc70 16 "project/update"
+       (Printf.sprintf {|{"projectId":"%s","name":" Alpha Prime "}|}
+          pid_a)
+   in
+   check "project/update notifies only on actual change"
+     (not
+        (List.exists (contains70 "project/changed") update_same)
+      && List.exists
+           (fun line ->
+             contains70 "project/changed" line
+             && contains70 {|"changeType":"updated"|} line)
+           update_rename
+      && List.exists (contains70 {|"name":"Alpha Prime"|})
+           update_rename);
+   let move_c =
+     rpc70 17 "project/move"
+       (Printf.sprintf {|{"projectId":"%s","beforeProjectId":"%s"}|}
+          pid_c pid_a)
+   in
+   let list_after_move = rpc70 18 "project/list" {|{"limit":1}|} in
+   let move_noop =
+     rpc70 19 "project/move"
+       (Printf.sprintf {|{"projectId":"%s","beforeProjectId":"%s"}|}
+          pid_c pid_a)
+   in
+   check "project/move reorders and notifies, no-op stays silent"
+     (List.exists
+        (fun line ->
+          contains70 "project/changed" line
+          && contains70 {|"changeType":"updated"|} line)
+        move_c
+      && List.exists (contains70 {|"name":"Gamma"|}) list_after_move
+      && List.exists (contains70 {|"result":{}|}) move_noop
+      && not (List.exists (contains70 "project/changed") move_noop));
+   let move_self =
+     rpc70 20 "project/move"
+       (Printf.sprintf {|{"projectId":"%s","beforeProjectId":"%s"}|}
+          pid_a pid_a)
+   in
+   let move_unknown_anchor =
+     rpc70 21 "project/move"
+       (Printf.sprintf {|{"projectId":"%s","beforeProjectId":"nope"}|}
+          pid_a)
+   in
+   let move_unknown =
+     rpc70 22 "project/move" {|{"projectId":"nope"}|}
+   in
+   check "project/move rejects self, unknown anchor, unknown project"
+     (List.exists (contains70 "cannot be moved before itself")
+        move_self
+      && List.exists (contains70 "before project not found: nope")
+           move_unknown_anchor
+      && List.exists (contains70 "project not found: nope")
+           move_unknown);
+   let started =
+     rpc70 23 "thread/start" (Printf.sprintf {|{"cwd":"%s"}|} home70)
+   in
+   let tid =
+     Option.value (extract70 "thread" started) ~default:""
+   in
+   let import_dup =
+     rpc70 24 "project/import"
+       (Printf.sprintf
+          {|{"name":"Imported","roots":[],"threads":["%s","%s"],"idempotencyKey":"key-imp"}|}
+          tid tid)
+   in
+   let import_unknown =
+     rpc70 25 "project/import"
+       {|{"name":"Imported","roots":[],"threads":["nope"],"idempotencyKey":"key-imp"}|}
+   in
+   let imported =
+     rpc70 26 "project/import"
+       (Printf.sprintf
+          {|{"name":"Imported","roots":[],"threads":["%s"],"idempotencyKey":"key-imp"}|}
+          tid)
+   in
+   let pid_imp =
+     Option.value (extract70 "project" imported) ~default:""
+   in
+   let read_thread =
+     rpc70 27 "thread/read"
+       (Printf.sprintf {|{"threadId":"%s","includeTurns":false}|} tid)
+   in
+   let read_imported =
+     rpc70 28 "project/read"
+       (Printf.sprintf {|{"projectId":"%s"}|} pid_imp)
+   in
+   check "project/import validates threads, assigns, broadcasts, recency"
+     (tid <> "" && pid_imp <> ""
+      && List.exists (contains70 "duplicate thread id:") import_dup
+      && List.exists (contains70 "thread not found: nope")
+           import_unknown
+      && List.exists (contains70 "thread/project/updated") imported
+      && List.exists
+           (contains70
+              (Printf.sprintf {|"projectId":"%s"|} pid_imp))
+           read_thread
+      && not
+           (List.exists (contains70 {|"recencyAt":null|})
+              read_imported));
+   let import_replay =
+     rpc70 29 "project/import"
+       (Printf.sprintf
+          {|{"name":"Imported","roots":[],"threads":["%s"],"idempotencyKey":"key-imp"}|}
+          tid)
+   in
+   check "project/import replay is silent and returns same project"
+     (extract70 "project" import_replay = Some pid_imp
+      && not
+           (List.exists (contains70 "project/changed") import_replay)
+      && not
+           (List.exists (contains70 "thread/project/updated")
+              import_replay));
+   let metadata_clear =
+     rpc70 30 "thread/metadata/update"
+       (Printf.sprintf {|{"threadId":"%s","projectId":""}|} tid)
+   in
+   let metadata_assign =
+     rpc70 31 "thread/metadata/update"
+       (Printf.sprintf {|{"threadId":"%s","projectId":"%s"}|} tid
+          pid_a)
+   in
+   let metadata_assign_same =
+     rpc70 32 "thread/metadata/update"
+       (Printf.sprintf {|{"threadId":"%s","projectId":"%s"}|} tid
+          pid_a)
+   in
+   check "thread/metadata/update projectId clears, assigns, broadcasts"
+     (List.exists
+        (fun line ->
+          contains70 "thread/project/updated" line
+          && contains70 {|"projectId":null|} line)
+        metadata_clear
+      && List.exists
+           (fun line ->
+             contains70 "thread/project/updated" line
+             && contains70
+                  (Printf.sprintf {|"projectId":"%s"|} pid_a)
+                  line)
+           metadata_assign
+      && not
+           (List.exists (contains70 "thread/project/updated")
+              metadata_assign_same));
+   let deleted_a =
+     rpc70 33 "project/delete"
+       (Printf.sprintf {|{"projectId":"%s"}|} pid_a)
+   in
+   let read_thread_after_delete =
+     rpc70 34 "thread/read"
+       (Printf.sprintf {|{"threadId":"%s","includeTurns":false}|} tid)
+   in
+   let recreate_deleted_key = create70 35 "Alpha Again" "key-a" in
+   let delete_again =
+     rpc70 36 "project/delete"
+       (Printf.sprintf {|{"projectId":"%s"}|} pid_a)
+   in
+   check "project/delete unassigns, broadcasts null, tombstones key"
+     (List.exists
+        (fun line ->
+          contains70 "thread/project/updated" line
+          && contains70 {|"projectId":null|} line)
+        deleted_a
+      && List.exists (contains70 {|"projectId":null|})
+           read_thread_after_delete
+      && List.exists
+           (contains70
+              "idempotency key refers to deleted project: key-a")
+           recreate_deleted_key
+      && List.exists (contains70 "project not found:") delete_again));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

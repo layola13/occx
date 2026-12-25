@@ -7982,3 +7982,68 @@ one unrelated sigterm check flaked once and passed on rerun);
   not-found); full appserver selftest 1464 checks,
   0 failures (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver68).
+
+## Deepening round 70 (appserver round69 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+67+68+69+70).
+- Production wiring layer in
+  `codex_appserver_project_production_wiring_semantics.ml`:
+  the project/* arms answered fail-open while their
+  decision core sat unwired.  Fixed in codex_processors.ml
+  and codex_thread_store.ml: list honors sortKey/sortDirection
+  defaults (position asc, recencyAt desc with empty
+  projects last), limit default 25 clamped 1..=100, bound
+  cursors (legacy "position|uuid" for position/asc,
+  otherwise "v1|key|direction|value|uuid", 128-byte cap,
+  canonical integer/UUID anchors) with malformed or
+  sort-mismatched cursors rejected -32602, nextCursor
+  minted only when a further row remains, and recencyAt
+  computed from the newest non-archived member thread;
+  create/import validate in upstream order (idempotency
+  key, duplicate thread ids, name, roots) with
+  relative/tilde, duplicate and duplicate-resolved root
+  rejection (paths in the wording), import checks thread
+  existence ("thread not found: {id}"), assigns members
+  and broadcasts thread/project/updated, replays stay
+  silent and a deleted project's idempotency key rejects
+  instead of recreating; update validates name/roots
+  before the lookup (empty name no longer overwrites) and
+  notifies only on actual change; move actually reorders,
+  rejects self-move and unknown anchors -32602, notifies
+  updated only when moved and stays silent on a no-op;
+  delete unassigns active and archived members and
+  broadcasts thread/project/updated null for active ones;
+  thread/metadata/update projectId now assigns ("" clears,
+  absent/null preserves) with a change broadcast after the
+  response, and thread_json reports the stored projectId
+  instead of always null.  Live SQLite persistence and
+  fork-time project inheritance stay behind these
+  decisions.  ococ overlap (no app-server project surface)
+  registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 16 new deepening70 checks incl. production and
+  negative probes (validation order, cursor binding and
+  recency nulls-last paging, move/assignment decisions,
+  legacy-cursor list paging, malformed/mismatched cursor,
+  relative/duplicate roots, update-before-lookup and
+  change-only notify, move reorder/no-op/self/unknown,
+  import duplicate/unknown/assign/recency/replay,
+  metadata clear/assign/same, delete unassign/tombstone);
+  full appserver selftest 1480 checks, 0 failures
+  (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver69).

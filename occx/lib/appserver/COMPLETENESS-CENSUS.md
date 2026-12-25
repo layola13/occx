@@ -1372,3 +1372,32 @@ inventory modules stay Partial, census verdicts unchanged
 differences).  Live SQLite persistence, in-section position
 ordering and native windows/macOS arms stay behind these
 decisions.
+Deepening round 70 (blocked-arm re-audit + project
+production wiring; appserver round69 dispatch): re-audited
+the 14 blocked entries per arm against upstream cfg
+provenance; all stay blocked (13 windows / 1 macOS), none
+fake-converted, rescan criteria unchanged in the verdict
+registry (basis deepening66+67+68+69+70).  Next wiring
+layer: the project/* production arms in
+`codex_appserver_project_production_wiring_semantics.ml`
+-- list sort defaults (position asc / recencyAt desc,
+empty last) with limit clamp, bound cursor formats
+(legacy position|uuid, v1 key/direction/value/uuid) and
+malformed/mismatched cursor rejection, member recencyAt;
+create/import validation order (idempotency key,
+duplicate thread ids, name, roots) with relative/tilde,
+duplicate and duplicate-resolved root rejection, import
+thread existence/assignment/broadcasts and deleted-key
+tombstone; update validation before lookup with
+change-only notification; move reorder with self/unknown
+anchor rejection and silent no-op; delete member
+unassignment with active-thread null broadcasts; plus
+thread/metadata/update projectId tri-state assignment
+("" clears) with change broadcast and thread_json
+projectId.  Wired fail-closed in codex_processors.ml /
+codex_thread_store.ml with resident negative probes.
+Generic-note modules stay 0, all 300 inventory modules
+stay Partial, census verdicts unchanged 3,405 consistent
+/ 14 blocked (0 conversions, 0 real differences).  Live
+SQLite persistence, fork-time project inheritance and
+native windows/macOS arms stay behind these decisions.

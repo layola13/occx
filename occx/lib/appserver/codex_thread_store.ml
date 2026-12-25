@@ -86,6 +86,9 @@ type thread = {
   mutable section_id : string option;
   mutable section_name : string option;
   mutable section_appearance : (string option * string option) option;
+  (* StoredThread.project_id: assigned by project/import or
+     thread/metadata/update, cleared by "" or project/delete. *)
+  mutable project_id : string option;
   mutable metadata : (string * J.t) list;
   mutable settings : J.t option;
   mutable memory_mode : string;
@@ -279,6 +282,10 @@ type store = {
   mutable order : string list; (* creation order, newest last *)
   sections : (string, section) Hashtbl.t;
   projects : (string, project) Hashtbl.t;
+  (* Idempotency keys whose project was deleted: replaying
+     one rejects instead of recreating (state
+     project_idempotency_keys rows survive deletion). *)
+  mutable deleted_project_keys : string list;
   mutable next_id : int;
   mutable core : core_hook;
 }
@@ -298,6 +305,7 @@ let create () =
     order = [];
     sections;
     projects = Hashtbl.create 4;
+    deleted_project_keys = [];
     next_id = 0;
     core = no_core_hook;
   }
@@ -514,6 +522,7 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       section_id = None;
       section_name = None;
       section_appearance = None;
+      project_id = None;
       metadata = [];
       settings = None;
       memory_mode = "enabled";
@@ -803,7 +812,7 @@ let thread_json ~cli_version ?(include_turns = true)
               ]
         | None -> J.Null );
       ("sectionEnteredAt", J.Null);
-      ("projectId", J.Null);
+      ("projectId", J.opt_string thread.project_id);
       ("historyMode", J.String thread.history_mode);
       ("modelProvider", J.String thread.model_provider);
       ( "model",
@@ -1701,6 +1710,7 @@ let thread_of_rollout_lines lines : (thread, string) result =
               section_id = None;
               section_name = None;
               section_appearance = None;
+              project_id = None;
               metadata = [];
               settings = None;
               memory_mode = "enabled";
