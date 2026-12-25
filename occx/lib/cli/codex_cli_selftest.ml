@@ -3435,5 +3435,12 @@ let () =
         ok)
     (Live_test_helper_postfix_surface
      .live_helper_postfix_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper named entry surface: " ^ name)
+        ok)
+    (Live_test_helper_named_entry_surface
+     .live_helper_named_entry_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

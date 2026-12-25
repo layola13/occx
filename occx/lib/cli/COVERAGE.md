@@ -7589,3 +7589,109 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Operand heads, following tokens and counts only,
 no string or fixture values.
+
+## Completeness deepening round 50: live-test helper-body named-entry surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-49 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type and
+postfix-operator surfaces, but no round extracted the
+named entries the 141 helper fns themselves spell --
+every key: value pair inside their json! payloads and
+every field of their struct literals, each previously
+counted only as a shape or a field count of its own
+round's taxonomy (round 28 kept the json! constructed
+shape and first key, round 44 the struct literal
+fields:<n> count).  Independently re-extracted from
+upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included, attribute spans
+excluded; the fn census reconciles exactly 565 = 424
+cases + 141 helpers, the row set and order equal the
+round-20 Helper_fn set and the round-49 rows with
+async agreement): 296 entries in 30 helpers, the
+other 111 spelling no named entry in-body.  Async-led:
+20 of 55 async helpers carry 215 entries against 10
+of 86 sync carrying 81.  Domains integration 195/21,
+exec 75/6, support 20/2, doctor 6/1; 39 files define
+helpers, 18 carry entries; max 29 in
+configured_daybreak_exec, then
+respond_to_queue_request 26 and
+check_streamed_final_message 24 -- the three hold 79
+of the 296.  Json_entry 194 in 16 (integration 161,
+exec 33, support/doctor none; keys 102 distinct, 68
+singletons, id 14, name 12, source 9,
+enterprise_managed 8, config_toml 7, contents 5, 8
+camelCase protocol keys, dynamic:flag the sole
+computed key; values string 87, object 29, array 23,
+name: 16, bool: 10, macro: 8 with format 7, index: 6
+with request 5, field:issuer 4, neg-number: 3 the
+JSON-RPC error codes, number: 3, call:layer 2, null
+2, method:join 1), Struct_field 98 in 16 (exec 42,
+integration 30, support 20, doctor 6; explicit 68
+against shorthand 30, no struct-update spread;
+owners Self 25, ExecParams 11, Turn 10, AgentMessage
+9, RemoteAppServerConnectArgs/TerminalSize/
+MarketplaceConfigUpdate 8 each; explicit values none
+20, string 10, number: 9, path-call: 7, path: 6,
+name: 4, bool:/struct: 3 each, method:/borrow:array
+2 each, call:Some/macro:vec 1 each; subjects 75
+distinct, home/rows/cols 4 each), Pattern_field 4 in
+run_probe (the sole SpawnedProcess pattern: shorthand
+2, mut-shorthand 1, spread 1, no rename field
+anywhere).  27 helpers spell one kind, 3 both json
+and struct, none all three.  174 distinct subjects,
+id 17 the mode, 127 singletons; 86 distinct details,
+value:string 87 the mode; brace depth 1 holds 151, 2
+holds 79, 3 holds 29, 4 holds 16, 5 holds 20, 8 the
+one dynamic key, none at 0/6/7.  Deepened in
+codex_cli_live_test_helper_named_entry_surface
+(1,204 lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,777 + 22 = 1,799 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli50).  Goldens pin every key, field,
+owner and value-head shape, the exact round-20/
+round-49 row-set and order equality and async
+agreement, per-domain splits and depths.
+
+Recheck of rounds 28/39/44/46 against this extractor
+(registered, earlier rounds not rewritten): round
+28's 39 json! macros carry these 194 entries, its 36
+object first keys the depth-1 object entries' firsts
+and its object:dynamic:flag the dynamic:flag entry;
+round 44's 19 struct literals, 8 path struct variants
+and 1 struct pattern are the 28 owner spans here,
+their fields:<n> counts summing to the 98 struct
+fields plus 3 pattern fields, the pattern +spread the
+fourth Pattern_field; the 302 colon tokens of the 141
+bodies reconcile exactly as 193 json string keys + 68
+explicit struct fields + round 39's 34 let type
+ascriptions + round 46's 5 typed closure parameters +
+1 const ascription (MODEL_LABEL) + 1 dynamic json
+key.  The漏登记 is the named-entry layer itself: 296
+entries no round registered as a surface, in
+particular the 87 string-valued json entries, the 30
+shorthand struct fields and the 20 none-valued
+optional fields.  No production deviation found this
+round (test-only surface, no production cli code
+touched).  Remaining untranscribed cli surface: none
+known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper named-entry data is
+upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.  Key and
+field names, owner types, value-head forms and counts
+only, no string or fixture values.
