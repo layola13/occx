@@ -55,12 +55,14 @@ let home_directory_coverage =
 type io_error_kind =
   | Kind_not_found
   | Kind_invalid_input
+  | Kind_invalid_data
   | Kind_permission_denied
   | Kind_other
 
 let io_error_kind_to_string = function
   | Kind_not_found -> "NotFound"
   | Kind_invalid_input -> "InvalidInput"
+  | Kind_invalid_data -> "InvalidData"
   | Kind_permission_denied -> "PermissionDenied"
   | Kind_other -> "Other"
 

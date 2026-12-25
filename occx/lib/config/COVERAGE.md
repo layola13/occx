@@ -8168,3 +8168,84 @@ differ; serde_json Number Debug for exponent-range f64 follows
 ryu_format_finite rather than a fresh crate golden; async
 transport / OAuth session manager / production-loader timing
 stay with their owning tracks.
+
+## Completeness deepening round 47 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Two new config_test check names
+(263 total).  No new file.
+
+Cluster: head-tail buffer budgets/push_buffer matrix +
+background-command flags + blocking LRU core/runtime gate +
+SHA-1 padding boundaries + elapsed arms + OSS readiness
+order/kinds (utils/head-tail-buffer, utils/process,
+utils/cache, utils/elapsed, utils/oss; previously one shape
+pin each in config_test plus scan-module goldens).  Exact pins
+in two new checks (~128 assertion arms: head/tail budgets for
+MAX 0/1/2/7, odd-budget state and marker, chunked-vs-single
+equality, MAX 0/1 marker rendering with empty head, empty
+chunks, marker wording at 0/1/123456, derived Debug byte
+lists, nine push_buffer arms incl. empty destination,
+partial-head top-up, overflow displacing the old tail,
+full source tail displacing tail+overflow with combined
+omission accounting, MAX 1/0 push_buffer, CREATE_NO_WINDOW
+value/decision/retain composition; LRU put-return,
+peek-without-promote vs get-promote iter order, eviction,
+replace-at-capacity, pop/clear, unbounded and capacity-1,
+try_with_capacity 0/1, blocking insert/remove/clear returns,
+get_or_insert factory call counts across hit and eviction,
+get_or_try_insert error never cached, disabled-runtime arms
+for every operation incl. fresh with_mut cache per call,
+get_or_init call counts enabled/disabled and the exact
+eviction trace, SHA-1 at 55/56/64/119/1000-byte padding
+boundaries plus the 56-char vector and digest shape,
+elapsed boundaries 999/1000/1005/1015/1025/59995/119999ms,
+negative millis, secs/nanos truncation arms, OSS provider
+ids/default models case-sensitivity, ollama connect ->
+responses -> ensure order log, lmstudio order, unknown
+provider short-circuit with no ops called, missing-provider
+and missing-base_url kind/message per provider, and
+connect/responses/ensure error wrapping per stage).
+
+Production fix from the deepened pins:
+- ensure_oss_provider_ready reported a missing base_url as
+  InvalidInput; upstream utils/oss uses
+  io::ErrorKind::InvalidData (its unit test pins the kind),
+  so the shared io_error_kind gained Kind_invalid_data /
+  "InvalidData" and both the production arm and the scan
+  golden now use it.  Ollama still returns it bare, LM
+  Studio wrapped once as Other.
+
+ococ overlap registration (registration only, no linking):
+ococ lib carries its own SHA-1 (machine_link ws_accept_key,
+mcp_wiring sha1_hex) for different surfaces; no head/tail
+capped buffer, no CREATE_NO_WINDOW command policy, no
+runtime-gated blocking LRU and no OSS readiness gate.
+Nothing replaced; the transcribed SHA-1 stays.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 263, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: real Tokio runtime detection,
+block_in_place, mutex contention and concurrent same-key
+initialization waits stay modelled as state transitions;
+lmstudio/ollama HTTP readiness probes stay behind the
+injected ops; real Windows console allocation stays behind
+the background-command decision; VecDeque tail chunking is
+modelled by value; duplicate keys in a programmatically
+built raw table are not modeled as serde duplicate-field
+errors; the datetime Unexpected spelling follows the
+config-decode convention rather than a verified toml-crate
+probe; Windows-convention deny_read resolution stays with
+the supplied-facts modules; dirs::home_dir passwd fallback
+and the Windows "~\" expansion arm are platform capture;
+Windows WTF-8 OsStr Debug (unpaired surrogates) is platform
+capture; the grapheme-extend and general-category tables
+are Unicode 15.1.0 while the Rust std tables track their
+own Unicode versions; async transport / OAuth session
+manager / production-loader timing stay with their owning
+tracks.

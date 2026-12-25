@@ -702,7 +702,7 @@ let precomputed_actual_path_cache_buffer entry =
         && message_of
              (Cache.ensure_oss_provider_ready failing_ops "ollama"
                 no_base_url None)
-           = (Home.Kind_invalid_input,
+           = (Home.Kind_invalid_data,
               "oss provider must have a base_url")
         && message_of
              (Cache.ensure_oss_provider_ready failing_ops "lmstudio"

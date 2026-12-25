@@ -463,7 +463,7 @@ let ensure_oss_provider_ready ops provider_id provider model =
       | Some url -> Ok url
       | None ->
           Error
-            (Home.io_error Home.Kind_invalid_input
+            (Home.io_error Home.Kind_invalid_data
                "oss provider must have a base_url")
   in
   let wrap result =

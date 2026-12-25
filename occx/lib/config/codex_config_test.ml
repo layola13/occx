@@ -8866,5 +8866,381 @@ all "inv" (fun src -> err src = gateway_err)
          && inhibitor.S.windows_request_handle = None));
 
 
+  (* Round 47: head-tail buffer budgets/push_buffer matrix,
+     background-command flags, blocking LRU core + runtime
+     gate, SHA-1 padding boundaries, elapsed arms and OSS
+     readiness order/kinds, exact against utils/head-tail-
+     buffer, utils/process, utils/cache, utils/elapsed and
+     utils/oss. *)
+  check "head-tail budgets push-buffer + background command exact"
+    (let module B = CappedBuffer in
+     let mk max chunks =
+       let buffer = B.capped_buffer_new max in
+       List.iter (B.push_chunk buffer) chunks;
+       buffer
+     in
+     let state buffer =
+       ( B.buffer_to_bytes buffer,
+         B.retained_bytes buffer,
+         B.omitted_bytes buffer,
+         B.total_bytes buffer )
+     in
+     B.head_budget (B.capped_buffer_new 7) = 3
+     && B.tail_budget (B.capped_buffer_new 7) = 4
+     && B.head_budget (B.capped_buffer_new 0) = 0
+     && B.tail_budget (B.capped_buffer_new 0) = 0
+     && B.head_budget (B.capped_buffer_new 1) = 0
+     && B.tail_budget (B.capped_buffer_new 1) = 1
+     && B.head_budget (B.capped_buffer_new 2) = 1
+     && B.tail_budget (B.capped_buffer_new 2) = 1
+     && state (mk 7 [ "0123456789" ]) = ("0126789", 7, 3, 10)
+     && B.buffer_to_bytes_with_omission_marker
+          (mk 7 [ "0123456789" ])
+        = "012\n... 3 bytes omitted ...\n6789"
+     && B.capped_buffer_equal (mk 7 [ "0123456789" ])
+          (mk 7 [ "012"; "3456"; "789" ])
+     && state (mk 2 [ "abc" ]) = ("ac", 2, 1, 3)
+     && state (mk 3 [ "abcde" ]) = ("ade", 3, 2, 5)
+     && B.buffer_to_bytes_with_omission_marker (mk 0 [ "abc" ])
+        = "\n... 3 bytes omitted ...\n"
+     && B.buffer_to_bytes_with_omission_marker (mk 1 [ "abc" ])
+        = "\n... 2 bytes omitted ...\nc"
+     && state (mk 10 [ ""; "ab"; "" ]) = ("ab", 2, 0, 2)
+     && B.buffer_to_bytes_with_omission_marker (mk 10 [ "ab" ])
+        = "ab"
+     && B.format_output_omission_marker 0
+        = "... 0 bytes omitted ..."
+     && B.format_output_omission_marker 1
+        = "... 1 bytes omitted ..."
+     && B.format_output_omission_marker 123456
+        = "... 123456 bytes omitted ..."
+     && B.capped_buffer_debug (mk 10 [ "hi" ])
+        = "HeadTailBuffer { head: [104, 105], tail: [], \
+           omitted_bytes: 0 }"
+     && (let dest = mk 10 [] in
+         B.push_buffer dest (mk 10 [ "0123456789ab" ]);
+         state dest = ("01234789ab", 10, 2, 12))
+     && (let dest = mk 10 [ "012" ] in
+         B.push_buffer dest (mk 10 [ "abcde" ]);
+         state dest = ("012abcde", 8, 0, 8))
+     && (let dest = mk 10 [ "0123" ] in
+         B.push_buffer dest (mk 10 [ "abcde" ]);
+         state dest = ("0123abcde", 9, 0, 9))
+     && (let dest = mk 10 [ "0123456" ] in
+         B.push_buffer dest (mk 10 [ "abcde" ]);
+         state dest = ("01234abcde", 10, 2, 12))
+     && (let dest = mk 10 [ "0123456789" ] in
+         B.push_buffer dest (mk 10 [ "ABCDEFGHIJ" ]);
+         state dest = ("01234FGHIJ", 10, 10, 20))
+     && (let dest = mk 10 [ "0123456789ab" ] in
+         B.push_buffer dest (mk 10 [ "ABCDEFGHIJKL" ]);
+         state dest = ("01234HIJKL", 10, 14, 24))
+     && (let dest = mk 10 [ "0123456789" ] in
+         B.push_buffer dest (mk 10 [ "ab" ]);
+         state dest = ("01234789ab", 10, 2, 12))
+     && (let dest = mk 1 [ "a" ] in
+         B.push_buffer dest (mk 1 [ "bc" ]);
+         state dest = ("c", 1, 2, 3))
+     && (let dest = mk 0 [ "a" ] in
+         B.push_buffer dest (mk 0 [ "bc" ]);
+         state dest = ("", 0, 3, 3))
+     && B.create_no_window_flag = 134217728
+     && B.background_command_decision true "git"
+        = { B.command_program = "git";
+            B.command_creation_flags = Some 134217728 }
+     && B.background_command_decision false "git"
+        = { B.command_program = "git";
+            B.command_creation_flags = None }
+     && (B.background_command_decision true "").B.command_program
+        = ""
+     && B.retain_create_no_window 0x10 = 0x08000010
+     && B.retain_create_no_window B.create_no_window_flag
+        = B.create_no_window_flag
+     && B.retain_create_no_window 0 = B.create_no_window_flag);
+  check "blocking lru sha1 elapsed oss exact"
+    (let module C = BlockingCache in
+     let err kind message = HomeDir.io_error kind message in
+     let err_shape result =
+       match result with
+       | Ok () -> ("Ok", "")
+       | Error e ->
+           (HomeDir.io_error_kind_to_string e.HomeDir.kind,
+            e.HomeDir.message)
+     in
+     (let cache = C.lru_new 2 in
+      C.lru_put cache "a" 1 = None
+      && C.lru_put cache "b" 2 = None
+      && C.lru_peek cache "a" = Some 1
+      && C.lru_iter cache = [ ("b", 2); ("a", 1) ]
+      && C.lru_get cache "a" = Some 1
+      && C.lru_iter cache = [ ("a", 1); ("b", 2) ]
+      && C.lru_put cache "c" 3 = None
+      && not (C.lru_contains cache "b")
+      && C.lru_len cache = 2
+      && C.lru_cap cache = Some 2
+      && C.lru_put cache "a" 10 = Some 1
+      && C.lru_iter cache = [ ("a", 10); ("c", 3) ]
+      && C.lru_pop cache "c" = Some 3
+      && C.lru_pop cache "c" = None
+      && (C.lru_clear cache;
+          C.lru_is_empty cache && C.lru_len cache = 0))
+     && (let cache = C.lru_unbounded () in
+         List.iter
+           (fun n -> ignore (C.lru_put cache n n))
+           [ 1; 2; 3; 4; 5 ];
+         C.lru_cap cache = None && C.lru_len cache = 5)
+     && (let cache = C.lru_new 1 in
+         ignore (C.lru_put cache "a" 1);
+         ignore (C.lru_put cache "b" 2);
+         C.lru_iter cache = [ ("b", 2) ])
+     && C.blocking_lru_try_with_capacity 0 = None
+     && (match C.blocking_lru_try_with_capacity 1 with
+         | Some cache -> C.blocking_insert cache "a" 1 = None
+         | None -> false)
+     && (let cache = C.blocking_lru_new 2 in
+         C.blocking_insert cache "a" 1 = None
+         && C.blocking_insert cache "a" 2 = Some 1
+         && C.blocking_remove cache "a" = Some 2
+         && C.blocking_remove cache "a" = None
+         && C.blocking_lock cache <> None
+         && (ignore (C.blocking_insert cache "b" 3);
+             C.blocking_clear cache;
+             C.blocking_get cache "b" = None))
+     && (let cache = C.blocking_lru_new 1 in
+         let calls = ref 0 in
+         let factory () =
+           incr calls;
+           !calls
+         in
+         C.blocking_get_or_insert_with cache "a" factory = 1
+         && C.blocking_get_or_insert_with cache "a" factory = 1
+         && !calls = 1
+         && (ignore (C.blocking_insert cache "b" 9);
+             C.blocking_get_or_insert_with cache "a" factory = 2
+             && !calls = 2))
+     && (let cache = C.blocking_lru_new 2 in
+         let calls = ref 0 in
+         let factory () =
+           incr calls;
+           if !calls = 1 then Error "nope" else Ok 7
+         in
+         C.blocking_get_or_try_insert_with cache "a" factory
+         = Error "nope"
+         && C.blocking_get cache "a" = None
+         && C.blocking_get_or_try_insert_with cache "a" factory
+            = Ok 7
+         && C.blocking_get_or_try_insert_with cache "a" factory
+            = Ok 7
+         && !calls = 2)
+     && (let cache = C.blocking_lru_with_runtime 2 false in
+         let calls = ref 0 in
+         C.blocking_insert cache "a" 1 = None
+         && C.blocking_remove cache "a" = None
+         && C.blocking_lock cache = None
+         && C.blocking_get_or_insert_with cache "a" (fun () ->
+                incr calls;
+                !calls)
+            = 1
+         && C.blocking_get_or_insert_with cache "a" (fun () ->
+                incr calls;
+                !calls)
+            = 2
+         && C.blocking_get_or_try_insert_with cache "a"
+              (fun () -> Error "x")
+            = Error "x"
+         && C.blocking_with_mut cache (fun inner ->
+                ignore (C.lru_put inner "tmp" 3);
+                C.lru_get inner "tmp")
+            = Some 3
+         && C.blocking_with_mut cache (fun inner ->
+                C.lru_get inner "tmp")
+            = None
+         && C.blocking_get cache "tmp" = None)
+     && (let cache = C.blocking_lru_new 2 in
+         let calls = ref 0 in
+         C.blocking_get_or_init cache "k" (fun () ->
+             incr calls;
+             5)
+         = 5
+         && C.blocking_get_or_init cache "k" (fun () ->
+                incr calls;
+                6)
+            = 5
+         && !calls = 1)
+     && (let cache = C.blocking_lru_with_runtime 2 false in
+         let calls = ref 0 in
+         ignore
+           (C.blocking_get_or_init cache "k" (fun () ->
+                incr calls;
+                5));
+         ignore
+           (C.blocking_get_or_init cache "k" (fun () ->
+                incr calls;
+                5));
+         !calls = 2)
+     && C.get_or_init_eviction_trace ()
+        = (3, 3, 5, None, 7, 7,
+           [ ("busy", Some 7); ("other", Some 5) ])
+     && C.sha1_hex (String.make 55 'a')
+        = "c1c8bbdc22796e28c0e15163d20899b65621d65a"
+     && C.sha1_hex (String.make 56 'a')
+        = "c2db330f6083854c99d4b5bfb6e8f29f201be699"
+     && C.sha1_hex (String.make 64 'a')
+        = "0098ba824b5c16427bd7a1122a5a442a25ec644d"
+     && C.sha1_hex (String.make 119 'a')
+        = "ee971065aaa017e0632a8ca6c77bb3bf8b1dfc56"
+     && C.sha1_hex (String.make 1000 'a')
+        = "291e9a6c66994949b57ba5e650361e98fc36b1ba"
+     && C.sha1_hex
+          "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+        = "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
+     && String.length (C.sha1_digest "abc") = 20
+     && Char.code (C.sha1_digest "abc").[0] = 0xa9
+     && C.format_elapsed_millis 999L = "999ms"
+     && C.format_elapsed_millis 1000L = "1.00s"
+     && C.format_elapsed_millis 1005L = "1.00s"
+     && C.format_elapsed_millis 1015L = "1.01s"
+     && C.format_elapsed_millis 1025L = "1.02s"
+     && C.format_elapsed_millis 59_995L = "59.99s"
+     && C.format_elapsed_millis 119_999L = "1m 59s"
+     && C.format_elapsed_millis 3_600_000L = "60m 00s"
+     && C.format_elapsed_millis (-5L) = "-5ms"
+     && C.format_duration_secs_nanos 0L 999_999 = "0ms"
+     && C.format_duration_secs_nanos 1L 999_999_999 = "2.00s"
+     && C.format_duration_secs_nanos 90L 500_000_000 = "1m 30s"
+     && C.lmstudio_oss_provider_id = "lmstudio"
+     && C.ollama_oss_provider_id = "ollama"
+     && C.get_default_model_for_oss_provider "lmstudio"
+        = Some "openai/gpt-oss-20b"
+     && C.get_default_model_for_oss_provider "ollama"
+        = Some "gpt-oss:20b"
+     && C.get_default_model_for_oss_provider "LMStudio" = None
+     && C.get_default_model_for_oss_provider "" = None
+     && (let log = ref [] in
+         let ops =
+           { C.lmstudio_ensure_ready =
+               (fun model url ->
+                 log :=
+                   ("lm:" ^ Option.value model ~default:"-"
+                   ^ "@" ^ url)
+                   :: !log;
+                 Ok ());
+             C.ollama_connect =
+               (fun url ->
+                 log := ("connect:" ^ url) :: !log;
+                 Ok "client-1");
+             C.ollama_ensure_responses_supported =
+               (fun client ->
+                 log := ("responses:" ^ client) :: !log;
+                 Ok ());
+             C.ollama_ensure_ready =
+               (fun model client ->
+                 log :=
+                   ("ollama:"
+                   ^ Option.value model ~default:"-"
+                   ^ "@" ^ client)
+                   :: !log;
+                 Ok ()) }
+         in
+         let present =
+           { C.oss_provider_present = true;
+             C.oss_base_url = Some "http://localhost:11434" }
+         in
+         err_shape
+           (C.ensure_oss_provider_ready ops "ollama" present
+              (Some "gpt-oss:20b"))
+         = ("Ok", "")
+         && List.rev !log
+            = [ "connect:http://localhost:11434";
+                "responses:client-1";
+                "ollama:gpt-oss:20b@client-1" ]
+         && (log := [];
+             err_shape
+               (C.ensure_oss_provider_ready ops "lmstudio" present
+                  None)
+             = ("Ok", "")
+             && List.rev !log
+                = [ "lm:-@http://localhost:11434" ])
+         && (log := [];
+             err_shape
+               (C.ensure_oss_provider_ready ops "unknown"
+                  { C.oss_provider_present = false;
+                    C.oss_base_url = None }
+                  None)
+             = ("Ok", "")
+             && !log = []))
+     && (let ops =
+           { C.lmstudio_ensure_ready = (fun _ _ -> Ok ());
+             C.ollama_connect = (fun _ -> Ok "c");
+             C.ollama_ensure_responses_supported = (fun _ -> Ok ());
+             C.ollama_ensure_ready = (fun _ _ -> Ok ()) }
+         in
+         let missing =
+           { C.oss_provider_present = false; C.oss_base_url = None }
+         in
+         let no_url =
+           { C.oss_provider_present = true; C.oss_base_url = None }
+         in
+         err_shape
+           (C.ensure_oss_provider_ready ops "ollama" missing None)
+         = ("NotFound", "Built-in provider ollama not found")
+         && err_shape
+              (C.ensure_oss_provider_ready ops "lmstudio" missing
+                 None)
+            = ( "Other",
+                "OSS setup failed: Built-in provider lmstudio not \
+                 found" )
+         && err_shape
+              (C.ensure_oss_provider_ready ops "ollama" no_url None)
+            = ("InvalidData", "oss provider must have a base_url")
+         && err_shape
+              (C.ensure_oss_provider_ready ops "lmstudio" no_url
+                 None)
+            = ( "Other",
+                "OSS setup failed: oss provider must have a \
+                 base_url" ))
+     && (let present =
+           { C.oss_provider_present = true;
+             C.oss_base_url = Some "http://x" }
+         in
+         let base_ops =
+           { C.lmstudio_ensure_ready =
+               (fun _ _ ->
+                 Error (err HomeDir.Kind_other "lm down"));
+             C.ollama_connect =
+               (fun _ ->
+                 Error
+                   (err HomeDir.Kind_permission_denied "denied"));
+             C.ollama_ensure_responses_supported = (fun _ -> Ok ());
+             C.ollama_ensure_ready = (fun _ _ -> Ok ()) }
+         in
+         err_shape
+           (C.ensure_oss_provider_ready base_ops "ollama" present
+              None)
+         = ("PermissionDenied", "denied")
+         && err_shape
+              (C.ensure_oss_provider_ready base_ops "lmstudio"
+                 present None)
+            = ("Other", "OSS setup failed: lm down")
+         && err_shape
+              (C.ensure_oss_provider_ready
+                 { base_ops with
+                   C.ollama_connect = (fun _ -> Ok "c");
+                   C.ollama_ensure_responses_supported =
+                     (fun _ ->
+                       Error (err HomeDir.Kind_other "old version")) }
+                 "ollama" present None)
+            = ("Other", "old version")
+         && err_shape
+              (C.ensure_oss_provider_ready
+                 { base_ops with
+                   C.ollama_connect = (fun _ -> Ok "c");
+                   C.ollama_ensure_ready =
+                     (fun _ _ ->
+                       Error (err HomeDir.Kind_other "pull failed")) }
+                 "ollama" present None)
+            = ("Other", "OSS setup failed: pull failed")));
+
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
