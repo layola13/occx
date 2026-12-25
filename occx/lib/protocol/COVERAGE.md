@@ -9065,3 +9065,116 @@ subset): 2,403 ok, 0 FAIL, "all self-checks passed"
 census pins + 2 pin-count checks; the first run
 caught the literal/paren ordering deviation above,
 fixed and rerun whole).
+
+## Round 47 — inherent-body if/question residual clusters (2026-12-25)
+
+Tenth and eleventh bodied clusters of the round-38 body
+occurrence layer, taken together: the last two primary
+lenses bodied whole.  The residual if cluster is 271 of
+840 occurrences in 128 inherent bodies over 30 files
+(app-server-protocol 118, utils/path-uri 80, history 44,
+prompts 13, utils/absolute-path 8, utils/json-equality
+4, utils/model-facing-id 4; thread_history.rs 76,
+utils/path-uri lib.rs 49; busiest body PathUri::join,
+12), registered verbatim as the if head in
+`codex_inherent_body_if_residual_registry.ml` (318 lines
+/ 271 entries) with per-method agreement against the
+round-38 body registry if counts for the residual
+crates, zero in the core crates, and the round-46
+registry covering the core, so the lens closes at
+569 + 271 = 840; semantics in
+`codex_inherent_body_if_residual_surface.ml` (22 pins),
+counts in `codex_inherent_body_if_residual_census.ml`
+(12 pins).  The residual question cluster is 319 of 961
+occurrences in 155 bodies over 52 files (rollout 94,
+utils/path-uri 62, protocol 53, prompts 33,
+utils/json-equality 33, history 22,
+app-server-protocol 13, utils/absolute-path 5,
+utils/model-facing-id 4; recorder.rs 42; busiest body
+Json::compare_fields, 15), registered verbatim as
+operand plus [?] in
+`codex_inherent_body_question_residual_registry.ml`
+(377 lines / 319 entries) with per-method agreement for
+the non-state crates and round 42's registry covering
+state, so the lens closes at 642 + 319 = 961; semantics
+in `codex_inherent_body_question_residual_surface.ml`
+(22 pins), counts in
+`codex_inherent_body_question_residual_census.ml` (12
+pins).  590 occurrences bodied in the round.
+
+If corpus: keyword if 238, else_if 14, match_guard 13,
+matches_guard 6; condition let 71, logic 47 (7 heads
+mixing && and ||, against the core cluster's one),
+method_call 44 (is_empty 12, is_some 11, any 5),
+comparison 41, path 20, let_chain 18, negation 17,
+macro 7 (matches! 4, cfg! 3), field 3, call 2, deref 1;
+branch no_else 194, else_block 44, else_if 14,
+guard_arm 13, guard_macro 6.  The deref head
+(if *network_access) is a form round 46's parser read
+as other, fixed in the residual surface without
+touching round 46's registry or pins.  Both secondary
+lenses close exactly: else 97 over the residual crates
+is the 44 else blocks, 14 else-ifs and 39 round-44
+let-else blocks (whole-lens else 258, the round-38
+figure), and if_let 81 is the heads opening if let,
+missing the 8 chains whose let follows a conjunct of
+89 let-carrying heads.  Chains run to five segments
+once and four let segments once, longer than the core
+cluster; no head contains an await and the 4 heads
+containing a [?] carry it inside a segment, never as
+the condition form.
+
+Question corpus: family option 156, io 104, custom
+Result 52, serde_json 6, macro repetition 1 -- no
+anyhow outside state; operand method_call 209, call 63,
+await 24 (all io), field 16, ident 2, double 2,
+reference 1, match_block 1, macro_fragment 1;
+continuation semicolon 171, chain 75, comma 24,
+close_paren 20, close_brace 12, open_brace 10, else 2,
+question 2, comparison 2, operator 1.  Field, double,
+reference, match_block and macro_fragment are forms
+round 42's parser read as other (21 sites), named in
+the residual surface; the 2 double propagations round
+42 noted sit here.  Three production deviations in
+round 42's extraction are fixed here without touching
+its registry or pins: its two assign continuations are
+[==] comparisons (an assign continuation cannot occur,
+a [?] expression is not a place), so comparison is its
+own continuation; and its operand text twice swallowed
+a #[cfg] attribute and once an if keyword, where here
+the operand is the expression alone.  15 sites sit
+inside a closure and 1 inside an async block; at 4 the
+closure's Option family differs from the enclosing
+method's return family, so the keyword records the
+enclosing callable.  One site propagates nothing: the
+macro_rules optional-repetition [?] in
+ClientRequest::serialization_scope, counted by the
+lens in that macro-definition body, registered as
+question_macro_repetition.  Callees led by ok 27 (all
+Option, converting Result so the error is discarded),
+as_ref 23, map_err 21; no context wrapper outside
+state.  ococ overlap registered only; nothing reused.
+
+Remaining: primary body occurrences 0 of 5,457 (macro
+324, loop/transfer 659, effect 569, match 366, question
+961, let 1,738 and if 840 all bodied), a raw occurrence
+sum across lenses including already-bodied assert
+occurrences with no equivalent deduction, plus the
+secondary overlapping lenses; absent
+pub/private/variant/field-name/field-type/derive-set/
+cfg-arm/serde-attribute/generator-attribute/manual-impl/
+method-signature 0; shallow pins 0.  The round-38 body
+occurrence layer is complete; the next layer is for the
+coordinator to name (correctness re-scan, or a new
+surface).
+
+Selftest round 47: `TMPDIR=~/workspace/.tmp-cache/
+proto47 dune build -j 2 --build-dir
+~/workspace/.tmp-cache/proto47/build occx/lib/
+protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run with the same TMPDIR (not a
+subset): 2,475 ok, 0 FAIL, "all self-checks passed"
+(+72 over round 46's 2,403: two surfaces of 22 pins,
+two censuses of 12 pins and 4 pin-count checks; the
+run was CPU-starved by concurrent tracks and took
+about eight minutes wall).

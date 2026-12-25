@@ -257,7 +257,13 @@
   codex_inherent_body_let_state_census
   codex_inherent_body_if_registry
   codex_inherent_body_if_surface
-  codex_inherent_body_if_census))
+  codex_inherent_body_if_census
+  codex_inherent_body_if_residual_registry
+  codex_inherent_body_if_residual_surface
+  codex_inherent_body_if_residual_census
+  codex_inherent_body_question_residual_registry
+  codex_inherent_body_question_residual_surface
+  codex_inherent_body_question_residual_census))
 
 (executable
  (name codex_protocol_selfcheck)

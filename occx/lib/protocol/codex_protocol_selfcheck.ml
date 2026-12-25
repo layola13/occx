@@ -3636,6 +3636,46 @@ let () =
     (Codex_protocol.Codex_inherent_body_if_census
      .check_count
      = 12);
+  List.iter
+    (fun (name, ok) ->
+      check ("inherent body if residual surface: " ^ name) ok)
+    Codex_protocol.Codex_inherent_body_if_residual_surface.checks;
+  check "inherent body if residual surface pin count"
+    (Codex_protocol.Codex_inherent_body_if_residual_surface
+     .check_count
+     = 22);
+  List.iter
+    (fun (name, ok) ->
+      check ("inherent body if residual census: " ^ name) ok)
+    Codex_protocol.Codex_inherent_body_if_residual_census.checks;
+  check "inherent body if residual census pin count"
+    (Codex_protocol.Codex_inherent_body_if_residual_census
+     .check_count
+     = 12);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("inherent body question residual surface: " ^ name)
+        ok)
+    Codex_protocol
+    .Codex_inherent_body_question_residual_surface.checks;
+  check "inherent body question residual surface pin count"
+    (Codex_protocol
+     .Codex_inherent_body_question_residual_surface
+     .check_count
+     = 22);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("inherent body question residual census: " ^ name)
+        ok)
+    Codex_protocol
+    .Codex_inherent_body_question_residual_census.checks;
+  check "inherent body question residual census pin count"
+    (Codex_protocol
+     .Codex_inherent_body_question_residual_census
+     .check_count
+     = 12);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
