@@ -17518,6 +17518,254 @@ let () =
      error_ok && telemetry_ok && client_ok && X.production_agrees ()
      && X.registry_count = 60);
 
+
+  check "r44 backend types usage wire"
+    (let module X = P.Codex_provider_backend_types_usage_wire_semantics in
+     let module J = P.Codex_json in
+     let parse str =
+       match J.of_string str with Ok j -> j | Error _ -> J.null
+     in
+     let types_ok =
+       (match
+          X.workspace_messages_response_of_json (parse "{}")
+        with
+       | Ok [] -> true
+       | _ -> false)
+       && (match
+             X.consume_response_of_json (parse "{\"code\":\"no_credit\"}")
+           with
+          | Ok (X.No_credit, 0L) -> true
+          | _ -> false)
+       && (match
+             X.account_entry_of_json
+               (parse
+                  "{\"id\":\"a1\",\"can_access_with_session\":true,\
+                   \"sso_connection_name\":null,\
+                   \"workspace_backend_origin\":\"https://gov.chatgpt.com\",\
+                   \"account_routing_override\":null,\"plan_type\":\"bogus\",\
+                   \"enableAccountSwitching\":true}")
+           with
+          | Ok e ->
+              e.X.enable_account_switching = Some true
+              && e.X.plan_type = None && e.X.structure = ""
+              && X.is_government_workspace e
+          | Error _ -> false)
+       && (match
+             X.accounts_check_of_json
+               (parse
+                  "{\"accounts\":{\"default\":{\"account\":{\"account_id\":\"a1\"},\
+                   \"can_access_with_session\":true,\"sso_connection_name\":null,\
+                   \"workspace_backend_origin\":null,\
+                   \"account_routing_override\":null},\
+                   \"a1\":{\"account\":{\"account_id\":\"a1\",\
+                   \"workspace_backend_origin\":null,\
+                   \"account_routing_override\":null},\
+                   \"can_access_with_session\":true,\"sso_connection_name\":null}},\
+                   \"account_ordering\":[\"a1\"]}")
+           with
+          | Ok check ->
+              check.X.inventory_complete
+              && List.length check.X.accounts = 1
+          | Error _ -> false)
+       && (match
+             X.accounts_check_of_json
+               (parse
+                  "{\"accounts\":{\"a1\":{\"account\":{\"account_id\":\"a1\",\
+                   \"workspace_backend_origin\":null,\
+                   \"account_routing_override\":null},\
+                   \"can_access_with_session\":true,\"sso_connection_name\":null},\
+                   \"a2\":{\"account\":{\"account_id\":\"a2\",\
+                   \"workspace_backend_origin\":null,\
+                   \"account_routing_override\":null},\
+                   \"can_access_with_session\":true,\"sso_connection_name\":null}},\
+                   \"account_ordering\":[\"a1\"]}")
+           with
+          | Ok check -> not check.X.inventory_complete
+          | Error _ -> false)
+     in
+     let usage_ok =
+       (match
+             X.chatgpt_turn_cost_of_json
+               (parse
+                  "{\"turn_id\":\"t1\",\"model\":null,\
+                   \"estimated_usage_usd_micros\":5,\"settled_response_ids\":null}")
+           with
+          | Ok cost ->
+              cost.X.native_usage_usd_micros = Some 0L
+              && X.visible_total_usd_micros cost = Some 5L
+          | Error _ -> false)
+       && (match
+             X.chatgpt_turn_cost_of_json
+               (parse
+                  "{\"turn_id\":\"t1\",\"model\":null,\
+                   \"estimated_usage_usd_micros\":5,\
+                   \"native_usage_usd_micros\":null,\"settled_response_ids\":null}")
+           with
+          | Ok cost -> X.visible_total_usd_micros cost = None
+          | Error _ -> false)
+       && J.to_string
+            (X.turn_costs_request_body [ ("b", [ "t2" ]); ("a", [ "t1" ]) ])
+          = "{\"threads\":[{\"thread_id\":\"a\",\"turn_ids\":[\"t1\"]},\
+             {\"thread_id\":\"b\",\"turn_ids\":[\"t2\"]}],\
+             \"include_settled_response_ids\":true}"
+       && X.task_credits_valid "1.25e3"
+       && not (X.task_credits_valid "1.2.3")
+       && X.task_credits_compare "10.0" "9.99" > 0
+       && X.task_credits_compare "-2" "-10" > 0
+       && X.task_credits_compare "0.00" "-0" = 0
+       && (match
+             X.thread_usage_response_of_json ~requested:[ "a"; "b" ]
+               (parse
+                  "{\"threads\":[{\"thread_id\":\"a\",\
+                   \"estimated_usage_credits_micros\":null,\
+                   \"estimated_usage_usd_micros\":null,\
+                   \"native_usage_usd_micros\":null,\"groups\":null},\
+                   {\"thread_id\":\"b\",\"estimated_usage_credits_micros\":7,\
+                   \"estimated_usage_usd_micros\":null,\
+                   \"native_usage_usd_micros\":null,\"groups\":null}]}")
+           with
+          | Ok [ u ] ->
+              u.X.thread_usage_id = "b" && u.X.usage_groups = []
+          | _ -> false)
+       && X.analytics_url "https://chatgpt.com/backend-api"
+            P.Codex_backend.Chatgpt_api X.Credits_report
+            ~start_date:"2026-01-01" ~end_date:"2026-01-07"
+          = "https://chatgpt.com/backend-api/wham/usage/credit-usage-events"
+       && X.analytics_url "https://api.openai.com" P.Codex_backend.Codex_api
+            (X.Enterprise_credits "model")
+            ~start_date:"2026-01-01" ~end_date:"2026-01-07"
+          = "https://api.openai.com/api/codex/usage/\
+             daily-workspace-user-credit-usage?start_date=2026-01-01&\
+             end_date=2026-01-07&breakdown=model"
+       && X.api_key_turn_costs_url "https://chatgpt.com/backend-api?x=1#f"
+          = Ok "https://api.chatgpt.com/v1/analytics/codex/turn-costs"
+       && X.provider_scope_headers
+            [ ("OpenAI-Organization", "org"); ("authorization", "x") ]
+          = [ ("OpenAI-Organization", "org") ]
+       && (match X.plan_limit_history_verdict (Error (404, "nope")) with
+          | Ok None -> true
+          | _ -> false)
+     in
+     types_ok && usage_ok && X.production_agrees ()
+     && X.registry_count = 57);
+
+  check "r44 chatgpt local wire"
+    (let module X = P.Codex_provider_chatgpt_local_wire_semantics in
+     let module J = P.Codex_json in
+     let module B = P.Codex_backend in
+     let chatgpt_ok =
+       X.chatgpt_gate ~meth:"GET" ~uses_codex_backend:true ~account_id:None
+       = Error
+           "ChatGPT account ID not available, please re-run `codex login`"
+       && X.chatgpt_gate ~meth:"POST" ~uses_codex_backend:true
+            ~account_id:None
+          = Error
+              "ChatGPT account ID not available, please re-run codex login"
+       && X.chatgpt_url "https://chatgpt.com/backend-api///" "///ps/apps"
+          = "https://chatgpt.com/backend-api/ps/apps"
+       && X.chatgpt_headers
+            ~default_headers:[ ("Content-Type", "text/plain") ]
+            ~auth_headers:[ ("authorization", "Bearer x") ]
+            ~product_sku:"codex"
+          = [
+              ("Content-Type", "application/json");
+              ("authorization", "Bearer x");
+              ("OAI-Product-Sku", "codex");
+            ]
+       && X.list_cached_verdict ~apps_enabled:false ~has_auth:false
+            ~has_cache:false
+          = `Empty
+       && X.list_cached_verdict ~apps_enabled:true ~has_auth:false
+            ~has_cache:true
+          = `None
+     in
+     let connectors_ok =
+       let app id name accessible =
+         {
+           X.app_id = id;
+           app_name = name;
+           app_description = None;
+           logo_url = None;
+           logo_url_dark = None;
+           app_distribution_channel = None;
+           install_url = None;
+           is_accessible = accessible;
+           is_enabled = true;
+           plugin_display_names = [];
+         }
+       in
+       (match
+          X.merge_connectors_with_accessible
+            [ app "alpha" "alpha" false ]
+            [ app "alpha" "Alpha" true; app "beta" "beta" true ]
+            ~all_loaded:true
+        with
+       | [ merged ] ->
+           merged.X.is_accessible && merged.X.app_name = "Alpha"
+           && merged.X.install_url
+              = Some "https://chatgpt.com/apps/alpha/alpha"
+       | _ -> false)
+       && (match
+             X.connectors_for_plugin_apps
+               [ app "alpha" "alpha" false ]
+               [ "gmail"; "alpha"; "gmail" ]
+           with
+          | [ gmail; alpha ] ->
+              gmail.X.app_id = "gmail" && alpha.X.app_id = "alpha"
+          | _ -> false)
+       && (match
+             X.batch_app_of_json
+               (match
+                  J.of_string
+                    "{\"id\":\"a\",\"name\":\"A\",\"description\":null,\
+                     \"icon_url\":null,\"icon_url_dark\":\"dark\",\
+                     \"tools\":[{\"name\":\"search\",\"title\":null,\
+                     \"description\":\"Search\"}]}"
+                with
+               | Ok j -> j
+               | Error _ -> J.null)
+           with
+          | Ok m ->
+              m.X.icon_url_dark = Some "dark"
+              && m.X.tool_summaries
+                 = Some [ ("search", None, "Search", true, None, false) ]
+          | Error _ -> false)
+     in
+     let local_ok =
+       B.ollama_base_url_to_host_root "http://localhost:11434/v1/v1/"
+       = "http://localhost:11434"
+       && X.ollama_pull_stream_events
+            [
+              `Bytes "{\"status\":\"success\"}\n";
+              `Bytes "{\"status\":\"later\"}\n";
+            ]
+          = [ B.Pull_status "success"; B.Pull_success; B.Pull_success ]
+       && X.ollama_pull_stream_events
+            [ `Bytes "not json\n{\"error\":\"boom\"}\n{\"status\":\"x\"}\n" ]
+          = [ B.Pull_error "boom" ]
+       && (match
+             X.ollama_fetch_version_verdict ~status:200
+               ~body:"{\"version\":\" vv0.13.3 \"}"
+           with
+          | Ok (Some v) -> not (X.ollama_supports_responses v)
+          | _ -> false)
+       && (let reporter = X.cli_reporter_new 0.0 in
+           let reporter, out =
+             X.cli_reporter_on_event reporter ~now:0.0
+               (B.Pull_status "Pulling Manifest")
+           in
+           out = "" && reporter.X.last_line_len = 0)
+       && X.lmstudio_fetch_verdict ~status:200 ~body:"{}"
+          = Error "No 'data' array in response"
+       && X.lmstudio_find_lms_decision ~in_path:false ~home:"/home/x"
+            ~windows:true ~fallback_exists:true
+          = Ok "/home/x/.lmstudio/bin/lms.exe"
+       && B.find_lms ~home_dir:"/nonexistent-home-r44" = None
+          || B.find_lms ~home_dir:"/nonexistent-home-r44" = Some "lms"
+     in
+     chatgpt_ok && connectors_ok && local_ok && X.production_agrees ()
+     && X.registry_count = 49);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

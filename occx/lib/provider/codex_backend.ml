@@ -82,16 +82,43 @@ let ollama_version_path = "/api/version"
 let ollama_pull_path = "/api/pull"
 let ollama_models_path = "/v1/models"
 
-(* url.rs: normalize user-supplied ollama host. *)
+(* url.rs whole: is_openai_compatible_base_url trims trailing
+   slashes then tests the "/v1" suffix; base_url_to_host_root
+   trims slashes, then trim_end_matches("/v1") repeatedly (the
+   Rust pattern trim repeats), then trims slashes again. *)
+let ollama_is_openai_compatible_base_url base_url =
+  let trimmed = Codex_retry.trim_end_slashes base_url in
+  let n = String.length trimmed in
+  n >= 3 && String.sub trimmed (n - 3) 3 = "/v1"
+
+let ollama_base_url_to_host_root base_url =
+  let trimmed = Codex_retry.trim_end_slashes base_url in
+  if ollama_is_openai_compatible_base_url base_url then begin
+    let rec strip s =
+      let n = String.length s in
+      if n >= 3 && String.sub s (n - 3) 3 = "/v1" then
+        strip (String.sub s 0 (n - 3))
+      else s
+    in
+    Codex_retry.trim_end_slashes (strip trimmed)
+  end
+  else trimmed
+
+(* Normalize a user-supplied ollama host to its native root:
+   scheme is added when absent, then the /v1 root is stripped
+   exactly as base_url_to_host_root does. *)
 let ollama_normalize_base_url raw =
   let raw = String.trim raw in
-  let raw = Codex_retry.trim_end_slashes raw in
   if raw = "" then ollama_default_base_url
-  else if
-    String.length raw >= 7 && String.sub raw 0 7 = "http://"
-    || String.length raw >= 8 && String.sub raw 0 8 = "https://"
-  then raw
-  else "http://" ^ raw
+  else
+    let with_scheme =
+      if
+        (String.length raw >= 7 && String.sub raw 0 7 = "http://")
+        || (String.length raw >= 8 && String.sub raw 0 8 = "https://")
+      then raw
+      else "http://" ^ raw
+    in
+    ollama_base_url_to_host_root with_scheme
 
 type ollama_model = { name : string; size : int64 option }
 
@@ -102,9 +129,9 @@ let ollama_list_models ~base_url =
   match T.Sqrequest_transport.send { T.meth = "GET"; url; headers = []; body = None } with
   | Error msg -> Error msg
   | Ok resp ->
-      if resp.T.status < 200 || resp.T.status >= 300 then
-        Error
-          (Printf.sprintf "ollama request failed with status %d" resp.T.status)
+      (* client.rs fetch_models: a non-success status is an
+         empty model list, not an error. *)
+      if resp.T.status < 200 || resp.T.status >= 300 then Ok []
       else
         match J.of_string resp.T.body with
         | Error e -> Error e
@@ -130,6 +157,17 @@ type ollama_pull_progress = {
   total : int64 option;
 }
 
+(* parser.rs as_u64: only non-negative integer spellings count;
+   negatives, fractions and exponents are absent. *)
+let json_u64 = function
+  | Some (J.Num n) ->
+      if
+        n <> ""
+        && String.for_all (fun c -> c >= '0' && c <= '9') n
+      then Int64.of_string_opt n
+      else None
+  | _ -> None
+
 let parse_ollama_pull_line line =
   match J.of_string line with
   | Ok j -> (
@@ -138,68 +176,155 @@ let parse_ollama_pull_line line =
           Some
             {
               status;
-              completed = J.get_int64 "completed" j;
-              total = J.get_int64 "total" j;
+              completed = json_u64 (J.get "completed" j);
+              total = json_u64 (J.get "total" j);
             }
       | None -> None)
   | Error _ -> None
 
-(* line_buffer.rs: split a byte stream into lines. *)
-type line_buffer = { mutable pending : string }
+(* parser.rs pull_events_from_value + pull.rs PullEvent: status
+   first (success adds a second Success event), then chunk
+   progress when either count is a u64; digest defaults to "". *)
+type ollama_pull_event =
+  | Pull_status of string
+  | Pull_chunk_progress of {
+      digest : string;
+      total : int64 option;
+      completed : int64 option;
+    }
+  | Pull_success
+  | Pull_error of string
 
-let line_buffer_create () = { pending = "" }
+let ollama_pull_events_from_value j =
+  let status_events =
+    match J.get_string "status" j with
+    | Some status ->
+        Pull_status status
+        :: (if status = "success" then [ Pull_success ] else [])
+    | None -> []
+  in
+  let total = json_u64 (J.get "total" j) in
+  let completed = json_u64 (J.get "completed" j) in
+  if total = None && completed = None then status_events
+  else
+    status_events
+    @ [
+        Pull_chunk_progress
+          {
+            digest =
+              (match J.get_string "digest" j with
+              | Some d -> d
+              | None -> "");
+            total;
+            completed;
+          };
+      ]
+
+(* line_buffer.rs whole: scanned_len remembers the prefix known
+   to hold no newline; take_line returns the line including its
+   newline, untrimmed, and resets the scan. *)
+type line_buffer = { mutable pending : string; mutable scanned_len : int }
+
+let line_buffer_create () = { pending = ""; scanned_len = 0 }
+
+let line_buffer_extend buf chunk = buf.pending <- buf.pending ^ chunk
+
+let line_buffer_take_line buf =
+  let n = String.length buf.pending in
+  let rec find i =
+    if i >= n then None
+    else if buf.pending.[i] = '\n' then Some i
+    else find (i + 1)
+  in
+  match find buf.scanned_len with
+  | None ->
+      buf.scanned_len <- n;
+      None
+  | Some i ->
+      let line = String.sub buf.pending 0 (i + 1) in
+      buf.pending <- String.sub buf.pending (i + 1) (n - i - 1);
+      buf.scanned_len <- 0;
+      Some line
 
 let line_buffer_feed buf chunk =
-  buf.pending <- buf.pending ^ chunk;
+  line_buffer_extend buf chunk;
   let rec go acc =
-    match String.index_opt buf.pending '\n' with
-    | Some i ->
-        let line = String.sub buf.pending 0 i in
-        buf.pending <-
-          String.sub buf.pending (i + 1)
-            (String.length buf.pending - i - 1);
-        go (String.trim line :: acc)
+    match line_buffer_take_line buf with
+    | Some line -> go (line :: acc)
     | None -> List.rev acc
   in
   go []
 
 (* ---------- lmstudio ---------- *)
 
-let lmstudio_default_base_url = "http://localhost:1234"
-let lmstudio_models_path = "/v1/models"
+let lmstudio_default_base_url = "http://localhost:1234/v1"
+(* client.rs appends to the configured base (which carries /v1):
+   check/fetch use "/models", load uses "/responses". *)
+let lmstudio_models_path = "/models"
+let lmstudio_responses_path = "/responses"
+
+(* http::StatusCode Display: "404 Not Found". *)
+let http_status_display status =
+  let reason =
+    match status with
+    | 200 -> "OK"
+    | 201 -> "Created"
+    | 204 -> "No Content"
+    | 301 -> "Moved Permanently"
+    | 302 -> "Found"
+    | 400 -> "Bad Request"
+    | 401 -> "Unauthorized"
+    | 403 -> "Forbidden"
+    | 404 -> "Not Found"
+    | 408 -> "Request Timeout"
+    | 409 -> "Conflict"
+    | 429 -> "Too Many Requests"
+    | 500 -> "Internal Server Error"
+    | 502 -> "Bad Gateway"
+    | 503 -> "Service Unavailable"
+    | 504 -> "Gateway Timeout"
+    | _ -> "<unknown status code>"
+  in
+  Printf.sprintf "%d %s" status reason
 
 let lmstudio_list_models ~base_url =
   let url =
     Codex_retry.trim_end_slashes base_url ^ lmstudio_models_path
   in
   match T.Sqrequest_transport.send { T.meth = "GET"; url; headers = []; body = None } with
-  | Error msg -> Error msg
+  | Error msg -> Error ("Request failed: " ^ msg)
   | Ok resp ->
       if resp.T.status < 200 || resp.T.status >= 300 then
         Error
-          (Printf.sprintf "lmstudio request failed with status %d"
-             resp.T.status)
+          ("Failed to fetch models: " ^ http_status_display resp.T.status)
       else
         match J.of_string resp.T.body with
-        | Error e -> Error e
-        | Ok j ->
-            let ids =
-              match J.get_list "data" j with
-              | Some items ->
-                  List.filter_map (fun item -> J.get_string "id" item) items
-              | None -> []
-            in
-            Ok ids
+        | Error e -> Error ("JSON parse error: " ^ e)
+        | Ok j -> (
+            match J.get_list "data" j with
+            | Some items ->
+                Ok (List.filter_map (fun item -> J.get_string "id" item) items)
+            | None -> Error "No 'data' array in response")
 
-(* find_lms: ~/.lmstudio/bin/lms *)
+(* find_lms_with_home_dir: "lms" in PATH first (which), then the
+   ~/.lmstudio/bin/lms fallback by existence, not executability. *)
 let find_lms ~home_dir =
-  let candidate =
-    Filename.concat home_dir ".lmstudio/bin/lms"
+  let in_path =
+    match Sys.getenv_opt "PATH" with
+    | None -> false
+    | Some path ->
+        String.split_on_char ':' path
+        |> List.exists (fun dir ->
+               let dir = if dir = "" then "." else dir in
+               try
+                 Unix.access (Filename.concat dir "lms") [ Unix.X_OK ];
+                 true
+               with Unix.Unix_error _ -> false)
   in
-  try
-    Unix.access candidate [ Unix.X_OK ];
-    Some candidate
-  with Unix.Unix_error _ -> None
+  if in_path then Some "lms"
+  else
+    let candidate = Filename.concat home_dir ".lmstudio/bin/lms" in
+    if Sys.file_exists candidate then Some candidate else None
 
 (* ---------- secrets ---------- *)
 

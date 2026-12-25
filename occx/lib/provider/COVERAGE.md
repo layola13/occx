@@ -7487,3 +7487,73 @@ callbacks with the same ordering.  Overlap registered only:
 endpoint shaping from Codex_api_endpoints, classification
 shaping from Codex_api_error, provider shaping from
 Codex_retry; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 44: backend types/usage + chatgpt/local wire execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_backend_types_usage_wire_semantics 1754,
+codex_provider_chatgpt_local_wire_semantics 948) transcribe
+the strict wire layer earlier rounds left as endpoint shaping
+over supplied state — backend-client types.rs whole (reset
+credits, workspace messages other arm, user-settings default,
+voice settings, consume code/windows default, AccountEntry
+alias + defaults + malformed-SKU absorption + government
+origin, AccountsCheckResponse list/map inventory_complete
+ladder, token-usage profile), profile.rs whole (flattened
+tokens, raw Number percentages, unknown invocation kind),
+plan_history.rs whole (approximate default true, unknown
+dimension, days=7, 404 absent), gateway organization messages
+whole, statsig.rs whole (context order with locale null,
+camelCase payload, 10s, status-as-error), rate_limit_resets.rs
+whole (consume skip, luna header, ordinary-usage extraction,
+additional normal-model slug), analytics.rs whole (report
+routes, query-pair order, credits dateless), chatgpt_turn_
+cost.rs whole (legacy native Some(0) vs explicit null, visible
+total checked add, BTreeMap order, settled ids), task_usage.rs
+whole (disjoint ladder, percentage finiteness, decimal credits
+validation/ordering, response roots), thread_usage.rs whole
+(1-100 distinct, unexpected, unavailable filtered), turn_
+usage.rs whole (lowercase status, host rewrite, scope filter);
+chatgpt_client.rs whole (get/post gate wording split, URL trim,
+header order, timeout application, cached residency reuse),
+connectors.rs + merge.rs whole (apps gate, metadata missing
+batch duplicates/commit/order/tools strip, BatchApp alias and
+tool defaults, merge placeholder fill and accessibility sort,
+plugin projection), ollama url/line_buffer/parser/pull/client/
+lib whole (repeated /v1 trim, scanned prefix, stream double
+success and error termination, reporter manifest/pad/GB/speed,
+version v-trim semver gate), lmstudio client/lib whole (check/
+load/fetch wording, data ladder, find_lms, download exit code,
+ensure background load).  57+49 registry entries.  Production
+deviations fixed in codex_backend: ollama host-root/openai-
+compat added with repeated /v1 trim and normalize routed
+through it, fetch-models non-success is empty list, pull-line
+counts are u64-only with parser events added, line buffer
+keeps the newline untrimmed with scanned_len, lmstudio models
+path is /models on the /v1 base (was /v1/models) with upstream
+fetch wording and status Display, find_lms checks PATH first
+then fallback existence (was home executability only).  DEMO
+web_search CLI coverage wiring and sandbox/approval bridge
+untouched.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider44 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r44
+(provider selftest target) passes; codex_provider_selftest
+660 ok lines, all self-checks passed (2 new: accounts map
+inventory complete/incomplete + gov origin/SKU + turn-cost
+legacy/null + credits ordering + thread unavailable + analytics
+query + host rewrite/scope + plan 404; chatgpt gate wording/
+header order + merge loaded filter/plugin projection/batch
+alias + ollama double-success/error stream/version + reporter
+manifest + lmstudio data/find_lms).  Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; transport/clock/which primitives are host
+callbacks with the same ordering.  Overlap registered only:
+URL shaping from Codex_backend, local shaping from
+Codex_local_providers_websocket; nothing replaced.  ococ
+overlap unchanged.
