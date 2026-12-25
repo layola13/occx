@@ -3723,6 +3723,20 @@ let () =
   check "realtime model event negative probe count"
     (Codex_protocol.Codex_realtime_model_event_negative_probes.check_count
      = 26);
+  List.iter
+    (fun (name, ok) ->
+      check ("thread state event negative probe: " ^ name) ok)
+    Codex_protocol.Codex_thread_state_event_negative_probes.checks;
+  check "thread state event negative probe count"
+    (Codex_protocol.Codex_thread_state_event_negative_probes.check_count
+     = 24);
+  check "binary entry thread state gate intercepts missing environment id"
+    (match
+       Entry.thread_state_event_gate_entry
+         (J.Object [ ("type", J.String "environment_connected") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry realtime model gate intercepts missing sdp"
     (match
        Entry.realtime_model_event_gate_entry

@@ -5978,6 +5978,115 @@ let plan_update_event_of_json_result j =
   let* () = req_list_field_r ctx j "plan" plan_item_arg_of_json_result in
   P.update_plan_args_of_json j
 
+(* Round 59 strict forms for thread-state / notice / review
+   events: total decoders above fill fields only after
+   these pass, so malformed payloads are event_msg Errors
+   instead of fabricated defaults. *)
+let thread_settings_applied_event_of_json_result j =
+  let ctx = "ThreadSettingsAppliedEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "thread_id"; "thread_settings" ]
+  in
+  let* thread_id = default_opt_string_field_r ctx j "thread_id" in
+  let* thread_settings =
+    req_typed_field_r ctx j "thread_settings"
+      P.thread_settings_snapshot_of_json
+  in
+  Ok
+    { thread_id; thread_settings;
+      extra = extra_fields j [ "thread_id"; "thread_settings" ] }
+
+let environment_connection_event_of_json_result j =
+  let ctx = "EnvironmentConnectionEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "environment_id" ] in
+  let* environment_id = req_string_field_r ctx j "environment_id" in
+  Ok { environment_id; extra = extra_fields j [ "environment_id" ] }
+
+let thread_goal_updated_event_of_json_result j =
+  let ctx = "ThreadGoalUpdatedEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "threadId"; "turnId"; "goal" ]
+  in
+  let* thread_id = req_string_field_r ctx j "threadId" in
+  let* turn_id = default_opt_string_field_r ctx j "turnId" in
+  let* goal = req_typed_field_r ctx j "goal" P.thread_goal_of_json in
+  Ok
+    { thread_id; turn_id; goal;
+      extra = extra_fields j [ "threadId"; "turnId"; "goal" ] }
+
+let thread_queue_changed_event_of_json_result j =
+  let ctx = "ThreadQueueChangedEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "threadId" ] in
+  let* thread_id = req_string_field_r ctx j "threadId" in
+  Ok { thread_id; extra = extra_fields j [ "threadId" ] }
+
+let deprecation_notice_event_of_json_result j =
+  let ctx = "DeprecationNoticeEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "summary"; "details" ] in
+  let* summary = req_string_field_r ctx j "summary" in
+  let* details = default_opt_string_field_r ctx j "details" in
+  Ok { summary; details; extra = extra_fields j [ "summary"; "details" ] }
+
+let stream_error_event_of_json_result j =
+  let ctx = "StreamErrorEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "message"; "codex_error_info"; "additional_details" ]
+  in
+  let* message = req_string_field_r ctx j "message" in
+  let* codex_error_info =
+    default_opt_typed_field_r ctx j "codex_error_info"
+      P.codex_error_info_of_json
+  in
+  let* additional_details =
+    default_opt_string_field_r ctx j "additional_details"
+  in
+  Ok
+    { message; codex_error_info; additional_details;
+      extra =
+        extra_fields j [ "message"; "codex_error_info"; "additional_details" ]
+    }
+
+let turn_diff_event_of_json_result j =
+  let ctx = "TurnDiffEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "unified_diff" ] in
+  let* unified_diff = req_string_field_r ctx j "unified_diff" in
+  Ok { unified_diff; extra = extra_fields j [ "unified_diff" ] }
+
+let entered_review_mode_event_of_json_result j =
+  let ctx = "EnteredReviewModeEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "target"; "user_facing_hint"; "turn_id"; "item_id" ]
+  in
+  let* target = req_typed_field_r ctx j "target" P.review_target_of_json in
+  let* user_facing_hint =
+    default_opt_string_field_r ctx j "user_facing_hint"
+  in
+  let* turn_id = default_opt_string_field_r ctx j "turn_id" in
+  let* item_id = default_opt_string_field_r ctx j "item_id" in
+  Ok
+    { target; user_facing_hint; turn_id; item_id;
+      extra =
+        extra_fields j [ "target"; "user_facing_hint"; "turn_id"; "item_id" ]
+    }
+
+let exited_review_mode_event_of_json_result j =
+  let ctx = "ExitedReviewModeEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "turn_id"; "item_id"; "review_output" ]
+  in
+  let* turn_id = default_opt_string_field_r ctx j "turn_id" in
+  let* item_id = default_opt_string_field_r ctx j "item_id" in
+  let* review_output =
+    default_opt_typed_field_r ctx j "review_output"
+      P.review_output_event_of_json
+  in
+  Ok
+    { turn_id; item_id; review_output;
+      extra = extra_fields j [ "turn_id"; "item_id"; "review_output" ] }
+
 let event_msg_of_json j =
   match J.opt_string j "type" with
   | Some "error" -> (
@@ -6124,11 +6233,11 @@ let event_msg_of_json j =
   | Some "model_verification" -> (match model_verification_event_of_json_result j with Ok e -> Ok (ModelVerification_event e) | Error e -> Error e)
   | Some "turn_moderation_metadata" -> (match turn_moderation_metadata_event_of_json_result j with Ok e -> Ok (TurnModerationMetadata_event e) | Error e -> Error e)
   | Some "safety_buffering" -> (match safety_buffering_event_of_json_result j with Ok e -> Ok (SafetyBuffering_event e) | Error e -> Error e)
-  | Some "thread_settings_applied" -> Ok (ThreadSettingsApplied_event (thread_settings_applied_event_of_json j))
-  | Some "environment_connected" -> Ok (EnvironmentConnected_event (environment_connection_event_of_json j))
-  | Some "environment_disconnected" -> Ok (EnvironmentDisconnected_event (environment_connection_event_of_json j))
-  | Some "thread_goal_updated" -> Ok (ThreadGoalUpdated_event (thread_goal_updated_event_of_json j))
-  | Some "thread_queue_changed" -> Ok (ThreadQueueChanged_event (thread_queue_changed_event_of_json j))
+  | Some "thread_settings_applied" -> (match thread_settings_applied_event_of_json_result j with Ok e -> Ok (ThreadSettingsApplied_event e) | Error e -> Error e)
+  | Some "environment_connected" -> (match environment_connection_event_of_json_result j with Ok e -> Ok (EnvironmentConnected_event e) | Error e -> Error e)
+  | Some "environment_disconnected" -> (match environment_connection_event_of_json_result j with Ok e -> Ok (EnvironmentDisconnected_event e) | Error e -> Error e)
+  | Some "thread_goal_updated" -> (match thread_goal_updated_event_of_json_result j with Ok e -> Ok (ThreadGoalUpdated_event e) | Error e -> Error e)
+  | Some "thread_queue_changed" -> (match thread_queue_changed_event_of_json_result j with Ok e -> Ok (ThreadQueueChanged_event e) | Error e -> Error e)
   | Some "mcp_startup_update" -> (match mcp_startup_update_event_of_json_result j with Ok e -> Ok (McpStartupUpdate_event e) | Error e -> Error e)
   | Some "mcp_startup_complete" -> (match mcp_startup_complete_event_of_json_result j with Ok e -> Ok (McpStartupComplete_event e) | Error e -> Error e)
   | Some "mcp_tool_call_begin" -> (match mcp_tool_call_begin_event_of_json_result j with Ok e -> Ok (McpToolCallBegin_event e) | Error e -> Error e)
@@ -6150,15 +6259,15 @@ let event_msg_of_json j =
   | Some "elicitation_request" -> (match elicitation_request_event_of_json_result j with Ok e -> Ok (ElicitationRequest_event e) | Error e -> Error e)
   | Some "elicitation_abandoned" -> (match elicitation_abandoned_event_of_json_result j with Ok e -> Ok (ElicitationAbandoned_event e) | Error e -> Error e)
   | Some "guardian_assessment" -> (match guardian_assessment_event_of_json_result j with Ok e -> Ok (GuardianAssessment_event e) | Error e -> Error e)
-  | Some "deprecation_notice" -> Ok (DeprecationNotice_event (deprecation_notice_event_of_json j))
-  | Some "stream_error" -> Ok (StreamError_event (stream_error_event_of_json j))
+  | Some "deprecation_notice" -> (match deprecation_notice_event_of_json_result j with Ok e -> Ok (DeprecationNotice_event e) | Error e -> Error e)
+  | Some "stream_error" -> (match stream_error_event_of_json_result j with Ok e -> Ok (StreamError_event e) | Error e -> Error e)
   | Some "patch_apply_begin" -> (match patch_apply_begin_event_of_json_result j with Ok e -> Ok (PatchApplyBegin_event e) | Error e -> Error e)
   | Some "patch_apply_updated" -> (match patch_apply_updated_event_of_json_result j with Ok e -> Ok (PatchApplyUpdated_event e) | Error e -> Error e)
   | Some "patch_apply_end" -> (match patch_apply_end_event_of_json_result j with Ok e -> Ok (PatchApplyEnd_event e) | Error e -> Error e)
-  | Some "turn_diff" -> Ok (TurnDiff_event (turn_diff_event_of_json j))
+  | Some "turn_diff" -> (match turn_diff_event_of_json_result j with Ok e -> Ok (TurnDiff_event e) | Error e -> Error e)
   | Some "realtime_conversation_list_voices_response" -> (match realtime_conversation_list_voices_response_event_of_json_result j with Ok e -> Ok (RealtimeConversationListVoicesResponse_event e) | Error e -> Error e)
-  | Some "entered_review_mode" -> Ok (EnteredReviewMode_event (entered_review_mode_event_of_json j))
-  | Some "exited_review_mode" -> Ok (ExitedReviewMode_event (exited_review_mode_event_of_json j))
+  | Some "entered_review_mode" -> (match entered_review_mode_event_of_json_result j with Ok e -> Ok (EnteredReviewMode_event e) | Error e -> Error e)
+  | Some "exited_review_mode" -> (match exited_review_mode_event_of_json_result j with Ok e -> Ok (ExitedReviewMode_event e) | Error e -> Error e)
   | Some "raw_response_item" -> Ok (RawResponseItem_event (raw_response_item_event_of_json j))
   | Some "raw_response_completed" -> Ok (RawResponseCompleted_event (raw_response_completed_event_of_json j))
   | Some "private_session_event" -> Ok (PrivateSessionEvent_event (private_session_event_of_json j))

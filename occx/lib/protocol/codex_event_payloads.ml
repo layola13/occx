@@ -1471,102 +1471,146 @@ let thread_settings_snapshot_to_json s =
      ]
     @ extra_json s.tss_extra)
 
+(* Strict serde form (round 59 negative probes): required
+   model / model_provider_id / approval_policy /
+   approvals_reviewer / permission_profile / cwd /
+   collaboration_mode must parse, never default; Option
+   fields are missing-as-None but a present wrong-typed
+   value (or near-miss enum) errors instead of clearing;
+   disabled_plugin_ids is the one serde(default) list. *)
 let thread_settings_snapshot_of_json j =
-  let approval_policy =
-    match J.find "approval_policy" j with
-    | Some v -> (
-        match Cfg.ask_for_approval_of_json v with Ok a -> a | Error _ -> Cfg.On_request)
-    | None -> Cfg.On_request
+  let ctx = "ThreadSettingsSnapshot" in
+  let opt_string_list key =
+    match J.find key j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Array xs) ->
+        let rec go acc = function
+          | [] -> Ok (Some (List.rev acc))
+          | J.String x :: rest -> go (x :: acc) rest
+          | _ :: _ ->
+              Error (Printf.sprintf "%s.%s: expected string array" ctx key)
+        in
+        go [] xs
+    | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
   in
-  let reviewer key =
-    match J.opt_string j key with
-    | Some s -> (
-        match Cfg.approvals_reviewer_of_string s with Ok r -> Some r | Error _ -> None)
-    | None -> None
-  in
-  let permission_profile =
-    match J.find "permission_profile" j with
+  let opt_typed key decode =
+    match J.find key j with
+    | None | Some J.Null -> Ok None
     | Some v -> (
-        match Models.permission_profile_of_json v with
-        | Ok p -> p
-        | Error _ -> Models.Permission_disabled)
-    | None -> Models.Permission_disabled
+        match decode v with Ok x -> Ok (Some x) | Error e -> Error e)
   in
-  let collaboration_mode =
-    match J.find "collaboration_mode" j with
-    | Some v -> (
-        match Cfg.collaboration_mode_of_json v with
-        | Ok c -> c
-        | Error _ ->
-            {
-              Cfg.mode = Cfg.Mode_default;
-              settings =
-                {
-                  Cfg.model = str_or j "model";
-                  reasoning_effort = None;
-                  developer_instructions = None;
-                };
-            })
-    | None ->
-        {
-          Cfg.mode = Cfg.Mode_default;
-          settings =
-            {
-              Cfg.model = str_or j "model";
-              reasoning_effort = None;
-              developer_instructions = None;
-            };
-        }
+  let opt_enum key of_string =
+    match J.find key j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String v) -> (
+        match of_string v with
+        | Ok x -> Ok (Some x)
+        | Error e -> Error e)
+    | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+  in
+  let* () =
+    no_duplicate_fields_early_r ctx j thread_settings_snapshot_known_fields
+  in
+  let* spawn_environment_ids = opt_string_list "spawn_environment_ids" in
+  let* spawn_service_tier_override =
+    match J.find "spawn_service_tier_override" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Object _ as o) ->
+        let* () =
+          no_duplicate_fields_early_r "SpawnServiceTierOverride" o
+            [ "inherited_service_tier" ]
+        in
+        let* inherited =
+          default_opt_string_r "SpawnServiceTierOverride" o
+            "inherited_service_tier"
+        in
+        Ok (Some { inherited_service_tier = inherited })
+    | Some _ ->
+        Error (ctx ^ ".spawn_service_tier_override: expected object")
+  in
+  let* model = req_string_r ctx j "model" in
+  let* model_provider_id = req_string_r ctx j "model_provider_id" in
+  let* service_tier = default_opt_string_r ctx j "service_tier" in
+  let* approval_policy =
+    let* v = req_field_r ctx j "approval_policy" in
+    Cfg.ask_for_approval_of_json v
+  in
+  let* approvals_reviewer =
+    let* v = req_string_r ctx j "approvals_reviewer" in
+    Cfg.approvals_reviewer_of_string v
+  in
+  let* requested_approvals_reviewer =
+    opt_enum "requested_approvals_reviewer"
+      Cfg.approvals_reviewer_of_string
+  in
+  let* permission_profile =
+    let* v = req_field_r ctx j "permission_profile" in
+    Models.permission_profile_of_json v
+  in
+  let* active_permission_profile =
+    opt_typed "active_permission_profile"
+      Models.active_permission_profile_of_json
+  in
+  let* cwd = req_string_r ctx j "cwd" in
+  let* runtime_workspace_roots = opt_string_list "runtime_workspace_roots" in
+  let* reasoning_effort =
+    opt_typed "reasoning_effort" Cfg.reasoning_effort_of_json
+  in
+  let* reasoning_summary =
+    opt_enum "reasoning_summary" Cfg.reasoning_summary_of_string
+  in
+  let* personality = opt_enum "personality" Cfg.personality_of_string in
+  let* collaboration_mode =
+    let* v = req_field_r ctx j "collaboration_mode" in
+    Cfg.collaboration_mode_of_json v
+  in
+  let* disabled_plugin_ids =
+    match J.find "disabled_plugin_ids" j with
+    | None -> Ok []
+    | Some _ -> req_string_list_r ctx j "disabled_plugin_ids"
+  in
+  let* guardian_retention =
+    match J.find "guardian_retention" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Object _ as g) ->
+        let* () =
+          no_duplicate_fields_early_r "GuardianRetentionPolicy" g
+            [ "assistant_record_bytes"; "user_record_bytes" ]
+        in
+        let* assistant =
+          default_opt_bounded_int64_r "GuardianRetentionPolicy" g
+            "assistant_record_bytes" "usize" Int64.max_int
+        in
+        let* user =
+          default_opt_bounded_int64_r "GuardianRetentionPolicy" g
+            "user_record_bytes" "usize" Int64.max_int
+        in
+        Ok
+          (Some
+             { assistant_record_bytes = assistant;
+               user_record_bytes = user })
+    | Some _ -> Error (ctx ^ ".guardian_retention: expected object")
   in
   Ok
     {
-      tss_spawn_environment_ids =
-        (match J.opt_array j "spawn_environment_ids" with
-         | None -> None
-         | Some xs -> Some (List.filter_map J.as_string xs));
-      tss_spawn_service_tier_override =
-        (match J.find "spawn_service_tier_override" j with
-         | Some (J.Object _ as o) ->
-             Some { inherited_service_tier = J.opt_string o "inherited_service_tier" }
-         | _ -> None);
-      tss_model = str_or j "model";
-      tss_model_provider_id = str_or j "model_provider_id";
-      tss_service_tier = J.opt_string j "service_tier";
+      tss_spawn_environment_ids = spawn_environment_ids;
+      tss_spawn_service_tier_override = spawn_service_tier_override;
+      tss_model = model;
+      tss_model_provider_id = model_provider_id;
+      tss_service_tier = service_tier;
       tss_approval_policy = approval_policy;
-      tss_approvals_reviewer =
-        Option.value (reviewer "approvals_reviewer") ~default:Cfg.Reviewer_user;
-      tss_requested_approvals_reviewer = reviewer "requested_approvals_reviewer";
+      tss_approvals_reviewer = approvals_reviewer;
+      tss_requested_approvals_reviewer = requested_approvals_reviewer;
       tss_permission_profile = permission_profile;
-      tss_active_permission_profile =
-        opt_map Models.active_permission_profile_of_json j "active_permission_profile";
-      tss_cwd = str_or j "cwd";
-      tss_runtime_workspace_roots =
-        (match J.opt_array j "runtime_workspace_roots" with
-         | None -> None
-         | Some xs -> Some (List.filter_map J.as_string xs));
-      tss_reasoning_effort =
-        opt_map Cfg.reasoning_effort_of_json j "reasoning_effort";
-      tss_reasoning_summary =
-        (match J.opt_string j "reasoning_summary" with
-         | Some s -> (
-             match Cfg.reasoning_summary_of_string s with Ok r -> Some r | Error _ -> None)
-         | None -> None);
-      tss_personality =
-        (match J.opt_string j "personality" with
-         | Some s -> (
-             match Cfg.personality_of_string s with Ok p -> Some p | Error _ -> None)
-         | None -> None);
+      tss_active_permission_profile = active_permission_profile;
+      tss_cwd = cwd;
+      tss_runtime_workspace_roots = runtime_workspace_roots;
+      tss_reasoning_effort = reasoning_effort;
+      tss_reasoning_summary = reasoning_summary;
+      tss_personality = personality;
       tss_collaboration_mode = collaboration_mode;
-      tss_disabled_plugin_ids = J.string_list j "disabled_plugin_ids";
-      tss_guardian_retention =
-        (match J.find "guardian_retention" j with
-         | Some (J.Object _ as g) ->
-             Some
-               {
-                 assistant_record_bytes = J.opt_int64 g "assistant_record_bytes";
-                 user_record_bytes = J.opt_int64 g "user_record_bytes";
-               }
-         | _ -> None);
+      tss_disabled_plugin_ids = disabled_plugin_ids;
+      tss_guardian_retention = guardian_retention;
       tss_extra = extra_fields j thread_settings_snapshot_known_fields;
     }
 
@@ -1651,20 +1695,33 @@ let thread_goal_to_json g =
       ("updatedAt", J.some (J.int64 g.goal_updated_at));
     ]
 
+(* Strict serde form (round 59): camelCase wire, status is
+   a closed enum, tokenBudget the one defaulted Option. *)
 let thread_goal_of_json j =
+  let ctx = "ThreadGoal" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "threadId"; "objective"; "status"; "tokenBudget"; "tokensUsed";
+        "timeUsedSeconds"; "createdAt"; "updatedAt" ]
+  in
+  let* goal_thread_id = req_string_r ctx j "threadId" in
+  let* goal_objective = req_string_r ctx j "objective" in
+  let* goal_status = req_enum_r ctx j "status" thread_goal_status_of_string in
+  let* goal_token_budget = default_opt_int64_r ctx j "tokenBudget" in
+  let* goal_tokens_used = req_int64_r ctx j "tokensUsed" in
+  let* goal_time_used_seconds = req_int64_r ctx j "timeUsedSeconds" in
+  let* goal_created_at = req_int64_r ctx j "createdAt" in
+  let* goal_updated_at = req_int64_r ctx j "updatedAt" in
   Ok
     {
-      goal_thread_id = str_or j "threadId";
-      goal_objective = str_or j "objective";
-      goal_status =
-        Option.value
-          (Option.bind (J.opt_string j "status") thread_goal_status_of_string)
-          ~default:Goal_active;
-      goal_token_budget = J.opt_int64 j "tokenBudget";
-      goal_tokens_used = J.int64_or j "tokensUsed" 0L;
-      goal_time_used_seconds = J.int64_or j "timeUsedSeconds" 0L;
-      goal_created_at = J.int64_or j "createdAt" 0L;
-      goal_updated_at = J.int64_or j "updatedAt" 0L;
+      goal_thread_id;
+      goal_objective;
+      goal_status;
+      goal_token_budget;
+      goal_tokens_used;
+      goal_time_used_seconds;
+      goal_created_at;
+      goal_updated_at;
     }
 
 (* ---------- MCP (protocol.rs McpInvocation, items.rs McpAppUi,
@@ -3157,13 +3214,32 @@ let review_target_to_json = function
           ("instructions", J.some (J.String instructions));
         ]
 
+(* Strict serde form (round 59): internally tagged
+   camelCase enum; variant fields are required strings,
+   commit title is Option (missing-as-None). *)
 let review_target_of_json j =
+  let ctx = "ReviewTarget" in
   match J.opt_string j "type" with
-  | Some "uncommittedChanges" -> Ok Review_uncommitted_changes
-  | Some "baseBranch" -> Ok (Review_base_branch { branch = str_or j "branch" })
+  | Some "uncommittedChanges" ->
+      let* () = no_duplicate_fields_early_r ctx j [ "type" ] in
+      Ok Review_uncommitted_changes
+  | Some "baseBranch" ->
+      let* () = no_duplicate_fields_early_r ctx j [ "type"; "branch" ] in
+      let* branch = req_string_r ctx j "branch" in
+      Ok (Review_base_branch { branch })
   | Some "commit" ->
-      Ok (Review_commit { sha = str_or j "sha"; title = J.opt_string j "title" })
-  | Some "custom" -> Ok (Review_custom { instructions = str_or j "instructions" })
+      let* () =
+        no_duplicate_fields_early_r ctx j [ "type"; "sha"; "title" ]
+      in
+      let* sha = req_string_r ctx j "sha" in
+      let* title = default_opt_string_r ctx j "title" in
+      Ok (Review_commit { sha; title })
+  | Some "custom" ->
+      let* () =
+        no_duplicate_fields_early_r ctx j [ "type"; "instructions" ]
+      in
+      let* instructions = req_string_r ctx j "instructions" in
+      Ok (Review_custom { instructions })
   | Some other -> Error (Printf.sprintf "unknown review target: %s" other)
   | None -> Error "review_target: missing type"
 
@@ -3227,27 +3303,54 @@ let review_finding_to_json f =
              ]) );
     ]
 
+(* Strict serde form (round 59): findings are required
+   structs, priority i32, line range u32 bounds. *)
 let review_finding_of_json j =
-  let loc = Option.value (J.find "code_location" j) ~default:(J.Object []) in
-  let range = Option.value (J.find "line_range" loc) ~default:(J.Object []) in
+  let ctx = "ReviewFinding" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "title"; "body"; "confidence_score"; "priority"; "code_location" ]
+  in
+  let* rf_title = req_string_r ctx j "title" in
+  let* rf_body = req_string_r ctx j "body" in
+  let* rf_confidence_score =
+    let* v = req_field_r ctx j "confidence_score" in
+    match J.as_float v with
+    | Some f -> Ok f
+    | None -> Error (ctx ^ ".confidence_score: expected f32")
+  in
+  let* rf_priority =
+    let* i = req_int64_r ctx j "priority" in
+    if i >= -2147483648L && i <= 2147483647L then Ok i
+    else Error (ctx ^ ".priority: expected i32")
+  in
+  let* loc = req_field_r ctx j "code_location" in
+  let* () =
+    no_duplicate_fields_early_r "ReviewCodeLocation" loc
+      [ "absolute_file_path"; "line_range" ]
+  in
+  let* rcl_absolute_file_path =
+    req_string_r "ReviewCodeLocation" loc "absolute_file_path"
+  in
+  let* range = req_field_r "ReviewCodeLocation" loc "line_range" in
+  let* () =
+    no_duplicate_fields_early_r "ReviewLineRange" range [ "start"; "end" ]
+  in
+  let* rlr_start =
+    req_bounded_int64_r "ReviewLineRange" range "start" "u32" 4294967295L
+  in
+  let* rlr_end =
+    req_bounded_int64_r "ReviewLineRange" range "end" "u32" 4294967295L
+  in
   Ok
     {
-      rf_title = str_or j "title";
-      rf_body = str_or j "body";
-      rf_confidence_score =
-        (match J.find "confidence_score" j with
-         | Some v -> Option.value (J.as_float v) ~default:0.0
-         | None -> 0.0);
-      rf_priority = J.int64_or j "priority" 0L;
+      rf_title;
+      rf_body;
+      rf_confidence_score;
+      rf_priority;
       rf_code_location =
-        {
-          rcl_absolute_file_path = str_or loc "absolute_file_path";
-          rcl_line_range =
-            {
-              rlr_start = J.int64_or range "start" 0L;
-              rlr_end = J.int64_or range "end" 0L;
-            };
-        };
+        { rcl_absolute_file_path;
+          rcl_line_range = { rlr_start; rlr_end } };
     }
 
 let review_output_event_to_json o =
@@ -3261,15 +3364,32 @@ let review_output_event_to_json o =
     ]
 
 let review_output_event_of_json j =
+  let ctx = "ReviewOutputEvent" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "findings"; "overall_correctness"; "overall_explanation";
+        "overall_confidence_score" ]
+  in
+  let* findings_json = req_field_r ctx j "findings" in
+  let* roe_findings =
+    match findings_json with
+    | J.Array xs -> map_result review_finding_of_json xs
+    | _ -> Error (ctx ^ ".findings: expected array")
+  in
+  let* roe_overall_correctness = req_string_r ctx j "overall_correctness" in
+  let* roe_overall_explanation = req_string_r ctx j "overall_explanation" in
+  let* roe_overall_confidence_score =
+    let* v = req_field_r ctx j "overall_confidence_score" in
+    match J.as_float v with
+    | Some f -> Ok f
+    | None -> Error (ctx ^ ".overall_confidence_score: expected f32")
+  in
   Ok
     {
-      roe_findings = list_map review_finding_of_json j "findings";
-      roe_overall_correctness = str_or j "overall_correctness";
-      roe_overall_explanation = str_or j "overall_explanation";
-      roe_overall_confidence_score =
-        (match J.find "overall_confidence_score" j with
-         | Some v -> Option.value (J.as_float v) ~default:0.0
-         | None -> 0.0);
+      roe_findings;
+      roe_overall_correctness;
+      roe_overall_explanation;
+      roe_overall_confidence_score;
     }
 
 (* review_format.rs *)

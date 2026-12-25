@@ -119,6 +119,7 @@
   codex_message_event_negative_probes
   codex_item_hook_event_negative_probes
   codex_realtime_model_event_negative_probes
+  codex_thread_state_event_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

@@ -9773,3 +9773,60 @@ exactly the deviations above; runs CPU-starved by
 concurrent tracks, and one run lost to a full /tmp tmpfs
 before TMPDIR was set on the exe as well). Remaining
 primary body occurrences 0 (unchanged).
+
+Round 59 (thread-state / notice / review event negative
+probes; primary occurrence already 0, unchanged): 24 new
+adversarial probes in the new sibling file
+codex_thread_state_event_negative_probes.ml over
+thread_settings_applied / environment_connected /
+environment_disconnected / thread_goal_updated /
+thread_queue_changed / deprecation_notice / stream_error /
+turn_diff / entered_review_mode / exited_review_mode with
+the nested ThreadSettingsSnapshot, ThreadGoal, ReviewTarget
+and ReviewOutputEvent payloads, each triggered valid and
+adversarial through event_msg_of_json (main path) plus the
+thread_state_event_gate sub-path re-exported from the
+binary protocol entry; wiring registry 14 points, every
+registered point has a caller. Deviations verified against
+upstream protocol.rs, all real: (1) missing snapshot / goal
+/ review target fabricated (empty snapshot, active goal,
+uncommitted-changes target), environment / queue / diff /
+summary / message identity fabricated empty, snake_case
+thread_id accepted where the wire is camelCase threadId;
+(2) snapshot approval policy / reviewer near-miss
+defaulted, malformed permission_profile degraded to
+disabled, collaboration mode fabricated, Option fields
+cleared on wrong type or near-miss enum, list elements
+dropped, spawn override / guardian retention (usize)
+unchecked; (3) goal status near-miss defaulted to active,
+nested counters zeroed; (4) stream codex_error_info
+malformed struct variant cleared to None; (5) review
+finding fields fabricated, priority / line-range i32 / u32
+bounds unchecked; (6) duplicate known fields let the first
+spelling win. All now strict serde-form errors via
+*_of_json_result forms in codex_protocol_types.ml wired
+into the ten event_msg arms, plus strict
+thread_settings_snapshot_of_json / thread_goal_of_json /
+review_target_of_json / review_output_event_of_json /
+review_finding_of_json in codex_event_payloads.ml (no
+caller outside protocol for snapshot / goal; review
+callers already handle Error; valid fixtures unchanged).
+Controls pin upstream defaults: Option fields
+missing-as-None, disabled_plugin_ids and tokenBudget serde
+defaults, codex_error_info unknown future tag as Other,
+unknown extra fields ignored. Registered divergence, not
+probed: thread_id is a UUID upstream and snapshot cwd an
+AbsolutePathBuf, but the occx wire carries plain strings
+and established fixtures use non-UUID ids. ococ overlap
+registered only; nothing reused.
+
+Selftest round 59: TMPDIR=~/workspace/.tmp-cache/proto59
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+proto59/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+2,907 ok, 0 FAIL, "all self-checks passed" (+26 over the
+2,881 pre-round total: 24 probes + count pin +
+binary-entry gate; the pre-fix run and one postfix run
+were lost to a full /tmp tmpfs and a runtime restart,
+rerun clean). Remaining primary body occurrences 0
+(unchanged).
