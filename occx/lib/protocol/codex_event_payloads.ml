@@ -49,6 +49,67 @@ let list_map f j key =
     (fun x -> match f x with Ok v -> Some v | Error _ -> None)
     (J.array_or j key)
 
+(* Round 52 strict codec helpers: serde-form errors instead
+   of fallback defaults for constraint-shaped payloads. *)
+let ( let* ) = Result.bind
+
+let map_result f xs =
+  let rec go acc = function
+    | [] -> Ok (List.rev acc)
+    | x :: rest -> (
+        match f x with Ok y -> go (y :: acc) rest | Error e -> Error e)
+  in
+  go [] xs
+
+let req_field_r ctx j key =
+  match J.find key j with
+  | Some v -> Ok v
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+
+let req_string_r ctx j key =
+  let* v = req_field_r ctx j key in
+  match v with
+  | J.String s -> Ok s
+  | _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let req_int64_r ctx j key =
+  let* v = req_field_r ctx j key in
+  match J.as_int64 v with
+  | Some i -> Ok i
+  | None -> Error (Printf.sprintf "%s.%s: expected i64" ctx key)
+
+let req_enum_r ctx j key of_string =
+  let* s = req_string_r ctx j key in
+  match of_string s with
+  | Some v -> Ok v
+  | None ->
+      Error (Printf.sprintf "%s.%s: unknown variant `%s`" ctx key s)
+
+(* Option field with serde(default): absent or null is None,
+   any other non-string is an error. *)
+let default_opt_string_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.String s) -> Ok (Some s)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+(* Option field without serde(default): required but nullable. *)
+let req_opt_string_r ctx j key =
+  let* v = req_field_r ctx j key in
+  match v with
+  | J.Null -> Ok None
+  | J.String s -> Ok (Some s)
+  | _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let req_opt_int64_r ctx j key =
+  let* v = req_field_r ctx j key in
+  match v with
+  | J.Null -> Ok None
+  | _ -> (
+      match J.as_int64 v with
+      | Some i -> Ok (Some i)
+      | None -> Error (Printf.sprintf "%s.%s: expected i64" ctx key))
+
 let extra_fields j known =
   match j with
   | J.Object fields -> List.filter (fun (k, _) -> not (List.mem k known)) fields
@@ -3160,51 +3221,76 @@ let hook_run_summary_to_json r =
                 r.hrs_entries)) );
     ]
 
+(* Strict serde form (round 52): every field required except
+   source (serde default Unknown); builtin is serde(skip), so
+   a wire builtin is ignored and never honoured. *)
+let hook_output_entry_of_json j =
+  let* hoe_kind =
+    req_enum_r "HookOutputEntry" j "kind" hook_output_entry_kind_of_string
+  in
+  let* hoe_text = req_string_r "HookOutputEntry" j "text" in
+  Ok { hoe_kind; hoe_text }
+
+let hook_execution_mode_of_string = function
+  | "sync" -> Some Hook_sync
+  | "async" -> Some Hook_async
+  | _ -> None
+
+let hook_scope_of_string = function
+  | "thread" -> Some Hook_scope_thread
+  | "turn" -> Some Hook_scope_turn
+  | _ -> None
+
 let hook_run_summary_of_json j =
+  let ctx = "HookRunSummary" in
+  let* hrs_id = req_string_r ctx j "id" in
+  let* hrs_event_name =
+    req_enum_r ctx j "event_name" hook_event_name_of_string
+  in
+  let* hrs_handler_type =
+    req_enum_r ctx j "handler_type" hook_handler_type_of_string
+  in
+  let* hrs_execution_mode =
+    req_enum_r ctx j "execution_mode" hook_execution_mode_of_string
+  in
+  let* hrs_scope = req_enum_r ctx j "scope" hook_scope_of_string in
+  let* hrs_source_path = req_string_r ctx j "source_path" in
+  let* hrs_source =
+    match J.find "source" j with
+    | None -> Ok Hook_source_unknown
+    | Some _ -> req_enum_r ctx j "source" hook_source_of_string
+  in
+  let* hrs_display_order = req_int64_r ctx j "display_order" in
+  let* hrs_status =
+    req_enum_r ctx j "status" hook_run_status_of_string
+  in
+  let* hrs_status_message = req_opt_string_r ctx j "status_message" in
+  let* hrs_started_at = req_int64_r ctx j "started_at" in
+  let* hrs_completed_at = req_opt_int64_r ctx j "completed_at" in
+  let* hrs_duration_ms = req_opt_int64_r ctx j "duration_ms" in
+  let* entries_json = req_field_r ctx j "entries" in
+  let* hrs_entries =
+    match entries_json with
+    | J.Array xs -> map_result hook_output_entry_of_json xs
+    | _ -> Error "HookRunSummary.entries: expected array"
+  in
   Ok
     {
       hrs_builtin = false;
-      hrs_id = str_or j "id";
-      hrs_event_name =
-        Option.value
-          (Option.bind (J.opt_string j "event_name") hook_event_name_of_string)
-          ~default:Hook_stop;
-      hrs_handler_type =
-        Option.value
-          (Option.bind (J.opt_string j "handler_type") hook_handler_type_of_string)
-          ~default:Hook_handler_command;
-      hrs_execution_mode =
-        (if J.opt_string j "execution_mode" = Some "async" then Hook_async
-         else Hook_sync);
-      hrs_scope =
-        (if J.opt_string j "scope" = Some "turn" then Hook_scope_turn
-         else Hook_scope_thread);
-      hrs_source_path = str_or j "source_path";
-      hrs_source =
-        Option.value
-          (Option.bind (J.opt_string j "source") hook_source_of_string)
-          ~default:Hook_source_unknown;
-      hrs_display_order = J.int64_or j "display_order" 0L;
-      hrs_status =
-        Option.value
-          (Option.bind (J.opt_string j "status") hook_run_status_of_string)
-          ~default:Hook_run_running;
-      hrs_status_message = J.opt_string j "status_message";
-      hrs_started_at = J.int64_or j "started_at" 0L;
-      hrs_completed_at = J.opt_int64 j "completed_at";
-      hrs_duration_ms = J.opt_int64 j "duration_ms";
-      hrs_entries =
-        List.map
-          (fun e ->
-            {
-              hoe_kind =
-                Option.value
-                  (Option.bind (J.opt_string e "kind")
-                     hook_output_entry_kind_of_string)
-                  ~default:Hook_entry_context;
-              hoe_text = str_or e "text";
-            })
-          (J.array_or j "entries");
+      hrs_id;
+      hrs_event_name;
+      hrs_handler_type;
+      hrs_execution_mode;
+      hrs_scope;
+      hrs_source_path;
+      hrs_source;
+      hrs_display_order;
+      hrs_status;
+      hrs_status_message;
+      hrs_started_at;
+      hrs_completed_at;
+      hrs_duration_ms;
+      hrs_entries;
     }
 
 (* ---------- Agent status / collab (protocol.rs) ----------------------- *)
@@ -3239,8 +3325,9 @@ let agent_status_of_json = function
   | J.String "interrupted" -> Ok Agent_interrupted
   | J.String "shutdown" -> Ok Agent_shutdown
   | J.String "not_found" -> Ok Agent_not_found
-  | J.Object [ ("completed", body) ] ->
-      Ok (Agent_completed (match body with J.String s -> Some s | _ -> None))
+  | J.Object [ ("completed", J.Null) ] -> Ok (Agent_completed None)
+  | J.Object [ ("completed", J.String s) ] ->
+      Ok (Agent_completed (Some s))
   | J.Object [ ("errored", J.String message) ] -> Ok (Agent_errored message)
   | _ -> Error "agent_status: unknown variant"
 
@@ -3260,16 +3347,22 @@ let collab_agent_ref_to_json r =
       opt_str_field "agent_role" r.car_agent_role;
     ]
 
+(* agent_role carries alias agent_type upstream; both present
+   is a serde duplicate-field error. *)
+let collab_role_r ctx j =
+  match (J.find "agent_role" j, J.find "agent_type" j) with
+  | Some _, Some _ ->
+      Error (Printf.sprintf "%s: duplicate field `agent_role`" ctx)
+  | Some _, None -> default_opt_string_r ctx j "agent_role"
+  | None, Some _ -> default_opt_string_r ctx j "agent_type"
+  | None, None -> Ok None
+
 let collab_agent_ref_of_json j =
-  Ok
-    {
-      car_thread_id = str_or j "thread_id";
-      car_agent_nickname = J.opt_string j "agent_nickname";
-      car_agent_role =
-        (match J.opt_string j "agent_role" with
-         | Some _ as v -> v
-         | None -> J.opt_string j "agent_type");
-    }
+  let ctx = "CollabAgentRef" in
+  let* car_thread_id = req_string_r ctx j "thread_id" in
+  let* car_agent_nickname = default_opt_string_r ctx j "agent_nickname" in
+  let* car_agent_role = collab_role_r ctx j in
+  Ok { car_thread_id; car_agent_nickname; car_agent_role }
 
 type collab_agent_status_entry = {
   case_thread_id : string;
@@ -3288,21 +3381,15 @@ let collab_agent_status_entry_to_json e =
     ]
 
 let collab_agent_status_entry_of_json j =
-  match
-    agent_status_of_json (Option.value (J.find "status" j) ~default:J.Null)
-  with
-  | Error e -> Error e
-  | Ok case_status ->
-      Ok
-        {
-          case_thread_id = str_or j "thread_id";
-          case_agent_nickname = J.opt_string j "agent_nickname";
-          case_agent_role =
-            (match J.opt_string j "agent_role" with
-             | Some _ as v -> v
-             | None -> J.opt_string j "agent_type");
-          case_status;
-        }
+  let ctx = "CollabAgentStatusEntry" in
+  let* case_thread_id = req_string_r ctx j "thread_id" in
+  let* case_agent_nickname =
+    default_opt_string_r ctx j "agent_nickname"
+  in
+  let* case_agent_role = collab_role_r ctx j in
+  let* status_json = req_field_r ctx j "status" in
+  let* case_status = agent_status_of_json status_json in
+  Ok { case_thread_id; case_agent_nickname; case_agent_role; case_status }
 
 type sub_agent_activity_kind =
   | Sub_agent_started
@@ -3329,13 +3416,16 @@ type agent_statuses = (string * agent_status) list
 let agent_statuses_to_json statuses =
   J.Object (List.map (fun (k, v) -> (k, agent_status_to_json v)) statuses)
 
+(* HashMap<ThreadId, AgentStatus>: an invalid value is a
+   serde error, never a silently dropped agent. *)
 let agent_statuses_of_json = function
   | J.Object pairs ->
-      List.filter_map
+      map_result
         (fun (k, v) ->
-          match agent_status_of_json v with Ok s -> Some (k, s) | Error _ -> None)
+          let* status = agent_status_of_json v in
+          Ok (k, status))
         pairs
-  | _ -> []
+  | _ -> Error "agent_statuses: expected object"
 
 (* ---------- Plan tool (plan_tool.rs) ---------------------------------- *)
 

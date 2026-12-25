@@ -9368,3 +9368,52 @@ passed" (+35 over round 50's 2,609; first pre-fix run
 2,611 ok / 33 FAIL, exactly the deviations above; runs
 CPU-starved by concurrent tracks). Remaining primary
 body occurrences 0 (unchanged).
+
+Round 52 (constraint negative probes extended to the hook /
+agent-status event wire + wiring registry; primary
+occurrence already 0, unchanged): 26 new adversarial probes
+(193 total). Hook main path (hook_started via event_msg)
+and sub path (hook_completed via event_msg, plus direct
+hook_run_summary_of_json and the new hook_run_gate,
+re-exported from the binary protocol entry) each triggered
+valid and adversarial; wiring registry extended 13 -> 17
+(event_msg_of_json / hook_run_summary_of_json /
+agent_status_of_json reached inside protocol, hook_run_gate
+gate-connected), every registered point has a caller.
+First build failed only on the agent_statuses_of_json
+signature probe (total list vs result), itself one of the
+deviations. Deviations fixed this round, verified against
+upstream protocol.rs: (1) HookRunSummary defaulted every
+field -- near-miss blocked status degraded to running,
+stop/feedback entry kinds to context, async/scope typos to
+sync/thread, missing required fields and wrong-typed
+Option fields silently cleared; now strict serde form
+(only source defaults to Unknown, builtin stays skip).
+(2) hook_started/hook_completed event arms used typed_or
+with a fabricated default run and cleared wrong-typed
+turn_id; now strict result forms, malformed run is an
+event_msg Error. (3) AgentStatus completed accepted a
+non-string payload as None. (4) CollabAgentRef /
+CollabAgentStatusEntry defaulted missing thread_id,
+cleared wrong-typed nickname/role and accepted both
+agent_role and its alias agent_type. (5) agent_statuses
+map silently dropped invalid values and non-objects;
+now a result. (6) collab spawn/interaction/close/resume
+end events degraded unknown/missing status to pending_init,
+waiting begin/end dropped invalid receiver agents /
+status entries; now strict result forms in event_msg, and
+the collab tool-call item propagates receiver_agents /
+agents_states errors. Valid-shape controls pass (blocked
+status and stop entry preserved, source-absent default,
+alias-only role, builtin ignored). ococ overlap registered
+only; nothing reused.
+
+Selftest round 52: TMPDIR=~/workspace/.tmp-cache/
+protocol52 dune build -j 2 --build-dir
+~/workspace/.tmp-cache/protocol52/build occx/lib/
+protocol/codex_protocol_selfcheck.exe; full protocol
+selfcheck run with TMPDIR under protocol52 (an earlier run
+without it died on the 512M /tmp tmpfs in generate-export
+checks, unrelated): 2,669 ok / 1 FAIL (probe-count pin
+only, 197 vs actual 193); corrected rerun: 2,670 ok,
+0 FAIL, all self-checks passed (+26 over round 51). Remaining primary body occurrences 0 (unchanged).

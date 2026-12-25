@@ -1,4 +1,4 @@
-(* Protocol rounds 48-51: correctness negative probes +
+(* Protocol rounds 48-52: correctness negative probes +
    wiring-reachability audit for constraint-shaped surface
    (permissions / sandbox / override parameters / protocol
    validation). Primary occurrence census is complete, so
@@ -38,6 +38,8 @@ module Approvals = Codex_approvals
 module Aux = Codex_protocol_auxiliary_types
 module Enforcement = Codex_permissions_enforcement
 module Policy = Codex_permissions_policy_queries
+module Payloads = Codex_event_payloads
+module Proto = Codex_protocol_types
 
 (* ---- wiring registry: name, reachability class ---- *)
 
@@ -61,6 +63,15 @@ let wiring_registry =
     ("with_materialized_project_roots", Gate_connected_round48);
     ("review_decision_of_json", Gate_connected_round48);
     ("network_policy_amendment_of_json", Gate_connected_round48);
+    (* round 52: hook / agent-status registration points.
+       event_msg_of_json is reached inside protocol from
+       rollout + rollout_typed_payloads; hook_run_summary /
+       agent_status only via protocol_types event arms, which
+       this round makes strict (no typed_or default). *)
+    ("event_msg_of_json", Reached_inside_protocol);
+    ("hook_run_summary_of_json", Reached_inside_protocol);
+    ("agent_status_of_json", Reached_inside_protocol);
+    ("hook_run_gate", Gate_connected_round48);
   ]
 
 (* ---- production gate compositions (the wiring) ---- *)
@@ -103,6 +114,11 @@ let review_decision_gate json =
   match Approvals.review_decision_of_json json with
   | Ok decision -> decision
   | Error _ -> Approvals.review_decision_default
+
+(* Round 52: a hook run off the wire is only honoured when
+   it parses strictly; a near-miss blocked/stop status must
+   never degrade to running/context. *)
+let hook_run_gate json = Payloads.hook_run_summary_of_json json
 
 (* ---- probe fixtures ---- *)
 
@@ -162,6 +178,33 @@ let valid_patch_fields =
     ("reason", J.Null);
     ("grant_root", J.Null);
   ]
+
+(* Round 52 fixture: fully valid HookRunSummary wire
+   (protocol.rs: only source has a serde default, builtin
+   is skip; Option fields are required-but-nullable). *)
+let valid_hook_fields =
+  [
+    ("id", J.String "hook-1");
+    ("event_name", J.String "pre_tool_use");
+    ("handler_type", J.String "command");
+    ("execution_mode", J.String "sync");
+    ("scope", J.String "thread");
+    ("source_path", J.String "/work/hooks.json");
+    ("source", J.String "project");
+    ("display_order", J.Number "0");
+    ("status", J.String "blocked");
+    ("status_message", J.Null);
+    ("started_at", J.Number "10");
+    ("completed_at", J.Number "11");
+    ("duration_ms", J.Number "1000");
+    ( "entries",
+      J.Array
+        [ obj
+            [ ("kind", J.String "stop"); ("text", J.String "halt") ] ] );
+  ]
+
+let hook_event tag fields =
+  obj (("type", J.String tag) :: fields)
 
 let replace_field fields key value =
   obj
@@ -438,7 +481,7 @@ let checks =
       review_decision_gate (J.String "approvedd")
       = Approvals.review_decision_default );
     ( "wiring registry covers gate-connected constraint surface",
-      List.length wiring_registry = 13
+      List.length wiring_registry = 17
       && List.exists
            (fun (_, cls) -> cls = Gate_connected_round48)
            wiring_registry );
@@ -1585,6 +1628,300 @@ let checks =
                     ("status", J.String "completed");
                     ("result", J.String "b64");
                     ("revised_prompt", J.Number "7") ])) );
+    (* ---- round 52: hook run summary strictness ---- *)
+    ( "hook summary rejects near-miss blocked status",
+      is_error_safe (fun () ->
+          Payloads.hook_run_summary_of_json
+            (replace_field valid_hook_fields "status"
+               (J.String "blockedx")))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (drop_field valid_hook_fields "status")) );
+    ( "hook summary rejects near-miss and missing event name",
+      is_error_safe (fun () ->
+          Payloads.hook_run_summary_of_json
+            (replace_field valid_hook_fields "event_name"
+               (J.String "pre_tool_usee")))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (drop_field valid_hook_fields "event_name")) );
+    ( "hook summary rejects near-miss handler type",
+      is_error_safe (fun () ->
+          Payloads.hook_run_summary_of_json
+            (replace_field valid_hook_fields "handler_type"
+               (J.String "commandd")))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "handler_type"
+                  (J.Number "7"))) );
+    ( "hook summary rejects near-miss execution mode and scope",
+      is_error_safe (fun () ->
+          Payloads.hook_run_summary_of_json
+            (replace_field valid_hook_fields "execution_mode"
+               (J.String "asyncx")))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "scope"
+                  (J.String "turnn")))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (drop_field valid_hook_fields "execution_mode")) );
+    ( "hook summary source defaults only when absent",
+      (match
+         Payloads.hook_run_summary_of_json
+           (drop_field valid_hook_fields "source")
+       with
+       | Ok r -> r.Payloads.hrs_source = Payloads.Hook_source_unknown
+       | Error _ -> false)
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "source"
+                  (J.String "projectt")))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "source"
+                  (J.Number "7"))) );
+    ( "hook summary requires string id and source path",
+      is_error_safe (fun () ->
+          Payloads.hook_run_summary_of_json
+            (drop_field valid_hook_fields "id"))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "source_path"
+                  (J.Number "7"))) );
+    ( "hook summary rejects string fractional missing order",
+      is_error_safe (fun () ->
+          Payloads.hook_run_summary_of_json
+            (replace_field valid_hook_fields "display_order"
+               (J.String "0")))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "display_order"
+                  (J.Number "0.5")))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (drop_field valid_hook_fields "started_at")) );
+    ( "hook summary option fields required but nullable",
+      is_error_safe (fun () ->
+          Payloads.hook_run_summary_of_json
+            (drop_field valid_hook_fields "status_message"))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "status_message"
+                  (J.Number "7")))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (drop_field valid_hook_fields "completed_at"))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "duration_ms"
+                  (J.Number "1.5"))) );
+    ( "hook summary requires entries array",
+      is_error_safe (fun () ->
+          Payloads.hook_run_summary_of_json
+            (drop_field valid_hook_fields "entries"))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "entries"
+                  (J.String "stop"))) );
+    ( "hook entry rejects near-miss stop kind and missing text",
+      is_error_safe (fun () ->
+          Payloads.hook_run_summary_of_json
+            (replace_field valid_hook_fields "entries"
+               (J.Array
+                  [ obj
+                      [ ("kind", J.String "stopp");
+                        ("text", J.String "halt") ] ])))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "entries"
+                  (J.Array
+                     [ obj [ ("kind", J.String "stop") ] ])))
+      && is_error_safe (fun () ->
+             Payloads.hook_run_summary_of_json
+               (replace_field valid_hook_fields "entries"
+                  (J.Array [ J.String "stop" ]))) );
+    ( "hook summary valid control keeps blocked and ignores builtin",
+      match
+        Payloads.hook_run_summary_of_json
+          (obj (valid_hook_fields @ [ ("builtin", J.Bool true) ]))
+      with
+      | Ok r ->
+          (not r.Payloads.hrs_builtin)
+          && r.Payloads.hrs_status = Payloads.Hook_run_blocked
+          && (match r.Payloads.hrs_entries with
+              | [ e ] -> e.Payloads.hoe_kind = Payloads.Hook_entry_stop
+              | _ -> false)
+      | Error _ -> false );
+    ( "hook run gate intercepts malformed and admits valid",
+      is_error_safe (fun () ->
+          hook_run_gate
+            (replace_field valid_hook_fields "status"
+               (J.String "runningg")))
+      && not (is_error (hook_run_gate (obj valid_hook_fields))) );
+    (* hook main path: hook_started through event_msg *)
+    ( "hook started main path admits valid blocked run",
+      match
+        Proto.event_msg_of_json
+          (hook_event "hook_started"
+             [ ("turn_id", J.String "turn-1");
+               ("run", obj valid_hook_fields) ])
+      with
+      | Ok (Proto.HookStarted_event e) ->
+          e.Proto.turn_id = Some "turn-1"
+          && e.Proto.run.Payloads.hrs_status
+             = Payloads.Hook_run_blocked
+      | _ -> false );
+    ( "hook started main path intercepts malformed run",
+      is_error_safe (fun () ->
+          Proto.event_msg_of_json
+            (hook_event "hook_started"
+               [ ("turn_id", J.Null);
+                 ( "run",
+                   replace_field valid_hook_fields "status"
+                     (J.String "blockedx") ) ]))
+      && is_error_safe (fun () ->
+             Proto.event_msg_of_json
+               (hook_event "hook_started" [ ("turn_id", J.Null) ])) );
+    ( "hook started rejects non-string and missing turn id",
+      is_error_safe (fun () ->
+          Proto.event_msg_of_json
+            (hook_event "hook_started"
+               [ ("turn_id", J.Number "7");
+                 ("run", obj valid_hook_fields) ]))
+      && is_error_safe (fun () ->
+             Proto.event_msg_of_json
+               (hook_event "hook_started"
+                  [ ("run", obj valid_hook_fields) ])) );
+    (* hook sub path: hook_completed through event_msg *)
+    ( "hook completed sub path admits valid run",
+      match
+        Proto.event_msg_of_json
+          (hook_event "hook_completed"
+             [ ("turn_id", J.Null); ("run", obj valid_hook_fields) ])
+      with
+      | Ok (Proto.HookCompleted_event e) ->
+          e.Proto.turn_id = None
+          && e.Proto.run.Payloads.hrs_id = "hook-1"
+      | _ -> false );
+    ( "hook completed sub path intercepts near-miss entry kind",
+      is_error_safe (fun () ->
+          Proto.event_msg_of_json
+            (hook_event "hook_completed"
+               [ ("turn_id", J.Null);
+                 ( "run",
+                   replace_field valid_hook_fields "entries"
+                     (J.Array
+                        [ obj
+                            [ ("kind", J.String "feedbackk");
+                              ("text", J.String "x") ] ]) ) ]))
+      && is_error_safe (fun () ->
+             Proto.event_msg_of_json
+               (hook_event "hook_completed"
+                  [ ("run", obj valid_hook_fields) ])) );
+    (* ---- round 52: agent status / collab strictness ---- *)
+    ( "agent status completed rejects non-string payload",
+      is_error_safe (fun () ->
+          Payloads.agent_status_of_json
+            (obj [ ("completed", J.Number "7") ]))
+      && Payloads.agent_status_of_json
+           (obj [ ("completed", J.Null) ])
+         = Ok (Payloads.Agent_completed None) );
+    ( "agent status rejects second variant key and near-miss",
+      is_error_safe (fun () ->
+          Payloads.agent_status_of_json
+            (obj
+               [ ("completed", J.Null);
+                 ("errored", J.String "boom") ]))
+      && is_error_safe (fun () ->
+             Payloads.agent_status_of_json (J.String "runningg"))
+      && is_error_safe (fun () ->
+             Payloads.agent_status_of_json
+               (obj [ ("errored", J.Number "7") ])) );
+    ( "collab status entry requires thread id and typed optionals",
+      is_error_safe (fun () ->
+          Payloads.collab_agent_status_entry_of_json
+            (obj [ ("status", J.String "running") ]))
+      && is_error_safe (fun () ->
+             Payloads.collab_agent_status_entry_of_json
+               (obj
+                  [ ("thread_id", J.String "t-1");
+                    ("agent_nickname", J.Number "7");
+                    ("status", J.String "running") ]))
+      && is_error_safe (fun () ->
+             Payloads.collab_agent_status_entry_of_json
+               (obj [ ("thread_id", J.String "t-1") ])) );
+    ( "collab status entry alias control and duplicate role",
+      (match
+         Payloads.collab_agent_status_entry_of_json
+           (obj
+              [ ("thread_id", J.String "t-1");
+                ("agent_type", J.String "worker");
+                ("status", J.String "running") ])
+       with
+       | Ok e -> e.Payloads.case_agent_role = Some "worker"
+       | Error _ -> false)
+      && is_error_safe (fun () ->
+             Payloads.collab_agent_status_entry_of_json
+               (obj
+                  [ ("thread_id", J.String "t-1");
+                    ("agent_role", J.String "worker");
+                    ("agent_type", J.String "worker");
+                    ("status", J.String "running") ])) );
+    ( "collab agent ref requires thread id and typed optionals",
+      is_error_safe (fun () ->
+          Payloads.collab_agent_ref_of_json
+            (obj [ ("agent_nickname", J.String "n") ]))
+      && is_error_safe (fun () ->
+             Payloads.collab_agent_ref_of_json
+               (obj
+                  [ ("thread_id", J.String "t-1");
+                    ("agent_role", J.Number "7") ])) );
+    ( "agent statuses map rejects invalid value and non-object",
+      is_error_safe (fun () ->
+          Payloads.agent_statuses_of_json
+            (obj [ ("t-1", J.String "runningg") ]))
+      && is_error_safe (fun () ->
+             Payloads.agent_statuses_of_json (J.Array []))
+      && Payloads.agent_statuses_of_json
+           (obj [ ("t-1", J.String "running") ])
+         = Ok [ ("t-1", Payloads.Agent_running) ] );
+    ( "collab spawn end intercepts unknown status via event",
+      is_error_safe (fun () ->
+          Proto.event_msg_of_json
+            (hook_event "collab_agent_spawn_end"
+               [ ("call_id", J.String "c-1");
+                 ("sender_thread_id", J.String "t-0");
+                 ("new_thread_id", J.Null);
+                 ("prompt", J.String "p");
+                 ("model", J.String "m");
+                 ("reasoning_effort", J.String "medium");
+                 ("status", J.String "runningg") ])) );
+    ( "collab waiting end intercepts invalid entry via event",
+      is_error_safe (fun () ->
+          Proto.event_msg_of_json
+            (hook_event "collab_waiting_end"
+               [ ("sender_thread_id", J.String "t-0");
+                 ("call_id", J.String "c-1");
+                 ( "agent_statuses",
+                   J.Array
+                     [ obj
+                         [ ("thread_id", J.String "t-1");
+                           ("status", J.String "runningg") ] ] );
+                 ("statuses", obj []) ]))
+      && is_error_safe (fun () ->
+             Proto.event_msg_of_json
+               (hook_event "collab_waiting_end"
+                  [ ("sender_thread_id", J.String "t-0");
+                    ("call_id", J.String "c-1");
+                    ( "statuses",
+                      obj [ ("t-1", J.String "runningg") ] ) ])) );
+    ( "wiring registry round52 hook points have callers",
+      List.length wiring_registry = 17
+      && List.for_all
+           (fun name -> List.mem_assoc name wiring_registry)
+           [ "event_msg_of_json"; "hook_run_summary_of_json";
+             "agent_status_of_json"; "hook_run_gate" ] );
   ]
 
 let check_count = List.length checks

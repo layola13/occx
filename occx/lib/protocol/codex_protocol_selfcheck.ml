@@ -3681,7 +3681,7 @@ let () =
       check ("constraint negative probe: " ^ name) ok)
     Codex_protocol.Codex_constraint_negative_probes.checks;
   check "constraint negative probe count"
-    (Codex_protocol.Codex_constraint_negative_probes.check_count = 167);
+    (Codex_protocol.Codex_constraint_negative_probes.check_count = 193);
   check "binary entry managed policy gate intercepts shadow"
     (let module P = Codex_protocol.Codex_constraint_negative_probes in
      match

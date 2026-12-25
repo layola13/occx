@@ -2067,3 +2067,6 @@ let approved_command_gate_entry =
 
 let review_decision_gate_entry =
   Codex_constraint_negative_probes.review_decision_gate
+
+(* Hook-run constraint gate (round 52 wiring). *)
+let hook_run_gate_entry = Codex_constraint_negative_probes.hook_run_gate

@@ -1110,7 +1110,23 @@ let collab_agent_tool_call_item_fields i =
     ("agents_states", J.some (P.agent_statuses_to_json i.catci_agents_states));
   ]
 
+(* Round 52: receiver_agents / agents_states parse strictly;
+   an invalid agent ref or status is an Error, not a drop. *)
 let collab_agent_tool_call_item_of_json j =
+  let receiver_agents_result =
+    match J.find "receiver_agents" j with
+    | None -> Ok []
+    | Some (J.Array xs) -> P.map_result P.collab_agent_ref_of_json xs
+    | Some _ -> Error "CollabAgentToolCallItem.receiver_agents: expected array"
+  in
+  let agents_states_result =
+    match J.find "agents_states" j with
+    | None -> Ok []
+    | Some v -> P.agent_statuses_of_json v
+  in
+  match (receiver_agents_result, agents_states_result) with
+  | Error e, _ | _, Error e -> Error e
+  | Ok receiver_agents, Ok agents_states ->
   Ok
     {
       catci_id = str_or j "id";
@@ -1125,14 +1141,12 @@ let collab_agent_tool_call_item_of_json j =
           ~default:Collab_in_progress;
       catci_sender_thread_id = str_or j "sender_thread_id";
       catci_receiver_thread_ids = J.string_list j "receiver_thread_ids";
-      catci_receiver_agents = P.list_map P.collab_agent_ref_of_json j "receiver_agents";
+      catci_receiver_agents = receiver_agents;
       catci_prompt = J.opt_string j "prompt";
       catci_model = J.opt_string j "model";
       catci_reasoning_effort =
         P.opt_map Cfg.reasoning_effort_of_json j "reasoning_effort";
-      catci_agents_states =
-        P.agent_statuses_of_json
-          (Option.value (J.find "agents_states" j) ~default:(J.Object []));
+      catci_agents_states = agents_states;
     }
 
 let sub_agent_activity_item_fields i =

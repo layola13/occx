@@ -28,6 +28,40 @@ let typed_or f j key default =
   | Some v -> ( match f v with Ok x -> x | Error _ -> default)
   | None -> default
 
+(* Round 52 strict field validators for constraint-shaped
+   event payloads (hook runs, collab agent statuses): the
+   total decoders below fill the remaining fields only after
+   these pass, so a malformed run/status is an event_msg
+   Error instead of a typed_or default. *)
+let ( let* ) = Result.bind
+
+let req_opt_string_field_r ctx j key =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some J.Null -> Ok None
+  | Some (J.String s) -> Ok (Some s)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let collab_status_field_r ctx j =
+  match J.find "status" j with
+  | None -> Error (Printf.sprintf "%s: missing field `status`" ctx)
+  | Some v -> (
+      match P.agent_status_of_json v with
+      | Ok _ -> Ok ()
+      | Error e -> Error e)
+
+let strict_list_field_r ctx j key decode =
+  match J.find key j with
+  | None -> Ok ()
+  | Some (J.Array xs) ->
+      let rec go = function
+        | [] -> Ok ()
+        | x :: rest -> (
+            match decode x with Ok _ -> go rest | Error e -> Error e)
+      in
+      go xs
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
 let enum_or of_string j key default =
   match Option.bind (J.opt_string j key) of_string with
   | Some v -> v
@@ -3471,9 +3505,19 @@ let hook_started_event_fields (e : hook_started_event) =
 let hook_started_event_of_json j : hook_started_event =
   {
     turn_id = (match J.find "turn_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    run = typed_or P.hook_run_summary_of_json j "run" (match P.hook_run_summary_of_json (J.Object []) with Ok r -> r | Error _ -> assert false);
+    run = typed_or P.hook_run_summary_of_json j "run" ({ P.hrs_builtin = false; P.hrs_id = ""; P.hrs_event_name = P.Hook_stop; P.hrs_handler_type = P.Hook_handler_command; P.hrs_execution_mode = P.Hook_sync; P.hrs_scope = P.Hook_scope_thread; P.hrs_source_path = ""; P.hrs_source = P.Hook_source_unknown; P.hrs_display_order = 0L; P.hrs_status = P.Hook_run_running; P.hrs_status_message = None; P.hrs_started_at = 0L; P.hrs_completed_at = None; P.hrs_duration_ms = None; P.hrs_entries = [] });
     extra = extra_fields j [ "turn_id"; "run" ];
   }
+
+let hook_started_event_of_json_result j =
+  let* turn_id = req_opt_string_field_r "HookStartedEvent" j "turn_id" in
+  let* run_json =
+    match J.find "run" j with
+    | Some v -> Ok v
+    | None -> Error "HookStartedEvent: missing field `run`"
+  in
+  let* run = P.hook_run_summary_of_json run_json in
+  Ok { turn_id; run; extra = extra_fields j [ "turn_id"; "run" ] }
 
 (* HookCompletedEvent (protocol/src/protocol.rs) *)
 type hook_completed_event = {
@@ -3489,9 +3533,21 @@ let hook_completed_event_fields (e : hook_completed_event) =
 let hook_completed_event_of_json j : hook_completed_event =
   {
     turn_id = (match J.find "turn_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    run = typed_or P.hook_run_summary_of_json j "run" (match P.hook_run_summary_of_json (J.Object []) with Ok r -> r | Error _ -> assert false);
+    run = typed_or P.hook_run_summary_of_json j "run" ({ P.hrs_builtin = false; P.hrs_id = ""; P.hrs_event_name = P.Hook_stop; P.hrs_handler_type = P.Hook_handler_command; P.hrs_execution_mode = P.Hook_sync; P.hrs_scope = P.Hook_scope_thread; P.hrs_source_path = ""; P.hrs_source = P.Hook_source_unknown; P.hrs_display_order = 0L; P.hrs_status = P.Hook_run_running; P.hrs_status_message = None; P.hrs_started_at = 0L; P.hrs_completed_at = None; P.hrs_duration_ms = None; P.hrs_entries = [] });
     extra = extra_fields j [ "turn_id"; "run" ];
   }
+
+let hook_completed_event_of_json_result j =
+  let* turn_id =
+    req_opt_string_field_r "HookCompletedEvent" j "turn_id"
+  in
+  let* run_json =
+    match J.find "run" j with
+    | Some v -> Ok v
+    | None -> Error "HookCompletedEvent: missing field `run`"
+  in
+  let* run = P.hook_run_summary_of_json run_json in
+  Ok { turn_id; run; extra = extra_fields j [ "turn_id"; "run" ] }
 
 (* AgentMessageContentDeltaEvent (protocol/src/protocol.rs) *)
 type agent_message_content_delta_event = {
@@ -3782,7 +3838,13 @@ let collab_waiting_end_event_of_json j : collab_waiting_end_event =
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     completed_at_ms = (match J.as_int64 (Option.value (J.find "completed_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
     agent_statuses = P.list_map P.collab_agent_status_entry_of_json j "agent_statuses";
-    statuses = P.agent_statuses_of_json (Option.value (J.find "statuses" j) ~default:(J.Object []));
+    statuses =
+      (match
+         P.agent_statuses_of_json
+           (Option.value (J.find "statuses" j) ~default:(J.Object []))
+       with
+       | Ok statuses -> statuses
+       | Error _ -> []);
     extra = extra_fields j [ "sender_thread_id"; "call_id"; "completed_at_ms"; "agent_statuses"; "statuses" ];
   }
 
@@ -4316,6 +4378,49 @@ let event_msg_to_json = function
   | SubAgentActivity_event e -> with_type "sub_agent_activity" (sub_agent_activity_event_fields e)
   | Raw_event raw -> raw
 
+(* Round 52: collab end/waiting events validate their
+   agent-status surface strictly before the total decoder
+   fills the remaining fields. *)
+let collab_agent_spawn_end_event_of_json_result j =
+  let* () = collab_status_field_r "CollabAgentSpawnEndEvent" j in
+  Ok (collab_agent_spawn_end_event_of_json j)
+
+let collab_agent_interaction_end_event_of_json_result j =
+  let* () = collab_status_field_r "CollabAgentInteractionEndEvent" j in
+  Ok (collab_agent_interaction_end_event_of_json j)
+
+let collab_close_end_event_of_json_result j =
+  let* () = collab_status_field_r "CollabCloseEndEvent" j in
+  Ok (collab_close_end_event_of_json j)
+
+let collab_resume_end_event_of_json_result j =
+  let* () = collab_status_field_r "CollabResumeEndEvent" j in
+  Ok (collab_resume_end_event_of_json j)
+
+let collab_waiting_begin_event_of_json_result j =
+  let* () =
+    strict_list_field_r "CollabWaitingBeginEvent" j "receiver_agents"
+      P.collab_agent_ref_of_json
+  in
+  Ok (collab_waiting_begin_event_of_json j)
+
+let collab_waiting_end_event_of_json_result j =
+  let* () =
+    strict_list_field_r "CollabWaitingEndEvent" j "agent_statuses"
+      P.collab_agent_status_entry_of_json
+  in
+  let* statuses_json =
+    match J.find "statuses" j with
+    | Some v -> Ok v
+    | None -> Error "CollabWaitingEndEvent: missing field `statuses`"
+  in
+  let* _statuses = P.agent_statuses_of_json statuses_json in
+  Ok
+    {
+      (collab_waiting_end_event_of_json j) with
+      statuses = _statuses;
+    }
+
 let event_msg_of_json j =
   match J.opt_string j "type" with
   | Some "error" -> Ok (Error_event (error_event_of_json j))
@@ -4658,22 +4763,46 @@ let event_msg_of_json j =
           Ok (ItemStarted_event (item_started_event_of_json j))
       | _ -> Error "item_started: missing field `started_at_ms`")
   | Some "item_completed" -> Ok (ItemCompleted_event (item_completed_event_of_json j))
-  | Some "hook_started" -> Ok (HookStarted_event (hook_started_event_of_json j))
-  | Some "hook_completed" -> Ok (HookCompleted_event (hook_completed_event_of_json j))
+  | Some "hook_started" -> (
+      match hook_started_event_of_json_result j with
+      | Ok e -> Ok (HookStarted_event e)
+      | Error e -> Error e)
+  | Some "hook_completed" -> (
+      match hook_completed_event_of_json_result j with
+      | Ok e -> Ok (HookCompleted_event e)
+      | Error e -> Error e)
   | Some "agent_message_content_delta" -> Ok (AgentMessageContentDelta_event (agent_message_content_delta_event_of_json j))
   | Some "plan_delta" -> Ok (PlanDelta_event (plan_delta_event_of_json j))
   | Some "reasoning_content_delta" -> Ok (ReasoningContentDelta_event (reasoning_content_delta_event_of_json j))
   | Some "reasoning_raw_content_delta" -> Ok (ReasoningRawContentDelta_event (reasoning_raw_content_delta_event_of_json j))
   | Some "collab_agent_spawn_begin" -> Ok (CollabAgentSpawnBegin_event (collab_agent_spawn_begin_event_of_json j))
-  | Some "collab_agent_spawn_end" -> Ok (CollabAgentSpawnEnd_event (collab_agent_spawn_end_event_of_json j))
+  | Some "collab_agent_spawn_end" -> (
+      match collab_agent_spawn_end_event_of_json_result j with
+      | Ok e -> Ok (CollabAgentSpawnEnd_event e)
+      | Error e -> Error e)
   | Some "collab_agent_interaction_begin" -> Ok (CollabAgentInteractionBegin_event (collab_agent_interaction_begin_event_of_json j))
-  | Some "collab_agent_interaction_end" -> Ok (CollabAgentInteractionEnd_event (collab_agent_interaction_end_event_of_json j))
-  | Some "collab_waiting_begin" -> Ok (CollabWaitingBegin_event (collab_waiting_begin_event_of_json j))
-  | Some "collab_waiting_end" -> Ok (CollabWaitingEnd_event (collab_waiting_end_event_of_json j))
+  | Some "collab_agent_interaction_end" -> (
+      match collab_agent_interaction_end_event_of_json_result j with
+      | Ok e -> Ok (CollabAgentInteractionEnd_event e)
+      | Error e -> Error e)
+  | Some "collab_waiting_begin" -> (
+      match collab_waiting_begin_event_of_json_result j with
+      | Ok e -> Ok (CollabWaitingBegin_event e)
+      | Error e -> Error e)
+  | Some "collab_waiting_end" -> (
+      match collab_waiting_end_event_of_json_result j with
+      | Ok e -> Ok (CollabWaitingEnd_event e)
+      | Error e -> Error e)
   | Some "collab_close_begin" -> Ok (CollabCloseBegin_event (collab_close_begin_event_of_json j))
-  | Some "collab_close_end" -> Ok (CollabCloseEnd_event (collab_close_end_event_of_json j))
+  | Some "collab_close_end" -> (
+      match collab_close_end_event_of_json_result j with
+      | Ok e -> Ok (CollabCloseEnd_event e)
+      | Error e -> Error e)
   | Some "collab_resume_begin" -> Ok (CollabResumeBegin_event (collab_resume_begin_event_of_json j))
-  | Some "collab_resume_end" -> Ok (CollabResumeEnd_event (collab_resume_end_event_of_json j))
+  | Some "collab_resume_end" -> (
+      match collab_resume_end_event_of_json_result j with
+      | Ok e -> Ok (CollabResumeEnd_event e)
+      | Error e -> Error e)
   | Some "sub_agent_activity" -> Ok (SubAgentActivity_event (sub_agent_activity_event_of_json j))
   | Some _ -> Ok (Raw_event j)
   | None -> Error "event_msg: missing type"
