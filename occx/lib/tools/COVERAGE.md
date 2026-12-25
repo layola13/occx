@@ -1,5 +1,106 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 40 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async
+move] blocks 417 round 35, success-constructor
+returns 463 round 36, empty returns 541 round 37,
+error-constructor returns 619 round 38, plain-value
+returns 575 round 39 closing the [return] lens,
+58,975 remaining); this round bodies the next
+coherent family, the Option/Result constructor
+let-else bindings [let Some/Ok/Err(..) = <expr> else
+{ <diverge> };] -- the unwrap-or-diverge partition
+of the let-else subset lens inside the [let] primary
+lens -- 482 occurrences.  Masked census as in round
+30 (string/comment/char-literal masked for
+detection, original text kept for verbatim excerpts;
+636 files), reproducing round 30's [matches!] 703,
+[while] 117, [loop] 101, [.await] 6,995, [?] 5,795,
+[if] 4,867, [break] 135, [continue] 304, unsafe
+blocks 48 and the [return] total 2,197 exactly as
+census checks ([let] recounts 21,821, one under the
+registered 21,822, and [match] 1,503, one over the
+registered 1,502; registered figures kept for the
+lens arithmetic).  The full let-else recount is 816,
+well over round 30's approx 643 subset estimate:
+condition-position lets ([if let]/[while let] and
+let-chains after [&&]/[||]) and block-scrutinee lets
+([let x = if .. else ..], whose [else] belongs to
+the [if]) are excluded, leaving true let-else
+statements only.  Of the 816, the constructor
+partition bodied here is 482 ([Some] 397, [Ok] 43,
+[Err] 42); the remaining 334 other-pattern let-else
+bindings (other constructor 185, struct 113, slice
+27, tuple 9) stay in the [let] remainder.  Test-file
+82, production-file 400; all 18 crates carry any:
+core/tools 116, rmcp-client 83, codex-mcp 70,
+code-mode-runtime 36, ext/goal 33, shell-command 32,
+git-utils 28, code-mode-host 24, tools 14, code-mode
+13, file-watcher 12, core/unified_exec 7, apply-patch
+3, execpolicy 3, file-search 3, code-mode-protocol
+2, exec-server-protocol 2, file-system 1.  Contexts
+(what immediately precedes the binding): after [;]
+226, block head after [{] 181, after [}] 75.
+Terminator [;] throughout.  Else-block
+first-statement divergence heads: [return] 276,
+panic macro 65, [continue] 59, [bail!] 20, [break]
+9, [throw_*] 5, other statement sequences that still
+diverge by their end 48.  Scrutinees: 62 contain an
+[.await] suspension, 19 a [?] try operator.  Bodies:
+6 single-line.  Verbatim full-text presence in prior
+body text: 16 of 482 already present inside earlier
+bodies and re-bodied here so the cluster denominator
+closes.  This round bodies all 482 semantic 1:1
+(source, line, end_line, kind, context, terminator,
+binding text verbatim (line comments in 8
+occurrences dropped, since whitespace collapsing
+would let them swallow the following code); shared
+core
+codex_body_let_else_semantics.ml (432) derives
+[pattern], [scrutinee], [else_block],
+[missing_variant] ([None]/[Err]/[Ok] complementary
+variant), [divergence], [has_await] /
+[has_question_mark] on the scrutinee; host effects
+via run's check callback):
+- codex_core_body_let_else_semantics.ml (584):
+  core/tools + core/unified_exec 123 (test-file 35).
+- codex_mcp_body_let_else_semantics.ml (746):
+  codex-mcp + rmcp-client 153 (test-file 21).
+- codex_tools_body_let_else_semantics.ml (943):
+  remaining crates 206 (test-file 26;
+  code-mode-runtime 36, ext/goal 33, shell-command
+  32, git-utils 28, code-mode-host 24, tools 14,
+  code-mode 13, file-watcher 12, apply-patch 3,
+  execpolicy 3, file-search 3, code-mode-protocol 2,
+  exec-server-protocol 2, file-system 1).
+Recount after this round: [let Some/Ok/Err(..) ..
+else] absent 0 of 482; body primary-lens remaining
+58,493 of 64,250 registered by lens (let 21,340
+including the 334 other-pattern let-else bindings,
+macro 11,181, if 4,867, match 1,502, for-loop 1,233,
+while 117, loop 101, return 0, break 0, continue 0,
+[?] 5,795, [.await] 6,995, async block 302, closure
+approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned
+expression-statement layer from round 30.  Note the
+macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps
+in earlier rounds, not subtracted, since this census
+registers occurrences, not renamed-body equivalence.
+Sampled let-else decisions (allows_resource_link
+None returns false, apply-patch workdir fallback to
+start, goal live-thread await skip, network-approval
+commit-permit denial) already match production
+bodies; no production deviation found this round.
+ococ overlap: ococ is OCaml with no Rust let-else
+surface (its refutable bindings go through [match]
+and exceptions); registered only, no replacement.
+Selftest +8 checks added (1,623 total).
+
 Completeness deepening round 39 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

@@ -15437,6 +15437,108 @@ let () =
          && Body39.span_lines macro_occ = 5
      | _ -> false)
 
+
+module Body40 = Codex_tools.Codex_body_let_else_semantics
+module Body40_core = Codex_tools.Codex_core_body_let_else_semantics
+module Body40_mcp = Codex_tools.Codex_mcp_body_let_else_semantics
+module Body40_tools = Codex_tools.Codex_tools_body_let_else_semantics
+
+let body40_all =
+  Body40_core.all_occurrences @ Body40_mcp.all_occurrences
+  @ Body40_tools.all_occurrences
+
+let () =
+  check "body40 let-else bodied occurrences total 482"
+    (Body40_core.bodied_occurrences
+     + Body40_mcp.bodied_occurrences
+     + Body40_tools.bodied_occurrences = 482
+     && List.length body40_all = 482
+     && List.length Body40_core.all_occurrences = 123
+     && List.length Body40_mcp.all_occurrences = 153
+     && List.length Body40_tools.all_occurrences = 206
+     && Body40.count_kind "Some" body40_all = 397
+     && Body40.count_kind "Ok" body40_all = 43
+     && Body40.count_kind "Err" body40_all = 42);
+  check "body40 context terminator totals"
+    (Body40.count_context "after-semicolon" body40_all = 226
+     && Body40.count_context "block-head" body40_all = 181
+     && Body40.count_context "after-close-brace" body40_all = 75
+     && Body40.count_terminator "semicolon" body40_all = 482);
+  check "body40 divergence totals"
+    (Body40.count_divergence "return" body40_all = 276
+     && Body40.count_divergence "panic-macro" body40_all = 65
+     && Body40.count_divergence "continue" body40_all = 59
+     && Body40.count_divergence "bail-macro" body40_all = 20
+     && Body40.count_divergence "break" body40_all = 9
+     && Body40.count_divergence "throw" body40_all = 5
+     && Body40.count_divergence "other" body40_all = 48);
+  check "body40 missing-variant and scrutinee scan totals"
+    (Body40.count_missing_variant "None" body40_all = 397
+     && Body40.count_missing_variant "Err" body40_all = 43
+     && Body40.count_missing_variant "Ok" body40_all = 42
+     && Body40.count_test_source body40_all = 82
+     && Body40.count_single_line body40_all = 6
+     && Body40.count_with_await body40_all = 62
+     && Body40.count_with_question_mark body40_all = 19);
+  check "body40 allows-resource-link let-else semantics"
+    (match
+       Body40.find ~source:"codex-mcp/src/tools.rs" ~line:86
+         Body40_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "let Some(link_id) = link_id else { return false };"
+         && Body40.pattern occ = "Some(link_id)"
+         && Body40.scrutinee occ = "link_id"
+         && Body40.else_block occ = "{ return false }"
+         && Body40.missing_variant occ = "None"
+         && Body40.divergence occ = "return"
+         && Body40.is_single_line occ
+         && not (Body40.is_test_source occ)
+     | None -> false);
+  check "body40 apply-patch workdir let-else semantics"
+    (match
+       Body40.find ~source:"apply-patch/src/invocation.rs" ~line:246
+         Body40_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let Some(cd) = workdir else { return Ok(start); };"
+         && occ.context = "after-semicolon"
+         && Body40.span_lines occ = 3
+         && Body40.diverges_by_return occ
+         && Body40.run
+              ~check:(fun o -> Body40.count_kind "Some" [ o ] = 1)
+              occ
+     | None -> false);
+  check "body40 goal await scrutinee let-else semantics"
+    (match
+       Body40.find ~source:"ext/goal/src/runtime.rs" ~line:463
+         Body40_tools.all_occurrences
+     with
+     | Some occ ->
+         Body40.scrutinee occ = "self.live_thread().await"
+         && Body40.has_await occ
+         && Body40.divergence occ = "other"
+         && Body40.missing_variant occ = "None"
+     | None -> false);
+  check "body40 network-approval Ok permit let-else semantics"
+    (match
+       ( Body40.find ~source:"core/src/tools/network_approval.rs"
+           ~line:1035 Body40_core.all_occurrences,
+         Body40.find
+           ~source:"code-mode-host/src/grpc/capacity_tests.rs"
+           ~line:37 Body40_tools.all_occurrences )
+     with
+     | Some ok_occ, Some panic_occ ->
+         Body40.is_ok ok_occ
+         && Body40.pattern ok_occ = "Ok(permit)"
+         && Body40.missing_variant ok_occ = "Err"
+         && Body40.has_await ok_occ
+         && Body40.divergence ok_occ = "other"
+         && Body40.divergence panic_occ = "panic-macro"
+         && Body40.is_test_source panic_occ
+     | _ -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

@@ -1,0 +1,432 @@
+(* Completeness deepening round 40 (2026-12-25, tools
+   line): body-level surface opened in round 30
+   (primary-lens total 64,250; predicate macros 769
+   bodied round 30, anyhow error macros 391 round 31,
+   panic macros 509 round 32, runtime macros 553 round
+   33, loop-transfer keywords 439 round 34, [async
+   move] blocks 417 round 35, success-constructor
+   returns 463 round 36, empty returns 541 round 37,
+   error-constructor returns 619 round 38, plain-value
+   returns 575 round 39 closing the [return] lens,
+   58,975 remaining); this round bodies the next
+   coherent family, the Option/Result constructor
+   let-else bindings [let Some/Ok/Err(..) = <expr>
+   else { <diverge> };] -- the unwrap-or-diverge
+   partition of the let-else subset lens inside the
+   [let] primary lens.  Masked census as in round 30
+   (string/comment/char-literal masked for detection,
+   original text kept for verbatim excerpts; 636
+   files), reproducing round 30's [matches!] 703,
+   [while] 117, [loop] 101, [.await] 6,995, [?] 5,795,
+   [if] 4,867, [break] 135, [continue] 304, unsafe
+   blocks 48 and rounds 36-39's [return] total 2,197
+   exactly as census checks ([let] recounts 21,821,
+   one under the registered 21,822, and [match]
+   1,503, one over the registered 1,502 -- registered
+   figures kept for the lens arithmetic).  The full
+   let-else recount is 816, well over round 30's
+   approx 643 subset estimate: condition-position
+   lets ([if let]/[while let] and let-chains after
+   [&&]/[||]) and block-scrutinee lets ([let x = if
+   .. else ..], whose [else] belongs to the [if]) are
+   excluded, leaving true let-else statements only.
+   Of the 816, the constructor partition bodied here
+   is 482 ([Some] 397, [Ok] 43, [Err] 42); the
+   remaining 334 other-pattern let-else bindings
+   (other constructor 185, struct 113, slice 27,
+   tuple 9) stay in the [let] remainder.  Test-file
+   82, production-file 400; all 18 crates carry any:
+   core/tools 116, rmcp-client 83, codex-mcp 70,
+   code-mode-runtime 36, ext/goal 33, shell-command
+   32, git-utils 28, code-mode-host 24, tools 14,
+   code-mode 13, file-watcher 12, core/unified_exec
+   7, apply-patch 3, execpolicy 3, file-search 3,
+   code-mode-protocol 2, exec-server-protocol 2,
+   file-system 1.  Contexts (what immediately
+   precedes the binding): after [;] 226, block head
+   after [{] 181, after [}] 75.  Terminator [;]
+   throughout.  Else-block first-statement divergence
+   heads: [return] 276, panic macro ([panic!]/
+   [unreachable!] and kin) 65, [continue] 59,
+   [bail!] 20, [break] 9, [throw_*] 5, other
+   statement sequences that still diverge by their
+   end 48.  Scrutinees: 62 contain an [.await]
+   suspension, 19 a [?] try operator.  Bodies: 6
+   single-line.  Verbatim full-text presence in prior
+   body text: 16 of 482 already present inside
+   earlier bodies and re-bodied here so the cluster
+   denominator closes.
+
+   Semantics, as Rust defines them.  [let Some(p) =
+   <expr> else { <diverge> };] evaluates [<expr>]
+   once -- including any [.await] suspension or [?]
+   propagation inside it, either of which can still
+   divert first -- and matches it against the
+   constructor pattern: on [Some]/[Ok]/[Err] the inner
+   pattern [p] binds (by value, [ref], [mut] or
+   nested destructuring as written) and execution
+   continues with those bindings in scope for the
+   rest of the enclosing block; on the complementary
+   variant ([None] for [Some], [Err] for [Ok], [Ok]
+   for [Err]) the else block runs and must diverge
+   (return, break, continue, panic, bail or an
+   equivalent never-returning tail), so no binding
+   is ever observed uninitialised and no fallthrough
+   path exists.  Unlike [if let], the bindings
+   outlive the statement; unlike [unwrap]/[expect],
+   the failure path is an explicit diverging block
+   rather than a panic.  This module is the shared
+   semantic core; the three sibling registry modules
+   body all 482 occurrences semantic 1:1 (source,
+   line, end_line, kind, context, terminator, binding
+   text verbatim with whitespace outside string
+   literals collapsed and line comments in 8
+   occurrences dropped, since collapsing would let
+   them swallow the following code).  [pattern] / [scrutinee] /
+   [else_block] split the text at the top-level [=]
+   and [else], [missing_variant] names the
+   complementary constructor that takes the else
+   path, [divergence] classifies the else block's
+   first statement head, [has_await] /
+   [has_question_mark] scan the masked scrutinee;
+   host effects stay with the caller via [run]'s
+   check callback.  ococ overlap: ococ is OCaml with
+   no Rust let-else surface (its refutable bindings
+   go through [match] and exceptions); registered
+   only, no replacement. *)
+
+type let_else = {
+  source : string;
+  line : int;
+  end_line : int;
+  kind : string;
+  context : string;
+  terminator : string;
+  text : string;
+}
+
+let run ~check occurrence = check occurrence
+
+let contains haystack needle =
+  let n = String.length haystack and m = String.length needle in
+  let rec go i =
+    i + m <= n && (String.sub haystack i m = needle || go (i + 1))
+  in
+  m = 0 || go 0
+
+let starts_with s prefix =
+  let n = String.length s and m = String.length prefix in
+  n >= m && String.sub s 0 m = prefix
+
+(* Test context by source path, same granularity as
+   round 30. *)
+let is_test_source occurrence =
+  let base =
+    match String.rindex_opt occurrence.source '/' with
+    | Some i ->
+        String.sub occurrence.source (i + 1)
+          (String.length occurrence.source - i - 1)
+    | None -> occurrence.source
+  in
+  contains base "test" || contains occurrence.source "/tests/"
+  || contains occurrence.source "/benches/"
+
+let span_lines occurrence = occurrence.end_line - occurrence.line + 1
+let is_single_line occurrence = occurrence.line = occurrence.end_line
+let is_some occurrence = occurrence.kind = "Some"
+let is_ok occurrence = occurrence.kind = "Ok"
+let is_err occurrence = occurrence.kind = "Err"
+
+(* The complementary variant that takes the else
+   path: [None] against [Some], [Err] against [Ok],
+   [Ok] against [Err]. *)
+let missing_variant occurrence =
+  match occurrence.kind with
+  | "Some" -> "None"
+  | "Ok" -> "Err"
+  | "Err" -> "Ok"
+  | _ -> ""
+
+let trim s =
+  let n = String.length s in
+  let rec first i =
+    if i < n && (s.[i] = ' ' || s.[i] = '\n' || s.[i] = '\t')
+    then first (i + 1)
+    else i
+  in
+  let rec last i =
+    if i >= 0 && (s.[i] = ' ' || s.[i] = '\n' || s.[i] = '\t')
+    then last (i - 1)
+    else i
+  in
+  let a = first 0 and b = last (n - 1) in
+  if b < a then "" else String.sub s a (b - a + 1)
+
+(* Mask string/char literals and comments (blanked,
+   newlines kept) so body scans count code only, as
+   the census did. *)
+let mask text =
+  let n = String.length text in
+  let out = Bytes.of_string text in
+  let blank i = if Bytes.get out i <> '\n' then Bytes.set out i ' ' in
+  let is_ident c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_'
+  in
+  let rec go i =
+    if i >= n then ()
+    else if i + 1 < n && text.[i] = '/' && text.[i + 1] = '/' then begin
+      let rec line j =
+        if j < n && text.[j] <> '\n' then begin
+          blank j;
+          line (j + 1)
+        end
+        else j
+      in
+      go (line i)
+    end
+    else if i + 1 < n && text.[i] = '/' && text.[i + 1] = '*' then begin
+      let rec block j depth =
+        if j >= n then j
+        else if depth = 0 then j
+        else if j + 1 < n && text.[j] = '/' && text.[j + 1] = '*' then begin
+          blank j;
+          blank (j + 1);
+          block (j + 2) (depth + 1)
+        end
+        else if j + 1 < n && text.[j] = '*' && text.[j + 1] = '/' then begin
+          blank j;
+          blank (j + 1);
+          block (j + 2) (depth - 1)
+        end
+        else begin
+          blank j;
+          block (j + 1) depth
+        end
+      in
+      blank i;
+      blank (i + 1);
+      go (block (i + 2) 1)
+    end
+    else if
+      text.[i] = 'r'
+      && i + 1 < n
+      && (text.[i + 1] = '"' || text.[i + 1] = '#')
+      && (i = 0 || not (is_ident text.[i - 1])
+         || (text.[i - 1] = 'b'
+            && (i < 2 || not (is_ident text.[i - 2]))))
+    then begin
+      (* Raw string r#"..."# (the [b] of br#.. is kept,
+         harmless). *)
+      let rec hashes j =
+        if j < n && text.[j] = '#' then hashes (j + 1) else j
+      in
+      let h_end = hashes (i + 1) in
+      if h_end < n && text.[h_end] = '"' then begin
+        let hashes_count = h_end - (i + 1) in
+        let rec find_close j =
+          if j >= n then n
+          else if text.[j] = '"' then begin
+            let rec count_hashes k c =
+              if k < n && text.[k] = '#' then count_hashes (k + 1) (c + 1)
+              else c
+            in
+            if count_hashes (j + 1) 0 >= hashes_count then
+              j + 1 + hashes_count
+            else find_close (j + 1)
+          end
+          else find_close (j + 1)
+        in
+        let stop = find_close (h_end + 1) in
+        for k = i to stop - 1 do
+          blank k
+        done;
+        go stop
+      end
+      else go (i + 1)
+    end
+    else if text.[i] = '"' then begin
+      let rec string j =
+        if j >= n then j
+        else if text.[j] = '\\' then string (j + 2)
+        else if text.[j] = '"' then j + 1
+        else string (j + 1)
+      in
+      let stop = string (i + 1) in
+      for k = i to stop - 1 do
+        blank k
+      done;
+      go stop
+    end
+    else if text.[i] = '\'' then begin
+      (* Char literal vs lifetime: a literal closes
+         after one (possibly escaped) character. *)
+      let stop =
+        if i + 2 < n && text.[i + 1] = '\\' then begin
+          let rec escape j =
+            if j >= n then None
+            else if text.[j] = '\\' then escape (j + 2)
+            else if text.[j] = '\'' then Some (j + 1)
+            else if text.[j] = '\n' then None
+            else escape (j + 1)
+          in
+          escape (i + 3)
+        end
+        else if i + 2 < n && text.[i + 2] = '\'' && text.[i + 1] <> '\n'
+        then Some (i + 3)
+        else None
+      in
+      match stop with
+      | Some stop ->
+          for k = i to stop - 1 do
+            blank k
+          done;
+          go stop
+      | None -> go (i + 1)
+    end
+    else go (i + 1)
+  in
+  go 0;
+  Bytes.to_string out
+
+
+(* Split points of the binding text on the masked
+   copy: the top-level [=] separating pattern from
+   scrutinee and the top-level [else] keyword
+   separating scrutinee from the diverging block.
+   Depth counts every bracket kind together, as the
+   census scan did. *)
+let split_points occurrence =
+  let m = mask occurrence.text in
+  let n = String.length m in
+  let is_ident c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_'
+  in
+  let rec go i depth eq =
+    if i >= n then (eq, None)
+    else if m.[i] = '(' || m.[i] = '[' || m.[i] = '{' then
+      go (i + 1) (depth + 1) eq
+    else if m.[i] = ')' || m.[i] = ']' || m.[i] = '}' then
+      go (i + 1) (depth - 1) eq
+    else if depth = 0 && m.[i] = '=' && eq = None
+            && (i + 1 >= n || (m.[i + 1] <> '=' && m.[i + 1] <> '>'))
+            && (i = 0
+                || not
+                     (List.mem m.[i - 1]
+                        [ '<'; '>'; '!'; '+'; '-'; '*'; '/'; '%'; '&';
+                          '|'; '^' ]))
+    then go (i + 1) depth (Some i)
+    else if
+      depth = 0 && i + 4 <= n && String.sub m i 4 = "else"
+      && (i = 0 || not (is_ident m.[i - 1]))
+      && (i + 4 >= n || not (is_ident m.[i + 4]))
+    then (eq, Some i)
+    else go (i + 1) depth eq
+  in
+  go 0 0 None
+
+(* The constructor pattern between [let] and [=]. *)
+let pattern occurrence =
+  match split_points occurrence with
+  | Some eq, _ ->
+      trim (String.sub occurrence.text 3 (eq - 3))
+  | None, _ -> ""
+
+(* The scrutinee expression between [=] and [else]:
+   evaluated once, before either path commits. *)
+let scrutinee occurrence =
+  match split_points occurrence with
+  | Some eq, Some els ->
+      trim
+        (String.sub occurrence.text (eq + 1) (els - eq - 1))
+  | _ -> ""
+
+(* The diverging else block, braces included, with
+   the statement [;] stripped. *)
+let else_block occurrence =
+  match split_points occurrence with
+  | _, Some els ->
+      let s =
+        trim
+          (String.sub occurrence.text (els + 4)
+             (String.length occurrence.text - els - 4))
+      in
+      if String.length s > 0 && s.[String.length s - 1] = ';'
+      then trim (String.sub s 0 (String.length s - 1))
+      else s
+  | _ -> ""
+
+(* First-statement divergence head of the else block,
+   as the census counted it: [return], [continue],
+   [break], panic macro, [bail!] macro, [throw_*]
+   call, or another statement sequence that still
+   diverges by its end. *)
+let divergence occurrence =
+  let block = else_block occurrence in
+  let inner =
+    if String.length block >= 2 && block.[0] = '{' then
+      trim (String.sub block 1 (String.length block - 2))
+    else block
+  in
+  let masked = trim (mask inner) in
+  if starts_with masked "return " || masked = "return"
+     || starts_with masked "return;" then "return"
+  else if starts_with masked "continue" then "continue"
+  else if starts_with masked "break" then "break"
+  else if
+    starts_with masked "panic!" || starts_with masked "unreachable!"
+    || starts_with masked "todo!" || starts_with masked "unimplemented!"
+  then "panic-macro"
+  else if
+    starts_with masked "bail!" || starts_with masked "anyhow::bail!"
+  then "bail-macro"
+  else if starts_with masked "throw_" then "throw"
+  else "other"
+
+let diverges_by_return occurrence = divergence occurrence = "return"
+
+(* An [.await] suspension inside the scrutinee,
+   evaluated before the pattern commits. *)
+let has_await occurrence =
+  contains (mask (scrutinee occurrence)) ".await"
+
+(* A [?] try operator inside the scrutinee: its
+   propagation can divert before the else block is
+   ever reached. *)
+let has_question_mark occurrence =
+  contains (mask (scrutinee occurrence)) "?"
+
+let count_where pred occurrences =
+  List.length (List.filter pred occurrences)
+
+let count_kind name occurrences =
+  count_where (fun o -> o.kind = name) occurrences
+
+let count_context name occurrences =
+  count_where (fun o -> o.context = name) occurrences
+
+let count_terminator name occurrences =
+  count_where (fun o -> o.terminator = name) occurrences
+
+let count_divergence name occurrences =
+  count_where (fun o -> divergence o = name) occurrences
+
+let count_missing_variant name occurrences =
+  count_where (fun o -> missing_variant o = name) occurrences
+
+let count_test_source occurrences =
+  count_where is_test_source occurrences
+
+let count_single_line occurrences =
+  count_where is_single_line occurrences
+
+let count_with_await occurrences = count_where has_await occurrences
+
+let count_with_question_mark occurrences =
+  count_where has_question_mark occurrences
+
+let find ~source ~line occurrences =
+  List.find_opt
+    (fun o -> o.source = source && o.line = line)
+    occurrences
