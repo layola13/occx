@@ -9532,3 +9532,64 @@ probes + count pin + binary-entry gate; first pre-fix
 run 2,729 ok / 32 FAIL, exactly the deviations
 above; runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Round 55 (turn lifecycle event negative probes; primary
+occurrence already 0, unchanged): 30 new adversarial
+probes in the new sibling file
+codex_turn_lifecycle_event_negative_probes.ml over error /
+warning / guardian_warning / thread_rolled_back /
+turn_started / turn_complete / turn_aborted / token_count,
+each triggered valid and adversarial through
+event_msg_of_json (main path) plus the
+turn_lifecycle_event_gate sub-path re-exported from the
+binary protocol entry; wiring registry 8 points, every
+registered point has a caller. First run: 2,763 ok / 30
+FAIL (29 probes + the binary-entry gate; the defaults
+control passed), all real deviations verified against
+upstream protocol.rs / turn_input.rs / agent_path.rs /
+account.rs: (1) error/warning/guardian message fabricated
+empty, malformed codex_error_info cleared to None;
+(2) thread_rolled_back num_turns fabricated 0, negative
+and >u32 accepted; (3) turn_started turn_id fabricated,
+collaboration_mode_kind near-miss degraded to default,
+attribution identity fabricated, initiating_agent_path
+unvalidated; (4) turn_complete/aborted identity and
+nested error fabricated, abort reason near-miss degraded
+to interrupted; (5) token_count info/rate_limits wrong
+types cleared, token usage counts fabricated zero,
+rate-limit window percent / credits booleans / spend
+control fabricated, rate_limit_reached_type near-miss
+cleared, duplicate known fields let the first spelling
+win. All now strict serde-form errors via *_of_json_result
+forms in codex_protocol_types.ml (error, warning,
+thread_rolled_back, turn_attribution, turn_started,
+turn_complete, turn_aborted, token_usage,
+token_usage_info, rate_limit_window, credits,
+spend_control, rate_limit_snapshot, token_count), wired
+into the eight event_msg arms; total decoders kept for
+other callers. Controls pin upstream defaults:
+codex_error_info and plan_type serde(other),
+collaboration_mode_kind default + aliases,
+cache_write_input_tokens default. Correction during the
+round: plain Option fields are missing-as-None upstream
+(protocol.rs turn_complete / turn_aborted deserializes-
+without tests), so only wrong types are errors; an
+initial required-but-nullable reading overshot and broke
+five upstream-derived fixtures, now fixed. Registered
+for a later round, not changed here: rounds 53-54 pin
+some Option fields as required-but-nullable
+(question options/autoResolutionMs, dynamic response
+error/arguments), which the same serde rule suggests is
+overshoot. ococ overlap registered only; nothing reused.
+
+Selftest round 55: TMPDIR=~/workspace/.tmp-cache/proto55
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+proto55/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+2,793 ok, 0 FAIL, "all self-checks passed" (+32 over the
+2,761 pre-round total: 30 probes + count pin +
+binary-entry gate; first pre-fix run 2,763 ok / 30 FAIL,
+exactly the deviations above; one interim run without
+TMPDIR died on the 512M /tmp tmpfs in generate-export
+checks, unrelated). Remaining primary body occurrences
+0 (unchanged).

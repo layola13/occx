@@ -115,6 +115,7 @@
   codex_constraint_negative_probes
   codex_approval_event_negative_probes
   codex_tool_call_event_negative_probes
+  codex_turn_lifecycle_event_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

@@ -3700,6 +3700,22 @@ let () =
     Codex_protocol.Codex_tool_call_event_negative_probes.checks;
   check "tool call event negative probe count"
     (Codex_protocol.Codex_tool_call_event_negative_probes.check_count = 34);
+  List.iter
+    (fun (name, ok) ->
+      check ("turn lifecycle event negative probe: " ^ name) ok)
+    Codex_protocol.Codex_turn_lifecycle_event_negative_probes.checks;
+  check "turn lifecycle event negative probe count"
+    (Codex_protocol.Codex_turn_lifecycle_event_negative_probes.check_count = 30);
+  check "binary entry turn lifecycle gate intercepts abort near-miss"
+    (match
+       Entry.turn_lifecycle_event_gate_entry
+         (J.Object
+            [ ("type", J.String "turn_aborted");
+              ("turn_id", J.String "turn-1");
+              ("reason", J.String "budget_limit") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry tool call gate intercepts declined near-miss"
     (match
        Entry.tool_call_event_gate_entry

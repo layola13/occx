@@ -5005,86 +5005,421 @@ let dynamic_tool_call_response_event_of_json_result j =
   let* _ = req_typed_field_r ctx j "duration" P.duration_of_json_result in
   Ok (dynamic_tool_call_response_event_of_json j)
 
+(* Round 55 strict forms (protocol.rs turn lifecycle
+   events): required fields and enum spellings are
+   serde-strict, upstream serde(default) fields stay
+   defaulted, and Option fields follow serde: missing is
+   None (protocol.rs turn_complete / turn_aborted tests),
+   only a wrong type is an error. *)
+let error_event_of_json_result j =
+  let ctx = "error" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "message"; "codex_error_info" ]
+  in
+  let* _ = req_string_field_r ctx j "message" in
+  let* _ =
+    default_opt_typed_field_r ctx j "codex_error_info"
+      P.codex_error_info_of_json
+  in
+  Ok (error_event_of_json j)
+
+let warning_event_of_json_result j =
+  let ctx = "warning" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "message" ] in
+  let* message = req_string_field_r ctx j "message" in
+  Ok message
+
+let thread_rolled_back_event_of_json_result j =
+  let ctx = "thread_rolled_back" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "num_turns" ] in
+  let* num_turns = req_int64_field_r ctx j "num_turns" in
+  if num_turns < 0L || num_turns > 4294967295L then
+    Error "thread_rolled_back.num_turns: expected u32"
+  else Ok num_turns
+
+(* agent_path.rs validate_absolute_path: "/morpheus" or
+   "/root" plus lowercase/digit/underscore segments. *)
+let agent_path_of_string_r s =
+  let valid_segment seg =
+    seg <> "" && seg <> "root" && seg <> "." && seg <> ".."
+    && String.for_all
+         (fun c ->
+           (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '_')
+         seg
+  in
+  if s = "/morpheus" || s = "/root" then Ok s
+  else if
+    String.length s > 6
+    && String.sub s 0 6 = "/root/"
+    && (not (String.ends_with ~suffix:"/" s))
+    && List.for_all valid_segment
+         (String.split_on_char '/' (String.sub s 6 (String.length s - 6)))
+  then Ok s
+  else Error (Printf.sprintf "initiating_agent_path: invalid agent path `%s`" s)
+
+let turn_attribution_of_json_result j =
+  let ctx = "turn_attribution" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [
+        "turn_id"; "client_turn_id"; "turn_trigger"; "parent_turn_id";
+        "initiating_agent_path"; "root_turn_id";
+      ]
+  in
+  let* _ = req_string_field_r ctx j "turn_id" in
+  let* _ = default_opt_string_field_r ctx j "client_turn_id" in
+  let* _ = default_opt_string_field_r ctx j "turn_trigger" in
+  let* _ = default_opt_string_field_r ctx j "parent_turn_id" in
+  let* _ =
+    match J.find "initiating_agent_path" j with
+    | None -> Ok None
+    | Some J.Null -> Ok None
+    | Some (J.String s) -> (
+        match agent_path_of_string_r s with
+        | Ok _ -> Ok (Some s)
+        | Error e -> Error e)
+    | Some _ -> Error "turn_attribution.initiating_agent_path: expected string"
+  in
+  let* _ = default_opt_string_field_r ctx j "root_turn_id" in
+  Ok (turn_attribution_of_json j)
+
+let turn_started_event_of_json_result j =
+  let ctx = "turn_started" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [
+        "type"; "turn_attribution"; "turn_id"; "client_turn_id";
+        "root_turn_id"; "trace_id"; "started_at"; "model_context_window";
+        "collaboration_mode_kind";
+      ]
+  in
+  let* turn_attribution =
+    default_opt_typed_field_r ctx j "turn_attribution"
+      turn_attribution_of_json_result
+  in
+  let* turn_id = req_string_field_r ctx j "turn_id" in
+  let* client_turn_id = default_opt_string_field_r ctx j "client_turn_id" in
+  let* root_turn_id = default_opt_string_field_r ctx j "root_turn_id" in
+  let* trace_id = default_opt_string_field_r ctx j "trace_id" in
+  let* started_at = default_opt_int64_field_r ctx j "started_at" in
+  let* model_context_window =
+    default_opt_int64_field_r ctx j "model_context_window"
+  in
+  let* collaboration_mode_kind =
+    match J.find "collaboration_mode_kind" j with
+    | None -> Ok Cfg.Mode_default
+    | Some (J.String s) -> Cfg.mode_kind_of_string s
+    | Some _ -> Error "turn_started.collaboration_mode_kind: expected string"
+  in
+  Ok
+    {
+      turn_id;
+      client_turn_id;
+      root_turn_id;
+      trace_id;
+      started_at;
+      model_context_window;
+      collaboration_mode_kind;
+      turn_attribution;
+    }
+
+let nested_error_event_field_r ctx j =
+  default_opt_typed_field_r ctx j "error" error_event_of_json_result
+
+let turn_complete_event_of_json_result j =
+  let ctx = "turn_complete" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [
+        "type"; "root_turn_id"; "turn_id"; "client_turn_id";
+        "last_agent_message"; "error"; "started_at"; "completed_at";
+        "duration_ms"; "time_to_first_token_ms";
+      ]
+  in
+  let* root_turn_id = default_opt_string_field_r ctx j "root_turn_id" in
+  let* turn_id = req_string_field_r ctx j "turn_id" in
+  let* client_turn_id = default_opt_string_field_r ctx j "client_turn_id" in
+  let* last_agent_message = default_opt_string_field_r ctx j "last_agent_message" in
+  let* error = nested_error_event_field_r ctx j in
+  let* started_at = default_opt_int64_field_r ctx j "started_at" in
+  let* completed_at = default_opt_int64_field_r ctx j "completed_at" in
+  let* duration_ms = default_opt_int64_field_r ctx j "duration_ms" in
+  let* time_to_first_token_ms =
+    default_opt_int64_field_r ctx j "time_to_first_token_ms"
+  in
+  Ok
+    {
+      root_turn_id;
+      turn_id;
+      client_turn_id;
+      last_agent_message;
+      error;
+      started_at;
+      completed_at;
+      duration_ms;
+      time_to_first_token_ms;
+    }
+
+let turn_aborted_event_of_json_result j =
+  let ctx = "turn_aborted" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [
+        "type"; "root_turn_id"; "turn_id"; "client_turn_id"; "reason";
+        "error"; "started_at"; "completed_at"; "duration_ms";
+      ]
+  in
+  let* root_turn_id = default_opt_string_field_r ctx j "root_turn_id" in
+  let* turn_id = default_opt_string_field_r ctx j "turn_id" in
+  let* client_turn_id = default_opt_string_field_r ctx j "client_turn_id" in
+  let* reason =
+    req_enum_field_r ctx j "reason" (function
+      | "interrupted" -> Some Abort_interrupted
+      | "replaced" -> Some Abort_replaced
+      | "review_ended" -> Some Abort_review_ended
+      | "budget_limited" -> Some Abort_budget_limited
+      | _ -> None)
+  in
+  let* error = nested_error_event_field_r ctx j in
+  let* started_at = default_opt_int64_field_r ctx j "started_at" in
+  let* completed_at = default_opt_int64_field_r ctx j "completed_at" in
+  let* duration_ms = default_opt_int64_field_r ctx j "duration_ms" in
+  Ok
+    {
+      root_turn_id;
+      turn_id;
+      client_turn_id;
+      reason;
+      error;
+      started_at;
+      completed_at;
+      duration_ms;
+    }
+
+let token_usage_of_json_result j =
+  let ctx = "token_usage" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [
+        "input_tokens"; "cached_input_tokens"; "cache_write_input_tokens";
+        "output_tokens"; "reasoning_output_tokens"; "total_tokens";
+        "codex_rollout_budget_units";
+      ]
+  in
+  let* _ = req_int64_field_r ctx j "input_tokens" in
+  let* _ = req_int64_field_r ctx j "cached_input_tokens" in
+  let* _ =
+    match J.find "cache_write_input_tokens" j with
+    | None -> Ok 0L
+    | Some v -> (
+        match J.as_int64 v with
+        | Some i -> Ok i
+        | None -> Error "token_usage.cache_write_input_tokens: expected i64")
+  in
+  let* _ = req_int64_field_r ctx j "output_tokens" in
+  let* _ = req_int64_field_r ctx j "reasoning_output_tokens" in
+  let* _ = req_int64_field_r ctx j "total_tokens" in
+  let* _ =
+    match J.find "codex_rollout_budget_units" j with
+    | None | Some J.Null -> Ok ()
+    | Some (J.Number _) -> Ok ()
+    | Some _ -> Error "token_usage.codex_rollout_budget_units: expected number"
+  in
+  Ok (token_usage_of_json j)
+
+let token_usage_info_of_json_result j =
+  let ctx = "token_usage_info" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [
+        "total_token_usage"; "last_token_usage";
+        "last_usage_includes_reasoning"; "model_context_window";
+      ]
+  in
+  let* total_token_usage =
+    req_typed_field_r ctx j "total_token_usage" token_usage_of_json_result
+  in
+  let* last_token_usage =
+    req_typed_field_r ctx j "last_token_usage" token_usage_of_json_result
+  in
+  let* last_usage_includes_reasoning =
+    default_opt_bool_field_r ctx j "last_usage_includes_reasoning"
+  in
+  let* model_context_window =
+    default_opt_int64_field_r ctx j "model_context_window"
+  in
+  Ok
+    {
+      total_token_usage;
+      last_token_usage;
+      last_usage_includes_reasoning;
+      model_context_window;
+    }
+
+let rate_limit_window_of_json_result j =
+  let ctx = "rate_limit_window" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "used_percent"; "window_minutes"; "resets_at" ]
+  in
+  let* _ =
+    match J.find "used_percent" j with
+    | None -> Error "rate_limit_window: missing field `used_percent`"
+    | Some v -> (
+        match J.as_float v with
+        | Some f -> Ok f
+        | None -> Error "rate_limit_window.used_percent: expected f64")
+  in
+  let* _ = default_opt_int64_field_r ctx j "window_minutes" in
+  let* _ = default_opt_int64_field_r ctx j "resets_at" in
+  Ok (rate_limit_window_of_json j)
+
+let credits_snapshot_of_json_result j =
+  let ctx = "credits_snapshot" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "has_credits"; "unlimited"; "balance" ]
+  in
+  let* has_credits = req_bool_field_r ctx j "has_credits" in
+  let* unlimited = req_bool_field_r ctx j "unlimited" in
+  let* balance = default_opt_string_field_r ctx j "balance" in
+  Ok { has_credits; unlimited; balance }
+
+let spend_control_limit_snapshot_of_json_result j =
+  let ctx = "spend_control_limit_snapshot" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "unit"; "limit"; "used"; "remaining_percent"; "resets_at" ]
+  in
+  let* unit =
+    match J.find "unit" j with
+    | None -> Ok Spend_credit
+    | Some (J.String "credit") -> Ok Spend_credit
+    | Some (J.String "usd") -> Ok Spend_usd
+    | Some (J.String s) ->
+        Error (Printf.sprintf "%s.unit: unknown variant `%s`" ctx s)
+    | Some _ -> Error "spend_control_limit_snapshot.unit: expected string"
+  in
+  let* limit = req_string_field_r ctx j "limit" in
+  let* used = req_string_field_r ctx j "used" in
+  let* remaining_percent = req_int64_field_r ctx j "remaining_percent" in
+  let* resets_at = req_int64_field_r ctx j "resets_at" in
+  if remaining_percent < -2147483648L || remaining_percent > 2147483647L then
+    Error "spend_control_limit_snapshot.remaining_percent: expected i32"
+  else Ok { unit; limit; used; remaining_percent; resets_at }
+
+let rate_limit_snapshot_of_json_result j =
+  let ctx = "rate_limit_snapshot" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [
+        "limit_id"; "limit_name"; "normal_model_slug"; "primary";
+        "secondary"; "credits"; "individual_limit"; "spend_control_reached";
+        "plan_type"; "rate_limit_reached_type";
+      ]
+  in
+  let* limit_id = default_opt_string_field_r ctx j "limit_id" in
+  let* limit_name = default_opt_string_field_r ctx j "limit_name" in
+  let* normal_model_slug =
+    default_opt_string_field_r ctx j "normal_model_slug"
+  in
+  let opt_typed key decode =
+    match J.find key j with
+    | None -> Ok None
+    | Some J.Null -> Ok None
+    | Some v -> (
+        match decode v with Ok x -> Ok (Some x) | Error e -> Error e)
+  in
+  let* primary = opt_typed "primary" rate_limit_window_of_json_result in
+  let* secondary = opt_typed "secondary" rate_limit_window_of_json_result in
+  let* credits = opt_typed "credits" credits_snapshot_of_json_result in
+  let* individual_limit =
+    opt_typed "individual_limit" spend_control_limit_snapshot_of_json_result
+  in
+  let* spend_control_reached =
+    default_opt_bool_field_r ctx j "spend_control_reached"
+  in
+  let* plan_type =
+    match J.find "plan_type" j with
+    | None -> Ok None
+    | Some J.Null -> Ok None
+    | Some (J.String s) -> Ok (Some (plan_type_of_string s))
+    | Some _ -> Error "rate_limit_snapshot.plan_type: expected string"
+  in
+  let* rate_limit_reached_type =
+    match J.find "rate_limit_reached_type" j with
+    | None -> Ok None
+    | Some J.Null -> Ok None
+    | Some (J.String s) -> (
+        match rate_limit_reached_type_of_string s with
+        | Ok v -> Ok (Some v)
+        | Error e -> Error e)
+    | Some _ ->
+        Error "rate_limit_snapshot.rate_limit_reached_type: expected string"
+  in
+  Ok
+    {
+      limit_id;
+      limit_name;
+      normal_model_slug;
+      primary;
+      secondary;
+      credits;
+      individual_limit;
+      spend_control_reached;
+      plan_type;
+      rate_limit_reached_type;
+    }
+
+let token_count_event_of_json_result j =
+  let ctx = "token_count" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "info"; "rate_limits" ] in
+  let opt_typed key decode =
+    match J.find key j with
+    | None -> Ok None
+    | Some J.Null -> Ok None
+    | Some v -> (
+        match decode v with Ok x -> Ok (Some x) | Error e -> Error e)
+  in
+  let* info = opt_typed "info" token_usage_info_of_json_result in
+  let* rate_limits = opt_typed "rate_limits" rate_limit_snapshot_of_json_result in
+  Ok (info, rate_limits)
+
+
 let event_msg_of_json j =
   match J.opt_string j "type" with
-  | Some "error" -> Ok (Error_event (error_event_of_json j))
-  | Some "warning" ->
-      Ok (Warning_event { message = Option.value (J.opt_string j "message") ~default:"" })
-  | Some "guardian_warning" ->
-      Ok
-        (Guardian_warning_event
-           { message = Option.value (J.opt_string j "message") ~default:"" })
+  | Some "error" -> (
+      match error_event_of_json_result j with
+      | Ok e -> Ok (Error_event e)
+      | Error e -> Error e)
+  | Some "warning" -> (
+      match warning_event_of_json_result j with
+      | Ok message -> Ok (Warning_event { message })
+      | Error e -> Error e)
+  | Some "guardian_warning" -> (
+      match warning_event_of_json_result j with
+      | Ok message -> Ok (Guardian_warning_event { message })
+      | Error e -> Error e)
   | Some "context_compacted" -> Ok Context_compacted_event
-  | Some "thread_rolled_back" ->
-      Ok (Thread_rolled_back_event { num_turns = J.int64_or j "num_turns" 0L })
-  | Some ("task_started" | "turn_started") ->
-      Ok
-        (Turn_started_event
-           {
-             turn_id = Option.value (J.opt_string j "turn_id") ~default:"";
-             client_turn_id = J.opt_string j "client_turn_id";
-             root_turn_id = J.opt_string j "root_turn_id";
-             trace_id = J.opt_string j "trace_id";
-             started_at = J.opt_int64 j "started_at";
-             model_context_window = J.opt_int64 j "model_context_window";
-             collaboration_mode_kind =
-               (match J.opt_string j "collaboration_mode_kind" with
-                | Some s -> (
-                    match Cfg.mode_kind_of_string s with Ok m -> m | Error _ -> Cfg.Mode_default)
-                | None -> Cfg.Mode_default);
-             turn_attribution =
-               (match J.find "turn_attribution" j with
-                | Some (J.Object _ as v) -> Some (turn_attribution_of_json v)
-                | _ -> None);
-           })
-  | Some ("task_complete" | "turn_complete") ->
+  | Some "thread_rolled_back" -> (
+      match thread_rolled_back_event_of_json_result j with
+      | Ok num_turns -> Ok (Thread_rolled_back_event { num_turns })
+      | Error e -> Error e)
+  | Some ("task_started" | "turn_started") -> (
+      match turn_started_event_of_json_result j with
+      | Ok e -> Ok (Turn_started_event e)
+      | Error e -> Error e)
+  | Some ("task_complete" | "turn_complete") -> (
       (* Terminal records stay readable with unknown future
          codex_error_info tags (serde other -> Other), but a
          known struct variant with a malformed payload is a
          hard decode error, not a silent None. *)
-      let error_info_check =
-        match J.find "error" j with
-        | Some (J.Object _ as e) -> (
-            match J.find "codex_error_info" e with
-            | None | Some J.Null -> Ok ()
-            | Some info -> (
-                match P.codex_error_info_of_json info with
-                | Ok _ -> Ok ()
-                | Error msg -> Error msg))
-        | _ -> Ok ()
-      in
-      (match error_info_check with
-       | Error msg -> Error msg
-       | Ok () ->
-      Ok
-        (Turn_complete_event
-           {
-             root_turn_id = J.opt_string j "root_turn_id";
-             turn_id = Option.value (J.opt_string j "turn_id") ~default:"";
-             client_turn_id = J.opt_string j "client_turn_id";
-             last_agent_message = J.opt_string j "last_agent_message";
-             error =
-               (match J.find "error" j with
-                | Some (J.Object _ as e) -> Some (error_event_of_json e)
-                | _ -> None);
-             started_at = J.opt_int64 j "started_at";
-             completed_at = J.opt_int64 j "completed_at";
-             duration_ms = J.opt_int64 j "duration_ms";
-             time_to_first_token_ms = J.opt_int64 j "time_to_first_token_ms";
-           }))
-  | Some "token_count" ->
-      Ok
-        (Token_count_event
-           {
-             info =
-               (match J.find "info" j with
-                | Some (J.Object _ as v) -> Some (token_usage_info_of_json v)
-                | _ -> None);
-             rate_limits =
-               (match J.find "rate_limits" j with
-                | Some (J.Object _ as v) -> Some (rate_limit_snapshot_of_json v)
-                | _ -> None);
-           })
+      match turn_complete_event_of_json_result j with
+      | Ok e -> Ok (Turn_complete_event e)
+      | Error e -> Error e)
+  | Some "token_count" -> (
+      match token_count_event_of_json_result j with
+      | Ok (info, rate_limits) -> Ok (Token_count_event { info; rate_limits })
+      | Error e -> Error e)
   | Some "agent_message" ->
       Ok
         (Agent_message_event
@@ -5268,29 +5603,10 @@ let event_msg_of_json j =
       match P.update_plan_args_of_json j with
       | Ok args -> Ok (Plan_update_event args)
       | Error e -> Error e)
-  | Some "turn_aborted" ->
-      let reason =
-        match J.opt_string j "reason" with
-        | Some "replaced" -> Abort_replaced
-        | Some "review_ended" -> Abort_review_ended
-        | Some "budget_limited" -> Abort_budget_limited
-        | _ -> Abort_interrupted
-      in
-      Ok
-        (Turn_aborted_event
-           {
-             root_turn_id = J.opt_string j "root_turn_id";
-             turn_id = J.opt_string j "turn_id";
-             client_turn_id = J.opt_string j "client_turn_id";
-             reason;
-             error =
-               (match J.find "error" j with
-                | Some (J.Object _ as e) -> Some (error_event_of_json e)
-                | _ -> None);
-             started_at = J.opt_int64 j "started_at";
-             completed_at = J.opt_int64 j "completed_at";
-             duration_ms = J.opt_int64 j "duration_ms";
-           })
+  | Some "turn_aborted" -> (
+      match turn_aborted_event_of_json_result j with
+      | Ok e -> Ok (Turn_aborted_event e)
+      | Error e -> Error e)
   | Some "shutdown_complete" -> Ok Shutdown_complete_event
   | Some "auth_recovery_started" -> Ok (AuthRecoveryStarted_event (auth_recovery_event_of_json j))
   | Some "auth_recovery_completed" -> Ok (AuthRecoveryCompleted_event (auth_recovery_event_of_json j))
