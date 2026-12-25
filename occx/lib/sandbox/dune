@@ -98,7 +98,8 @@
   codex_guardian_reviewer_outcome_evidence_semantics
   codex_guardian_context_history_reviews_semantics
   codex_guardian_context_enforcement_retained_semantics
-  codex_guardian_policy_evidence_checkpoint_semantics)
+  codex_guardian_policy_evidence_checkpoint_semantics
+  codex_guardian_protocol_prompts_residual_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

@@ -6777,3 +6777,62 @@ review_session *_for_test helpers), guardian-context 1
 (pool_mut), network-proxy 5, linux-sandbox 9, sandboxing 5,
 execpolicy-rules 6, bwrap build 2, mxc 2; next sweep
 linux-sandbox + sandboxing cluster.  No push (integrator).
+
+## Completeness deepening round 43: guardian protocol/prompts/otel residual (2026-12-25)
+
+Census at 8ec96f8a vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Rounds 22-42 deepened every guardian
+production surface; round 42 left absent-by-name guardian 2
+(review_session *_for_test) + guardian-context 1 (window
+pool_mut).  Deepened those three plus the guardian-adjacent
+files earlier rounds named only through injected callbacks /
+opaque projections, 63 bodies semantic 1:1 in
+codex_guardian_protocol_prompts_residual_semantics.ml (1,265
+lines, semantic name, <= 2,000): protocol approvals 21
+(risk/authorization/outcome/status/decision-source/command-
+source/network-protocol serde pairs incl. https aliases,
+review-reason serde + IntoStaticStr with other->Unknown,
+assessment-action tagged serde pair all seven variants,
+assessment-event serde pair with model_context skip, defaults
+and skip_serializing_if order), protocol.rs 15
+(guardian_command_start in-progress command/execve gate,
+ApproveGuardianDeniedAction Debug + kind, EventMsg guardian
+variant spellings, response-attribution and retention-policy
+serde pairs, ThreadSource as_str/Display/FromStr/TryFrom/From
+with Feature fallback, InternalSessionSource serde + Display),
+openai_models guardian/guardian_v2 + guardian_transcript 14
+(unscored-action serde with default/other InvalidateScore,
+model-policy serde over the verified session algebra with
+unknown-mode Unknown and unknown keys ignored, async-classifier
+mode + Default, v2 model/transcript config serde pairs with
+u16/usize range checks, TranscriptFormat + Default), prompts 10
+(classifier-instructions fragment new/role/kind/markers/body
+with placeholder-all-replace vs Security-Policy append,
+contract-suffix trim_end check, token cap before JSON
+provenance; ResolvedAutoReviewMessages::new per-field bundled
+fallback, classifier_instructions resolve, AutoReviewMessages
+serde pair), otel 6 guardian metric constants, window pool_mut
+(+ pool dispatch), review_session cfg(test) helpers 2.
+Production deviation fixed in
+codex_guardian_reviewer_prompt_shadow_semantics.ml:
+GuardianPolicyInstructions::body trims with Rust Unicode
+White_Space but the round-24 transcription used OCaml
+String.trim + ASCII-only trim_end, keeping U+3000/U+000B
+padding upstream strips; now delegates to rust_trim /
+rust_trim_end.  Host effects (bundled include_str! templates,
+RequestPermissionProfile/ModelInvocationContext payloads,
+session lock/snapshot/send, EntryPool storage) enter as
+injected fields/callbacks; no platform arms,
+platform_verified = false.  Approximations in module header
+(ordered-assoc JSON, duplicate-key first-wins, plain-string
+cached-str/effort/path, OCaml int with range checks, Debug
+escapes).  ococ overlap registered only: no ococ guardian
+protocol/prompts code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox43 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r43 selftest exe green; selftest 426
+checks, all pass (423 + 3 new).  Remaining absent-by-name:
+guardian 0, guardian-context 0, network-proxy 5,
+linux-sandbox 9, sandboxing 5, execpolicy-rules 6, bwrap
+build 2, mxc 2; next sweep linux-sandbox + sandboxing
+cluster.  No push (integrator).

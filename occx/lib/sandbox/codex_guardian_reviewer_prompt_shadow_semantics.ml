@@ -799,18 +799,14 @@ let guardian_policy_instructions_markers _ = ("", "")
 let tenant_policy_config_placeholder = "{{ tenant_policy_config }}"
 let extra_policy_placeholder = "{{ extra_policy }}"
 
-let trim s = String.trim s
+(* Rust str::trim / trim_end are Unicode White_Space (round 43
+   deviation fix: ASCII-only trimming kept U+3000 / U+000B padding
+   upstream strips in GuardianPolicyInstructions::body). *)
+let trim s =
+  Codex_guardian_protocol_prompts_residual_semantics.rust_trim s
 
 let trim_end s =
-  let len = ref (String.length s) in
-  while
-    !len > 0
-    && (s.[!len - 1] = ' ' || s.[!len - 1] = '\t' || s.[!len - 1] = '\n'
-      || s.[!len - 1] = '\r')
-  do
-    decr len
-  done;
-  String.sub s 0 !len
+  Codex_guardian_protocol_prompts_residual_semantics.rust_trim_end s
 
 let replace_all ~pattern ~with_ text =
   let plen = String.length pattern in

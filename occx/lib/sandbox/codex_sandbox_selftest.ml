@@ -15208,6 +15208,189 @@ let () =
                         ("requires_review", A.Json_string "no") ] ) ]))
         = None);
 
+  check "guardian protocol assessment event round43"
+    (let module A = Codex_guardian_protocol_prompts_residual_semantics in
+     let event =
+       { A.event_review_reason = Some A.Reason_elevated_risk;
+         event_model_context = Some (A.json_string "secret");
+         event_id = "rev-1";
+         event_target_item_id = Some "item-1";
+         event_plugin_id = None;
+         event_script_path = None;
+         event_turn_id = "turn-1";
+         event_started_at_ms = 100;
+         event_completed_at_ms = None;
+         event_status = A.Status_in_progress;
+         event_risk_level = None;
+         event_user_authorization = None;
+         event_rationale = None;
+         event_decision_source = None;
+         event_action =
+           A.Action_command
+             { source = A.Command_shell; command = "ls"; cwd = "/tmp" } }
+     in
+     (* model_context is serde(skip); absent options are skipped. *)
+     A.json_render (A.guardian_assessment_event_to_json event)
+     = "{\"review_reason\":\"elevated_risk\",\"id\":\"rev-1\",\
+        \"target_item_id\":\"item-1\",\"turn_id\":\"turn-1\",\
+        \"started_at_ms\":100,\"status\":\"in_progress\",\
+        \"action\":{\"type\":\"command\",\"source\":\"shell\",\
+        \"command\":\"ls\",\"cwd\":\"/tmp\"}}"
+     && A.guardian_command_start (A.Event_guardian_assessment event)
+        = Some ("item-1", 100)
+     && A.guardian_command_start
+          (A.Event_guardian_assessment
+             { event with A.event_status = A.Status_approved })
+        = None
+     && A.op_approve_guardian_denied_action_debug event
+        = "ApproveGuardianDeniedAction { review_id: \"rev-1\", \
+           target_item_id: Some(\"item-1\"), turn_id: \"turn-1\", \
+           status: InProgress }"
+     (* Old-client defaults: turn_id "", started 0, unknown reason. *)
+     && (match
+           A.guardian_assessment_event_of_json
+             (A.json_object
+                [ ("review_reason", A.json_string "from_the_future");
+                  ("id", A.json_string "r2");
+                  ("status", A.json_string "denied");
+                  ( "action",
+                    A.json_object
+                      [ ("type", A.json_string "network_access");
+                        ("target", A.json_string "example.com:443");
+                        ("host", A.json_string "example.com");
+                        ("protocol", A.json_string "https_connect");
+                        ("port", A.json_int 443) ] ) ])
+         with
+         | Ok e ->
+             e.A.event_review_reason = Some A.Reason_unknown
+             && e.A.event_turn_id = "" && e.A.event_started_at_ms = 0
+             && e.A.event_model_context = None
+             && (match e.A.event_action with
+                 | A.Action_network_access { protocol; port; _ } ->
+                     protocol = A.Net_https && port = 443
+                 | _ -> false)
+         | Error _ -> false)
+     && A.thread_source_from_str "guardian_review"
+        = A.Thread_guardian_review
+     && A.thread_source_as_str (A.thread_source_from_str "custom_x")
+        = "custom_x"
+     && A.internal_session_source_display A.Internal_guardian = "guardian");
+
+  check "guardian model policy v2 config round43"
+    (let module A = Codex_guardian_protocol_prompts_residual_semantics in
+     let module S = Codex_guardian_session in
+     (* Unknown mode spelling is Unknown, never the fast path;
+        unknown catalog keys ignored; absent scopes stay None. *)
+     (match
+        A.guardian_model_policy_of_json
+          (A.json_object
+             [ ("shell", A.json_string "adaptive");
+               ("mcp", A.json_string "turbo");
+               ("future_scope", A.json_string "adaptive");
+               ("unscored_action", A.json_string "whatever") ])
+      with
+      | Ok p ->
+          p.S.shell = Some S.Review_adaptive
+          && p.S.mcp = Some S.Review_unknown
+          && p.S.other_tools = S.Review_disabled
+          && p.S.unscored_action = S.Unscored_invalidate_score
+          && S.scoring_enabled p
+          && A.json_render (A.guardian_model_policy_to_json p)
+             = "{\"shell\":\"adaptive\",\"mcp\":\"unknown\",\
+                \"other_tools\":\"disabled\",\
+                \"unscored_action\":\"invalidate_score\"}"
+      | Error _ -> false)
+     && A.async_classifier_mode_default = A.Classifier_conversation
+     && A.transcript_format_default = A.Format_line
+     && (match
+           A.guardian_v2_model_config_of_json
+             (A.json_object
+                [ ("review_threshold_basis_points", A.json_int 70000) ])
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && A.json_render
+          (A.guardian_v2_model_config_to_json
+             { A.guardian_v2_model_config_default with
+               A.v2_max_tool_call_lag = Some 3 })
+        = "{\"max_tool_call_lag\":3}"
+     && A.json_render
+          (A.guardian_retention_policy_to_json
+             { A.retention_assistant_record_bytes = Some 10;
+               retention_user_record_bytes = None })
+        = "{\"assistant_record_bytes\":10}");
+
+  check "guardian classifier prompts residual round43"
+    (let module A = Codex_guardian_protocol_prompts_residual_semantics in
+     let module R = Codex_guardian_reviewer_prompt_shadow_semantics in
+     (* Placeholder: every occurrence replaced, policy literal. *)
+     A.guardian_classifier_instructions_body
+       (A.guardian_classifier_instructions_new
+          ~transcript_format:A.Format_line
+          ~classifier_instructions:"A {{ tenant_policy_config }} B \
+                                    {{ tenant_policy_config }}"
+          ~policy:"{{ extra_policy }}" ~output_contract:"OUT"
+          ~max_tokens:None)
+     = "A {{ extra_policy }} B {{ extra_policy }}\n\nOUT"
+     (* No placeholder: policy appended; contract already the
+        trim_end'ed suffix, so not appended again. *)
+     && A.guardian_classifier_instructions_body
+          (A.guardian_classifier_instructions_new
+             ~transcript_format:A.Format_line ~classifier_instructions:"CLS"
+             ~policy:"POL" ~output_contract:"OUT" ~max_tokens:None)
+        = "CLS\n\n# Security Policy\nPOL\n\nOUT"
+     && A.guardian_classifier_instructions_body
+          (A.guardian_classifier_instructions_new
+             ~transcript_format:A.Format_json
+             ~classifier_instructions:"{{ tenant_policy_config }}\n\nOUT  \n"
+             ~policy:"POL" ~output_contract:"OUT" ~max_tokens:None)
+        = "POL\n\nOUT  \n\n\n"
+          ^ Codex_guardian_transcript.transcript_json_instructions
+     (* Unicode trim deviation fix in policy instructions body. *)
+     && R.guardian_policy_instructions_body
+          (R.guardian_policy_instructions_new
+             ~transcript_format:R.Format_line
+             ~tenant_policy_config:"\227\128\128TENANT\194\160"
+             ~extra_policy:"\011EXTRA\227\128\128"
+             ~policy_template:"T {{ extra_policy }} {{ tenant_policy_config }}\227\128\128"
+             ~output_contract:"OUT")
+        = "T EXTRA TENANT\n\nOUT\n"
+     && (let resolved =
+           A.resolved_auto_review_messages_new ~bundled_policy:"BP"
+             ~bundled_policy_template:"BPT" ~bundled_node_repl_policy:"BNP"
+             (Some
+                { A.arm_deny_threshold_basis_points = Some 9000;
+                  arm_policy = Some "P";
+                  arm_policy_template = None;
+                  arm_node_repl_policy = None;
+                  arm_rejection_instructions = None;
+                  arm_timeout_instructions = Some "T" })
+         in
+         resolved.A.resolved_policy = "P"
+         && resolved.A.resolved_policy_template = "BPT"
+         && resolved.A.resolved_rejection_instructions
+            = A.bundled_rejection_instructions
+         && resolved.A.resolved_timeout_instructions = "T")
+     && A.classifier_instructions
+          ~bundled_classifier_instructions:"BUNDLED"
+          ~guardian_v2_messages:None
+        = "BUNDLED"
+     && A.window_pool_mut
+          { A.pools_protected_messages = 1;
+            pools_ordinary_messages = 2;
+            pools_tools = 3 }
+          A.Entry_tool (fun n -> n + 10)
+        = { A.pools_protected_messages = 1;
+            pools_ordinary_messages = 2;
+            pools_tools = 13 }
+     && A.committed_fork_rollout_items_for_test
+          ~snapshot:(Some (A.History_forked [ "i1" ]))
+        = Some [ "i1" ]
+     && A.committed_fork_rollout_items_for_test
+          ~snapshot:(Some A.History_new)
+        = None
+     && A.guardian_review_count_metric = "codex.guardian.review");
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
