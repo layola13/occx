@@ -526,12 +526,16 @@ let gauge_register g =
     g.g_registered <- true;
     gauge_registry := !gauge_registry @ [ g ])
 
+(* Value is an AtomicU64 held in an int64 bit pattern:
+   increment wraps modulo 2^64 (fetch_add), decrement is
+   saturating_sub, so values above i64::MAX still decrement
+   (round 56: the signed > 0 test froze them). *)
 let gauge_increment g =
   gauge_register g;
   g.g_value <- Int64.add g.g_value 1L
 
 let gauge_decrement g =
-  if g.g_value > 0L then g.g_value <- Int64.sub g.g_value 1L
+  if g.g_value <> 0L then g.g_value <- Int64.sub g.g_value 1L
 
 let gauge_track g =
   gauge_increment g;
@@ -550,27 +554,96 @@ type process_snapshot = {
    pages are field 2 (index 1) of /proc/self/statm; resident =
    pages * page_size saturating; footprint always None on
    Linux. Parse failure anywhere -> None. *)
-let diagnostics_parse_statm statm =
-  let fields =
-    String.split_on_char ' ' statm
-    |> List.filter (fun f -> f <> "" && f <> "\n")
+(* Rust split_whitespace splits on Unicode White_Space;
+   parse::<u64> accepts an optional leading '+' and decimal
+   digits only, over the full u64 range (round 56: OCaml's
+   Int64 parser also accepted hex/underscores and rejected
+   values above i64::MAX, and only ' ' separated fields). *)
+let diagnostics_is_unicode_whitespace cp =
+  (cp >= 0x09 && cp <= 0x0d)
+  || cp = 0x20 || cp = 0x85 || cp = 0xa0 || cp = 0x1680
+  || (cp >= 0x2000 && cp <= 0x200a)
+  || cp = 0x2028 || cp = 0x2029 || cp = 0x202f || cp = 0x205f
+  || cp = 0x3000
+
+let diagnostics_split_whitespace text =
+  let len = String.length text in
+  let fields = ref [] in
+  let start = ref None in
+  let i = ref 0 in
+  let flush upto =
+    match !start with
+    | Some first ->
+        fields := String.sub text first (upto - first) :: !fields;
+        start := None
+    | None -> ()
   in
-  match fields with
-  | _ :: resident :: _ -> (
-      match Int64.of_string_opt (String.trim resident) with
-      | Some pages when pages >= 0L -> Some pages
-      | _ -> None)
+  while !i < len do
+    let byte = Char.code text.[!i] in
+    let width, cp =
+      if byte < 0x80 then (1, byte)
+      else if byte >= 0xc2 && byte <= 0xdf && !i + 1 < len then
+        (2, ((byte land 0x1f) lsl 6) lor (Char.code text.[!i + 1] land 0x3f))
+      else if byte >= 0xe0 && byte <= 0xef && !i + 2 < len then
+        ( 3,
+          ((byte land 0x0f) lsl 12)
+          lor ((Char.code text.[!i + 1] land 0x3f) lsl 6)
+          lor (Char.code text.[!i + 2] land 0x3f) )
+      else if byte >= 0xf0 && byte <= 0xf4 && !i + 3 < len then
+        ( 4,
+          ((byte land 0x07) lsl 18)
+          lor ((Char.code text.[!i + 1] land 0x3f) lsl 12)
+          lor ((Char.code text.[!i + 2] land 0x3f) lsl 6)
+          lor (Char.code text.[!i + 3] land 0x3f) )
+      else (1, byte)
+    in
+    if diagnostics_is_unicode_whitespace cp then flush !i
+    else if !start = None then start := Some !i;
+    i := !i + width
+  done;
+  flush len;
+  List.rev !fields
+
+let diagnostics_parse_u64 text =
+  let len = String.length text in
+  let first = if len > 0 && text.[0] = '+' then 1 else 0 in
+  if first >= len then None
+  else
+    let rec go i acc =
+      if i = len then Some acc
+      else
+        let c = text.[i] in
+        if c < '0' || c > '9' then None
+        else
+          let digit = Int64.of_int (Char.code c - Char.code '0') in
+          (* acc * 10 + digit <= u64::MAX, unsigned compare *)
+          if
+            Int64.unsigned_compare acc 1844674407370955161L > 0
+            || (acc = 1844674407370955161L && digit > 5L)
+          then None
+          else go (i + 1) (Int64.add (Int64.mul acc 10L) digit)
+    in
+    go first 0L
+
+let diagnostics_parse_statm statm =
+  match diagnostics_split_whitespace statm with
+  | _ :: resident :: _ -> diagnostics_parse_u64 resident
   | _ -> None
 
 let diagnostics_linux_snapshot ~pid ~page_size ~statm =
   let resident =
     match (diagnostics_parse_statm statm, page_size) with
-    | Some pages, Some size when size > 0L ->
-        let product = Int64.mul pages size in
-        (* saturating_mul *)
-        if pages <> 0L && Int64.div product pages <> size then
-          Some Int64.max_int
-        else Some product
+    | Some pages, Some size
+      when Int64.unsigned_compare size 0L > 0 ->
+        (* u64 saturating_mul *)
+        if
+          pages <> 0L
+          && Int64.unsigned_compare
+               (Int64.unsigned_div (-1L) pages)
+               size
+             < 0
+        then Some (-1L)
+        else Some (Int64.mul pages size)
     | _ -> None
   in
   {

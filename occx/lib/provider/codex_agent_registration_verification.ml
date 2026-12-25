@@ -1173,24 +1173,89 @@ let uv_invalid_public_key =
     ( Uv_provider_error,
       "could not encode the user-verification public key" )
 
-(* Point validation is delegated to the curve check the caller
-   supplies (p256 from_sec1_bytes also rejects off-curve and
-   identity points); shape checks here mirror SEC1 lengths. *)
-let uv_key_info_from_sec1 ~point_valid bytes =
-  let shape_ok =
-    (String.length bytes = 65 && bytes.[0] = '\x04')
-    || (String.length bytes = 33
-        && (bytes.[0] = '\x02' || bytes.[0] = '\x03'))
+(* p256 from_sec1_bytes validates the point itself: coordinates
+   below p, on y^2 = x^3 - 3x + b (mod p), identity rejected;
+   compressed points expand to the uncompressed form embedded
+   after the BIT STRING header.  The legacy [point_valid]
+   callback no longer gates acceptance (round 56: compressed
+   points were rejected outright and off-curve uncompressed
+   points were accepted whenever the caller said so). *)
+module Bn = Codex_crypto25519
+
+let uv_p256_p =
+  Bn.bn_of_bytes_be
+    "\xff\xff\xff\xff\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\
+     \x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"
+
+let uv_p256_b =
+  Bn.bn_of_bytes_be
+    "\x5a\xc6\x35\xd8\xaa\x3a\x93\xe7\xb3\xeb\xbd\x55\x76\x98\x86\xbc\
+     \x65\x1d\x06\xb0\xcc\x53\xb0\xf6\x3b\xce\x3c\x3e\x27\xd2\x60\x4b"
+
+let uv_p256_rhs x =
+  let x3 = Bn.bn_modmul (Bn.bn_modmul x x uv_p256_p) x uv_p256_p in
+  let sum = Bn.bn_mod (Bn.bn_add x3 uv_p256_b) uv_p256_p in
+  let three_x = Bn.bn_modmul [| 3 |] x uv_p256_p in
+  if Bn.bn_compare sum three_x >= 0 then Bn.bn_sub sum three_x
+  else Bn.bn_sub (Bn.bn_add sum uv_p256_p) three_x
+
+let uv_p256_sqrt rhs =
+  (* p = 3 (mod 4): sqrt = rhs^((p+1)/4); exponent little-endian. *)
+  let exp_le =
+    String.init 32 (fun i ->
+        let be =
+          "\x3f\xff\xff\xff\xc0\x00\x00\x00\x40\x00\x00\x00\x00\x00\x00\
+           \x00\x00\x00\x00\x00\x40\x00\x00\x00\x00\x00\x00\x00\x00\x00\
+           \x00\x00"
+        in
+        be.[31 - i])
   in
-  if (not shape_ok) || not (point_valid bytes) then
-    Error uv_invalid_public_key
-  else
-    (* Compressed points expand through the curve layer; the
-       uncompressed form is embedded verbatim after the
-       BIT STRING header. *)
-    if String.length bytes = 65 then
-      Ok (uv_key_info_of_spki_der (uv_spki_prefix ^ bytes))
-    else Error uv_invalid_public_key
+  Bn.bn_modpow rhs exp_le uv_p256_p
+
+let uv_bn_to_be32 a =
+  let le = Bn.bn_to_bytes_le a 32 in
+  String.init 32 (fun i -> le.[31 - i])
+
+let uv_key_info_from_sec1 ~point_valid:_ bytes =
+  let len = String.length bytes in
+  let uncompressed =
+    if len = 65 && bytes.[0] = '\x04' then
+      let x = Bn.bn_of_bytes_be (String.sub bytes 1 32) in
+      let y = Bn.bn_of_bytes_be (String.sub bytes 33 32) in
+      if
+        Bn.bn_compare x uv_p256_p < 0
+        && Bn.bn_compare y uv_p256_p < 0
+        && Bn.bn_compare
+             (Bn.bn_modmul y y uv_p256_p)
+             (uv_p256_rhs x)
+           = 0
+      then Some bytes
+      else None
+    else if len = 33 && (bytes.[0] = '\x02' || bytes.[0] = '\x03') then
+      let x = Bn.bn_of_bytes_be (String.sub bytes 1 32) in
+      if Bn.bn_compare x uv_p256_p >= 0 then None
+      else
+        let rhs = uv_p256_rhs x in
+        let root = uv_p256_sqrt rhs in
+        if Bn.bn_compare (Bn.bn_modmul root root uv_p256_p) rhs <> 0
+        then None
+        else
+          let want_odd = bytes.[0] = '\x03' in
+          let root_odd = root.(0) land 1 = 1 in
+          let y =
+            if root_odd = want_odd then root
+            else Bn.bn_sub uv_p256_p root
+          in
+          (* y = 0 has no odd representative. *)
+          if want_odd && Bn.bn_compare y [| 0 |] = 0 then None
+          else
+            Some
+              ("\x04" ^ String.sub bytes 1 32 ^ uv_bn_to_be32 y)
+    else None
+  in
+  match uncompressed with
+  | Some point -> Ok (uv_key_info_of_spki_der (uv_spki_prefix ^ point))
+  | None -> Error uv_invalid_public_key
 
 type uv_key_creation = {
   uv_created : bool;
@@ -1238,23 +1303,29 @@ let uv_key_namespace_label account_user_id =
    guard permanently (later checks cannot revive it). check()
    is Interrupted with the verbatim message. *)
 type uv_guard = {
-  mutable uvg_cancelled : bool;
+  uvg_cancelled : bool ref;
   uvg_activity_check : (unit -> bool) option;
 }
 
 let uv_guard_create () =
-  { uvg_cancelled = false; uvg_activity_check = None }
+  { uvg_cancelled = ref false; uvg_activity_check = None }
 
 let uv_guard_with_activity_check check =
-  { uvg_cancelled = false; uvg_activity_check = Some check }
+  { uvg_cancelled = ref false; uvg_activity_check = Some check }
 
-let uv_guard_cancel guard = guard.uvg_cancelled <- true
+(* Clone shares the cancellation latch (Arc<AtomicBool>) and
+   the activity check, exactly like the upstream derive. *)
+let uv_guard_clone guard =
+  { uvg_cancelled = guard.uvg_cancelled;
+    uvg_activity_check = guard.uvg_activity_check }
+
+let uv_guard_cancel guard = guard.uvg_cancelled := true
 
 let uv_guard_is_active guard =
   (match guard.uvg_activity_check with
    | Some check when not (check ()) -> uv_guard_cancel guard
    | _ -> ());
-  not guard.uvg_cancelled
+  not !(guard.uvg_cancelled)
 
 let uv_guard_check guard =
   if uv_guard_is_active guard then Ok ()
@@ -1420,15 +1491,25 @@ let uv_verify_operation_plan =
     "validate_shape";
     "lifecycle_lock";
     "interactive_context";
+    "fallback_title_empty_and_reason";
     "check_biometrics";
     "guard_check";
-    "search_attributes_and_ref";
+    "search_attributes_and_ref_noninteractive";
+    "key_reference";
     "validate_key_protection";
     "access_control";
     "guard_check";
     "evaluate_use_key_sign";
     "wait_with_cancellation";
-    "sign_challenge" ]
+    "interaction_not_allowed";
+    "find_key_protected_authorized";
+    "key_info";
+    "guard_check";
+    "sign_challenge";
+    (* guard.check runs after signing, before the signature
+       result is unwrapped: cancellation beats sign errors. *)
+    "guard_check_before_signature_unwrap";
+    "biometric_type_touch_id_only" ]
 
 let uv_delete_not_found_is_success os_status_code =
   os_status_code = -25300 (* errSecItemNotFound *)
@@ -1499,7 +1580,9 @@ let uv_classify_native_error domain code =
    collapse to a fixed label. *)
 let uv_enrollment_diagnostic_domain domain =
   match domain with
-  | "NSOSStatusErrorDomain" | "com.apple.LocalAuthentication" -> domain
+  | "NSOSStatusErrorDomain" | "com.apple.LocalAuthentication"
+  | "CryptoTokenKit" ->
+      domain
   | _ -> "other"
 
 (* ================================================================== *)

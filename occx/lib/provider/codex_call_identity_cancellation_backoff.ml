@@ -133,11 +133,45 @@ let backoff_jitter_high = 1.1
    jittered product truncates again to whole milliseconds.
    Overflow of the f64 -> u64 cast saturates at u64::MAX
    upstream; here milliseconds saturate at max_int. *)
+(* Upstream exponent is attempt.saturating_sub(1) as i32: the
+   u64 -> i32 cast wraps, so attempts above i32::MAX + 1 get a
+   negative exponent and the delay collapses toward zero
+   (round 56: the exponent grew without bound instead).
+   powi is exact for powers of two until overflow to inf /
+   underflow to 0, matching 2.0 ** float_of_int here. *)
+let backoff_exponent_i32 attempt =
+  if attempt <= 0 then 0
+  else Int32.to_int (Int32.of_int (attempt - 1))
+
 let backoff_base_ms attempt =
-  let exponent = max 0 (attempt - 1) in
+  let exponent = backoff_exponent_i32 attempt in
   let exp = backoff_factor ** float_of_int exponent in
   let base = float_of_int backoff_initial_delay_ms *. exp in
   if base >= float_of_int max_int then max_int else int_of_float base
+
+(* Full u64 form: f64 -> u64 cast saturates at u64::MAX,
+   negative/NaN would cast to 0 (jitter draws are in range). *)
+let backoff_base_ms_u64 attempt =
+  let exponent = backoff_exponent_i32 attempt in
+  let base =
+    float_of_int backoff_initial_delay_ms
+    *. (backoff_factor ** float_of_int exponent)
+  in
+  if base >= 18446744073709551616.0 then -1L
+  else if base <= 0.0 then 0L
+  else Int64.of_float base
+
+let backoff_with_jitter_u64 attempt jitter =
+  let base = backoff_base_ms_u64 attempt in
+  let base_float =
+    if base >= 0L then Int64.to_float base
+    else Int64.to_float (Int64.shift_right_logical base 1) *. 2.0
+         +. (if Int64.logand base 1L = 1L then 1.0 else 0.0)
+  in
+  let jittered = base_float *. jitter in
+  if jittered >= 18446744073709551616.0 then -1L
+  else if jittered <= 0.0 then 0L
+  else Int64.of_float jittered
 
 let backoff_with_jitter attempt jitter =
   let base = backoff_base_ms attempt in

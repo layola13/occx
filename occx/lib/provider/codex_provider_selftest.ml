@@ -18522,6 +18522,37 @@ let () =
         = "websocket request exceeds the peer's message size limit"
      && X.production_agrees () && X.registry_count = 56);
 
+  check "r56 user verification execution"
+    (let module X =
+       P.Codex_provider_user_verification_execution_semantics
+     in
+     let module V = P.Codex_agent_registration_verification in
+     (match
+        ( X.key_info_from_sec1 X.generator_uncompressed,
+          X.key_info_from_sec1 X.generator_compressed )
+      with
+      | Ok uncompressed, Ok compressed -> uncompressed = compressed
+      | _ -> false)
+     && V.uv_enrollment_diagnostic_domain "CryptoTokenKit"
+        = "CryptoTokenKit"
+     && (let guard = V.uv_guard_create () in
+         V.uv_guard_cancel (V.uv_guard_clone guard);
+         not (V.uv_guard_is_active guard))
+     && X.production_agrees () && X.registry_count = 80);
+
+  check "r56 diagnostics async context execution"
+    (let module X =
+       P.Codex_provider_diagnostics_async_context_execution_semantics
+     in
+     let module A = P.Codex_attachment_diagnostics_timing in
+     let module C = P.Codex_call_identity_cancellation_backoff in
+     A.diagnostics_parse_statm "100 18446744073709551615 3" = Some (-1L)
+     && A.diagnostics_parse_statm "100 0x19 3" = None
+     && C.backoff_base_ms 2_147_483_649 = 0
+     && C.backoff_base_ms_u64 100 = -1L
+     && X.window_id_parse "00000000-0000-4000-8000-00000000000a" = None
+     && X.production_agrees () && X.registry_count = 60);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

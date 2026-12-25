@@ -8316,3 +8316,71 @@ Codex_remote_client_home, Codex_attachment_diagnostics_timing,
 Codex_statsig_cloud_config_webrtc and
 Codex_analytics_statsig_otel; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 56: user-verification + diagnostics/async/context execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_user_verification_execution_semantics 805,
+codex_provider_diagnostics_async_context_execution_semantics
+473) transcribe the executing layer earlier rounds left as
+shaping over supplied state — user-verification/src whole
+(credential SEC1/SPKI encoding, error taxonomy, guard clone
+sharing the latch with activity-check cancellation,
+key-namespace label, lifecycle-lock acquire loop with parent
+ladder and 50ms poll capped at the timeout, native-operation
+wait_with_cancellation drain, unsupported provider,
+platform/device support, macOS provider status/ensure/delete/
+verify operation order with exact error precedence, find_key
+KeyUse validation/logging split, create_key stage logging,
+key-protection four-attribute validation, classify table,
+enrollment-diagnostics log record) plus diagnostics/src whole
+(gauge register-once, guard drop-once, u64 wrap/saturating
+arithmetic, snapshot sort, macOS/Linux/Windows/other process
+arms) plus async-utils whole (16MiB stack budget, watch
+has_changed/pending_completion, CancellationToken clone
+sharing, or_cancel race, backoff) plus thread-context-ids
+whole (next_item/next_turn_item/user_input/next_window,
+assign_prefix_ids no-op, request_ids OID namespace,
+id_by_content) with the ResponseItemId/ContextWindowId
+spellings they ride on.  80+60 registry entries.  Production
+deviations fixed: SEC1 validation is real P-256 curve math in
+codex_agent_registration_verification (compressed points
+expand and validate, off-curve/coordinate-at-p uncompressed
+points reject; compressed was rejected outright and
+uncompressed acceptance was caller-delegated), guard clone
+shares the cancellation latch (was a record copy), enrollment
+diagnostic domains keep CryptoTokenKit (was collapsed to
+other), verify operation plan carries the full upstream step
+order incl. authorized refetch and guard-after-sign, gauge
+decrement is u64 saturating_sub (values above i64::MAX were
+frozen by the signed test), statm parsing splits on Unicode
+White_Space and parses strict u64 decimal over the full range
+with saturating resident multiply (hex/underscore spellings
+were accepted, above-i64::MAX rejected, saturation capped at
+i64::MAX), backoff exponent is the wrapping u64->i32 cast so
+attempts above i32::MAX+1 collapse toward zero with a full-u64
+saturating form (exponent grew unbounded), and stream backoff
+drops its invented exponent cap of 40.  DEMO
+web_search/default tool supply and the permissions bridge
+untouched.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider56 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r56
+(provider selftest target) passes; codex_provider_selftest
+690 ok lines, all self-checks passed (2 new: SEC1 compressed
+expansion + CryptoTokenKit + guard clone; statm full-u64
+strict parse + backoff i32 wrap/u64 saturation + window v7
+parse).  Remaining shallow surface: 0 registered functions run
+through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; keychain/LocalAuthentication/
+lock/clock/OS-probe primitives are host callbacks with the
+same ordering.  Overlap registered only: shaping from
+Codex_agent_registration_verification,
+Codex_attachment_diagnostics_timing,
+Codex_call_identity_cancellation_backoff and
+Codex_guardian_reviewer, bignum from Codex_crypto25519;
+nothing replaced.  ococ overlap unchanged.

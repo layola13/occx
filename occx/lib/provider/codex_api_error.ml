@@ -468,12 +468,17 @@ let retry_policy_of_codex_err = function
 (* async-utils backoff(attempt): 200ms * 2^(attempt-1), jitter
    [0.9, 1.1); attempts 0 and 1 both use the initial delay. *)
 let stream_backoff_ms ~retry_count =
-  let exp =
-    if retry_count <= 1 then 1.0
-    else 2.0 ** float_of_int (min (retry_count - 1) 40)
+  (* async-utils backoff: exponent is (attempt - 1) as i32 with
+     wrapping cast, no invented cap (round 56); the result
+     saturates at max_int in this int-shaped surface. *)
+  let exponent =
+    if retry_count <= 1 then 0
+    else Int32.to_int (Int32.of_int (retry_count - 1))
   in
-  let base = 200.0 *. exp in
-  int_of_float (base *. (0.9 +. Random.float 0.2))
+  let base = 200.0 *. (2.0 ** float_of_int exponent) in
+  let jittered = base *. (0.9 +. Random.float 0.2) in
+  if jittered >= float_of_int max_int then max_int
+  else int_of_float jittered
 
 (* CodexErr::retry_delay: None means do not reconnect.
    [server_retry_after_ms] is the remaining server-advised
