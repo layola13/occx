@@ -441,3 +441,33 @@ entries (independent startup durations, live-stdio metadata wait,
 metadata/MCP during unrelated resume config load) stay blocked;
 live MCP/OAuth/stdio/executor/model/rollout execution stays behind
 these decisions.
+Deepening round 40 (remote-control websocket/tracker/retry):
+executable decision core for 28 of 29 blocked websocket.rs, all 9
+blocked client_tracker.rs, all 5 blocked tests/retry_tests.rs, all
+6 blocked websocket_retry_tests.rs, the blocked segment_tests.rs
+invalid-response entry and both blocked server_api_tests.rs
+retry-after entries in
+`codex_appserver_remote_control_websocket_retry_semantics.ml`
+(bounded outbound buffer ack cursors segmented/segmentless and
+replay, per-stream contiguous seq, client chunk
+completed-cursor/should-ignore/oversized/metadata/out-of-order
+gates with replay-before-delivery, connect classification
+explicit-404 replace vs generic-404 preserve vs 429/503
+retry-after vs 401/403 token clear vs network-policy denial,
+sqlite/ChatGPT-auth prepare gates, HTTP error detail formatting,
+recovery revision marking, queued auth-change server delay,
+controller fast-retry backoff doubling to the 30s cap with jitter
+bounds and healthy reset, retry-after delta/HTTP-date parsing with
+past-deadline discard and 30s jitter cap, writer ping/capacity and
+reader pong/idle decisions, join-worker abort timeout, split
+serialization-failure JSON-RPC error, tracker controller liveness,
+legacy stream resolution, duplicate/initialize inbound decisions,
+seq recording only after forwarding, detached connection-closed
+forwarding vs timed transport events, outbound cancellation and
+bookkeeping stream-reuse guard, expiry sweep); generic-note
+modules stay 0, all 300 inventory modules stay Partial, census
+verdicts advance 2,124 consistent / 1,295 blocked -> 2,175
+consistent / 1,244 blocked (51 blocked -> consistent, 0 real
+differences).  The invalid-custom-CA entry stays blocked on the
+platform TLS stack; live websocket/HTTP/TLS, sqlite enrollment,
+auth endpoints and real timers stay behind these decisions.

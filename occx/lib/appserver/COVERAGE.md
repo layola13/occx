@@ -6409,3 +6409,74 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 17 new deepening39 pins (14 semantic + 3 production
   feed); full appserver selftest 993 checks, 0 failures (dune -j 2,
   unique build dir and TMPDIR under ~/workspace/.tmp-cache/appserver38).
+
+### Completeness deepening round 40 (remote-control websocket/tracker/retry; appserver round39 dispatch)
+
+- New `codex_appserver_remote_control_websocket_retry_semantics.ml`:
+  executable decision core for 51 blocked entries across
+  `websocket.rs` (28 of 29), `client_tracker.rs` (9),
+  `tests/retry_tests.rs` (5), `websocket_retry_tests.rs` (6),
+  `segment_tests.rs` (1) and `server_api_tests.rs` (2): bounded
+  outbound buffer insert/ack (segmented wire cursor, segmentless
+  seq-level ack, per client/stream isolation) and replay on
+  reconnect, writer capacity gate at CHANNEL_CAPACITY with ping
+  still running, per-stream contiguous seq ids from 1, client chunk
+  observation (completed-cursor replay drop, stale/duplicate
+  should-ignore before the oversized gate so oversized stale or
+  duplicate chunks keep the live assembly, oversized wire frame
+  invalidating the stream, invalid metadata, metadata mismatch and
+  out-of-order drops, duplicate pending, completion forwarding
+  without advancing the completed cursor until delivery records it,
+  subscribe cursor on delivery, stream/client cursor invalidation),
+  connect classification (explicit missing-server 404 detail
+  replacing stale enrollment, generic 404 preserving enrollment,
+  429/503 recording retry-after, 401/403 clearing the server token
+  only when the enrollment still matches, network-policy denial as
+  permission denied), sqlite-state-db and ChatGPT-auth/account-id
+  prepare gates, HTTP connect error detail formatting (request IDs,
+  non-empty body preview only), recovery auth-change revision
+  marking (single recovery revision seen, racing revision pending),
+  queued auth change waiting out the server delay, reconnect
+  backoff (controller attach restarting fast retries, 4 extra
+  initial-delay attempts with a controller, doubling 5s to the 30s
+  cap, jitter fraction clamped to [0.5, 1.0], healthy-connection
+  reset at 60s, shutdown cancelling the wait, legacy reinitialize
+  not renewing fast retries), retry-after parsing (delta-seconds
+  and HTTP-date, past deadline discarded, jitter capped at 30s
+  keeping the server deadline as lower bound, deadline recording
+  keeping the maximum and blocking new work while future), writer
+  ping/capacity/shutdown ticks, reader pong-deadline reset only on
+  pong, binary drop, stream-ended error, active-idle timeout only
+  with a controller attached else re-arm, join-worker abort after
+  the 5s shutdown timeout, split serialization failure becoming a
+  -32603 JSON-RPC error for responses, tracker controller liveness
+  (backend_ relay clients excluded, 10-minute idle expiry, sweep),
+  legacy stream resolution (initialize rotates, reuse, ping fresh,
+  otherwise drop), inbound duplicate/initialize decisions (duplicate
+  drop, replayed initialize keeping the live stream, legacy
+  reinitialize replacing and resetting seq, new stream opening a
+  new connection), inbound seq recorded only after successful
+  forwarding and never for legacy initialize, initialize-forward
+  failure removing the half-open client with detached close,
+  detached connection-closed forwarding waiting for queue capacity
+  vs 5s timed other transport events, outbound cancellation
+  breaking blocked forwarding, bookkeeping close suppressed when
+  the stream was reused by a newer connection.  The
+  invalid-custom-CA entry stays blocked on the platform TLS stack.
+  Live websocket/HTTP/TLS, sqlite enrollment, auth endpoints and
+  real timers stay behind these decisions.  ococ overlap (JSON
+  framing) registered only.
+- Production deviations fixed: none found on this surface; the
+  remote-control transport internals have no production caller in
+  the appserver line yet, so no production code changed.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,124 consistent / 1,295 blocked -> 2,175 consistent / 1,244
+  blocked (28 websocket + 9 client_tracker + 5 retry + 6
+  websocket_retry + 1 segment + 2 server_api entries blocked ->
+  consistent; 1 platform TLS entry remains blocked, 0 real
+  differences).
+- Selftest: 15 new deepening40 pins; full appserver selftest
+  1009 checks, 0 failures (dune -j 2, unique build dir and TMPDIR
+  under ~/workspace/.tmp-cache/appserver39).

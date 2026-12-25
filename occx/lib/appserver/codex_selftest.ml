@@ -3868,7 +3868,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2124 && V.blocked_count = 1295
+     (V.consistent_count = 2175 && V.blocked_count = 1244
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -22776,6 +22776,355 @@ for line in sys.stdin:
    check "status list cursor past end empty page no next cursor"
      (contains {|"data":[]|} status_page
       && contains {|"nextCursor":null|} status_page));
+
+  (* deepening round 40: remote-control websocket/tracker/retry core *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_remote_control_websocket_retry_semantics
+   in
+   check_eq "deepening40 modules transcribed" "9"
+     (string_of_int (List.length T.transcribed_modules));
+   check "outbound buffer ack by stream segmented and segmentless"
+     (let env client stream seq segment : T.outbound_envelope =
+        { client_id = client; stream_id = stream; seq_id = seq;
+          segment_id = segment }
+      in
+      let buf =
+        List.fold_left T.outbound_insert []
+          [ env "c1" "s1" 1 (Some 0); env "c1" "s1" 1 (Some 1);
+            env "c1" "s1" 2 None; env "c1" "s2" 1 None;
+            env "c2" "s1" 1 None ]
+      in
+      T.outbound_used buf = 5
+      && T.outbound_used
+           (T.outbound_ack buf ~client_id:"c1" ~stream_id:"s1"
+              ~acked_seq_id:1 ~acked_segment_id:(Some 0))
+         = 4
+      && T.outbound_used
+           (T.outbound_ack buf ~client_id:"c1" ~stream_id:"s1"
+              ~acked_seq_id:1 ~acked_segment_id:None)
+         = 3
+      && T.outbound_replay buf = buf
+      && T.writer_accepts_server_event ~used:127
+      && not (T.writer_accepts_server_event ~used:128));
+   check "writer seq contiguous per stream ping capacity shutdown"
+     (let s1, t = T.next_seq_id [] ~client_id:"c" ~stream_id:"a" in
+      let s2, t = T.next_seq_id t ~client_id:"c" ~stream_id:"a" in
+      let s3, _ = T.next_seq_id t ~client_id:"c" ~stream_id:"b" in
+      (s1, s2, s3) = (1, 2, 1)
+      && T.writer_tick ~shutdown:false ~ping_due:true ~used:128
+           ~has_envelope:true
+         = T.Send_ping
+      && T.writer_tick ~shutdown:false ~ping_due:false ~used:128
+           ~has_envelope:true
+         = T.Wait_capacity
+      && T.writer_tick ~shutdown:true ~ping_due:true ~used:0
+           ~has_envelope:true
+         = T.Writer_stopped);
+   check "chunk replay duplicate out-of-order oversized gates"
+     (let chunk seq segment count payload : T.chunk =
+        { c_client_id = "c"; c_stream_id = Some "s";
+          c_seq_id = Some seq; c_segment_id = segment;
+          c_segment_count = count;
+          c_message_size_bytes = 4; c_payload = payload }
+      in
+      let st, o1 =
+        T.observe_chunk T.empty_state ~wire_size_bytes:10
+          (chunk 1 0 2 "ab")
+      in
+      let st, dup =
+        T.observe_chunk st ~wire_size_bytes:10 (chunk 1 0 2 "ab")
+      in
+      let st, o2 =
+        T.observe_chunk st ~wire_size_bytes:10 (chunk 1 1 2 "cd")
+      in
+      (* replay before delivery forwards again *)
+      let st, replay1 =
+        T.observe_chunk st ~wire_size_bytes:10 (chunk 1 0 2 "ab")
+      in
+      let st, replay2 =
+        T.observe_chunk st ~wire_size_bytes:10 (chunk 1 1 2 "cd")
+      in
+      let st =
+        T.record_delivery st ~client_id:"c" ~stream_id:(Some "s")
+          ~seq_id:(Some 1) ~cursor:(Some "cur")
+      in
+      let _, after_delivery =
+        T.observe_chunk st ~wire_size_bytes:10 (chunk 1 0 2 "ab")
+      in
+      o1 = T.Pending && dup = T.Dropped && o2 = T.Forward "abcd"
+      && replay1 = T.Pending && replay2 = T.Forward "abcd"
+      && after_delivery = T.Dropped
+      && st.subscribe_cursor = Some "cur");
+   check "chunk oversized stale duplicate keep assembly invalid drops"
+     (let chunk seq segment payload : T.chunk =
+        { c_client_id = "c"; c_stream_id = Some "s";
+          c_seq_id = Some seq; c_segment_id = segment;
+          c_segment_count = 2; c_message_size_bytes = 4;
+          c_payload = payload }
+      in
+      let st, _ =
+        T.observe_chunk T.empty_state ~wire_size_bytes:10
+          (chunk 2 0 "ab")
+      in
+      let big = T.segment_max_bytes + 1 in
+      let st, stale =
+        T.observe_chunk st ~wire_size_bytes:big (chunk 1 0 "xy")
+      in
+      let st, dup =
+        T.observe_chunk st ~wire_size_bytes:big (chunk 2 0 "ab")
+      in
+      let _st, done_ =
+        T.observe_chunk st ~wire_size_bytes:10 (chunk 2 1 "cd")
+      in
+      let st2, _ =
+        T.observe_chunk T.empty_state ~wire_size_bytes:10
+          (chunk 3 0 "ab")
+      in
+      let st2, oversized =
+        T.observe_chunk st2 ~wire_size_bytes:big (chunk 3 1 "cd")
+      in
+      let _, replay =
+        T.observe_chunk st2 ~wire_size_bytes:10 (chunk 3 0 "ab")
+      in
+      stale = T.Dropped && dup = T.Dropped
+      && done_ = T.Forward "abcd" && oversized = T.Dropped
+      && replay = T.Pending
+      && snd
+           (T.observe_chunk T.empty_state ~wire_size_bytes:10
+              { (chunk 4 0 "ab") with c_segment_count = 0 })
+         = T.Dropped);
+   check "connect classification 404 overload auth policy prepare"
+     (T.reports_missing_remote_app_server ~status:404
+        ~body:(Some {|{"detail":"Remote app server not found"}|})
+      && T.reports_missing_remote_app_server ~status:404
+           ~body:
+             (Some
+                {| { "detail": "Remote app server not found", "extra": true } |})
+      && not
+           (T.reports_missing_remote_app_server ~status:404
+              ~body:(Some {|{"detail":"Not Found"}|}))
+      && not
+           (T.reports_missing_remote_app_server ~status:503
+              ~body:(Some {|{"detail":"Remote app server not found"}|}))
+      && T.classify_connect ~status:404
+           ~body:(Some {|{"detail":"Remote app server not found"}|})
+           ~network_policy_denied:false
+         = T.Replace_stale_enrollment
+      && T.classify_connect ~status:404 ~body:(Some "Not Found")
+           ~network_policy_denied:false
+         = T.Preserve_enrollment_generic_404
+      && T.classify_connect ~status:429 ~body:None
+           ~network_policy_denied:false
+         = T.Overload_retry_after
+      && T.classify_connect ~status:503 ~body:None
+           ~network_policy_denied:false
+         = T.Overload_retry_after
+      && T.classify_connect ~status:401 ~body:None
+           ~network_policy_denied:false
+         = T.Auth_failed_clear_token
+      && T.classify_connect ~status:403 ~body:None
+           ~network_policy_denied:true
+         = T.Permission_denied_network_policy
+      && T.prepare_gate ~has_state_db:false ~has_chatgpt_auth:true
+           ~has_account_id:true ~enrollment_present:true
+         = T.Prepare_requires_sqlite
+      && T.prepare_gate ~has_state_db:true ~has_chatgpt_auth:false
+           ~has_account_id:false ~enrollment_present:true
+         = T.Prepare_requires_chatgpt_auth
+      && T.prepare_error T.Prepare_requires_sqlite
+         = Some "remote control requires sqlite state db");
+   check "connect error details token clear only when matching"
+     (T.connect_error_message ~url:"wss://x" ~error:"HTTP 503"
+        ~is_http:true ~request_ids:"req=1" ~body_preview:(Some "overloaded")
+      = "failed to connect app-server remote control websocket `wss://x`: HTTP 503, request IDs: req=1, body: overloaded"
+      && T.connect_error_message ~url:"wss://x" ~error:"closed"
+           ~is_http:false ~request_ids:"" ~body_preview:None
+         = "failed to connect app-server remote control websocket `wss://x`: closed"
+      && T.clear_token_if_matches ~same_enrollment:true
+           ~token_present:true
+      && not
+           (T.clear_token_if_matches ~same_enrollment:false
+              ~token_present:true)
+      && T.replace_enrollment_if_matches ~same_enrollment:true
+      && not (T.replace_enrollment_if_matches ~same_enrollment:false));
+   check "recovery revision marking and queued auth delay"
+     (T.recovery_revision_marked_seen ~before:0 ~after:1
+      && not (T.recovery_revision_marked_seen ~before:0 ~after:2)
+      && T.auth_change_ready_at ~queued_at:100
+           ~server_delay_secs:(Some 5)
+         = 105
+      && T.auth_change_ready_at ~queued_at:100 ~server_delay_secs:None
+         = 100);
+   check "backoff controller fast retries cap jitter reset shutdown"
+     (let d0, st =
+        T.next_reconnect_delay
+          { T.attempt = 9; retried_with_controller = false }
+          ~has_controller:true ~jitter_fraction:1.0
+      in
+      let nominals =
+        List.map
+          (fun attempt ->
+            T.backoff_nominal_secs ~attempt ~has_controller:true)
+          [ 0; 4; 5; 6; 7; 9; 20 ]
+      in
+      d0 = 5.0 && st.attempt = 1 && st.retried_with_controller
+      && nominals = [ 5; 5; 10; 20; 30; 30; 30 ]
+      && T.backoff_nominal_secs ~attempt:0 ~has_controller:false = 5
+      && T.backoff_nominal_secs ~attempt:3 ~has_controller:false = 30
+      && fst
+           (T.next_reconnect_delay
+              { T.attempt = 7; retried_with_controller = true }
+              ~has_controller:true ~jitter_fraction:0.1)
+         = 15.0
+      && T.backoff_reset_after_healthy ~healthy_secs:60
+      && not (T.backoff_reset_after_healthy ~healthy_secs:59)
+      && T.backoff_wait ~shutdown_requested:true
+         = T.Wait_cancelled_by_shutdown);
+   check "retry after delta http date past jitter deadline max"
+     (T.parse_retry_after ~received_at:1000 ~delta_seconds:(Some 120)
+        ~http_date_epoch:None
+      = Some 1120
+      && T.parse_retry_after ~received_at:1000 ~delta_seconds:None
+           ~http_date_epoch:(Some 1120)
+         = Some 1120
+      && T.parse_retry_after ~received_at:1000 ~delta_seconds:None
+           ~http_date_epoch:(Some 900)
+         = None
+      && T.retry_after_with_jitter ~retry_at:1120 ~jitter_millis:30_000
+         = 1150
+      && T.retry_after_with_jitter ~retry_at:1120 ~jitter_millis:999_999
+         = 1150
+      && T.record_retry_after ~current:(Some 1120)
+           ~incoming:(Some 1100)
+         = Some 1120
+      && T.retry_after_blocks ~now:1119 ~retry_at:(Some 1120)
+      && not (T.retry_after_blocks ~now:1120 ~retry_at:(Some 1120)));
+   check "reader pong idle join worker decisions"
+     (T.reader_action T.Reader_pong = T.Reader_reset_pong_deadline
+      && T.reader_action T.Reader_binary = T.Reader_drop_binary
+      && T.reader_action T.Reader_closed = T.Reader_stream_ended_error
+      && T.pong_timed_out ~now:160 ~last_pong_at:100
+      && not (T.pong_timed_out ~now:159 ~last_pong_at:100)
+      && T.idle_action ~now:100 ~last_activity_at:70
+           ~has_controller:true
+         = T.Idle_timeout_error
+      && T.idle_action ~now:100 ~last_activity_at:70
+           ~has_controller:false
+         = T.Idle_rearm
+      && T.join_action ~elapsed_secs:5 ~workers_remaining:1
+         = T.Join_abort_stuck
+      && T.join_action ~elapsed_secs:99 ~workers_remaining:0
+         = T.Join_done);
+   check "split invalid response becomes jsonrpc internal error"
+     (T.split_decision ~is_server_message:true ~is_response:true
+        ~serialized_len:0
+        ~serialization_error:
+          (Some "path contains invalid UTF-8 characters")
+      = T.Split_error_envelope
+          (-32603,
+           "failed to serialize response: path contains invalid UTF-8 characters")
+      && T.split_decision ~is_server_message:true ~is_response:true
+           ~serialized_len:T.segment_max_bytes ~serialization_error:None
+         = T.Split_single
+      && T.split_decision ~is_server_message:true ~is_response:true
+           ~serialized_len:(T.segment_max_bytes + 1)
+           ~serialization_error:None
+         = T.Split_chunks
+      && T.split_decision ~is_server_message:false ~is_response:false
+           ~serialized_len:999_999 ~serialization_error:None
+         = T.Split_single);
+   check "tracker controller liveness backend prefix expiry sweep"
+     (let client id last : T.tracked_client =
+        { tc_client_id = id; tc_stream_id = "s"; tc_connection_id = 1;
+          tc_last_activity_at = last; tc_last_inbound_seq_id = None;
+          tc_disconnected = false }
+      in
+      T.is_live_controller ~now:100 (client "phone" 0)
+      && not (T.is_live_controller ~now:100 (client "backend_relay" 0))
+      && not (T.client_is_alive ~now:600 (client "phone" 0))
+      && T.client_is_alive ~now:599 (client "phone" 0)
+      && List.length
+           (T.expired_clients ~now:1000
+              [ client "a" 0; client "b" 900 ])
+         = 1
+      && not
+           (T.begin_activity_retried_flag
+              ~retried_with_controller:true ~now:1000
+              [ client "a" 0 ]));
+   check "tracker stream resolution legacy initialize ping drop"
+     (T.resolve_stream ~stream_id:(Some "s") ~is_initialize:true
+        ~is_ping:false ~legacy_stream_id:None
+      = T.Stream_given "s"
+      && T.resolve_stream ~stream_id:None ~is_initialize:true
+           ~is_ping:false ~legacy_stream_id:(Some "old")
+         = T.Stream_legacy_fresh
+      && T.resolve_stream ~stream_id:None ~is_initialize:false
+           ~is_ping:false ~legacy_stream_id:(Some "old")
+         = T.Stream_legacy_reuse "old"
+      && T.resolve_stream ~stream_id:None ~is_initialize:false
+           ~is_ping:true ~legacy_stream_id:None
+         = T.Stream_legacy_ping_fresh
+      && T.resolve_stream ~stream_id:None ~is_initialize:false
+           ~is_ping:false ~legacy_stream_id:None
+         = T.Stream_drop_empty);
+   check "tracker inbound duplicate initialize seq record rules"
+     (let client : T.tracked_client =
+        { tc_client_id = "c"; tc_stream_id = "s"; tc_connection_id = 1;
+          tc_last_activity_at = 0; tc_last_inbound_seq_id = Some 5;
+          tc_disconnected = false }
+      in
+      T.inbound_decision ~is_initialize:false ~is_legacy:false
+        ~seq_id:(Some 5) ~existing:(Some client) ~now:10
+      = T.Inbound_drop_duplicate
+      && T.inbound_decision ~is_initialize:true ~is_legacy:false
+           ~seq_id:(Some 5) ~existing:(Some client) ~now:10
+         = T.Inbound_keep_live_stream
+      && T.inbound_decision ~is_initialize:true ~is_legacy:true
+           ~seq_id:(Some 5) ~existing:(Some client) ~now:10
+         = T.Inbound_open_connection
+      && T.inbound_decision ~is_initialize:true ~is_legacy:false
+           ~seq_id:(Some 1) ~existing:None ~now:10
+         = T.Inbound_open_connection
+      && T.inbound_decision ~is_initialize:false ~is_legacy:false
+           ~seq_id:(Some 6) ~existing:None ~now:10
+         = T.Inbound_drop_unknown_client
+      && (T.record_inbound_seq ~forwarded:false ~is_initialize:false
+            ~is_legacy:false ~seq_id:(Some 6) client)
+           .tc_last_inbound_seq_id
+         = Some 5
+      && (T.record_inbound_seq ~forwarded:true ~is_initialize:true
+            ~is_legacy:true ~seq_id:(Some 6) client)
+           .tc_last_inbound_seq_id
+         = Some 5
+      && (T.record_inbound_seq ~forwarded:true ~is_initialize:false
+            ~is_legacy:false ~seq_id:(Some 6) client)
+           .tc_last_inbound_seq_id
+         = Some 6);
+   check "tracker close detached timeout outbound bookkeeping"
+     (T.transport_send ~is_connection_closed:true
+        ~receiver_dropped:false ~queue_full:true ~waited_secs:99
+      = T.Send_detached_close
+      && T.transport_send ~is_connection_closed:false
+           ~receiver_dropped:false ~queue_full:true ~waited_secs:5
+         = T.Send_stopped
+      && T.transport_send ~is_connection_closed:false
+           ~receiver_dropped:false ~queue_full:true ~waited_secs:4
+         = T.Send_timed
+      && T.outbound_action ~disconnect_cancelled:true ~shutdown:false
+           ~queue_full:true
+         = T.Outbound_break
+      && T.outbound_action ~disconnect_cancelled:false ~shutdown:true
+           ~queue_full:true
+         = T.Outbound_break
+      && T.bookkeep_emits_close ~current_connection_id:(Some 2)
+           ~finished_connection_id:1
+         = false
+      && T.bookkeep_emits_close ~current_connection_id:None
+           ~finished_connection_id:1
+      && T.initialize_forward_failure.spawn_detached_close
+      && T.legacy_mapping_cleared_on_close
+           ~legacy_stream_id:(Some "s") ~closing_stream_id:"s"));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
