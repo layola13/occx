@@ -3572,6 +3572,30 @@ let () =
     (Codex_protocol.Codex_inherent_body_let_census
      .check_count
      = 12);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("inherent body let residual surface: " ^ name)
+        ok)
+    Codex_protocol
+    .Codex_inherent_body_let_residual_surface.checks;
+  check "inherent body let residual surface pin count"
+    (Codex_protocol
+     .Codex_inherent_body_let_residual_surface
+     .check_count
+     = 22);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("inherent body let residual census: " ^ name)
+        ok)
+    Codex_protocol
+    .Codex_inherent_body_let_residual_census.checks;
+  check "inherent body let residual census pin count"
+    (Codex_protocol
+     .Codex_inherent_body_let_residual_census
+     .check_count
+     = 12);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

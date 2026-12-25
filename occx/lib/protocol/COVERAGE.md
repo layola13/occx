@@ -8762,3 +8762,103 @@ fixes above); full protocol selfcheck run (not a
 subset): 2,295 ok, 0 FAIL, "all self-checks passed"
 (+36 over round 42's 2,259: 22 surface pins + 12
 census pins + 2 pin-count checks).
+
+## Round 44 — inherent-body let (residual) cluster (2026-12-25)
+
+Seventh bodied cluster of the round-38 body occurrence
+layer: the let lens bodied further -- every remaining
+crate except state, 552 of 1,738 occurrences in 174
+inherent bodies (app-server-protocol 264,
+thread_history.rs 180; utils/path-uri 108, lib.rs 67;
+history 85; prompts 48; utils/json-equality 17;
+utils/absolute-path 15; utils/model-facing-id 14;
+utils/output-truncation 1; busiest body
+ThreadHistoryBuilder::build_user_inputs, 18).  With
+round 43's protocol/rollout cluster (558) the let lens
+is bodied except state (628).  Every occurrence is
+registered verbatim as the let text to its terminator
+(semicolon 451, body brace 79, chain && 22; whitespace
+outside string literals collapsed, comments removed)
+in `codex_inherent_body_let_residual_registry.ml` (610
+lines / 552 entries) with per-method agreement against
+the round-38 body registry let counts for the eight
+crates and zero entries elsewhere; semantics in
+`codex_inherent_body_let_residual_surface.ml` (22
+pins), counts in
+`codex_inherent_body_let_residual_census.ml` (12
+pins).  The keyword records the binding context:
+let_statement 412, if_let 81, let_else 39, let_chain
+20, while_let 0 -- no while-let and no await
+initializer in this cluster (the await lens over these
+crates is 0).
+
+Corpus shape, audited occurrence by occurrence:
+pattern ident 387, tuple_variant 118 (Some 105, Ok 6),
+tuple 23, struct_pattern 20, slice 3, wildcard 1 (let
+_ = params;).  Round 43's context/pattern agreement
+mostly holds, with three audited exceptions new to
+this cluster: the three slice patterns are all
+let-else (let [ContentItem::InputText { text }] =
+content.as_slice() else { return None; } in history),
+one if-let binds a refutable tuple (let (Some(path),
+None) = (foreign, &image.saved_path_uri)), and two
+plain statements bind irrefutable variant patterns
+(let Key(key) = keys.next()?.ok()?; and let
+CoreRealtimeItem { .. } = item;).  17 struct patterns
+carry a rest and 3 bind a mut inside; every let mut
+(58) and type annotation (7) is on a plain statement.
+Initializers: method_call 220, call 92 (callees led by
+and_then 16, collect 12, new 11, unwrap_or 10 over 129
+distinct names), question 63, ident 32, reference 27,
+match 24, if 22, struct_literal 19, operator 15, macro
+8 (matches 4, json 2), closure 7, block 7 (the
+cfg-split path_bytes blocks and thread_history's
+existing_item_change blocks), field 6, literal 6,
+tuple 3, array 1.  Continuation chain_and 22 against
+let_chain 20: four && are followed by a boolean
+conjunct and two let chains follow one.  Of the 39
+let-else else blocks, 30 head with return, 5 reach
+continue, 1 breaks and 3 diverge by unreachable!:
+every one diverges.  Semantics bodied: round 43's
+site parser and evaluation model reused, with two
+production deviations fixed in the residual surface
+without touching round 43's registry or pins -- a
+tuple initializer (3 sites) was classified other
+because the call branch claimed every initializer
+ending in ) first, now a parenthesised initializer
+with a top-level comma is a tuple; and an else block
+diverging by unreachable! (3 sites) was not recognised
+as diverging, now unreachable!/panic! diverge and the
+divergence is named.  The round-38 let_else secondary
+lens was again approximate: it registers 24 for this
+cluster against the exact 39 (slice and struct
+let-elses and long initializers), now superseded by
+the exact count while the if_let, while_let and
+let_mut secondary lenses agree body for body.  ococ
+overlap registered only; nothing reused.
+
+Remaining: primary body occurrences 1,787 of 5,457
+(macro 324, loop/transfer 659, effect 569, match 366,
+state question 642, protocol/rollout let 558 and
+residual let 552 bodied; let 628, if 840, question 319
+remain, registered by lens), a raw occurrence sum
+across lenses including already-bodied assert
+occurrences with no equivalent deduction, plus the
+secondary overlapping lenses; absent
+pub/private/variant/field-name/field-type/derive-set/
+cfg-arm/serde-attribute/generator-attribute/
+manual-impl/method-signature 0; shallow pins 0.  Next
+cluster: the state let cluster (628), the if lens, or
+the remaining 319 question occurrences outside state.
+
+Selftest round 44: `TMPDIR=~/workspace/.tmp-cache/
+protocol44/run dune build -j 2 --build-dir
+~/workspace/.tmp-cache/protocol44/build occx/lib/
+protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run with the same TMPDIR (not a
+subset): 2,331 ok, 0 FAIL, "all self-checks passed"
+(+36 over round 43's 2,295: 22 surface pins + 12
+census pins + 2 pin-count checks; initial runs died
+on a full /tmp tmpfs before TMPDIR was set for the
+run as well as the build, and the tuple-initializer
+fix needed its comma at paren depth one).
