@@ -4694,6 +4694,9 @@ let () =
   check "attribute right click paste key chords surface"
     Codex_attribute_right_click_paste_to_key_chords_surface
     .attribute_right_click_paste_key_chords_pin;
+  check "attribute key chords thread events surface"
+    Codex_attribute_key_chords_to_thread_events_surface
+    .attribute_key_chords_thread_events_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

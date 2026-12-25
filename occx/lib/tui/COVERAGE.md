@@ -7359,3 +7359,60 @@ selftest +1 check (attribute right click paste key
 chords surface; 577 checks ok).  ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Attribute-occurrence round eight (tui line, 2026-12-25)
+
+Completeness deepening round forty-six.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+forty-five's app/tests/key_chords.rs:1753
+#[tokio::test] (app/tests/key_chords.rs:1784
+#[tokio::test] .. app/thread_events.rs:1659 #[test];
+tokio::test 549, path 70, test 44, cfg 24, derive 10,
+cfg_attr 1, expect 1, serial_test::serial 1) in
+codex_attribute_key_chords_to_thread_events_surface
+(937 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  The chunk
+exhausts the first residual module
+(activation_key_guard_to_transcript_composer, now
+empty and kept so the census table keeps its shape)
+and takes the first 294 entries of the
+transcript_composer_to_feedback_view module; it also
+exhausts the residual expect and serial_test::serial
+heads.  It pins the 593 harness fn names
+(conversation_only_preserves_vim_commands_and_inactive_shortcuts
+.. thread_event_store_rebase_preserves_mcp_startup_notifications;
+two harness targets are the continuation line of a
+multi-line attribute), the 32 tokio runtime arguments
+(26 multi_thread with worker_threads = 2, 5
+start_paused, 1 multi_thread with worker_threads = 4),
+the cfg census (7 cfg(test) of which 5 inner
+#![cfg(test)], plus not(windows) 9, unix 5, target_os
+windows 2, target_os linux 1), the 70 path redirects
+(the app/tests.rs submodule table in the main), the
+single cfg_attr gate (target_os windows ignore, the
+clear-ui snapshot test), the 10 derive trait lists on
+test-local helper enums and one counting history cell,
+the single expect lint (clippy::await_holding_invalid_type
+with its reason, the quiet-cloud-recovery test) and
+the single fully-qualified serial_test::serial (the
+external-editor writable-directory snapshot test).
+Attribute residual 8,027 -> 7,327 of 11,877 (4,550
+embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+0/1058/1225/1402/1106/1148/1119/269).
+
+Production deviation fixed:
+Codex_app_state.plugin_mention_description trimmed
+with OCaml String.trim (ASCII whitespace only) -- it
+now follows plugin_mentions.rs
+plugin_mention_description, where Rust str::trim
+(Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+emptiness, so an NBSP-only short description falls
+through to the marketplace name and NBSP /
+ideographic-space padding is removed exactly as
+upstream.  selftest +1 check (attribute key chords
+thread events surface; 578 checks ok).  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.

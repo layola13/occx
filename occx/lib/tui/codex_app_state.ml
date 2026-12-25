@@ -438,7 +438,11 @@ let plugin_mention_description ~short_description
     ~marketplace_name =
   let nonempty_trimmed = function
     | Some raw ->
-        let trimmed = String.trim raw in
+        (* plugin_mentions.rs: Rust str::trim (Unicode
+           White_Space), not OCaml String.trim. *)
+        let trimmed =
+          Codex_markdown_table_render.trim_whitespace raw
+        in
         if trimmed <> "" then Some trimmed else None
     | None -> None
   in
