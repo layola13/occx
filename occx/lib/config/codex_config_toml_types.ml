@@ -2621,140 +2621,169 @@ let decode_features root =
 let decode_shell_environment_policy root =
   match T.get "shell_environment_policy" root with
   | None -> Ok empty_shell_environment_policy
-  | Some (T.Table entries as t) ->
-      (* ShellEnvironmentPolicyTomlRaw present fields in
-         document order, filters values included (the filter
-         enum deserializes with the raw struct); the custom
-         mix/duplicate-case validation stays in the tail *)
-      let* () =
-        check_entries_in_document_order entries (fun k v ->
-            let one = T.Table [ (k, v) ] in
-            let prefix = [ "shell_environment_policy" ] in
-            match k with
-            | "inherit" -> (
-                match v with
-                | T.String ("core" | "all" | "none") -> Ok ()
-                | T.String s ->
-                    unknown_variant (prefix @ [ k ]) s
-                      [ "core"; "all"; "none" ]
-                | _ -> invalid_unit_variant (prefix @ [ k ]))
-            | "ignore_default_excludes" | "experimental_use_profile" ->
-                ignore_decoded (opt_bool_at prefix one k)
-            | "exclude" | "include_only" ->
-                ignore_decoded (opt_string_list_at prefix one k)
-            | "set" ->
-                ignore_decoded (string_map_of_value (prefix @ [ k ]) v)
-            | "filters" -> (
-                match v with
-                | T.Table filter_entries ->
-                    check_entries_in_document_order filter_entries
-                      (fun pattern value ->
-                        match value with
-                        | T.String ("include" | "exclude") -> Ok ()
-                        | T.String s ->
-                            unknown_variant
-                              (prefix @ [ k; pattern ])
-                              s [ "include"; "exclude" ]
-                        | T.Datetime (s, _) ->
-                            unknown_variant
-                              (prefix @ [ k; pattern ])
-                              s [ "include"; "exclude" ]
-                        | value ->
-                            invalid_type (prefix @ [ k; pattern ]) value
-                              "a string")
-                | v -> invalid_type (prefix @ [ k ]) v "a map")
-            | _ -> Ok ())
+  | Some (T.Table entries) ->
+      (* ShellEnvironmentPolicyTomlRaw present fields decode in
+         document order; unknown keys are ignored even repeated
+         or ill-typed (schemars-only deny_unknown_fields), a
+         duplicate known field errors before its second value
+         decodes, and the custom mix/duplicate-case validation
+         stays in the tail.  inherit and the filter values are
+         derive enums (protocol config_types.rs), so a
+         non-string is the "expected enum <Name>" wording
+         (round 65; this decoder previously said unit-variant
+         for inherit and "a string" for filter values, silently
+         kept the first sighting of a duplicated known field,
+         and reported an exact-duplicate filter key as a case
+         duplicate).  filters is a BTreeMap (sorted, last
+         sighting wins, every sighting decodes); set is a
+         HashMap (last sighting wins, canonical sorted form). *)
+      let prefix = [ "shell_environment_policy" ] in
+      let string_of = function
+        | T.String s -> Some s
+        | T.Datetime (s, _) -> Some s
+        | _ -> None
       in
-      let* inherit_ =
-        match T.get "inherit" t with
-        | None -> Ok None
-        | Some (T.String "core") -> Ok (Some Inherit_core)
-        | Some (T.String "all") -> Ok (Some Inherit_all)
-        | Some (T.String "none") -> Ok (Some Inherit_none)
-        | Some (T.String s) ->
-            unknown_variant [ "shell_environment_policy"; "inherit" ] s
-              [ "core"; "all"; "none" ]
-        | Some _ ->
-            invalid_unit_variant [ "shell_environment_policy"; "inherit" ]
-      in
-      let* ignore_default_excludes =
-        opt_bool_at [ "shell_environment_policy" ] t "ignore_default_excludes"
-      in
-      let* exclude = opt_string_list_at [ "shell_environment_policy" ] t "exclude" in
-      let* include_only = opt_string_list_at [ "shell_environment_policy" ] t "include_only" in
-      let* set =
-        match T.get "set" t with
-        | None -> Ok None
-        | Some v ->
-            let* m =
-              string_map_of_value [ "shell_environment_policy"; "set" ] v
+      let string_list key = function
+        | T.Array xs ->
+            let rec go acc = function
+              | [] -> Ok (List.rev acc)
+              | x :: rest -> (
+                  match string_of x with
+                  | Some s -> go (s :: acc) rest
+                  | None -> invalid_type (prefix @ [ key ]) x "a string")
             in
-            Ok (Some m)
+            go [] xs
+        | v -> invalid_type (prefix @ [ key ]) v "a sequence"
       in
-      let* filters =
-        match T.get "filters" t with
-        | None -> Ok None
-        | Some v ->
-            let* m =
-              string_map_of_value
-                [ "shell_environment_policy"; "filters" ]
-                v
+      let bool_value key = function
+        | T.Boolean b -> Ok b
+        | v -> invalid_type (prefix @ [ key ]) v "a boolean"
+      in
+      let dedupe_sorted entries =
+        List.sort
+          (fun (a, _) (b, _) -> String.compare a b)
+          (List.fold_left
+             (fun acc (k, v) ->
+               (k, v) :: List.filter (fun (ek, _) -> ek <> k) acc)
+             [] entries)
+      in
+      let set_map = function
+        | T.Table set_entries ->
+            let rec go acc = function
+              | [] -> Ok (dedupe_sorted (List.rev acc))
+              | (k, v) :: rest -> (
+                  match string_of v with
+                  | Some s -> go ((k, s) :: acc) rest
+                  | None ->
+                      invalid_type (prefix @ [ "set"; k ]) v "a string")
             in
-            Ok (Some m)
+            go [] set_entries
+        | v -> invalid_type (prefix @ [ "set" ]) v "a map"
       in
-      let* experimental_use_profile =
-        opt_bool_at [ "shell_environment_policy" ] t "experimental_use_profile"
+      let filters_map = function
+        | T.Table filter_entries ->
+            let rec go acc = function
+              | [] -> Ok (dedupe_sorted (List.rev acc))
+              | (pattern, v) :: rest -> (
+                  match string_of v with
+                  | Some (("include" | "exclude") as s) ->
+                      go ((pattern, s) :: acc) rest
+                  | Some s ->
+                      unknown_variant
+                        (prefix @ [ "filters"; pattern ])
+                        s [ "include"; "exclude" ]
+                  | None ->
+                      invalid_type
+                        (prefix @ [ "filters"; pattern ])
+                        v "enum ShellEnvironmentPolicyFilter")
+            in
+            go [] filter_entries
+        | v -> invalid_type (prefix @ [ "filters" ]) v "a map"
       in
-      (* ShellEnvironmentPolicyToml Deserialize validation
-         (shell_environment_policy.rs), wording verbatim:
-         filters may not mix with the legacy arrays, filter
-         values are include/exclude, and filter patterns may
-         not repeat ignoring case (BTreeMap key order). *)
+      let known =
+        [
+          "inherit";
+          "ignore_default_excludes";
+          "exclude";
+          "set";
+          "include_only";
+          "filters";
+          "experimental_use_profile";
+        ]
+      in
+      let rec go seen policy = function
+        | [] -> Ok policy
+        | (key, v) :: rest ->
+            if not (List.mem key known) then go seen policy rest
+            else if List.mem key seen then
+              err prefix (Printf.sprintf "duplicate field `%s`" key)
+            else
+              let seen = key :: seen in
+              let* policy =
+                match key with
+                | "inherit" -> (
+                    match string_of v with
+                    | Some "core" ->
+                        Ok { policy with inherit_ = Some Inherit_core }
+                    | Some "all" ->
+                        Ok { policy with inherit_ = Some Inherit_all }
+                    | Some "none" ->
+                        Ok { policy with inherit_ = Some Inherit_none }
+                    | Some s ->
+                        unknown_variant (prefix @ [ key ]) s
+                          [ "core"; "all"; "none" ]
+                    | None ->
+                        invalid_type (prefix @ [ key ]) v
+                          "enum ShellEnvironmentPolicyInherit")
+                | "ignore_default_excludes" ->
+                    let* b = bool_value key v in
+                    Ok { policy with ignore_default_excludes = Some b }
+                | "experimental_use_profile" ->
+                    let* b = bool_value key v in
+                    Ok { policy with experimental_use_profile = Some b }
+                | "exclude" ->
+                    let* xs = string_list key v in
+                    Ok { policy with exclude = Some xs }
+                | "include_only" ->
+                    let* xs = string_list key v in
+                    Ok { policy with include_only = Some xs }
+                | "set" ->
+                    let* m = set_map v in
+                    Ok { policy with set = Some m }
+                | "filters" ->
+                    let* m = filters_map v in
+                    Ok { policy with filters = Some m }
+                | _ -> Ok policy
+              in
+              go seen policy rest
+      in
+      let* policy = go [] empty_shell_environment_policy entries in
       let* () =
-        match filters with
+        match policy.filters with
         | None -> Ok ()
         | Some filters ->
-            if exclude <> None || include_only <> None then
-              err [ "shell_environment_policy" ]
+            if policy.exclude <> None || policy.include_only <> None then
+              err prefix
                 "cannot mix `filters` with legacy `exclude` or \
                  `include_only`"
             else
-              let sorted =
-                List.sort
-                  (fun (a, _) (b, _) -> String.compare a b)
-                  filters
-              in
-              let rec go seen = function
+              let rec check seen = function
                 | [] -> Ok ()
-                | (pattern, value) :: rest ->
-                    if value <> "include" && value <> "exclude" then
-                      unknown_variant
-                        [
-                          "shell_environment_policy"; "filters"; pattern;
-                        ]
-                        value [ "include"; "exclude" ]
-                    else
-                      let folded = Codex_config_unicode.lowercase_string pattern in
-                      if List.mem folded seen then
-                        err [ "shell_environment_policy"; "filters" ]
-                          (Printf.sprintf
-                             "duplicate shell environment filter `%s` \
-                              ignoring case"
-                             pattern)
-                      else go (folded :: seen) rest
+                | (pattern, _) :: rest ->
+                    let folded =
+                      Codex_config_unicode.lowercase_string pattern
+                    in
+                    if List.mem folded seen then
+                      err (prefix @ [ "filters" ])
+                        (Printf.sprintf
+                           "duplicate shell environment filter `%s` \
+                            ignoring case"
+                           pattern)
+                    else check (folded :: seen) rest
               in
-              go [] sorted
+              check [] filters
       in
-      Ok
-        {
-          inherit_;
-          ignore_default_excludes;
-          exclude;
-          set;
-          include_only;
-          filters;
-          experimental_use_profile;
-        }
+      Ok policy
   | Some v ->
       invalid_type [ "shell_environment_policy" ] v
         "struct ShellEnvironmentPolicyToml"

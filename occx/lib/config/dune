@@ -102,7 +102,8 @@
   codex_config_guardian_policy_refresh
   codex_config_filesystem_constraints
   codex_config_profile_toml
-  codex_config_permission_profile_toml)
+  codex_config_permission_profile_toml
+  codex_config_shell_environment_policy_toml)
  (libraries unix str))
 
 (test

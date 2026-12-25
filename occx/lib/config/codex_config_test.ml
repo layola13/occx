@@ -21,6 +21,7 @@ module Bcr = Codex_config.Codex_config_browser_computer_requirements
 module Proj = Codex_config.Codex_config_provider_requirement_projection
 module Prof = Codex_config.Codex_config_profile_toml
 module Ppt = Codex_config.Codex_config_permission_profile_toml
+module Sep = Codex_config.Codex_config_shell_environment_policy_toml
 module State = Codex_config.Codex_config_layer_stack_state
 module Thread = Codex_config.Codex_config_thread_scoped_config
 module LT = Codex_config.Codex_config_path_and_shell_env
@@ -4556,7 +4557,8 @@ code_mode = { enabled = true }
             experimental_use_profile = \"x\"\n",
            Some
              ( [ "shell_environment_policy"; "filters"; "A" ],
-               "invalid type: integer `1`, expected a string" ) );
+               "invalid type: integer `1`, expected enum \
+                ShellEnvironmentPolicyFilter" ) );
          ( "[shell_environment_policy]\nexperimental_use_profile = \"x\"\n\
             filters = { A = 1 }\n",
            Some
@@ -12005,7 +12007,9 @@ all "inv" (fun src -> err src = gateway_err)
       | Error _ -> false)
      && err "inherit='bogus'\n"
           "unknown variant `bogus`, expected one of `core`, `all`, `none`"
-     && err "inherit=1\n" "invalid type: unit variant, expected string only"
+     && err "inherit=1\n"
+          "invalid type: integer `1`, expected enum \
+           ShellEnvironmentPolicyInherit"
      && err "ignore_default_excludes='x'\n"
           "invalid type: string \"x\", expected a boolean"
      && err "experimental_use_profile=1\n"
@@ -15589,6 +15593,485 @@ all "inv" (fun src -> err src = gateway_err)
          && err_path "[permissions.p]\nbogus = 1\ndescription = 'd'\n" = None
          && err_path "[permissions.p.network]\nbogus = 1\nenabled = true\n"
             = None));
+
+  check "round65 shell environment policy typed decode strict arms"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Sep.decode v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let field src f = match decode src with Ok t -> f t | Error _ -> false in
+     (* default/empty, unknown ignored even repeated/ill-typed *)
+     decode "" = Ok Sep.default_toml
+     && Sep.decode
+          (T.Table
+             [
+               ("bogus", T.Integer 1L);
+               ("bogus", T.Array [ T.Boolean true ]);
+               ("inherit", T.String "core");
+             ])
+        = Ok { Sep.default_toml with Sep.inherit_ = Some Sep.Inherit_core }
+     (* derive-enum wordings: inherit + filter values *)
+     && err "inherit = 1\n"
+          "invalid type: integer `1`, expected enum \
+           ShellEnvironmentPolicyInherit"
+     && err "inherit = true\n"
+          "invalid type: boolean `true`, expected enum \
+           ShellEnvironmentPolicyInherit"
+     && err "inherit = ['core']\n"
+          "invalid type: sequence, expected enum \
+           ShellEnvironmentPolicyInherit"
+     && err "inherit = { core = {} }\n"
+          "invalid type: map, expected enum ShellEnvironmentPolicyInherit"
+     && err "inherit = 'Core'\n"
+          "unknown variant `Core`, expected one of `core`, `all`, `none`"
+     && err "inherit = ''\n"
+          "unknown variant ``, expected one of `core`, `all`, `none`"
+     && field "inherit = 'all'\n" (fun t ->
+            t.Sep.inherit_ = Some Sep.Inherit_all)
+     && field "inherit = 'none'\n" (fun t ->
+            t.Sep.inherit_ = Some Sep.Inherit_none)
+     && err "[filters]\nA = 1\n"
+          "invalid type: integer `1`, expected enum \
+           ShellEnvironmentPolicyFilter"
+     && err "[filters]\nA = true\n"
+          "invalid type: boolean `true`, expected enum \
+           ShellEnvironmentPolicyFilter"
+     && err "[filters]\nA = 'Include'\n"
+          "unknown variant `Include`, expected `include` or `exclude`"
+     (* bool/list/map scalar arms *)
+     && err "ignore_default_excludes = 0\n"
+          "invalid type: integer `0`, expected a boolean"
+     && err "experimental_use_profile = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     && err "exclude = [true]\n"
+          "invalid type: boolean `true`, expected a string at \
+           shell_environment_policy.exclude"
+     && err "include_only = [1.5]\n"
+          "invalid type: floating point `1.5`, expected a string at \
+           shell_environment_policy.include_only"
+     && err "exclude = {}\n" "invalid type: map, expected a sequence"
+     && err "include_only = 'PATH'\n"
+          "invalid type: string \"PATH\", expected a sequence"
+     && err "set = 'x'\n" "invalid type: string \"x\", expected a map"
+     && err "[set]\nA = [1]\n" "invalid type: sequence, expected a string"
+     && err "filters = []\n" "invalid type: sequence, expected a map"
+     && Sep.decode (T.Array [])
+        = Error
+            "invalid type: sequence, expected struct \
+             ShellEnvironmentPolicyToml"
+     && Sep.decode (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct \
+             ShellEnvironmentPolicyToml"
+     (* document-order first error, both directions *)
+     && err "set = { A = 1 }\nexclude = [true]\n"
+          "invalid type: integer `1`, expected a string"
+     && err "exclude = [true]\nset = { A = 1 }\n"
+          "invalid type: boolean `true`, expected a string at \
+           shell_environment_policy.exclude"
+     && err "inherit = 'bogus'\nignore_default_excludes = 0\n"
+          "unknown variant `bogus`, expected one of `core`, `all`, `none`"
+     && err "ignore_default_excludes = 0\ninherit = 'bogus'\n"
+          "invalid type: integer `0`, expected a boolean"
+     (* duplicate known field before second value decodes;
+        ill-typed first sighting errors first *)
+     && Sep.decode
+          (T.Table
+             [ ("exclude", T.Array []); ("exclude", T.Integer 1L) ])
+        = Error "duplicate field `exclude`"
+     && Sep.decode
+          (T.Table
+             [ ("exclude", T.Integer 1L); ("exclude", T.Array []) ])
+        = Error "invalid type: integer `1`, expected a sequence"
+     && Sep.decode
+          (T.Table
+             [
+               ("filters", T.Table []);
+               ("filters", T.Table [ ("A", T.String "keep") ]);
+             ])
+        = Error "duplicate field `filters`"
+     (* filters BTreeMap: sorted, exact duplicate last-wins after
+        decoding every sighting (not a case duplicate) *)
+     && field "[filters]\nZ = 'exclude'\nA = 'include'\n" (fun t ->
+            t.Sep.filters
+            = Some [ ("A", Sep.Filter_include); ("Z", Sep.Filter_exclude) ])
+     && Sep.decode
+          (T.Table
+             [
+               ( "filters",
+                 T.Table
+                   [
+                     ("PATH", T.String "include");
+                     ("PATH", T.String "exclude");
+                   ] );
+             ])
+        = Ok
+            {
+              Sep.default_toml with
+              Sep.filters = Some [ ("PATH", Sep.Filter_exclude) ];
+            }
+     && Sep.decode
+          (T.Table
+             [
+               ( "filters",
+                 T.Table
+                   [ ("PATH", T.Integer 1L); ("PATH", T.String "include") ]
+               );
+             ])
+        = Error
+            "invalid type: integer `1`, expected enum \
+             ShellEnvironmentPolicyFilter"
+     && Sep.decode
+          (T.Table
+             [
+               ( "filters",
+                 T.Table
+                   [ ("PATH", T.String "include"); ("PATH", T.Integer 1L) ]
+               );
+             ])
+        = Error
+            "invalid type: integer `1`, expected enum \
+             ShellEnvironmentPolicyFilter"
+     (* set HashMap: exact duplicate last-wins, canonical sorted,
+        every sighting decodes *)
+     && field "[set]\nB = '2'\nA = '1'\n" (fun t ->
+            t.Sep.set = Some [ ("A", "1"); ("B", "2") ])
+     && Sep.decode
+          (T.Table
+             [
+               ( "set",
+                 T.Table [ ("A", T.String "1"); ("A", T.String "2") ] );
+             ])
+        = Ok { Sep.default_toml with Sep.set = Some [ ("A", "2") ] }
+     && Sep.decode
+          (T.Table
+             [
+               ("set", T.Table [ ("A", T.Integer 1L); ("A", T.String "2") ]);
+             ])
+        = Error "invalid type: integer `1`, expected a string"
+     (* datetime deserializes into String fields / variant spelling *)
+     && field "exclude = [1979-05-27T07:32:00Z]\n" (fun t ->
+            t.Sep.exclude = Some [ "1979-05-27T07:32:00Z" ])
+     && field "[set]\nA = 1979-05-27\n" (fun t ->
+            t.Sep.set = Some [ ("A", "1979-05-27") ])
+     && err "inherit = 1979-05-27\n"
+          "unknown variant `1979-05-27`, expected one of `core`, `all`, \
+           `none`"
+     && err "[filters]\nA = 1979-05-27\n"
+          "unknown variant `1979-05-27`, expected `include` or `exclude`"
+     (* mix validation after decode: empty Some still mixes,
+        present-field errors beat the mix error *)
+     && err "exclude = []\n[filters]\n"
+          "cannot mix `filters` with legacy `exclude` or `include_only`"
+     && err "include_only = []\n[filters]\nA = 'include'\n"
+          "cannot mix `filters` with legacy `exclude` or `include_only`"
+     && err "exclude = [1]\n[filters]\nA = 'include'\n"
+          "invalid type: integer `1`, expected a string at \
+           shell_environment_policy.exclude"
+     && err "exclude = []\n[filters]\nA = 'keep'\n"
+          "unknown variant `keep`, expected `include` or `exclude`"
+     (* case-duplicate reports later key in BTreeMap order;
+        mix beats case-duplicate *)
+     && err "[filters]\n'aws_*' = 'include'\n'AWS_*' = 'exclude'\n"
+          "duplicate shell environment filter `aws_*` ignoring case"
+     && err "exclude = []\n[filters]\n'A_*' = 'include'\n'a_*' = 'exclude'\n"
+          "cannot mix `filters` with legacy `exclude` or `include_only`"
+     && field "[filters]\n'A_*' = 'include'\n'B_*' = 'exclude'\n" (fun t ->
+            t.Sep.filters
+            = Some [ ("A_*", Sep.Filter_include); ("B_*", Sep.Filter_exclude) ]));
+
+  check "round65 shell environment filter overlay validator exact"
+    (let validate src = Sep.validate_filter_config (parse_exn src) in
+     (* only filter fields extracted, fixed order beats document *)
+     validate
+       "[shell_environment_policy]\nfilters = { A = 'keep' }\n\
+        exclude = [1]\n"
+     = Error
+         "invalid type: integer `1`, expected a string at \
+          shell_environment_policy.exclude"
+     && validate
+          "[shell_environment_policy]\nfilters = { A = 'keep' }\n\
+           include_only = [1]\n"
+        = Error
+            "invalid type: integer `1`, expected a string at \
+             shell_environment_policy.include_only"
+     && validate
+          "[shell_environment_policy]\ninclude_only = [1]\nexclude = [true]\n"
+        = Error
+            "invalid type: boolean `true`, expected a string at \
+             shell_environment_policy.exclude"
+     (* non-filter fields ignored even ill-typed; non-table passes *)
+     && validate
+          "[shell_environment_policy]\ninherit = 'bogus'\nset = []\n\
+           ignore_default_excludes = 0\nexperimental_use_profile = 'x'\n\
+           bogus = [1]\n"
+        = Ok ()
+     && validate "shell_environment_policy = 17\n" = Ok ()
+     && validate "shell_environment_policy = 'x'\n" = Ok ()
+     && validate "shell_environment_policy = []\n" = Ok ()
+     && validate "" = Ok ()
+     && validate "[other]\nexclude = [1]\n" = Ok ()
+     (* extracted arms keep typed wording *)
+     && validate "[shell_environment_policy]\nexclude = 'x'\n"
+        = Error "invalid type: string \"x\", expected a sequence"
+     && validate "[shell_environment_policy.filters]\nA = 1\n"
+        = Error
+            "invalid type: integer `1`, expected enum \
+             ShellEnvironmentPolicyFilter"
+     && validate "[shell_environment_policy]\nfilters = []\n"
+        = Error "invalid type: sequence, expected a map"
+     && validate
+          "[shell_environment_policy]\nexclude = [1979-05-27]\n"
+        = Ok ()
+     (* mix / case-duplicate through the overlay *)
+     && validate
+          "[shell_environment_policy]\ninclude_only = []\n\
+           [shell_environment_policy.filters]\n"
+        = Error
+            "cannot mix `filters` with legacy `exclude` or `include_only`"
+     && validate
+          "[shell_environment_policy.filters]\n'A_*' = 'exclude'\n\
+           'a_*' = 'include'\n"
+        = Error "duplicate shell environment filter `a_*` ignoring case"
+     (* programmatic duplicates: extracted key first sighting wins
+        (toml Map get), filter pattern last sighting wins *)
+     && Sep.validate_filter_config
+          (T.Table
+             [
+               ( "shell_environment_policy",
+                 T.Table
+                   [
+                     ("exclude", T.Array [ T.String "A" ]);
+                     ("exclude", T.Array [ T.Integer 1L ]);
+                   ] );
+             ])
+        = Ok ()
+     && Sep.validate_filter_config
+          (T.Table
+             [
+               ( "shell_environment_policy",
+                 T.Table
+                   [
+                     ("exclude", T.Array [ T.Integer 1L ]);
+                     ("exclude", T.Array [ T.String "A" ]);
+                   ] );
+             ])
+        = Error
+            "invalid type: integer `1`, expected a string at \
+             shell_environment_policy.exclude"
+     && Sep.validate_filter_config
+          (T.Table
+             [
+               ( "shell_environment_policy",
+                 T.Table
+                   [
+                     ( "filters",
+                       T.Table
+                         [
+                           ("PATH", T.String "include");
+                           ("PATH", T.String "exclude");
+                         ] );
+                   ] );
+             ])
+        = Ok ());
+
+  check "round65 shell environment encode debug from and config wiring"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Sep.decode v
+       | Error e -> Error e.message
+     in
+     let encoded src =
+       match decode src with
+       | Ok t -> Sep.encode t
+       | Error _ -> T.String "error"
+     in
+     (* encode: None omitted, declaration order, unknown dropped,
+        empty arrays/maps materialize, maps sorted *)
+     encoded "" = T.Table []
+     && encoded "bogus = 1\ninherit = 'core'\n"
+        = T.Table [ ("inherit", T.String "core") ]
+     && encoded
+          "experimental_use_profile = true\ninherit = 'none'\n\
+           exclude = []\n[set]\nB = '2'\nA = '1'\n"
+        = T.Table
+            [
+              ("inherit", T.String "none");
+              ("exclude", T.Array []);
+              ( "set",
+                T.Table [ ("A", T.String "1"); ("B", T.String "2") ] );
+              ("experimental_use_profile", T.Boolean true);
+            ]
+     && encoded "[filters]\nZ = 'exclude'\nA = 'include'\n"
+        = T.Table
+            [
+              ( "filters",
+                T.Table
+                  [ ("A", T.String "include"); ("Z", T.String "exclude") ] );
+            ]
+     && encoded "[set]\n" = T.Table [ ("set", T.Table []) ]
+     && encoded "[filters]\n" = T.Table [ ("filters", T.Table []) ]
+     (* Serialize does not re-run mix validation *)
+     && Sep.encode
+          {
+            Sep.default_toml with
+            Sep.exclude = Some [ "A" ];
+            Sep.filters = Some [ ("B", Sep.Filter_include) ];
+          }
+        = T.Table
+            [
+              ("exclude", T.Array [ T.String "A" ]);
+              ("filters", T.Table [ ("B", T.String "include") ]);
+            ]
+     (* round trip *)
+     && (match
+           decode
+             "inherit = 'core'\nignore_default_excludes = false\n\
+              exclude = ['B_*', 'A_*']\n[set]\nX = '1'\n"
+         with
+         | Ok t -> Sep.decode (Sep.encode t) = Ok t
+         | Error _ -> false)
+     (* derived Debug *)
+     && Sep.debug_toml Sep.default_toml
+        = "ShellEnvironmentPolicyToml { inherit: None, \
+           ignore_default_excludes: None, exclude: None, set: None, \
+           include_only: None, filters: None, \
+           experimental_use_profile: None }"
+     && Sep.debug_toml
+          {
+            Sep.inherit_ = Some Sep.Inherit_core;
+            Sep.ignore_default_excludes = Some false;
+            Sep.exclude = Some [ "A_*" ];
+            Sep.set = Some [ ("B", "2"); ("A", "1") ];
+            Sep.include_only = Some [];
+            Sep.filters = Some [ ("Z", Sep.Filter_exclude) ];
+            Sep.experimental_use_profile = Some true;
+          }
+        = "ShellEnvironmentPolicyToml { inherit: Some(Core), \
+           ignore_default_excludes: Some(false), exclude: \
+           Some([\"A_*\"]), set: Some({\"A\": \"1\", \"B\": \"2\"}), \
+           include_only: Some([]), filters: Some({\"Z\": Exclude}), \
+           experimental_use_profile: Some(true) }"
+     && Sep.inherit_debug Sep.Inherit_all = "All"
+     && Sep.filter_debug Sep.Filter_include = "Include"
+     && Sep.inherit_of_string "core" = Some Sep.Inherit_core
+     && Sep.inherit_of_string "Core" = None
+     && Sep.filter_of_string "exclude" = Some Sep.Filter_exclude
+     && Sep.filter_of_string "keep" = None
+     (* From defaults + filters fold + legacy order/duplicates *)
+     && Sep.to_policy Sep.default_toml = Sep.default_policy
+     && (match decode "[filters]\nZ = 'exclude'\nA = 'include'\nM = 'exclude'\n" with
+         | Ok t ->
+             let p = Sep.to_policy t in
+             p.LT.policy_exclude = [ "M"; "Z" ]
+             && p.LT.policy_include_only = [ "A" ]
+             && p.LT.policy_inherit = LT.Inherit_all
+             && p.LT.policy_ignore_default_excludes
+             && not p.LT.policy_use_profile
+         | Error _ -> false)
+     && (match
+           decode
+             "inherit = 'none'\nignore_default_excludes = false\n\
+              experimental_use_profile = true\nexclude = ['B', 'A', 'B']\n\
+              include_only = ['PATH']\n[set]\nB = '2'\nA = '1'\n"
+         with
+         | Ok t ->
+             let p = Sep.to_policy t in
+             p.LT.policy_inherit = LT.Inherit_none
+             && not p.LT.policy_ignore_default_excludes
+             && p.LT.policy_use_profile
+             && p.LT.policy_exclude = [ "B"; "A"; "B" ]
+             && p.LT.policy_include_only = [ "PATH" ]
+             && p.LT.policy_set = [ ("A", "1"); ("B", "2") ]
+         | Error _ -> false)
+     (* ConfigToml wiring: path + wording through Ty.decode *)
+     && (let err_path src =
+           match T.parse src with
+           | Ok v -> (
+               match Ty.decode v with
+               | Error e -> Some (e.Ty.path, e.Ty.message)
+               | Ok _ -> None)
+           | Error _ -> None
+         in
+         err_path "[shell_environment_policy]\ninherit = 1\n"
+         = Some
+             ( [ "shell_environment_policy"; "inherit" ],
+               "invalid type: integer `1`, expected enum \
+                ShellEnvironmentPolicyInherit" )
+         && err_path "[shell_environment_policy.filters]\nA = 1\n"
+            = Some
+                ( [ "shell_environment_policy"; "filters"; "A" ],
+                  "invalid type: integer `1`, expected enum \
+                   ShellEnvironmentPolicyFilter" )
+         && err_path "[shell_environment_policy]\nexclude = [1]\n"
+            = Some
+                ( [ "shell_environment_policy"; "exclude" ],
+                  "invalid type: integer `1`, expected a string" )
+         && err_path "shell_environment_policy = 17\n"
+            = Some
+                ( [ "shell_environment_policy" ],
+                  "invalid type: integer `17`, expected struct \
+                   ShellEnvironmentPolicyToml" )
+         && err_path
+              "[shell_environment_policy]\nexclude = []\n\
+               [shell_environment_policy.filters]\n"
+            = Some
+                ( [ "shell_environment_policy" ],
+                  "cannot mix `filters` with legacy `exclude` or \
+                   `include_only`" )
+         && (match
+               T.parse
+                 "[shell_environment_policy]\ninherit = 'core'\n\
+                  [shell_environment_policy.filters]\nZ = 'exclude'\n\
+                  A = 'include'\n"
+             with
+             | Ok v -> (
+                 match Ty.decode v with
+                 | Ok cfg ->
+                     cfg.Ty.shell_environment_policy.Ty.inherit_
+                     = Some Ty.Inherit_core
+                     && cfg.Ty.shell_environment_policy.Ty.filters
+                        = Some [ ("A", "include"); ("Z", "exclude") ]
+                 | Error _ -> false)
+             | Error _ -> false)
+         && (match
+               Ty.decode
+                 (T.Table
+                    [
+                      ( "shell_environment_policy",
+                        T.Table
+                          [
+                            ("exclude", T.Array []);
+                            ("exclude", T.Array [ T.Integer 1L ]);
+                          ] );
+                    ])
+             with
+             | Error e ->
+                 e.Ty.path = [ "shell_environment_policy" ]
+                 && e.Ty.message = "duplicate field `exclude`"
+             | Ok _ -> false)
+         && (match
+               Ty.decode
+                 (T.Table
+                    [
+                      ( "shell_environment_policy",
+                        T.Table
+                          [
+                            ( "filters",
+                              T.Table
+                                [
+                                  ("PATH", T.String "include");
+                                  ("PATH", T.String "exclude");
+                                ] );
+                          ] );
+                    ])
+             with
+             | Ok cfg ->
+                 cfg.Ty.shell_environment_policy.Ty.filters
+                 = Some [ ("PATH", "exclude") ]
+             | Error _ -> false)));
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

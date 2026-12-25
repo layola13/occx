@@ -9603,3 +9603,75 @@ rendering approximated for float/table bodies); duplicate
 known fields and duplicate map keys are only reachable
 programmatically since TOML text rejects duplicate keys at
 parse; schemars shapes stay with the schema track.
+
+## Completeness deepening round 65 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(315 total).  One new semantic file
+(codex_config_shell_environment_policy_toml.ml, 191 lines).
+
+Cluster: shell_environment_policy.rs typed serde surface
+(previously the round-55 decode/validate/From bodies, with no
+Serialize/Debug/Default bodies).  Exact pins in three new
+checks (~90 assertion arms: unknown keys ignored even
+repeated/ill-typed (schemars-only deny), duplicate known field
+before the second value decodes vs ill-typed first sighting,
+document-order first error both directions, struct wording;
+inherit/filter derive-enum unknown-variant and enum-Unexpected
+wording incl. table/sequence/bool arms and case-sensitive
+spellings; bool/list/map scalar arms, datetime deserializing
+into String fields and variant spellings; filters BTreeMap
+sorted with exact-duplicate last-wins after decoding every
+sighting, set HashMap exact-duplicate last-wins in canonical
+sorted form; mix validation after decode with empty-Some
+still mixing and present-field errors beating mix,
+case-duplicate later key in BTreeMap order (incl. Unicode),
+mix beating case-duplicate; overlay validator extracting
+only exclude/include_only/filters in fixed order over document
+order, non-filter fields ignored ill-typed, non-table policy
+passing, extracted-key first sighting winning vs filter
+pattern last sighting; Serialize None omitted in declaration
+order, unknown dropped, empty arrays/maps materialized,
+sorted maps, no re-validation on encode, round trip; derived
+Debug spellings; From defaults, filters fold, legacy
+order/duplicates; ConfigToml wiring path+wording incl.
+duplicate known field and exact-duplicate filter through
+Ty.decode).
+
+Production fixes from the deepened pins: inherit is a derive
+enum, but both decoders reported a non-string with the
+custom string-only "unit variant" wording, and the ConfigToml
+decoder reported a non-string filter value as "expected a
+string" instead of the enum wording.  An exact-duplicate
+filter key was reported as a case duplicate (the BTreeMap
+keeps the last sighting) in both decoders, a duplicated known
+field silently kept its first sighting in the ConfigToml
+decoder, set duplicates were kept instead of HashMap
+last-wins, and datetime values in exclude/include_only/set
+were rejected instead of deserializing into String.  The
+loader carried a private copy of the overlay validator whose
+string-list errors lacked the shared validator's
+"at shell_environment_policy.<field>" suffix; it now delegates
+to the one validator.  Two old pins corrected to upstream
+(inherit = 1 and filters A = 1 wordings).
+
+ococ overlap registration (registration only, no linking):
+ococ has no shell-environment policy surface.  Nothing
+verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 315, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: set iteration order is unspecified
+upstream (HashMap) and canonicalized sorted here, including
+in Debug; duplicate known fields and duplicate map keys are
+only reachable programmatically since TOML text rejects
+duplicate keys at parse; the runtime ShellEnvironmentPolicy
+Debug (WildMatchPattern rendering) stays unpinned; schemars
+shapes stay with the schema track.

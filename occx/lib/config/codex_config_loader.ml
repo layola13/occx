@@ -1566,94 +1566,14 @@ let shell_environment_policy_range contents =
   scan 1 lines
 
 let validate_enabled_layers layers =
-  let unexpected = Codex_config_toml_types.unexpected in
+  (* One validator, one wording: the loader previously carried
+     a private copy of validate_shell_environment_policy_filter_
+     config whose string-list errors lacked the
+     "at shell_environment_policy.<field>" suffix the shared
+     validator (state.rs path) reports (round 65). *)
   let shell_filter_error config =
-    match T.get "shell_environment_policy" config with
-    | Some (T.Table policy) ->
-        let string_list field =
-          match List.assoc_opt field policy with
-          | None -> Ok None
-          | Some (T.Array xs) ->
-              if
-                List.for_all
-                  (function T.String _ -> true | _ -> false)
-                  xs
-              then Ok (Some xs)
-              else
-                let bad =
-                  List.find
-                    (function T.String _ -> false | _ -> true)
-                    xs
-                in
-                Error
-                  (Printf.sprintf "invalid type: %s, expected a string"
-                     (unexpected bad))
-          | Some value ->
-              Error
-                (Printf.sprintf "invalid type: %s, expected a sequence"
-                   (unexpected value))
-        in
-        let ( let* ) = Result.bind in
-        let* exclude = string_list "exclude" in
-        let* include_only = string_list "include_only" in
-        let* filters =
-          match List.assoc_opt "filters" policy with
-          | None -> Ok None
-          | Some (T.Table entries) ->
-              (* Variant decode errors fire in document order
-                 (toml preserve_order); only the duplicate check
-                 below walks BTreeMap (sorted) key order, and a
-                 non-string filter value spells the enum
-                 Unexpected as in the filter-config validator. *)
-              let rec go = function
-                | [] ->
-                    Ok
-                      (Some
-                         (List.sort
-                            (fun (a, _) (b, _) -> String.compare a b)
-                            entries))
-                | (_, T.String ("include" | "exclude")) :: rest -> go rest
-                | (_, T.String value) :: _ ->
-                    Error
-                      (Printf.sprintf
-                         "unknown variant `%s`, expected `include` or \
-                          `exclude`"
-                         value)
-                | (_, bad) :: _ ->
-                    Error
-                      (Printf.sprintf
-                         "invalid type: %s, expected enum \
-                          ShellEnvironmentPolicyFilter"
-                         (unexpected bad))
-              in
-              go entries
-          | Some value ->
-              Error
-                (Printf.sprintf "invalid type: %s, expected a map"
-                   (unexpected value))
-        in
-        (match filters with
-        | None -> Ok ()
-        | Some filters ->
-            if exclude <> None || include_only <> None then
-              Error
-                "cannot mix `filters` with legacy `exclude` or \
-                 `include_only`"
-            else
-              let rec go seen = function
-                | [] -> Ok ()
-                | (pattern, _) :: rest ->
-                    let folded = Codex_config_unicode.lowercase_string pattern in
-                    if List.mem folded seen then
-                      Error
-                        (Printf.sprintf
-                           "duplicate shell environment filter `%s` \
-                            ignoring case"
-                           pattern)
-                    else go (folded :: seen) rest
-              in
-              go [] filters)
-    | _ -> Ok ()
+    Codex_config_path_and_shell_env.validate_shell_environment_policy_filter_config
+      config
   in
   let helper_grant_error (layer : L.config_layer) =
     match T.get "mcp_servers" layer.config with
