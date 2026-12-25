@@ -85,6 +85,7 @@ type thread = {
   mutable attachments : J.t list;
   mutable section_id : string option;
   mutable section_name : string option;
+  mutable section_appearance : (string option * string option) option;
   mutable metadata : (string * J.t) list;
   mutable settings : J.t option;
   mutable memory_mode : string;
@@ -174,7 +175,11 @@ type thread = {
   mutable environment_selection : J.t option;
 }
 
-type section = { section_id : string; mutable section_name : string }
+type section = {
+  section_id : string;
+  mutable section_name : string;
+  mutable section_appearance : (string option * string option) option;
+}
 
 type project = {
   project_id : string;
@@ -279,10 +284,19 @@ type store = {
 }
 
 let create () =
+  let sections = Hashtbl.create 4 in
+  (* Built-in pinned section seeded by the state migration
+     (PINNED_THREAD_SECTION_ID / "Pinned", no appearance). *)
+  Hashtbl.replace sections "01984de2-8f74-7c91-a3b2-5c5e937cf318"
+    {
+      section_id = "01984de2-8f74-7c91-a3b2-5c5e937cf318";
+      section_name = "Pinned";
+      section_appearance = None;
+    };
   {
     threads = Hashtbl.create 16;
     order = [];
-    sections = Hashtbl.create 4;
+    sections;
     projects = Hashtbl.create 4;
     next_id = 0;
     core = no_core_hook;
@@ -499,6 +513,7 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       attachments = [];
       section_id = None;
       section_name = None;
+      section_appearance = None;
       metadata = [];
       settings = None;
       memory_mode = "enabled";
@@ -776,7 +791,15 @@ let thread_json ~cli_version ?(include_turns = true)
                 ( "name",
                   J.String
                     (Option.value thread.section_name ~default:"") );
-                ("appearance", J.Null);
+                ( "appearance",
+                  match thread.section_appearance with
+                  | None -> J.Null
+                  | Some (icon, color) ->
+                      J.Object
+                        [
+                          ("icon", J.opt_string icon);
+                          ("color", J.opt_string color);
+                        ] );
               ]
         | None -> J.Null );
       ("sectionEnteredAt", J.Null);
@@ -1677,6 +1700,7 @@ let thread_of_rollout_lines lines : (thread, string) result =
               attachments = [];
               section_id = None;
               section_name = None;
+              section_appearance = None;
               metadata = [];
               settings = None;
               memory_mode = "enabled";

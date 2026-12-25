@@ -7926,3 +7926,59 @@ one unrelated sigterm check flaked once and passed on rerun);
   cap, relative extraRoots rejection); full appserver
   selftest 1445 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver67).
+
+## Deepening round 69 (appserver round68 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+67+68+69).
+- Production wiring layer in
+  `codex_appserver_thread_section_production_wiring_semantics.ml`:
+  the threadSection/* arms answered fail-open while their
+  decision core sat unwired.  Fixed in codex_processors.ml
+  and codex_thread_store.ml: the built-in pinned section is
+  seeded (01984de2-.../"Pinned"); list pages in identifier
+  order with limit default 25 clamped 1..=100, cursor
+  id > cursor (unknown cursor only filters), nextCursor
+  minted only when a further row remains, appearance on
+  every row; create trims the name, rejects empty
+  -32602, enforces 64-byte appearance icon/color caps
+  (icon first) and keeps appearance; update validates
+  name/sectionId/pinned/appearance/existence in upstream
+  order (all -32602 with upstream wording), returns
+  {section} instead of {}, applies the appearance
+  tri-state (absent preserves, null clears, object
+  replaces) and renames member threads; delete rejects
+  empty/pinned/unknown ids and unassigns active and
+  archived members; thread/section/move rejects a
+  beforeThreadId naming the thread itself or a thread
+  outside the destination section before assignment or
+  the thread/section/changed broadcast, and syncs section
+  appearance onto the thread.  Live SQLite persistence and
+  in-section position ordering stay behind these
+  decisions.  ococ overlap (no app-server thread-section
+  surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 19 new deepening69 checks incl. production and
+  negative probes (pinned seed, trimmed create with
+  appearance, empty name, oversized icon, cursor paging,
+  rename preserving appearance, null clearing, pinned
+  rename/delete, unknown/empty ids, move assignment,
+  before-itself and before-outsider rejection without
+  broadcast, delete unassigning members, second delete
+  not-found); full appserver selftest 1464 checks,
+  0 failures (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver68).

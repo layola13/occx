@@ -1350,3 +1350,25 @@ inventory modules stay Partial, census verdicts unchanged
 differences).  Live SQLite persistence, fork-time
 attachment copying and native windows/macOS arms stay
 behind these decisions.
+Deepening round 69 (blocked-arm re-audit + thread-section
+production wiring; appserver round68 dispatch): re-audited
+the 14 blocked entries per arm against upstream cfg
+provenance; all stay blocked (13 windows / 1 macOS), none
+fake-converted, rescan criteria unchanged in the verdict
+registry (basis deepening66+67+68+69).  Next wiring layer:
+the threadSection/* production arms in
+`codex_appserver_thread_section_production_wiring_semantics.ml`
+-- pinned section seeded, identifier-order list paging with
+limit clamp and cursor/nextCursor, create trim + empty-name
+and appearance-cap rejection, update validation order with
+{section} response and appearance tri-state plus member
+rename, delete pinned/unknown rejection with member
+unassignment; plus thread/section/move before-thread guards
+(self / outside-section) with no broadcast on rejection.
+Wired fail-closed in codex_processors.ml with resident
+negative probes.  Generic-note modules stay 0, all 300
+inventory modules stay Partial, census verdicts unchanged
+3,405 consistent / 14 blocked (0 conversions, 0 real
+differences).  Live SQLite persistence, in-section position
+ordering and native windows/macOS arms stay behind these
+decisions.

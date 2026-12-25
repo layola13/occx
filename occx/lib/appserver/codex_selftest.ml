@@ -31179,6 +31179,289 @@ for line in sys.stdin:
      (List.exists (contains68 "skills/changed") absolute_roots
       && List.exists (contains68 {|"result":{}|}) absolute_roots));
 
+  (* deepening round 69 (dispatch round 68): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS);
+     threadSection/* + thread/section/move before-thread
+     production arms wired fail-closed with resident
+     negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_thread_section_production_wiring_semantics
+   in
+   let contains69 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   check "deepening69 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 6);
+   check "section wiring decisions fail closed"
+     (M.clamp_limit None = 25 && M.clamp_limit (Some 0) = 1
+      && M.clamp_limit (Some 500) = 100
+      && M.page_after_cursor ~limit:1 ~cursor:None
+           [ ("a", 1); ("b", 2) ]
+         = ([ ("a", 1) ], Some "a")
+      && M.page_after_cursor ~limit:1 ~cursor:(Some "a")
+           [ ("a", 1); ("b", 2) ]
+         = ([ ("b", 2) ], None)
+      && M.page_after_cursor ~limit:25 ~cursor:(Some "zzz")
+           [ ("a", 1) ]
+         = ([], None)
+      && M.apply_appearance_update (Some (Some "i", None))
+           M.Preserve_appearance
+         = Some (Some "i", None)
+      && M.apply_appearance_update (Some (Some "i", None))
+           M.Clear_appearance
+         = None
+      && (match
+            M.before_thread_decision ~thread_id:"t1" ~section_id:"s"
+              ~before_thread_id:(Some "t1") ~before_section_id:(Some "s")
+          with
+         | Error "thread t1 cannot be moved before itself" -> true
+         | _ -> false)
+      && (match
+            M.before_thread_decision ~thread_id:"t1" ~section_id:"s"
+              ~before_thread_id:(Some "t2") ~before_section_id:None
+          with
+         | Error "before thread t2 is not in section s" -> true
+         | _ -> false)
+      && M.before_thread_decision ~thread_id:"t1" ~section_id:"s"
+           ~before_thread_id:(Some "t2") ~before_section_id:(Some "s")
+         = Ok ());
+   let home69 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest69-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home69 0o755 with Unix.Unix_error _ -> ());
+   let config69 = { S.default_config with codex_home = home69 } in
+   let session = S.create_session config69 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest69","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc69 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let pinned_id = "01984de2-8f74-7c91-a3b2-5c5e937cf318" in
+   let initial = rpc69 2 "threadSection/list" {|{}|} in
+   check "threadSection/list seeds pinned section only"
+     (List.exists
+        (fun line ->
+          contains69 pinned_id line
+          && contains69 {|"name":"Pinned"|} line
+          && contains69 {|"appearance":null|} line
+          && contains69 {|"nextCursor":null|} line)
+        initial);
+   let created =
+     rpc69 3 "threadSection/create"
+       {|{"name":"  Work  ","appearance":{"icon":"folder","color":"purple"}}|}
+   in
+   let section_id =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "section" result with
+                     | Some section -> J.string_field "id" section
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None created
+   in
+   let sid = Option.value section_id ~default:"" in
+   check "threadSection/create trims name, keeps appearance"
+     (section_id <> None
+      && List.exists
+           (fun line ->
+             contains69 {|"name":"Work"|} line
+             && contains69 {|"icon":"folder"|} line
+             && contains69 {|"color":"purple"|} line)
+           created);
+   let empty_name =
+     rpc69 4 "threadSection/create" {|{"name":"  "}|}
+   in
+   check "threadSection/create rejects empty name -32602"
+     (List.exists
+        (fun line ->
+          contains69 {|"code":-32602|} line
+          && contains69 "section name must not be empty" line)
+        empty_name);
+   let big_icon =
+     rpc69 5 "threadSection/create"
+       (Printf.sprintf {|{"name":"Work","appearance":{"icon":"%s"}}|}
+          (String.make 65 'x'))
+   in
+   check "threadSection/create rejects appearance icon over 64 bytes"
+     (List.exists
+        (contains69 "section appearance icon must not exceed 64 bytes")
+        big_icon);
+   let page1 = rpc69 6 "threadSection/list" {|{"limit":1}|} in
+   let page2 =
+     rpc69 7 "threadSection/list"
+       (Printf.sprintf {|{"limit":1,"cursor":"%s"}|} pinned_id)
+   in
+   check "threadSection/list cursor pages pinned then created"
+     (List.exists
+        (fun line ->
+          contains69 {|"name":"Pinned"|} line
+          && contains69
+               (Printf.sprintf {|"nextCursor":"%s"|} pinned_id)
+               line)
+        page1
+      && List.exists
+           (fun line ->
+             contains69 {|"name":"Work"|} line
+             && contains69 {|"nextCursor":null|} line)
+           page2);
+   let renamed =
+     rpc69 8 "threadSection/update"
+       (Printf.sprintf {|{"sectionId":"%s","name":"  Projects  "}|} sid)
+   in
+   check "threadSection/update returns section, preserves appearance"
+     (List.exists
+        (fun line ->
+          contains69 {|"name":"Projects"|} line
+          && contains69 {|"icon":"folder"|} line)
+        renamed);
+   let cleared =
+     rpc69 9 "threadSection/update"
+       (Printf.sprintf
+          {|{"sectionId":"%s","name":"Projects","appearance":null}|} sid)
+   in
+   check "threadSection/update appearance null clears"
+     (List.exists
+        (fun line ->
+          contains69 {|"name":"Projects"|} line
+          && contains69 {|"appearance":null|} line)
+        cleared);
+   let rename_pinned =
+     rpc69 10 "threadSection/update"
+       (Printf.sprintf
+          {|{"sectionId":"%s","name":"Pinned again"}|} pinned_id)
+   in
+   check "threadSection/update rejects pinned rename -32602"
+     (List.exists
+        (fun line ->
+          contains69 {|"code":-32602|} line
+          && contains69 "the built-in pinned section cannot be renamed"
+               line)
+        rename_pinned);
+   let update_unknown =
+     rpc69 11 "threadSection/update"
+       {|{"sectionId":"11111111-1111-7111-8111-111111111111","name":"Work"}|}
+   in
+   check "threadSection/update rejects unknown section -32602"
+     (List.exists
+        (contains69
+           "thread section not found: 11111111-1111-7111-8111-111111111111")
+        update_unknown);
+   let update_empty_id =
+     rpc69 12 "threadSection/update" {|{"sectionId":" ","name":"Work"}|}
+   in
+   check "threadSection/update rejects empty sectionId"
+     (List.exists (contains69 "sectionId must not be empty")
+        update_empty_id);
+   let delete_pinned =
+     rpc69 13 "threadSection/delete"
+       (Printf.sprintf {|{"sectionId":"%s"}|} pinned_id)
+   in
+   check "threadSection/delete rejects pinned delete -32602"
+     (List.exists
+        (contains69 "the built-in pinned section cannot be deleted")
+        delete_pinned);
+   let delete_unknown =
+     rpc69 14 "threadSection/delete"
+       {|{"sectionId":"11111111-1111-7111-8111-111111111111"}|}
+   in
+   check "threadSection/delete rejects unknown section -32602"
+     (List.exists
+        (contains69
+           "thread section not found: 11111111-1111-7111-8111-111111111111")
+        delete_unknown);
+   (* move a thread in, before-thread guards, delete unassigns *)
+   let started =
+     rpc69 15 "thread/start" (Printf.sprintf {|{"cwd":"%s"}|} home69)
+   in
+   let thread_id =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started
+   in
+   let tid = Option.value thread_id ~default:"" in
+   let moved =
+     rpc69 16 "thread/section/move"
+       (Printf.sprintf {|{"threadId":"%s","sectionId":"%s"}|} tid sid)
+   in
+   let read_moved =
+     rpc69 17 "thread/read"
+       (Printf.sprintf {|{"threadId":"%s","includeTurns":false}|} tid)
+   in
+   check "thread/section/move assigns section, read shows it"
+     (thread_id <> None
+      && List.exists (contains69 "thread/section/changed") moved
+      && List.exists (contains69 {|"name":"Projects"|}) read_moved);
+   let move_self =
+     rpc69 18 "thread/section/move"
+       (Printf.sprintf
+          {|{"threadId":"%s","sectionId":"%s","beforeThreadId":"%s"}|}
+          tid sid tid)
+   in
+   check "thread/section/move rejects before itself, no broadcast"
+     (List.exists (contains69 "cannot be moved before itself") move_self
+      && not (List.exists (contains69 "thread/section/changed") move_self));
+   let move_outsider =
+     rpc69 19 "thread/section/move"
+       (Printf.sprintf
+          {|{"threadId":"%s","sectionId":"%s","beforeThreadId":"11111111-1111-7111-8111-111111111111"}|}
+          tid sid)
+   in
+   check "thread/section/move rejects before thread outside section"
+     (List.exists (contains69 "is not in section") move_outsider
+      && not
+           (List.exists (contains69 "thread/section/changed")
+              move_outsider));
+   let deleted =
+     rpc69 20 "threadSection/delete"
+       (Printf.sprintf {|{"sectionId":"%s"}|} sid)
+   in
+   let read_after_delete =
+     rpc69 21 "thread/read"
+       (Printf.sprintf {|{"threadId":"%s","includeTurns":false}|} tid)
+   in
+   check "threadSection/delete unassigns member thread"
+     (List.exists (contains69 {|"result":{}|}) deleted
+      && List.exists (contains69 {|"section":null|}) read_after_delete);
+   let deleted_again =
+     rpc69 22 "threadSection/delete"
+       (Printf.sprintf {|{"sectionId":"%s"}|} sid)
+   in
+   check "threadSection/delete second delete is not-found"
+     (List.exists (contains69 "thread section not found:") deleted_again));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

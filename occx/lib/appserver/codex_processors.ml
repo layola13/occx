@@ -1919,6 +1919,58 @@ module Native_wiring = Codex_appserver_native_arm_wiring_semantics
 module Attachment_wiring =
   Codex_appserver_thread_attachment_production_wiring_semantics
 
+(* ---- thread-section wiring layer (deepening round 69) ----
+   threadSection/{list,create,update,delete} run the
+   thread_sections.rs validation order (decision core in
+   codex_appserver_thread_processor_semantics, paging /
+   appearance / before-thread decisions in
+   codex_appserver_thread_section_production_wiring_
+   semantics) instead of answering unconditional empty
+   successes for unknown/empty/pinned ids. *)
+
+module Section_wiring =
+  Codex_appserver_thread_section_production_wiring_semantics
+
+module Section_core = Codex_appserver_thread_processor_semantics
+
+let section_json (section : Store.section) =
+  Section_core.api_thread_section ~id:section.Store.section_id
+    ~name:section.Store.section_name
+    ~appearance:section.Store.section_appearance
+
+let section_error id error =
+  invalid_params id
+    (Option.value (J.string_field "message" error) ~default:"")
+
+(* appearance param: absent / null / {icon,color} object *)
+let section_appearance_param params =
+  match J.find "appearance" params with
+  | Some (J.Object _ as appearance) ->
+      Some
+        ( J.string_field "icon" appearance,
+          J.string_field "color" appearance )
+  | _ -> None
+
+let section_appearance_update params =
+  match J.find "appearance" params with
+  | None -> Section_wiring.Preserve_appearance
+  | Some J.Null -> Section_wiring.Clear_appearance
+  | Some (J.Object _ as appearance) ->
+      Section_wiring.Set_appearance
+        ( J.string_field "icon" appearance,
+          J.string_field "color" appearance )
+  | Some _ -> Section_wiring.Preserve_appearance
+
+let sync_section_members ctx (section : Store.section) =
+  Hashtbl.iter
+    (fun _ (thread : Store.thread) ->
+      if thread.Store.section_id = Some section.Store.section_id then begin
+        thread.Store.section_name <- Some section.Store.section_name;
+        thread.Store.section_appearance <-
+          section.Store.section_appearance
+      end)
+    ctx.store.Store.threads
+
 let attachment_identity params =
   ( Option.value (str_field params "attachmentType") ~default:"",
     Option.value (str_field params "identityKey") ~default:"" )
@@ -4116,8 +4168,61 @@ let dispatch ctx id wire raw_params =
                           invalid id
                             (Printf.sprintf "section %s does not exist"
                                (Option.value section_id ~default:""))
+                      | Some _
+                        when (match (section_id, before_id) with
+                              | Some sid, Some before ->
+                                  let before_section =
+                                    match
+                                      Store.find ctx.store before
+                                    with
+                                    | Some before_thread ->
+                                        before_thread.Store.section_id
+                                    | None -> None
+                                  in
+                                  (match
+                                     Section_wiring
+                                     .before_thread_decision
+                                       ~thread_id ~section_id:sid
+                                       ~before_thread_id:(Some before)
+                                       ~before_section_id:
+                                         before_section
+                                   with
+                                  | Error _ -> true
+                                  | Ok () -> false)
+                              | _ -> false) ->
+                          let sid =
+                            Option.value section_id ~default:""
+                          in
+                          let before =
+                            Option.value before_id ~default:""
+                          in
+                          let before_section =
+                            match Store.find ctx.store before with
+                            | Some before_thread ->
+                                before_thread.Store.section_id
+                            | None -> None
+                          in
+                          (match
+                             Section_wiring.before_thread_decision
+                               ~thread_id ~section_id:sid
+                               ~before_thread_id:(Some before)
+                               ~before_section_id:before_section
+                           with
+                          | Error message -> invalid id message
+                          | Ok () -> empty id)
                       | Some thread ->
                           thread.Store.section_id <- section_id;
+                          thread.Store.section_appearance <-
+                            (match section_id with
+                            | Some sid -> (
+                                match
+                                  Hashtbl.find_opt
+                                    ctx.store.Store.sections sid
+                                with
+                                | Some section ->
+                                    section.Store.section_appearance
+                                | None -> None)
+                            | None -> None);
                           thread.Store.section_name <-
                             (match section_id with
                             | Some
@@ -5693,50 +5798,108 @@ let dispatch ctx id wire raw_params =
                   ok id
                     (J.Object [ ("project", project_json project) ]))))
   | "threadSection/list" ->
-      let sections =
-        Hashtbl.fold (fun _ s acc -> s :: acc) ctx.store.Store.sections []
+      (* id-ordered page (pinned seeded first), limit clamp
+         1..=100 default 25, cursor keeps id > cursor,
+         nextCursor minted only when a further row remains *)
+      let rows =
+        Hashtbl.fold
+          (fun _ (section : Store.section) acc ->
+            (section.Store.section_id, section) :: acc)
+          ctx.store.Store.sections []
+        |> List.sort (fun (a, _) (b, _) -> compare a b)
+      in
+      let limit =
+        Section_wiring.clamp_limit (int_field params "limit")
+      in
+      let page, next_cursor =
+        Section_wiring.page_after_cursor ~limit
+          ~cursor:(str_field params "cursor") rows
       in
       ok id
         (J.Object
            [
              ( "data",
                J.Array
-                 (List.map
-                    (fun (s : Store.section) ->
-                      J.Object
-                        [
-                          ("id", J.String s.Store.section_id);
-                          ("name", J.String s.Store.section_name);
-                        ])
-                    sections) );
+                 (List.map (fun (_, section) -> section_json section)
+                    page) );
+             ("nextCursor", J.opt_string next_cursor);
            ])
-  | "threadSection/create" ->
-      let section : Store.section =
-        {
-          section_id = Store.fresh_id ctx.store "section";
-          section_name =
-            Option.value (str_field params "name") ~default:"";
-        }
+  | "threadSection/create" -> (
+      let name = Option.value (str_field params "name") ~default:"" in
+      let appearance = section_appearance_param params in
+      match
+        Section_core.thread_section_create_validate ~name ~appearance
+      with
+      | Error error -> section_error id error
+      | Ok trimmed_name ->
+          let section : Store.section =
+            {
+              section_id = Store.fresh_id ctx.store "section";
+              section_name = trimmed_name;
+              section_appearance = appearance;
+            }
+          in
+          Hashtbl.replace ctx.store.Store.sections
+            section.Store.section_id section;
+          ok id (J.Object [ ("section", section_json section) ]))
+  | "threadSection/update" -> (
+      let name = Option.value (str_field params "name") ~default:"" in
+      let section_id =
+        Option.value (str_field params "sectionId") ~default:""
       in
-      Hashtbl.replace ctx.store.Store.sections section.Store.section_id
-        section;
-      ok id
-        (J.Object
-           [
-             ( "section",
-               J.Object
-                 [
-                   ("id", J.String section.Store.section_id);
-                   ("name", J.String section.Store.section_name);
-                 ] );
-           ])
-  | "threadSection/update" | "threadSection/delete" ->
-      (match str_field params "sectionId" with
-      | Some sid ->
-          if wire = "threadSection/delete" then
-            Hashtbl.remove ctx.store.Store.sections sid;
-          empty id
-      | None -> invalid id "missing field `sectionId`")
+      let update = section_appearance_update params in
+      let appearance =
+        match update with
+        | Section_wiring.Preserve_appearance -> None
+        | Section_wiring.Clear_appearance -> Some None
+        | Section_wiring.Set_appearance appearance ->
+            Some (Some appearance)
+      in
+      match
+        Section_core.thread_section_update_validate ~name ~section_id
+          ~appearance
+      with
+      | Error error -> section_error id error
+      | Ok trimmed_name -> (
+          match
+            Hashtbl.find_opt ctx.store.Store.sections section_id
+          with
+          | None ->
+              section_error id
+                (Section_core.thread_section_not_found section_id)
+          | Some section ->
+              section.Store.section_name <- trimmed_name;
+              section.Store.section_appearance <-
+                Section_wiring.apply_appearance_update
+                  section.Store.section_appearance update;
+              sync_section_members ctx section;
+              ok id (J.Object [ ("section", section_json section) ])))
+  | "threadSection/delete" -> (
+      let section_id =
+        Option.value (str_field params "sectionId") ~default:""
+      in
+      match
+        Section_core.thread_section_delete_validate ~section_id
+      with
+      | Error error -> section_error id error
+      | Ok () ->
+          if not (Hashtbl.mem ctx.store.Store.sections section_id)
+          then
+            section_error id
+              (Section_core.thread_section_not_found section_id)
+          else begin
+            Hashtbl.remove ctx.store.Store.sections section_id;
+            (* deleting unassigns active and archived members *)
+            Hashtbl.iter
+              (fun _ (thread : Store.thread) ->
+                if thread.Store.section_id = Some section_id then begin
+                  thread.Store.section_id <- None;
+                  thread.Store.section_name <- None;
+                  thread.Store.section_appearance <- None
+                end)
+              ctx.store.Store.threads;
+            empty id
+          end)
   (* --- fs / command / process --- *)
   | "fs/readFile" | "fs/writeFile" | "fs/createDirectory"
   | "fs/createUniqueDirectory" | "fs/getMetadata" | "fs/readDirectory"
