@@ -3716,6 +3716,20 @@ let () =
     Codex_protocol.Codex_item_hook_event_negative_probes.checks;
   check "item hook event negative probe count"
     (Codex_protocol.Codex_item_hook_event_negative_probes.check_count = 25);
+  List.iter
+    (fun (name, ok) ->
+      check ("realtime model event negative probe: " ^ name) ok)
+    Codex_protocol.Codex_realtime_model_event_negative_probes.checks;
+  check "realtime model event negative probe count"
+    (Codex_protocol.Codex_realtime_model_event_negative_probes.check_count
+     = 26);
+  check "binary entry realtime model gate intercepts missing sdp"
+    (match
+       Entry.realtime_model_event_gate_entry
+         (J.Object [ ("type", J.String "realtime_conversation_sdp") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry item hook gate intercepts missing thread id"
     (match
        Entry.item_hook_event_gate_entry

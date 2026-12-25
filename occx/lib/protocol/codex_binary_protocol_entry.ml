@@ -2090,3 +2090,7 @@ let message_event_gate_entry =
 (* Item / hook event constraint gate (round 57 wiring). *)
 let item_hook_event_gate_entry =
   Codex_item_hook_event_negative_probes.item_hook_event_gate
+
+(* Realtime / model auxiliary event constraint gate (round 58 wiring). *)
+let realtime_model_event_gate_entry =
+  Codex_realtime_model_event_negative_probes.realtime_model_event_gate

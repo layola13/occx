@@ -2522,6 +2522,123 @@ let safety_buffering_event_of_json j : safety_buffering_event =
     extra = extra_fields j [ "model"; "use_cases"; "reasons"; "show_buffering_ui"; "faster_model" ];
   }
 
+(* Round 58 strict serde forms for the realtime / auth /
+   model auxiliary events: required identity, enum, list
+   and bool fields are never fabricated, dropped or
+   defaulted; Option fields are missing-as-None with wrong
+   types as errors; moderation metadata is a required
+   opaque Value (null is a real value, absence is not);
+   duplicate known fields are errors. Total decoders above
+   stay for other callers. *)
+let auth_recovery_event_of_json_result j =
+  let ctx = "AuthRecoveryEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "provider"; "message" ]
+  in
+  let* provider = req_string_field_r ctx j "provider" in
+  let* message = req_string_field_r ctx j "message" in
+  Ok { provider; message; extra = extra_fields j [ "provider"; "message" ] }
+
+let realtime_conversation_started_event_of_json_result j =
+  let ctx = "RealtimeConversationStartedEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "realtime_session_id"; "version" ]
+  in
+  let* realtime_session_id =
+    default_opt_string_field_r ctx j "realtime_session_id"
+  in
+  let* version =
+    req_enum_field_r ctx j "version" P.realtime_conversation_version_of_string
+  in
+  Ok
+    { realtime_session_id; version;
+      extra = extra_fields j [ "realtime_session_id"; "version" ] }
+
+let realtime_conversation_realtime_event_of_json_result j =
+  let ctx = "RealtimeConversationRealtimeEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "payload" ] in
+  let* payload =
+    req_typed_field_r ctx j "payload" P.realtime_event_of_json
+  in
+  Ok { payload; extra = extra_fields j [ "payload" ] }
+
+let realtime_conversation_closed_event_of_json_result j =
+  let ctx = "RealtimeConversationClosedEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "reason" ] in
+  let* reason = default_opt_string_field_r ctx j "reason" in
+  Ok { reason; extra = extra_fields j [ "reason" ] }
+
+let realtime_conversation_sdp_event_of_json_result j =
+  let ctx = "RealtimeConversationSdpEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "sdp" ] in
+  let* sdp = req_string_field_r ctx j "sdp" in
+  Ok { sdp; extra = extra_fields j [ "sdp" ] }
+
+let model_reroute_event_of_json_result j =
+  let ctx = "ModelRerouteEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "from_model"; "to_model"; "reason" ]
+  in
+  let* from_model = req_string_field_r ctx j "from_model" in
+  let* to_model = req_string_field_r ctx j "to_model" in
+  let* reason =
+    req_enum_field_r ctx j "reason" P.model_reroute_reason_of_string
+  in
+  Ok
+    { from_model; to_model; reason;
+      extra = extra_fields j [ "from_model"; "to_model"; "reason" ] }
+
+let model_verification_event_of_json_result j =
+  let ctx = "ModelVerificationEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "verifications" ] in
+  let* verifications_json = req_string_list_field_r ctx j "verifications" in
+  let* verifications =
+    let rec go acc = function
+      | [] -> Ok (List.rev acc)
+      | J.String s :: rest -> (
+          match P.model_verification_of_string s with
+          | Some x -> go (x :: acc) rest
+          | None ->
+              Error
+                (Printf.sprintf "%s.verifications: unknown variant `%s`" ctx
+                   s))
+      | _ :: _ ->
+          Error (Printf.sprintf "%s.verifications: expected string" ctx)
+    in
+    go [] verifications_json
+  in
+  Ok { verifications; extra = extra_fields j [ "verifications" ] }
+
+let turn_moderation_metadata_event_of_json_result j =
+  let ctx = "TurnModerationMetadataEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "metadata" ] in
+  let* metadata = req_typed_field_r ctx j "metadata" (fun v -> Ok v) in
+  Ok { metadata; extra = extra_fields j [ "metadata" ] }
+
+let safety_buffering_event_of_json_result j =
+  let ctx = "SafetyBufferingEvent" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "model"; "use_cases"; "reasons"; "show_buffering_ui";
+        "faster_model" ]
+  in
+  let* model = req_string_field_r ctx j "model" in
+  let* use_cases_json = req_string_list_field_r ctx j "use_cases" in
+  let* reasons_json = req_string_list_field_r ctx j "reasons" in
+  let strings_of xs =
+    List.filter_map (function J.String s -> Some s | _ -> None) xs
+  in
+  let* show_buffering_ui = req_bool_field_r ctx j "show_buffering_ui" in
+  let* faster_model = default_opt_string_field_r ctx j "faster_model" in
+  Ok
+    { model; use_cases = strings_of use_cases_json;
+      reasons = strings_of reasons_json; show_buffering_ui; faster_model;
+      extra =
+        extra_fields j
+          [ "model"; "use_cases"; "reasons"; "show_buffering_ui";
+            "faster_model" ] }
+
 (* ThreadSettingsAppliedEvent (protocol/src/protocol.rs) *)
 type thread_settings_applied_event = {
   thread_id : string option;
@@ -3593,6 +3710,14 @@ let realtime_conversation_list_voices_response_event_of_json j : realtime_conver
     voices = typed_or P.realtime_voices_list_of_json j "voices" P.realtime_voices_list_builtin;
     extra = extra_fields j [ "voices" ];
   }
+
+let realtime_conversation_list_voices_response_event_of_json_result j =
+  let ctx = "RealtimeConversationListVoicesResponseEvent" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "voices" ] in
+  let* voices =
+    req_typed_field_r ctx j "voices" P.realtime_voices_list_of_json
+  in
+  Ok { voices; extra = extra_fields j [ "voices" ] }
 
 (* EnteredReviewModeEvent (protocol/src/protocol.rs) *)
 type entered_review_mode_event = {
@@ -5989,16 +6114,16 @@ let event_msg_of_json j =
       | Ok e -> Ok (Turn_aborted_event e)
       | Error e -> Error e)
   | Some "shutdown_complete" -> Ok Shutdown_complete_event
-  | Some "auth_recovery_started" -> Ok (AuthRecoveryStarted_event (auth_recovery_event_of_json j))
-  | Some "auth_recovery_completed" -> Ok (AuthRecoveryCompleted_event (auth_recovery_event_of_json j))
-  | Some "realtime_conversation_started" -> Ok (RealtimeConversationStarted_event (realtime_conversation_started_event_of_json j))
-  | Some "realtime_conversation_realtime" -> Ok (RealtimeConversationRealtime_event (realtime_conversation_realtime_event_of_json j))
-  | Some "realtime_conversation_closed" -> Ok (RealtimeConversationClosed_event (realtime_conversation_closed_event_of_json j))
-  | Some "realtime_conversation_sdp" -> Ok (RealtimeConversationSdp_event (realtime_conversation_sdp_event_of_json j))
-  | Some "model_reroute" -> Ok (ModelReroute_event (model_reroute_event_of_json j))
-  | Some "model_verification" -> Ok (ModelVerification_event (model_verification_event_of_json j))
-  | Some "turn_moderation_metadata" -> Ok (TurnModerationMetadata_event (turn_moderation_metadata_event_of_json j))
-  | Some "safety_buffering" -> Ok (SafetyBuffering_event (safety_buffering_event_of_json j))
+  | Some "auth_recovery_started" -> (match auth_recovery_event_of_json_result j with Ok e -> Ok (AuthRecoveryStarted_event e) | Error e -> Error e)
+  | Some "auth_recovery_completed" -> (match auth_recovery_event_of_json_result j with Ok e -> Ok (AuthRecoveryCompleted_event e) | Error e -> Error e)
+  | Some "realtime_conversation_started" -> (match realtime_conversation_started_event_of_json_result j with Ok e -> Ok (RealtimeConversationStarted_event e) | Error e -> Error e)
+  | Some "realtime_conversation_realtime" -> (match realtime_conversation_realtime_event_of_json_result j with Ok e -> Ok (RealtimeConversationRealtime_event e) | Error e -> Error e)
+  | Some "realtime_conversation_closed" -> (match realtime_conversation_closed_event_of_json_result j with Ok e -> Ok (RealtimeConversationClosed_event e) | Error e -> Error e)
+  | Some "realtime_conversation_sdp" -> (match realtime_conversation_sdp_event_of_json_result j with Ok e -> Ok (RealtimeConversationSdp_event e) | Error e -> Error e)
+  | Some "model_reroute" -> (match model_reroute_event_of_json_result j with Ok e -> Ok (ModelReroute_event e) | Error e -> Error e)
+  | Some "model_verification" -> (match model_verification_event_of_json_result j with Ok e -> Ok (ModelVerification_event e) | Error e -> Error e)
+  | Some "turn_moderation_metadata" -> (match turn_moderation_metadata_event_of_json_result j with Ok e -> Ok (TurnModerationMetadata_event e) | Error e -> Error e)
+  | Some "safety_buffering" -> (match safety_buffering_event_of_json_result j with Ok e -> Ok (SafetyBuffering_event e) | Error e -> Error e)
   | Some "thread_settings_applied" -> Ok (ThreadSettingsApplied_event (thread_settings_applied_event_of_json j))
   | Some "environment_connected" -> Ok (EnvironmentConnected_event (environment_connection_event_of_json j))
   | Some "environment_disconnected" -> Ok (EnvironmentDisconnected_event (environment_connection_event_of_json j))
@@ -6031,7 +6156,7 @@ let event_msg_of_json j =
   | Some "patch_apply_updated" -> (match patch_apply_updated_event_of_json_result j with Ok e -> Ok (PatchApplyUpdated_event e) | Error e -> Error e)
   | Some "patch_apply_end" -> (match patch_apply_end_event_of_json_result j with Ok e -> Ok (PatchApplyEnd_event e) | Error e -> Error e)
   | Some "turn_diff" -> Ok (TurnDiff_event (turn_diff_event_of_json j))
-  | Some "realtime_conversation_list_voices_response" -> Ok (RealtimeConversationListVoicesResponse_event (realtime_conversation_list_voices_response_event_of_json j))
+  | Some "realtime_conversation_list_voices_response" -> (match realtime_conversation_list_voices_response_event_of_json_result j with Ok e -> Ok (RealtimeConversationListVoicesResponse_event e) | Error e -> Error e)
   | Some "entered_review_mode" -> Ok (EnteredReviewMode_event (entered_review_mode_event_of_json j))
   | Some "exited_review_mode" -> Ok (ExitedReviewMode_event (exited_review_mode_event_of_json j))
   | Some "raw_response_item" -> Ok (RawResponseItem_event (raw_response_item_event_of_json j))

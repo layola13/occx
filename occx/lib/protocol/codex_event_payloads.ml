@@ -125,6 +125,38 @@ let no_duplicate_fields_early_r ctx j keys =
       go keys
   | _ -> Error (Printf.sprintf "%s: expected object" ctx)
 
+(* Round 58 strict helpers for realtime payloads: string
+   lists and bounded unsigned integers (u32 / u16 / u64
+   upstream) are serde-form errors, never zeroed. *)
+let req_string_list_r ctx j key =
+  let* v = req_field_r ctx j key in
+  match v with
+  | J.Array xs ->
+      map_result
+        (function
+          | J.String s -> Ok s
+          | _ ->
+              Error (Printf.sprintf "%s.%s: expected string array" ctx key))
+        xs
+  | _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let bounded_int64_r ctx key label hi v =
+  match J.as_int64 v with
+  | Some i when i >= 0L && i <= hi -> Ok i
+  | _ -> Error (Printf.sprintf "%s.%s: expected %s" ctx key label)
+
+let req_bounded_int64_r ctx j key label hi =
+  let* v = req_field_r ctx j key in
+  bounded_int64_r ctx key label hi v
+
+let default_opt_bounded_int64_r ctx j key label hi =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some v -> (
+      match bounded_int64_r ctx key label hi v with
+      | Ok i -> Ok (Some i)
+      | Error e -> Error e)
+
 let req_opt_int64_r ctx j key =
   let* v = req_field_r ctx j key in
   match v with
@@ -685,25 +717,39 @@ let realtime_voices_list_to_json v =
       ("defaultV2", J.some (J.String (realtime_voice_to_string v.voices_default_v2)));
     ]
 
+(* Round 58 strict serde form: v1 / v2 / defaultV1 /
+   defaultV2 are required (unknown voice spellings are
+   errors, never dropped or defaulted); only v3 carries
+   serde(default). Duplicate known fields are errors. *)
 let realtime_voices_list_of_json j =
-  let voices key =
-    List.filter_map
-      (fun x -> Option.bind (J.as_string x) realtime_voice_of_string)
-      (J.array_or j key)
+  let ctx = "RealtimeVoicesList" in
+  let voice_list key =
+    let* xs = req_string_list_r ctx j key in
+    map_result
+      (fun s ->
+        match realtime_voice_of_string s with
+        | Some v -> Ok v
+        | None ->
+            Error (Printf.sprintf "%s.%s: unknown variant `%s`" ctx key s))
+      xs
   in
-  let voice key default =
-    match Option.bind (J.opt_string j key) realtime_voice_of_string with
-    | Some v -> v
-    | None -> default
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "v1"; "v2"; "v3"; "defaultV1"; "defaultV2" ]
+  in
+  let* voices_v1 = voice_list "v1" in
+  let* voices_v2 = voice_list "v2" in
+  let* voices_v3 =
+    match J.find "v3" j with None -> Ok [] | Some _ -> voice_list "v3"
+  in
+  let* voices_default_v1 =
+    req_enum_r ctx j "defaultV1" realtime_voice_of_string
+  in
+  let* voices_default_v2 =
+    req_enum_r ctx j "defaultV2" realtime_voice_of_string
   in
   Ok
-    {
-      voices_v1 = voices "v1";
-      voices_v2 = voices "v2";
-      voices_v3 = voices "v3";
-      voices_default_v1 = voice "defaultV1" Voice_cove;
-      voices_default_v2 = voice "defaultV2" Voice_marin;
-    }
+    { voices_v1; voices_v2; voices_v3; voices_default_v1; voices_default_v2 }
 
 (* realtime.rs item content (rollout-persisted realtime thread item) *)
 type realtime_transcript_role = Transcript_user | Transcript_assistant
@@ -723,17 +769,32 @@ let realtime_handoff_mode_to_string = function
   | Realtime_handoff_start -> "start"
   | Realtime_handoff_steer -> "steer"
 
+let realtime_handoff_mode_of_string = function
+  | "start" -> Some Realtime_handoff_start
+  | "steer" -> Some Realtime_handoff_steer
+  | _ -> None
+
 type session_input_reason = Session_input_chunk | Session_input_session_end
 
 let session_input_reason_to_string = function
   | Session_input_chunk -> "chunk"
   | Session_input_session_end -> "session_end"
 
+let session_input_reason_of_string = function
+  | "chunk" -> Some Session_input_chunk
+  | "session_end" -> Some Session_input_session_end
+  | _ -> None
+
 type realtime_session_outcome = Realtime_ended | Realtime_failed
 
 let realtime_session_outcome_to_string = function
   | Realtime_ended -> "ended"
   | Realtime_failed -> "failed"
+
+let realtime_session_outcome_of_string = function
+  | "ended" -> Some Realtime_ended
+  | "failed" -> Some Realtime_failed
+  | _ -> None
 
 type bem_item_presentation =
   | Bem_whole_item
@@ -751,11 +812,14 @@ let bem_item_presentation_to_json = function
         ]
 
 let bem_item_presentation_of_json j =
+  let ctx = "BemItemPresentation" in
+  let* () = no_duplicate_fields_early_r ctx j [ "type"; "index" ] in
   match J.opt_string j "type" with
   | Some "whole_item" -> Ok Bem_whole_item
   | Some "inline_markdown" -> Ok Bem_inline_markdown
   | Some "inline_visualization" ->
-      Ok (Bem_inline_visualization { index = J.int64_or j "index" 0L })
+      let* index = req_bounded_int64_r ctx j "index" "u32" 4294967295L in
+      Ok (Bem_inline_visualization { index })
   | Some other -> Error (Printf.sprintf "unknown bem presentation: %s" other)
   | None -> Error "bem_item_presentation: missing type"
 
@@ -872,95 +936,92 @@ let realtime_item_to_json item =
      ]
     @ realtime_item_content_fields item.ri_content)
 
+(* Round 58 strict serde form: identity fields are
+   required (never fabricated empty), content-arm fields
+   and enum spellings are strict, final_frame_sequence is
+   u64, observed_at_ms keeps its serde(default) only when
+   absent, duplicate known fields are errors. *)
 let realtime_item_of_json j =
-  let role_of key =
-    Option.value
-      (Option.bind (J.opt_string j key) realtime_transcript_role_of_string)
-      ~default:Transcript_user
+  let ctx = "RealtimeItem" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "id"; "realtime_session_id"; "observed_at_ms"; "type"; "channels";
+        "role"; "text"; "turn_id"; "item_id"; "presentation"; "outcome";
+        "final_frame_sequence"; "handoff_id"; "mode"; "source_event_ids";
+        "input_item_id"; "input"; "reason" ]
   in
-  let content =
+  let* ri_id = req_string_r ctx j "id" in
+  let* ri_realtime_session_id = req_string_r ctx j "realtime_session_id" in
+  let* ri_observed_at_ms = default_opt_int64_r ctx j "observed_at_ms" in
+  let* ri_content =
     match J.opt_string j "type" with
     | Some "realtime_session_started" -> Ok Realtime_session_started
     | Some "frame" -> (
         (* RealtimeFrameChannels.voice_transcript is required:
            an empty channels object is a decode error upstream,
            not a defaulted empty transcript. *)
-        let channels = Option.value (J.find "channels" j) ~default:(J.Object []) in
-        match J.find "voice_transcript" channels with
-        | Some (J.Object _ as vt) -> (
-            match
-              ( Option.bind (J.opt_string vt "role")
-                  realtime_transcript_role_of_string,
-                J.opt_string vt "text" )
-            with
-            | Some rvt_role, Some rvt_text ->
-                Ok (Realtime_frame { voice_transcript = { rvt_role; rvt_text } })
-            | None, _ -> Error "realtime frame: missing field `role`"
-            | _, None -> Error "realtime frame: missing field `text`")
-        | _ -> Error "missing field `voice_transcript`")
+        let* channels = req_field_r ctx j "channels" in
+        let* () =
+          no_duplicate_fields_early_r "RealtimeFrameChannels" channels
+            [ "voice_transcript" ]
+        in
+        let* vt = req_field_r "RealtimeFrameChannels" channels "voice_transcript" in
+        let* () =
+          no_duplicate_fields_early_r "RealtimeVoiceTranscript" vt
+            [ "role"; "text" ]
+        in
+        let* rvt_role =
+          req_enum_r "RealtimeVoiceTranscript" vt "role"
+            realtime_transcript_role_of_string
+        in
+        let* rvt_text = req_string_r "RealtimeVoiceTranscript" vt "text" in
+        Ok (Realtime_frame { voice_transcript = { rvt_role; rvt_text } }))
     | Some "transcript_segment" ->
-        Ok (Realtime_transcript_segment { role = role_of "role"; text = str_or j "text" })
-    | Some "bem_item_promoted" -> (
-        match
-          bem_item_presentation_of_json
-            (Option.value (J.find "presentation" j) ~default:J.Null)
-        with
-        | Ok presentation ->
-            Ok
-              (Realtime_bem_item_promoted
-                 {
-                   turn_id = str_or j "turn_id";
-                   item_id = str_or j "item_id";
-                   presentation;
-                 })
-        | Error e -> Error e)
+        let* role =
+          req_enum_r ctx j "role" realtime_transcript_role_of_string
+        in
+        let* text = req_string_r ctx j "text" in
+        Ok (Realtime_transcript_segment { role; text })
+    | Some "bem_item_promoted" ->
+        let* turn_id = req_string_r ctx j "turn_id" in
+        let* item_id = req_string_r ctx j "item_id" in
+        let* presentation_json = req_field_r ctx j "presentation" in
+        let* presentation = bem_item_presentation_of_json presentation_json in
+        Ok (Realtime_bem_item_promoted { turn_id; item_id; presentation })
     | Some "realtime_session_closed" ->
-        Ok
-          (Realtime_session_closed
-             {
-               outcome =
-                 (if J.opt_string j "outcome" = Some "failed" then Realtime_failed
-                  else Realtime_ended);
-               final_frame_sequence = J.opt_int64 j "final_frame_sequence";
-             })
+        let* outcome =
+          req_enum_r ctx j "outcome" realtime_session_outcome_of_string
+        in
+        let* final_frame_sequence =
+          default_opt_bounded_int64_r ctx j "final_frame_sequence" "u64"
+            Int64.max_int
+        in
+        Ok (Realtime_session_closed { outcome; final_frame_sequence })
     | Some "turn_input_accepted" ->
+        let* handoff_id = req_string_r ctx j "handoff_id" in
+        let* turn_id = req_string_r ctx j "turn_id" in
+        let* mode = req_enum_r ctx j "mode" realtime_handoff_mode_of_string in
+        let* source_event_ids = req_string_list_r ctx j "source_event_ids" in
+        let* input_item_id = req_string_r ctx j "input_item_id" in
+        let* input = req_string_r ctx j "input" in
         Ok
           (Realtime_turn_input_accepted
-             {
-               handoff_id = str_or j "handoff_id";
-               turn_id = str_or j "turn_id";
-               mode =
-                 (if J.opt_string j "mode" = Some "steer" then Realtime_handoff_steer
-                  else Realtime_handoff_start);
-               source_event_ids = J.string_list j "source_event_ids";
-               input_item_id = str_or j "input_item_id";
-               input = str_or j "input";
-             })
+             { handoff_id; turn_id; mode; source_event_ids; input_item_id;
+               input })
     | Some "session_input_saved" ->
+        let* reason =
+          req_enum_r ctx j "reason" session_input_reason_of_string
+        in
+        let* source_event_ids = req_string_list_r ctx j "source_event_ids" in
+        let* input_item_id = req_string_r ctx j "input_item_id" in
+        let* input = req_string_r ctx j "input" in
         Ok
           (Realtime_session_input_saved
-             {
-               reason =
-                 (if J.opt_string j "reason" = Some "session_end"
-                  then Session_input_session_end
-                  else Session_input_chunk);
-               source_event_ids = J.string_list j "source_event_ids";
-               input_item_id = str_or j "input_item_id";
-               input = str_or j "input";
-             })
+             { reason; source_event_ids; input_item_id; input })
     | Some other -> Error (Printf.sprintf "unknown realtime item content: %s" other)
     | None -> Error "realtime_item: missing type"
   in
-  match content with
-  | Error e -> Error e
-  | Ok ri_content ->
-      Ok
-        {
-          ri_id = str_or j "id";
-          ri_realtime_session_id = str_or j "realtime_session_id";
-          ri_observed_at_ms = J.opt_int64 j "observed_at_ms";
-          ri_content;
-        }
+  Ok { ri_id; ri_realtime_session_id; ri_observed_at_ms; ri_content }
 
 (* RealtimeEvent (protocol.rs; externally tagged, PascalCase variants) *)
 type realtime_audio_frame = {
@@ -1011,14 +1072,32 @@ let realtime_audio_frame_to_json f =
       opt_str_field "item_id" f.raf_item_id;
     ]
 
+(* Round 58 strict serde form: data is required,
+   sample_rate is u32, num_channels is u16,
+   samples_per_channel is Option<u32>, duplicate known
+   fields are errors. *)
 let realtime_audio_frame_of_json j =
-  {
-    raf_data = str_or j "data";
-    raf_sample_rate = J.int64_or j "sample_rate" 0L;
-    raf_num_channels = J.int64_or j "num_channels" 0L;
-    raf_samples_per_channel = J.opt_int64 j "samples_per_channel";
-    raf_item_id = J.opt_string j "item_id";
-  }
+  let ctx = "RealtimeAudioFrame" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "data"; "sample_rate"; "num_channels"; "samples_per_channel";
+        "item_id" ]
+  in
+  let* raf_data = req_string_r ctx j "data" in
+  let* raf_sample_rate =
+    req_bounded_int64_r ctx j "sample_rate" "u32" 4294967295L
+  in
+  let* raf_num_channels =
+    req_bounded_int64_r ctx j "num_channels" "u16" 65535L
+  in
+  let* raf_samples_per_channel =
+    default_opt_bounded_int64_r ctx j "samples_per_channel" "u32"
+      4294967295L
+  in
+  let* raf_item_id = default_opt_string_r ctx j "item_id" in
+  Ok
+    { raf_data; raf_sample_rate; raf_num_channels; raf_samples_per_channel;
+      raf_item_id }
 
 let realtime_event_to_json = function
   | Rt_session_updated { realtime_session_id; instructions } ->
@@ -1156,63 +1235,125 @@ let realtime_event_to_json = function
         ]
   | Rt_error message -> J.obj [ ("Error", J.some (J.String message)) ]
 
+(* Round 58 strict serde form: every variant body is
+   validated end to end (required identity / text fields
+   are never fabricated empty, Option fields are
+   missing-as-None with wrong types as errors, duplicate
+   known fields are errors); ConversationItemAdded stays
+   an opaque upstream Value. *)
 let realtime_event_of_json = function
   | J.Object [ (tag, body) ] -> (
+      let dup ctx keys = no_duplicate_fields_early_r ctx body keys in
       match tag with
       | "SessionUpdated" ->
-          Ok
-            (Rt_session_updated
-               {
-                 realtime_session_id = str_or body "realtime_session_id";
-                 instructions = J.opt_string body "instructions";
-               })
+          let ctx = "RealtimeEvent.SessionUpdated" in
+          let* () = dup ctx [ "realtime_session_id"; "instructions" ] in
+          let* realtime_session_id =
+            req_string_r ctx body "realtime_session_id"
+          in
+          let* instructions = default_opt_string_r ctx body "instructions" in
+          Ok (Rt_session_updated { realtime_session_id; instructions })
       | "InputAudioSpeechStarted" ->
-          Ok (Rt_input_audio_speech_started { item_id = J.opt_string body "item_id" })
+          let ctx = "RealtimeInputAudioSpeechStarted" in
+          let* () = dup ctx [ "item_id" ] in
+          let* item_id = default_opt_string_r ctx body "item_id" in
+          Ok (Rt_input_audio_speech_started { item_id })
       | "InputTranscriptDelta" ->
-          Ok (Rt_input_transcript_delta { delta = str_or body "delta" })
-      | "InputTranscriptDone" -> Ok (Rt_input_transcript_done { text = str_or body "text" })
+          let ctx = "RealtimeTranscriptDelta" in
+          let* () = dup ctx [ "delta" ] in
+          let* delta = req_string_r ctx body "delta" in
+          Ok (Rt_input_transcript_delta { delta })
+      | "InputTranscriptDone" ->
+          let ctx = "RealtimeTranscriptDone" in
+          let* () = dup ctx [ "text" ] in
+          let* text = req_string_r ctx body "text" in
+          Ok (Rt_input_transcript_done { text })
       | "OutputTranscriptDelta" ->
-          Ok (Rt_output_transcript_delta { delta = str_or body "delta" })
+          let ctx = "RealtimeTranscriptDelta" in
+          let* () = dup ctx [ "delta" ] in
+          let* delta = req_string_r ctx body "delta" in
+          Ok (Rt_output_transcript_delta { delta })
       | "OutputTranscriptDone" ->
-          Ok (Rt_output_transcript_done { text = str_or body "text" })
-      | "AudioOut" -> Ok (Rt_audio_out (realtime_audio_frame_of_json body))
+          let ctx = "RealtimeTranscriptDone" in
+          let* () = dup ctx [ "text" ] in
+          let* text = req_string_r ctx body "text" in
+          Ok (Rt_output_transcript_done { text })
+      | "AudioOut" -> (
+          match realtime_audio_frame_of_json body with
+          | Ok frame -> Ok (Rt_audio_out frame)
+          | Error e -> Error e)
       | "ResponseCreated" ->
-          Ok (Rt_response_created { response_id = J.opt_string body "response_id" })
+          let ctx = "RealtimeResponseCreated" in
+          let* () = dup ctx [ "response_id" ] in
+          let* response_id = default_opt_string_r ctx body "response_id" in
+          Ok (Rt_response_created { response_id })
       | "ResponseCancelled" ->
-          Ok (Rt_response_cancelled { response_id = J.opt_string body "response_id" })
+          let ctx = "RealtimeResponseCancelled" in
+          let* () = dup ctx [ "response_id" ] in
+          let* response_id = default_opt_string_r ctx body "response_id" in
+          Ok (Rt_response_cancelled { response_id })
       | "ResponseDone" ->
-          Ok (Rt_response_done { response_id = J.opt_string body "response_id" })
+          let ctx = "RealtimeResponseDone" in
+          let* () = dup ctx [ "response_id" ] in
+          let* response_id = default_opt_string_r ctx body "response_id" in
+          Ok (Rt_response_done { response_id })
       | "ConversationItemAdded" -> Ok (Rt_conversation_item_added body)
       | "ConversationItemDone" ->
-          Ok (Rt_conversation_item_done { item_id = str_or body "item_id" })
+          let ctx = "RealtimeEvent.ConversationItemDone" in
+          let* () = dup ctx [ "item_id" ] in
+          let* item_id = req_string_r ctx body "item_id" in
+          Ok (Rt_conversation_item_done { item_id })
       | "HistoryItemStarted" -> (
           match realtime_item_of_json body with
           | Ok item -> Ok (Rt_history_item_started item)
           | Error e -> Error e)
       | "HistoryTranscriptDelta" ->
-          Ok
-            (Rt_history_transcript_delta
-               { item_id = str_or body "item_id"; delta = str_or body "delta" })
+          let ctx = "RealtimeEvent.HistoryTranscriptDelta" in
+          let* () = dup ctx [ "item_id"; "delta" ] in
+          let* item_id = req_string_r ctx body "item_id" in
+          let* delta = req_string_r ctx body "delta" in
+          Ok (Rt_history_transcript_delta { item_id; delta })
       | "HistoryItemCompleted" -> (
           match realtime_item_of_json body with
           | Ok item -> Ok (Rt_history_item_completed item)
           | Error e -> Error e)
       | "HandoffRequested" ->
+          let ctx = "RealtimeHandoffRequested" in
+          let* () =
+            dup ctx
+              [ "handoff_id"; "item_id"; "input_transcript";
+                "active_transcript" ]
+          in
+          let* handoff_id = req_string_r ctx body "handoff_id" in
+          let* item_id = req_string_r ctx body "item_id" in
+          let* input_transcript = req_string_r ctx body "input_transcript" in
+          let* entries = req_field_r ctx body "active_transcript" in
+          let* active_transcript =
+            match entries with
+            | J.Array xs ->
+                map_result
+                  (fun e ->
+                    let ectx = "RealtimeTranscriptEntry" in
+                    let* () =
+                      no_duplicate_fields_early_r ectx e [ "role"; "text" ]
+                    in
+                    let* rte_role = req_string_r ectx e "role" in
+                    let* rte_text = req_string_r ectx e "text" in
+                    Ok { rte_role; rte_text })
+                  xs
+            | _ ->
+                Error
+                  (Printf.sprintf "%s.active_transcript: expected array" ctx)
+          in
           Ok
             (Rt_handoff_requested
-               {
-                 handoff_id = str_or body "handoff_id";
-                 item_id = str_or body "item_id";
-                 input_transcript = str_or body "input_transcript";
-                 active_transcript =
-                   List.map
-                     (fun e -> { rte_role = str_or e "role"; rte_text = str_or e "text" })
-                     (J.array_or body "active_transcript");
-               })
+               { handoff_id; item_id; input_transcript; active_transcript })
       | "NoopRequested" ->
-          Ok
-            (Rt_noop_requested
-               { call_id = str_or body "call_id"; item_id = str_or body "item_id" })
+          let ctx = "RealtimeNoopRequested" in
+          let* () = dup ctx [ "call_id"; "item_id" ] in
+          let* call_id = req_string_r ctx body "call_id" in
+          let* item_id = req_string_r ctx body "item_id" in
+          Ok (Rt_noop_requested { call_id; item_id })
       | "Error" -> (
           match body with
           | J.String message -> Ok (Rt_error message)

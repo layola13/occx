@@ -9716,3 +9716,60 @@ binary-entry gate; first pre-fix run 2,831 ok / 22 FAIL,
 exactly the deviations above; runs CPU-starved by
 concurrent tracks). Remaining primary body occurrences
 0 (unchanged).
+
+Round 58 (realtime / auth / model auxiliary event negative
+probes; primary occurrence already 0, unchanged): 26 new
+adversarial probes in the new sibling file
+codex_realtime_model_event_negative_probes.ml over
+auth_recovery_started / auth_recovery_completed /
+realtime_conversation_started /
+realtime_conversation_realtime /
+realtime_conversation_closed / realtime_conversation_sdp /
+realtime_conversation_list_voices_response / model_reroute /
+model_verification / turn_moderation_metadata /
+safety_buffering, each triggered valid and adversarial
+through event_msg_of_json (main path) plus the
+realtime_model_event_gate sub-path re-exported from the
+binary protocol entry; wiring registry 14 points, every
+registered point has a caller. First run: 2,856 ok / 25
+FAIL (24 probes + the binary-entry gate; the 2 controls
+passed), all real deviations verified against upstream
+protocol.rs / realtime.rs: (1) auth provider/message, sdp,
+reroute models and safety model fabricated empty, Option
+fields (realtime_session_id, closed reason, faster_model)
+cleared on wrong type; (2) started version defaulted to v2
+on missing/near-miss, reroute reason defaulted, verification
+elements dropped; (3) missing/malformed realtime payload
+degraded to a fabricated Error event, nested RealtimeEvent
+arms fabricated identity/text, audio-frame u32/u16 bounds
+unchecked, handoff/noop/response/history-item fields
+fabricated or near-miss enums degraded (role, outcome);
+(4) missing voices degraded to the builtin list, voice
+elements dropped, voice defaults defaulted; (5) moderation
+metadata fabricated null, safety lists zeroed and ui flag
+defaulted false; (6) duplicate known fields let the first
+spelling win. All now strict serde-form errors via
+*_of_json_result forms in codex_protocol_types.ml wired
+into the eleven event_msg arms, plus strict
+realtime_event_of_json / realtime_voices_list_of_json /
+realtime_item_of_json / realtime_audio_frame_of_json /
+bem_item_presentation_of_json in codex_event_payloads.ml
+(no caller outside protocol for the first two; valid
+fixtures unchanged). Controls pin upstream defaults:
+Option fields missing-as-None, voices v3 serde default,
+moderation metadata and ConversationItemAdded as opaque
+Values (null is a real metadata value), unknown extra
+fields ignored. ococ overlap registered only; nothing
+reused.
+
+Selftest round 58: TMPDIR=~/workspace/.tmp-cache/proto58
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+proto58/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+2,881 ok, 0 FAIL, "all self-checks passed" (+28 over the
+2,853 pre-round total: 26 probes + count pin +
+binary-entry gate; first pre-fix run 2,856 ok / 25 FAIL,
+exactly the deviations above; runs CPU-starved by
+concurrent tracks, and one run lost to a full /tmp tmpfs
+before TMPDIR was set on the exe as well). Remaining
+primary body occurrences 0 (unchanged).
