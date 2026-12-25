@@ -1318,10 +1318,63 @@ and set_value_assignment text path value =
                      (String.length span_text - eq - 1))
             | None -> ""
           in
+          (* Single-line assignment: preserve_decor keeps the
+             original key spelling/spacing and the value decor
+             (prefix spaces after '=', suffix before the comment),
+             replacing only the value token (plugin_edit.rs
+             preserve_decor / toml_edit decor). *)
           let new_line =
-            key_text ^ " = "
-            ^ preserve_decor_value old_value_text value
-            ^ comment
+            let last1 = assignment_end_line lines idx in
+            if last1 <> idx then
+              key_text ^ " = "
+              ^ preserve_decor_value old_value_text value
+              ^ comment
+            else
+              let line = arr.(idx) in
+              match split_assignment line with
+              | Some (_, value_text, _) -> (
+                  match String.index_opt line '=' with
+                  | Some eq ->
+                      let after_eq =
+                        String.sub line (eq + 1)
+                          (String.length line - eq - 1)
+                      in
+                      let lead =
+                        let rec count i =
+                          if
+                            i < String.length after_eq
+                            && (after_eq.[i] = ' ' || after_eq.[i] = '\t')
+                          then count (i + 1)
+                          else i
+                        in
+                        count 0
+                      in
+                      let value_start = eq + 1 + lead in
+                      if
+                        value_start + String.length value_text
+                        <= String.length line
+                        && String.sub line value_start
+                             (String.length value_text)
+                           = value_text
+                      then
+                        String.sub line 0 value_start
+                        ^ preserve_decor_value value_text value
+                        ^ String.sub line
+                            (value_start + String.length value_text)
+                            (String.length line - value_start
+                           - String.length value_text)
+                      else
+                        key_text ^ " = "
+                        ^ preserve_decor_value old_value_text value
+                        ^ comment
+                  | None ->
+                      key_text ^ " = "
+                      ^ preserve_decor_value old_value_text value
+                      ^ comment)
+              | None ->
+                  key_text ^ " = "
+                  ^ preserve_decor_value old_value_text value
+                  ^ comment
           in
           let last = assignment_end_line lines idx in
           if last = idx && new_line = arr.(idx) then (text, false)
@@ -1552,31 +1605,174 @@ let remove_table text path =
 
 let config_toml_file = "config.toml"
 
-let read_or_create path =
-  if Sys.file_exists path then
-    let ic = open_in_bin path in
-    let raw = really_input_string ic (in_channel_length ic) in
-    close_in ic;
-    match T.parse raw with
-    | Ok _ -> Ok raw
-    | Error e -> Error e.message
-  else Ok ""
+(* std::io::Error Display shape: "<strerror> (os error <errno>)". *)
+let errno_of_unix_error = function
+  | Unix.EPERM -> 1
+  | Unix.ENOENT -> 2
+  | Unix.EINTR -> 4
+  | Unix.EIO -> 5
+  | Unix.EACCES -> 13
+  | Unix.EEXIST -> 17
+  | Unix.ENOTDIR -> 20
+  | Unix.EISDIR -> 21
+  | Unix.EINVAL -> 22
+  | Unix.ENOSPC -> 28
+  | Unix.EROFS -> 30
+  | Unix.ENAMETOOLONG -> 36
+  | Unix.ELOOP -> 40
+  | _ -> 1
 
+let io_error_string err =
+  Printf.sprintf "%s (os error %d)" (Unix.error_message err)
+    (errno_of_unix_error err)
+
+(* read_or_create_document (plugin_edit.rs / marketplace_edit.rs):
+   NotFound reads as an empty document; every other io error
+   (ENOTDIR under a file, EISDIR, EACCES, ELOOP) propagates, and a
+   parse failure is InvalidData carrying the toml error. *)
+let read_or_create path =
+  match Unix.openfile path [ Unix.O_RDONLY ] 0 with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ""
+  | exception Unix.Unix_error (err, _, _) -> Error (io_error_string err)
+  | fd -> (
+      let buf = Buffer.create 4096 in
+      let chunk = Bytes.create 8192 in
+      let rec loop () =
+        match Unix.read fd chunk 0 (Bytes.length chunk) with
+        | 0 -> Ok (Buffer.contents buf)
+        | n ->
+            Buffer.add_subbytes buf chunk 0 n;
+            loop ()
+        | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
+        | exception Unix.Unix_error (err, _, _) ->
+            Error (io_error_string err)
+      in
+      let result = loop () in
+      Unix.close fd;
+      match result with
+      | Error _ as e -> e
+      | Ok raw -> (
+          match T.parse raw with
+          | Ok _ -> Ok raw
+          | Error e -> Error e.message))
+
+(* create_dir_all: an existing directory is fine, an existing
+   file is an error. *)
+let ensure_dir dir =
+  let rec go d =
+    if d <> "" && d <> "." then
+      if Sys.file_exists d then (
+        if not (Sys.is_directory d) then
+          raise (Unix.Unix_error (Unix.EEXIST, "create_dir_all", d)))
+      else (
+        go (Filename.dirname d);
+        try Unix.mkdir d 0o755
+        with Unix.Unix_error (Unix.EEXIST, _, _) ->
+          if not (Sys.is_directory d) then
+            raise (Unix.Unix_error (Unix.EEXIST, "create_dir_all", d)))
+  in
+  go dir
+
+(* write_atomically (utils/path-utils): create_dir_all(parent),
+   temp file in the parent, rename over the destination. *)
 let write_atomically path contents =
   let dir = Filename.dirname path in
+  ensure_dir dir;
   let tmp = Filename.temp_file ~temp_dir:dir ".config.toml." ".tmp" in
   let oc = open_out_bin tmp in
   output_string oc contents;
   close_out oc;
   Unix.rename tmp path
 
-let ensure_dir dir =
-  let rec go d =
-    if d <> "" && d <> "." && not (Sys.file_exists d) then (
-      go (Filename.dirname d);
-      try Unix.mkdir d 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+(* Plain fs::write (marketplace_edit.rs): truncate/create in
+   place, following a symlink at the destination. *)
+let write_plain path contents =
+  let oc = open_out_bin path in
+  output_string oc contents;
+  close_out oc
+
+let with_io_errors f =
+  match f () with
+  | result -> result
+  | exception Unix.Unix_error (err, _, _) -> Error (io_error_string err)
+  | exception Sys_error message -> Error message
+
+(* ---------- symlink write paths (utils/path-utils) ---------- *)
+
+type symlink_write_paths = { read_path : string option; write_path : string }
+
+(* resolve_symlink_write_paths: follow the symlink chain guarding
+   against cycles; on cycle / metadata error, read_path is None and
+   write_path is the original root. *)
+let resolve_symlink_write_paths path =
+  let root =
+    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+    else path
   in
-  go dir
+  let normalize p =
+    let parts = String.split_on_char '/' p in
+    let rec go acc = function
+      | [] -> List.rev acc
+      | ("" | ".") :: rest -> go acc rest
+      | ".." :: rest -> (
+          match acc with _ :: acc' -> go acc' rest | [] -> go acc rest)
+      | part :: rest -> go (part :: acc) rest
+    in
+    "/" ^ String.concat "/" (go [] parts)
+  in
+  let root = normalize root in
+  let rec loop visited current =
+    match Unix.lstat current with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+        { read_path = Some current; write_path = current }
+    | exception Unix.Unix_error _ -> { read_path = None; write_path = root }
+    | stats ->
+        if stats.Unix.st_kind <> Unix.S_LNK then
+          { read_path = Some current; write_path = current }
+        else if List.mem current visited then
+          { read_path = None; write_path = root }
+        else
+          match Unix.readlink current with
+          | exception Unix.Unix_error _ ->
+              { read_path = None; write_path = root }
+          | target ->
+              let next =
+                if Filename.is_relative target then
+                  normalize (Filename.concat (Filename.dirname current) target)
+                else normalize target
+              in
+              loop (current :: visited) next
+  in
+  loop [] root
+
+(* ---------- assoc / reconstruction helpers for edit bodies ---------- *)
+
+let assoc_replace_or_append key value entries =
+  if List.mem_assoc key entries then
+    List.map (fun (k, v) -> if k = key then (k, value) else (k, v)) entries
+  else entries @ [ (key, value) ]
+
+let assoc_remove key entries =
+  List.filter (fun (k, _) -> k <> key) entries
+
+let table_entries_of = function T.Table entries -> entries | _ -> []
+
+(* Value-level reconstruction fallback for document shapes the
+   line surgery cannot splice (dotted/inline/array-of-tables
+   ancestors): the parsed state is exact, comments/formatting of
+   the exotic shape are not (registered long tail). *)
+let reconstruct_document text transform =
+  match T.parse text with
+  | Ok (T.Table entries) -> T.to_string (T.Table (transform entries))
+  | _ -> text
+
+let parsed_root_entries text =
+  match T.parse text with Ok (T.Table entries) -> Some entries | _ -> None
+
+let has_aot_path text path =
+  List.exists
+    (fun block -> block.aot_path = path)
+    (aot_blocks (split_lines text))
 
 (* ---------- plugin_edit.rs ---------- *)
 
@@ -1584,36 +1780,146 @@ type plugin_config_edit =
   | Set_enabled of { plugin_key : string; enabled : bool }
   | Clear of { plugin_key : string }
 
+(* set_plugin_enabled (plugin_edit.rs): ensure_table_for_write
+   converts a non-table [plugins] / plugin entry value (scalar,
+   array, inline table) into a table, but an array-of-tables
+   ancestor is not a table and the edit is a no-op returning
+   false.  A successful set always reports mutated, even when
+   [enabled] already holds the value (the assignment is
+   rewritten with its decor preserved). *)
 let set_plugin_enabled_text text plugin_key enabled =
-  set_value text [ "plugins"; plugin_key; "enabled" ] (T.Boolean enabled)
+  if
+    has_aot_path text [ "plugins" ]
+    || has_aot_path text [ "plugins"; plugin_key ]
+  then (text, false)
+  else
+    let intended root =
+      let plugins = table_entries_of (List.assoc_opt "plugins" root |> Option.value ~default:(T.Table [])) in
+      let existing =
+        table_entries_of
+          (Option.value (List.assoc_opt plugin_key plugins)
+             ~default:(T.Table []))
+      in
+      let entry =
+        T.Table
+          (assoc_replace_or_append "enabled" (T.Boolean enabled) existing)
+      in
+      assoc_replace_or_append "plugins"
+        (T.Table (assoc_replace_or_append plugin_key entry plugins))
+        root
+    in
+    let candidate, _ =
+      set_value text [ "plugins"; plugin_key; "enabled" ]
+        (T.Boolean enabled)
+    in
+    let state_ok =
+      match (parsed_root_entries text, parsed_root_entries candidate) with
+      | Some before, Some after ->
+          let want = intended before in
+          List.map fst after = List.map fst want
+          && T.equal (T.Table after) (T.Table want)
+          &&
+          (match List.assoc_opt "plugins" after with
+          | Some (T.Table plugins) ->
+              List.map fst plugins
+              = List.map fst
+                  (table_entries_of
+                     (Option.value (List.assoc_opt "plugins" want)
+                        ~default:(T.Table [])))
+          | _ -> false)
+      | _ -> false
+    in
+    if state_ok then (candidate, true)
+    else (reconstruct_document text intended, true)
 
+(* clear_plugin (plugin_edit.rs): ensure_table_for_read converts
+   an inline [plugins] table, but a scalar/array/array-of-tables
+   [plugins] or a missing entry is a no-op returning false;
+   removing the entry reports true even when it empties
+   [plugins] (the implicit table then renders away). *)
 let clear_plugin_text text plugin_key =
-  remove_table text [ "plugins"; plugin_key ]
+  match parsed_root_entries text with
+  | None -> (text, false)
+  | Some root -> (
+      match List.assoc_opt "plugins" root with
+      | Some (T.Table plugins) when List.mem_assoc plugin_key plugins ->
+          let kept = assoc_remove plugin_key plugins in
+          let intended root =
+            if kept = [] then assoc_remove "plugins" root
+            else
+              assoc_replace_or_append "plugins" (T.Table kept) root
+          in
+          let candidate, _ = remove_table text [ "plugins"; plugin_key ] in
+          let candidate =
+            match get_value candidate [ "plugins"; plugin_key ] with
+            | None -> candidate
+            | Some _ -> fst (remove_key candidate [ "plugins"; plugin_key ])
+          in
+          let state_ok =
+            match parsed_root_entries candidate with
+            | Some after ->
+                let want = intended root in
+                (* an explicit [plugins] header may survive empty;
+                   an implicit/inline/dotted empty [plugins] renders
+                   away upstream *)
+                let explicit_plugins_header =
+                  List.exists
+                    (fun sec ->
+                      sec.path = [ "plugins" ] && sec.header_idx <> None)
+                    (sections (split_lines text))
+                in
+                let after =
+                  match List.assoc_opt "plugins" after with
+                  | Some (T.Table []) when kept = [] ->
+                      if explicit_plugins_header then
+                        assoc_remove "plugins" after
+                      else after
+                  | _ -> after
+                in
+                List.map fst after = List.map fst want
+                && T.equal (T.Table after) (T.Table want)
+            | None -> false
+          in
+          if state_ok then (candidate, true)
+          else (reconstruct_document text intended, true)
+      | _ -> (text, false))
 
+(* apply_user_plugin_config_edits_blocking: empty edits touch
+   nothing; otherwise read through the resolved symlink chain
+   (read_path None on a cycle reads as an empty document), apply
+   in order, and write_atomically to the write path only when
+   mutated. *)
 let apply_user_plugin_config_edits ~codex_home edits =
   if edits = [] then Ok ()
   else
-    let config_path = Filename.concat codex_home config_toml_file in
-    match read_or_create config_path with
-    | Error e -> Error e
-    | Ok raw ->
-        let text, mutated =
-          List.fold_left
-            (fun (text, mutated) edit ->
-              let text, m =
-                match edit with
-                | Set_enabled { plugin_key; enabled } ->
-                    set_plugin_enabled_text text plugin_key enabled
-                | Clear { plugin_key } -> clear_plugin_text text plugin_key
-              in
-              (text, mutated || m))
-            (raw, false) edits
+    with_io_errors (fun () ->
+        let config_path = Filename.concat codex_home config_toml_file in
+        let paths = resolve_symlink_write_paths config_path in
+        let raw =
+          match paths.read_path with
+          | None -> Ok ""
+          | Some read_path -> read_or_create read_path
         in
-        if not mutated then Ok ()
-        else (
-          ensure_dir codex_home;
-          write_atomically config_path text;
-          Ok ())
+        match raw with
+        | Error e -> Error e
+        | Ok raw ->
+            let text, mutated =
+              List.fold_left
+                (fun (text, mutated) edit ->
+                  let text, m =
+                    match edit with
+                    | Set_enabled { plugin_key; enabled } ->
+                        set_plugin_enabled_text text plugin_key enabled
+                    | Clear { plugin_key } ->
+                        clear_plugin_text text plugin_key
+                  in
+                  (text, mutated || m))
+                (raw, false) edits
+            in
+            if not mutated then Ok ()
+            else (
+              write_atomically paths.write_path text;
+              Ok ()))
 
 let set_user_plugin_enabled ~codex_home ~plugin_key ~enabled =
   apply_user_plugin_config_edits ~codex_home
@@ -1636,23 +1942,48 @@ type remove_marketplace_config_outcome =
   | Not_found
   | Name_case_mismatch of { configured_name : string }
 
-let paths_match_after_normalization a b =
-  let norm p =
-    let p = if starts_with p "~/" then p else p in
-    let parts = String.split_on_char '/' p in
-    let rec go acc = function
-      | [] -> List.rev acc
-      | ("" | ".") :: rest -> go acc rest
-      | ".." :: rest -> (
-          match acc with _ :: acc' -> go acc' rest | [] -> go acc rest)
-      | part :: rest -> go (part :: acc) rest
+(* paths_match_after_normalization (utils/path-utils):
+   identical spellings match without touching the filesystem;
+   otherwise both sides canonicalize (symlinks, "." / ".."
+   resolved against the real filesystem) and compare, and any
+   canonicalize failure falls back to Rust Path component
+   equality (separators collapse, "." drops except a leading
+   CurDir, ".." never resolves lexically, rooted != relative).
+   The WSL /mnt/<drive> lowering stays with
+   Codex_config_path_utilities' injected-facts body. *)
+let path_component_equal a b =
+  let components path =
+    let rooted = starts_with path "/" in
+    let parts =
+      List.filter (fun part -> part <> "") (String.split_on_char '/' path)
     in
-    String.concat "/" (go [] parts)
+    let rec go first acc = function
+      | [] -> List.rev acc
+      | "." :: rest ->
+          if first && not rooted then go false ("./" :: acc) rest
+          else go false acc rest
+      | part :: rest -> go false (part :: acc) rest
+    in
+    (if rooted then "/" else "") :: go true [] parts
   in
-  norm a = norm b
+  components a = components b
 
+let paths_match_after_normalization a b =
+  if a = b then true
+  else
+    match (Unix.realpath a, Unix.realpath b) with
+    | left, right -> path_component_equal left right
+    | exception Unix.Unix_error _ -> path_component_equal a b
+
+(* upsert_marketplace (marketplace_edit.rs): the entry is rebuilt
+   wholesale in auto_update?, source_type, source, ref?,
+   sparse_paths? order (auto_update cloned only when re-adding
+   the same source_type+source, local sources compared after
+   normalization; every other existing field is dropped), and
+   inserted at its existing position among [marketplaces] or
+   appended.  A non-table [marketplaces] is replaced by an
+   implicit table; an inline one converts to sections. *)
 let upsert_marketplace_text text name update =
-  (* preserve auto_update only when re-adding the same source *)
   let existing = get_value text [ "marketplaces"; name ] in
   let keep_auto_update =
     match existing with
@@ -1670,110 +2001,188 @@ let upsert_marketplace_text text name update =
         if same then T.get "auto_update" entry else None
     | _ -> None
   in
-  let text, _ = remove_table text [ "marketplaces"; name ] in
-  let text, _ =
-    set_value text
-      [ "marketplaces"; name; "source_type" ]
-      (T.String update.source_type)
-  in
-  let text, _ =
-    set_value text [ "marketplaces"; name; "source" ] (T.String update.source)
-  in
-  let text =
-    match update.ref_name with
-    | Some r ->
-        fst (set_value text [ "marketplaces"; name; "ref" ] (T.String r))
-    | None -> text
-  in
-  let text =
-    if update.sparse_paths = [] then text
+  let entry_entries =
+    (match keep_auto_update with
+     | Some v -> [ ("auto_update", v) ]
+     | None -> [])
+    @ [
+        ("source_type", T.String update.source_type);
+        ("source", T.String update.source);
+      ]
+    @ (match update.ref_name with
+       | Some r -> [ ("ref", T.String r) ]
+       | None -> [])
+    @
+    if update.sparse_paths = [] then []
     else
-      fst
-        (set_value text
-           [ "marketplaces"; name; "sparse_paths" ]
-           (T.Array (List.map (fun s -> T.String s) update.sparse_paths)))
+      [
+        ( "sparse_paths",
+          T.Array (List.map (fun s -> T.String s) update.sparse_paths) );
+      ]
   in
-  let text =
-    match keep_auto_update with
-    | Some v ->
-        fst (set_value text [ "marketplaces"; name; "auto_update" ] v)
-    | None -> text
+  let intended root =
+    let marketplaces =
+      table_entries_of
+        (Option.value (List.assoc_opt "marketplaces" root)
+           ~default:(T.Table []))
+    in
+    assoc_replace_or_append "marketplaces"
+      (T.Table
+         (assoc_replace_or_append name (T.Table entry_entries)
+            marketplaces))
+      root
   in
-  (* Inline [marketplaces = { ... }] documents: section surgery
-     above cannot splice the entry, so rewrite the entry value
-     when the result does not carry the intended state. *)
-  let intended_auto = keep_auto_update in
-  let actual = get_value text [ "marketplaces"; name ] in
+  (* An existing [marketplaces.<name>] section (plus its nested
+     sub-sections) is replaced in place, preserving its position
+     and the decor above its header; otherwise section surgery in
+     entry order (auto_update first creates the section in
+     upstream order for a fresh entry). *)
+  let candidate, replaced_in_place =
+    let lines = split_lines text in
+    let secs = sections lines in
+    let is_entry_path path =
+      match path with
+      | "marketplaces" :: entry :: _ -> entry = name
+      | _ -> false
+    in
+    match
+      List.find_opt
+        (fun sec -> sec.path = [ "marketplaces"; name ])
+        secs
+    with
+    | Some sec when sec.header_idx <> None ->
+        let header_idx = Option.get sec.header_idx in
+        let span_end =
+          List.fold_left
+            (fun acc sec ->
+              if is_entry_path sec.path then max acc sec.end_idx else acc)
+            sec.end_idx secs
+        in
+        (* trailing blank/comment lines are the next header's
+           decor prefix (or document trailing decor), not the
+           replaced entry's body *)
+        let span_end =
+          let arr = Array.of_list lines in
+          let rec trim_decor i =
+            if i > header_idx + 1 && is_decor_line arr.(i - 1) then
+              trim_decor (i - 1)
+            else i
+          in
+          trim_decor span_end
+        in
+        let contiguous =
+          List.for_all
+            (fun sec ->
+              sec.end_idx <= header_idx || sec.start_idx >= span_end
+              || is_entry_path sec.path
+              || (match sec.header_idx with
+                  | Some h -> h < header_idx || h >= span_end
+                  | None -> true))
+            secs
+        in
+        if contiguous then
+          ( join_lines
+            (List.filteri (fun i _ -> i < header_idx) lines
+            @ (header_line [ "marketplaces"; name ]
+               :: List.map
+                    (fun (key, value) -> assignment_line key value "")
+                    entry_entries)
+            @ List.filteri (fun i _ -> i >= span_end) lines),
+            true )
+        else (text, false)
+    | _ -> (text, false)
+  in
+  let candidate =
+    if replaced_in_place then candidate
+    else
+      let candidate, _ = remove_table text [ "marketplaces"; name ] in
+      List.fold_left
+        (fun text (key, value) ->
+          fst (set_value text [ "marketplaces"; name; key ] value))
+        candidate entry_entries
+  in
   let state_ok =
-    match actual with
-    | Some (T.Table entry) ->
-        List.assoc_opt "source_type" entry = Some (T.String update.source_type)
-        && List.assoc_opt "source" entry = Some (T.String update.source)
-        && List.assoc_opt "auto_update" entry = intended_auto
-        && List.assoc_opt "ref" entry
-           = Option.map (fun r -> T.String r) update.ref_name
+    match (parsed_root_entries text, parsed_root_entries candidate) with
+    | Some before, Some after ->
+        let want = intended before in
+        List.map fst after = List.map fst want
+        && T.equal (T.Table after) (T.Table want)
+        &&
+        (match
+           ( List.assoc_opt "marketplaces" after,
+             List.assoc_opt "marketplaces" want )
+         with
+        | Some (T.Table got), Some (T.Table want_m) ->
+            List.map fst got = List.map fst want_m
+            &&
+            (match List.assoc_opt name got with
+            | Some (T.Table entry) ->
+                List.map fst entry = List.map fst entry_entries
+            | _ -> false)
+        | _ -> false)
     | _ -> false
   in
-  if state_ok then text
-  else
-    let entry =
-      T.Table
-        ((match keep_auto_update with
-          | Some v -> [ ("auto_update", v) ]
-          | None -> [])
-        @ [
-            ("source_type", T.String update.source_type);
-            ("source", T.String update.source);
-          ]
-        @ (match update.ref_name with
-           | Some r -> [ ("ref", T.String r) ]
-           | None -> [])
-        @
-        if update.sparse_paths = [] then []
-        else
-          [
-            ( "sparse_paths",
-              T.Array (List.map (fun s -> T.String s) update.sparse_paths) );
-          ])
-    in
-    fst (set_value text [ "marketplaces"; name ] entry)
+  if state_ok then candidate else reconstruct_document text intended
 
+(* record_user_marketplace: read-or-create, upsert,
+   create_dir_all(codex_home), plain fs::write (always writes,
+   follows a config symlink). *)
 let record_user_marketplace ~codex_home ~marketplace_name update =
-  let config_path = Filename.concat codex_home config_toml_file in
-  match read_or_create config_path with
-  | Error e -> Error e
-  | Ok raw ->
-      let text = upsert_marketplace_text raw marketplace_name update in
-      ensure_dir codex_home;
-      write_atomically config_path text;
-      Ok ()
+  with_io_errors (fun () ->
+      let config_path = Filename.concat codex_home config_toml_file in
+      match read_or_create config_path with
+      | Error e -> Error e
+      | Ok raw ->
+          let text = upsert_marketplace_text raw marketplace_name update in
+          ensure_dir codex_home;
+          write_plain config_path text;
+          Ok ())
 
+(* remove_marketplace: exact key wins; otherwise the first
+   ASCII-case-insensitive key in document order is reported as
+   Name_case_mismatch and nothing is removed; a non-table
+   [marketplaces] is Not_found; removing the last entry removes
+   [marketplaces] itself. *)
 let remove_marketplace_text text name =
   match get_value text [ "marketplaces" ] with
   | Some (T.Table entries) ->
       if List.mem_assoc name entries then
-        let text, _ = remove_table text [ "marketplaces"; name ] in
-        (* Inline [marketplaces = { ... }]: rewrite the table value
-           without the entry when section surgery left it in place. *)
-        let text =
-          match get_value text [ "marketplaces"; name ] with
-          | None -> text
+        let remaining = assoc_remove name entries in
+        let intended root =
+          if remaining = [] then assoc_remove "marketplaces" root
+          else
+            assoc_replace_or_append "marketplaces" (T.Table remaining)
+              root
+        in
+        let candidate, _ = remove_table text [ "marketplaces"; name ] in
+        let candidate =
+          match get_value candidate [ "marketplaces"; name ] with
+          | None -> candidate
           | Some _ ->
-              let remaining =
-                List.filter (fun (k, _) -> k <> name) entries
-              in
               if remaining = [] then
-                fst (remove_key text [ "marketplaces" ])
+                fst (remove_key candidate [ "marketplaces" ])
               else
-                fst (set_value text [ "marketplaces" ] (T.Table remaining))
+                fst
+                  (set_value candidate [ "marketplaces" ]
+                     (T.Table remaining))
         in
-        (* removing the last marketplace removes [marketplaces] *)
-        let text =
-          match get_value text [ "marketplaces" ] with
-          | Some (T.Table []) -> fst (remove_table text [ "marketplaces" ])
-          | _ -> text
+        let candidate =
+          match get_value candidate [ "marketplaces" ] with
+          | Some (T.Table []) ->
+              fst (remove_table candidate [ "marketplaces" ])
+          | _ -> candidate
         in
-        (text, Removed)
+        let state_ok =
+          match (parsed_root_entries text, parsed_root_entries candidate)
+          with
+          | Some before, Some after ->
+              let want = intended before in
+              List.map fst after = List.map fst want
+              && T.equal (T.Table after) (T.Table want)
+          | _ -> false
+        in
+        if state_ok then (candidate, Removed)
+        else (reconstruct_document text intended, Removed)
       else
         let mismatch =
           List.find_opt
@@ -1788,19 +2197,32 @@ let remove_marketplace_text text name =
         | None -> (text, Not_found))
   | _ -> (text, Not_found)
 
+(* remove_user_marketplace_config: a missing file is Not_found
+   without creating anything; only a Removed outcome writes
+   (create_dir_all + plain fs::write). *)
 let remove_user_marketplace_config ~codex_home ~marketplace_name =
-  let config_path = Filename.concat codex_home config_toml_file in
-  if not (Sys.file_exists config_path) then Ok Not_found
-  else
-    match read_or_create config_path with
-    | Error e -> Error e
-    | Ok raw ->
-        let text, outcome = remove_marketplace_text raw marketplace_name in
-        if outcome <> Removed then Ok outcome
-        else (
-          ensure_dir codex_home;
-          write_atomically config_path text;
-          Ok Removed)
+  with_io_errors (fun () ->
+      let config_path = Filename.concat codex_home config_toml_file in
+      match
+        (try
+           let fd = Unix.openfile config_path [ Unix.O_RDONLY ] 0 in
+           Unix.close fd;
+           `Exists
+         with Unix.Unix_error (Unix.ENOENT, _, _) -> `Missing)
+      with
+      | `Missing -> Ok Not_found
+      | `Exists -> (
+          match read_or_create config_path with
+          | Error e -> Error e
+          | Ok raw ->
+              let text, outcome =
+                remove_marketplace_text raw marketplace_name
+              in
+              if outcome <> Removed then Ok outcome
+              else (
+                ensure_dir codex_home;
+                write_plain config_path text;
+                Ok Removed)))
 
 let remove_user_marketplace ~codex_home ~marketplace_name =
   match remove_user_marketplace_config ~codex_home ~marketplace_name with
@@ -2078,74 +2500,32 @@ let ensure_no_inline_bearer_tokens servers_value =
       go servers
   | _ -> Ok ()
 
-(* Raw mcp_servers table from $CODEX_HOME/config.toml; typed decode is
-   Codex_config_mcp / Codex_config_toml_types.decode_mcp_server.  Missing
-   file or missing table => empty (upstream). *)
+(* load_global_mcp_servers (mcp_edit.rs), raw-table arm: a
+   missing file or missing [mcp_servers] reads empty; parse and
+   io errors propagate (NotFound only is empty); the bearer-token
+   gate runs before the typed decode, and a non-table
+   [mcp_servers] fails that decode as a BTreeMap
+   ("invalid type: ..., expected a map").  Typed per-server
+   decode is Codex_config_mcp /
+   Codex_config_toml_types.decode_mcp_server. *)
 let load_global_mcp_servers_raw ~codex_home =
   let config_path = Filename.concat codex_home config_toml_file in
-  if not (Sys.file_exists config_path) then Ok []
-  else
-    match read_or_create config_path with
-    | Error e -> Error e
-    | Ok raw -> (
-        match T.parse raw with
-        | Error e -> Error e.message
-        | Ok doc -> (
-            match T.get "mcp_servers" doc with
-            | None -> Ok []
-            | Some (T.Table entries as servers) -> (
-                match ensure_no_inline_bearer_tokens servers with
-                | Ok () -> Ok entries
-                | Error e -> Error e)
-            | Some _ -> Ok []))
-
-(* ---------- symlink write paths (utils/path-utils) ---------- *)
-
-type symlink_write_paths = { read_path : string option; write_path : string }
-
-(* resolve_symlink_write_paths: follow the symlink chain guarding
-   against cycles; on cycle / metadata error, read_path is None and
-   write_path is the original root. *)
-let resolve_symlink_write_paths path =
-  let root =
-    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
-    else path
-  in
-  let normalize p =
-    let parts = String.split_on_char '/' p in
-    let rec go acc = function
-      | [] -> List.rev acc
-      | ("" | ".") :: rest -> go acc rest
-      | ".." :: rest -> (
-          match acc with _ :: acc' -> go acc' rest | [] -> go acc rest)
-      | part :: rest -> go (part :: acc) rest
-    in
-    "/" ^ String.concat "/" (go [] parts)
-  in
-  let root = normalize root in
-  let rec loop visited current =
-    match Unix.lstat current with
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-        { read_path = Some current; write_path = current }
-    | exception Unix.Unix_error _ -> { read_path = None; write_path = root }
-    | stats ->
-        if stats.Unix.st_kind <> Unix.S_LNK then
-          { read_path = Some current; write_path = current }
-        else if List.mem current visited then
-          { read_path = None; write_path = root }
-        else
-          match Unix.readlink current with
-          | exception Unix.Unix_error _ ->
-              { read_path = None; write_path = root }
-          | target ->
-              let next =
-                if Filename.is_relative target then
-                  normalize (Filename.concat (Filename.dirname current) target)
-                else normalize target
-              in
-              loop (current :: visited) next
-  in
-  loop [] root
+  match read_or_create config_path with
+  | Error e -> Error e
+  | Ok raw -> (
+      match T.parse raw with
+      | Error e -> Error e.message
+      | Ok doc -> (
+          match T.get "mcp_servers" doc with
+          | None -> Ok []
+          | Some (T.Table entries as servers) -> (
+              match ensure_no_inline_bearer_tokens servers with
+              | Ok () -> Ok entries
+              | Error e -> Error e)
+          | Some other ->
+              Error
+                (Printf.sprintf "invalid type: %s, expected a map"
+                   (T.unexpected other))))
 
 (* ---------- core/src/config/edit.rs: ConfigEdit ---------- *)
 

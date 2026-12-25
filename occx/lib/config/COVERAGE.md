@@ -8773,3 +8773,106 @@ platform capture; the grapheme-extend and general-category
 tables are Unicode 15.1.0 while the Rust std tables track their
 own Unicode versions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 54 (2026-12-25)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(282 total).  No new file.
+
+Cluster: plugin_edit.rs + marketplace_edit.rs + mcp_edit.rs
+config write-back (previously shape pins over the generic TOML
+line editor).  Exact pins in three new checks (~82 assertion
+arms: fresh plugin entry quoted/bare/dotted key spelling, set
+always mutated with value decor spacing/comment preserved,
+non-boolean enabled replacement, scalar/array/inline [plugins]
+and entry conversion, array-of-tables ancestors as no-ops,
+dotted ancestor edit; clear last/inline/dotted/AoT-entry,
+explicit [plugins] header surviving empty, clear no-ops;
+file-level empty-edits-touch-nothing, nested-home creation,
+clear-missing creates nothing, set+clear batch writes the empty
+document, symlink and dangling-symlink write-through, parse
+error leaves the file, home-is-file create_dir_all failure;
+marketplace entry field order incl. empty ref / omitted empty
+sparse_paths, auto_update kept-first only for the same
+source_type+source and cloned at any type, sibling position and
+comments preserved on re-add, inline/scalar/AoT/dotted upsert
+state, paths_match_after_normalization canonicalize vs
+component-equality fallback (abs-vs-relative, nonexistent ..,
+leading ./, symlink and .. equivalence, "." vs cwd), local
+equivalent-path auto_update vs git spelling not normalized;
+remove last/inline/exact-over-case/first-ASCII-variant/
+ASCII-only folding/non-table/AoT/dotted, missing-file and
+mismatch write nothing, record nested-home + symlink
+write-through, parse/ENOTDIR propagation; mcp missing
+file/table, document-order entries, bearer gate first offender
+incl. quoted key, nested/env-var/case variants ungated,
+non-table [mcp_servers] BTreeMap decode wording for
+string/integer/sequence/boolean, ENOTDIR/EISDIR/parse
+propagation).
+
+Production fixes from the deepened pins (all in
+codex_toml_edit.ml):
+- set_plugin_enabled reported unmutated for a same-value set
+  (upstream always rewrites) and appended a duplicate section
+  over array-of-tables [plugins]/entry ancestors (upstream
+  ensure_table_for_write returns None there); clear_plugin
+  missed inline/dotted/AoT entries entirely.  Both bodies now
+  verify the intended parsed state (position/order included)
+  and fall back to value-level reconstruction for shapes the
+  line surgery cannot splice.
+- apply_user_plugin_config_edits wrote atomically over the
+  config path itself, replacing a symlink instead of writing
+  its target; it now goes through resolve_symlink_write_paths
+  (moved ahead of the plugin section) like core edit.
+- Single-line value replacement normalized key spelling and
+  spacing; it now preserves the original line prefix and the
+  value decor suffix (preserve_decor).
+- upsert_marketplace put auto_update last, moved a re-added
+  entry to the end of [marketplaces], and produced invalid or
+  stale text for scalar/AoT/dotted ancestors; the entry is now
+  rebuilt in upstream field order, replaced in place when a
+  section exists, and state-verified with reconstruction
+  fallback.  record/remove used atomic rename (replacing a
+  config symlink); upstream is plain fs::write, now followed.
+  remove_marketplace reported Removed for AoT/dotted entries
+  it had not actually removed.
+- paths_match_after_normalization was lexical ..-resolution
+  (absolute matched relative, nonexistent .. matched); it now
+  canonicalizes both sides with the Rust Path component
+  equality fallback, matching utils/path-utils.
+- load_global_mcp_servers_raw read a non-table [mcp_servers]
+  as empty; it now fails with the BTreeMap decode wording.
+  read_or_create treated every missing-looking path as empty
+  and leaked exceptions; only ENOENT is empty now, other io
+  errors propagate as "<strerror> (os error N)", ensure_dir
+  matches create_dir_all on an existing file, and
+  write_atomically creates its parent.
+
+ococ overlap registration (registration only, no linking):
+ococ's jsonc_edit/config_update carry opencode JSON config
+semantics (registered when the TOML editor was written); ococ
+has no plugin/marketplace/mcp config write-back.  Nothing
+verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 282, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered,
+0 blocked.
+Long tail, honestly: inline [plugins]/[marketplaces] documents
+keep inline rendering where upstream converts to section
+tables (parsed state and key order exact, rendering differs);
+the reconstruction fallback for dotted/AoT/scalar ancestors
+drops comments/formatting of the exotic shape; the WSL
+/mnt/<drive> lowering in paths_match_after_normalization stays
+with the injected-facts body in codex_config_path_utilities;
+toml parse-error wording is the config parser's, not a verified
+toml_edit probe; Windows symlink/verbatim-path arms are
+platform capture; async spawn_blocking panic wording
+("config persistence task panicked") has no synchronous
+counterpart here.

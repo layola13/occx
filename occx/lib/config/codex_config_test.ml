@@ -11261,5 +11261,565 @@ all "inv" (fun src -> err src = gateway_err)
                ~repo_root:None ~repo_root_canonical:None
              = None));
 
+  (* ---- round 54: plugin_edit / marketplace_edit / mcp_edit exact ---- *)
+  let edit_root =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "occx-config54-%d" (Unix.getpid ()))
+  in
+  (try Unix.mkdir edit_root 0o755 with Unix.Unix_error _ -> ());
+  let edit_home name =
+    let dir = Filename.concat edit_root name in
+    (try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ());
+    dir
+  in
+  let write_at path contents =
+    let oc = open_out_bin path in
+    output_string oc contents;
+    close_out oc
+  in
+  let read_at path =
+    let ic = open_in_bin path in
+    let contents = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    contents
+  in
+  let config_at home = Filename.concat home "config.toml" in
+  let valid_toml text =
+    match T.parse text with Ok _ -> true | Error _ -> false
+  in
+  check "round54 plugin_edit exact"
+    ((* fresh entry: quoted vs bare key spelling, exact rendering *)
+     Edit.set_plugin_enabled_text "" "demo@market" true
+     = ("[plugins.\"demo@market\"]\nenabled = true\n", true)
+     && Edit.set_plugin_enabled_text "" "demo" false
+        = ("[plugins.demo]\nenabled = false\n", true)
+     && Edit.set_plugin_enabled_text "" "a.b c" true
+        = ("[plugins.\"a.b c\"]\nenabled = true\n", true)
+     (* a set always mutates, even to the same value, and the
+        value decor (spacing + trailing comment) survives *)
+     && Edit.set_plugin_enabled_text
+          "[plugins.\"d@m\"]\nenabled    =    false # hi\nsource = \"/tmp/p\"\n"
+          "d@m" true
+        = ( "[plugins.\"d@m\"]\nenabled    =    true # hi\nsource = \"/tmp/p\"\n",
+            true )
+     && Edit.set_plugin_enabled_text "[plugins.\"d@m\"]\nenabled = true\n"
+          "d@m" true
+        = ("[plugins.\"d@m\"]\nenabled = true\n", true)
+     (* non-boolean enabled is replaced; sibling fields keep order *)
+     && (let text, mutated =
+           Edit.set_plugin_enabled_text
+             "[plugins.\"d@m\"]\nsource = \"/tmp/p\"\nenabled = \"yes\"\n"
+             "d@m" false
+         in
+         mutated
+         && Edit.get_value text [ "plugins"; "d@m" ]
+            = Some
+                (T.Table
+                   [
+                     ("source", T.String "/tmp/p");
+                     ("enabled", T.Boolean false);
+                   ]))
+     (* non-table [plugins] / entry values convert to tables *)
+     && (let text, mutated =
+           Edit.set_plugin_enabled_text "plugins = \"x\"\nmodel = \"a\"\n"
+             "d@m" true
+         in
+         mutated && valid_toml text
+         && Edit.get_value text [ "plugins"; "d@m"; "enabled" ]
+            = Some (T.Boolean true)
+         && Edit.get_value text [ "model" ] = Some (T.String "a"))
+     && (let text, mutated =
+           Edit.set_plugin_enabled_text "plugins = [{ name = \"x\" }]\n"
+             "d@m" true
+         in
+         mutated && valid_toml text
+         && Edit.get_value text [ "plugins"; "d@m"; "enabled" ]
+            = Some (T.Boolean true))
+     && (let text, mutated =
+           Edit.set_plugin_enabled_text "[plugins]\n\"d@m\" = \"x\"\n" "d@m"
+             true
+         in
+         mutated && valid_toml text
+         && Edit.get_value text [ "plugins"; "d@m"; "enabled" ]
+            = Some (T.Boolean true))
+     (* inline entry keeps its other fields *)
+     && (let text, mutated =
+           Edit.set_plugin_enabled_text
+             "[plugins]\n\"d@m\" = { source = \"/tmp/p\", enabled = false }\n"
+             "d@m" true
+         in
+         mutated
+         && Edit.get_value text [ "plugins"; "d@m" ]
+            = Some
+                (T.Table
+                   [
+                     ("source", T.String "/tmp/p");
+                     ("enabled", T.Boolean true);
+                   ]))
+     (* array-of-tables ancestors are not tables: no-op, no write *)
+     && Edit.set_plugin_enabled_text "[[plugins]]\nname = \"x\"\n" "d@m" true
+        = ("[[plugins]]\nname = \"x\"\n", false)
+     && Edit.set_plugin_enabled_text
+          "[[plugins.\"d@m\"]]\nenabled = false\n" "d@m" true
+        = ("[[plugins.\"d@m\"]]\nenabled = false\n", false)
+     (* dotted ancestor assignment edits in place *)
+     && Edit.set_plugin_enabled_text "plugins.\"d@m\".enabled = false\n"
+          "d@m" true
+        = ("plugins.\"d@m\".enabled = true\n", true)
+     (* clear: last plugin empties the document; other roots stay *)
+     && Edit.clear_plugin_text "[plugins.\"d@m\"]\nenabled = true\n" "d@m"
+        = ("", true)
+     && Edit.clear_plugin_text
+          "model = \"a\"\n\n[plugins.\"d@m\"]\nenabled = true\n" "d@m"
+        = ("model = \"a\"\n", true)
+     && (let text, mutated =
+           Edit.clear_plugin_text
+             "[plugins]\n\n[plugins.\"d@m\"]\nenabled = true\n" "d@m"
+         in
+         mutated && Edit.get_value text [ "plugins" ] = Some (T.Table []))
+     (* clear through inline / dotted / array-of-tables entry *)
+     && (let text, mutated =
+           Edit.clear_plugin_text
+             "plugins = { \"d@m\" = { enabled = true }, \"e@f\" = { enabled = false } }\n"
+             "d@m"
+         in
+         mutated
+         && Edit.get_value text [ "plugins" ]
+            = Some
+                (T.Table
+                   [
+                     ( "e@f",
+                       T.Table [ ("enabled", T.Boolean false) ] );
+                   ]))
+     && Edit.clear_plugin_text
+          "plugins = { \"d@m\" = { enabled = true } }\n" "d@m"
+        = ("", true)
+     && (let text, mutated =
+           Edit.clear_plugin_text
+             "plugins.\"d@m\".enabled = true\nmodel = \"a\"\n" "d@m"
+         in
+         mutated && Edit.get_value text [ "plugins" ] = None
+         && Edit.get_value text [ "model" ] = Some (T.String "a"))
+     && Edit.clear_plugin_text "[[plugins.\"d@m\"]]\nenabled = true\n"
+          "d@m"
+        = ("", true)
+     (* clear no-ops: missing entry, scalar / AoT [plugins] *)
+     && Edit.clear_plugin_text
+          "plugins = { \"e@f\" = { enabled = false } }\n" "d@m"
+        = ("plugins = { \"e@f\" = { enabled = false } }\n", false)
+     && Edit.clear_plugin_text "plugins = \"x\"\n" "d@m"
+        = ("plugins = \"x\"\n", false)
+     && Edit.clear_plugin_text "[[plugins]]\nname = \"x\"\n" "d@m"
+        = ("[[plugins]]\nname = \"x\"\n", false)
+     && Edit.clear_plugin_text "model = \"a\"\n" "d@m"
+        = ("model = \"a\"\n", false)
+     (* file level: empty edits touch nothing, even a bad config *)
+     && (let home = Filename.concat edit_root "plugin-empty" in
+         Edit.apply_user_plugin_config_edits ~codex_home:home [] = Ok ()
+         && not (Sys.file_exists home))
+     && (let home = edit_home "plugin-empty-bad" in
+         write_at (config_at home) "plugins = [\n";
+         Edit.apply_user_plugin_config_edits ~codex_home:home [] = Ok ()
+         && read_at (config_at home) = "plugins = [\n")
+     (* set creates a nested home; clear-missing creates no file *)
+     && (let home =
+           Filename.concat (edit_home "plugin-nested") "deep/home"
+         in
+         Edit.set_user_plugin_enabled ~codex_home:home
+           ~plugin_key:"demo@market" ~enabled:true
+         = Ok ()
+         && read_at (config_at home)
+            = "[plugins.\"demo@market\"]\nenabled = true\n")
+     && (let home = edit_home "plugin-clear-missing" in
+         Edit.clear_user_plugin ~codex_home:home ~plugin_key:"demo@market"
+         = Ok ()
+         && not (Sys.file_exists (config_at home)))
+     (* set then clear in one batch still writes (empty document) *)
+     && (let home = edit_home "plugin-batch" in
+         Edit.apply_user_plugin_config_edits ~codex_home:home
+           [
+             Edit.Set_enabled { plugin_key = "d@m"; enabled = true };
+             Edit.Clear { plugin_key = "d@m" };
+           ]
+         = Ok ()
+         && read_at (config_at home) = "")
+     (* a symlinked config is written through its target *)
+     && (let home = edit_home "plugin-symlink" in
+         let target = Filename.concat home "target.toml" in
+         write_at target "model = \"a\"\n";
+         Unix.symlink target (config_at home);
+         Edit.set_user_plugin_enabled ~codex_home:home ~plugin_key:"d@m"
+           ~enabled:true
+         = Ok ()
+         && (Unix.lstat (config_at home)).Unix.st_kind = Unix.S_LNK
+         && Edit.get_value (read_at target)
+              [ "plugins"; "d@m"; "enabled" ]
+            = Some (T.Boolean true))
+     (* a dangling symlink creates its target, link preserved *)
+     && (let home = edit_home "plugin-dangling" in
+         let target = Filename.concat home "target.toml" in
+         Unix.symlink target (config_at home);
+         Edit.set_user_plugin_enabled ~codex_home:home ~plugin_key:"d@m"
+           ~enabled:false
+         = Ok ()
+         && (Unix.lstat (config_at home)).Unix.st_kind = Unix.S_LNK
+         && read_at target = "[plugins.\"d@m\"]\nenabled = false\n")
+     (* parse error propagates and leaves the file untouched *)
+     && (let home = edit_home "plugin-parse-error" in
+         write_at (config_at home) "plugins = [\n";
+         (match
+            Edit.set_user_plugin_enabled ~codex_home:home
+              ~plugin_key:"d@m" ~enabled:true
+          with
+         | Error _ -> true
+         | Ok () -> false)
+         && read_at (config_at home) = "plugins = [\n")
+     (* a file where the home should be: resolve masks the
+        ENOTDIR (read_path None), then write_atomically's
+        create_dir_all(parent) fails on the existing file *)
+     && (let home = Filename.concat edit_root "plugin-home-file" in
+         write_at home "x";
+         Edit.set_user_plugin_enabled ~codex_home:home ~plugin_key:"d@m"
+           ~enabled:true
+         = Error "File exists (os error 17)"));
+  let upd source_type source ref_name sparse_paths =
+    { Edit.source_type; source; ref_name; sparse_paths }
+  in
+  check "round54 marketplace_edit exact"
+    ((* fresh entry exact rendering and field order *)
+     Edit.upsert_marketplace_text "" "team"
+       (upd "git" "https://e/t.git" (Some "main") [ "a"; "b c" ])
+     = "[marketplaces.team]\nsource_type = \"git\"\n\
+        source = \"https://e/t.git\"\nref = \"main\"\n\
+        sparse_paths = [\"a\", \"b c\"]\n"
+     (* empty ref is written; empty sparse_paths is omitted *)
+     && Edit.upsert_marketplace_text "" "team" (upd "git" "s" (Some "") [])
+        = "[marketplaces.team]\nsource_type = \"git\"\nsource = \"s\"\n\
+           ref = \"\"\n"
+     (* re-adding the same source keeps auto_update first and
+        drops every other existing field *)
+     && Edit.upsert_marketplace_text
+          "[marketplaces.team]\nsource_type = \"git\"\nsource = \"s\"\n\
+           auto_update = true\nlast_updated = \"x\"\nlast_revision = \"y\"\n"
+          "team" (upd "git" "s" None [])
+        = "[marketplaces.team]\nauto_update = true\n\
+           source_type = \"git\"\nsource = \"s\"\n"
+     (* a different source or source_type drops auto_update *)
+     && Edit.upsert_marketplace_text
+          "[marketplaces.team]\nsource_type = \"git\"\nsource = \"s\"\n\
+           auto_update = true\n"
+          "team" (upd "git" "s2" None [])
+        = "[marketplaces.team]\nsource_type = \"git\"\nsource = \"s2\"\n"
+     && Edit.upsert_marketplace_text
+          "[marketplaces.team]\nsource_type = \"git\"\nsource = \"s\"\n\
+           auto_update = true\n"
+          "team" (upd "local" "s" None [])
+        = "[marketplaces.team]\nsource_type = \"local\"\nsource = \"s\"\n"
+     (* auto_update is cloned whatever its type *)
+     && Edit.upsert_marketplace_text
+          "[marketplaces.team]\nsource_type = \"git\"\nsource = \"s\"\n\
+           auto_update = \"yes\"\n"
+          "team" (upd "git" "s" None [])
+        = "[marketplaces.team]\nauto_update = \"yes\"\n\
+           source_type = \"git\"\nsource = \"s\"\n"
+     (* position among siblings and surrounding comments survive *)
+     && Edit.upsert_marketplace_text
+          "# keep\n[marketplaces.aaa]\nsource_type = \"git\"\n\
+           source = \"a\"\n\n[marketplaces.team]\nsource_type = \"git\"\n\
+           source = \"s\"\n\n[marketplaces.zzz]\nsource_type = \"git\"\n\
+           source = \"z\"\n"
+          "team" (upd "git" "s" (Some "r") [])
+        = "# keep\n[marketplaces.aaa]\nsource_type = \"git\"\n\
+           source = \"a\"\n\n[marketplaces.team]\nsource_type = \"git\"\n\
+           source = \"s\"\nref = \"r\"\n\n[marketplaces.zzz]\n\
+           source_type = \"git\"\nsource = \"z\"\n"
+     (* inline / scalar / AoT / dotted shapes land in the
+        intended state with entry order exact *)
+     && (let text =
+           Edit.upsert_marketplace_text
+             "marketplaces = { team = { source_type = \"git\", source = \"s\", auto_update = false } }\n"
+             "team" (upd "git" "s" None [])
+         in
+         valid_toml text
+         && Edit.get_value text [ "marketplaces"; "team" ]
+            = Some
+                (T.Table
+                   [
+                     ("auto_update", T.Boolean false);
+                     ("source_type", T.String "git");
+                     ("source", T.String "s");
+                   ]))
+     && (let text =
+           Edit.upsert_marketplace_text "marketplaces = \"x\"\nmodel = \"a\"\n"
+             "team" (upd "git" "s" None [])
+         in
+         valid_toml text
+         && Edit.get_value text [ "marketplaces"; "team"; "source" ]
+            = Some (T.String "s")
+         && Edit.get_value text [ "model" ] = Some (T.String "a"))
+     && (let text =
+           Edit.upsert_marketplace_text "[[marketplaces]]\nname = \"x\"\n"
+             "team" (upd "git" "s" None [])
+         in
+         valid_toml text
+         && Edit.get_value text [ "marketplaces"; "team"; "source" ]
+            = Some (T.String "s"))
+     && (let text =
+           Edit.upsert_marketplace_text
+             "marketplaces.team.source_type = \"git\"\n\
+              marketplaces.team.source = \"s\"\n\
+              marketplaces.team.auto_update = true\n\
+              marketplaces.team.extra = 1\n"
+             "team" (upd "git" "s" None [])
+         in
+         valid_toml text
+         && Edit.get_value text [ "marketplaces"; "team" ]
+            = Some
+                (T.Table
+                   [
+                     ("auto_update", T.Boolean true);
+                     ("source_type", T.String "git");
+                     ("source", T.String "s");
+                   ]))
+     (* paths_match_after_normalization: canonicalize, then
+        component-equality fallback *)
+     && Edit.paths_match_after_normalization "missing54" "missing54"
+     && Edit.paths_match_after_normalization "missing54"
+          "missing54/."
+     && not (Edit.paths_match_after_normalization "/a/b" "a/b")
+     && not
+          (Edit.paths_match_after_normalization "/nonexist54/x/../y"
+             "/nonexist54/y")
+     && Edit.paths_match_after_normalization "/a/b/" "/a/b"
+     && Edit.paths_match_after_normalization "/a/./b" "/a/b"
+     && not (Edit.paths_match_after_normalization "./missing54" "missing54")
+     && not (Edit.paths_match_after_normalization "/A/b" "/a/b")
+     && Edit.paths_match_after_normalization "." (Sys.getcwd ())
+     && (let dir = edit_home "paths-match" in
+         let link = Filename.concat edit_root "paths-match-link" in
+         (try Unix.symlink dir link with Unix.Unix_error _ -> ());
+         Edit.paths_match_after_normalization link dir
+         && Edit.paths_match_after_normalization
+              (Filename.concat dir "../paths-match") dir)
+     (* local re-add keeps auto_update only for an equivalent
+        existing path; a git source spelling is not normalized *)
+     && (let dir = edit_home "mkt-local" in
+         let alias = Filename.concat dir "../mkt-local" in
+         let text =
+           Printf.sprintf
+             "[marketplaces.team]\nsource_type = \"local\"\n\
+              source = %S\nauto_update = true\n"
+             alias
+         in
+         Edit.get_value
+           (Edit.upsert_marketplace_text text "team"
+              (upd "local" dir None []))
+           [ "marketplaces"; "team"; "auto_update" ]
+         = Some (T.Boolean true))
+     && Edit.get_value
+          (Edit.upsert_marketplace_text
+             "[marketplaces.team]\nsource_type = \"git\"\n\
+              source = \"https://e/x/../y.git\"\nauto_update = true\n"
+             "team" (upd "git" "https://e/y.git" None []))
+          [ "marketplaces"; "team"; "auto_update" ]
+        = None
+     (* remove: last entry removes [marketplaces] too *)
+     && Edit.remove_marketplace_text
+          "[marketplaces.team]\nsource_type = \"git\"\nsource = \"s\"\n"
+          "team"
+        = ("", Edit.Removed)
+     && Edit.remove_marketplace_text
+          "marketplaces = { team = { source_type = \"git\" } }\n" "team"
+        = ("", Edit.Removed)
+     && (let text, outcome =
+           Edit.remove_marketplace_text
+             "marketplaces = { team = { source_type = \"git\" }, other = { source_type = \"local\" } }\n"
+             "team"
+         in
+         outcome = Edit.Removed
+         && Edit.get_value text [ "marketplaces" ]
+            = Some
+                (T.Table
+                   [
+                     ( "other",
+                       T.Table [ ("source_type", T.String "local") ] );
+                   ]))
+     (* exact key wins over a case variant; otherwise the first
+        ASCII case variant in document order is reported *)
+     && (let text, outcome =
+           Edit.remove_marketplace_text
+             "[marketplaces.Team]\nsource_type = \"git\"\n\
+              [marketplaces.team]\nsource_type = \"git\"\n"
+             "team"
+         in
+         outcome = Edit.Removed
+         && Edit.get_value text [ "marketplaces"; "Team" ] <> None
+         && Edit.get_value text [ "marketplaces"; "team" ] = None)
+     && Edit.remove_marketplace_text
+          "[marketplaces.TEAM]\nsource_type = \"git\"\n\
+           [marketplaces.Team]\nsource_type = \"git\"\n"
+          "team"
+        = ( "[marketplaces.TEAM]\nsource_type = \"git\"\n\
+             [marketplaces.Team]\nsource_type = \"git\"\n",
+            Edit.Name_case_mismatch { configured_name = "TEAM" } )
+     (* case folding is ASCII only *)
+     && snd
+          (Edit.remove_marketplace_text
+             "[marketplaces.\"\xc3\x89quipe\"]\nsource_type = \"git\"\n"
+             "\xc3\xa9quipe")
+        = Edit.Not_found
+     && Edit.remove_marketplace_text "marketplaces = \"x\"\n" "team"
+        = ("marketplaces = \"x\"\n", Edit.Not_found)
+     && Edit.remove_marketplace_text "model = \"a\"\n" "team"
+        = ("model = \"a\"\n", Edit.Not_found)
+     (* AoT / dotted entries really are removed *)
+     && Edit.remove_marketplace_text
+          "[[marketplaces.team]]\nsource_type = \"git\"\n" "team"
+        = ("", Edit.Removed)
+     && (let text, outcome =
+           Edit.remove_marketplace_text
+             "marketplaces.team.source_type = \"git\"\nmodel = \"a\"\n"
+             "team"
+         in
+         outcome = Edit.Removed
+         && Edit.get_value text [ "marketplaces" ] = None
+         && Edit.get_value text [ "model" ] = Some (T.String "a"))
+     (* file level: missing file / mismatch write nothing *)
+     && (let home = Filename.concat edit_root "mkt-missing" in
+         Edit.remove_user_marketplace_config ~codex_home:home
+           ~marketplace_name:"team"
+         = Ok Edit.Not_found
+         && not (Sys.file_exists home)
+         && Edit.remove_user_marketplace ~codex_home:home
+              ~marketplace_name:"team"
+            = Ok false)
+     && (let home = edit_home "mkt-mismatch" in
+         write_at (config_at home)
+           "[marketplaces.team]\nsource_type = \"git\"\nsource = \"s\"\n";
+         Edit.remove_user_marketplace_config ~codex_home:home
+           ~marketplace_name:"Team"
+         = Ok (Edit.Name_case_mismatch { configured_name = "team" })
+         && read_at (config_at home)
+            = "[marketplaces.team]\nsource_type = \"git\"\nsource = \"s\"\n")
+     (* record creates a nested home and always writes;
+        remove's bool wrapper reports the removal *)
+     && (let home = Filename.concat (edit_home "mkt-nested") "deep/home" in
+         Edit.record_user_marketplace ~codex_home:home
+           ~marketplace_name:"team" (upd "git" "s" None [])
+         = Ok ()
+         && read_at (config_at home)
+            = "[marketplaces.team]\nsource_type = \"git\"\nsource = \"s\"\n"
+         && Edit.remove_user_marketplace ~codex_home:home
+              ~marketplace_name:"team"
+            = Ok true
+         && read_at (config_at home) = "")
+     (* record / remove write through a config symlink (fs::write) *)
+     && (let home = edit_home "mkt-symlink" in
+         let target = Filename.concat home "target.toml" in
+         write_at target "model = \"a\"\n";
+         Unix.symlink target (config_at home);
+         Edit.record_user_marketplace ~codex_home:home
+           ~marketplace_name:"team" (upd "git" "s" None [])
+         = Ok ()
+         && (Unix.lstat (config_at home)).Unix.st_kind = Unix.S_LNK
+         && Edit.get_value (read_at target)
+              [ "marketplaces"; "team"; "source" ]
+            = Some (T.String "s")
+         && Edit.remove_user_marketplace ~codex_home:home
+              ~marketplace_name:"team"
+            = Ok true
+         && (Unix.lstat (config_at home)).Unix.st_kind = Unix.S_LNK
+         && Edit.get_value (read_at target) [ "marketplaces" ] = None)
+     (* parse error / home-is-file propagate, nothing written *)
+     && (let home = edit_home "mkt-parse-error" in
+         write_at (config_at home) "marketplaces = [\n";
+         (match
+            Edit.record_user_marketplace ~codex_home:home
+              ~marketplace_name:"team" (upd "git" "s" None [])
+          with
+         | Error _ -> true
+         | Ok () -> false)
+         && read_at (config_at home) = "marketplaces = [\n")
+     && (let home = Filename.concat edit_root "mkt-home-file" in
+         write_at home "x";
+         Edit.record_user_marketplace ~codex_home:home
+           ~marketplace_name:"team" (upd "git" "s" None [])
+         = Error "Not a directory (os error 20)"
+         && Edit.remove_user_marketplace_config ~codex_home:home
+              ~marketplace_name:"team"
+            = Error "Not a directory (os error 20)"));
+  check "round54 mcp_edit exact"
+    ((* missing file / missing table read empty *)
+     Edit.load_global_mcp_servers_raw
+       ~codex_home:(Filename.concat edit_root "mcp-missing")
+     = Ok []
+     && (let home = edit_home "mcp-no-table" in
+         write_at (config_at home) "model = \"a\"\n";
+         Edit.load_global_mcp_servers_raw ~codex_home:home = Ok [])
+     (* entries keep document order *)
+     && (let home = edit_home "mcp-order" in
+         write_at (config_at home)
+           "[mcp_servers.zeta]\ncommand = \"z\"\n\
+            [mcp_servers.alpha]\ncommand = \"a\"\n";
+         match Edit.load_global_mcp_servers_raw ~codex_home:home with
+         | Ok entries -> List.map fst entries = [ "zeta"; "alpha" ]
+         | Error _ -> false)
+     (* the bearer gate reports the first offender in document
+        order, quoted keys included *)
+     && (let home = edit_home "mcp-bearer-order" in
+         write_at (config_at home)
+           "[mcp_servers.b]\n\"bearer_token\" = \"y\"\n\
+            [mcp_servers.a]\nbearer_token = \"x\"\n";
+         Edit.load_global_mcp_servers_raw ~codex_home:home
+         = Error
+             "mcp_servers.b uses unsupported `bearer_token`; set \
+              `bearer_token_env_var`.")
+     (* nested / env-var / differently-cased keys are not gated *)
+     && (let home = edit_home "mcp-bearer-nested" in
+         write_at (config_at home)
+           "[mcp_servers.a]\nbearer_token_env_var = \"TOK\"\n\
+            Bearer_Token = \"x\"\n[mcp_servers.a.env]\n\
+            bearer_token = \"nested\"\n";
+         match Edit.load_global_mcp_servers_raw ~codex_home:home with
+         | Ok [ ("a", _) ] -> true
+         | _ -> false)
+     (* the gate itself: non-table value / non-table server pass *)
+     && Edit.ensure_no_inline_bearer_tokens (T.String "x") = Ok ()
+     && Edit.ensure_no_inline_bearer_tokens
+          (T.Table [ ("a", T.String "x") ])
+        = Ok ()
+     (* a non-table [mcp_servers] fails the BTreeMap decode *)
+     && (let home = edit_home "mcp-string" in
+         write_at (config_at home) "mcp_servers = \"x\"\n";
+         Edit.load_global_mcp_servers_raw ~codex_home:home
+         = Error "invalid type: string \"x\", expected a map")
+     && (let home = edit_home "mcp-int" in
+         write_at (config_at home) "mcp_servers = 7\n";
+         Edit.load_global_mcp_servers_raw ~codex_home:home
+         = Error "invalid type: integer `7`, expected a map")
+     && (let home = edit_home "mcp-array" in
+         write_at (config_at home) "mcp_servers = []\n";
+         Edit.load_global_mcp_servers_raw ~codex_home:home
+         = Error "invalid type: sequence, expected a map")
+     && (let home = edit_home "mcp-bool" in
+         write_at (config_at home) "mcp_servers = true\n";
+         Edit.load_global_mcp_servers_raw ~codex_home:home
+         = Error "invalid type: boolean `true`, expected a map")
+     (* io errors propagate: ENOTDIR home, EISDIR config *)
+     && (let home = Filename.concat edit_root "mcp-home-file" in
+         write_at home "x";
+         Edit.load_global_mcp_servers_raw ~codex_home:home
+         = Error "Not a directory (os error 20)")
+     && (let home = edit_home "mcp-config-dir" in
+         Unix.mkdir (config_at home) 0o755;
+         Edit.load_global_mcp_servers_raw ~codex_home:home
+         = Error "Is a directory (os error 21)")
+     (* parse error propagates *)
+     && (let home = edit_home "mcp-parse-error" in
+         write_at (config_at home) "mcp_servers = [\n";
+         match Edit.load_global_mcp_servers_raw ~codex_home:home with
+         | Error _ -> true
+         | Ok _ -> false));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
