@@ -19360,6 +19360,216 @@ let () =
          | Ok _ -> false))
 
 
+module Body62 = Codex_tools.Codex_body_let_await_plain_call_semantics
+module Body62_core =
+  Codex_tools.Codex_core_body_let_await_plain_call_semantics
+module Body62_mcp =
+  Codex_tools.Codex_mcp_body_let_await_plain_call_semantics
+module Body62_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_await_plain_call_semantics
+module Body62_tools =
+  Codex_tools.Codex_tools_body_let_await_plain_call_semantics
+
+let body62_all =
+  Body62_core.all_occurrences @ Body62_mcp.all_occurrences
+  @ Body62_rmcp.all_occurrences @ Body62_tools.all_occurrences
+
+let () =
+  check "body62 await plain-call let bodied occurrences total 633"
+    (Body62_core.bodied_occurrences + Body62_mcp.bodied_occurrences
+     + Body62_rmcp.bodied_occurrences
+     + Body62_tools.bodied_occurrences = 633
+     && List.length body62_all = 633
+     && List.length Body62_core.all_occurrences = 159
+     && List.length Body62_mcp.all_occurrences = 81
+     && List.length Body62_rmcp.all_occurrences = 215
+     && List.length Body62_tools.all_occurrences = 178
+     && Body62.count_pattern_kind "ident" body62_all = 633
+     && Body62.count_await_kind "plain-call" body62_all = 633
+     && Body62.count_pattern_kind_agree body62_all = 633
+     && Body62.count_await_kind_agree body62_all = 633
+     && Body62.count_await_plain_call body62_all = 633);
+  check "body62 context terminator fallible totals"
+    (Body62.count_context "after-semicolon" body62_all = 460
+     && Body62.count_context "block-head" body62_all = 158
+     && Body62.count_context "after-close-brace" body62_all = 15
+     && Body62.count_terminator "semicolon" body62_all = 633
+     && Body62.count_fallible body62_all = 299
+     && Body62.count_where
+          (fun o -> Body62.try_suffix_count o = 2)
+          body62_all
+        = 1
+     && Body62.count_mutable body62_all = 0);
+  check "body62 scan totals"
+    (Body62.count_test_source body62_all = 554
+     && Body62.count_single_line body62_all = 335
+     && Body62.count_receiver_leaf "execute" body62_all = 79
+     && Body62.count_receiver_leaf "create_client" body62_all = 69
+     && Body62.count_receiver_leaf "probe" body62_all = 43
+     && Body62.count_receiver_leaf "probe_with" body62_all = 39
+     && Body62.count_receiver_leaf "test_runtime" body62_all = 27
+     && Body62.count_plain_call body62_all = 633
+     && Body62.count_method_call body62_all = 0
+     && Body62.count_path_call body62_all = 0
+     && Body62.count_place body62_all = 0
+     && Body62.count_client_mint body62_all = 82
+     && Body62.count_probe body62_all = 82
+     && Body62.count_closure_argument body62_all = 117);
+  check "body62 argument count totals"
+    (Body62.count_argument_count 0 body62_all = 43
+     && Body62.count_argument_count 1 body62_all = 202
+     && Body62.count_argument_count 2 body62_all = 202
+     && Body62.count_argument_count 3 body62_all = 131
+     && Body62.count_where
+          (fun o -> Body62.argument_count o >= 4)
+          body62_all
+        = 55);
+  check "body62 client mint semantics"
+    (match
+       Body62.find ~source:"rmcp-client/tests/mcp_2026_discovery.rs"
+         ~line:239 Body62_rmcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let client = create_client(&server, \
+            McpProtocolMode::V20260728).await?;"
+         && Body62.binding_name occ = "client"
+         && Body62.is_plain_call occ
+         && Body62.is_client_mint occ
+         && Body62.receiver_leaf occ = "create_client"
+         && Body62.argument_count occ = 2
+         && Body62.is_fallible occ
+         && Body62.run ~check:Body62.is_await_plain_call occ
+     | None -> false);
+  check "body62 production free-function semantics"
+    ((match
+        Body62.find ~source:"apply-patch/src/invocation.rs" ~line:245
+          Body62_tools.all_occurrences
+      with
+      | Some occ ->
+          occ.text
+          = "let start = checked_directory(cwd.clone(), fs, \
+             sandbox).await?;"
+          && Body62.binding_name occ = "start"
+          && Body62.receiver_leaf occ = "checked_directory"
+          && Body62.argument_count occ = 3
+          && Body62.is_fallible occ
+          && not (Body62.is_test_source occ)
+      | None -> false)
+     && (match
+           Body62.find ~source:"git-utils/src/info.rs" ~line:330
+             Body62_tools.all_occurrences
+         with
+         | Some occ ->
+             occ.text = "let remotes = get_git_remotes(cwd).await?;"
+             && Body62.argument_count occ = 1
+         | None -> false)
+     && (match
+           Body62.find ~source:"code-mode-host/src/grpc_transport.rs"
+             ~line:28 Body62_tools.all_occurrences
+         with
+         | Some occ ->
+             Body62.receiver_leaf occ = "bind_tcp_listener"
+             && Body62.is_fallible occ
+         | None -> false));
+  check "body62 closure argument and double-try semantics"
+    ((match
+        Body62.find ~source:"codex-mcp/src/binding_clients.rs"
+          ~line:118 Body62_mcp.all_occurrences
+      with
+      | Some occ ->
+          Body62.receiver_leaf occ = "collect_paginated"
+          && Body62.has_closure_argument occ
+          && Body62.argument_count occ = 3
+      | None -> false)
+     && (match
+           Body62.find
+             ~source:
+               "rmcp-client/src/user_verification_cancellation_tests.rs"
+             ~line:485 Body62_rmcp.all_occurrences
+         with
+         | Some occ ->
+             Body62.receiver_leaf occ = "timeout"
+             && Body62.try_suffix_count occ = 2
+             && Body62.argument_count occ = 2
+         | None -> false));
+  check "body62 span totals"
+    (List.fold_left (fun acc o -> acc + Body62.span_lines o) 0 body62_all
+     = 3376
+     && List.fold_left
+          (fun acc o -> max acc (Body62.span_lines o))
+          0 body62_all
+        = 58);
+  (* Negative probes: the plain-call await shape must actually
+     constrain -- a tuple await pattern (round 61), a [mut] await
+     binding, a method-call receiver, a path-call receiver, a
+     place receiver, a synchronous plain call and an await buried
+     inside the initializer are not this family; a parenthesised
+     message inside the awaited call must not move the receiver
+     boundary. *)
+  check "body62 negative probe shape rejected"
+    (let probe text =
+       { Body62.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; await_kind = "plain-call";
+         context = "block-head"; terminator = "semicolon"; text }
+     in
+     not
+       (Body62.is_await_plain_call
+          (probe "let (session, turn) = make_session().await;"))
+     && not
+          (Body62.is_await_plain_call
+             (probe "let mut guard = lock().await;"))
+     && not
+          (Body62.is_await_plain_call
+             (probe "let client = factory.create().await;"))
+     && not
+          (Body62.is_await_plain_call
+             (probe "let client = Client::connect().await?;"))
+     && not
+          (Body62.is_await_plain_call
+             (probe "let tools = list.await?;"))
+     && not
+          (Body62.is_await_plain_call
+             (probe "let client = create_client(&server);"))
+     && not
+          (Body62.is_await_plain_call
+             (probe
+                "let client = create_client(&server).await.expect(\"c\");"))
+     && not
+          (Body62.is_await_plain_call
+             (probe "let Some(client) = next().await else { return };"))
+     && Body62.is_await_plain_call
+          (probe "let client = create_client(&server).await?;")
+     && Body62.is_await_plain_call
+          (probe "let reason = timeout(dur, fut).await??;")
+     && Body62.await_kind
+          (probe "let x = fetch(\"a ) b\").await?;")
+        = "plain-call"
+     && Body62.receiver_leaf
+          (probe "let x = fetch(\"a ) b\").await?;")
+        = "fetch"
+     && Body62.argument_count
+          (probe "let x = fetch(\"a, b\", c,).await;")
+        = 2);
+  (* The fallible plain call is awaited before the name binds, as
+     [start = checked_directory(..).await?] does: the production
+     directory check likewise yields its value only on success,
+     and a missing directory is an error before [start] exists. *)
+  check "body62 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body62-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

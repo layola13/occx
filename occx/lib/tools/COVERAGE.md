@@ -1,5 +1,121 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 62 (2026-12-26, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, literal-value let bindings 476 round 52, plain place-
+expression let bindings 495 round 53, panic-variant extraction let
+bindings 517 round 54, error-supplying combinator let bindings 501
+round 55, value-combinator let bindings 486 round 56, zero-argument
+associated-constructor let bindings 603 round 57, argument-carrying
+associated-constructor let bindings 562 round 58, single-binding zero-
+argument associated-factory let bindings 517 round 59, remaining zero-
+argument call let bindings 525 round 60, non-plain-pattern await let
+bindings 504 round 61, 47,762 remaining); this round bodies the next
+coherent family, the plain-identifier await let bindings whose awaited
+receiver is a plain in-scope call -- [let x = <callee>(<args>).await;]
+and its fallible twin [.await?;], 633 occurrences.  Masked census as in
+round 30 (string/comment/char-literal masked for detection, original
+text kept for verbatim excerpts; 636 files, reproducing round 30's
+[let] 21,822 within one occurrence as a census check); if-let /
+while-let / let-chain heads and let-else forms excluded from this
+family as in earlier rounds.  The census finds 1,542 plain-identifier
+await bindings, of which 152 were already bodied under earlier
+partitions (discard [_]/[_x], self-receiver, conversion constructors)
+and are not deducted twice, leaving 1,390 fresh: plain-call receiver
+633 (this round), method-call 384, path-call 335, place 37 and one
+parenthesised-callee form, which stay in the [let] remainder as later
+families.  A plain-call await let occurrence is a [let] statement
+binding one plain identifier (not [_]/[_x], not [mut], no type
+ascription) whose whole initializer, after stripping trailing [?]s,
+ends in [.await] over a call whose callee is a bare in-scope
+identifier: 633 in all, none of them already bodied in rounds 40-61
+(checked by source and line against every earlier registry), so this
+round bodies all 633 and no occurrence is deducted twice.  Fallible
+299 (one double [??], the [timeout(..).await??] in rmcp
+user-verification cancellation tests), infallible 334.  Bound names
+led by [client] 93, [response] 49, [plan] 43, [actual] 36, [runtime]
+36, [result] 31; callees led by [execute] 79, [create_client] 69,
+[probe] 43, [probe_with] 39, [test_runtime] 27, [server] 17.
+Argument counts: 0 in 43, 1 in 202, 2 in 202, 3 in 131, 4 or more in
+55 (longest 9); 117 pass a closure or [async move] block argument (the
+[collect_paginated] fetch closures).  Test-file 554, production-file
+79; 10 of 18 crates carry any: rmcp-client 215, core/tools 131,
+codex-mcp 81, code-mode-host 54, code-mode-runtime 40, git-utils 35,
+ext/goal 32, core/unified_exec 28, apply-patch 10, file-watcher 6,
+code-mode 1.  Contexts: after [;] 460, block head after [{] 158, after
+[}] 15.  Terminator [;] throughout; 335 single-line, spans total 3,376
+lines, longest 58 (the codex-mcp [collect_paginated_with_limit]
+tools/list fetch).  This round bodies all 633 semantic 1:1 (source,
+line, end_line, pattern_kind, await_kind, context, terminator, binding
+text verbatim with whitespace outside string literals collapsed and
+comments dropped, since collapsing would let a line comment swallow
+the following code; shared core
+codex_body_let_await_plain_call_semantics.ml (522) derives [pattern] /
+[binding_name] / [initializer_text], [pattern_kind] and [await_kind]
+(agreeing with every registry field), [receiver_text] /
+[receiver_leaf] / [argument_count] / [is_await_plain_call] /
+[is_fallible] / [try_suffix_count] / [has_closure_argument] and the
+kind predicates on the bodied text, with string literals masked before
+any bracket scan; host effects via run's check callback):
+
+- codex_core_body_let_await_plain_call_semantics.ml (1211): core 159
+  (core/tools 131, core/unified_exec 28).
+
+- codex_mcp_body_let_await_plain_call_semantics.ml (501): codex-mcp 81.
+
+- codex_rmcp_client_body_let_await_plain_call_semantics.ml (1170):
+  rmcp-client 215.
+
+- codex_tools_body_let_await_plain_call_semantics.ml (1029): remaining
+  crates 178 (apply-patch 10, code-mode 1, code-mode-host 54,
+  code-mode-runtime 40, ext/goal 32, file-watcher 6, git-utils 35).
+
+Recount after this round: remaining plain-identifier plain-call await
+[let x = <callee>(<args>).await;] absent 0 of 633; body primary-lens
+remaining 47,129 of 64,250 registered by lens (let 9,976, macro
+11,181, if 4,867, match 1,502, for-loop 1,233, while 117, loop 101,
+return 0, break 0, continue 0, [?] 5,795, [.await] 6,995, async block
+302, closure approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned expression-statement layer from
+round 30.  Note the macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps in earlier rounds,
+not subtracted, since this census registers occurrences, not renamed-
+body equivalence; likewise the inner [let]/[match]/[.await]/[?] and
+other occurrences inside these 633 binding texts stay in their own
+lens remainders, and the 757 fresh plain-identifier await bindings
+with method/path/place/parenthesised receivers stay in the [let]
+remainder as their own later families.  Sampled await decisions
+(rmcp [client = create_client(&server, ..).await?] in
+mcp_2026_discovery.rs, apply-patch [start =
+checked_directory(..).await?] in invocation.rs, git-utils [remotes =
+get_git_remotes(cwd).await?] in info.rs, code-mode-host [listener =
+bind_tcp_listener(..).await?] in grpc_transport.rs) match the bodied
+texts; no production deviation found this round.  Negative probes
+added: a tuple await pattern, a [mut] await binding, method/path/place
+receivers, a synchronous plain call, an await buried inside the
+initializer and a let-else await form are rejected by
+[is_await_plain_call], a parenthesised message inside the awaited call
+does not move the receiver boundary, a trailing comma does not mint an
+extra argument, and the production [checked_directory] yields its
+value only on success, with a missing directory an error before the
+name is bound.  ococ overlap: OCaml [let x = f ()] binds a
+synchronously produced value with no [.await] suspension point or
+harness-minting convention; registered only, no replacement.  Selftest
++10 checks added (1,854 total).
+
 Completeness deepening round 61 (2026-12-26, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
