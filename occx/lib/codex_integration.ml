@@ -83,6 +83,9 @@ module Appserver_host = Codex_appserver.Codex_appserver_daemon_transport_wiring
 module Appserver_core_adapter =
   Codex_appserver.Codex_appserver_core_turn_adapter
 
+module Appserver_approval_channel =
+  Codex_appserver.Codex_appserver_client_approval_channel
+
 module Sandbox_execpolicy_check =
   Codex_sandbox.Codex_execpolicy_check_command
 

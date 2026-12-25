@@ -139,7 +139,7 @@ let () =
   let amend_session = P.create_session ~codex_home:home () in
   check "probe amendment approves"
     (P.gate
-       ~ask:(fun ~cmd:_ ~prefix:_ -> P.Amendment)
+       ~ask:(fun ~cmd:_ ~prefix:_ -> P.Amendment [])
        amend_session ~approval:Cfg.Unless_trusted ~cmd:"git status"
        ~cwd:"/work" ~tty:false ~sandbox_permissions:"use_default"
        ~additional_permissions:"" ~escalated:false ~prefix:[ "git" ]
@@ -166,4 +166,84 @@ let () =
        ~cwd:"/work" ~tty:false ~sandbox_permissions:"use_default"
        ~additional_permissions:"" ~escalated:false ~prefix:[ "git" ]
      = Ok ());
+  (* Sandbox approval channel scan: decline blocks the command
+     but not the turn; cancel aborts the turn (later gated
+     actions refuse until begin_turn); a client-returned
+     amendment prefix is what persists. *)
+  let decline_session = P.create_session () in
+  check "negative probe decline blocks command"
+    (match
+       P.gate
+         ~ask:(fun ~cmd:_ ~prefix:_ -> P.Reject)
+         decline_session ~approval:Cfg.Unless_trusted
+         ~cmd:"rm x" ~cwd:"/work" ~tty:false
+         ~sandbox_permissions:"use_default" ~additional_permissions:""
+         ~escalated:false ~prefix:[ "rm" ]
+     with
+     | Error msg -> msg = P.denied_feedback
+     | Ok () -> false);
+  check "probe decline does not poison later ask"
+    (P.gate
+       ~ask:(fun ~cmd:_ ~prefix:_ -> P.Once)
+       decline_session ~approval:Cfg.Unless_trusted ~cmd:"rm x"
+       ~cwd:"/work" ~tty:false ~sandbox_permissions:"use_default"
+       ~additional_permissions:"" ~escalated:false ~prefix:[ "rm" ]
+     = Ok ());
+  let abort_session = P.create_session () in
+  check "negative probe cancel aborts"
+    (match
+       P.gate
+         ~ask:(fun ~cmd:_ ~prefix:_ -> P.Abort)
+         abort_session ~approval:Cfg.Unless_trusted ~cmd:"rm x"
+         ~cwd:"/work" ~tty:false ~sandbox_permissions:"use_default"
+         ~additional_permissions:"" ~escalated:false ~prefix:[ "rm" ]
+     with
+     | Error msg -> msg = P.abort_feedback
+     | Ok () -> false);
+  check "negative probe aborted turn refuses later command"
+    (match
+       P.gate
+         ~ask:(fun ~cmd:_ ~prefix:_ -> P.Once)
+         abort_session ~approval:Cfg.Never ~cmd:"ls" ~cwd:"/work"
+         ~tty:false ~sandbox_permissions:"use_default"
+         ~additional_permissions:"" ~escalated:false ~prefix:[ "ls" ]
+     with
+     | Error _ -> true
+     | Ok () -> false);
+  P.begin_turn abort_session;
+  check "probe next turn after abort runs again"
+    (P.gate
+       ~ask:(fun ~cmd:_ ~prefix:_ -> P.Once)
+       abort_session ~approval:Cfg.Unless_trusted ~cmd:"ls"
+       ~cwd:"/work" ~tty:false ~sandbox_permissions:"use_default"
+       ~additional_permissions:"" ~escalated:false ~prefix:[ "ls" ]
+     = Ok ());
+  let client_amend_session = P.create_session () in
+  check "probe client amendment approves"
+    (P.gate
+       ~ask:(fun ~cmd:_ ~prefix:_ -> P.Amendment [ "cargo"; "test" ])
+       client_amend_session ~approval:Cfg.Unless_trusted
+       ~cmd:"cargo test --lib" ~cwd:"/work" ~tty:false
+       ~sandbox_permissions:"use_default" ~additional_permissions:""
+       ~escalated:false ~prefix:[ "cargo" ]
+     = Ok ());
+  check "probe client amendment prefix, not proposed, skips ask"
+    (P.gate
+       ~ask:(fun ~cmd:_ ~prefix:_ -> P.Reject)
+       client_amend_session ~approval:Cfg.Unless_trusted
+       ~cmd:"cargo test --doc" ~cwd:"/work" ~tty:false
+       ~sandbox_permissions:"use_default" ~additional_permissions:""
+       ~escalated:false ~prefix:[ "cargo" ]
+     = Ok ()
+     && (match
+           P.gate
+             ~ask:(fun ~cmd:_ ~prefix:_ -> P.Reject)
+             client_amend_session ~approval:Cfg.Unless_trusted
+             ~cmd:"cargo build" ~cwd:"/work" ~tty:false
+             ~sandbox_permissions:"use_default"
+             ~additional_permissions:"" ~escalated:false
+             ~prefix:[ "cargo" ]
+         with
+         | Error _ -> true
+         | Ok () -> false));
   if !failures > 0 then exit 1

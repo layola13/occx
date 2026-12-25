@@ -2293,7 +2293,60 @@ let handle_turn_start session id params =
                        | None -> J.Object []))
                     ~default:""));
           ]
+      | Some _thread
+        when (match params with
+              | Some json ->
+                  J.find "permissions" json <> None
+                  && J.find "permissions" json <> Some J.Null
+                  && J.find "sandboxPolicy" json <> None
+                  && J.find "sandboxPolicy" json <> Some J.Null
+              | None -> false) ->
+          (* build_thread_settings_overrides conflict, verbatim *)
+          [
+            respond_error id
+              (R.invalid_request
+                 "`permissions` cannot be combined with \
+                  `sandboxPolicy`");
+          ]
       | Some thread ->
+          (* turn/start thread-settings overrides are sticky
+             upstream (Op::ThreadSettings before the turn):
+             cwd/approvalPolicy/approvalsReviewer/sandboxPolicy/
+             permissions land on the thread record so execution
+             (core hook) and later turns see them. *)
+          (match params with
+          | Some raw ->
+              (match J.string_field "cwd" raw with
+              | Some cwd -> thread.Store.cwd <- cwd
+              | None -> ());
+              (match J.find "approvalPolicy" raw with
+              | Some (J.String _ as policy) ->
+                  thread.Store.approval_policy <- policy
+              | Some (J.Object _ as policy) ->
+                  thread.Store.approval_policy <- policy
+              | _ -> ());
+              (match J.string_field "approvalsReviewer" raw with
+              | Some reviewer ->
+                  thread.Store.approvals_reviewer <- reviewer
+              | None -> ());
+              (match J.find "sandboxPolicy" raw with
+              | Some (J.Object _ as policy) ->
+                  thread.Store.sandbox_policy <- policy;
+                  thread.Store.active_permission_profile <- J.Null
+              | _ -> (
+                  match J.string_field "permissions" raw with
+                  | Some profile -> (
+                      match
+                        Store.resolve_permission_profile
+                          (user_config_json session) profile
+                      with
+                      | Ok (sandbox, active) ->
+                          thread.Store.sandbox_policy <- sandbox;
+                          thread.Store.active_permission_profile <-
+                            active
+                      | Error _ -> ())
+                  | None -> ()))
+          | None -> ());
           let input_json =
             match params with
             | Some json -> (

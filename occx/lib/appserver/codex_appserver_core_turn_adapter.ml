@@ -9,7 +9,8 @@
    codex_turn shape and installs [core_hook_of_runner runner] as
    entry_options.core_hook, replacing mock_core_hook:
 
-     let runner ~thread_id ~input ~on_text_delta =
+     let runner ~thread_id ~turn_id:_ ~cwd:_ ~sandbox_policy:_
+         ~approval_policy:_ ~input ~on_text_delta =
        match Codex_turn.run_turn ~target ~thread_id ~input
                ~tools ~run_tool ~on_text_delta
                ~on_tool_call:(fun _ -> ()) with
@@ -95,9 +96,19 @@ type runner_result = {
 
 (* The codex_turn.run_turn shape, minus target/tools/run_tool
    which the integrator closes over.  [input] is the Responses
-   input item array built by [responses_input_of_user_input]. *)
+   input item array built by [responses_input_of_user_input].
+   [turn_id]/[cwd]/[sandbox_policy]/[approval_policy] are the
+   thread's resolved settings (thread/start sandbox +
+   approvalPolicy, turn/start overrides, thread/settings/update
+   all land on the thread record): the integrator must run the
+   turn under them, not under the process-global config, and
+   approval requests carry the real turn id. *)
 type runner =
   thread_id:string ->
+  turn_id:string ->
+  cwd:string ->
+  sandbox_policy:J.t ->
+  approval_policy:J.t ->
   input:J.t list ->
   on_text_delta:(string -> unit) ->
   (runner_result, string) result
@@ -303,7 +314,10 @@ let core_hook_of_runner (runner : runner) : Store.core_hook =
         let deltas = ref [] in
         let input = responses_input_of_user_input turn.Store.input in
         match
-          runner ~thread_id:thread.Store.id ~input
+          runner ~thread_id:thread.Store.id ~turn_id:turn.Store.id
+            ~cwd:thread.Store.cwd
+            ~sandbox_policy:thread.Store.sandbox_policy
+            ~approval_policy:thread.Store.approval_policy ~input
             ~on_text_delta:(fun delta -> deltas := delta :: !deltas)
         with
         | Error message -> Store.core_error message

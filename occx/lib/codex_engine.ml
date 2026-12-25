@@ -194,6 +194,7 @@ type approval_outcome =
   | Approved_amendment (* persisted prefix_rule amendment *)
   | Approved_by_guardian (* auto-review, no popup *)
   | Denied_by_user
+  | Aborted_by_user (* cancel: turn interrupted, not retryable *)
   | Denied_by_guardian (* auto-review denial, /approve retry *)
   | Denied_by_policy (* execpolicy forbidden / granular off *)
 
@@ -202,19 +203,22 @@ type approval_outcome =
 let outcome_of_reply = function
   | Codex_permission.Once -> Approved_once
   | Codex_permission.For_session -> Approved_for_session
-  | Codex_permission.Amendment -> Approved_amendment
+  | Codex_permission.Amendment _ -> Approved_amendment
   | Codex_permission.Reject -> Denied_by_user
+  | Codex_permission.Abort -> Aborted_by_user
 
 let outcome_retryable = function
   | Denied_by_guardian -> true
   | Approved_once | Approved_for_session | Approved_amendment
-  | Approved_by_guardian | Denied_by_user | Denied_by_policy ->
+  | Approved_by_guardian | Denied_by_user | Aborted_by_user
+  | Denied_by_policy ->
       false
 
 let outcome_allows_execution = function
   | Approved_once | Approved_for_session | Approved_amendment
   | Approved_by_guardian -> true
-  | Denied_by_user | Denied_by_guardian | Denied_by_policy -> false
+  | Denied_by_user | Aborted_by_user | Denied_by_guardian
+  | Denied_by_policy -> false
 
 (* ---- Compaction trigger semantics (upstream auto-compact) ---- *)
 

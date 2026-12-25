@@ -753,7 +753,9 @@ let () =
   (* adapter: runner deltas + usage -> trailing tokenUsage *)
   let session3 = S.create_session test_config in
   session3.S.store.Store.core <-
-    Adapter.core_hook_of_runner (fun ~thread_id:_ ~input:_ ~on_text_delta ->
+    Adapter.core_hook_of_runner
+      (fun ~thread_id:_ ~turn_id:_ ~cwd:_ ~sandbox_policy:_
+           ~approval_policy:_ ~input:_ ~on_text_delta ->
         on_text_delta "Hel";
         on_text_delta "lo";
         Ok
@@ -26596,6 +26598,254 @@ for line in sys.stdin:
             || find (i + 1))
       in
       find 0));
+
+
+  (* ---- sandbox approval channel (appserver line scan) ---- *)
+  (let module AC =
+     Codex_appserver.Codex_appserver_client_approval_channel
+   in
+   let params =
+     AC.command_params ~thread_id:"thr_1" ~turn_id:"turn_1"
+       ~item_id:"item_1" ~started_at_ms:1234L ~command:"git status"
+       ~cwd:"/work" ~prefix:[ "git"; "status" ]
+   in
+   check_eq "probe command approval params wire"
+     {|{"kind":"command","threadId":"thr_1","turnId":"turn_1","itemId":"item_1","startedAtMs":1234,"environmentId":null,"command":"git status","cwd":"/work","proposedExecpolicyAmendment":{"command":["git","status"]},"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicyAmendment":{"command":["git","status"]}}},"cancel"]}|}
+     (J.to_string params);
+   let bare =
+     AC.command_params ~thread_id:"thr_1" ~turn_id:"turn_1"
+       ~item_id:"item_1" ~started_at_ms:1L ~command:"ls" ~cwd:"/work"
+       ~prefix:[]
+   in
+   check "probe no prefix: no amendment offered"
+     (J.find "proposedExecpolicyAmendment" bare = None
+     && J.to_string (Option.get (J.find "availableDecisions" bare))
+        = {|["accept","cancel"]|});
+   check_eq "probe file change approval params wire"
+     {|{"threadId":"thr_1","turnId":"turn_1","itemId":"item_1","startedAtMs":99,"reason":null,"grantRoot":null}|}
+     (J.to_string
+        (AC.file_change_params ~thread_id:"thr_1" ~turn_id:"turn_1"
+           ~item_id:"item_1" ~started_at_ms:99L));
+   (* five decisions, decline/cancel distinct, amendment words
+      are the client-returned ones *)
+   let parse s = AC.parse_command_decision (parse_exn s) in
+   check "probe decision accept"
+     (parse {|{"decision":"accept"}|} = AC.Accept);
+   check "probe decision acceptForSession"
+     (parse {|{"decision":"acceptForSession"}|}
+      = AC.Accept_for_session);
+   check "probe decision amendment keeps client words"
+     (parse
+        {|{"decision":{"acceptWithExecpolicyAmendment":{"execpolicyAmendment":{"command":["cargo","test"]}}}}|}
+      = AC.Accept_with_amendment [ "cargo"; "test" ]);
+   check "negative probe decision decline does not approve"
+     (parse {|{"decision":"decline"}|} = AC.Decline
+     && not (AC.decision_approves AC.Decline));
+   check "negative probe decision cancel is abort, not decline"
+     (parse {|{"decision":"cancel"}|} = AC.Cancel
+     && AC.Cancel <> AC.Decline
+     && not (AC.decision_approves AC.Cancel));
+   check "negative probe invalid decision never approves"
+     (parse {|{"decision":"whatever"}|} = AC.Invalid
+     && parse {|{}|} = AC.Invalid
+     && parse
+          {|{"decision":{"applyNetworkPolicyAmendment":{"networkPolicyAmendment":{"host":"x","action":"allow"}}}}|}
+        = AC.Invalid
+     && parse
+          {|{"decision":{"acceptWithExecpolicyAmendment":{"execpolicyAmendment":{"command":[]}}}}|}
+        = AC.Invalid);
+   check "negative probe file change has no amendment decision"
+     (AC.parse_file_change_decision
+        (parse_exn
+           {|{"decision":{"acceptWithExecpolicyAmendment":{"execpolicyAmendment":{"command":["x"]}}}}|})
+      = AC.Invalid
+     && AC.parse_file_change_decision
+          (parse_exn {|{"decision":"acceptForSession"}|})
+        = AC.Accept_for_session);
+   (* per-thread session cache isolation *)
+   let cache = AC.create_thread_cache () in
+   let a1 = AC.for_thread cache "thr_a" (fun () -> ref []) in
+   let a2 = AC.for_thread cache "thr_a" (fun () -> ref []) in
+   let b1 = AC.for_thread cache "thr_b" (fun () -> ref []) in
+   a1 := [ "git status" ];
+   check "probe same thread reuses approval session" (a1 == a2);
+   check "negative probe cross-thread cache does not leak"
+     (not (a1 == b1) && !b1 = []);
+   (* thread settings mapping *)
+   check "probe sandbox policy mapping"
+     (AC.sandbox_mode_of_policy
+        (parse_exn {|{"type":"readOnly","networkAccess":false}|})
+      = Some "read-only"
+     && AC.sandbox_mode_of_policy
+          (parse_exn {|{"type":"workspaceWrite"}|})
+        = Some "workspace-write"
+     && AC.sandbox_mode_of_policy
+          (parse_exn {|{"type":"dangerFullAccess"}|})
+        = Some "danger-full-access"
+     && AC.sandbox_mode_of_policy
+          (parse_exn {|{"type":"externalSandbox"}|})
+        = None);
+   check "probe approval policy mapping"
+     (AC.approval_policy_of_json (J.String "untrusted")
+      = Some `Untrusted
+     && AC.approval_policy_of_json (J.String "on-failure")
+        = Some `On_request
+     && AC.approval_policy_of_json (J.String "never") = Some `Never
+     && (match
+           AC.approval_policy_of_json
+             (parse_exn
+                {|{"granular":{"sandbox_approval":true,"rules":false,"mcp_elicitations":true}}|})
+         with
+         | Some (`Granular g) ->
+             g.AC.sandbox_approval && not g.AC.rules
+             && g.AC.mcp_elicitations && not g.AC.skill_approval
+         | _ -> false)
+     && AC.approval_policy_of_json (J.String "bogus") = None);
+   (* no channel (websocket/unix register none): the integrator
+      sees None and the gate rejects explicitly, never hangs *)
+   check "negative probe no client approval channel by default"
+     (!S.current_client_approval = None));
+
+  (* Negative probe: client declines on the wire -> parsed
+     decision does not approve, so the command is not executed;
+     client disconnects (EOF) -> ask errors instead of hanging. *)
+  (let module T = Codex_appserver.Codex_transport in
+   let module AC =
+     Codex_appserver.Codex_appserver_client_approval_channel
+   in
+   let run_script lines =
+     let in_path = Filename.temp_file "occx-approval-in" ".jsonl" in
+     let out_path = Filename.temp_file "occx-approval-out" ".jsonl" in
+     let oc = open_out in_path in
+     List.iter
+       (fun line ->
+         output_string oc line;
+         output_char oc '\n')
+       lines;
+     close_out oc;
+     let outcome = ref "not-asked" in
+     let ask_ref = ref None in
+     let ic = open_in in_path in
+     let oc = open_out out_path in
+     T.run_ndjson
+       ~register_client_approval:(fun ask -> ask_ref := Some ask)
+       (fun _message ->
+         (match !ask_ref with
+          | Some ask when !outcome = "not-asked" -> (
+              match
+                ask ~wire:"item/commandExecution/requestApproval"
+                  ~params:
+                    (AC.command_params ~thread_id:"thr_1"
+                       ~turn_id:"turn_1" ~item_id:"item_1"
+                       ~started_at_ms:1L ~command:"rm x" ~cwd:"/work"
+                       ~prefix:[ "rm" ])
+              with
+              | Ok result ->
+                  outcome :=
+                    if
+                      AC.decision_approves
+                        (AC.parse_command_decision result)
+                    then "approved"
+                    else "not-approved"
+              | Error _ -> outcome := "channel-error")
+          | _ -> ());
+         [])
+       ic oc;
+     close_in ic;
+     close_out oc;
+     Sys.remove in_path;
+     Sys.remove out_path;
+     !outcome
+   in
+   check_eq "negative probe decline on wire blocks execution"
+     "not-approved"
+     (run_script
+        [
+          {|{"id":1,"method":"turn/start","params":{}}|};
+          {|{"id":0,"result":{"decision":"decline"}}|};
+        ]);
+   check_eq "negative probe disconnect rejects, does not hang"
+     "channel-error"
+     (run_script [ {|{"id":1,"method":"turn/start","params":{}}|} ]));
+
+  (* thread/start sandbox+approvalPolicy+cwd and turn/start
+     overrides reach the core runner (execution), not just the
+     response echo; permissions+sandboxPolicy conflict verbatim. *)
+  (let module AC =
+     Codex_appserver.Codex_appserver_client_approval_channel
+   in
+   let captured = ref [] in
+   let session_sbx = S.create_session test_config in
+   session_sbx.S.store.Store.core <-
+     Adapter.core_hook_of_runner
+       (fun ~thread_id:_ ~turn_id ~cwd ~sandbox_policy
+            ~approval_policy ~input:_ ~on_text_delta:_ ->
+         captured :=
+           ( turn_id,
+             cwd,
+             AC.sandbox_mode_of_policy sandbox_policy,
+             AC.approval_policy_of_json approval_policy )
+           :: !captured;
+         Ok
+           {
+             Adapter.text = "ok";
+             output_items = [];
+             usage = None;
+             response_id = None;
+           });
+   ignore
+     (feed session_sbx
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"t","version":"1"},"capabilities":{"experimentalApi":true}}}|});
+   let started =
+     result_of "sandbox thread/start" session_sbx
+       {|{"id":2,"method":"thread/start","params":{"sandbox":"read-only","approvalPolicy":"untrusted","cwd":"/tmp"}}|}
+   in
+   let tid =
+     match J.find "thread" started with
+     | Some thread ->
+         Option.value (J.string_field "id" thread) ~default:""
+     | None -> ""
+   in
+   ignore
+     (feed session_sbx
+        (Printf.sprintf
+           {|{"id":3,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}]}}|}
+           tid));
+   check "probe thread/start sandbox reaches runner"
+     (match !captured with
+      | [ (turn_id, cwd, Some "read-only", Some `Untrusted) ] ->
+          turn_id <> "" && cwd = "/tmp"
+      | _ -> false);
+   ignore
+     (feed session_sbx
+        (Printf.sprintf
+           {|{"id":4,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}],"sandboxPolicy":{"type":"dangerFullAccess"},"approvalPolicy":"never"}}|}
+           tid));
+   check "probe turn/start sandbox override reaches runner"
+     (match !captured with
+      | (_, _, Some "danger-full-access", Some `Never) :: _ -> true
+      | _ -> false);
+   let conflict =
+     feed session_sbx
+       (Printf.sprintf
+          {|{"id":5,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}],"sandboxPolicy":{"type":"readOnly"},"permissions":":workspace"}}|}
+          tid)
+   in
+   check "negative probe permissions+sandboxPolicy conflict"
+     (List.length !captured = 2
+     && List.exists
+          (fun line ->
+            let needle =
+              "`permissions` cannot be combined with `sandboxPolicy`"
+            in
+            let rec find i =
+              i + String.length needle <= String.length line
+              && (String.sub line i (String.length needle) = needle
+                  || find (i + 1))
+            in
+            find 0)
+          conflict));
+
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

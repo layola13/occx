@@ -906,6 +906,8 @@ let run_exec_turn (m : Clap.matches) ~prompt ~cwd ~resume_id ~fork =
             permission = Codex_permission.create_session ();
             interactive = false;
             ask_approval = None;
+            ask_patch = None;
+            sandbox_mode_override = None;
             on_command =
               (fun command aggregated_output exit_code ->
                 incr item_counter;
@@ -1172,16 +1174,13 @@ let run_app_server (m : Clap.matches) =
   (* Per-thread approval session cache (ApprovedForSession
      survives across turns of the same thread, upstream
      session semantics; different threads stay isolated). *)
-  let permission_sessions : (string, Codex_permission.session) Hashtbl.t =
-    Hashtbl.create 8
+  let module Approval_channel =
+    Codex_integration.Appserver_approval_channel
   in
+  let permission_sessions = Approval_channel.create_thread_cache () in
   let permission_for_thread thread_id =
-    match Hashtbl.find_opt permission_sessions thread_id with
-    | Some s -> s
-    | None ->
-        let s = Codex_permission.create_session () in
-        Hashtbl.replace permission_sessions thread_id s;
-        s
+    Approval_channel.for_thread permission_sessions thread_id
+      Codex_permission.create_session
   in
   match
     Server.run_entry
@@ -1204,124 +1203,158 @@ let run_app_server (m : Clap.matches) =
                Codex_integration.Appserver_core_adapter
              in
              Adapter.core_hook_of_runner
-               (fun ~thread_id ~input ~on_text_delta ->
+               (fun ~thread_id ~turn_id ~cwd:thread_cwd ~sandbox_policy
+                    ~approval_policy ~input ~on_text_delta ->
                  match
                    Codex_turn.resolve_provider ~codex_home:home config
                  with
                  | Error msg -> Error msg
                  | Ok target ->
+                     (* Thread settings (thread/start sandbox +
+                        approvalPolicy, turn/start overrides) drive
+                        execution, not the process-global config. *)
+                     let sandbox_mode =
+                       Approval_channel.sandbox_mode_of_policy
+                         sandbox_policy
+                     in
+                     let config =
+                       let config =
+                         match sandbox_mode with
+                         | Some mode -> (
+                             match Cfg.sandbox_mode_of_string mode with
+                             | Some parsed ->
+                                 { config with sandbox_mode = Some parsed }
+                             | None -> config)
+                         | None -> config
+                       in
+                       match
+                         Approval_channel.approval_policy_of_json
+                           approval_policy
+                       with
+                       | Some `Untrusted ->
+                           {
+                             config with
+                             approval_policy = Some Cfg.Unless_trusted;
+                           }
+                       | Some `On_request ->
+                           {
+                             config with
+                             approval_policy = Some Cfg.On_request;
+                           }
+                       | Some `Never ->
+                           {
+                             config with
+                             approval_policy = Some Cfg.Never;
+                           }
+                       | Some (`Granular g) ->
+                           {
+                             config with
+                             approval_policy =
+                               Some
+                                 (Cfg.Granular
+                                    {
+                                      Cfg.sandbox_approval =
+                                        g.Approval_channel
+                                        .sandbox_approval;
+                                      rules = g.rules;
+                                      skill_approval = g.skill_approval;
+                                      request_permissions =
+                                        g.request_permissions;
+                                      mcp_elicitations =
+                                        g.mcp_elicitations;
+                                    });
+                           }
+                       | None -> config
+                     in
+                     let started_at_ms () =
+                       Int64.of_float (Unix.gettimeofday () *. 1000.0)
+                     in
+                     let reply_of_decision = function
+                       | Approval_channel.Accept ->
+                           Codex_permission.Once
+                       | Approval_channel.Accept_for_session ->
+                           Codex_permission.For_session
+                       | Approval_channel.Accept_with_amendment words ->
+                           Codex_permission.Amendment words
+                       | Approval_channel.Decline ->
+                           Codex_permission.Reject
+                       | Approval_channel.Cancel ->
+                           Codex_permission.Abort
+                       | Approval_channel.Invalid ->
+                           (* invalid approval response: fail the
+                              approval, never approve *)
+                           Codex_permission.Reject
+                     in
                      let runtime =
                        Codex_tools_runtime.create
                          {
-                           Codex_tools_runtime.cwd;
+                           Codex_tools_runtime.cwd = thread_cwd;
                            thread_id;
                            codex_home = home;
                            config;
                            permission =
                              permission_for_thread thread_id;
                            interactive = false;
+                           sandbox_mode_override = sandbox_mode;
                            (* App-server approval goes to the
                               client (item/commandExecution/
-                              requestApproval) when the transport
-                              registered a channel; otherwise the
-                              gate rejects explicitly.  Never
-                              /dev/tty. *)
+                              requestApproval, item/fileChange/
+                              requestApproval for apply_patch) when
+                              the transport registered a channel;
+                              websocket/unix register none today, so
+                              the gate rejects explicitly there
+                              instead of hanging.  Never /dev/tty. *)
                            ask_approval =
                              (match !Server.current_client_approval with
                               | None -> None
                               | Some ask ->
                                   Some
                                     (fun ~cmd ~prefix ->
-                                      let module AJ = Adapter.J in
-                                      let params =
-                                        AJ.Object
-                                          [
-                                            ("kind", AJ.String "command");
-                                            ("threadId", AJ.String thread_id);
-                                            ("turnId", AJ.String "");
-                                            ("itemId", AJ.String "");
-                                            ( "startedAtMs",
-                                              AJ.Number
-                                                (Int64.to_string
-                                                   (Int64.of_float
-                                                      (Unix.gettimeofday ()
-                                                       *. 1000.0))) );
-                                            ("command", AJ.String cmd);
-                                            ("cwd", AJ.String cwd);
-                                            ( "proposedExecpolicyAmendment",
-                                              AJ.Object
-                                                [
-                                                  ( "command",
-                                                    AJ.Array
-                                                      (List.map
-                                                         (fun w ->
-                                                           AJ.String w)
-                                                         prefix) );
-                                                ] );
-                                            ( "availableDecisions",
-                                              AJ.Array
-                                                [
-                                                  AJ.String "accept";
-                                                  AJ.Object
-                                                    [
-                                                      ( "acceptWithExecpolicyAmendment",
-                                                        AJ.Object
-                                                          [
-                                                            ( "execpolicyAmendment",
-                                                              AJ.Object
-                                                                [
-                                                                  ( "command",
-                                                                    AJ.Array
-                                                                      (List.map
-                                                                         (fun
-                                                                           w ->
-                                                                           AJ.String
-                                                                             w)
-                                                                         prefix)
-                                                                  );
-                                                                ] );
-                                                          ] );
-                                                    ];
-                                                  AJ.String
-                                                    "acceptForSession";
-                                                  AJ.String "decline";
-                                                  AJ.String "cancel";
-                                                ] );
-                                          ]
-                                      in
                                       match
                                         ask
                                           ~wire:
                                             "item/commandExecution/requestApproval"
-                                          ~params
+                                          ~params:
+                                            (Approval_channel
+                                             .command_params ~thread_id
+                                               ~turn_id ~item_id:""
+                                               ~started_at_ms:
+                                                 (started_at_ms ())
+                                               ~command:cmd
+                                               ~cwd:thread_cwd ~prefix)
                                       with
-                                      | Error _ -> Codex_permission.Reject
-                                      | Ok result -> (
-                                          match
-                                            AJ.string_field "decision"
-                                              result
-                                          with
-                                          | Some "accept" ->
-                                              Codex_permission.Once
-                                          | Some "acceptForSession" ->
-                                              Codex_permission.For_session
-                                          | Some _ ->
-                                              Codex_permission.Reject
-                                          | None -> (
-                                              (* externally-tagged
-                                                 amendment decision *)
-                                              match
-                                                AJ.find "decision"
-                                                  result
-                                              with
-                                              | Some
-                                                  (AJ.Object
-                                                     ( ( "acceptWithExecpolicyAmendment",
-                                                         _ )
-                                                       :: _ )) ->
-                                                  Codex_permission.Amendment
-                                              | _ ->
-                                                  Codex_permission.Reject))));
+                                      | Error _ ->
+                                          Codex_permission.Reject
+                                      | Ok result ->
+                                          reply_of_decision
+                                            (Approval_channel
+                                             .parse_command_decision
+                                               result)));
+                           ask_patch =
+                             (match !Server.current_client_approval with
+                              | None -> None
+                              | Some ask ->
+                                  Some
+                                    (fun ~patch:_ ->
+                                      match
+                                        ask
+                                          ~wire:
+                                            "item/fileChange/requestApproval"
+                                          ~params:
+                                            (Approval_channel
+                                             .file_change_params
+                                               ~thread_id ~turn_id
+                                               ~item_id:""
+                                               ~started_at_ms:
+                                                 (started_at_ms ()))
+                                      with
+                                      | Error _ ->
+                                          Codex_permission.Reject
+                                      | Ok result ->
+                                          reply_of_decision
+                                            (Approval_channel
+                                             .parse_file_change_decision
+                                               result)));
                            on_command = (fun _ _ _ -> ());
                          }
                      in
@@ -1673,8 +1706,12 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
                               Codex_permission.For_session
                           | A.Command
                               (A.Accept_with_execpolicy_amendment _) ->
-                              Codex_permission.Amendment
+                              Codex_permission.Amendment []
+                          | A.Command A.Cancel ->
+                              Codex_permission.Abort
                           | _ -> Codex_permission.Reject);
+                    ask_patch = None;
+                    sandbox_mode_override = None;
                     on_command = (fun _ _ _ -> ());
                   }
               in

@@ -46,6 +46,16 @@ type context = {
      explicitly; the gate never opens /dev/tty itself. *)
   ask_approval :
     (cmd:string -> prefix:string list -> Permission.reply) option;
+  (* apply_patch approval channel: app-server routes it as
+     item/fileChange/requestApproval (no amendment decision),
+     distinct from command approval.  None falls back to
+     [ask_approval] (TUI overlay shows the patch); both None
+     rejects explicitly. *)
+  ask_patch : (patch:string -> Permission.reply) option;
+  (* Per-thread sandbox mode (app-server thread/start sandbox /
+     turn/start sandboxPolicy) overriding the process-global
+     resolved mode bridge; None keeps config/env resolution. *)
+  sandbox_mode_override : string option;
   (* observation hook: (command, aggregated_output, exit_code) *)
   on_command : string -> string -> int option -> unit;
 }
@@ -173,15 +183,20 @@ let feature_enabled (config : Cfg.config_toml) key =
   | None -> false
 
 let resolved_sandbox_mode ctx =
-  match Sys.getenv_opt "OCCX_RESOLVED_SANDBOX_MODE" with
-  | Some m -> m
-  | None ->
-      Cfg.sandbox_mode_to_string
-        (Option.value ctx.config.sandbox_mode ~default:Cfg.Workspace_write)
+  match ctx.sandbox_mode_override with
+  | Some mode -> mode
+  | None -> (
+      match Sys.getenv_opt "OCCX_RESOLVED_SANDBOX_MODE" with
+      | Some m -> m
+      | None ->
+          Cfg.sandbox_mode_to_string
+            (Option.value ctx.config.sandbox_mode
+               ~default:Cfg.Workspace_write))
 
 let create ctx =
   let approval = approval_policy ctx.config in
   Permission.set_codex_home ctx.permission ctx.codex_home;
+  Permission.begin_turn ctx.permission;
   let host =
     {
       (Assembly.default_host ~cwd:ctx.cwd) with
@@ -194,7 +209,13 @@ let create ctx =
             ~escalated ~prefix);
       approve_patch =
         (fun ~patch ~escalated ->
-          Permission.gate ?ask:ctx.ask_approval ctx.permission ~approval
+          let ask =
+            match ctx.ask_patch with
+            | Some ask_patch ->
+                Some (fun ~cmd:_ ~prefix:_ -> ask_patch ~patch)
+            | None -> ctx.ask_approval
+          in
+          Permission.gate ?ask ctx.permission ~approval
             ~cmd:("apply_patch\n" ^ patch) ~cwd:ctx.cwd ~tty:false
             ~sandbox_permissions:
               (if escalated then "require_escalated" else "use_default")

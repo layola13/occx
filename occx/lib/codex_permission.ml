@@ -35,7 +35,18 @@ module Approval = Codex_tui.Codex_approval
 type effect = Allow | Deny | Ask
 type rule = { action : string; resource : string; effect : effect }
 type ruleset = rule list
-type reply = Once | For_session | Amendment | Reject
+(* Amendment carries the execpolicy prefix to persist: the
+   client-returned amendment on app-server, the proposed prefix
+   ([] = use the gate's proposed prefix) on the TUI popup.
+   Abort is upstream ReviewDecision::Abort (cancel): distinct
+   from Reject (decline, turn continues) -- the turn is
+   interrupted, so the session refuses further gated actions. *)
+type reply =
+  | Once
+  | For_session
+  | Amendment of string list
+  | Reject
+  | Abort
 
 (* Wildcard matching after ococ lib/permission.ml wildcard_match:
    '*' matches any run, '?' one char, and a trailing " *" also
@@ -126,6 +137,7 @@ type session = {
   mutable amendments : ruleset;
   mutable approved_for_session : approval_key list;
   mutable codex_home : string option;
+  mutable aborted : bool;
 }
 
 let create_session ?codex_home () =
@@ -134,7 +146,13 @@ let create_session ?codex_home () =
     amendments = [];
     approved_for_session = [];
     codex_home;
+    aborted = false;
   }
+
+(* Cancel aborts one turn only: the runtime is rebuilt per turn
+   and clears the flag, so the next turn on the same thread /
+   TUI session is not poisoned by the previous interrupt. *)
+let begin_turn session = session.aborted <- false
 
 let set_codex_home session codex_home =
   session.codex_home <- Some codex_home
@@ -201,6 +219,14 @@ let amend session ~prefix =
         };
       ]
 
+(* ReviewDecision::denied("rejected by user") feedback. *)
+let denied_feedback =
+  "The user rejected this action. Continue without this action."
+
+let abort_feedback =
+  "The user cancelled this action and interrupted the turn. \
+   Continue without this action."
+
 let noninteractive_feedback =
   "This non-interactive run cannot ask the user for permission, \
    so the request was rejected. Continue without this action."
@@ -241,8 +267,9 @@ let reply_of_decision = function
   | Approval.Command Approval.Accept -> Some Once
   | Approval.Command Approval.Accept_for_session -> Some For_session
   | Approval.Command (Approval.Accept_with_execpolicy_amendment _) ->
-      Some Amendment
-  | Approval.Command (Approval.Decline | Approval.Cancel) -> Some Reject
+      Some (Amendment [])
+  | Approval.Command Approval.Decline -> Some Reject
+  | Approval.Command Approval.Cancel -> Some Abort
   | _ -> None
 
 (* Interactive popup on /dev/tty when available; otherwise the
@@ -317,8 +344,9 @@ let ask_popup ~cmd ~prefix =
           match s with
           | "y" -> Once
           | "a" -> For_session
-          | "p" -> Amendment
-          | "n" | "d" | "c" | "\027" -> Reject
+          | "p" -> Amendment []
+          | "n" | "d" -> Reject
+          | "c" | "\027" -> Abort
           | "\r" | "\n" -> (
               match
                 reply_of_decision (List.nth options !selected).decision
@@ -348,6 +376,11 @@ let gate ?ask session ~approval ~cmd ~cwd ~tty ~sandbox_permissions
   let key =
     { command = cmd; cwd; tty; sandbox_permissions; additional_permissions }
   in
+  if session.aborted then
+    (* A previous cancel aborted this turn: no further gated
+       action runs (upstream interrupts the turn outright). *)
+    Error abort_feedback
+  else
   match evaluate_command session ~approval ~cmd ~key ~escalated with
   | Allow -> Ok ()
   | Deny ->
@@ -364,7 +397,11 @@ let gate ?ask session ~approval ~cmd ~cwd ~tty ~sandbox_permissions
               session.approved_for_session <-
                 key :: session.approved_for_session;
               Ok ()
-          | Amendment ->
-              amend session ~prefix;
+          | Amendment returned ->
+              amend session
+                ~prefix:(if returned = [] then prefix else returned);
               Ok ()
-          | Reject -> Error noninteractive_feedback))
+          | Reject -> Error denied_feedback
+          | Abort ->
+              session.aborted <- true;
+              Error abort_feedback))
