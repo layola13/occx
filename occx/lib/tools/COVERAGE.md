@@ -1,5 +1,137 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 67 (2026-12-26, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, literal-value let bindings 476 round 52, plain place-
+expression let bindings 495 round 53, panic-variant extraction let
+bindings 517 round 54, error-supplying combinator let bindings 501
+round 55, value-combinator let bindings 486 round 56, zero-argument
+associated-constructor let bindings 603 round 57, argument-carrying
+associated-constructor let bindings 562 round 58, single-binding zero-
+argument associated-factory let bindings 517 round 59, remaining zero-
+argument call let bindings 525 round 60, non-plain-pattern await let
+bindings 504 round 61, plain-call await let bindings 633 round 62,
+receiver-expression await let bindings 757 round 63 closing the
+plain-identifier await lens, await-chain let bindings 517 round 64,
+plain/path-call message-extraction let bindings 482 round 65, chained-
+receiver message-extraction let bindings 410 round 66 closing the
+message-extraction family, 44,963 remaining); this round bodies the
+next coherent family, the remaining fallible let bindings whose
+initializer is not a plain method call -- a [let] statement whose
+initializer ends in a single [?] propagation step over a plain call
+[let x = f(<args>)?;] (240), an associated-function call
+[let x = Path::f(<args>)?;] (166), a turbofish call
+[let x = Path::f::<T>(<args>)?;] /
+[let x = <chain>.collect::<Result<..>>()?;] (32), a macro call
+[let x = tokio::try_join!(..)?;] (4), a bare place [let x = value?;]
+(26) or the one [unsafe] block [let server = unsafe { .. }?;], 469
+occurrences.  The [?] unwraps inside the binding: success binds the
+payload, failure returns from the enclosing function (error converted
+through [From]) before the name exists, so a failed call cannot leave
+a half-bound name or a default value.  Masked census as in round 30
+(string/comment/char-literal masked for detection, original text kept
+for verbatim excerpts; 636 files, reproducing round 30's [let] 21,822
+exactly as a census check); if-let / while-let / let-chain heads
+excluded from this family as in earlier rounds, and a plain
+method-call receiver ([let x = recv.method(..)?;], 287 fresh) is not
+this family -- it stays in the [let] remainder as its own later
+family.  The shape occurs 805 times as a statement binding; 336 were
+already bodied in rounds 40-66 under their pattern, await,
+zero-argument or message-extraction partitions, so this round bodies
+the remaining 469 and no occurrence is deducted twice (checked by
+source and line against every earlier registry).  Patterns: plain
+identifier 407, tuple 34, [mut] identifier 22, struct destructure 6.
+Bound names led by [key] 31, [arguments] 16, [args] 10, [server] 10,
+[program] 9; callee leaves led by [compute_store_key] 35, [parse] 29,
+[cargo_bin] 20, [to_value] 13, [collect] 12.  Argument counts: 0 in
+20, 1 in 227, 2 in 122, 3 in 37, 4 in 22, 5 or more in 14; place and
+block carry none.  Test-file 148, production-file 321; 17 of 18
+crates carry any: rmcp-client 191, core/tools 71, shell-command 42,
+git-utils 34, code-mode-host 22, apply-patch 21, codex-mcp 21,
+code-mode-runtime 17, exec-server-protocol 14, tools 8, code-mode 7,
+execpolicy 7, code-mode-protocol 5, file-search 4, file-system 3,
+file-watcher 1, core/unified_exec 1 (ext/goal none).  Contexts: after
+[;] 290, block head after [{] 153, after [}] 26.  Terminator [;]
+throughout; exactly one trailing [?] each, 388 single-line, spans
+total 832 lines, longest 18.  This round bodies all 469 semantic 1:1
+(source, line, end_line, pattern_kind, call_kind, context, terminator,
+binding text verbatim with whitespace outside string literals
+collapsed and comments dropped, since collapsing would let a line
+comment swallow the following code; shared core
+codex_body_let_fallible_call_semantics.ml derives [pattern] /
+[binding_name] / [initializer_text], [pattern_kind] and [call_kind]
+(agreeing with every registry field), [callee_text] / [callee_leaf] /
+[argument_count] / [try_tail_count] / [is_fallible_call] /
+[question_count] / [has_closure_argument] and the kind predicates on
+the bodied text, with string literals (raw strings included) masked
+before any bracket scan; host effects via run's check callback):
+
+- codex_core_body_let_fallible_call_semantics.ml: core 72
+  (core/tools 71, core/unified_exec 1).
+
+- codex_mcp_body_let_fallible_call_semantics.ml: codex-mcp 21.
+
+- codex_rmcp_client_body_let_fallible_call_semantics.ml:
+  rmcp-client 191.
+
+- codex_tools_body_let_fallible_call_semantics.ml: remaining crates
+  185 (apply-patch 21, code-mode 7, code-mode-host 22,
+  code-mode-protocol 5, code-mode-runtime 17, exec-server-protocol
+  14, execpolicy 7, file-search 4, file-system 3, file-watcher 1,
+  git-utils 34, shell-command 42, tools 8).
+
+Recount after this round: remaining fallible non-method-call
+[let x = f(..)?;] / [Path::f(..)?;] / [value?;] absent 0 of 469, with
+the plain method-call fallible bindings (287 fresh) still in the
+[let] remainder as their own later family; body primary-lens
+remaining 44,494 of 64,250 registered by lens (let 7,341, macro
+11,181, if 4,867, match 1,502, for-loop 1,233, while 117, loop 101,
+return 0, break 0, continue 0, [?] 5,795, [.await] 6,995, async
+block 302, closure approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned expression-statement layer from
+round 30.  Note the macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps in earlier rounds,
+not subtracted, since this census registers occurrences, not renamed-
+body equivalence; likewise the inner [let]/[match]/[.await]/[?] and
+other occurrences inside these 469 binding texts stay in their own
+lens remainders, and the [?] lens remainder is not reduced by this
+round beyond the [let] lens, since these propagations were already
+counted there as occurrences.  Sampled fallible decisions
+(environment-info [EnvironmentInfoArgs { environment_id } =
+parse_arguments(arguments)?] in environment_info.rs, propagating a
+malformed payload rather than selecting a default environment; OAuth
+[key = compute_store_key(server_name, url)?] in oauth.rs, propagating
+rather than keying credentials under a fallback identity; MCP
+resource [server_key = resolve_resource_server(..)?] in
+mcp_resource.rs, propagating rather than reading from an unresolved
+server) match the bodied texts; no production deviation found this
+round.  Negative probes added: a plain method call, an [.await] tail,
+an [.expect(..)] extraction, a double [??], a let-else form, an
+infallible call with no [?] and a string argument merely mentioning
+[?] are rejected by [is_fallible_call], a turbofish method chain and
+a bare place are accepted with their own call kinds, a string
+argument still counts as an argument, and the production
+[checked_directory] yields its value only on success, with a missing
+directory an error before the name is bound (sandbox/approval
+standing probe).  ococ overlap: OCaml [let x = f ()] binds a
+synchronously produced value and raises or returns a result
+explicitly; there is no [?] propagation operator that exits the
+enclosing function before the name binds; registered only, no
+replacement.  Selftest +10 checks added (1,904 total).
+
 Completeness deepening round 66 (2026-12-26, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509

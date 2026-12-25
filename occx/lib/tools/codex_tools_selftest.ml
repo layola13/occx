@@ -20431,6 +20431,231 @@ let () =
          | Ok _ -> false))
 
 
+
+module Body67 =
+  Codex_tools.Codex_body_let_fallible_call_semantics
+module Body67_core =
+  Codex_tools.Codex_core_body_let_fallible_call_semantics
+module Body67_mcp =
+  Codex_tools.Codex_mcp_body_let_fallible_call_semantics
+module Body67_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_fallible_call_semantics
+module Body67_tools =
+  Codex_tools.Codex_tools_body_let_fallible_call_semantics
+
+let body67_all =
+  Body67_core.all_occurrences @ Body67_mcp.all_occurrences
+  @ Body67_rmcp.all_occurrences @ Body67_tools.all_occurrences
+
+let () =
+  check "body67 fallible call let bodied occurrences total 469"
+    (Body67_core.bodied_occurrences + Body67_mcp.bodied_occurrences
+     + Body67_rmcp.bodied_occurrences
+     + Body67_tools.bodied_occurrences = 469
+     && List.length body67_all = 469
+     && List.length Body67_core.all_occurrences = 72
+     && List.length Body67_mcp.all_occurrences = 21
+     && List.length Body67_rmcp.all_occurrences = 191
+     && List.length Body67_tools.all_occurrences = 185
+     && Body67.count_pattern_kind_agree body67_all = 469
+     && Body67.count_call_kind_agree body67_all = 469
+     && Body67.count_fallible_call body67_all = 469);
+  check "body67 pattern kind totals"
+    (Body67.count_pattern_kind "ident" body67_all = 407
+     && Body67.count_pattern_kind "tuple" body67_all = 34
+     && Body67.count_pattern_kind "mut-ident" body67_all = 22
+     && Body67.count_pattern_kind "struct" body67_all = 6
+     && Body67.count_mutable body67_all = 22);
+  check "body67 call kind totals"
+    (Body67.count_call_kind "plain-call" body67_all = 240
+     && Body67.count_call_kind "path-call" body67_all = 166
+     && Body67.count_call_kind "turbofish-call" body67_all = 32
+     && Body67.count_call_kind "macro-call" body67_all = 4
+     && Body67.count_call_kind "place" body67_all = 26
+     && Body67.count_call_kind "block" body67_all = 1
+     && Body67.count_plain_call body67_all = 240
+     && Body67.count_path_call body67_all = 166
+     && Body67.count_turbofish_call body67_all = 32
+     && Body67.count_macro_call body67_all = 4
+     && Body67.count_place body67_all = 26
+     && Body67.count_block body67_all = 1);
+  check "body67 context terminator try totals"
+    (Body67.count_context "after-semicolon" body67_all = 290
+     && Body67.count_context "block-head" body67_all = 153
+     && Body67.count_context "after-close-brace" body67_all = 26
+     && Body67.count_terminator "semicolon" body67_all = 469
+     && Body67.count_try_tail 1 body67_all = 469
+     && Body67.count_try_tail 0 body67_all = 0
+     && Body67.count_try_tail 2 body67_all = 0);
+  check "body67 scan totals"
+    (Body67.count_test_source body67_all = 148
+     && Body67.count_single_line body67_all = 388
+     && Body67.count_binding_name "key" body67_all = 31
+     && Body67.count_binding_name "arguments" body67_all = 16
+     && Body67.count_binding_name "args" body67_all = 10
+     && Body67.count_callee_leaf "compute_store_key" body67_all
+        = 35
+     && Body67.count_callee_leaf "parse" body67_all = 29
+     && Body67.count_callee_leaf "cargo_bin" body67_all = 20
+     && Body67.count_argument_count (-1) body67_all = 27
+     && Body67.count_argument_count 0 body67_all = 20
+     && Body67.count_argument_count 1 body67_all = 227
+     && Body67.count_argument_count 2 body67_all = 122
+     && Body67.count_argument_count 3 body67_all = 37
+     && Body67.count_argument_count 4 body67_all = 22
+     && Body67.count_closure_argument body67_all = 10
+     && List.fold_left
+          (fun acc o -> acc + Body67.question_count o)
+          0 body67_all
+        = 501);
+  check "body67 environment info fail closed fallible semantics"
+    ((match
+        Body67.find
+          ~source:"core/src/tools/handlers/environment_info.rs"
+          ~line:46 Body67_core.all_occurrences
+      with
+      | Some occ ->
+          Body67.pattern_kind occ = "struct"
+          && Body67.binding_name occ = ""
+          && Body67.call_kind occ = "plain-call"
+          && Body67.callee_leaf occ = "parse_arguments"
+          && Body67.argument_count occ = 1
+          && Body67.try_tail_count occ = 1
+          && not (Body67.is_test_source occ)
+          && Body67.run ~check:Body67.is_fallible_call occ
+      | None -> false)
+     && (match
+           Body67.find
+             ~source:"core/src/tools/handlers/mcp_resource.rs"
+             ~line:130 Body67_core.all_occurrences
+         with
+         | Some occ ->
+             Body67.binding_name occ = "server_key"
+             && Body67.callee_leaf occ = "resolve_resource_server"
+             && Body67.argument_count occ = 3
+             && Body67.is_plain_call occ
+         | None -> false));
+  check "body67 oauth store key and macro block fallible semantics"
+    ((match
+        Body67.find ~source:"rmcp-client/src/oauth.rs" ~line:467
+          Body67_rmcp.all_occurrences
+      with
+      | Some occ ->
+          Body67.binding_name occ = "key"
+          && Body67.callee_leaf occ = "compute_store_key"
+          && Body67.argument_count occ = 2
+          && not (Body67.is_test_source occ)
+      | None -> false)
+     && (match
+           Body67.find
+             ~source:"codex-mcp/src/rmcp_client/apps_startup_tests.rs"
+             ~line:141 Body67_mcp.all_occurrences
+         with
+         | Some occ ->
+             Body67.pattern_kind occ = "tuple"
+             && Body67.call_kind occ = "macro-call"
+             && Body67.callee_leaf occ = "try_join"
+             && Body67.argument_count occ = 2
+         | None -> false)
+     && (match
+           Body67.find
+             ~source:"rmcp-client/src/local_stdio_io/windows.rs"
+             ~line:112 Body67_rmcp.all_occurrences
+         with
+         | Some occ ->
+             Body67.binding_name occ = "server"
+             && Body67.call_kind occ = "block"
+             && Body67.argument_count occ = -1
+         | None -> false));
+  check "body67 span totals"
+    (List.fold_left (fun acc o -> acc + Body67.span_lines o) 0 body67_all
+     = 832
+     && List.fold_left
+          (fun acc o -> max acc (Body67.span_lines o))
+          0 body67_all
+        = 18);
+  (* Negative probes: the fallible non-method shape must
+     actually constrain -- a plain method call (the later
+     family), an [.await] tail, an [.expect(..)] extraction,
+     a double [??], a let-else form, an infallible call with
+     no [?] and a string argument merely mentioning [?] are
+     not this family; a turbofish method chain and a bare
+     place are, and a string argument still counts as an
+     argument.  A forbidden shape slipping through as a
+     value is the fail-open this probe guards. *)
+  check "body67 negative probe shape rejected"
+    (let probe text =
+       { Body67.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; call_kind = "plain-call";
+         context = "block-head"; terminator = "semicolon"; text }
+     in
+     not
+       (Body67.is_fallible_call
+          (probe "let tools = client.list_tools(params)?;"))
+     && Body67.call_kind
+          (probe "let tools = client.list_tools(params)?;")
+        = "method-call"
+     && not
+          (Body67.is_fallible_call
+             (probe "let tools = list_tools(params).await?;"))
+     && not
+          (Body67.is_fallible_call
+             (probe "let dir = tempdir().expect(\"tempdir\")?;"))
+     && not
+          (Body67.is_fallible_call
+             (probe "let parsed = Url::parse(url)??;"))
+     && not
+          (Body67.is_fallible_call
+             (probe
+                "let Some(parsed) = parse(url)? else { return };"))
+     && not
+          (Body67.is_fallible_call
+             (probe "let parsed = Url::parse(url);"))
+     && not
+          (Body67.is_fallible_call
+             (probe "let msg = fetch(\"ready?\");"))
+     && Body67.is_fallible_call
+          (probe "let parsed = Url::parse(url)?;")
+     && Body67.call_kind (probe "let parsed = Url::parse(url)?;")
+        = "path-call"
+     && Body67.is_fallible_call
+          (probe
+             "let items = rows.into_iter().collect::<Result<Vec<_>, _>>()?;")
+     && Body67.call_kind
+          (probe
+             "let items = rows.into_iter().collect::<Result<Vec<_>, _>>()?;")
+        = "turbofish-call"
+     && Body67.callee_leaf
+          (probe
+             "let items = rows.into_iter().collect::<Result<Vec<_>, _>>()?;")
+        = "collect"
+     && Body67.is_fallible_call (probe "let entry = entry?;")
+     && Body67.call_kind (probe "let entry = entry?;") = "place"
+     && Body67.argument_count
+          (probe "let key = compute_store_key(\"server\", url)?;")
+        = 2);
+  (* Sandbox/approval constraint probe (standing): the
+     environment-info, OAuth store-key and MCP resource
+     propagations above return the error before any name
+     binds, never a default environment, fallback credential
+     identity or unresolved server; likewise the production
+     directory check yields its value only on success, and a
+     missing directory is an error before any name is bound
+     -- a forbidden path must not slip through as a value. *)
+  check "body67 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body67-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
