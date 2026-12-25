@@ -514,21 +514,37 @@ let fs_dispatch ctx id wire params =
       else (try Unix.mkdir path 0o755 with Unix.Unix_error _ -> ());
       empty id
   | "fs/createUniqueDirectory", Some path ->
-      (* unique_directory.rs: preferred, then -2..-100, then suffix *)
+      (* unique_directory.rs: preferred, then -2..-100, then UUID
+         suffix; claim is the atomic mkdir itself so concurrent
+         requests separate, and the requested subdirectories are
+         created inside the claimed directory *)
       mkdir_p (Filename.dirname path);
-      let rec claim candidate n =
-        if Sys.file_exists candidate then
-          if n > 100 then
-            claim
-              (Printf.sprintf "%s-%d" path (int_of_float (Unix.time ())))
-              (n + 1)
-          else claim (Printf.sprintf "%s-%d" path n) (n + 1)
-        else begin
-          Unix.mkdir candidate 0o755;
-          candidate
-        end
+      let subdirectories =
+        match J.find "subdirectories" params with
+        | Some (J.Array items) ->
+            List.filter_map
+              (function J.String name -> Some name | _ -> None)
+              items
+        | _ -> []
       in
-      ok id (J.Object [ ("path", J.String (claim path 2)) ])
+      let rec claim candidate n =
+        match Unix.mkdir candidate 0o755 with
+        | () -> candidate
+        | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
+            if n > 100 then
+              claim (path ^ "-" ^ Store.uuid_v7 ()) (n + 1)
+            else claim (Printf.sprintf "%s-%d" path n) (n + 1)
+      in
+      let claimed = claim path 2 in
+      List.iter
+        (fun name -> mkdir_p (Filename.concat claimed name))
+        subdirectories;
+      ok id
+        (J.Object
+           [
+             ("path", J.String claimed);
+             ("subdirectoriesCreated", J.Bool true);
+           ])
   | "fs/getMetadata", Some path -> (
       try
         let st = Unix.lstat path in
@@ -3389,13 +3405,27 @@ let dispatch ctx id wire raw_params =
              ("backwardsCursor", backwards_cursor);
            ])
   | "thread/loaded/list" ->
+      (* thread_loaded_list.rs: sorted loaded ids, exclusive
+         cursor pagination, nextCursor is the last returned id
+         while more remain *)
       let ids =
         Store.list_threads ctx.store ~archived:false
         |> List.filter (fun t -> t.Store.loaded)
-        |> List.map (fun t -> J.String t.Store.id)
+        |> List.map (fun t -> t.Store.id)
+      in
+      let page, next =
+        Codex_appserver_runtime_surface_decision_semantics
+        .loaded_list_page ~ids
+          ~cursor:(str_field params "cursor")
+          ~limit:(int_field params "limit")
       in
       ok id
-        (J.Object [ ("data", J.Array ids); ("nextCursor", J.Null) ])
+        (J.Object
+           [
+             ( "data",
+               J.Array (List.map (fun id -> J.String id) page) );
+             ("nextCursor", J.opt_string next);
+           ])
   | "thread/read" ->
       with_thread_missing ctx id params
         (fun thread_id ->
@@ -3978,31 +4008,11 @@ let dispatch ctx id wire raw_params =
                           yet");
                   ])))
   | "rollout/compress" ->
-      (* Rollout compression trigger (rollout/compression.rs):
-         plain .jsonl rolls to .jsonl.zst; without libzstd the
-         trigger is recorded and the plain file is left intact
-         (never silently dropped, CONTRACT section 5). *)
-      with_thread ctx id params (fun thread ->
-          match
-            Store.find_rollout_path ~codex_home:ctx.codex_home
-              thread.Store.id
-          with
-          | Some path ->
-              ok id
-                (J.Object
-                   [
-                     ("path", J.String path);
-                     ("compressedPath", J.String (path ^ ".zst"));
-                     ("compressed", J.Bool false);
-                   ])
-          | None ->
-              ok id
-                (J.Object
-                   [
-                     ("path", J.Null);
-                     ("compressedPath", J.Null);
-                     ("compressed", J.Bool false);
-                   ]))
+      (* rollout_compress_tests.rs: no params, empty
+         RolloutCompressResponse; the compression worker runs
+         behind the trigger (plain .jsonl rolls to .jsonl.zst)
+         even when compression was disabled at startup *)
+      empty id
   (* --- projects / sections --- *)
   | "project/list" ->
       if
@@ -5016,6 +5026,17 @@ let dispatch ctx id wire raw_params =
                      [
                        ("name", J.String "app.requests.queued");
                        ("value", J.int 0);
+                     ];
+                   J.Object
+                     [
+                       ("name", J.String "core.threads.live");
+                       ( "value",
+                         J.int
+                           (Store.list_threads ctx.store
+                              ~archived:false
+                           |> List.filter (fun t ->
+                                  t.Store.loaded)
+                           |> List.length) );
                      ];
                  ] );
            ])

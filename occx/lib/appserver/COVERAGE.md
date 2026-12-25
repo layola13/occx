@@ -7495,3 +7495,49 @@ one unrelated sigterm check flaked once and passed on rerun);
   attachToSource+ephemeral conflict rejects); full appserver
   selftest 1258 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver58).
+
+## Deepening round 60 (appserver round59 dispatch)
+
+- Decision core transcribed in
+  `codex_appserver_runtime_surface_decision_semantics.ml`:
+  unique-directory concurrent claims and permitted redirects,
+  rollout compression, daemon shutdown pid matching, stderr
+  log bounds/prune/handoff/stalled worker, managed install
+  discovery and stable updater, managed update policy,
+  thread/sample cancel matching, MCP catalog permits,
+  websocket compression negotiation (tcp/local/public),
+  thread-state shutdown order, process spawn/kill, event
+  mapping path convention and optional completion count, null
+  excludeOrigins, CLI overrides and code-mode host validation,
+  rpc delay interposer, test-harness partial messages,
+  agent message board namespace/delivery, attestation header,
+  auth storage originators, per-turn output schema, proposed
+  plan item, request_user_input blocking modes, server
+  diagnostics gauges and thread/loaded/list pagination.  Live
+  executors, daemon processes, sockets, model turns, sqlite
+  stores and websocket handshakes stay behind these decisions.
+  ococ overlap (no app-server daemon install layout, websocket
+  compression negotiation, message board or attestation
+  surface) registered only.
+- Production deviations fixed: `fs/createUniqueDirectory`
+  omitted subdirectoriesCreated, never created the requested
+  subdirectories and used a timestamp suffix after the
+  numbered candidates instead of a UUID (claim is now the
+  atomic mkdir); `thread/loaded/list` ignored cursor/limit
+  pagination; `rollout/compress` demanded a thread and
+  answered a fabricated path shape instead of the empty
+  RolloutCompressResponse; `server/diagnostics` omitted the
+  core.threads.live gauge.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  3,138 consistent / 281 blocked -> 3,191 consistent / 228
+  blocked (53 entries across 25 files blocked -> consistent,
+  0 real differences; non-UTF8 redirect, windows daemon and
+  macOS bundle entries stay blocked).
+- Selftest: 30 new deepening60 checks incl. production probes
+  (rollout/compress empty response, loaded-list cursor,
+  diagnostics threads-live gauge, unique-directory
+  subdirectories created); full appserver selftest 1288
+  checks, 0 failures (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver59).

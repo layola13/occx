@@ -1008,3 +1008,53 @@ accepted attachedToThreadId combined with parentThreadId or
 ancestorThreadId instead of rejecting.  Live runtimes, model
 turns, sqlite/rollout persistence, websocket broadcast and
 shell execution stay behind these decisions.
+Deepening round 60 (daemon, transport, process, runtime
+surface; appserver round59 dispatch): executable decision
+core for 2 blocked fs/unique_directory.rs, all 2 blocked
+rollout_compress_tests.rs, all 2 blocked
+daemon_shutdown_tests.rs, all 4 blocked stderr_log_tests.rs,
+all 3 blocked managed_install_path_tests.rs, 1 blocked
+update_policy_tests.rs, 1 blocked
+thread_sample_cancel_context_tests.rs, 2 blocked
+client_tool_catalog_tests.rs, all 2 blocked
+websocket_compression_tests.rs, 1 blocked
+connection_handling_websocket_compression_tests.rs, 1 blocked
+thread_state.rs, 3 blocked process_exec.rs, all 2 blocked
+event_mapping.rs, 1 blocked v2/config_tests.rs, all 3 blocked
+main_tests.rs, all 4 blocked rpc_delay_tests.rs, 1 blocked
+test_app_server_tests.rs, all 3 blocked
+agent_message_board.rs, all 3 blocked attestation.rs, all 2
+blocked auth_storage_originator_tests.rs, all 2 blocked
+output_schema.rs, all 2 blocked plan_item.rs, all 2 blocked
+request_user_input.rs, all 2 blocked server_diagnostics.rs
+and all 2 blocked thread_loaded_list.rs entries in
+`codex_appserver_runtime_surface_decision_semantics.ml`
+(concurrent directory claims and permitted redirects,
+rollout compression empty response and experimental gate,
+pid-matched shutdown consumption, stderr log bounds/prune/
+handoff/stalled worker, managed install discovery and stable
+updater, managed update policy, sample-cancel matching,
+catalog permits, websocket compression negotiation on three
+listeners, listener shutdown order, process spawn/kill handle
+rules, executor path convention and optional completion
+count, null excludeOrigins, CLI overrides and code-mode host
+validation, rpc delay deadlines, partial-message harness,
+message-board namespace and delivery, attestation header,
+auth storage originators, per-turn output schema, proposed
+plan extraction, user-input blocking modes, diagnostics
+gauges, loaded-list cursor pagination); generic-note modules
+stay 0, all 300 inventory modules stay Partial, census
+verdicts advance 3,138 consistent / 281 blocked -> 3,191
+consistent / 228 blocked (53 blocked -> consistent, 0 real
+differences).  Production deviations fixed:
+fs/createUniqueDirectory omitted subdirectoriesCreated, never
+created the requested subdirectories and used a timestamp
+suffix after the numbered candidates instead of a UUID (claim
+is now the atomic mkdir); thread/loaded/list ignored
+cursor/limit pagination; rollout/compress demanded a thread
+and answered a fabricated path shape instead of the empty
+RolloutCompressResponse; server/diagnostics omitted the
+core.threads.live gauge.  Live executors, daemon processes,
+sockets, model turns, sqlite stores and websocket handshakes
+stay behind these decisions; the non-UTF8 redirect, windows
+daemon and macOS bundle entries stay blocked.

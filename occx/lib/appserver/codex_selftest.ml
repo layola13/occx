@@ -1864,7 +1864,7 @@ for line in sys.stdin:
   check "server/diagnostics shape"
     (let r = result10 {|{"id":3,"method":"server/diagnostics","params":{}}|} in
      match (J.find "process" r, J.find "gauges" r) with
-     | Some proc, Some (J.Array [ g1; _ ]) ->
+     | Some proc, Some (J.Array (g1 :: _)) ->
          J.find "id" proc <> None
          && J.find "residentMemoryBytes" proc <> None
          && J.string_field "name" g1 = Some "app.requests.in_flight"
@@ -3872,7 +3872,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 3138 && V.blocked_count = 281
+     (V.consistent_count = 3191 && V.blocked_count = 228
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -28542,6 +28542,328 @@ for line in sys.stdin:
                 or deferGoalContinuation"
                line)
            fork_conflict)));
+
+  (* deepening round 60: daemon, transport, process and runtime
+     surface decision core *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_runtime_surface_decision_semantics
+   in
+   check_eq "deepening60 modules transcribed" "25"
+     (string_of_int (List.length M.transcribed_modules));
+   check "unique directory concurrent claims separate"
+     (M.unique_directory_claim ~taken:[] "cafe notes"
+      = Some "cafe notes"
+      && M.unique_directory_claim ~taken:[ "cafe notes" ] "cafe notes"
+         = Some "cafe notes-2"
+      && M.unique_directory_subdirectories_created
+      && M.unique_directory_error_code = -32600
+      && not M.unique_directory_claim_attempted_on_reject);
+   check "unique directory redirects only when permitted"
+     (M.redirect_resolves ~permitted:true M.At_permitted_root
+      && not (M.redirect_resolves ~permitted:false M.At_permitted_root)
+      && not (M.redirect_resolves ~permitted:true M.Below_permitted_root)
+      && not (M.redirect_resolves ~permitted:true M.At_preferred_name));
+   check "rollout compress empty response experimental gate"
+     (M.rollout_compress_response_fields = []
+      && M.rollout_compress_runs_when_disabled_at_startup
+      && M.experimental_gate_error "rollout/compress"
+         = (-32600, "rollout/compress requires experimentalApi capability",
+            None)
+      && M.experimental_gate_error "server/diagnostics"
+         = (-32600,
+            "server/diagnostics requires experimentalApi capability", None));
+   check "daemon shutdown pid matched consumption"
+     (M.shutdown_request_consumed ~contents:"1234" ~pid:1234
+      && not (M.shutdown_request_consumed ~contents:"1234" ~pid:5678)
+      && List.for_all
+           (fun contents ->
+             not (M.shutdown_request_consumed ~contents ~pid:1234))
+           [ ""; "123"; "1234junk" ]
+      && M.shutdown_request_kept_after_invalid);
+   check "stderr log bounds and previous tail"
+     (M.stderr_max_current_bytes = 1048576
+      && M.stderr_max_previous_bytes = 262144
+      && M.stderr_queued_records = 64
+      && M.stderr_max_record_bytes = 16384
+      && M.stderr_preserve ~current:None ~previous:None = None
+      && M.stderr_preserve ~current:(Some "") ~previous:(Some "tail")
+         = Some "tail"
+      && M.stderr_preserve ~current:(Some "next launch")
+           ~previous:(Some "tail")
+         = Some "next launch");
+   check "stderr prune handoff and stalled worker"
+     (not (M.stderr_prune_due ~size:M.stderr_max_current_bytes)
+      && M.stderr_prune_applies
+           ~size:(M.stderr_max_current_bytes + 1)
+           ~pruning_enabled:true ~tail_publish_ok:true
+      && not
+           (M.stderr_prune_applies
+              ~size:(M.stderr_max_current_bytes + 1)
+              ~pruning_enabled:false ~tail_publish_ok:true)
+      && not
+           (M.stderr_prune_applies
+              ~size:(M.stderr_max_current_bytes + 1)
+              ~pruning_enabled:true ~tail_publish_ok:false)
+      && M.stderr_append_handle_survives_prune
+      && M.stderr_legacy_writer_position_reset
+      && M.stderr_dropped_lines ~queued:65 ~capacity:64 = 1
+      && not M.stderr_logging_waits_for_worker);
+   check "managed install discovery evidence"
+     (let base =
+        {
+          M.app_server_stderr_log = false;
+          daemon_stderr_log = false;
+          app_server_pid = false;
+          daemon_pid = false;
+          dedicated_unreadable = false;
+        }
+      in
+      M.package_root_of_evidence base = M.Dedicated
+      && M.package_root_of_evidence
+           { base with app_server_pid = true }
+         = M.Standalone
+      && M.package_root_of_evidence
+           { base with app_server_pid = true; daemon_pid = true }
+         = M.Dedicated
+      && M.package_root_of_evidence
+           { base with dedicated_unreadable = true }
+         = M.Dedicated
+      && M.managed_bin_layout ~packaged_bin_exists:true = "current/bin"
+      && M.managed_bin_layout ~packaged_bin_exists:false = "current"
+      && M.legacy_adopted ~app_server_stderr_log:true
+      && not (M.legacy_adopted ~app_server_stderr_log:false));
+   check "updater stable installer owned only"
+     (M.stable_standalone_release
+        ~release_name:"0.150.0-aarch64-apple-darwin"
+        ~marker:(Some "0.150.0-aarch64-apple-darwin")
+        ~is_prerelease:false ~is_local_build:false
+      && not
+           (M.stable_standalone_release
+              ~release_name:"0.150.0-aarch64-apple-darwin"
+              ~marker:(Some "0.149.0-aarch64-apple-darwin")
+              ~is_prerelease:false ~is_local_build:false)
+      && not
+           (M.stable_standalone_release
+              ~release_name:"0.151.0-alpha.1-aarch64-apple-darwin"
+              ~marker:None ~is_prerelease:true ~is_local_build:false)
+      && M.supports_update_loop ~probe_exit_code:0
+      && not (M.supports_update_loop ~probe_exit_code:2));
+   check "daemon update managed policy"
+     (M.updates_allowed M.Policy_absent = Ok true
+      && M.updates_allowed (M.Policy_bool false) = Ok false
+      && (match M.updates_allowed M.Policy_invalid with
+          | Error _ -> true
+          | Ok _ -> false));
+   check "sample cancel matching contexts only"
+     (M.sample_cancel_signals ~method_name:"thread/sample"
+        ~target_connection:1 ~target_request:(M.Integer_id 7)
+        ~connection:1 ~request:(M.Integer_id 7)
+      && not
+           (M.sample_cancel_signals ~method_name:"thread/sample"
+              ~target_connection:1 ~target_request:(M.Integer_id 7)
+              ~connection:2 ~request:(M.Integer_id 7))
+      && not
+           (M.sample_cancel_signals ~method_name:"thread/sample"
+              ~target_connection:1 ~target_request:(M.Integer_id 7)
+              ~connection:1 ~request:(M.String_id "7"))
+      && List.for_all
+           (fun method_name ->
+             not
+               (M.sample_cancel_signals ~method_name
+                  ~target_connection:1
+                  ~target_request:(M.Integer_id 7) ~connection:1
+                  ~request:(M.Integer_id 7)))
+           [
+             "thread/sample/cancel";
+             "userVerification/verify";
+             "turn/start";
+           ]
+      && M.sample_context_count_after_cancel = 1
+      && M.sample_context_count_after_close = 0);
+   check "catalog live call and accepted task permits"
+     (not M.catalog_live_call_holds_state
+      && M.catalog_refreshes_fetch_serially
+      && M.catalog_fetch_finishes_during_call
+      && M.catalog_cancel_unblocks_refresh
+      && not M.catalog_accepted_task_blocks_refresh
+      && not M.catalog_accepted_task_blocks_new_calls);
+   check "websocket compression negotiation"
+     (M.websocket_compression_header = "x-codex-app-server-compression"
+      && M.zstd_stream_protocol = "zstd-stream-v1"
+      && M.compression_negotiated ~server_enabled:true
+           ~offer:(Some "zstd-stream-v1")
+      && not
+           (M.compression_negotiated ~server_enabled:false
+              ~offer:(Some "zstd-stream-v1"))
+      && not
+           (M.compression_negotiated ~server_enabled:true
+              ~offer:(Some "future-protocol"))
+      && not (M.compression_negotiated ~server_enabled:true ~offer:None)
+      && M.frame_kind_of_negotiation true = M.Binary_frame
+      && M.frame_kind_of_negotiation false = M.Text_frame
+      && M.compression_history_retained
+      && M.ping_payload_echoed_in_pong);
+   check "thread shutdown cancels before releasing watches"
+     (M.shutdown_order = [ "cancel_listeners"; "release_watches" ]
+      && M.watch_registration_succeeds_at_shutdown);
+   check "process exec spawn kill handle release"
+     (M.process_spawn_response_fields = []
+      && M.process_kill_response_fields = []
+      && M.process_env_stripped "OpenAI_Federation_Rule_Id"
+      && M.process_env_stripped "OPENAI_IDENTITY_TOKEN_FILE"
+      && not (M.process_env_stripped "PATH")
+      && M.process_spawn_failure_prefix = "failed to spawn process:"
+      && M.process_handle_released_on_exec_failure
+      && M.process_exited_drain_timed_out = Some false
+      && M.process_kill_exit_code_nonzero);
+   check "event mapping path convention and count"
+     (M.rename_move_path_uri ~cwd_is_windows_drive:true
+        ~move_path:"//server/share/new.txt"
+      = "env://build//server/share/new.txt"
+      && M.rename_move_path_uri ~cwd_is_windows_drive:false
+           ~move_path:"//server/share/new.txt"
+         = "env://build/server/share/new.txt"
+      && M.completion_count_field = "contentTokenCount"
+      && M.completion_count_optional_on_wire
+      && M.config_read_null_option_equals_omitted);
+   check "cli overrides and code mode host validation"
+     (M.cli_config_override_keys
+        [ ("model", "gpt-5-codex"); ("sandbox_mode", "read-only") ]
+      = [ "model"; "sandbox_mode" ]
+      && M.cli_listen_off_accepted
+      && M.code_mode_host_accepted "https://example.test"
+      && List.for_all
+           (fun url -> not (M.code_mode_host_accepted url))
+           [
+             "ftp://127.0.0.1:8765";
+             "ws://127.0.0.1:8765";
+             "wss://example.test/code-mode";
+             "https://example.test/code-mode";
+             "https://example.test/#fragment";
+             "http://example.test/?token=x";
+           ]
+      && M.code_mode_host_error_kind = "ValueValidation"
+      && M.code_mode_host_error_redacts_credentials);
+   check "rpc delay deadline and harness partials"
+     (M.delay_deadline ~first_chunk_at:100 ~delay_ms:15 = 115
+      && M.delay_flushes_payload_then_eof
+      && M.delay_burst_shares_one_deadline
+      && M.delay_write_error_kind = "BrokenPipe"
+      && M.delay_write_error_drops_reader
+      && M.delay_drop_closes_both_sockets
+      && M.partial_message_preserved_across_timeout);
+   check "message board shared namespace delivery"
+     (M.board_namespace None = "collaboration"
+      && M.board_namespace (Some "agents") = "agents"
+      && M.board_tools = [ "spawn_agent"; "get_channels"; "post" ]
+      && M.board_delivery_bypasses_host_callback
+      && M.board_message_type = "CHANNEL_POST"
+      && M.board_server_name = "codex_message_board");
+   check "attestation header round trip"
+     (M.attestation_header_name = "x-oai-attestation"
+      && M.attestation_header_value "v1.integration-test"
+         = {|{"v":1,"s":0,"t":"v1.integration-test"}|}
+      && M.attestation_serviced_during_prewarm);
+   check "auth storage originators per connection"
+     (M.storage_originator "Codex Desktop" = "codex_desktop"
+      && M.storage_originator "codex_vscode" = "codex_vscode"
+      && M.storage_originator "private-client-name" = "other"
+      && M.auth_storage_metric = "codex.auth_storage.operation"
+      && M.turn_refresh_authorization_attempts = 3);
+   check "output schema per turn format"
+     (M.output_schema_format_name = "codex_output_schema"
+      && M.output_schema_format_type = "json_schema"
+      && M.output_schema_strict && M.output_schema_per_turn_only);
+   check "plan item proposed plan extraction"
+     (M.extract_proposed_plan
+        "Preface\n<proposed_plan>\n# Final plan\n- first\n- second\n\
+         </proposed_plan>\nPostscript"
+      = Some "# Final plan\n- first\n- second\n"
+      && M.extract_proposed_plan "Done" = None
+      && M.plan_agent_message_still_emitted);
+   check "request user input blocking modes"
+     (M.user_input_blocking ~plan_mode:true
+        ~default_mode_feature:false
+      && not
+           (M.user_input_blocking ~plan_mode:false
+              ~default_mode_feature:true)
+      && M.user_input_auto_resolution_ms = None
+      && M.user_input_resolved_before_turn_completed);
+   check "diagnostics gauges"
+     (M.diagnostics_in_flight_gauge = "app.requests.in_flight"
+      && M.diagnostics_threads_live_gauge = "core.threads.live"
+      && M.diagnostics_physical_footprint_macos_only
+      && M.diagnostics_in_flight_plausible 1
+      && M.diagnostics_in_flight_plausible 2
+      && not (M.diagnostics_in_flight_plausible 3));
+   check "loaded list cursor pagination"
+     (M.loaded_list_page ~ids:[ "b"; "a" ] ~cursor:None ~limit:None
+      = ([ "a"; "b" ], None)
+      && M.loaded_list_page ~ids:[ "b"; "a" ] ~cursor:None
+           ~limit:(Some 1)
+         = ([ "a" ], Some "a")
+      && M.loaded_list_page ~ids:[ "b"; "a" ] ~cursor:(Some "a")
+           ~limit:(Some 1)
+         = ([ "b" ], None));
+   (* production probes: fixed deviations answer upstream shapes *)
+   (let contains needle line =
+      let rec find i =
+        i + String.length needle <= String.length line
+        && (String.sub line i (String.length needle) = needle
+            || find (i + 1))
+      in
+      find 0
+    in
+    let session = S.create_session test_config in
+    ignore
+      (feed session
+         {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest60","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+    ignore (feed session {|{"method":"initialized"}|});
+    let compress =
+      feed session {|{"id":2,"method":"rollout/compress"}|}
+    in
+    check "rollout compress answers empty response"
+      (List.exists (fun line -> contains {|"result":{}|} line) compress);
+    ignore
+      (feed session
+         {|{"id":3,"method":"thread/start","params":{"cwd":"/tmp"}}|});
+    ignore
+      (feed session
+         {|{"id":4,"method":"thread/start","params":{"cwd":"/tmp"}}|});
+    let loaded =
+      feed session
+        {|{"id":5,"method":"thread/loaded/list","params":{"limit":1}}|}
+    in
+    check "loaded list paginates with cursor"
+      (List.exists
+         (fun line ->
+           contains {|"nextCursor":"|} line
+           && not (contains {|"nextCursor":null|} line))
+         loaded);
+    let diagnostics =
+      feed session {|{"id":6,"method":"server/diagnostics","params":{}}|}
+    in
+    check "diagnostics exposes threads live gauge"
+      (List.exists
+         (fun line -> contains "core.threads.live" line)
+         diagnostics);
+    let unique_dir =
+      Filename.concat (Filename.get_temp_dir_name ())
+        ("occx-selftest60-" ^ string_of_int (Unix.getpid ()))
+    in
+    let created =
+      feed session
+        (Printf.sprintf
+           {|{"id":7,"method":"fs/createUniqueDirectory","params":{"path":"%s/run","subdirectories":["data","logs"]}}|}
+           unique_dir)
+    in
+    check "unique directory creates subdirectories"
+      (List.exists
+         (fun line -> contains {|"subdirectoriesCreated":true|} line)
+         created
+      && Sys.is_directory (Filename.concat unique_dir "run/data")
+      && Sys.is_directory (Filename.concat unique_dir "run/logs"))));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
