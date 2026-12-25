@@ -7484,3 +7484,108 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.  Type
 spellings, site names and counts only, no string
 or fixture values.
+
+## Completeness deepening round 49: live-test helper-body postfix operator surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-48 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate and explicit-type
+surfaces, but no round extracted the postfix
+operators the 141 helper fns themselves spell -- the
+? error propagation every scenario builder returns
+through and the .await suspension points of the 55
+async helpers, each previously counted only outside
+another round's taxonomy (round 32 [?] 580 with 80
+[.await?], round 40 await 191, round 39 the
++try/+await flags on let initializers).
+Independently re-extracted from upstream 52baeae
+over all 67 live-test .rs files (string/comment/
+raw-string aware, nested fn bodies excluded from
+their parent and counted in their own row, closure
+bodies included, attribute spans excluded; the fn
+census reconciles exactly 565 = 424 cases + 141
+helpers, the row set and order equal the round-20
+Helper_fn set and the round-48 rows with async
+agreement): 771 entries in 111 helpers, the other
+30 spelling neither operator in-body (every one
+sync -- all 55 async helpers await).  Async-led:
+async helpers carry 587 against 184 sync.  Domains
+integration 656/84, exec 59/17, support 36/6,
+doctor 20/4; 39 files define helpers, 35 carry
+entries; max 176 in worktree_start_and_fork, then
+daemon_startup 82 -- the two hold 258 of the 771.
+Try_operator 580 in 100 (44 async carrying 396, 56
+sync carrying 184; operand path: 246 with write 59,
+cargo_bin 28, new 27, method: 167 with context 74
+and canonicalize/output 17 each, await 80, call: 52
+with git 14, try 25 the second ? of a ?? chain,
+name: 8, macro:find_resource 1, paren 1; no field,
+index, literal, struct or block operand tried
+directly; followed by semi 374, close_paren 71,
+comma 43, try 25, method: 41, index 4,
+field:status 4, brace/close_brace/op:== 3 each,
+else 2, body_tail 2, cast 1), Await_operator 191
+in 55, exactly the async set (operand method: 104
+with mount 24, send 20, received_requests 11,
+path: 48 with timeout 17, call: 36 with timeout 8,
+name: 2, async_block 1; followed by try 80, semi
+64, method: 36 with context 24 and with_context 4,
+brace 5, body_tail 4).  44 helpers spell both, 56
+try only, 11 await only, 30 neither.  146 distinct
+subjects, await 80 the mode, then method:context
+74; 17 subjects >= 10 hold 476, 63 singletons; 38
+distinct details, next:semi 438 the mode, then
+next:try 105; brace depth 0 holds 465, 1 holds 109,
+2 holds 79, 3 holds 46, 5 holds 32, max 9.
+Deepened in codex_cli_live_test_helper_postfix_surface
+(1,666 lines, typed kind/domain variants, wired
+into codex_cli_parse + codex_cli_selftest; selftest
+total 1,756 + 21 = 1,777 checks, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli49).  Goldens pin every operand and
+following-token shape, the exact round-20/round-48
+row-set and order equality and async agreement,
+per-domain splits and depths.
+
+Recheck of rounds 26/32/36/39/40/42/43 against this
+extractor (registered, earlier rounds not
+rewritten): round 32's [?] 580 in 100 helpers with
+max 132 and the integration 502 / exec 31 / support
+29 / doctor 18 split reproduce term for term as
+Try_operator, its 80 [.await?] as the await
+operand; rounds 26/40's await 191 reproduces as
+Await_operator and round 26's all-55-async-await as
+its 55 helpers; round 42's 36 directly
+method-chained awaits reproduce as the await
+next:method: count; round 43's post-call shapes
+reproduce exactly as direct operands -- its 298
+?-tried path/free calls are the 246 path: plus 52
+call: try operands, its 84 .await-ed the 48 path:
+plus 36 call: await operands; round 39's +try 259
+/ +await 95 let-initializer flags are the subset of
+these operators in a let initializer, not
+re-registered here.  The漏登记 is the postfix layer
+itself: 771 operators no round registered as a
+surface, in particular the 374 statement-position
+tries, the 25 ?? double propagations and the 36
+await-then-contextualize chains.  No production
+deviation found this round (test-only surface, no
+production cli code touched).  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper postfix data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Operand heads, following tokens and counts only,
+no string or fixture values.
