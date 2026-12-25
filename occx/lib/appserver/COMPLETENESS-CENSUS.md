@@ -973,3 +973,38 @@ a fabricated local shell for unknown ids instead of -32600
 answered ready instead of unknown plus the same wording for
 unconfigured ids.  Live executors, model turns, OAuth, bundle
 downloads and plugin services stay behind these decisions.
+Deepening round 59 (thread listener/lifecycle, turn interrupt,
+bespoke review events, archive, fork multi-agent, attached
+threads, review, shell command, sections, attachments, queue;
+appserver round58 dispatch): executable decision core for all
+8 blocked thread_listener_shutdown_tests.rs, all 4 blocked
+message_processor_thread_lifecycle_tests.rs, all 4 blocked
+turn_interrupt_tests.rs, all 4 blocked bespoke_event_handling.rs,
+all 4 blocked thread_archive.rs, all 5 blocked
+thread_fork_multi_agent_tests.rs, all 5 blocked
+attached_thread_tests.rs, all 5 blocked review.rs, all 4
+blocked thread_shell_command.rs, all 3 blocked
+thread_sections.rs, all 3 blocked thread_attachments.rs and
+all 3 blocked thread_queue.rs entries in
+`codex_appserver_thread_listener_review_attachment_semantics.ml`
+(subscription grace restart, cancelled-approval recipient,
+canonical-id list-state sharing, listener shutdown release,
+recovery-turn resume, revert interrupt settlement, disconnected
+v2 child lifecycle, interrupt reply ordering, guardian review
+wrapping, reasoning replay, permission grants, multi-turn
+errors, subtree archive/unarchive, empty-cutoff fork version
+preservation, attached recovery and filter conflicts, review
+delivery cases, shell history/active-turn/timeout, section
+moves/ordering/delete, attachment idempotence/broadcast order,
+queue head start with daybreak programs); generic-note modules
+stay 0, all 300 inventory modules stay Partial, census
+verdicts advance 3,086 consistent / 333 blocked -> 3,138
+consistent / 281 blocked (52 blocked -> consistent, 0 real
+differences).  Production deviations fixed: thread/fork
+accepted attachToSource combined with ephemeral or
+deferGoalContinuation instead of rejecting with the upstream
+wording before the paginated-parent check, and thread/list
+accepted attachedToThreadId combined with parentThreadId or
+ancestorThreadId instead of rejecting.  Live runtimes, model
+turns, sqlite/rollout persistence, websocket broadcast and
+shell execution stay behind these decisions.

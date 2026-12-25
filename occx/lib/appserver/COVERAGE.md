@@ -7442,3 +7442,56 @@ one unrelated sigterm check flaked once and passed on rerun);
   ready); full appserver selftest 1235 checks, 0 failures
   (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver57).
+
+## Deepening round 59 (appserver round58 dispatch)
+
+- Decision core transcribed in
+  `codex_appserver_thread_listener_review_attachment_semantics.ml`:
+  thread listener shutdown (subscription grace restart,
+  cancelled-approval recipient, canonical-id list-state sharing,
+  shutdown release preserving subscribers, recovery-turn resume,
+  revert interrupt settlement), disconnected v2 child lifecycle
+  (zero/one-second delay, grandchild attach, ephemeral
+  follow-up), turn interrupt reply ordering and late delegate
+  completion, bespoke events (guardian review wrapping, inline
+  reasoning replay, permission grants, multi-turn errors),
+  archive without turns and spawned-subtree archive/unarchive,
+  empty-cutoff fork multi-agent version preservation, saved
+  attached threads (restart/missing/corrupt recovery, parent
+  delete gate, conflicting filter rejection), review delivery
+  cases and approval item id, shell command history exclusion /
+  active-turn join / timeout, thread sections (move
+  notification, ordered updates and restart, delete unassigns),
+  thread attachments (idempotent add/remove/re-add,
+  response-before-broadcast) and queue head start with daybreak
+  programs.  Live runtimes, model turns, sqlite/rollout
+  persistence, websocket broadcast and shell execution stay
+  behind these decisions.  ococ overlap (no app-server thread
+  listener registry, review delegate, section/attachment store
+  or queue surface) registered only.
+- Production deviations fixed: `thread/fork` accepted
+  attachToSource combined with ephemeral or
+  deferGoalContinuation (reporting the paginated-parent error
+  first on legacy parents) instead of rejecting with
+  "attachToSource cannot be combined with ephemeral or
+  deferGoalContinuation"; `thread/list` accepted
+  attachedToThreadId combined with parentThreadId or
+  ancestorThreadId instead of rejecting with
+  "attachedToThreadId cannot be combined with parentThreadId or
+  ancestorThreadId".
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  3,086 consistent / 333 blocked -> 3,138 consistent / 281
+  blocked (8 thread_listener_shutdown + 4
+  message_processor_thread_lifecycle + 4 turn_interrupt + 4
+  bespoke_event_handling + 4 thread_archive + 5
+  thread_fork_multi_agent + 5 attached_thread + 5 review + 4
+  thread_shell_command + 3 thread_sections + 3
+  thread_attachments + 3 thread_queue entries blocked ->
+  consistent, 0 real differences).
+- Selftest: 23 new deepening59 checks incl. negative probes
+  (thread/list attached conflict rejects, thread/fork
+  attachToSource+ephemeral conflict rejects); full appserver
+  selftest 1258 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver58).

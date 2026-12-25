@@ -127,6 +127,7 @@
   codex_appserver_cloud_client_daemon_install_semantics
   codex_appserver_feedback_config_schema_cost_semantics
   codex_appserver_environment_executor_plugin_semantics
+  codex_appserver_thread_listener_review_attachment_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

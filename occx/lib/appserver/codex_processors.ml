@@ -1425,6 +1425,19 @@ let dispatch ctx id wire raw_params =
             bool_field params "excludeTurns" = Some true
           in
           if
+            (* attachToSource conflicts are rejected before the
+               paginated-parent check (thread_fork_inner;
+               upstream saved_attached_thread_rejects_conflicting
+               _fork_and_discovery_filters) *)
+            bool_field params "attachToSource" = Some true
+            && (fork_ephemeral
+               || bool_field params "deferGoalContinuation"
+                  = Some true)
+          then
+            invalid id
+              "attachToSource cannot be combined with ephemeral \
+               or deferGoalContinuation"
+          else if
             str_field params "lastTurnId" <> None
             && str_field params "beforeTurnId" <> None
           then
@@ -3086,7 +3099,19 @@ let dispatch ctx id wire raw_params =
             if rfc3339 || numeric || anchored then None
             else Some cursor
       in
-      if originators then
+      if
+        (* attachedToThreadId conflicts with the relation
+           filters (thread_list_response_inner; upstream
+           saved_attached_thread_rejects_conflicting_fork_and
+           _discovery_filters) *)
+        str_field params "attachedToThreadId" <> None
+        && (str_field params "parentThreadId" <> None
+           || str_field params "ancestorThreadId" <> None)
+      then
+        invalid id
+          "attachedToThreadId cannot be combined with \
+           parentThreadId or ancestorThreadId"
+      else if originators then
         invalid id
           "originator filtering is not supported by the local \
            app-server"

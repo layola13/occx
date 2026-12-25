@@ -3872,7 +3872,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 3086 && V.blocked_count = 333
+     (V.consistent_count = 3138 && V.blocked_count = 281
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -28230,6 +28230,318 @@ for line in sys.stdin:
       (List.exists
          (fun line -> contains {|"status":"ready"|} line)
          status_added)));
+
+
+  (* deepening round 59: thread listener, lifecycle, review and
+     attachment decision core *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_thread_listener_review_attachment_semantics
+   in
+   check_eq "deepening59 modules transcribed" "12"
+     (string_of_int (List.length M.transcribed_modules));
+   check "subscription grace restarts last observer leaves"
+     (M.unload_target ~observers:1 ~now:0 ~delay:60 = None
+      && M.unload_target ~observers:0 ~now:0 ~delay:60
+         = Some (60, M.Preserve_session_state)
+      && M.grace_due_policy ~last_observer_left_at:59 ~now:60 ~delay:60
+         = None
+      && M.grace_due_policy ~last_observer_left_at:59 ~now:119 ~delay:60
+         = Some M.Standard);
+   check "cancelled approval reaches current subscriber"
+     (M.approval_request_recipient ~subscribers:[ 1 ] = Some 1
+      && M.cancelled_completion_recipient ~subscribers:[ 2 ] = Some 2
+      && M.cancelled_completion_recipient ~subscribers:[] = None);
+   check "only canonical id resumes share list state"
+     (not
+        (M.resume_waits_for_list_state ~shared_permit_held:true
+           ~writer_held:false M.Canonical_id)
+      && M.resume_waits_for_list_state ~shared_permit_held:true
+           ~writer_held:false M.Alias_id
+      && M.resume_waits_for_list_state ~shared_permit_held:false
+           ~writer_held:true M.Rollout_path
+      && M.stale_path_error = "stale path");
+   check "listener shutdown releases preserves subscribers"
+     (M.closing_resume_error "t1"
+      = "thread t1 is closing; retry thread/resume after the \
+         thread is closed"
+      && M.unsubscribe_status_after_shutdown = "notLoaded"
+      && M.status_after_listener_shutdown = "notLoaded"
+      && M.network_prompt_resolutions ~attach_before_shutdown:true = 1
+      && M.network_prompt_resolutions ~attach_before_shutdown:false = 0
+      && M.subscribers_after_unsubscribe ~subscribers:[ 1; 2; 3 ]
+           ~leaving:1
+         = [ 2; 3 ]);
+   check "resume preserves recovery turn before status"
+     (M.recovery_turn_id_distinct ~original_id:"a" ~recovery_id:"b"
+      && M.status_during_recovery_turn = "idle"
+      && not M.resume_shuts_down_recovery_turn
+      && M.recovery_context_kind = "daemon_recovery.internal_context"
+      && M.recovery_turn_trigger = "daemon_recovery");
+   check "revert settles interrupts before replacing runtime"
+     (M.pending_interrupt_shutdown_error
+      = (-32603, "thread shut down before turn interruption completed")
+      && M.retired_runtime_interrupt_error
+         = (-32600, "thread runtime is no longer accepting interrupts")
+      && M.replacement_reviewer ~allowlist_at_revert:[ "auto_review" ]
+           ~allowlist_at_replace:[ "user" ] ~requested:"user"
+         = "user");
+   check "disconnected v2 child lifecycle cases"
+     (List.for_all
+        (fun delay -> M.child_stays_loaded_while_running
+                        ~unload_delay_secs:delay)
+        [ 0; 1 ]
+      && M.attach_waits_for_old_cleanup ~pending_unload:true
+      && not (M.attach_waits_for_old_cleanup ~pending_unload:false)
+      && M.grandchild_unloads_after ~root_disconnected:true
+           ~parent_unloaded:true
+      && not
+           (M.grandchild_unloads_after ~root_disconnected:false
+              ~parent_unloaded:true)
+      && M.ephemeral_followup_preserves_context
+           ~idle_deadline_passed:true
+      && M.runtimes_released_after_disconnect ~parent_done:true
+           ~child_done:true);
+   check "interrupt reply waits requested turn origins"
+     (List.length
+        [ M.Turn_start; M.Queue_start; M.Inline_review_startup ]
+      = 3
+      && M.no_active_turn_error = (-32600, "no active turn to interrupt")
+      && M.interrupt_accepted ~active_turn_id:(Some "first")
+           ~requested_turn_id:"first" ~delegate_announced:true
+      && not
+           (M.interrupt_accepted ~active_turn_id:(Some "review")
+              ~requested_turn_id:"review" ~delegate_announced:false)
+      && not
+           (M.interrupt_accepted ~active_turn_id:None
+              ~requested_turn_id:"first" ~delegate_announced:true)
+      && M.interrupt_reply_before_completed
+      && M.pending_interrupts_after_terminal = 0
+      && not M.late_activity_revives_turn);
+   check "late completion finished delegate ineligible"
+     (M.interrupt_terminal_turn ~delegate_running:true
+        ~review_turn_id:"review"
+      = Some "review"
+      && M.interrupt_terminal_turn ~delegate_running:false
+           ~review_turn_id:"review"
+         = None);
+   check "guardian command notifications wrap review lifecycle"
+     (M.guardian_notification_sequence M.Guardian_approved
+      = [ "item/started"; "item/guardianApprovalReview/started";
+          "item/guardianApprovalReview/completed" ]
+      && List.length (M.guardian_notification_sequence M.Guardian_denied)
+         = 4
+      && M.guardian_notification_sequence M.Guardian_missing_target
+         = [ "item/guardianApprovalReview/started" ]
+      && M.guardian_review_id "cmd-1" = "review-cmd-1"
+      && M.guardian_decision_source = "agent"
+      && M.guardian_item_status M.Guardian_denied = Some "declined"
+      && M.guardian_item_status M.Guardian_approved = None);
+   check "inline review replays forwarded reasoning grants errors"
+     (M.inline_review_snapshot_turn ~review_turn_id:"review"
+        ~delegate_turn_id:"delegate"
+      = "delegate"
+      && M.replayed_reasoning_summary ~started_summary:[]
+           ~deltas:[ "Checking the diff" ]
+         = [ "Checking the diff" ]
+      && (M.permission_grant ~network_enabled:(Some true)
+            ~read_roots:(Some [ "/tmp/input" ])
+            ~write_roots:(Some [ "/tmp/output"; "/tmp/extra" ]))
+           .M.grant_scope
+         = "turn"
+      && not
+           (M.permission_grant ~network_enabled:None ~read_roots:None
+              ~write_roots:None)
+             .M.strict_auto_review
+      && M.completed_turn_status ~recorded_error:(Some "a1") = "failed"
+      && M.completed_turn_status ~recorded_error:None = "completed");
+   check "thread archive without turns descendants restore"
+     (M.archived_rollout_dir = "archived_sessions"
+      && M.archive_without_turns_status = "notLoaded"
+      && M.archive_notification_method = "thread/archived"
+      && M.unarchive_notification_method = "thread/unarchived"
+      && M.subtree_archive_ids ~root:"p" ~descendants:[ "c"; "g" ]
+         = [ "p"; "c"; "g" ]
+      && M.unarchive_restored_ids ~root:"p" ~descendants:[ "c"; "g" ]
+           ~failed_child:(Some "c")
+         = [ "p"; "g" ]
+      && M.unarchive_restored_ids ~root:"p" ~descendants:[ "c"; "g" ]
+           ~failed_child:None
+         = [ "p"; "c"; "g" ]
+      && M.failed_child_stays_archived ~failed_child:(Some "c"));
+   check "fork before first turn preserves multi agent version"
+     (List.for_all
+        (fun (mode, state) ->
+          M.fork_multi_agent_version ~model_version:(Some "v2")
+            ~history_mode:mode ~source_state:state
+          = Some "v2")
+        [ (M.Legacy, M.Loaded); (M.Legacy, M.Unloaded);
+          (M.Paginated, M.Loaded); (M.Paginated, M.Unloaded) ]
+      && M.multi_agent_namespace (Some "v2") = [ "collaboration" ]
+      && not M.fork_overrides_drop_version);
+   check "saved attached upgrade restart delete recovery"
+     (not M.attached_fork_ephemeral
+      && not
+           (M.attached_visible_in_ordinary_list
+              ~include_attached_threads:false)
+      && M.attached_visible_in_ordinary_list
+           ~include_attached_threads:true
+      && List.for_all
+           (fun recovery ->
+             M.attached_listing_after_recovery ~recovery)
+           [ M.Restart; M.Missing_database; M.Corrupt_database ]
+      && M.parent_delete_rejected_while_attached ~attached_count:2
+      && not (M.parent_delete_rejected_while_attached ~attached_count:0)
+      && M.parent_delete_error = "delete the attached thread first"
+      && not M.independent_fork_attached);
+   check "attached conflicting fork discovery filters rejected"
+     (M.attach_conflict_error ~attach_to_source:true ~ephemeral:true
+        ~defer_goal_continuation:false
+      = Some
+          "attachToSource cannot be combined with ephemeral or \
+           deferGoalContinuation"
+      && M.attach_conflict_error ~attach_to_source:true ~ephemeral:false
+           ~defer_goal_continuation:true
+         <> None
+      && M.attach_conflict_error ~attach_to_source:true ~ephemeral:false
+           ~defer_goal_continuation:false
+         = None
+      && M.attach_parent_error ~attach_to_source:true
+           ~parent_paginated:false
+         = Some "attachToSource requires a paginated parent"
+      && M.attached_list_conflict_error ~attached_to:true ~parent:true
+           ~ancestor:false
+         = Some
+             "attachedToThreadId cannot be combined with \
+              parentThreadId or ancestorThreadId"
+      && M.attached_list_conflict_error ~attached_to:true ~parent:false
+           ~ancestor:true
+         <> None
+      && not M.failed_fork_leaves_attached_thread);
+   check "review start delivery cases approval item id"
+     (List.for_all M.review_runs_inline
+        [ M.Delivery_omitted; M.Delivery_null; M.Delivery_inline ]
+      && M.review_commit_label ~sha:"1234567deadbeef"
+           ~title:"Tidy UI colors"
+         = "commit 1234567: Tidy UI colors"
+      && M.review_turn_status = "inProgress"
+      && M.review_items_view = "notLoaded"
+      && not M.review_deprecation_notice
+      && M.review_approval_item_matches
+           ~approval_item_id:"review-call-1"
+           ~command_item_id:"review-call-1");
+   check "thread shell command history active turn timeout"
+     (M.shell_item_source = "userShell"
+      && M.history_excludes_command_executions
+      && M.shell_joins_active_turn
+      && not M.shell_emits_own_turn_notifications_in_active_turn
+      && M.shell_outcome ~timed_out:true ~output:"ready"
+         = ("failed", Some (-1), "Timeout\nready")
+      && M.shell_outcome ~timed_out:false ~output:"ready"
+         = ("completed", Some 0, "ready")
+      && M.shell_timeout_expires ~timeout_ms:(Some 0) ~elapsed_ms:0
+      && M.shell_timeout_expires ~timeout_ms:(Some 3000) ~elapsed_ms:3000
+      && not
+           (M.shell_timeout_expires ~timeout_ms:(Some 28800000)
+              ~elapsed_ms:10)
+      && not (M.shell_timeout_expires ~timeout_ms:None ~elapsed_ms:99999)
+      && M.synthetic_shell_turn_status = "completed");
+   check "thread sections moves ordered restart delete"
+     (M.section_changed_method = "thread/section/changed"
+      && M.pinned_section_name = "Pinned"
+      && M.section_id_uuid_version = 7
+      && M.section_name_normalized "  Work  " = "Work"
+      && M.section_list_order ~custom_names:[ "Projects"; "Personal" ]
+         = [ "Pinned"; "Projects"; "Personal" ]
+      && not M.failed_move_invalidates_observer
+      && M.delete_section_unassigns ~member_archived:true
+      && M.delete_section_unassigns ~member_archived:false);
+   check "thread attachments idempotent broadcast order"
+     (M.attachment_add_outcome ~already_present:false
+      = M.Attachment_created
+      && M.attachment_add_outcome ~already_present:true
+         = M.Attachment_existing
+      && M.attachment_notifications ~outcome:M.Attachment_created
+         = [ "created" ]
+      && M.attachment_notifications ~outcome:M.Attachment_existing = []
+      && M.attachment_remove_notifications ~was_present:true
+         = [ "deleted" ]
+      && M.attachment_remove_notifications ~was_present:false = []
+      && M.attachment_readd_outcome = M.Attachment_created
+      && M.mutation_response_before_broadcast
+      && M.broadcast_identical_to_all_clients);
+   check "queue start without id head daybreak programs"
+     (M.queue_start_head ~queued_ids:[ "first"; "second" ] = Some "first"
+      && M.queue_start_head ~queued_ids:[] = None
+      && M.queue_turn_trigger = "queue"
+      && M.queue_root_turn_is_self
+      && M.queue_access_program ~daybreak_enabled:(Some true)
+         = Some "daybreak_blue"
+      && M.queue_access_program ~daybreak_enabled:(Some false)
+         = Some "standard"
+      && M.queue_access_program ~daybreak_enabled:None = None
+      && M.queue_drains_after_head);
+   (* production probe: attached-filter conflicts reject *)
+   (let contains needle line =
+      let rec find i =
+        i + String.length needle <= String.length line
+        && (String.sub line i (String.length needle) = needle
+            || find (i + 1))
+      in
+      find 0
+    in
+    let session = S.create_session test_config in
+    ignore
+      (feed session
+         {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest59","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+    ignore (feed session {|{"method":"initialized"}|});
+    let list_conflict =
+      feed session
+        {|{"id":2,"method":"thread/list","params":{"attachedToThreadId":"p","parentThreadId":"p"}}|}
+    in
+    check "negative probe thread list attached conflict rejects"
+      (List.exists
+         (fun line ->
+           contains
+             "attachedToThreadId cannot be combined with \
+              parentThreadId or ancestorThreadId"
+             line)
+         list_conflict);
+    let started =
+      feed session
+        {|{"id":3,"method":"thread/start","params":{"cwd":"/tmp"}}|}
+    in
+    let thread_id =
+      match started with
+      | line :: _ -> (
+          match J.parse line with
+          | Ok json -> (
+              match
+                Option.bind (J.find "result" json) (J.find "thread")
+              with
+              | Some thread -> (
+                  match J.find "id" thread with
+                  | Some (J.String id) -> id
+                  | _ -> "")
+              | None -> "")
+          | Error _ -> "")
+      | [] -> ""
+    in
+    let fork_conflict =
+      feed session
+        (Printf.sprintf
+           {|{"id":4,"method":"thread/fork","params":{"threadId":"%s","attachToSource":true,"ephemeral":true}}|}
+           thread_id)
+    in
+    check "negative probe fork attach ephemeral conflict rejects"
+      (thread_id <> ""
+      && List.exists
+           (fun line ->
+             contains
+               "attachToSource cannot be combined with ephemeral \
+                or deferGoalContinuation"
+               line)
+           fork_conflict)));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
