@@ -151,21 +151,74 @@ let saved_workspace_to_json w =
   in
   J.obj fields
 
+(* Strict serde shape (round 70): wrong-typed or duplicated known
+   fields and missing required fields fail the decode instead of
+   defaulting/filtering; unknown fields are ignored. *)
+let saved_fields = function J.Obj fields -> Some fields | _ -> None
+
+let saved_duplicate fields names =
+  List.exists
+    (fun name ->
+      List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+    names
+
+let saved_opt_string fields name =
+  match List.assoc_opt name fields with
+  | None | Some J.Null -> Some None
+  | Some (J.Str s) -> Some (Some s)
+  | Some _ -> None
+
 let saved_workspace_of_json j =
-  match J.get_string "account_id" j with
+  match saved_fields j with
   | None -> None
-  | Some account_id ->
-      Some
-        {
-          account_id;
-          name = J.get_string "name" j;
-          image_url = J.get_string "image_url" j;
-          kind = J.get_string "kind" j;
-          is_deactivated = Option.value (J.get_bool "is_deactivated" j) ~default:false;
-          is_fedramp_compliant_workspace =
-            Option.value (J.get_bool "is_fedramp_compliant_workspace" j) ~default:false;
-          can_access_with_session = J.get_bool "can_access_with_session" j;
-        }
+  | Some fields ->
+      if
+        saved_duplicate fields
+          [ "account_id"; "name"; "image_url"; "kind"; "is_deactivated";
+            "is_fedramp_compliant_workspace"; "can_access_with_session" ]
+      then None
+      else
+        let bool_default name =
+          match List.assoc_opt name fields with
+          | None -> Some false
+          | Some (J.Bool b) -> Some b
+          | Some _ -> None
+        in
+        let can_access =
+          match List.assoc_opt "can_access_with_session" fields with
+          | None | Some J.Null -> Some None
+          | Some (J.Bool b) -> Some (Some b)
+          | Some _ -> None
+        in
+        (* name is Option without default: missing is an error,
+           null is None *)
+        let name =
+          match List.assoc_opt "name" fields with
+          | None -> None
+          | Some J.Null -> Some None
+          | Some (J.Str s) -> Some (Some s)
+          | Some _ -> None
+        in
+        (match
+           ( List.assoc_opt "account_id" fields,
+             name,
+             saved_opt_string fields "image_url",
+             saved_opt_string fields "kind",
+             bool_default "is_deactivated",
+             bool_default "is_fedramp_compliant_workspace",
+             can_access )
+         with
+        | ( Some (J.Str account_id),
+            Some name,
+            Some image_url,
+            Some kind,
+            Some is_deactivated,
+            Some is_fedramp_compliant_workspace,
+            Some can_access_with_session ) ->
+            Some
+              { account_id; name; image_url; kind; is_deactivated;
+                is_fedramp_compliant_workspace; can_access_with_session }
+        | _ -> None)
 
 let metadata_to_json m =
   let fields = [ ("last_used_at", J.str (U.rfc3339_of_epoch m.last_used_at)) ] in
@@ -176,15 +229,32 @@ let metadata_to_json m =
   J.obj fields
 
 let metadata_of_json j =
-  match Option.bind (J.get_string "last_used_at" j) U.epoch_of_rfc3339 with
+  match saved_fields j with
   | None -> None
-  | Some last_used_at ->
-      let workspaces =
-        match J.get_list "workspaces" j with
-        | Some items -> List.filter_map saved_workspace_of_json items
-        | None -> []
-      in
-      Some { last_used_at; workspaces }
+  | Some fields ->
+      if saved_duplicate fields [ "last_used_at"; "workspaces" ] then None
+      else
+        let last_used_at =
+          match List.assoc_opt "last_used_at" fields with
+          | Some (J.Str s) -> U.epoch_of_rfc3339 s
+          | _ -> None
+        in
+        let workspaces =
+          match List.assoc_opt "workspaces" fields with
+          | None -> Some []
+          | Some (J.Arr items) ->
+              List.fold_right
+                (fun item acc ->
+                  match (saved_workspace_of_json item, acc) with
+                  | Some w, Some ws -> Some (w :: ws)
+                  | _ -> None)
+                items (Some [])
+          | Some _ -> None
+        in
+        (match (last_used_at, workspaces) with
+        | Some last_used_at, Some workspaces ->
+            Some { last_used_at; workspaces }
+        | _ -> None)
 
 let auth_fields = function J.Obj fields -> fields | _ -> []
 
@@ -228,7 +298,13 @@ let saved_login_of_json j =
        | Error e -> Error e
        | Ok session ->
            let extra =
-             List.filter (fun (k, _) -> not (List.mem k known_auth_keys)) (auth_fields j)
+             (* flatten BTreeMap: sorted by key, last duplicate wins *)
+             List.fold_left
+               (fun acc (k, v) ->
+                 if List.mem k known_auth_keys then acc
+                 else (k, v) :: List.filter (fun (k2, _) -> k2 <> k) acc)
+               [] (auth_fields j)
+             |> List.sort (fun (a, _) (b, _) -> String.compare a b)
            in
            Ok { auth; session; extra })
 
@@ -242,7 +318,7 @@ let auth_document_of_json j =
       else
         let other =
           match J.get "other_sessions" j with
-          | None | Some J.Null -> Ok []
+          | None -> Ok []
           | Some (J.Arr items) ->
               List.fold_left
                 (fun acc item ->

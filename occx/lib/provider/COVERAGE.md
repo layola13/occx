@@ -9089,3 +9089,44 @@ claimed). Overlap registered only: shaping from Codex_connectors
 and Codex_connector_runtime, and the BatchApp shaping copy in
 the chatgpt-local wire semantics module; nothing replaced. ococ
 overlap unchanged.
+
+## Completeness deepening round 70: auth document strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_auth_document_strictness_execution_semantics
+638) executes the auth-document serde strictness surface
+earlier rounds left as a shaping copy — AuthDotJson required
+OPENAI_API_KEY vs defaulted Option fields, AuthMode spellings,
+TokenData/AccountOAuthProvenance, last_refresh timestamps,
+bedrock api-key/access-keys records, AgentIdentityStorage
+untagged Jwt/Record, SavedWorkspace/SavedSessionMetadata, and
+the AuthDocument flatten decode with BTreeMap extra fields.
+141 registry entries. Production deviations fixed: the
+AuthDotJson decoder was fail-open — non-object documents,
+missing OPENAI_API_KEY, unknown auth_mode spellings,
+wrong-typed fields, garbage last_refresh, malformed
+bedrock/agent-identity material, and duplicated known fields
+were silently dropped or defaulted; TokenData accepted
+duplicated fields and dropped malformed provenance;
+SavedWorkspace defaulted wrong-typed fields and accepted a
+missing name; session metadata filtered malformed workspaces
+instead of failing; other_sessions null was accepted as
+empty; flattened extra fields kept input order with
+duplicates instead of sorted last-wins. DEMO web_search/
+default tool supply and the permissions bridge untouched.
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider70 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r70
+(provider selftest target) passes; codex_provider_selftest 712
+ok lines, all self-checks passed (1 new: auth document
+strictness auth/token/bedrock/agent-record/workspace/metadata/
+document). Remaining shallow surface: 0 registered functions
+run through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; agent_identity stays raw
+JSON (email empty-string filtering and plan_type normalization
+not materialized), and duplicated session/other_sessions keys
+at the document root keep last-wins flatten behaviour
+(registered, not silently claimed). Overlap registered only:
+the strict shaping copy in the auth-storage execution
+semantics module; nothing replaced. ococ overlap unchanged.

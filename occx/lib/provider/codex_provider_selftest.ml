@@ -18782,6 +18782,20 @@ let () =
         = None
      && X.production_agrees () && X.registry_count = 137);
 
+  check "r70 auth document strictness execution"
+    (let module X =
+       P.Codex_provider_auth_document_strictness_execution_semantics
+     in
+     let module A = P.Codex_auth in
+     let module J = P.Codex_json in
+     Result.is_error (A.auth_dot_json_of_json (J.obj []))
+     && Result.is_error
+          (A.auth_dot_json_of_json
+             (J.obj
+                [ ("OPENAI_API_KEY", J.null);
+                  ("auth_mode", J.str "oauth") ]))
+     && X.production_agrees () && X.registry_count = 141);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -909,51 +909,72 @@ let token_data_to_json t =
   in
   J.obj fields
 
+(* Strict serde shape helpers (round 70): a known field present
+   with the wrong type, a duplicated known field, or a missing
+   required field is a decode error, never a silent default.
+   Unknown fields are ignored, as upstream derive does. *)
+let serde_fields = function J.Obj fields -> Some fields | _ -> None
+
+let serde_duplicate fields names =
+  List.find_opt
+    (fun name ->
+      List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+    names
+
+let serde_req_string fields name =
+  match List.assoc_opt name fields with
+  | Some (J.Str s) -> Ok s
+  | Some _ -> Error ("invalid type for field `" ^ name ^ "`")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let serde_opt_string fields name =
+  match List.assoc_opt name fields with
+  | None | Some J.Null -> Ok None
+  | Some (J.Str s) -> Ok (Some s)
+  | Some _ -> Error ("invalid type for field `" ^ name ^ "`")
+
+let serde_req_opt_string fields name =
+  match List.assoc_opt name fields with
+  | None -> Error ("missing field `" ^ name ^ "`")
+  | Some J.Null -> Ok None
+  | Some (J.Str s) -> Ok (Some s)
+  | Some _ -> Error ("invalid type for field `" ^ name ^ "`")
+
 let token_data_of_json j =
-  (* serde: account_id is a required field (null allowed);
-     oauth_provenance/login_owner_id are typed when present *)
-  let strict_ok =
-    J.get "account_id" j <> None
-    && (match J.get "account_id" j with
-       | Some (J.Str _) | Some J.Null -> true
-       | _ -> false)
-    && (match J.get "login_owner_id" j with
-       | None | Some (J.Str _) | Some J.Null -> true
-       | _ -> false)
-    && (match J.get "oauth_provenance" j with
-       | None | Some J.Null -> true
-       | Some p ->
-           J.get_string "issuer" p <> None
-           && J.get_string "client_id" p <> None)
-  in
-  if not strict_ok then Error "auth.json tokens have invalid field types"
-  else
-  match
-    ( J.get_string "id_token" j,
-      J.get_string "access_token" j,
-      J.get_string "refresh_token" j )
-  with
-  | Some id_jwt, Some access_token, Some refresh_token -> (
-      match parse_chatgpt_jwt_claims id_jwt with
-      | Error e -> Error e
-      | Ok id_token ->
+  let ( let* ) = Result.bind in
+  match serde_fields j with
+  | None -> Error "invalid type: expected struct TokenData"
+  | Some fields -> (
+      match
+        serde_duplicate fields
+          [ "id_token"; "access_token"; "refresh_token";
+            "oauth_provenance"; "login_owner_id"; "account_id" ]
+      with
+      | Some name -> Error ("duplicate field `" ^ name ^ "`")
+      | None ->
+          let* id_jwt = serde_req_string fields "id_token" in
+          let* access_token = serde_req_string fields "access_token" in
+          let* refresh_token = serde_req_string fields "refresh_token" in
+          let* oauth_provenance =
+            match List.assoc_opt "oauth_provenance" fields with
+            | None | Some J.Null -> Ok None
+            | Some (J.Obj pf) -> (
+                match
+                  serde_duplicate pf [ "issuer"; "client_id" ]
+                with
+                | Some name -> Error ("duplicate field `" ^ name ^ "`")
+                | None ->
+                    let* issuer = serde_req_string pf "issuer" in
+                    let* client_id = serde_req_string pf "client_id" in
+                    Ok (Some { issuer; client_id }))
+            | Some _ -> Error "invalid type for field `oauth_provenance`"
+          in
+          let* login_owner_id = serde_opt_string fields "login_owner_id" in
+          let* account_id = serde_req_opt_string fields "account_id" in
+          let* id_token = parse_chatgpt_jwt_claims id_jwt in
           Ok
-            {
-              id_token;
-              access_token;
-              refresh_token;
-              oauth_provenance =
-                (match J.get "oauth_provenance" j with
-                | Some p -> (
-                    match (J.get_string "issuer" p, J.get_string "client_id" p)
-                    with
-                    | Some issuer, Some client_id -> Some { issuer; client_id }
-                    | _ -> None)
-                | None -> None);
-              login_owner_id = J.get_string "login_owner_id" j;
-              account_id = J.get_string "account_id" j;
-            })
-  | _ -> Error "auth.json tokens missing id_token/access_token/refresh_token"
+            { id_token; access_token; refresh_token; oauth_provenance;
+              login_owner_id; account_id })
 
 let auth_dot_json_to_json a =
   let fields = [] in
@@ -1020,55 +1041,135 @@ let auth_dot_json_to_json a =
   in
   J.obj fields
 
+(* AgentIdentityStorage untagged: Jwt string, else Record with
+   required typed fields (email default + empty-filtered upstream,
+   task_id optional, plan_type any string via PlanType other).
+   The raw JSON is preserved for round-trip. *)
+let valid_agent_identity_storage = function
+  | J.Str _ -> true
+  | J.Obj fields ->
+      let req_string name =
+        match List.assoc_opt name fields with
+        | Some (J.Str _) -> true
+        | _ -> false
+      in
+      let opt_string name =
+        match List.assoc_opt name fields with
+        | None | Some J.Null | Some (J.Str _) -> true
+        | _ -> false
+      in
+      serde_duplicate fields
+        [ "agent_runtime_id"; "agent_private_key"; "account_id";
+          "chatgpt_user_id"; "email"; "plan_type";
+          "chatgpt_account_is_fedramp"; "task_id" ]
+      = None
+      && req_string "agent_runtime_id" && req_string "agent_private_key"
+      && req_string "account_id" && req_string "chatgpt_user_id"
+      && req_string "plan_type"
+      && (match List.assoc_opt "chatgpt_account_is_fedramp" fields with
+         | Some (J.Bool _) -> true
+         | _ -> false)
+      && opt_string "email" && opt_string "task_id"
+  | _ -> false
+
 let auth_dot_json_of_json j =
-  let tokens =
-    match J.get "tokens" j with
-    | None | Some J.Null -> Ok None
-    | Some t -> (
-        match token_data_of_json t with
-        | Ok t -> Ok (Some t)
-        | Error e -> Error e)
-  in
-  match tokens with
-  | Error e -> Error e
-  | Ok tokens ->
-      Ok
-        {
-          auth_mode =
-            Option.bind (J.get_string "auth_mode" j) auth_mode_of_string;
-          openai_api_key = J.get_string "OPENAI_API_KEY" j;
-          tokens;
-          last_refresh =
-            Option.bind (J.get_string "last_refresh" j) U.epoch_of_rfc3339;
-          agent_identity =
-            (match J.get "agent_identity" j with
-            | Some J.Null -> None
-            | other -> other);
-          personal_access_token = J.get_string "personal_access_token" j;
-          bedrock_api_key =
-            (match J.get "bedrock_api_key" j with
-            | Some b -> (
-                match (J.get_string "api_key" b, J.get_string "region" b) with
-                | Some api_key, Some region -> Some { api_key; region }
-                | _ -> None)
-            | None -> None);
-          bedrock_access_keys =
-            (match J.get "bedrock_access_keys" j with
-            | Some b -> (
+  let ( let* ) = Result.bind in
+  match serde_fields j with
+  | None -> Error "invalid type: expected struct AuthDotJson"
+  | Some fields -> (
+      match
+        serde_duplicate fields
+          [ "auth_mode"; "OPENAI_API_KEY"; "tokens"; "last_refresh";
+            "agent_identity"; "personal_access_token"; "bedrock_api_key";
+            "bedrock_access_keys" ]
+      with
+      | Some name -> Error ("duplicate field `" ^ name ^ "`")
+      | None ->
+          let* auth_mode =
+            match List.assoc_opt "auth_mode" fields with
+            | None | Some J.Null -> Ok None
+            | Some (J.Str s) -> (
+                match auth_mode_of_string s with
+                | Some mode -> Ok (Some mode)
+                | None -> Error ("unknown variant `" ^ s ^ "`"))
+            | Some _ -> Error "invalid type for field `auth_mode`"
+          in
+          let* openai_api_key =
+            serde_req_opt_string fields "OPENAI_API_KEY"
+          in
+          let* tokens =
+            match List.assoc_opt "tokens" fields with
+            | None | Some J.Null -> Ok None
+            | Some t -> (
+                match token_data_of_json t with
+                | Ok t -> Ok (Some t)
+                | Error e -> Error e)
+          in
+          let* last_refresh =
+            match List.assoc_opt "last_refresh" fields with
+            | None | Some J.Null -> Ok None
+            | Some (J.Str s) -> (
+                match U.epoch_of_rfc3339 s with
+                | Some ts -> Ok (Some ts)
+                | None -> Error "invalid RFC 3339 timestamp")
+            | Some _ -> Error "invalid type for field `last_refresh`"
+          in
+          let* agent_identity =
+            match List.assoc_opt "agent_identity" fields with
+            | None | Some J.Null -> Ok None
+            | Some v ->
+                if valid_agent_identity_storage v then Ok (Some v)
+                else
+                  Error
+                    "data did not match any variant of untagged enum \
+                     AgentIdentityStorage"
+          in
+          let* personal_access_token =
+            serde_opt_string fields "personal_access_token"
+          in
+          let* bedrock_api_key =
+            match List.assoc_opt "bedrock_api_key" fields with
+            | None | Some J.Null -> Ok None
+            | Some (J.Obj bf) -> (
+                match serde_duplicate bf [ "api_key"; "region" ] with
+                | Some name -> Error ("duplicate field `" ^ name ^ "`")
+                | None ->
+                    let* api_key = serde_req_string bf "api_key" in
+                    let* region = serde_req_string bf "region" in
+                    Ok (Some { api_key; region }))
+            | Some _ -> Error "invalid type for field `bedrock_api_key`"
+          in
+          let* bedrock_access_keys =
+            match List.assoc_opt "bedrock_access_keys" fields with
+            | None | Some J.Null -> Ok None
+            | Some (J.Obj bf) -> (
                 match
-                  ( J.get_string "access_key_id" b,
-                    J.get_string "secret_access_key" b )
+                  serde_duplicate bf
+                    [ "access_key_id"; "secret_access_key";
+                      "session_token" ]
                 with
-                | Some access_key_id, Some secret_access_key ->
-                    Some
-                      {
-                        access_key_id;
-                        secret_access_key;
-                        session_token = J.get_string "session_token" b;
-                      }
-                | _ -> None)
-            | None -> None);
-        }
+                | Some name -> Error ("duplicate field `" ^ name ^ "`")
+                | None ->
+                    let* access_key_id =
+                      serde_req_string bf "access_key_id"
+                    in
+                    let* secret_access_key =
+                      serde_req_string bf "secret_access_key"
+                    in
+                    let* session_token =
+                      serde_opt_string bf "session_token"
+                    in
+                    Ok
+                      (Some
+                         { access_key_id; secret_access_key;
+                           session_token }))
+            | Some _ ->
+                Error "invalid type for field `bedrock_access_keys`"
+          in
+          Ok
+            { auth_mode; openai_api_key; tokens; last_refresh;
+              agent_identity; personal_access_token; bedrock_api_key;
+              bedrock_access_keys })
 
 (* Effective mode when auth_mode is absent in an old auth.json:
    upstream resolved_mode (manager.rs) infers personal access
