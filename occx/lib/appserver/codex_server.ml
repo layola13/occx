@@ -2431,6 +2431,49 @@ let handle_turn_interrupt session id params =
 
 let handle_model_list session id params =
   let p = P.model_list_params_of_json params in
+  (* model_list_reports_an_unconfigured_provider: a named provider
+     that is neither builtin nor configured (config.toml or
+     requirements.toml [model_providers.<id>]) rejects -32600
+     with modelProviderNotConfigured data instead of silently
+     serving the startup catalog (deepening51). *)
+  let unconfigured_provider =
+    match p.P.model_provider with
+    | Some provider
+      when not (provider_known session provider)
+           && not
+                (List.mem provider
+                   (configured_provider_ids
+                      (Option.value
+                         (read_text_opt
+                            (Filename.concat session.config.codex_home
+                               "requirements.toml"))
+                         ~default:""))) ->
+        Some provider
+    | _ -> None
+  in
+  match unconfigured_provider with
+  | Some provider ->
+      [
+        respond_error id
+          {
+            R.code = -32600;
+            message =
+              Printf.sprintf
+                "This chat uses model provider \xe2\x80\x9c%s\xe2\
+                 \x80\x9d, which is no longer configured. Restore \
+                 this provider\xe2\x80\x99s configuration to \
+                 continue."
+                provider;
+            data =
+              Some
+                (J.Object
+                   [
+                     ("type", J.String "modelProviderNotConfigured");
+                     ("modelProvider", J.String provider);
+                   ]);
+          };
+      ]
+  | None ->
   (* Model catalog entries are integrator-supplied
      (config.model_catalog, v2/model.rs Model JSON from the
      provider track's models.json).  Pagination algebra

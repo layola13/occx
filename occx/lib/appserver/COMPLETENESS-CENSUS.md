@@ -727,3 +727,34 @@ ChatGPT-auth error instead of always reporting sharing
 disabled/not enabled.  Live remote catalog, bundle install,
 OAuth, git clone/upgrade, connector directory/cache and
 filesystem mutation stay behind these decisions.
+Deepening round 50 (daemon recovery, remote control, workspace
+routing; appserver round49 dispatch): census verdicts advance
+2,628 consistent / 791 blocked -> 2,679 consistent / 740
+blocked (51 blocked -> consistent, 0 real differences; detail
+in COVERAGE.md).
+Deepening round 51 (gateway OAuth, model-list requirements,
+analytics, workspace-routed web search; appserver round50
+dispatch): executable decision core for all 14 blocked
+gateway_oauth_tests.rs, all 6 blocked
+message_processor_gateway_oauth_tests.rs, all 10 blocked
+model_list_requirements_tests.rs, all 11 blocked analytics.rs,
+all 7 blocked critical_path_analytics_tests.rs and all 3
+blocked web_search_routing.rs entries in
+`codex_appserver_gateway_model_analytics_semantics.ml`
+(provider-status aggregation, read/login/cancel/logout gates,
+file credentials, device refresh, sanitized failure,
+matching-provider notification, legacy/explicit init table,
+usage snapshot, restart/policy/exporter catalog gates,
+requirements/auth-edit/warm-catalog/selection decisions,
+unconfigured provider, native token counts, usage-limit and
+guardian/collaborator analytics, exporter matrix, plugin
+measurements, critical-path matrix, routed search redirect
+bound); generic-note modules stay 0, all 300 inventory modules
+stay Partial, census verdicts advance 2,679 consistent / 740
+blocked -> 2,730 consistent / 689 blocked (51 blocked ->
+consistent, 0 real differences).  Production deviations fixed:
+model/list unconfigured modelProvider now rejects -32600 with
+modelProviderNotConfigured data; gatewayOAuth/login without a
+configured gateway now rejects instead of a null prompt.  Live
+OAuth, credential stores, catalog endpoints, model turns,
+analytics backends and TLS search stay behind these decisions.

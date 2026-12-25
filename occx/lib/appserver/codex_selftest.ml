@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2679 && V.blocked_count = 740
+     (V.consistent_count = 2730 && V.blocked_count = 689
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -25171,6 +25171,227 @@ for line in sys.stdin:
       && (match J.string_field "installationId" result with
           | Some id -> id <> ""
           | None -> false)));
+
+  (* deepening round 51: gateway OAuth, model-list requirements,
+     analytics, workspace-routed web search *)
+  (let module G =
+     Codex_appserver.Codex_appserver_gateway_model_analytics_semantics
+   in
+   check_eq "deepening51 modules transcribed" "6"
+     (string_of_int (List.length G.transcribed_modules));
+   check "gateway provider status aggregation"
+     (G.provider_status [ G.Failed "denied"; G.Started ]
+      = Some G.Started
+      && G.provider_status [ G.Failed "denied"; G.Not_ready ]
+         = Some (G.Failed "denied")
+      && G.provider_status [ G.Succeeded; G.Not_ready ]
+         = Some G.Not_ready
+      && G.provider_status [ G.Succeeded; G.Succeeded ]
+         = Some G.Succeeded
+      && G.provider_status [ G.Failed "first"; G.Failed "last" ]
+         = Some (G.Failed "last")
+      && G.provider_status [] = None
+      && G.status_wire G.Not_ready = "notReady");
+   check "gateway read shape and login gates"
+     (not (G.read_required G.No_gateway)
+      && not (G.read_required G.Credential_exporter)
+      && G.read_required (G.Gateway_oauth { device_auth = true })
+      && G.read_status G.Credential_exporter G.Succeeded = None
+      && G.read_supports_device_auth
+           (G.Gateway_oauth { device_auth = true })
+      && not G.read_contacts_issuer
+      && G.login_gate ~config:G.No_gateway
+           ~requires_openai_auth:false ~primary_signed_in:true
+           ~login_in_flight:false
+         = G.Login_rejected G.no_gateway_login_error
+      && G.login_gate
+           ~config:(G.Gateway_oauth { device_auth = false })
+           ~requires_openai_auth:true ~primary_signed_in:false
+           ~login_in_flight:false
+         = G.Login_rejected G.primary_account_required_error
+      && G.login_gate
+           ~config:(G.Gateway_oauth { device_auth = false })
+           ~requires_openai_auth:false ~primary_signed_in:true
+           ~login_in_flight:true
+         = G.Login_rejected G.login_already_in_progress_error
+      && G.cancel_retry_immediate
+      && G.status_after_cancel = G.Failed G.login_canceled_error
+      && G.file_credentials_mode = 0o600
+      && G.device_grants_for_refresh_reuse = 1
+      && not G.failure_leaks_issuer_secret
+      && G.matching_providers_notified = [ "alias"; "gateway" ]);
+   check "gateway initialization and usage decisions"
+     (G.turn_failure_message ~explicit:true ~device_auth:true
+      = G.explicit_login_required_message
+      && G.turn_failure_message ~explicit:false ~device_auth:true
+         = G.device_login_required_message
+      && G.turn_failure_message ~explicit:false ~device_auth:false
+         = G.legacy_gateway_auth_failure_message
+      && G.usage_headers ~requires_openai_auth:true
+         = [ "authorization"; "chatgpt-account-id";
+             "x-gateway-authorization" ]
+      && G.usage_headers ~requires_openai_auth:false
+         = [ "authorization" ]
+      && G.spend_remaining_percent ~limit:10.0 ~used:8.95 = 10
+      && G.provider_changed_restart_error
+         = ( -32600,
+             "Model provider settings changed. Restart Codex to \
+              apply them, then retry fetching the model list" )
+      && G.requirements_checked_before_token_refresh
+      && G.exporter_token_cached_for_next_preflight
+      && G.account_change_gateway_requests = 0);
+   check "model list requirements decisions"
+     (G.unchanged_gcp_requirements_accepted
+      && not G.selector_overrides_required_selection
+      && G.invalid_requirements_error_code = -32600
+      && G.catalog_refreshes G.Saved_active_provider_edit
+      && G.catalog_refreshes G.Account_login
+      && G.catalog_refreshes G.Reconnect
+      && not (G.catalog_refreshes G.Unrelated_config_save)
+      && not (G.catalog_refreshes G.Rejected_config_edit)
+      && not (G.catalog_refreshes G.Manual_file_change)
+      && G.warm_list_reuses_catalog
+      && G.invalid_startup_fallback_preserved
+      && not G.selection_replaces_startup_catalog
+      && not G.selection_rewrites_disk_cache
+      && G.revoked_default_named_catalog_usable
+      && (let code, _message, data =
+            G.unconfigured_model_list_error "missing"
+          in
+          code = -32600
+          && data
+             = [ ("type", "modelProviderNotConfigured");
+                 ("modelProvider", "missing") ]));
+   check "analytics native guardian collaborator decisions"
+     (G.native_content_token_counts
+      = [ ("partial", "partial_answer", 0);
+          ("final", "final_answer", 23) ]
+      && G.replay_strips_content_token_count
+      && List.assoc "usage_limit_window_minutes"
+           G.usage_limit_turn_event
+         = "300"
+      && not G.analytics_leaks_private_content
+      && G.guardian_turn_events
+         = [ ("completed", None, 1, 1);
+             ("failed", Some "other", 0, 0);
+             ("interrupted", None, 0, 0) ]
+      && List.length G.collaborator_tools = 10
+      && G.collaborator_receiver 0 = G.Child_receiver
+      && G.collaborator_receiver 6 = G.Parent_receiver
+      && G.collaborator_receiver 9 = G.No_receiver
+      && G.collaborator_status 4 = ("completed", None)
+      && G.collaborator_status 5 = ("failed", Some "tool_error")
+      && G.collaborator_turn_counts = (10, 10, 0));
+   check "analytics exporter measurement critical path"
+     (not
+        (G.metrics_enabled G.Exporter_none
+           ~analytics_enabled:(Some true)
+           ~default_analytics_enabled:true ~debug_build:false)
+      && G.metrics_enabled G.Exporter_statsig
+           ~analytics_enabled:None ~default_analytics_enabled:true
+           ~debug_build:false
+      && not
+           (G.metrics_enabled G.Exporter_statsig
+              ~analytics_enabled:(Some true)
+              ~default_analytics_enabled:true ~debug_build:true)
+      && G.metrics_enabled G.Exporter_gateway
+           ~analytics_enabled:(Some false)
+           ~default_analytics_enabled:false ~debug_build:true
+      && G.metrics_enabled G.Exporter_otlp_grpc
+           ~analytics_enabled:(Some false)
+           ~default_analytics_enabled:false ~debug_build:false
+      && G.measurement_events
+         = [ ("files_scanned", 17.0, None);
+             ("findings", 3.0, Some "high") ]
+      && List.length G.measurement_event_fields = 12
+      && G.sandbox_backend ~macos:true = "seatbelt"
+      && G.sandbox_backend ~macos:false = "seccomp"
+      && G.critical_path_status G.Capture_enabled = "complete"
+      && G.critical_path_status G.Capture_default = "disabled"
+      && G.critical_path_status G.Capture_disabled = "disabled"
+      && List.length G.critical_path_fields = 9);
+   check "workspace routed web search decisions"
+     (G.accounts_check_calls = 1
+      && G.bootstrap_search_calls = 0
+      && G.routed_search_calls = 1
+      && not G.redirect_followed
+      && String.length (G.bounded_search_error (String.make 5000 'x'))
+         = 1024
+      && G.memory_mode_after_redirect_error = "polluted"
+      && G.routing_override_header (Some "us_cr") = Some "us_cr"
+      && G.routing_override_header None = None
+      && G.search_residency_header = "us");
+   check "gateway login and model list provider in production"
+     (let home51 =
+        Filename.concat (Filename.get_temp_dir_name ())
+          (Printf.sprintf "occx-appserver-selftest51-%d" (Unix.getpid ()))
+      in
+      (try Unix.mkdir home51 0o755 with Unix.Unix_error _ -> ());
+      (try Sys.remove (Filename.concat home51 "config.toml")
+       with Sys_error _ -> ());
+      let session51 =
+        S.create_session { test_config with codex_home = home51 }
+      in
+      ignore
+        (feed session51
+           {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest51","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+      ignore (feed session51 {|{"method":"initialized"}|});
+      let ask51 session line =
+        List.find_map
+          (fun l ->
+            let json = parse_exn l in
+            if J.find "id" json <> None then Some json else None)
+          (feed session line)
+        |> Option.value ~default:J.Null
+      in
+      let error_of json =
+        Option.value (J.find "error" json) ~default:J.Null
+      in
+      let no_gateway =
+        ask51 session51
+          {|{"id":2,"method":"account/gatewayOAuth/login","params":{}}|}
+      in
+      let missing_provider =
+        ask51 session51
+          {|{"id":3,"method":"model/list","params":{"modelProvider":"missing"}}|}
+      in
+      let known_provider =
+        ask51 session51
+          {|{"id":4,"method":"model/list","params":{"modelProvider":"openai"}}|}
+      in
+      let oc = open_out_bin (Filename.concat home51 "config.toml") in
+      output_string oc
+        "[model_providers.gateway.gateway_oauth]\n\
+         authorization_url = 'https://login.example/authorize'\n";
+      close_out oc;
+      let session51b =
+        S.create_session { test_config with codex_home = home51 }
+      in
+      ignore
+        (feed session51b
+           {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest51","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+      ignore (feed session51b {|{"method":"initialized"}|});
+      let gateway_login =
+        ask51 session51b
+          {|{"id":2,"method":"account/gatewayOAuth/login","params":{}}|}
+      in
+      let configured_provider =
+        ask51 session51b
+          {|{"id":3,"method":"model/list","params":{"modelProvider":"gateway"}}|}
+      in
+      J.string_field "message" (error_of no_gateway)
+      = Some "The selected provider does not use gateway OAuth"
+      && J.find "code" (error_of missing_provider)
+         = Some (J.Number "-32600")
+      && (match J.find "data" (error_of missing_provider) with
+          | Some data ->
+              J.string_field "type" data
+              = Some "modelProviderNotConfigured"
+              && J.string_field "modelProvider" data = Some "missing"
+          | None -> false)
+      && J.find "result" known_provider <> None
+      && J.find "result" gateway_login <> None
+      && J.find "result" configured_provider <> None));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

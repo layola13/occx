@@ -119,6 +119,7 @@
   codex_appserver_thread_unsubscribe_revert_read_inject_semantics
   codex_appserver_plugin_app_catalog_sync_semantics
   codex_appserver_daemon_recovery_remote_workspace_semantics
+  codex_appserver_gateway_model_analytics_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

@@ -6986,3 +6986,58 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 8 new deepening50 pins; full appserver selftest
   1103 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/central49/appserver).
+
+## Deepening round 51 (gateway OAuth, model-list requirements, analytics, web-search routing)
+
+- New `codex_appserver_gateway_model_analytics_semantics.ml`
+  (6 transcribed modules): provider-status aggregation
+  (started > last failure > notReady > succeeded), read shape
+  by config kind (exporter/no-gateway required=false, status
+  null; passive read), login gates (no-gateway, primary
+  account, already-in-progress, owner-only cancel), cancel
+  retry immediacy and retained failed state, logout waiting on
+  the login reservation, file credentials
+  secrets/gateway_oauth.json mode 0600 reused until logout,
+  device prompt/refresh-without-grant, sanitized
+  token-exchange failure, matching-provider (alias+gateway)
+  notification and per-provider status retention, legacy vs
+  explicit initialization turn-failure table, login updating
+  existing consumers, usage headers/snapshot arithmetic,
+  provider-change restart error, requirements-before-refresh
+  policy conflict, exporter token caching, account-change
+  catalog reload, unchanged GCP requirements, changed
+  selection/definition following without restart with selector
+  and invalid-requirements gates, auth-edit refresh triggers,
+  warm-catalog reuse until account change, invalid startup
+  fallback, provider selection without replacing startup
+  catalog/cache, unconfigured-provider errors, native content
+  token counts without replay, usage-limit turn event,
+  guardian/collaborator analytics without private content,
+  metrics-exporter preference matrix, plugin measurement
+  events (local/remote/background), critical-path capture
+  matrix, workspace-routed search with redirect rejection and
+  1024-byte bounded error.  Live OAuth issuers, credential
+  stores, catalog endpoints, model turns, analytics backends,
+  plugin execution and TLS search stay behind these decisions.
+  ococ overlap (provider/auth handling; no app-server
+  gatewayOAuth, model/list provider selection or analytics
+  dispatch) registered only.
+- Production deviations fixed: `model/list` ignored
+  `modelProvider` (an unconfigured provider silently served the
+  startup catalog); it now rejects -32600 with
+  `modelProviderNotConfigured` data.  `account/gatewayOAuth/
+  login` succeeded with a null prompt when no gateway OAuth is
+  configured; it now rejects "The selected provider does not
+  use gateway OAuth" (device auth additionally requires a
+  configured device endpoint).
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,679 consistent / 740 blocked -> 2,730 consistent / 689
+  blocked (14 gateway_oauth + 6 message_processor_gateway_oauth
+  + 10 model_list_requirements + 11 analytics + 7
+  critical_path_analytics + 3 web_search_routing entries
+  blocked -> consistent, 0 real differences).
+- Selftest: 9 new deepening51 pins; full appserver selftest
+  1112 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/appserver50).

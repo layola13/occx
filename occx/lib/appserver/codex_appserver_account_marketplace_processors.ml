@@ -2201,7 +2201,30 @@ let dispatch env state wire params : dispatch_result =
                 ("error", J.Null);
               ]))
   | "account/gatewayOAuth/login" ->
-      if bool params "deviceAuth" = Some true then
+      (* read_and_cancel_without_gateway_oauth (deepening51): with
+         no gateway_oauth configured in config.toml or
+         requirements.toml the selected provider does not use
+         gateway OAuth and login rejects instead of succeeding
+         with a null prompt; device authorization additionally
+         requires a configured device endpoint. *)
+      let config_text =
+        Option.value
+          (read_file_opt (Filename.concat env.codex_home "config.toml"))
+          ~default:""
+        ^ Option.value
+            (read_file_opt
+               (Filename.concat env.codex_home "requirements.toml"))
+            ~default:""
+      in
+      if not (contains_sub config_text "gateway_oauth") then
+        no_notify
+          (invalid
+             Codex_appserver_gateway_model_analytics_semantics
+             .no_gateway_login_error)
+      else if
+        bool params "deviceAuth" = Some true
+        && not (contains_sub config_text "device_authorization_url")
+      then
         no_notify
           (invalid "The gateway does not support device authorization")
       else
