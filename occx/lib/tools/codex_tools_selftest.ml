@@ -16776,6 +16776,163 @@ let () =
 
 
 
+module Body50 = Codex_tools.Codex_body_let_self_receiver_semantics
+module Body50_core =
+  Codex_tools.Codex_core_body_let_self_receiver_semantics
+module Body50_mcp =
+  Codex_tools.Codex_mcp_body_let_self_receiver_semantics
+module Body50_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_self_receiver_semantics
+module Body50_tools =
+  Codex_tools.Codex_tools_body_let_self_receiver_semantics
+module Body50_approval = Codex_tools.Codex_approval_policy_objects
+
+let body50_all =
+  Body50_core.all_occurrences @ Body50_mcp.all_occurrences
+  @ Body50_rmcp.all_occurrences @ Body50_tools.all_occurrences
+
+let () =
+  check "body50 self receiver let bodied occurrences total 465"
+    (Body50_core.bodied_occurrences + Body50_mcp.bodied_occurrences
+     + Body50_rmcp.bodied_occurrences
+     + Body50_tools.bodied_occurrences = 465
+     && List.length body50_all = 465
+     && List.length Body50_core.all_occurrences = 101
+     && List.length Body50_mcp.all_occurrences = 98
+     && List.length Body50_rmcp.all_occurrences = 140
+     && List.length Body50_tools.all_occurrences = 126
+     && Body50.count_member_kind "field" body50_all = 288
+     && Body50.count_member_kind "method" body50_all = 160
+     && Body50.count_member_kind "self-clone" body50_all = 12
+     && Body50.count_member_kind "tuple-field" body50_all = 5
+     && Body50.count_member_kind_agree body50_all = 465);
+  check "body50 pattern context terminator totals"
+    (Body50.count_pattern_kind "ident" body50_all = 338
+     && Body50.count_pattern_kind "mut-ident" body50_all = 108
+     && Body50.count_pattern_kind "tuple" body50_all = 18
+     && Body50.count_pattern_kind "struct" body50_all = 1
+     && Body50.count_mutable body50_all = 108
+     && Body50.count_context "block-head" body50_all = 237
+     && Body50.count_context "after-semicolon" body50_all = 179
+     && Body50.count_context "after-close-brace" body50_all = 48
+     && Body50.count_context "after-attribute" body50_all = 1
+     && Body50.count_terminator "semicolon" body50_all = 465);
+  check "body50 scan totals"
+    (Body50.count_test_source body50_all = 41
+     && Body50.count_single_line body50_all = 432
+     && Body50.count_with_await body50_all = 104
+     && Body50.count_with_question_mark body50_all = 95
+     && Body50.count_with_clone body50_all = 65
+     && Body50.count_clone_tail body50_all = 56
+     && Body50.count_with_lock body50_all = 74);
+  check "body50 approval snapshot and sandbox clone semantics"
+    (match
+       ( Body50.find ~source:"core/src/tools/network_approval.rs"
+           ~line:529 Body50_core.all_occurrences,
+         Body50.find ~source:"core/src/unified_exec/stdin_approval.rs"
+           ~line:81 Body50_core.all_occurrences )
+     with
+     | Some hosts_occ, Some sandbox_occ ->
+         hosts_occ.text
+         = "let approved_hosts = \
+            self.session_approved_hosts.lock().await.clone();"
+         && Body50.binding_name hosts_occ = "approved_hosts"
+         && Body50.member_name hosts_occ = "session_approved_hosts"
+         && Body50.member_kind hosts_occ = "field"
+         && Body50.has_lock hosts_occ
+         && Body50.has_await hosts_occ
+         && Body50.is_clone_tail hosts_occ
+         && not (Body50.is_test_source hosts_occ)
+         && sandbox_occ.text = "let mut context = self.sandbox.clone();"
+         && Body50.is_mutable sandbox_occ
+         && Body50.member_name sandbox_occ = "sandbox"
+         && Body50.is_clone_tail sandbox_occ
+         && Body50.run
+              ~check:(fun o -> Body50.member_kind o = "field")
+              sandbox_occ
+     | _ -> false);
+  check "body50 plain field and method await semantics"
+    (match
+       ( Body50.find ~source:"core/src/tools/approvals.rs" ~line:515
+           Body50_core.all_occurrences,
+         Body50.find ~source:"core/src/tools/approvals.rs" ~line:557
+           Body50_core.all_occurrences )
+     with
+     | Some source_occ, Some config_occ ->
+         source_occ.text = "let source = self.source;"
+         && Body50.initializer_text source_occ = "self.source"
+         && not (Body50.has_clone source_occ)
+         && config_occ.text = "let config = self.get_config().await;"
+         && Body50.member_name config_occ = "get_config"
+         && Body50.is_method_head config_occ
+         && Body50.has_await config_occ
+         && config_occ.context = "after-close-brace"
+     | _ -> false);
+  check "body50 self clone struct and tuple field semantics"
+    (match
+       ( Body50.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:355
+           Body50_mcp.all_occurrences,
+         Body50.find ~source:"codex-mcp/src/connection_pool_tests.rs"
+           ~line:268 Body50_mcp.all_occurrences )
+     with
+     | Some clone_occ, Some tuple_occ ->
+         clone_occ.pattern_kind = "struct"
+         && Body50.member_kind clone_occ = "self-clone"
+         && Body50.initializer_text clone_occ = "self.clone()"
+         && tuple_occ.text = "let frames = self.0.clone();"
+         && Body50.member_name tuple_occ = "0"
+         && Body50.member_kind tuple_occ = "tuple-field"
+         && Body50.is_test_source tuple_occ
+     | _ -> false);
+  check "body50 attribute context guard semantics"
+    (match
+       Body50.find ~source:"file-search/src/lib.rs" ~line:644
+         Body50_tools.all_occurrences
+     with
+     | Some guard_occ ->
+         guard_occ.text
+         = "let mut guard = self.snapshot.write().unwrap();"
+         && guard_occ.context = "after-attribute"
+         && Body50.is_mutable guard_occ
+         && Body50.member_name guard_occ = "snapshot"
+     | None -> false);
+  check "body50 span totals"
+    (List.fold_left (fun acc o -> acc + Body50.span_lines o) 0 body50_all
+     = 788
+     && List.fold_left
+          (fun acc o -> max acc (Body50.span_lines o))
+          0 body50_all
+        = 68);
+  check
+    "body50 network approval sync replaces stale grants adversarial"
+    (let open Body50_approval in
+     let source = create_network_approval_service () in
+     let target = create_network_approval_service () in
+     let granted =
+       host_key ~environment_id:"local" ~host:"source.example.com"
+         ~protocol:Https ~port:443
+     in
+     let stale =
+       host_key ~environment_id:"local" ~host:"stale.example.com"
+         ~protocol:Https ~port:8443
+     in
+     source.session_approved_hosts <- [ host_key_string granted ];
+     target.session_approved_hosts <- [ host_key_string stale ];
+     sync_session_approved_hosts_to ~from:source ~into:target;
+     (* Negative probe: the stale target grant must be gone
+        after the sync, not unioned in; only the source grant
+        is approved, and emptying the source then re-syncing
+        clears the target cache entirely. *)
+     session_host_decision target granted = Some Net_allow
+     && session_host_decision target stale = None
+     && target.session_approved_hosts = [ host_key_string granted ]
+     && source.session_approved_hosts = [ host_key_string granted ]
+     &&
+     (source.session_approved_hosts <- [];
+      sync_session_approved_hosts_to ~from:source ~into:target;
+      target.session_approved_hosts = []
+      && session_host_decision target granted = None))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

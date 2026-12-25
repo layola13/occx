@@ -820,14 +820,16 @@ let can_discard_session_policy service =
   service.pending = [] && service.active_calls = []
   && service.manual_prompt_hosts = []
 
-(* sync_session_approved_hosts_to: union of approved hosts is
-   copied to the other service (root/child session sharing). *)
+(* sync_session_approved_hosts_to: replace the target
+   session's approval cache with the source session's
+   currently approved hosts (network_approval.rs: clone the
+   source set under its lock, clear the target, extend from
+   the clone).  Stale grants in the target that the source
+   no longer holds must not survive the sync; a union would
+   keep approving hosts the source session never granted. *)
 let sync_session_approved_hosts_to ~from ~into =
-  List.iter
-    (fun hk ->
-      if not (List.mem hk into.session_approved_hosts) then
-        into.session_approved_hosts <- hk :: into.session_approved_hosts)
-    from.session_approved_hosts
+  into.session_approved_hosts <-
+    List.map (fun hk -> hk) from.session_approved_hosts
 
 (* Manual prompts serialize on a single permit; a second prompt
    for a host already approved for the session resolves without

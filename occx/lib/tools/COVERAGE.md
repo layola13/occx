@@ -1,5 +1,113 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 50 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+54,044 remaining); this round bodies the next coherent family, the
+remaining self-receiver let bindings [let <pat> = self.<member>...;] --
+the initializer-head partition of the [let] primary lens where the
+bound value is read off the method receiver, through a field chain, a
+method call on [self], a [self.clone()] snapshot or a tuple-struct
+field -- 465 occurrences. Masked census as in round 30
+(string/comment/char-literal masked for detection, original text kept
+for verbatim excerpts; 636 files, hashless raw strings masked as raw
+strings as corrected in round 42), reproducing round 30's [matches!]
+703, [while] 117, [loop] 101, [.await] 6,995, [break] 135, [continue]
+304, unsafe blocks 48 and [if] 4,867 exactly as census checks ([let]
+recounts 21,815, [?] 5,797 and [match] 1,504, each a few off the
+registered figure, so registered figures are kept for the lens
+arithmetic). A self-receiver let occurrence is a [let] statement (not
+an [if let] / [while let] / let-chain head) whose initializer head is
+[self.]: 553 in all, of which 88 were already bodied in rounds 40-49
+under their pattern or initializer partitions; this round bodies the
+remaining 465 and no occurrence is deducted twice. Member kinds: field
+chain 288, method call on [self] 160, [self.clone()] snapshot 12,
+tuple-struct field 5. First members led by [inner] 59, [state] 37,
+[current] 21, [lock_state] 13, [client] 12, [clone] 12. Patterns:
+plain identifier 338, [mut] identifier 108, tuple destructure 18,
+struct destructure 1; no type-ascribed, discard or let-else form
+remains in the family. Initializers: 104 contain an [.await]
+suspension, 95 a [?] try operator, 65 a [.clone()] (56 terminal, so
+the binding is a snapshot copy), 74 a [.lock()] guard acquisition.
+Binding names led by [state] 35, [current] 26, [inner] 22, [result]
+16, [session] 11. Test-file 41, production-file 424; 17 of 18 crates
+carry any: rmcp-client 140, codex-mcp 98, core/tools 77, ext/goal 31,
+code-mode-host 28, core/unified_exec 24, code-mode 19,
+code-mode-protocol 13, code-mode-runtime 13, file-watcher 6,
+file-search 3, file-system 3, tools 3, apply-patch 2, git-utils 2,
+shell-command 2, execpolicy 1; exec-server-protocol none. Contexts:
+block head after [{] 237, after [;] 179, after [}] 48, after an
+attribute 1. Terminator [;] throughout. Bodies: 432 single-line,
+spans total 788 lines, longest 68. Verbatim full-text presence in
+prior body text (OCaml-escaped, whitespace-normalised): 27 of 465
+already present inside earlier bodies and re-bodied here so the
+cluster denominator closes. This round bodies all 465 semantic 1:1
+(source, line, end_line, pattern_kind, member_kind, context,
+terminator, binding text verbatim with whitespace outside string
+literals collapsed and comments dropped, since collapsing would let a
+line comment swallow the following code; shared core
+codex_body_let_self_receiver_semantics.ml (481) derives [pattern] /
+[binding_name], [initializer_text], [member_name] / [member_kind]
+(agreeing with every registry [member_kind]), [has_await] /
+[has_question_mark] / [has_clone] / [is_clone_tail] / [has_lock] on
+the masked initializer; host effects via run's check callback):
+- codex_core_body_let_self_receiver_semantics.ml (474): core 101
+  (test-file 1; core/tools 77, core/unified_exec 24).
+- codex_mcp_body_let_self_receiver_semantics.ml (469): codex-mcp 98
+  (test-file 17).
+- codex_rmcp_client_body_let_self_receiver_semantics.ml (680):
+  rmcp-client 140 (test-file 19).
+- codex_tools_body_let_self_receiver_semantics.ml (575): remaining
+  crates 126 (test-file 4; ext/goal 31, code-mode-host 28, code-mode
+  19, code-mode-protocol 13, code-mode-runtime 13, file-watcher 6,
+  file-search 3, file-system 3, tools 3, apply-patch 2, git-utils 2,
+  shell-command 2, execpolicy 1).
+Recount after this round: remaining self-receiver
+[let <pat> = self.<member>...] absent 0 of 465; body primary-lens
+remaining 53,579 of 64,250 registered by lens (let 16,426, macro
+11,181, if 4,867, match 1,502, for-loop 1,233, while 117, loop 101,
+return 0, break 0, continue 0, [?] 5,795, [.await] 6,995, async block
+302, closure approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned expression-statement layer from
+round 30. Note the macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps in earlier rounds,
+not subtracted, since this census registers occurrences, not
+renamed-body equivalence; likewise the inner [let]/[match]/[.await]/[?]
+and other occurrences inside these 465 binding texts stay in their own
+lens remainders. Production deviation found and fixed:
+network_approval.rs [let approved_hosts =
+self.session_approved_hosts.lock().await.clone();] feeds
+sync_session_approved_hosts_to, which replaces the target session's
+approval cache (clone source set, clear target, extend from clone;
+upstream test session_policy_readers_wait_for_commit_and_replace_
+stale_grants) -- codex_approval_policy_objects.ml implemented a union,
+so a stale target grant the source never held would keep approving
+after sync. The OCaml sync now replaces the target cache with a copy
+of the source set, with an adversarial selftest probe: a stale
+stale.example.com:8443 grant in the target is denied after syncing
+from a source holding only source.example.com:443, and re-syncing
+from an emptied source clears the target cache entirely. Sampled
+self-receiver decisions (approvals [let source = self.source;] Copy
+field, [let config = self.get_config().await;], stdin-approval
+[let mut context = self.sandbox.clone();] narrowed to Restricted on
+the clone, codex-mcp [let Self { .. } = self.clone();] snapshot
+destructure) match the bodied texts and the corresponding production
+surfaces. ococ overlap: OCaml records and objects spell receiver
+access without a Rust [self] surface; no counterpart to reuse,
+registered only, no replacement. Selftest +9 checks added (1,704
+total).
+
 Completeness deepening round 49 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
