@@ -15403,6 +15403,233 @@ let () =
      batches_ok && api_key_ok && retain_ok && session_ok
      && untracked_item_ok);
 
+  check "r35 responses stream spawn/cyber-refusal/process-loop"
+    (let module RS =
+       P.Codex_provider_responses_stream_execution_semantics
+     in
+     let plan =
+       RS.spawn_plan_of_headers
+         [ ("openai-model", "m1");
+           ("x-codex-primary-used-percent", "12.5");
+           ("x-models-etag", "etag1");
+           ("x-reasoning-included", "1");
+           ("transfer-encoding", "Chunked");
+           ("x-codex-turn-state", "ts1");
+           ("x-oai-request-id", "req2");
+           ("x-codex-safety-buffering-faster-model", "fast") ]
+     in
+     let spawn_ok =
+       List.length plan.RS.header_events = 4 && plan.RS.chunked
+       && plan.RS.upstream_request_id = Some "req2"
+       && plan.RS.turn_state_to_set = Some "ts1"
+       && plan.RS.safety_treatment.P.Codex_sse.treatment_faster_model
+          = Some "fast"
+       && RS.registry_count = 56
+     in
+     (* advisory cyber error held, then matching failed terminal *)
+     let frames =
+       [ RS.Frame_data
+           {|{"type":"response.created","response":{"id":"r1","access_programs":null,"output":[]}}|};
+         RS.Frame_data
+           {|{"type":"error","response_id":"r1","error":{"code":"cyber_policy","message":"no","codex_cyber_fallback":"daybreak_blue_v1"}}|};
+         RS.Frame_data
+           {|{"type":"responsesapi.websocket_timing"}|};
+         RS.Frame_data
+           {|{"type":"response.failed","response_id":"r1","response":{"id":"r1","status":"failed","output":[],"access_programs":null,"error":{"code":"cyber_policy","message":"no","codex_cyber_fallback":"daybreak_blue_v1"}}}|} ]
+     in
+     let result =
+       RS.process_sse_loop ~idle_timeout_ms:1000
+         ~treatment:{ P.Codex_sse.treatment_faster_model = None }
+         ~now_ms_of_poll:(fun i -> i * 100)
+         ~on_poll:(fun _ -> ()) ~send:(fun _ -> true) frames
+     in
+     let held_ok =
+       (not result.RS.completed)
+       && List.exists
+            (function
+              | Error (P.Codex_api_error.Cyber_policy _) -> true
+              | _ -> false)
+            result.RS.sent
+       && List.length result.RS.sent = 2
+     in
+     (* intervening non-timing frame flushes the pending advisory *)
+     let flushed =
+       RS.process_sse_loop ~idle_timeout_ms:1000
+         ~treatment:{ P.Codex_sse.treatment_faster_model = None }
+         ~now_ms_of_poll:(fun i -> i * 100)
+         ~on_poll:(fun _ -> ()) ~send:(fun _ -> true)
+         [ RS.Frame_data
+             {|{"type":"response.created","response":{"id":"r1","access_programs":null,"output":[]}}|};
+           RS.Frame_data
+             {|{"type":"error","response_id":"r1","error":{"code":"cyber_policy","message":"no","codex_cyber_fallback":"daybreak_blue_v1"}}|};
+           RS.Frame_data {|{"type":"response.output_text.delta","delta":"hi"}|} ]
+     in
+     let flush_ok =
+       List.length flushed.RS.sent = 2
+       && (match List.rev flushed.RS.sent with
+          | Error (P.Codex_api_error.Cyber_policy _) :: _ -> true
+          | _ -> false)
+     in
+     let drain_ok =
+       RS.final_chunk_drain ~chunked:true [ "data: [DONE]"; "\r\n\r\n"; "x" ]
+       = 2
+       && RS.final_chunk_drain ~chunked:false [ "x" ] = 0
+     in
+     spawn_ok && held_ok && flush_ok && drain_ok);
+
+  check "r35 client retry/provider/sse-forward execution"
+    (let module CR =
+       P.Codex_provider_client_retry_rate_limit_execution_semantics
+     in
+     let module R = P.Codex_retry in
+     let policy =
+       { R.max_attempts = 2L; base_delay_ms = 100L;
+         retry_on =
+           { R.retry_429 = true; retry_5xx = true;
+             retry_transport = true } }
+     in
+     let attempts = ref [] in
+     let sleeps = ref [] in
+     let traces = ref [] in
+     let outcome =
+       CR.run_with_retry policy ~make_req:(fun () -> ())
+         ~now_ms:(fun () -> 1000L) ~jitter:(fun () -> 1.0)
+         ~sleep:(fun k -> sleeps := k :: !sleeps)
+         ~on_trace:(fun t -> traces := t :: !traces)
+         (fun () attempt ->
+           attempts := attempt :: !attempts;
+           if attempt = 0L then
+             Error (R.Http { status = 429; retry_after_ms = Some 3500L })
+           else if attempt = 1L then Error R.Timeout
+           else Ok "done")
+     in
+     let retry_ok =
+       outcome = Ok "done"
+       && List.rev !attempts = [ 0L; 1L; 2L ]
+       && List.rev !sleeps
+          = [ CR.Sleep_until_deadline 3500L; CR.Sleep_delay_ms 200L ]
+       && List.length !traces = 2 && CR.registry_count = 54
+     in
+     let provider =
+       { R.name = "azure"; base_url = "HTTPS://example.test/v1/";
+         query_params = Some [ ("a", "1") ]; headers = [];
+         retry =
+           { R.cfg_max_attempts = 1L; cfg_base_delay_ms = 1L;
+             cfg_retry_429 = true; cfg_retry_5xx = false;
+             cfg_retry_transport = false };
+         stream_idle_timeout_ms = 1000L }
+     in
+     let provider_ok =
+       R.is_azure_provider_name provider.R.name
+       && CR.websocket_url_result provider "/responses"
+          = Ok "wss://example.test/v1/responses?a=1"
+       && (match
+             CR.websocket_url_result
+               { provider with base_url = "example.test" } "x"
+           with
+          | Error _ -> true
+          | Ok _ -> false)
+       && (CR.build_request provider ~method_:"POST" "responses")
+            .CR.req_compression
+          = "none"
+     in
+     let forwarded = ref [] in
+     CR.sse_forward
+       ~send:(fun r -> forwarded := r :: !forwarded; true)
+       [ CR.Bytes_data "one"; CR.Bytes_idle_timeout; CR.Bytes_data "two" ];
+     let forward_ok =
+       List.rev !forwarded
+       = [ Ok "one"; Error CR.Stream_timeout ]
+     in
+     retry_ok && provider_ok && forward_ok);
+
+  check "r35 rate-limit/terminal/failed classification execution"
+    (let module CR =
+       P.Codex_provider_client_retry_rate_limit_execution_semantics
+     in
+     let module E = P.Codex_api_error in
+     let event_ok =
+       match
+         CR.rate_limit_event_strict
+           {|{"type":"codex.rate_limits","plan_type":"plus","rate_limits":{"primary":{"used_percent":50,"window_minutes":60,"reset_at":123}},"credits":{"has_credits":true,"unlimited":false}}|}
+       with
+       | Some s -> s.P.Codex_retry.limit_id = Some "codex"
+       | None -> false
+     in
+     let bad_event_ok =
+       CR.rate_limit_event_strict
+         {|{"type":"codex.rate_limits","credits":{"has_credits":"yes","unlimited":false}}|}
+       = None
+     in
+     let header_advice_ok =
+       match
+         CR.error_event
+           (Some
+              (J.obj
+                 [ ("code", J.str "server_is_overloaded");
+                   ( "headers",
+                     J.obj [ ("Retry-After", J.str "5") ] ) ]))
+           (Some (J.obj [ ("retry-after", J.str "9") ]))
+       with
+       | Some (E.Server_overloaded { retry_after_seconds = Some s }) ->
+           s > 4.0 && s <= 5.0
+       | _ -> false
+     in
+     let failed_ok =
+       match
+         CR.failed_response
+           (Some
+              (J.obj
+                 [ ( "error",
+                     J.obj
+                       [ ("code", J.str "rate_limit_exceeded");
+                         ( "message",
+                           J.str "try again in 1500.9ms" );
+                         ( "headers",
+                           J.obj [ ("retry-after", J.str "7") ] ) ] )
+                 ]))
+       with
+       | E.Rate_limit_exceeded { retry_after_seconds = Some s; _ } ->
+           s > 6.0 && s <= 7.0
+       | _ -> false
+     in
+     let malformed_ok =
+       match
+         CR.failed_response
+           (Some
+              (J.obj
+                 [ ( "error",
+                     J.obj
+                       [ ("code", J.int 3);
+                         ( "headers",
+                           J.obj [ ("retry-after", J.str "7") ] ) ] )
+                 ]))
+       with
+       | E.Retryable { message; _ } ->
+           message = "response.failed event received"
+       | _ -> false
+     in
+     let audio_ok =
+       E.audio_input_error_kind "audio_too_large"
+         (Some "Audio duration 10 exceeds maximum duration of 20.")
+       = E.Unknown_size_limit
+       && E.audio_input_error_kind "audio_too_large"
+            (Some "Audio duration 30 exceeds maximum duration of 20.")
+          = E.Recording_too_long
+       && E.audio_input_error_kind "audio_too_large"
+            (Some "Audio must be less than 0 MB in size.")
+          = E.Unknown_size_limit
+     in
+     let matrix =
+       CR.terminal_matrix
+         [ "context_length_exceeded"; "insufficient_quota" ]
+         [ None; Some 400; Some 429 ]
+     in
+     let matrix_ok = List.length matrix = 3 in
+     event_ok && bad_event_ok && header_advice_ok && failed_ok
+     && malformed_ok && audio_ok && matrix_ok);
+
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -188,7 +188,9 @@
   codex_provider_models_manager_execution_semantics
   codex_provider_proxy_secrets_execution_semantics
   codex_provider_analytics_client_execution_semantics
-  codex_provider_analytics_events_execution_semantics))
+  codex_provider_analytics_events_execution_semantics
+  codex_provider_responses_stream_execution_semantics
+  codex_provider_client_retry_rate_limit_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

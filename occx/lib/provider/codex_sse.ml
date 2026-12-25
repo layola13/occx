@@ -172,29 +172,67 @@ type stream_event = {
   daybreak_recovery : J.t option;
 }
 
+(* Round 35: serde-strict field types. Option<String>/Option<i64>
+   fields reject non-null wrong types (whole event fails to
+   parse upstream and is skipped); Option<Value> fields accept
+   any present value, with null collapsing to None except the
+   present-value fields (response/response_id/daybreak_recovery/
+   safety_buffering), where Some Null stays present. *)
 let stream_event_of_json j =
-  match J.get_string "type" j with
-  | None -> None
-  | Some kind ->
+  let opt_string name =
+    match J.get name j with
+    | None | Some J.Null -> Some None
+    | Some (J.Str text) -> Some (Some text)
+    | Some _ -> None
+  in
+  let opt_i64 name =
+    match J.get name j with
+    | None | Some J.Null -> Some None
+    | Some (J.Num n) -> (
+        match Int64.of_string_opt n with
+        | Some v -> Some (Some v)
+        | None -> None)
+    | Some _ -> None
+  in
+  let opt_value name =
+    match J.get name j with Some J.Null -> None | other -> other
+  in
+  match
+    ( J.get_string "type" j,
+      opt_string "item_id",
+      opt_string "call_id",
+      opt_string "delta",
+      opt_string "text",
+      opt_i64 "summary_index",
+      opt_i64 "content_index" )
+  with
+  | ( Some kind,
+      Some item_id,
+      Some call_id,
+      Some delta,
+      Some text,
+      Some summary_index,
+      Some content_index ) ->
       Some
         {
           kind;
-          headers = J.get "headers" j;
-          metadata = J.get "metadata" j;
+          headers = opt_value "headers";
+          metadata = opt_value "metadata";
           response = J.get "response" j;
           response_id = J.get "response_id" j;
-          error = J.get "error" j;
-          item = J.get "item" j;
-          item_id = J.get_string "item_id" j;
-          call_id = J.get_string "call_id" j;
-          delta = J.get_string "delta" j;
-          text = J.get_string "text" j;
-          summary_index = J.get_int64 "summary_index" j;
-          content_index = J.get_int64 "content_index" j;
-          timing_metrics = J.get "timing_metrics" j;
+          error = opt_value "error";
+          item = opt_value "item";
+          item_id;
+          call_id;
+          delta;
+          text;
+          summary_index;
+          content_index;
+          timing_metrics = opt_value "timing_metrics";
           safety_buffering = J.get "safety_buffering" j;
           daybreak_recovery = J.get "daybreak_recovery" j;
         }
+  | _ -> None
 
 let json_value_as_string = function
   | J.Str s -> Some s
@@ -357,7 +395,12 @@ let safety_buffering_event ev treatment =
   in
   match value with
   | None -> None
-  | Some J.Null -> Some released
+  (* Round 35: a present top-level safety_buffering: null is
+     not an object upstream, so it yields None; only the
+     metadata safety_buffering_released arm (encoded here as
+     the Null sentinel from that arm alone) releases. *)
+  | Some J.Null ->
+      if ev.safety_buffering <> None then None else Some released
   | Some (J.Obj fields as v) ->
       let retry_model_present = List.mem_assoc "retry_model" fields in
       (match safety_buffering_of_json v with
@@ -626,7 +669,7 @@ let usage_of_json usage =
 let process_event ev =
   match ev.kind with
   | "error" -> (
-      match Codex_api_error.parse_error_event ev.error with
+      match Codex_api_error.parse_error_event_with_headers ev.error ev.headers with
       | Some e -> Error e
       | None -> Ok None)
   | "response.output_item.done" -> (
@@ -897,7 +940,12 @@ let feed_counted decoder chunk =
                           decoder.finished <- true
                       | Ok (Some e) -> results := Ok e :: !results
                       | Ok None -> ()
-                      | Error e -> results := Error e :: !results)))
+                      | Error e ->
+                          (* Round 35: upstream sends the error
+                             and returns; later blocks in the
+                             same chunk are not processed. *)
+                          results := Error e :: !results;
+                          decoder.finished <- true)))
         end)
       blocks;
     (List.rev !results, !consumed)

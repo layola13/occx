@@ -338,16 +338,21 @@ let url_for_path provider path =
    schemes unchanged (upstream returns the URL as-is). *)
 let websocket_url_for_path provider path =
   let url = url_for_path provider path in
-  let swap from_prefix to_prefix =
-    let n = String.length from_prefix in
-    if String.length url >= n && String.sub url 0 n = from_prefix then
-      Some (to_prefix ^ String.sub url n (String.length url - n))
-    else None
-  in
-  match swap "https://" "wss://" with
-  | Some u -> u
-  | None -> (
-      match swap "http://" "ws://" with Some u -> u | None -> url)
+  (* Round 35: Url::parse normalizes the scheme to lowercase
+     before matching, so HTTP/HTTPS/WS/WSS swap/normalize too;
+     other schemes return as-is (scheme lowercased). *)
+  match String.index_opt url ':' with
+  | Some i when i > 0 ->
+      let scheme = String.lowercase_ascii (String.sub url 0 i) in
+      let rest = String.sub url i (String.length url - i) in
+      let scheme =
+        match scheme with
+        | "http" -> "ws"
+        | "https" -> "wss"
+        | other -> other
+      in
+      scheme ^ rest
+  | _ -> url
 
 (* ---------- codex-client/src/telemetry.rs ---------- *)
 

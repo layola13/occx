@@ -515,13 +515,65 @@ let audio_input_error_kind code message =
     | "The audio input is too long." -> Recording_too_long
     | "The audio input is too large." -> Recording
     | _ ->
-        if
-          U.starts_with ~prefix:"Audio duration " message
-          && U.ends_with ~suffix:"." message
-        then Recording_too_long
+        (* Round 35: upstream recognizes only complete formats
+           with positive finite numbers, and duration > limit. *)
+        let positive text =
+          match float_of_string_opt text with
+          | Some n when n > 0.0 && n < infinity -> Some n
+          | _ -> None
+        in
+        let strip_affixes ~prefix ~suffix text =
+          if
+            U.starts_with ~prefix text && U.ends_with ~suffix text
+            && String.length text
+               >= String.length prefix + String.length suffix
+          then
+            Some
+              (String.sub text (String.length prefix)
+                 (String.length text - String.length prefix
+                - String.length suffix))
+          else None
+        in
+        let duration_arm =
+          match
+            strip_affixes ~prefix:"Audio duration " ~suffix:"." message
+          with
+          | Some inner -> (
+              match
+                String.split_on_char ' ' inner
+              with
+              | _ -> (
+                  let needle = " exceeds maximum duration of " in
+                  let rec find i =
+                    if i + String.length needle > String.length inner
+                    then None
+                    else if
+                      String.sub inner i (String.length needle) = needle
+                    then
+                      Some
+                        ( String.sub inner 0 i,
+                          String.sub inner
+                            (i + String.length needle)
+                            (String.length inner - i
+                           - String.length needle) )
+                    else find (i + 1)
+                  in
+                  match find 0 with
+                  | Some (duration, limit) -> (
+                      match (positive duration, positive limit) with
+                      | Some d, Some l -> d > l
+                      | _ -> false)
+                  | None -> false))
+          | None -> false
+        in
+        if duration_arm then Recording_too_long
         else if
-          U.starts_with ~prefix:"Audio must be less than " message
-          && U.ends_with ~suffix:" MB in size." message
+          match
+            strip_affixes ~prefix:"Audio must be less than "
+              ~suffix:" MB in size." message
+          with
+          | Some limit -> positive limit <> None
+          | None -> false
         then Recording
         else Unknown_size_limit
 
@@ -681,11 +733,19 @@ let try_parse_retry_delay message =
             incr i
           done;
           let rest = String.sub lower !i (n - !i) in
-          if U.starts_with ~prefix:"ms" rest then Some (value /. 1000.0)
+          (* Round 35: ms arm is Duration::from_millis(value as
+             u64) (fraction truncated); seconds arm is
+             try_from_secs_f64, so non-finite/overflowing values
+             are None. *)
+          if U.starts_with ~prefix:"ms" rest then
+            if value < 0.0 || value >= 1.8446744073709552e19 then None
+            else Some (Float.trunc value /. 1000.0)
           else if
             U.starts_with ~prefix:"second" rest
             || U.starts_with ~prefix:"s" rest
-          then Some value
+          then
+            if value < 0.0 || value >= 1.8446744073709552e19 then None
+            else Some value
           else None
     end
   and find i =
@@ -698,9 +758,72 @@ let try_parse_retry_delay message =
   in
   find 0
 
+(* Round 35: retry_after_header (responses_error.rs). The JSON
+   headers object goes through json_headers_to_http_headers
+   (valid token names / visible values, str/num/bool values,
+   later duplicates replace earlier), then RetryAfter::from_
+   headers. Returned as remaining seconds from receipt. *)
+let retry_after_seconds_of_json_headers headers =
+  match headers with
+  | Some (J.Obj fields) ->
+      let valid_name name =
+        name <> ""
+        && String.for_all
+             (fun c ->
+               (c >= 'a' && c <= 'z')
+               || (c >= 'A' && c <= 'Z')
+               || (c >= '0' && c <= '9')
+               || String.contains "!#$%&'*+-.^_`|~" c)
+             name
+      in
+      let valid_value value =
+        String.for_all
+          (fun c ->
+            let code = Char.code c in
+            code = 9 || (code >= 32 && code <> 127))
+          value
+      in
+      let http_headers =
+        List.fold_left
+          (fun acc (name, value) ->
+            if not (valid_name name) then acc
+            else
+              let text =
+                match value with
+                | J.Str text -> Some text
+                | J.Num n -> Some n
+                | J.Bool b -> Some (if b then "true" else "false")
+                | _ -> None
+              in
+              match text with
+              | Some text when valid_value text ->
+                  let name = String.lowercase_ascii name in
+                  (name, text) :: List.remove_assoc name acc
+              | _ -> acc)
+          [] fields
+        |> List.rev
+      in
+      let now_ms =
+        Int64.of_float (Unix.gettimeofday () *. 1000.0)
+      in
+      (match
+         Codex_retry.retry_after_from_headers ~now_epoch_ms:now_ms
+           http_headers
+       with
+      | Some ra ->
+          Some
+            (Int64.to_float
+               (Codex_retry.retry_after_remaining_delay_ms
+                  ~now_epoch_ms:now_ms ra)
+            /. 1000.0)
+      | None -> None)
+  | _ -> None
+
 (* parse_error_event (responses_error.rs): recognized statusless
-   error events; unknown notifications are not failures. *)
-let parse_error_event error =
+   error events; unknown notifications are not failures. Round
+   35: capacity/overload retry advice comes from error.headers
+   first, then the event-level headers (was dropped). *)
+let parse_error_event_with_headers error headers =
   match parse_terminal_provider_error error None with
   | Some _ as e -> e
   | None -> (
@@ -708,58 +831,93 @@ let parse_error_event error =
       | None -> None
       | Some error -> (
           match J.get_string "code" error with
-          | Some "policy_capacity_unavailable" ->
-              Some (Policy_capacity_unavailable { retry_after_seconds = None })
-          | Some "server_is_overloaded" ->
-              Some (Server_overloaded { retry_after_seconds = None })
+          | Some ("policy_capacity_unavailable" | "server_is_overloaded"
+                 as code) ->
+              let retry_after_seconds =
+                match
+                  retry_after_seconds_of_json_headers
+                    (J.get "headers" error)
+                with
+                | Some _ as hit -> hit
+                | None -> retry_after_seconds_of_json_headers headers
+              in
+              Some
+                (if code = "policy_capacity_unavailable" then
+                   Policy_capacity_unavailable { retry_after_seconds }
+                 else Server_overloaded { retry_after_seconds })
           | _ -> None))
 
-(* parse_failed_response (responses_error.rs) *)
+let parse_error_event error = parse_error_event_with_headers error None
+
+(* parse_failed_response (responses_error.rs). Round 35: the
+   error.headers Retry-After is captured before classification
+   and wins over the plaintext rate-limit delay; a malformed
+   error with that header is Retryable, not Stream; the strict
+   Error decode also covers type/plan_type/resets_at. *)
 let parse_failed_response response =
   let error =
-    match response with
-    | Some r -> J.get "error" r
-    | None -> None
+    match response with Some r -> J.get "error" r | None -> None
+  in
+  let retry_after_header =
+    retry_after_seconds_of_json_headers
+      (match error with Some e -> J.get "headers" e | None -> None)
   in
   match parse_terminal_provider_error error None with
   | Some e -> e
   | None -> (
-      match error with
-      | None -> Stream "response.failed event received"
-      | Some error -> (
-          (* malformed error object (code/message not strings) also
-             lands on the generic stream error upstream *)
-          let code = J.get_string "code" error in
-          let message = J.get_string "message" error in
-          let malformed =
-            (match J.get "code" error with
-            | Some (J.Str _) | Some J.Null | None -> false
-            | Some _ -> true)
+      let malformed =
+        match error with
+        | None -> true
+        | Some (J.Obj _) ->
+            let bad_string name =
+              match J.get name (Option.get error) with
+              | Some (J.Str _) | Some J.Null | None -> false
+              | Some _ -> true
+            in
+            bad_string "type" || bad_string "code"
+            || bad_string "message" || bad_string "plan_type"
             ||
-            match J.get "message" error with
-            | Some (J.Str _) | Some J.Null | None -> false
-            | Some _ -> true
-          in
-          if malformed then Stream "response.failed event received"
-          else
-            match code with
-            | Some "policy_capacity_unavailable" ->
-                Policy_capacity_unavailable { retry_after_seconds = None }
-            | Some "server_is_overloaded" ->
-                Server_overloaded { retry_after_seconds = None }
-            | Some ("rate_limit_exceeded" | "slow_down") ->
-                Rate_limit_exceeded
-                  {
-                    message = Option.value message ~default:"";
-                    retry_after_seconds =
-                      Option.bind message try_parse_retry_delay;
-                  }
-            | _ ->
-                Retryable
-                  {
-                    message = Option.value message ~default:"";
-                    retry_after_seconds = None;
-                  }))
+            (match J.get "resets_at" (Option.get error) with
+            | Some (J.Num n) ->
+                Int64.of_string_opt n = None
+            | Some J.Null | None -> false
+            | Some _ -> true)
+        | Some _ -> true
+      in
+      if malformed then
+        let message = "response.failed event received" in
+        match retry_after_header with
+        | Some _ ->
+            Retryable
+              { message; retry_after_seconds = retry_after_header }
+        | None -> Stream message
+      else
+        let error = Option.get error in
+        let code = J.get_string "code" error in
+        let message = J.get_string "message" error in
+        match code with
+        | Some "policy_capacity_unavailable" ->
+            Policy_capacity_unavailable
+              { retry_after_seconds = retry_after_header }
+        | Some "server_is_overloaded" ->
+            Server_overloaded
+              { retry_after_seconds = retry_after_header }
+        | Some ("rate_limit_exceeded" | "slow_down") ->
+            Rate_limit_exceeded
+              {
+                message = Option.value message ~default:"";
+                retry_after_seconds =
+                  (match retry_after_header with
+                  | Some _ as hit -> hit
+                  | None ->
+                      Option.bind message try_parse_retry_delay);
+              }
+        | _ ->
+            Retryable
+              {
+                message = Option.value message ~default:"";
+                retry_after_seconds = retry_after_header;
+              })
 
 (* ---------- api_bridge.rs: map_api_error ---------- *)
 

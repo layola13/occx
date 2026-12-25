@@ -6819,3 +6819,74 @@ shaping from the round-10 module, schema/wire tables from
 Codex_analytics_events_traces, admission tables from
 Codex_analytics_statsig_otel; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 35: responses stream + client retry/rate-limit execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_responses_stream_execution_semantics 767,
+codex_provider_client_retry_rate_limit_execution_semantics 376)
+transcribe the executing layer earlier rounds left as shaping
+helpers over supplied state — sse/responses.rs whole
+(spawn_response_stream header ladder/channel order/OnceLock
+turn-state, strict ResponsesStreamEvent + present-value fields,
+response_model/turn_state/metadata/engine-timing/verifications/
+moderation/safety arms, reasoning removals, resolved cyber
+program, process_responses_event every arm incl. error/failed
+cyber binding and incomplete partial-output retention,
+process_sse_with_treatment loop with closed-channel select,
+refusal poll timeout, telemetry poll, pending take on non-event
+outcomes, policy-vs-stream error split, observe-before-discard,
+unparseable skip, server-model dedupe, advisory flag, completed
+break, chunked final-chunk drain), sse/cyber_refusal.rs whole
+(poll timeout, observe binding/conflict/unsafe arms, pending
+hold 3s + conflict stripping), safety_buffering treatment,
+codex-client retry.rs/provider.rs/sse.rs/telemetry.rs whole
+(should_retry matrix, saturating backoff, record_retry table,
+run_with_retry ladder with sleep_until vs sleep split,
+url/build-request/websocket scheme + parse failure, raw data
+forwarding ladders), http-client retry_after/error whole,
+rate_limits.rs whole (header families, window has-data gate,
+credits, scalar parses, limit-id discovery, strict event
+decode, promo/reached), error.rs + responses_error.rs
+classification execution (display table, audio kind, terminal
+status matrix, cyber bind, header retry-advice precedence,
+plaintext delay arms).  56+54 registry entries.  Production
+deviations fixed: parse_error_event in codex_api_error now
+takes event headers and capacity/overload advice reads
+error.headers then event headers (was dropped);
+parse_failed_response there captures error.headers Retry-After
+before classification (wins over plaintext delay, malformed +
+header is Retryable not Stream, strict Error decode covers
+type/plan_type/resets_at); audio_input_error_kind there now
+requires positive finite measured values and duration > limit;
+try_parse_retry_delay ms arm truncates to whole ms and
+non-finite/overflowing seconds are None; stream_event_of_json
+in codex_sse is serde-strict on typed fields and Option<Value>
+nulls collapse except present-value fields; top-level
+safety_buffering: null there no longer releases (only the
+metadata released arm does); process_event error arm passes
+headers; the SSE decoder stops after a terminal error like
+upstream; websocket_url_for_path in codex_retry normalizes
+scheme case (HTTP/HTTPS/WS/WSS).  Missing remains 0: no
+registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider35 dune
+build -j 2 --build-dir ~/workspace/.tmp-cache/build-provider-r35
+(provider selftest target) passes; codex_provider_selftest
+638 ok lines, all self-checks passed (3 new: spawn header
+ladder + advisory cyber hold/flush + final-chunk drain; retry
+ladder sleep_until/backoff split + provider ws parse + sse
+forward timeout; strict rate-limit event + header advice
+precedence + malformed-failed Retryable + audio measured arms
++ terminal matrix).  Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum field
+types remain Codex_json.t at the JSON boundary; async/channel/
+clock/RNG are host callbacks with the same ordering, and the
+cyber context is a record beside the production ApiError.
+Overlap registered only: event/metadata/safety shaping from
+Codex_sse, classification from Codex_api_error, retry/rate-
+limit shaping from Codex_retry; nothing replaced.  ococ
+overlap unchanged.
