@@ -8517,3 +8517,84 @@ the grapheme-extend and general-category tables are Unicode
 15.1.0 while the Rust std tables track their own Unicode
 versions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 51 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(273 total).  No new file.
+
+Cluster: config fingerprint + record_origins + key aliases +
+host_name + project_root_markers (config/src/fingerprint.rs
+incl. fingerprint_tests.rs, key_aliases.rs, host_name.rs incl.
+its unit tests, project_root_markers.rs; previously two shape
+pins).  Exact pins in three new checks (~85 assertion arms:
+upstream fingerprint hash both nested key orders, empty
+table/array hashes, recursive sort with array order preserved,
+duplicate-key last-wins, full serde_json escape table incl.
+\b/\f and DEL/non-ASCII pass-through, i64 bounds, float
+1.0/-0.0/0.1 and non-finite null arms, datetime private-key
+map, datetime-display normalization flags, all divergence
+classes; record_origins root/empty/array-index/nested arms,
+guardianv2/network_proxy leaf+enabled, send_message root_agent,
+code_mode toggle-field-only, profile path, non-bool and unknown
+feature leaves, include gating the toggle leaf, later-layer
+overwrite; alias table verbatim, all three aliases,
+canonical-wins, non-table parent and existing-starfield drops,
+outside-subtree untouched, array same-path, base-alias
+overlay-reached-only incl. the upstream doc example; host_name
+upstream FQDN cases, trim-before-dot-strip inner-space arm,
+empty/dots, NBSP/ideographic/VT trim, U+200B kept, ASCII-only
+lowercase, lossy maximal-subpart arms, compute_host_name
+unix/windows/other fallback order, LazyLock cache-once incl.
+cached None; project_root_markers absent/non-table/empty/
+order/empty-string/error arms and the [".git"] default).
+
+Production fixes from the deepened pins:
+- State.normalize_host_name trimmed with ASCII String.trim;
+  Rust str::trim is Unicode White_Space, so an NBSP- or
+  ideographic-space-padded kernel hostname kept its padding.
+  A strict-UTF-8 White_Space trim now serves it (copy-style,
+  over the unicode property tables).
+- FingerprintPrecision.utf8_decode_at accepted overlong and
+  surrogate sequences, so an overlong-encoded U+0020 decoded
+  as whitespace and rust_trim stripped bytes a Rust str can
+  never contain; second-byte ranges are now strict
+  (E0 A0..BF, ED 80..9F, F0 90..BF, F4 80..8F).
+
+ococ overlap registration (registration only, no linking):
+ococ lib/platform hostname helpers carry opencode XDG/platform
+semantics and browser_egress normalize_host is the egress
+policy helper (round 50); ococ has no config fingerprint,
+origins map, key aliases, FQDN host-name resolution or
+project-root markers.  Nothing verified to reuse.  No reuse
+was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 273, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: State.canonical_json/origins legacy
+bodies still diverge from the precise fingerprint bodies
+(float spelling, datetime shape, \b/\f escapes, toggle
+double-recording) pending the integrator swap registered in
+round 18, since the state module sits before the ryu module
+in dune order; toml Datetime Display normalization spellings
+stay the cfg-51 crate-golden flag rather than a rewritten
+token; real getaddrinfo AI_CANONNAME / Windows computer name
+stay platform capture behind injected facts; duplicate keys
+in a programmatically built raw table are not modeled as
+serde duplicate-field errors; the datetime Unexpected
+spelling follows the config-decode convention rather than a
+verified toml-crate probe; Windows-convention deny_read
+resolution stays with the supplied-facts modules;
+dirs::home_dir passwd fallback and the Windows "~\\"
+expansion arm are platform capture; Windows WTF-8 OsStr
+Debug (unpaired surrogates) is platform capture; the
+grapheme-extend and general-category tables are Unicode
+15.1.0 while the Rust std tables track their own Unicode
+versions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

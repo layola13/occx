@@ -460,21 +460,33 @@ let utf8_decode_at s i =
       Some (((b0 land 0x1f) lsl 6) lor (byte (i + 1) land 0x3f), 2)
     else if b0 >= 0xe0 && b0 <= 0xef && cont (i + 1) && cont (i + 2)
     then
-      Some
-        ( ((b0 land 0x0f) lsl 12)
-          lor ((byte (i + 1) land 0x3f) lsl 6)
-          lor (byte (i + 2) land 0x3f),
-          3 )
+      (* strict second-byte range (round 51): E0 needs
+         A0..BF and ED needs 80..9F, else an overlong
+         encoding of U+0020 / a surrogate would decode
+         as a code point Rust str can never contain *)
+      let b1 = byte (i + 1) in
+      if (b0 = 0xe0 && b1 < 0xa0) || (b0 = 0xed && b1 > 0x9f) then
+        None
+      else
+        Some
+          ( ((b0 land 0x0f) lsl 12)
+            lor ((b1 land 0x3f) lsl 6)
+            lor (byte (i + 2) land 0x3f),
+            3 )
     else if
       b0 >= 0xf0 && b0 <= 0xf4 && cont (i + 1) && cont (i + 2)
       && cont (i + 3)
     then
-      Some
-        ( ((b0 land 0x07) lsl 18)
-          lor ((byte (i + 1) land 0x3f) lsl 12)
-          lor ((byte (i + 2) land 0x3f) lsl 6)
-          lor (byte (i + 3) land 0x3f),
-          4 )
+      let b1 = byte (i + 1) in
+      if (b0 = 0xf0 && b1 < 0x90) || (b0 = 0xf4 && b1 > 0x8f) then
+        None
+      else
+        Some
+          ( ((b0 land 0x07) lsl 18)
+            lor ((b1 land 0x3f) lsl 12)
+            lor ((byte (i + 2) land 0x3f) lsl 6)
+            lor (byte (i + 3) land 0x3f),
+            4 )
     else None
 
 (* str::trim: strip Unicode White_Space from both ends. *)

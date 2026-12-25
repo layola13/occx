@@ -703,8 +703,80 @@ let project_root_markers_from_config config =
 
 (* ---------- host name ---------- *)
 
+(* Rust str::trim strips the Unicode White_Space property,
+   not just ASCII whitespace (round 51: String.trim kept an
+   NBSP / ideographic-space padding in the name).  Strict
+   UTF-8 decoding: overlong / surrogate / out-of-range
+   sequences are not code points and never trim. *)
+let host_name_rust_trim s =
+  let n = String.length s in
+  let byte i = Char.code s.[i] in
+  let cont i = i < n && byte i land 0xc0 = 0x80 in
+  let decode i =
+    if i >= n then None
+    else
+      let b0 = byte i in
+      if b0 < 0x80 then Some (b0, 1)
+      else if b0 >= 0xc2 && b0 <= 0xdf && cont (i + 1) then
+        Some (((b0 land 0x1f) lsl 6) lor (byte (i + 1) land 0x3f), 2)
+      else if b0 >= 0xe0 && b0 <= 0xef && cont (i + 1) && cont (i + 2)
+      then
+        let b1 = byte (i + 1) in
+        if (b0 = 0xe0 && b1 < 0xa0) || (b0 = 0xed && b1 > 0x9f) then
+          None
+        else
+          Some
+            ( ((b0 land 0x0f) lsl 12)
+              lor ((b1 land 0x3f) lsl 6)
+              lor (byte (i + 2) land 0x3f),
+              3 )
+      else if
+        b0 >= 0xf0 && b0 <= 0xf4 && cont (i + 1) && cont (i + 2)
+        && cont (i + 3)
+      then
+        let b1 = byte (i + 1) in
+        if (b0 = 0xf0 && b1 < 0x90) || (b0 = 0xf4 && b1 > 0x8f) then
+          None
+        else
+          Some
+            ( ((b0 land 0x07) lsl 18)
+              lor ((b1 land 0x3f) lsl 12)
+              lor ((byte (i + 2) land 0x3f) lsl 6)
+              lor (byte (i + 3) land 0x3f),
+              4 )
+      else None
+  in
+  let is_ws cp =
+    Codex_config_unicode.property_matches "White_Space" cp
+  in
+  let start = ref 0 in
+  let rec advance () =
+    match decode !start with
+    | Some (cp, len) when is_ws cp ->
+        start := !start + len;
+        advance ()
+    | _ -> ()
+  in
+  advance ();
+  let stop = ref n in
+  let rec retreat () =
+    let i = ref (!stop - 1) in
+    while !i > !start && byte !i land 0xc0 = 0x80 do
+      decr i
+    done;
+    if !i < !start then ()
+    else
+      match decode !i with
+      | Some (cp, len) when !i + len = !stop && is_ws cp ->
+          stop := !i;
+          retreat ()
+      | _ -> ()
+  in
+  if !stop > !start then retreat ();
+  if !stop <= !start then "" else String.sub s !start (!stop - !start)
+
 let normalize_host_name hostname =
-  let trimmed = String.trim hostname in
+  let trimmed = host_name_rust_trim hostname in
   let rec strip s =
     if s <> "" && s.[String.length s - 1] = '.' then
       strip (String.sub s 0 (String.length s - 1))

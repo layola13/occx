@@ -10176,5 +10176,311 @@ all "inv" (fun src -> err src = gateway_err)
         = T.Table [ ("a", T.Integer 1L) ]);
 
 
+  (* ---- round 51: fingerprint + origins + aliases exact ---- *)
+  check "fingerprint canonical version exact"
+    (let fp = FingerprintPrecision.version_for_toml_precise in
+     let canon = FingerprintPrecision.canonical_json_precise in
+     (* upstream fingerprint_tests both key orders, existing hash *)
+     fp
+       (parse_exn
+          "rows = [{ z = 2, a = 1 }, { z = 4, a = 3 }]\n[nested]\n\
+           z = \"text\"\na = true\n")
+     = "sha256:a5e4c8fbdbc75d185b0f2b5291bfb2de10e8c523d6c89248876fd78a97c83176"
+     && fp
+          (parse_exn
+             "rows = [{ a = 1, z = 2 }, { a = 3, z = 4 }]\n[nested]\n\
+              a = true\nz = \"text\"\n")
+        = "sha256:a5e4c8fbdbc75d185b0f2b5291bfb2de10e8c523d6c89248876fd78a97c83176"
+     && canon (T.Table []) = "{}"
+     && canon (T.Array []) = "[]"
+     && fp (T.Table [])
+        = "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+     && fp (T.Array [])
+        = "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+     (* sort is recursive, array order is preserved *)
+     && canon
+          (T.Table
+             [ ("b", T.Array [ T.Integer 2L; T.Integer 1L ]);
+               ("a", T.Table [ ("z", T.Boolean true); ("a", T.Boolean false) ]) ])
+        = "{\"a\":{\"a\":false,\"z\":true},\"b\":[2,1]}"
+     (* duplicate keys: serde Map insertion is last-wins *)
+     && canon (T.Table [ ("a", T.Integer 1L); ("a", T.Integer 2L) ])
+        = "{\"a\":2}"
+     (* serde_json escape table incl. \b \f, DEL/non-ASCII pass *)
+     && FingerprintPrecision.serde_json_escape
+          "q\"bs\\\b\012\n\r\t\x01\x1f\x7f\xc3\xa9"
+        = "\"q\\\"bs\\\\\\b\\f\\n\\r\\t\\u0001\\u001f\x7f\xc3\xa9\""
+     && canon (T.Table [ ("a\nb", T.String "x") ]) = "{\"a\\nb\":\"x\"}"
+     && canon (T.Integer Int64.min_int) = "-9223372036854775808"
+     && canon (T.Integer Int64.max_int) = "9223372036854775807"
+     && canon (T.Float 1.0) = "1.0"
+     && canon (T.Float (-0.0)) = "-0.0"
+     && canon (T.Float 0.1) = "0.1"
+     && canon (T.Array [ T.Float infinity; T.Float Float.neg_infinity;
+                         T.Float Float.nan ])
+        = "[null,null,null]"
+     (* toml Datetime serializes as the private single-key map *)
+     && canon (parse_exn "d = 1979-05-27T07:32:00Z\n")
+        = "{\"d\":{\"$__toml_private_datetime\":\"1979-05-27T07:32:00Z\"}}"
+     && FingerprintPrecision.toml_private_datetime_key
+        = "$__toml_private_datetime"
+     && FingerprintPrecision.datetime_display_needs_normalization
+          "1979-05-27t07:32:00z"
+     && FingerprintPrecision.datetime_display_needs_normalization
+          "1979-05-27 07:32:00"
+     && FingerprintPrecision.datetime_display_needs_normalization
+          "1979-05-27T07:32:00.120Z"
+     && not
+          (FingerprintPrecision.datetime_display_needs_normalization
+             "1979-05-27T07:32:00.12Z")
+     && not
+          (FingerprintPrecision.datetime_display_needs_normalization
+             "1979-05-27")
+     (* divergence classification arms *)
+     && FingerprintPrecision.canonical_divergences
+          (parse_exn "a = 1\nb = \"x\"\n")
+        = [ FingerprintPrecision.Divergence_none ]
+     && FingerprintPrecision.canonical_divergences
+          (T.Table [ ("a", T.Float 1e21) ])
+        = [ FingerprintPrecision.Divergence_float_spelling ]
+     && FingerprintPrecision.canonical_divergences
+          (parse_exn "d = 1979-05-27\n")
+        = [ FingerprintPrecision.Divergence_datetime_shape ]
+     && FingerprintPrecision.canonical_divergences
+          (T.Table [ ("a", T.String "\b") ])
+        = [ FingerprintPrecision.Divergence_escape_bf ]
+     && FingerprintPrecision.canonical_divergences
+          (T.Table [ ("a", T.Float 1e21); ("b", T.String "\012") ])
+        = [ FingerprintPrecision.Divergence_float_spelling;
+            FingerprintPrecision.Divergence_escape_bf ]);
+
+  check "record origins key aliases exact"
+    (let origins_of value =
+       List.sort compare
+         (FingerprintPrecision.record_origins
+            ~include_path:(fun _ -> true) ~meta:"L1" value [])
+     in
+     origins_of (T.String "x") = []
+     && origins_of (T.Table []) = []
+     && origins_of (parse_exn "a = 1\narr = [10, 20]\n[b]\nc = \"s\"\n")
+        = [ ("a", "L1"); ("arr.0", "L1"); ("arr.1", "L1"); ("b.c", "L1") ]
+     && origins_of (parse_exn "rows = [{ x = 1 }, { x = 2 }]\n")
+        = [ ("rows.0.x", "L1"); ("rows.1.x", "L1") ]
+     (* toggle leaves: guardianv2/network_proxy record leaf+enabled *)
+     && origins_of (parse_exn "[features]\nguardianv2 = true\n")
+        = [ ("features.guardianv2", "L1");
+            ("features.guardianv2.enabled", "L1") ]
+     && origins_of (parse_exn "[features]\nnetwork_proxy = false\n")
+        = [ ("features.network_proxy", "L1");
+            ("features.network_proxy.enabled", "L1") ]
+     && origins_of
+          (parse_exn "[features]\nsend_message_to_user_async = true\n")
+        = [ ("features.send_message_to_user_async", "L1");
+            ("features.send_message_to_user_async.root_agent", "L1") ]
+     (* other structured toggles record only the toggle field *)
+     && origins_of (parse_exn "[features]\ncode_mode = true\n")
+        = [ ("features.code_mode.enabled", "L1") ]
+     && origins_of
+          (parse_exn "[profiles.dev.features]\nguardianv2 = true\n")
+        = [ ("profiles.dev.features.guardianv2", "L1");
+            ("profiles.dev.features.guardianv2.enabled", "L1") ]
+     (* non-boolean / unknown feature: plain leaf *)
+     && origins_of (parse_exn "[features]\nguardianv2 = \"on\"\n")
+        = [ ("features.guardianv2", "L1") ]
+     && origins_of (parse_exn "[features]\nother = true\n")
+        = [ ("features.other", "L1") ]
+     (* include gates the leaf path, so a gated toggle records
+        neither leaf nor toggle field *)
+     && FingerprintPrecision.record_origins
+          ~include_path:(fun path -> path <> [ "features"; "guardianv2" ])
+          ~meta:"L1"
+          (parse_exn "[features]\nguardianv2 = true\n")
+          []
+        = []
+     (* later layer overwrites the same origin path *)
+     && (let first =
+           FingerprintPrecision.record_origins
+             ~include_path:(fun _ -> true) ~meta:"L1"
+             (parse_exn "a = 1\n") []
+         in
+         FingerprintPrecision.record_origins
+           ~include_path:(fun _ -> true) ~meta:"L2"
+           (parse_exn "a = 2\n") first
+         = [ ("a", "L2") ])
+     (* key aliases precise *)
+     && FingerprintPrecision.config_key_aliases_precise
+        = [ ([ "tui"; "whimsy" ], [ "tui"; "effects"; "starfield" ]);
+            ( [ "memories"; "no_memories_if_mcp_or_web_search" ],
+              [ "memories"; "disable_on_external_context" ] );
+            ( [ "agents"; "max_threads" ],
+              [ "agents"; "max_concurrent_threads_per_session" ] ) ]
+     && FingerprintPrecision.normalize_key_aliases_precise
+          (parse_exn "[tui]\nwhimsy = true\n")
+        = parse_exn "[tui.effects]\nstarfield = true\n"
+     && FingerprintPrecision.normalize_key_aliases_precise
+          (parse_exn
+             "[memories]\nno_memories_if_mcp_or_web_search = false\n\
+              [agents]\nmax_threads = 4\n")
+        = parse_exn
+            "[memories]\ndisable_on_external_context = false\n\
+             [agents]\nmax_concurrent_threads_per_session = 4\n"
+     (* canonical already present: legacy dropped, canonical kept *)
+     && FingerprintPrecision.normalize_key_aliases_precise
+          (parse_exn
+             "[agents]\nmax_threads = 4\n\
+              max_concurrent_threads_per_session = 9\n")
+        = parse_exn "[agents]\nmax_concurrent_threads_per_session = 9\n"
+     (* non-table destination parent: legacy dropped silently *)
+     && FingerprintPrecision.normalize_key_aliases_precise
+          (parse_exn "[tui]\nwhimsy = true\neffects = \"flat\"\n")
+        = parse_exn "[tui]\neffects = \"flat\"\n"
+     && FingerprintPrecision.normalize_key_aliases_precise
+          (parse_exn
+             "[tui]\nwhimsy = true\n[tui.effects]\nstarfield = false\n")
+        = parse_exn "[tui.effects]\nstarfield = false\n"
+     (* subtrees outside legacy paths are untouched *)
+     && FingerprintPrecision.normalize_key_aliases_precise
+          (parse_exn "[profiles.dev.tui]\nwhimsy = true\n")
+        = parse_exn "[profiles.dev.tui]\nwhimsy = true\n"
+     (* arrays keep the same path for their elements *)
+     && FingerprintPrecision.normalize_key_aliases_precise
+          (T.Array [ parse_exn "[tui]\nwhimsy = true\n" ])
+        = T.Array [ parse_exn "[tui.effects]\nstarfield = true\n" ]
+     (* base aliases: only overlay-reached tables normalize *)
+     && FingerprintPrecision.normalize_base_key_aliases_precise []
+          (parse_exn
+             "[memories]\nno_memories_if_mcp_or_web_search = false\n\
+              [agents]\nmax_depth = 1\n")
+          (parse_exn "[agents]\nmax_depth = 2\n")
+        = parse_exn
+            "[memories]\nno_memories_if_mcp_or_web_search = false\n\
+             [agents]\nmax_depth = 1\n"
+     && FingerprintPrecision.normalize_base_key_aliases_precise []
+          (parse_exn "[tui]\nwhimsy = true\n")
+          (parse_exn "[tui]\ntheme = \"x\"\n")
+        = parse_exn "[tui.effects]\nstarfield = true\n"
+     && FingerprintPrecision.normalize_base_key_aliases_precise []
+          (parse_exn "[tui]\nwhimsy = true\n")
+          (parse_exn "[other]\nx = 1\n")
+        = parse_exn "[tui]\nwhimsy = true\n"
+     && FingerprintPrecision.normalize_base_key_aliases_precise []
+          (T.String "base") (T.Table [])
+        = T.String "base");
+
+  check "host name project root markers exact"
+    (let norm = FingerprintPrecision.normalize_host_name_precise in
+     let fqdn = FingerprintPrecision.normalize_fqdn_candidate in
+     (* upstream host_name unit cases *)
+     fqdn "runner-01.ci.example.com" = Some "runner-01.ci.example.com"
+     && fqdn "runner-01" = None
+     && fqdn "RUNNER-01.CI.EXAMPLE.COM."
+        = Some "runner-01.ci.example.com"
+     && norm "  Host.Example.COM...  " = Some "host.example.com"
+     && norm "host. " = Some "host"
+     (* trim runs before dot-strip: inner space survives *)
+     && norm "host ." = Some "host "
+     && norm "" = None && norm "   " = None && norm "..." = None
+     && norm ". ." = Some ". "
+     (* Unicode White_Space trim: NBSP, ideographic space, VT *)
+     && norm "\xc2\xa0HOST.example\xc2\xa0" = Some "host.example"
+     && norm "\xe3\x80\x80host\xe3\x80\x80" = Some "host"
+     && norm "\x0bhost\x0b" = Some "host"
+     (* U+200B is not White_Space and stays in the name *)
+     && norm "\xe2\x80\x8bhost" = Some "\xe2\x80\x8bhost"
+     (* to_ascii_lowercase leaves non-ASCII untouched *)
+     && norm "\xc3\x84BC.example" = Some "\xc3\x84bc.example"
+     && norm "my host" = Some "my host"
+     (* State body now trims Unicode White_Space too (round 51) *)
+     && State.normalize_host_name "\xc2\xa0HOST.example.\xc2\xa0"
+        = Some "host.example"
+     && State.normalize_host_name "\xe3\x80\x80host\xe3\x80\x80"
+        = Some "host"
+     (* overlong-encoded space is not a code point: no trim *)
+     && State.normalize_host_name "\xe0\x80\xa0host"
+        = Some "\xe0\x80\xa0host"
+     && FingerprintPrecision.rust_trim "\xe0\x80\xa0host\xe0\x80\xa0"
+        = "\xe0\x80\xa0host\xe0\x80\xa0"
+     (* from_utf8_lossy maximal-subpart arms *)
+     && FingerprintPrecision.utf8_lossy "host-\xc3\xa9" = "host-\xc3\xa9"
+     && FingerprintPrecision.utf8_lossy "\xff" = "\xef\xbf\xbd"
+     && FingerprintPrecision.utf8_lossy "\xe2\x82" = "\xef\xbf\xbd"
+     && FingerprintPrecision.utf8_lossy "\xed\xa0\x80"
+        = "\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd"
+     && FingerprintPrecision.utf8_lossy "\xc0\xaf"
+        = "\xef\xbf\xbd\xef\xbf\xbd"
+     && FingerprintPrecision.utf8_lossy "a\xf0\x9f\x92b"
+        = "a\xef\xbf\xbdb"
+     && FingerprintPrecision.utf8_lossy "\xe0\x80\xa0"
+        = "\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd"
+     && FingerprintPrecision.os_host_name_of_kernel "RUNNER-01."
+        = Some "runner-01"
+     && FingerprintPrecision.os_host_name_of_kernel "\xff\xfe" = Some "\xef\xbf\xbd\xef\xbf\xbd"
+     (* compute_host_name platform arms *)
+     && FingerprintPrecision.compute_host_name
+          ~platform:FingerprintPrecision.Host_unix ~kernel_bytes:"..."
+          ~unix_canonames:[ Ok (Some "fqdn.example.com") ]
+          ~windows_computer_name:(Error "unused")
+        = None
+     && FingerprintPrecision.compute_host_name
+          ~platform:FingerprintPrecision.Host_unix
+          ~kernel_bytes:"runner-01"
+          ~unix_canonames:
+            [ Error "dns"; Ok None; Ok (Some "short");
+              Ok (Some "RUNNER-01.CI.EXAMPLE.COM.") ]
+          ~windows_computer_name:(Error "unused")
+        = Some "runner-01.ci.example.com"
+     && FingerprintPrecision.compute_host_name
+          ~platform:FingerprintPrecision.Host_unix
+          ~kernel_bytes:"runner-01"
+          ~unix_canonames:[ Error "dns"; Ok (Some "short") ]
+          ~windows_computer_name:(Error "unused")
+        = Some "runner-01"
+     && FingerprintPrecision.compute_host_name
+          ~platform:FingerprintPrecision.Host_windows
+          ~kernel_bytes:"runner-01" ~unix_canonames:[]
+          ~windows_computer_name:(Ok "Runner-01.Example.com")
+        = Some "runner-01.example.com"
+     && FingerprintPrecision.compute_host_name
+          ~platform:FingerprintPrecision.Host_windows
+          ~kernel_bytes:"runner-01" ~unix_canonames:[]
+          ~windows_computer_name:(Ok "runner-01")
+        = Some "runner-01"
+     && FingerprintPrecision.compute_host_name
+          ~platform:FingerprintPrecision.Host_windows
+          ~kernel_bytes:"runner-01" ~unix_canonames:[]
+          ~windows_computer_name:(Error "into_string")
+        = Some "runner-01"
+     && FingerprintPrecision.compute_host_name
+          ~platform:FingerprintPrecision.Host_other
+          ~kernel_bytes:"runner-01" ~unix_canonames:[]
+          ~windows_computer_name:(Ok "runner-01.example.com")
+        = Some "runner-01"
+     (* LazyLock cache: computed once, None is cached too *)
+     && (let cache = FingerprintPrecision.host_name_cache_create () in
+         FingerprintPrecision.host_name_cached cache (fun () -> None)
+         = None
+         && FingerprintPrecision.host_name_cached cache
+              (fun () -> Some "again")
+            = None
+         && cache.FingerprintPrecision.hnc_computations = 1)
+     (* project_root_markers arms *)
+     && State.default_project_root_markers = [ ".git" ]
+     && State.project_root_markers_from_config (parse_exn "a = 1\n")
+        = Ok None
+     && State.project_root_markers_from_config (T.String "not a table")
+        = Ok None
+     && State.project_root_markers_from_config
+          (parse_exn "project_root_markers = []\n")
+        = Ok (Some [])
+     && State.project_root_markers_from_config
+          (parse_exn "project_root_markers = [\".git\", \"\", \"WORKSPACE\"]\n")
+        = Ok (Some [ ".git"; ""; "WORKSPACE" ])
+     && State.project_root_markers_from_config
+          (parse_exn "project_root_markers = \".git\"\n")
+        = Error "project_root_markers must be an array of strings"
+     && State.project_root_markers_from_config
+          (parse_exn "project_root_markers = [\".git\", 1]\n")
+        = Error "project_root_markers must be an array of strings");
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
