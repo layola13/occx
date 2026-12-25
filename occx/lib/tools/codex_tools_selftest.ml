@@ -15539,6 +15539,131 @@ let () =
          && Body40.is_test_source panic_occ
      | _ -> false)
 
+
+module Body41 = Codex_tools.Codex_body_let_match_semantics
+module Body41_core = Codex_tools.Codex_core_body_let_match_semantics
+module Body41_mcp = Codex_tools.Codex_mcp_body_let_match_semantics
+module Body41_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_match_semantics
+module Body41_tools = Codex_tools.Codex_tools_body_let_match_semantics
+
+let body41_all =
+  Body41_core.all_occurrences @ Body41_mcp.all_occurrences
+  @ Body41_rmcp.all_occurrences @ Body41_tools.all_occurrences
+
+let () =
+  check "body41 let-match bodied occurrences total 532"
+    (Body41_core.bodied_occurrences + Body41_mcp.bodied_occurrences
+     + Body41_rmcp.bodied_occurrences
+     + Body41_tools.bodied_occurrences = 532
+     && List.length body41_all = 532
+     && List.length Body41_core.all_occurrences = 153
+     && List.length Body41_mcp.all_occurrences = 80
+     && List.length Body41_rmcp.all_occurrences = 146
+     && List.length Body41_tools.all_occurrences = 153
+     && Body41.count_kind "ident" body41_all = 424
+     && Body41.count_kind "tuple" body41_all = 72
+     && Body41.count_kind "ident-mut" body41_all = 22
+     && Body41.count_kind "ident-typed" body41_all = 12
+     && Body41.count_kind "struct" body41_all = 2);
+  check "body41 context terminator totals"
+    (Body41.count_context "after-semicolon" body41_all = 307
+     && Body41.count_context "block-head" body41_all = 170
+     && Body41.count_context "after-close-brace" body41_all = 51
+     && Body41.count_context "after-attribute" body41_all = 4
+     && Body41.count_terminator "semicolon" body41_all = 525
+     && Body41.count_terminator "method-chain" body41_all = 6
+     && Body41.count_terminator "try-semicolon" body41_all = 1);
+  check "body41 arm wildcard pattern totals"
+    (Body41.total_arms body41_all = 1373
+     && Body41.count_with_wildcard_arm body41_all = 65
+     && Body41.count_mutable body41_all = 28
+     && Body41.count_typed body41_all = 14
+     && Body41.count_test_source body41_all = 74
+     && Body41.count_single_line body41_all = 0);
+  check "body41 scrutinee scan totals"
+    (Body41.count_with_await body41_all = 36
+     && Body41.count_with_question_mark body41_all = 15);
+  check "body41 file-search cwd fallback let-match semantics"
+    (match
+       Body41.find ~source:"file-search/src/lib.rs" ~line:253
+         Body41_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let search_directory = match cwd { Some(dir) => dir, \
+            None => std::env::current_dir()?, };"
+         && Body41.pattern occ = "search_directory"
+         && Body41.scrutinee occ = "cwd"
+         && Body41.suffix occ = ";"
+         && Body41.arm_count occ = 2
+         && Body41.is_ident occ
+         && not (Body41.has_wildcard_arm occ)
+         && not (Body41.is_test_source occ)
+     | None -> false);
+  check "body41 execpolicy allow-default and parent-socket entries"
+    (match
+       ( Body41.find ~source:"execpolicy/src/parser.rs" ~line:343
+           Body41_tools.all_occurrences,
+         Body41.find ~source:"codex-mcp/src/parent_socket.rs"
+           ~line:44 Body41_mcp.all_occurrences )
+     with
+     | Some decision_occ, Some entries_occ ->
+         Body41.pattern decision_occ = "decision"
+         && Body41.scrutinee decision_occ = "decision"
+         && Body41.arm_count decision_occ = 2
+         && Body41.has_question_mark decision_occ = false
+         && Body41.pattern entries_occ = "entries"
+         && Body41.scrutinee entries_occ = "value"
+         && entries_occ.context = "block-head"
+         && Body41.run
+              ~check:(fun o -> Body41.count_kind "ident" [ o ] = 1)
+              entries_occ
+     | _ -> false);
+  check "body41 method-chain and try suffix let-match semantics"
+    (match
+       ( Body41.find ~source:"core/src/tools/approvals.rs" ~line:747
+           Body41_core.all_occurrences,
+         Body41.find
+           ~source:"shell-command/src/shell_snapshot_literals.rs"
+           ~line:475 Body41_tools.all_occurrences )
+     with
+     | Some review_occ, Some word_occ ->
+         review_occ.terminator = "method-chain"
+         && Body41.suffix review_occ
+            = ".unwrap_or_else(new_guardian_review_id);"
+         && Body41.scrutinee review_occ = "&action"
+         && Body41.has_wildcard_arm review_occ
+         && word_occ.terminator = "try-semicolon"
+         && Body41.suffix word_occ = "?;"
+         && Body41.pattern word_occ = "mut word"
+         && Body41.is_mutable word_occ
+         && Body41.arm_count word_occ = 5
+         && Body41.span_lines word_occ = 54
+     | _ -> false);
+  check "body41 async scrutinee tuple and struct let-match semantics"
+    (match
+       ( Body41.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:394
+           Body41_mcp.all_occurrences,
+         Body41.find ~source:"core/src/tools/network_approval.rs"
+           ~line:1043 Body41_core.all_occurrences,
+         Body41.find ~source:"core/src/tools/network_approval.rs"
+           ~line:1209 Body41_core.all_occurrences )
+     with
+     | Some outcome_occ, Some tuple_occ, Some struct_occ ->
+         Body41.pattern outcome_occ = "outcome"
+         && Body41.has_await outcome_occ
+         && Body41.arm_count outcome_occ = 2
+         && Body41.is_tuple tuple_occ
+         && Body41.pattern tuple_occ
+            = "(resolved, telemetry_decision)"
+         && Body41.scrutinee tuple_occ = "approval_decision"
+         && Body41.arm_count tuple_occ = 3
+         && Body41.is_struct struct_occ
+         && Body41.scrutinee struct_occ = "spec"
+         && not (Body41.is_typed struct_occ)
+     | _ -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

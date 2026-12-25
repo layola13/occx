@@ -1,5 +1,124 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 41 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async
+move] blocks 417 round 35, success-constructor
+returns 463 round 36, empty returns 541 round 37,
+error-constructor returns 619 round 38, plain-value
+returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482
+round 40, 58,493 remaining); this round bodies the
+next coherent family, the let-match bindings
+[let <pattern> = match <scrutinee> { <arms> };] --
+the value-selection partition of the [let] primary
+lens, where the bound value is produced by
+exhaustively matching a scrutinee -- 532
+occurrences.  Masked census as in round 30
+(string/comment/char-literal masked for detection,
+original text kept for verbatim excerpts; 636
+files), reproducing round 30's [matches!] 703,
+[while] 117, [loop] 101, [.await] 6,995, [?] 5,795,
+[if] 4,867, [break] 135, [continue] 304, unsafe
+blocks 48, the [return] total 2,197 and the macro
+total 13,403 over 70 distinct paths exactly as
+census checks ([let] recounts 21,821, one under the
+registered 21,822, and [match] 1,503, one over the
+registered 1,502; registered figures kept for the
+lens arithmetic).  A let-match occurrence is a
+[let] statement whose right-hand side head is the
+[match] keyword, whatever the pattern: plain
+identifier 424, tuple destructuring 72, [mut]
+identifier 22, type-ascribed identifier 12, struct
+destructuring 2; no constructor-pattern
+([Some]/[Ok]/[Err]) let-match exists outside the
+let-else family bodied in round 40, so the two
+families do not overlap and no occurrence is
+deducted twice.  Test-file 74, production-file 458;
+16 of 18 crates carry any: rmcp-client 146,
+core/tools 142, codex-mcp 80, code-mode-runtime 28,
+shell-command 24, code-mode 18, apply-patch 17,
+ext/goal 15, git-utils 12, core/unified_exec 11,
+code-mode-protocol 10, code-mode-host 9, file-search
+8, tools 6, execpolicy 5, file-system 1;
+file-watcher and exec-server-protocol none.
+Contexts (what immediately precedes the binding):
+after [;] 307, block head after [{] 170, after [}]
+51, after a [#[cfg(..)]] attribute 4.  What follows
+the match block: plain [;] 525, a method chain
+([.unwrap_or_else(..)], [.filter(..)], [.ok_or] and
+kin) 6, the try operator [?;] 1.  Arms: 1,373 in
+all (two-arm 338, three-arm 118, four-arm 44,
+five-arm 19, six-arm 7, one-arm 3, seven-arm 2,
+thirteen-arm 1), 65 bindings carry a plain [_]
+wildcard arm at the top level; 13 occurrences nest
+inside another let-match binding's arms and are
+counted as their own occurrences, as the census
+counts them.  Scrutinees: 36 contain an [.await]
+suspension (one is itself an [async] block handed
+to [.or_cancel(..).await], whose braces are not the
+match body), 15 a [?] try operator.  Bodies: none
+single-line, spans total 6,769 lines, longest 201.
+Verbatim full-text presence in prior body text
+(OCaml-escaped, whitespace-normalised): 39 of 532
+already present inside earlier bodies and re-bodied
+here so the cluster denominator closes.  This round
+bodies all 532 semantic 1:1 (source, line, end_line,
+kind, context, terminator, binding text verbatim
+with whitespace outside string literals collapsed
+and comments dropped, since collapsing would let a
+line comment swallow the following code; shared core
+codex_body_let_match_semantics.ml (535) derives
+[pattern], [scrutinee], [match_block], [suffix],
+[arm_count], [has_wildcard_arm], [is_mutable] /
+[is_typed], [has_await] / [has_question_mark] on the
+scrutinee; host effects via run's check callback):
+- codex_core_body_let_match_semantics.ml (1631):
+  core/tools + core/unified_exec 153 (test-file 11).
+- codex_mcp_body_let_match_semantics.ml (733):
+  codex-mcp 80 (test-file 6).
+- codex_rmcp_client_body_let_match_semantics.ml
+  (1475): rmcp-client 146 (test-file 41).
+- codex_tools_body_let_match_semantics.ml (1252):
+  remaining crates 153 (test-file 16;
+  code-mode-runtime 28, shell-command 24, code-mode
+  18, apply-patch 17, ext/goal 15, git-utils 12,
+  code-mode-protocol 10, code-mode-host 9,
+  file-search 8, tools 6, execpolicy 5,
+  file-system 1).
+Recount after this round: [let <pattern> = match
+..] absent 0 of 532; body primary-lens remaining
+57,961 of 64,250 registered by lens (let 20,808
+including the 334 other-pattern let-else bindings,
+macro 11,181, if 4,867, match 1,502, for-loop 1,233,
+while 117, loop 101, return 0, break 0, continue 0,
+[?] 5,795, [.await] 6,995, async block 302, closure
+approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned
+expression-statement layer from round 30.  Note the
+macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps
+in earlier rounds, not subtracted, since this census
+registers occurrences, not renamed-body equivalence;
+likewise the inner [let]/[match]/[.await]/[?] and
+other occurrences inside these 532 binding texts
+stay in their own lens remainders.  Sampled
+let-match decisions (file-search cwd fallback to
+current_dir, execpolicy missing decision defaults to
+Allow, parent-socket array-or-single entries,
+approvals review-id unwrap_or_else fallback) match
+the bodied texts and the corresponding production
+surfaces; no production deviation found this round.
+ococ overlap: OCaml spells this [let .. = match ..
+with] and checks exhaustiveness with different
+surface (guards are [when], no [mut]/type-ascription
+in the same positions); registered only, no
+replacement.  Selftest +8 checks added (1,631
+total).
+
 Completeness deepening round 40 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769
