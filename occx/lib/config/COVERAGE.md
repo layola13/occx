@@ -7781,3 +7781,84 @@ Number Debug for exponent-range f64 follows ryu_format_finite
 rather than a fresh crate golden; async transport / OAuth
 session manager / production-loader timing stay with their
 owning tracks.
+
+## Completeness deepening round 42 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: keybinding literal-character semantics
+(config/src/tui_keymap.rs is_literal_character +
+normalize_keybinding_spec/stroke/name).  68 new exact pins in
+one new check (12 accepted literals, 14 Cf rejections, 5 Cc
+rejections, 7 invalid-UTF-8 rejections, 10 function-key
+spellings, 10 whitespace-split/trim forms, 10 direct
+is_literal_character values).
+
+Production fixes from the deepened pins:
+- normalize_key_name approximated a literal character by byte
+  counting: any single byte above space (including 0xFF) and
+  any one-lead-byte multibyte sequence passed, with only a
+  16-entry formatting list rejected.  C1 controls, Unicode
+  whitespace, most Cf (soft hyphen, U+0600, U+180E, U+2060,
+  tag characters, ...) and invalid/truncated/overlong UTF-8
+  were all accepted as keys.  It now本体化
+  is_literal_character over a strictly decoded single
+  codepoint (Codex_toml.utf8_decode_at): not Cc, not
+  White_Space, not '-', general category not Cf, using the
+  transcribed category tables in Codex_config_unicode, in
+  upstream order (literal, named, f1-f24).  A formatting
+  character now falls through to the same long unknown-key
+  error as any unknown key; the short Cf-only error form an
+  earlier round emitted (and the misc surface test enshrined)
+  was not upstream and is corrected there.
+- normalize_keybinding_spec split strokes on ASCII space
+  only and stroke trim was ASCII; upstream split_whitespace
+  and str::trim run over the Unicode White_Space property,
+  so tab/NBSP/ideographic-space separated chords and leader
+  forms now parse, an all-White_Space spec is the empty
+  error, and ZWSP (Cf, not White_Space) stays inside a
+  stroke.  New is_white_space / trim_white_space /
+  split_white_space in Codex_config_tui.
+- Function-key numbers went through OCaml int_of_string,
+  which accepted f0x1 and f1_0; they now parse with Rust
+  u8 grammar (optional '+', ASCII digits only, at most 255)
+  before the 1..=24 range check, spelling kept verbatim
+  (f+1, f01 stay as written, as upstream).
+
+ococ overlap registration (registration only, no linking):
+ococ tui_keybind carries opencode keybind semantics with no
+is_literal_character / Cf-Cc-White_Space predicate (already
+registered as rewritten in the module header); the in-track
+Codex_config_unicode category tables and the strict UTF-8
+decoder were reused.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir; the dpkg lock was held by the
+system toolchain replay, so the cached toolchain debs were
+extracted under the track TMPDIR and used from there):
+config_test 256, upstream 147 (146 consistent / 1 drift /
+0 blocked), requirements 160/160, loader 92/92, misc
+135/135, cloud 59/59, model-provider 47/47.  Remaining:
+0 unregistered, 0 blocked.
+Long tail, honestly: duplicate keys in a programmatically built
+raw table are not modeled as serde duplicate-field errors; the
+datetime Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; BTreeMap-valued fields
+other than application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean helpers
+remain where the exact value is already pinned by sibling
+assertions; Windows WTF-8 OsStr Debug (unpaired surrogates)
+is platform capture; the grapheme-extend and general-category
+tables are Unicode 15.1.0 while the Rust std and
+unicode-general-category tables track their own Unicode
+versions, so codepoints added or recategorized after 15.1 may
+differ; serde_json Number Debug for exponent-range f64 follows
+ryu_format_finite rather than a fresh crate golden; async
+transport / OAuth session manager / production-loader timing
+stay with their owning tracks.

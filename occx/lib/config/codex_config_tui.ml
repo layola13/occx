@@ -25,6 +25,115 @@ let max_key_chord_strokes = 2
 
 (* ---------- keybinding normalization ---------- *)
 
+(* char::is_whitespace: the Unicode White_Space property
+   (the same 25 codepoints as regex_lite \s in
+   Codex_config_mcp.rl_is_space). *)
+let is_white_space cp =
+  match cp with
+  | 0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x20 | 0x85 | 0xa0 | 0x1680
+  | 0x2000 | 0x2001 | 0x2002 | 0x2003 | 0x2004 | 0x2005 | 0x2006
+  | 0x2007 | 0x2008 | 0x2009 | 0x200a | 0x2028 | 0x2029 | 0x202f
+  | 0x205f | 0x3000 ->
+      true
+  | _ -> false
+
+(* KeybindingSpec::is_literal_character (tui_keymap.rs):
+   not control (Cc), not White_Space, not '-', and general
+   category is not Format (Cf).  The category tables are the
+   transcribed Unicode 15.1 ones in Codex_config_unicode;
+   upstream's unicode-general-category crate tracks its own
+   Unicode version, so codepoints whose category changed
+   after 15.1 may differ. *)
+let is_literal_character cp =
+  cp <> 0x2d
+  && (not (Codex_config_unicode.category_matches "cc" cp))
+  && (not (is_white_space cp))
+  && not (Codex_config_unicode.category_matches "cf" cp)
+
+(* alias.parse::<char>(): exactly one strictly-decoded
+   codepoint.  A Rust String is always valid UTF-8, so the
+   invalid-byte arm is unreachable upstream; here an invalid
+   or truncated sequence is simply not a literal character
+   (round 42: the old byte-count approximation accepted
+   C1 controls, Unicode whitespace, most Cf, and invalid
+   sequences such as a lone 0xFF or an overlong form). *)
+let single_codepoint s =
+  if s = "" then None
+  else
+    match T.utf8_decode_at s 0 with
+    | Some (width, cp) when width = String.length s -> Some cp
+    | _ -> None
+
+(* Rust u8 FromStr: an optional leading '+', then one or
+   more ASCII digits, value at most 255.  No sign '-', no
+   underscores, no radix prefixes (OCaml int_of_string
+   accepted "0x1" and "1_0" as function keys). *)
+let parse_u8 s =
+  let len = String.length s in
+  let start = if len > 0 && s.[0] = '+' then 1 else 0 in
+  if start >= len then None
+  else
+    let rec go i acc =
+      if i >= len then Some acc
+      else
+        let c = s.[i] in
+        if c < '0' || c > '9' then None
+        else
+          let acc = (acc * 10) + (Char.code c - Char.code '0') in
+          if acc > 255 then None else go (i + 1) acc
+    in
+    go start 0
+
+(* str::trim / split_whitespace over White_Space codepoints.
+   Invalid bytes (unreachable in a Rust String) count as
+   ordinary non-whitespace bytes of width 1. *)
+let decode_step s i =
+  match T.utf8_decode_at s i with
+  | Some (width, cp) -> (width, Some cp)
+  | None -> (1, None)
+
+let trim_white_space s =
+  let len = String.length s in
+  let rec first i =
+    if i >= len then len
+    else
+      let width, cp = decode_step s i in
+      match cp with
+      | Some cp when is_white_space cp -> first (i + width)
+      | _ -> i
+  in
+  let lo = first 0 in
+  let rec last i stop =
+    if i >= len then stop
+    else
+      let width, cp = decode_step s i in
+      match cp with
+      | Some cp when is_white_space cp -> last (i + width) stop
+      | _ -> last (i + width) (i + width)
+  in
+  let hi = last lo lo in
+  String.sub s lo (hi - lo)
+
+let split_white_space s =
+  let len = String.length s in
+  let rec go i start acc =
+    if i >= len then
+      List.rev
+        (match start with
+        | Some lo -> String.sub s lo (len - lo) :: acc
+        | None -> acc)
+    else
+      let width, cp = decode_step s i in
+      match cp with
+      | Some cp when is_white_space cp ->
+          go (i + width) None
+            (match start with
+            | Some lo -> String.sub s lo (i - lo) :: acc
+            | None -> acc)
+      | _ -> go (i + width) (match start with Some _ -> start | None -> Some i) acc
+  in
+  go 0 None []
+
 let normalize_key_name key original =
   let alias =
     match key with
@@ -55,75 +164,33 @@ let normalize_key_name key original =
       "minus";
     ]
   in
-  (* formatting characters (Cf: zero-width, bidi controls, BOM,
-     language tags) cannot replace navigable shortcuts *)
-  let is_formatting_char s =
-    List.mem s
-      [
-        "\xe2\x80\x8b";
-        (* U+200B *)
-        "\xe2\x80\x8c";
-        "\xe2\x80\x8d";
-        "\xe2\x80\x8e";
-        "\xe2\x80\x8f";
-        "\xe2\x80\xaa";
-        "\xe2\x80\xab";
-        "\xe2\x80\xac";
-        "\xe2\x80\xad";
-        "\xe2\x80\xae";
-        (* U+202E *)
-        "\xe2\x81\xa6";
-        (* U+2066 *)
-        "\xe2\x81\xa7";
-        "\xe2\x81\xa8";
-        "\xe2\x81\xa9";
-        "\xef\xbb\xbf";
-        (* U+FEFF *)
-        "\xf3\xa0\x80\x81";
-        (* U+E0001 *)
-      ]
-  in
-  if is_formatting_char alias then
-    Error
-      (Printf.sprintf "unknown key `%s` in keybinding `%s`." key original)
-  else if List.mem alias named then Ok alias
-  else if
-    String.length alias >= 2
-    && alias.[0] = 'f'
-    &&
-    match int_of_string_opt (String.sub alias 1 (String.length alias - 1)) with
-    | Some n -> n >= 1 && n <= max_function_key
-    | None -> false
-  then Ok alias
-  else if
-    (* single literal character (not control/whitespace/'-') *)
-    let len = String.length alias in
-    len = 1
-    && alias.[0] > ' '
-    && alias.[0] <> '-'
-    && alias.[0] <> '\x7f'
-    || len > 1
-       && (let c = alias.[0] in
-           c >= '\xc0')
-       (* one multibyte UTF-8 char, approximated *)
-       && (let rec count i acc =
-             if i >= len then acc
-             else if Char.code alias.[i] land 0xc0 <> 0x80 then
-               count (i + 1) (acc + 1)
-             else count (i + 1) acc
-           in
-           count 0 0 = 1)
-  then Ok alias
-  else
-    Error
-      (Printf.sprintf
-         "unknown key `%s` in keybinding `%s`. Use a printable \
-          character (for example `a`), function keys (`f1`-`f24`), or \
-          one of: enter, tab, backspace, esc, delete, arrows, \
-          home/end, page-up/page-down, space, minus.\n\
-          See the Codex keymap documentation for supported actions \
-          and examples."
-         key original)
+  (* upstream order: literal character, then named keys,
+     then f1..f24; a formatting/control/whitespace single
+     character falls through to the same long unknown-key
+     error as any other unknown key (the short form an
+     earlier round emitted for Cf was not upstream) *)
+  match single_codepoint alias with
+  | Some cp when is_literal_character cp -> Ok alias
+  | _ ->
+      if List.mem alias named then Ok alias
+      else if
+        String.length alias >= 2
+        && alias.[0] = 'f'
+        &&
+        match parse_u8 (String.sub alias 1 (String.length alias - 1)) with
+        | Some n -> n >= 1 && n <= max_function_key
+        | None -> false
+      then Ok alias
+      else
+        Error
+          (Printf.sprintf
+             "unknown key `%s` in keybinding `%s`. Use a printable \
+              character (for example `a`), function keys (`f1`-`f24`), or \
+              one of: enter, tab, backspace, esc, delete, arrows, \
+              home/end, page-up/page-down, space, minus.\n\
+              See the Codex keymap documentation for supported actions \
+              and examples."
+             key original)
 
 let is_modifier_segment = function
   | "ctrl" | "control" | "alt" | "option" | "shift" | "super" | "cmd"
@@ -139,7 +206,7 @@ let canonical_modifier = function
   | _ -> None
 
 let normalize_keybinding_stroke raw =
-  let trimmed = String.trim raw in
+  let trimmed = trim_white_space raw in
   if trimmed = "" then
     Error
       "keybinding cannot be empty. Use values like `ctrl-a` or \
@@ -204,10 +271,8 @@ let normalize_keybinding_stroke raw =
                 Ok (String.concat "-" (ordered @ [ key ])))
 
 let normalize_keybinding_spec raw =
-  let strokes =
-    String.split_on_char ' ' (String.trim raw)
-    |> List.filter (fun s -> s <> "")
-  in
+  (* raw.split_whitespace(): Unicode White_Space runs *)
+  let strokes = split_white_space raw in
   if List.length strokes > max_key_chord_strokes then
     Error
       (Printf.sprintf

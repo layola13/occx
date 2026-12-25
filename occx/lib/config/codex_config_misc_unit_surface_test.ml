@@ -2174,12 +2174,18 @@ let () =
                     (Printf.sprintf "[list]\nmove_down = '%s'\n" binding))
              with
              | Error e ->
-                 (* formatting chars: short unknown-key form, keyed by
+                 (* formatting chars fall through to the same long
+                    unknown-key form as any unknown key, keyed by
                     the exact binding that carried the character *)
                  e
                  = Printf.sprintf
                      "list.move_down: unknown key `%s` in keybinding \
-                      `%s`."
+                      `%s`. Use a printable character (for example \
+                      `a`), function keys (`f1`-`f24`), or one of: \
+                      enter, tab, backspace, esc, delete, arrows, \
+                      home/end, page-up/page-down, space, minus.\n\
+                      See the Codex keymap documentation for \
+                      supported actions and examples."
                      ch
                      (if binding = ch then ch
                       else if String.starts_with ~prefix:"ctrl-x " binding

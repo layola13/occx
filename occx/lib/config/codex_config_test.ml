@@ -7608,5 +7608,102 @@ all "inv" (fun src -> err src = gateway_err)
         | Ok path -> path)
         = "CODEX_HOME points to \"/tmp/e\\u{301}\\u{85}\", but that path is not a directory");
 
+  (* round 42: keybinding literal-character semantics
+     (tui_keymap.rs is_literal_character + split_whitespace /
+     trim over White_Space + Rust u8 function-key parse).
+     68 exact pins: 12 accepted literals, 14 Cf rejections,
+     5 control rejections, 7 invalid-UTF8 rejections,
+     10 function-key spellings, 10 whitespace-split/trim
+     forms, 10 direct is_literal_character values. *)
+  check "round42 keybinding literal character semantics"
+    (let ok spec expected =
+       Tui.normalize_keybinding_spec spec = Ok expected
+     in
+     let unknown key original =
+       Tui.normalize_keybinding_spec original
+       = Error
+           (Printf.sprintf
+              "unknown key `%s` in keybinding `%s`. Use a printable \
+               character (for example `a`), function keys (`f1`-`f24`), \
+               or one of: enter, tab, backspace, esc, delete, arrows, \
+               home/end, page-up/page-down, space, minus.\n\
+               See the Codex keymap documentation for supported \
+               actions and examples."
+              key original)
+     in
+     (* accepted literals: ASCII lowercasing only, combining
+        marks, private use, unassigned, replacement char *)
+     ok "a" "a" && ok "Z" "z" && ok "!" "!" && ok "~" "~"
+     && ok "\u{e9}" "\u{e9}"
+     && ok "\u{754c}" "\u{754c}"
+     && ok "shift-\u{424}" "shift-\u{424}"
+     && ok "\u{301}" "\u{301}"
+     && ok "\u{fe0f}" "\u{fe0f}"
+     && ok "\u{e000}" "\u{e000}"
+     && ok "\u{378}" "\u{378}"
+     && ok "\u{1f600}" "\u{1f600}"
+     (* Cf beyond the old 16-entry list: soft hyphen, Arabic
+        format marks, Mongolian vowel separator, word joiner,
+        interlinear annotation, tag space, Egyptian format,
+        musical begin-beam *)
+     && List.for_all
+          (fun ch -> unknown ch ch)
+          [
+            "\u{ad}"; "\u{600}"; "\u{61c}"; "\u{6dd}"; "\u{70f}";
+            "\u{890}"; "\u{8e2}"; "\u{180e}"; "\u{2060}";
+            "\u{fff9}"; "\u{110bd}"; "\u{13430}"; "\u{1d173}";
+            "\u{e0020}";
+          ]
+     (* Cc: C1 controls and DEL/ESC bytes *)
+     && List.for_all
+          (fun ch -> unknown ch ch)
+          [ "\u{80}"; "\u{9f}"; "\x7f"; "\x1b"; "\x00" ]
+     (* invalid UTF-8 is not one char: lone 0xFF, overlong,
+        truncated, surrogate, above U+10FFFF, stray
+        continuation, truncated 4-byte *)
+     && List.for_all
+          (fun s -> unknown s s)
+          [
+            "\xff"; "\xc0\x80"; "\xc3"; "\xe2\x82";
+            "\xed\xa0\x80"; "\xf4\x90\x80\x80"; "\x80";
+          ]
+     (* function keys: Rust u8 grammar (optional '+', digits
+        only, <=255) then 1..=24, spelling kept verbatim *)
+     && ok "f+1" "f+1" && ok "f01" "f01" && ok "ctrl-f+12" "ctrl-f+12"
+     && ok "f" "f"
+     && List.for_all
+          (fun s -> unknown s s)
+          [ "f0"; "f25"; "f255"; "f256"; "f0x1"; "f1_0" ]
+     (* split_whitespace / trim over White_Space: tab, NBSP
+        and ideographic space separate strokes; ZWSP does
+        not; an all-whitespace spec is the empty error *)
+     && ok "ctrl-x\tctrl-s" "ctrl-x ctrl-s"
+     && ok "ctrl-x\u{a0}ctrl-s" "ctrl-x ctrl-s"
+     && ok "ctrl-x\u{3000}ctrl-s" "ctrl-x ctrl-s"
+     && ok "\u{2003}ctrl-a\u{202f}" "ctrl-a"
+     && ok "leader\tc" "leader c"
+     && ok "leader\u{a0}c" "leader c"
+     && Tui.normalize_keybinding_spec "\u{a0}\u{3000}"
+        = Error
+            "keybinding cannot be empty. Use values like `ctrl-a` or \
+             `shift-enter`.\n\
+             See the Codex keymap documentation for supported actions \
+             and examples."
+     && unknown "x\u{200b}ctrl-s" "ctrl-x\u{200b}ctrl-s"
+     && Tui.split_white_space " a\u{a0}b\t c " = [ "a"; "b"; "c" ]
+     && Tui.trim_white_space "\u{1680}ctrl-a\u{205f}" = "ctrl-a"
+     (* direct predicate: '-', White_Space and Cc/Cf out;
+        combining mark and unassigned in *)
+     && (not (Tui.is_literal_character 0x2d))
+     && (not (Tui.is_literal_character 0x20))
+     && (not (Tui.is_literal_character 0xa0))
+     && (not (Tui.is_literal_character 0x3000))
+     && (not (Tui.is_literal_character 0x2028))
+     && (not (Tui.is_literal_character 0x7f))
+     && (not (Tui.is_literal_character 0xad))
+     && Tui.is_literal_character 0x61
+     && Tui.is_literal_character 0x301
+     && Tui.is_literal_character 0x378);
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
