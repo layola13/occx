@@ -313,7 +313,7 @@ type submit_outcome =
 
 let submit ?(queue = false) t =
   let raw = expand_pastes t (text t) in
-  let trimmed = if t.config.trim_submission then String.trim raw else raw in
+  let trimmed = if t.config.trim_submission then Codex_markdown_table_render.trim_whitespace raw else raw in
   let chars = Codex_textarea.char_count trimmed in
   if chars > max_user_input_text_chars then
     Too_large (user_input_too_large_message chars)
@@ -337,7 +337,7 @@ let submit ?(queue = false) t =
          && String.length trimmed > 0 && trimmed.[0] = '!'
       then
         let cmd =
-          String.trim (String.sub trimmed 1 (String.length trimmed - 1))
+          Codex_markdown_table_render.trim_whitespace (String.sub trimmed 1 (String.length trimmed - 1))
         in
         if queue || t.is_task_running then Queued (cmd, Run_shell)
         else Submitted ("!" ^ cmd)
@@ -784,7 +784,7 @@ let handle_key t (ev : Codex_key.event) =
               { t with
                 editor =
                   Codex_textarea.set_text t.editor
-                    (String.trim (text t)) }
+                    (Codex_markdown_table_render.trim_whitespace (text t)) }
             in
             (match submit t with
              | Result (t', r) -> (t', r)

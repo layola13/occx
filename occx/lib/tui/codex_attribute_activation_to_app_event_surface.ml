@@ -387,6 +387,20 @@ type effect =
   | Allow_lint of string
   | Expect_lint of string
   | Rustfmt_skip
+  | Strum_directives of string list
+  | Clap_directives of string list
+  | Arg_directives of string list
+  | Command_directives of string list
+  | Inline_hint of string option
+  | From_conversion
+  | Repr_directives of string list
+  | Deny_lint of string
+  | Recursion_limit of string
+  | Link_directives of string list
+  | Track_caller
+  | Serial_test of string option
+  | Ignore_test of string option
+  | Should_panic of string option
   | Other_attribute of string
 
 let starts_with prefix s =
@@ -478,6 +492,21 @@ let classify attr =
   | "allow", Some lint -> Allow_lint (trim lint)
   | "expect", Some lint -> Expect_lint (trim lint)
   | "rustfmt::skip", None -> Rustfmt_skip
+  | "strum", Some args -> Strum_directives (split_top_level args)
+  | "clap", Some args -> Clap_directives (split_top_level args)
+  | "arg", Some args -> Arg_directives (split_top_level args)
+  | "command", Some args -> Command_directives (split_top_level args)
+  | "inline", args -> Inline_hint args
+  | "from", None -> From_conversion
+  | "repr", Some args -> Repr_directives (split_top_level args)
+  | "deny", Some lint -> Deny_lint (trim lint)
+  | "recursion_limit", Some value ->
+      Recursion_limit (unquote value)
+  | "link", Some args -> Link_directives (split_top_level args)
+  | "track_caller", None -> Track_caller
+  | ("serial" | "serial_test::serial"), args -> Serial_test args
+  | "ignore", args -> Ignore_test args
+  | "should_panic", args -> Should_panic args
   | head, _ -> Other_attribute head
 
 (* cfg expression evaluation: all/any/not over bare flags

@@ -7080,3 +7080,44 @@ upstream.  selftest +2 checks (attribute surface pin,
 attribute census pins; 571 total).  ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Attribute-occurrence round two (tui line, 2026-12-25)
+
+Completeness deepening round forty.  Next chunk embodied:
+the next 700 production-semantic attribute occurrences in
+path order after round thirty-nine's first 350
+(app_event.rs HistoryLookupResponse derive .. cli.rs
+no_daemon arg; derive 431, cfg 63, serde 60, error 27,
+default 27, allow 17, cfg_attr 16, strum 16, clap 15,
+path 9, arg 6, inline 5, expect 4, debug 2, from 1,
+command 1) in codex_attribute_app_event_to_cli_surface
+(875 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  The effect
+classifier gained the new heads this chunk introduces --
+strum/clap/arg/command directive lists, inline hint,
+thiserror from-conversion (plus repr/deny/
+recursion_limit/link/track_caller/serial/ignore/
+should_panic for later chunks) -- and the chunk pins its
+27 #[default] variants in source order (Server ..
+Default), the 14 strum to_string canonical ids and 15
+serialize aliases (status-line and title items), the 13
+clap(skip) and 2 clap(flatten) Cli fields, and the 5 arg
+long names (strict-config, ask-for-approval, search,
+no-alt-screen, and bare-long no_daemon -> no-daemon).
+Attribute residual 11,527 -> 10,827 of 11,877 (1,050
+embodied); remaining production-semantic eligible
+2,325 -> 1,625 of 2,675.  Census registry pins updated
+(embodied/residual by head, residual module counts
+1600/1352/1225/1523/1600/1600/1600/327).
+
+Production deviation fixed: Codex_composer submit /
+shell-command / slash-accept trimming used OCaml
+String.trim (ASCII whitespace only) -- it now follows
+Rust str::trim (Unicode White_Space) via
+Codex_markdown_table_render.trim_whitespace, matching
+chat_composer.rs trim_submission, so NBSP /
+ideographic-space padding around a submission is
+removed exactly as upstream.  selftest +1 check
+(attribute app event cli surface).  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
