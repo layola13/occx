@@ -2804,6 +2804,9 @@ type field_check =
   | FStatusLineProvider
   | FTableReq of string * string list * (string * field_check) list
   | FArrayTableReq of string * string list * (string * field_check) list
+  | FArrayTableDeny of string * string list * (string * field_check) list
+  | FIntList of string
+  | FStringListMap
   | FEnumMap of string list
   | FEnumList of string list
   | FFlattenIntMap of string
@@ -2965,6 +2968,20 @@ let rec check_value path check value =
       check_value (parent_path path) (FEnum variants) v
   | FStringList, T.Array xs -> check_string_elements path xs
   | FStringList, v -> invalid_type path v "a sequence"
+  | FIntList expected, T.Array xs ->
+      let rec go = function
+        | [] -> Ok ()
+        | x :: rest -> (
+            match check_value path (FInt expected) x with
+            | Ok () -> go rest
+            | Error _ as e -> e)
+      in
+      go xs
+  | FIntList _, v -> invalid_type path v "a sequence"
+  | FStringListMap, T.Table entries ->
+      check_map_values path entries (fun _k v ->
+          check_value path FStringList v)
+  | FStringListMap, v -> invalid_type path v "a map"
   | FPathList, T.Array xs ->
       let rec go = function
         | [] -> Ok ()
@@ -3335,12 +3352,10 @@ let rec check_value path check value =
          missing-required is checked only at end of map.
          Pass 16 oracle probe: otel exporter protocol variant
          error beats missing endpoint. *)
-      let rec go = function
+      let rec go seen = function
         | [] -> (
             match
-              List.find_opt
-                (fun r -> not (List.mem_assoc r entries))
-                required
+              List.find_opt (fun r -> not (List.mem r seen)) required
             with
             | Some r ->
                 err path (Printf.sprintf "missing field `%s`" r)
@@ -3351,12 +3366,15 @@ let rec check_value path check value =
                 err path
                   (Printf.sprintf
                      "unknown field `%s`, expected %s" k expected)
-            | Some check -> (
-                match check_value (path @ [ k ]) check v with
-                | Ok () -> go rest
-                | Error _ as e -> e))
+            | Some check ->
+                if List.mem k seen then
+                  err path (Printf.sprintf "duplicate field `%s`" k)
+                else (
+                  match check_value (path @ [ k ]) check v with
+                  | Ok () -> go (k :: seen) rest
+                  | Error _ as e -> e))
       in
-      go entries)
+      go [] entries)
   | FTableDeny (name, _, _), v -> invalid_type path v ("struct " ^ name)
   | FMitm, T.Table entries -> check_mitm path entries
   | FMitm, v -> invalid_type path v "struct NetworkMitmToml"
@@ -3391,6 +3409,16 @@ let rec check_value path check value =
       in
       go xs
   | FArrayTableReq (_name, _, _), v -> invalid_type path v "a sequence"
+  | FArrayTableDeny (name, required, fields), T.Array xs ->
+      let rec go = function
+        | [] -> Ok ()
+        | x :: rest -> (
+            match check_value path (FTableDeny (name, required, fields)) x with
+            | Ok () -> go rest
+            | Error _ as e -> e)
+      in
+      go xs
+  | FArrayTableDeny (_name, _, _), v -> invalid_type path v "a sequence"
   | FMapOfReq (name, required, fields), T.Table entries ->
       check_map_values path entries (fun k v ->
           check_value (path @ [ k ])
@@ -3587,6 +3615,55 @@ and check_value_flat path check value =
                       err path (Printf.sprintf "missing field `%s`" r)
                   | None -> Ok ()))
           | _ -> invalid_type path v "a map")
+  | FTableDeny (_name, required, fields), T.Table entries ->
+      (* deny_unknown_fields inside a flatten boundary: unknown,
+         duplicate and present-field errors in document order,
+         all reporting the flatten parent [path] *)
+      let expected =
+        match List.map fst fields with
+        | [ one ] -> Printf.sprintf "`%s`" one
+        | [ first; second ] ->
+            Printf.sprintf "`%s` or `%s`" first second
+        | many ->
+            "one of "
+            ^ String.concat ", " (List.map (Printf.sprintf "`%s`") many)
+      in
+      let rec go seen = function
+        | [] -> (
+            match
+              List.find_opt (fun r -> not (List.mem r seen)) required
+            with
+            | Some r ->
+                err path (Printf.sprintf "missing field `%s`" r)
+            | None -> Ok ())
+        | (k, v) :: rest -> (
+            match List.assoc_opt k fields with
+            | None ->
+                err path
+                  (Printf.sprintf "unknown field `%s`, expected %s" k
+                     expected)
+            | Some check ->
+                if List.mem k seen then
+                  err path (Printf.sprintf "duplicate field `%s`" k)
+                else (
+                  match check_value_flat path check v with
+                  | Ok () -> go (k :: seen) rest
+                  | Error _ as e -> e))
+      in
+      go [] entries
+  | FTableDeny (name, _, _), v -> invalid_type path v ("struct " ^ name)
+  | FArrayTableDeny (name, required, fields), T.Array xs ->
+      let rec go = function
+        | [] -> Ok ()
+        | x :: rest -> (
+            match
+              check_value_flat path (FTableDeny (name, required, fields)) x
+            with
+            | Ok () -> go rest
+            | Error _ as e -> e)
+      in
+      go xs
+  | FArrayTableDeny (_name, _, _), v -> invalid_type path v "a sequence"
   | _ -> check_value path check value
 
 and check_hook_handler path entries =
@@ -3681,348 +3758,243 @@ and check_hook_event_groups path value =
    unchecked shape, then validate_action_definitions.  Errors
    report the flatten parent path ([permissions]). *)
 and check_mitm path entries =
+  (* NetworkMitmToml custom Deserialize (permissions_toml.rs):
+     the unchecked deny_unknown_fields shape decodes in
+     document order (unknown / duplicate / present-field
+     errors interleaved as encountered, missing-required at
+     end of each struct), then validate_action_definitions
+     runs over the IndexMaps (last sighting wins, first
+     position kept).  All errors report the flatten parent
+     path ([permissions]).  Round 64: the previous check ran
+     a whole-tree unknown-field pre-scan before any shape
+     check and range-checked hook ports only after the
+     missing-field check, so an unknown key beat an earlier
+     ill-typed field and ports = [70000] without host
+     reported missing host instead of the u16 error; query /
+     headers were also checked as maps of maps instead of
+     maps of string lists, rejecting valid hooks. *)
+  let hook_check =
+    FTableDeny
+      ( "NetworkMitmHookToml",
+        [ "host"; "methods"; "path_prefixes"; "action" ],
+        [
+          ("schemes", FStringList);
+          ("ports", FIntList "u16");
+          ("host", FString);
+          ("methods", FStringList);
+          ("path_prefixes", FStringList);
+          ("query", FStringListMap);
+          ("headers", FStringListMap);
+          ("body", FAny);
+          ("action", FStringList);
+        ] )
+  in
+  let action_check =
+    FTableDeny
+      ( "NetworkMitmActionToml",
+        [],
+        [
+          ( "body_secret_substitution",
+            FTableDeny
+              ( "BodySecretSubstitutionConfig",
+                [ "replacements" ],
+                [
+                  ( "replacements",
+                    FArrayTableDeny
+                      ( "BodySecretReplacement",
+                        [ "placeholder"; "secret" ],
+                        [
+                          ("placeholder", FString);
+                          ("secret", FSecretSource);
+                        ] ) );
+                  ("port", FInt "u16");
+                  ("max_body_bytes", FInt "usize");
+                ] ) );
+          ( "aws_sigv4",
+            FTableDeny
+              ( "AwsSigV4Config",
+                [
+                  "placeholder_access_key_id";
+                  "region";
+                  "service";
+                  "access_key_id";
+                  "secret_access_key";
+                ],
+                [
+                  ("placeholder_access_key_id", FString);
+                  ("region", FString);
+                  ("service", FString);
+                  ("access_key_id", FSecretSource);
+                  ("secret_access_key", FSecretSource);
+                  ("session_token", FSecretSource);
+                  ("port", FInt "u16");
+                  ("max_body_bytes", FInt "usize");
+                ] ) );
+          ("strip_request_headers", FStringList);
+          ( "inject_request_headers",
+            FArrayTableDeny
+              ( "NetworkMitmInjectedHeaderToml",
+                [],
+                [
+                  ("placeholder", FString);
+                  ("name", FString);
+                  ("secret_env_var", FString);
+                  ("secret_file", FString);
+                  ("prefix", FString);
+                ] ) );
+        ] )
+  in
+  let check_index_map check = function
+    | T.Table members ->
+        check_map_values path members (fun _name member ->
+            check_value_flat path check member)
+    | v -> invalid_type path v "a map"
+  in
+  let rec go seen = function
+    | [] -> Ok ()
+    | (k, v) :: rest -> (
+        let check =
+          match k with
+          | "version" -> Some `Version
+          | "hooks" -> Some (`Map hook_check)
+          | "actions" -> Some (`Map action_check)
+          | _ -> None
+        in
+        match check with
+        | None ->
+            err path
+              (Printf.sprintf
+                 "unknown field `%s`, expected one of `version`, `hooks`, `actions`"
+                 k)
+        | Some check ->
+            if List.mem k seen then
+              err path (Printf.sprintf "duplicate field `%s`" k)
+            else
+              let* () =
+                match check with
+                | `Map member_check -> check_index_map member_check v
+                | `Version -> check_value path (FInt "u8") v
+              in
+              go (k :: seen) rest)
+  in
+  let* () = go [] entries in
+  (* validate_action_definitions over the effective IndexMaps *)
   let version =
     match List.assoc_opt "version" entries with
     | Some (T.Integer i) -> Some i
     | _ -> None
   in
-  let table_of name =
+  let effective name =
     match List.assoc_opt name entries with
-    | Some (T.Table inner) -> inner
+    | Some (T.Table members) ->
+        List.fold_left
+          (fun acc (member_name, member) ->
+            if List.mem_assoc member_name acc then
+              List.map
+                (fun (k, v) -> if k = member_name then (k, member) else (k, v))
+                acc
+            else acc @ [ (member_name, member) ])
+          [] members
     | _ -> []
   in
-  let hooks = table_of "hooks" in
-  let actions = table_of "actions" in
+  let hooks = effective "hooks" in
+  let actions = effective "actions" in
   let string_list entries name =
     match List.assoc_opt name entries with
     | Some (T.Array xs) ->
-        List.filter_map
-          (function T.String s -> Some s | _ -> None)
-          xs
+        List.filter_map (function T.String s -> Some s | _ -> None) xs
     | _ -> []
   in
-  let action_entries name =
-    match List.assoc_opt name actions with
-    | Some (T.Table inner) -> Some inner
-    | _ -> None
-  in
-  let shape_check =
-    check_table_fields_flat path
-      [
-        ("version", FInt "u8");
-        ( "hooks",
-          FMapOfReq
-            ( "NetworkMitmHookToml",
-              [ "host"; "methods"; "path_prefixes"; "action" ],
-              [
-                ("schemes", FStringList);
-                ("ports", FAny (* Vec<u16>, checked below *));
-                ("host", FString);
-                ("methods", FStringList);
-                ("path_prefixes", FStringList);
-                ("query", FNestedStringMap);
-                ("headers", FNestedStringMap);
-                ("body", FAny);
-                ("action", FStringList);
-              ] ) );
-        ( "actions",
-          FMapOf
-            ( "NetworkMitmActionToml",
-              [
-                ( "body_secret_substitution",
-                  FTableReq
-                    ( "BodySecretSubstitutionConfig",
-                      [ "replacements" ],
-                      [
-                        ( "replacements",
-                          FArrayTableReq
-                            ( "BodySecretReplacement",
-                              [ "placeholder"; "secret" ],
-                              [
-                                ("placeholder", FString);
-                                ("secret", FSecretSource);
-                              ] ) );
-                        ("port", FInt "u16");
-                        ("max_body_bytes", FInt "usize");
-                      ] ) );
-                ( "aws_sigv4",
-                  FTableReq
-                    ( "AwsSigV4Config",
-                      [
-                        "placeholder_access_key_id";
-                        "region";
-                        "service";
-                        "access_key_id";
-                        "secret_access_key";
-                      ],
-                      [
-                        ("placeholder_access_key_id", FString);
-                        ("region", FString);
-                        ("service", FString);
-                        ("access_key_id", FSecretSource);
-                        ("secret_access_key", FSecretSource);
-                        ("session_token", FSecretSource);
-                        ("port", FInt "u16");
-                        ("max_body_bytes", FInt "usize");
-                      ] ) );
-                ("strip_request_headers", FStringList);
-                ( "inject_request_headers",
-                  FArrayTableReq
-                    ( "NetworkMitmInjectedHeaderToml",
-                      [ "name" ],
-                      [
-                        ("placeholder", FString);
-                        ("name", FString);
-                        ("secret_env_var", FString);
-                        ("secret_file", FString);
-                        ("prefix", FString);
-                      ] ) );
-              ] ) );
-      ]
-      entries
-  in
-  (* ports is Vec<u16>: FArrayOfTable above only checks sequence
-     shape, so range-check elements explicitly *)
-  let ports_check =
-    check_map_values path hooks (fun _name hook ->
-        match hook with
-        | T.Table inner -> (
-            match List.assoc_opt "ports" inner with
-            | Some (T.Array xs) ->
-                let rec go = function
-                  | [] -> Ok ()
-                  | T.Integer i :: rest ->
-                      if i < 0L || i > 65535L then
-                        err path
-                          (Printf.sprintf
-                             "invalid value: integer `%Ld`, expected u16"
-                             i)
-                      else go rest
-                  | v :: _ -> invalid_type path v "u16"
-                in
-                go xs
-            | Some v -> invalid_type path v "a sequence"
-            | None -> Ok ())
-        | _ -> Ok ())
-  in
-  (* deny_unknown_fields on hook/action structs (permissions_toml.rs) *)
-  let unknown_field_error =
-    let check_unknown known entries =
+  if version <> None && version <> Some 2L then
+    err path
+      (Printf.sprintf "unsupported network.mitm.version %Ld"
+         (Option.get version))
+  else
+    let action_error =
       List.find_map
-        (fun (k, _) ->
-          if List.mem k known then None
-          else
-            Some
-              (Printf.sprintf "unknown field `%s`, expected one of %s" k
-                 (String.concat ", "
-                    (List.map (Printf.sprintf "`%s`") known))))
-        entries
-    in
-    let hook_fields =
-      [
-        "schemes"; "ports"; "host"; "methods"; "path_prefixes"; "query";
-        "headers"; "body"; "action";
-      ]
-    in
-    let action_fields =
-      [
-        "body_secret_substitution"; "aws_sigv4"; "strip_request_headers";
-        "inject_request_headers";
-      ]
-    in
-    let aws_fields =
-      [
-        "placeholder_access_key_id"; "region"; "service"; "access_key_id";
-        "secret_access_key"; "session_token"; "port"; "max_body_bytes";
-      ]
-    in
-    let inject_fields =
-      [ "placeholder"; "name"; "secret_env_var"; "secret_file"; "prefix" ]
-    in
-    let body_fields = [ "replacements"; "port"; "max_body_bytes" ] in
-    let replacement_fields = [ "placeholder"; "secret" ] in
-    let body_unknown inner =
-      match List.assoc_opt "body_secret_substitution" inner with
-      | Some (T.Table body) -> (
-          match check_unknown body_fields body with
-          | Some _ as e -> e
-          | None ->
-              List.find_map
-                (fun replacement ->
-                  match replacement with
-                  | T.Table r -> check_unknown replacement_fields r
-                  | _ -> None)
-                (match List.assoc_opt "replacements" body with
-                 | Some (T.Array xs) -> xs
-                 | _ -> []))
-      | _ -> None
-    in
-    let from_hooks =
-      List.find_map
-        (fun (_, hook) ->
-          match hook with
-          | T.Table inner -> check_unknown hook_fields inner
+        (fun (name, action) ->
+          match action with
+          | T.Table inner ->
+              let inject =
+                match List.assoc_opt "inject_request_headers" inner with
+                | Some (T.Array xs) -> xs
+                | _ -> []
+              in
+              let uses_placeholder =
+                List.exists
+                  (function
+                    | T.Table h -> List.mem_assoc "placeholder" h
+                    | _ -> false)
+                  inject
+              in
+              if
+                version = None
+                && (uses_placeholder || List.mem_assoc "aws_sigv4" inner
+                   || List.mem_assoc "body_secret_substitution" inner)
+              then
+                Some "scoped MITM actions require network.mitm.version = 2"
+              else if
+                (not (List.mem_assoc "body_secret_substitution" inner))
+                && (not (List.mem_assoc "aws_sigv4" inner))
+                && string_list inner "strip_request_headers" = []
+                && inject = []
+              then
+                Some
+                  (Printf.sprintf
+                     "network.mitm.actions.%s must define at least one operation"
+                     name)
+              else None
           | _ -> None)
-        hooks
+        actions
     in
-    match from_hooks with
-    | Some _ as e -> e
+    match action_error with
+    | Some message -> err path message
     | None ->
-        List.find_map
-          (fun (_, action) ->
-            match action with
-            | T.Table inner -> (
-                match check_unknown action_fields inner with
-                | Some _ as e -> e
-                | None -> (
-                    match body_unknown inner with
-                    | Some _ as e -> e
-                    | None -> (
-                    match List.assoc_opt "aws_sigv4" inner with
-                    | Some (T.Table aws) -> (
-                        match check_unknown aws_fields aws with
-                        | Some _ as e -> e
-                        | None ->
-                            List.find_map
-                              (fun header ->
-                                match header with
-                                | T.Table h -> check_unknown inject_fields h
-                                | _ -> None)
-                              (match
-                                 List.assoc_opt "inject_request_headers" inner
-                               with
-                              | Some (T.Array xs) -> xs
-                              | _ -> []))
-                    | _ ->
-                        List.find_map
-                          (fun header ->
-                            match header with
-                            | T.Table h -> check_unknown inject_fields h
-                            | _ -> None)
-                          (match
-                             List.assoc_opt "inject_request_headers" inner
-                           with
-                          | Some (T.Array xs) -> xs
-                          | _ -> []))))
-            | _ -> None)
-          actions
-  in
-  match unknown_field_error with
-  | Some message -> err path message
-  | None -> (
-  match shape_check with
-  | Error _ as e -> e
-  | Ok () -> (
-      match ports_check with
-      | Error _ as e -> e
-      | Ok () ->
-          if version <> None && version <> Some 2L then
-            err path
-              (Printf.sprintf "unsupported network.mitm.version %Ld"
-                 (Option.get version))
-          else
-            (* validate_action_definitions, upstream order *)
-            let action_error =
-              List.find_map
-                (fun (name, action) ->
-                  match action with
-                  | T.Table inner ->
-                      let inject =
-                        match
-                          List.assoc_opt "inject_request_headers" inner
-                        with
-                        | Some (T.Array xs) -> xs
-                        | _ -> []
-                      in
-                      let uses_placeholder =
-                        List.exists
-                          (function
-                            | T.Table h ->
-                                List.mem_assoc "placeholder" h
-                            | _ -> false)
-                          inject
-                      in
-                      if
-                        version = None
-                        && (uses_placeholder
-                           || List.mem_assoc "aws_sigv4" inner
-                           || List.mem_assoc "body_secret_substitution"
-                                inner)
-                      then
-                        Some
-                          "scoped MITM actions require \
-                           network.mitm.version = 2"
-                      else if
-                        (not (List.mem_assoc "body_secret_substitution" inner))
-                        && (not (List.mem_assoc "aws_sigv4" inner))
-                        && string_list inner "strip_request_headers" = []
-                        && inject = []
-                      then
-                        Some
-                          (Printf.sprintf
-                             "network.mitm.actions.%s must define at \
-                              least one operation"
-                             name)
-                      else None
-                  | _ -> None)
-                actions
-            in
-            match action_error with
-            | Some message -> err path message
-            | None ->
-                let hook_error =
-                  List.find_map
-                    (fun (name, hook) ->
-                      match hook with
-                      | T.Table inner ->
-                          let selected = string_list inner "action" in
-                          let count_with field =
-                            List.length
-                              (List.filter
-                                 (fun action_name ->
-                                   match action_entries action_name with
-                                   | Some a -> List.mem_assoc field a
-                                   | None -> false)
-                                 selected)
-                          in
-                          if count_with "aws_sigv4" > 1 then
-                            Some
-                              (Printf.sprintf
-                                 "network.mitm.hooks.%s must select at \
-                                  most one AWS signing action"
-                                 name)
-                          else if
-                            count_with "body_secret_substitution" > 1
-                          then
-                            Some
-                              (Printf.sprintf
-                                 "network.mitm.hooks.%s must select at \
-                                  most one body substitution action"
-                                 name)
-                          else if
-                            version = None
-                            && (string_list inner "schemes" <> []
-                               ||
-                               match List.assoc_opt "ports" inner with
-                               | Some (T.Array (_ :: _)) -> true
-                               | _ -> false)
-                          then
-                            Some
-                              "scoped MITM hooks require \
-                               network.mitm.version = 2"
-                          else if selected = [] then
-                            Some
-                              (Printf.sprintf
-                                 "network.mitm.hooks.%s.action must not \
-                                  be empty"
-                                 name)
-                          else None
-                      | _ -> None)
-                    hooks
-                in
-                match hook_error with
-                | Some message -> err path message
-                | None -> Ok ()))
+        let hook_error =
+          List.find_map
+            (fun (name, hook) ->
+              match hook with
+              | T.Table inner ->
+                  let selected = string_list inner "action" in
+                  let count_with field =
+                    List.length
+                      (List.filter
+                         (fun action_name ->
+                           match List.assoc_opt action_name actions with
+                           | Some (T.Table a) -> List.mem_assoc field a
+                           | _ -> false)
+                         selected)
+                  in
+                  if count_with "aws_sigv4" > 1 then
+                    Some
+                      (Printf.sprintf
+                         "network.mitm.hooks.%s must select at most one AWS signing action"
+                         name)
+                  else if count_with "body_secret_substitution" > 1 then
+                    Some
+                      (Printf.sprintf
+                         "network.mitm.hooks.%s must select at most one body substitution action"
+                         name)
+                  else if
+                    version = None
+                    && (string_list inner "schemes" <> []
+                       ||
+                       match List.assoc_opt "ports" inner with
+                       | Some (T.Array (_ :: _)) -> true
+                       | _ -> false)
+                  then
+                    Some "scoped MITM hooks require network.mitm.version = 2"
+                  else if selected = [] then
+                    Some
+                      (Printf.sprintf
+                         "network.mitm.hooks.%s.action must not be empty" name)
+                  else None
+              | _ -> None)
+            hooks
+        in
+        match hook_error with
+        | Some message -> err path message
+        | None -> Ok ()
 
 and check_permission_profile path entries =
   let access_modes = [ "read"; "write"; "deny"; "none" ] in
@@ -4077,7 +4049,7 @@ and check_permission_profile path entries =
             [
               ("mask_files", FBool);
               ( "files",
-                FArrayTableReq
+                FArrayTableDeny
                   ( "CredentialFileRule",
                     [ "path"; "url_prefixes" ],
                     [
@@ -4088,28 +4060,46 @@ and check_permission_profile path entries =
             ] ) );
     ]
   in
-  check_map_values path entries (fun k v ->
-      if k = "filesystem" then
-        match v with
-        | T.Table inner ->
-            (* FilesystemPermissionsToml.entries is flatten:
-               the direct glob_scan_max_depth checks before the
-               buffered permission entries *)
-            let* () =
-              match List.assoc_opt "glob_scan_max_depth" inner with
+  let rec go seen = function
+    | [] -> Ok ()
+    | (k, v) :: rest ->
+        let known =
+          k = "filesystem" || List.mem_assoc k fields
+        in
+        if known && List.mem k seen then
+          err path (Printf.sprintf "duplicate field `%s`" k)
+        else
+          let* () =
+            if k = "filesystem" then
+              match v with
+              | T.Table inner ->
+                  (* FilesystemPermissionsToml.entries is flatten:
+                     the direct glob_scan_max_depth checks before
+                     the buffered permission entries *)
+                  let* () =
+                    match
+                      List.filter
+                        (fun (fk, _) -> fk = "glob_scan_max_depth")
+                        inner
+                    with
+                    | [] -> Ok ()
+                    | [ (_, fv) ] -> check_value path (FInt "usize") fv
+                    | _ -> err path "duplicate field `glob_scan_max_depth`"
+                  in
+                  check_map_values path
+                    (List.filter
+                       (fun (fk, _) -> fk <> "glob_scan_max_depth")
+                       inner)
+                    fs_permission
+              | _ -> invalid_type path v "struct FilesystemPermissionsToml"
+            else
+              match List.assoc_opt k fields with
               | None -> Ok ()
-              | Some fv -> check_value path (FInt "usize") fv
-            in
-            check_map_values path
-              (List.filter
-                 (fun (fk, _) -> fk <> "glob_scan_max_depth")
-                 inner)
-              fs_permission
-        | _ -> invalid_type path v "struct FilesystemPermissionsToml"
-      else
-        match List.assoc_opt k fields with
-        | None -> Ok ()
-        | Some check -> check_value_flat path check v)
+              | Some check -> check_value_flat path check v
+          in
+          go (if known then k :: seen else seen) rest
+  in
+  go [] entries
 
 let feature_toggle_fields = [ ("enabled", FBool) ]
 

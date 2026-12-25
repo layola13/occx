@@ -20,6 +20,7 @@ module Ext = Codex_config.Codex_config_extensions
 module Bcr = Codex_config.Codex_config_browser_computer_requirements
 module Proj = Codex_config.Codex_config_provider_requirement_projection
 module Prof = Codex_config.Codex_config_profile_toml
+module Ppt = Codex_config.Codex_config_permission_profile_toml
 module State = Codex_config.Codex_config_layer_stack_state
 module Thread = Codex_config.Codex_config_thread_scoped_config
 module LT = Codex_config.Codex_config_path_and_shell_env
@@ -3321,7 +3322,11 @@ code_mode = { enabled = true }
               "reasoning_effort must not be empty" )
      && err_path
           "[permissions.p.network.mitm.hooks.h]\nports = [70000]\n"
-        = Some ([ "permissions" ], "missing field `host`")
+        = Some
+            ( [ "permissions" ],
+              "invalid value: integer `70000`, expected u16" )
+     (* round 64: present-field u16 error beats missing host;
+        the old pin had the order backwards *)
      && err_path
           "[permissions.p.network.mitm.hooks.h]\nhost = \"e.com\"\n\
            methods = [\"GET\"]\npath_prefixes = [\"/\"]\naction = []\n"
@@ -3443,7 +3448,7 @@ code_mode = { enabled = true }
      && err_path "[permissions.p.network.mitm]\nversion = 2\n[permissions.p.network.mitm.actions.a.body_secret_substitution]\nbogus = 1\nreplacements = [{placeholder = \"p\", secret = {env_var = \"S\"}}]\n"
         = Some ([ "permissions" ], "unknown field `bogus`, expected one of `replacements`, `port`, `max_body_bytes`")
      && err_path "[permissions.p.network.mitm]\nversion = 2\n[permissions.p.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = \"p\", secret = {env_var = \"S\"}, bogus = 1}]\n"
-        = Some ([ "permissions" ], "unknown field `bogus`, expected one of `placeholder`, `secret`")
+        = Some ([ "permissions" ], "unknown field `bogus`, expected `placeholder` or `secret`")
      && err_path "[permissions.p.network.mitm]\nversion = 2\n[permissions.p.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = \"p\", secret = {env_var = 7}}]\n"
         = Some ([ "permissions" ], "invalid type: integer `7`, expected a string")
      );
@@ -14921,6 +14926,669 @@ all "inv" (fun src -> err src = gateway_err)
          && err_path "[profiles.p.tools]\nweb_search = true\nhistory = true\n"
             = None));
 
+
+
+  check "round64 permission profile typed serde profile filesystem credentials"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ppt.decode_profile v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let ok src = match decode src with Ok _ -> true | Error _ -> false in
+     (* empty/default, unknown keys ignored even ill-typed/repeated *)
+     decode "" = Ok Ppt.default_profile
+     && ok "bogus = 1\nbogus2 = [true]\ndescription = 'd'\n"
+     && Ppt.decode_profile
+          (T.Table
+             [
+               ("bogus", T.Integer 1L);
+               ("bogus", T.String "x");
+               ("description", T.String "d");
+             ])
+        = Ok { Ppt.default_profile with description = Some "d" }
+     (* ill-typed known fields, document-order first error *)
+     && err "description = 1\n" "invalid type: integer `1`, expected a string"
+     && err "extends = true\ndescription = 1\n"
+          "invalid type: boolean `true`, expected a string"
+     && err "description = 1\nextends = true\n"
+          "invalid type: integer `1`, expected a string"
+     (* duplicate known field before second value decodes;
+        ill-typed first sighting errors first *)
+     && Ppt.decode_profile
+          (T.Table
+             [ ("description", T.String "a"); ("description", T.Integer 1L) ])
+        = Error "duplicate field `description`"
+     && Ppt.decode_profile
+          (T.Table
+             [ ("description", T.Integer 1L); ("description", T.String "a") ])
+        = Error "invalid type: integer `1`, expected a string"
+     && Ppt.decode_profile (T.Integer 7L)
+        = Error
+            "invalid type: integer `7`, expected struct PermissionProfileToml"
+     && Ppt.decode_profile (T.Array [])
+        = Error "invalid type: sequence, expected struct PermissionProfileToml"
+     (* workspace_roots flatten BTreeMap: sorted, ill-typed errors,
+        duplicate last-wins after decoding every sighting *)
+     && (match decode "[workspace_roots]\n'/b' = true\n'/a' = false\n" with
+         | Ok p ->
+             p.Ppt.profile_workspace_roots
+             = Some [ ("/a", false); ("/b", true) ]
+             && Ppt.enabled_roots [ ("/a", false); ("/b", true) ] = [ "/b" ]
+         | Error _ -> false)
+     && err "[workspace_roots]\n'/a' = 1\n"
+          "invalid type: integer `1`, expected a boolean"
+     && err "workspace_roots = 1\n" "invalid type: integer `1`, expected a map"
+     && Ppt.decode_workspace_roots
+          (T.Table [ ("/a", T.Boolean true); ("/a", T.Boolean false) ])
+        = Ok [ ("/a", false) ]
+     && Ppt.decode_workspace_roots
+          (T.Table [ ("/a", T.Integer 1L); ("/a", T.Boolean false) ])
+        = Error "invalid type: integer `1`, expected a boolean"
+     (* filesystem: untagged access/scoped, none alias, empty scoped *)
+     && (match
+           decode
+             "[filesystem]\n'/tmp' = 'none'\n'/etc' = 'read'\n\
+              [filesystem.':workspace_roots']\n'.' = 'write'\ndocs = 'none'\n"
+         with
+         | Ok p -> (
+             match p.Ppt.profile_filesystem with
+             | Some fs ->
+                 fs.Ppt.filesystem_entries
+                 = [
+                     ("/etc", Ppt.Access Ppt.Read);
+                     ("/tmp", Ppt.Access Ppt.Deny);
+                     (":workspace_roots", Ppt.Scoped [ (".", Ppt.Write); ("docs", Ppt.Deny) ]);
+                   ]
+                 && not (Ppt.filesystem_is_empty fs)
+             | None -> false)
+         | Error _ -> false)
+     && Ppt.decode_filesystem_permission (T.Table [])
+        = Ok (Ppt.Scoped [])
+     && err "[filesystem]\n'/tmp' = 'bogus'\n"
+          "data did not match any variant of untagged enum \
+           FilesystemPermissionToml"
+     && err "[filesystem]\n'/tmp' = 7\n"
+          "data did not match any variant of untagged enum \
+           FilesystemPermissionToml"
+     && err "[filesystem.'/tmp']\ndocs = 'bogus'\n"
+          "data did not match any variant of untagged enum \
+           FilesystemPermissionToml"
+     && err "[filesystem.'/tmp']\ndocs = 7\n"
+          "data did not match any variant of untagged enum \
+           FilesystemPermissionToml"
+     && err "filesystem = 'x'\n"
+          "invalid type: string \"x\", expected struct \
+           FilesystemPermissionsToml"
+     (* glob_scan_max_depth: direct field beats buffered entries,
+        usize wording, 0 allowed by serde, duplicate rejected,
+        is_empty ignores it *)
+     && err "[filesystem]\n'/tmp' = 'bogus'\nglob_scan_max_depth = 'x'\n"
+          "invalid type: string \"x\", expected usize"
+     && err "[filesystem]\nglob_scan_max_depth = -1\n"
+          "invalid value: integer `-1`, expected usize"
+     && (match decode "[filesystem]\nglob_scan_max_depth = 0\n" with
+         | Ok p -> (
+             match p.Ppt.profile_filesystem with
+             | Some fs ->
+                 fs.Ppt.glob_scan_max_depth = Some 0
+                 && Ppt.filesystem_is_empty fs
+             | None -> false)
+         | Error _ -> false)
+     && Ppt.decode_filesystem_permissions
+          (T.Table
+             [
+               ("glob_scan_max_depth", T.Integer 1L);
+               ("glob_scan_max_depth", T.Integer 2L);
+             ])
+        = Error "duplicate field `glob_scan_max_depth`"
+     (* credentials: unknown ignored outside, deny_unknown in rule,
+        required/missing order, present errors beat missing *)
+     && ok "[credentials]\nbogus = 1\nmask_files = true\n"
+     && err "[credentials]\nmask_files = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     && err "credentials = 1\n"
+          "invalid type: integer `1`, expected struct \
+           CredentialPermissionsToml"
+     && err "[credentials]\nfiles = 'x'\n"
+          "invalid type: string \"x\", expected a sequence"
+     && err
+          "[[credentials.files]]\npath = '/k'\nurl_prefixes = []\nbogus = 1\n"
+          "unknown field `bogus`, expected one of `path`, `extract`, \
+           `url_prefixes`"
+     && err "[[credentials.files]]\nurl_prefixes = []\n"
+          "missing field `path`"
+     && err "[[credentials.files]]\npath = '/k'\n"
+          "missing field `url_prefixes`"
+     && err "[[credentials.files]]\npath = 1\n"
+          "invalid type: integer `1`, expected a string"
+     && err
+          "[[credentials.files]]\npath = '/k'\nurl_prefixes = [1]\n"
+          "invalid type: integer `1`, expected a string"
+     && err "[[credentials.files]]\nextract = 1\npath = '/k'\nurl_prefixes = []\n"
+          "invalid type: integer `1`, expected a string"
+     && Ppt.decode_credential_file_rule
+          (T.Table
+             [
+               ("path", T.String "/k");
+               ("path", T.String "/j");
+               ("url_prefixes", T.Array []);
+             ])
+        = Error "duplicate field `path`"
+     (* is_credentials_only / constrain_with *)
+     && (match decode "[credentials]\nmask_files = false\n" with
+         | Ok p -> Ppt.profile_is_credentials_only p
+         | Error _ -> false)
+     && (match decode "[credentials]\n" with
+         | Ok p -> not (Ppt.profile_is_credentials_only p)
+         | Error _ -> false)
+     && (match decode "description = 'd'\n[credentials]\nmask_files = true\n" with
+         | Ok p -> not (Ppt.profile_is_credentials_only p)
+         | Error _ -> false)
+     && Ppt.constrain_credentials
+          { Ppt.mask_files = Some false; credential_files = None }
+          { Ppt.mask_files = Some true; credential_files = Some [] }
+        = { Ppt.mask_files = Some false; credential_files = Some [] }
+     (* PermissionsToml flatten map: sorted, dup last, first
+        ill-typed sighting errors, non-table profile wording *)
+     && Ppt.decode_permissions (T.Table [ ("b", T.Table []); ("a", T.Table []) ])
+        = Ok [ ("a", Ppt.default_profile); ("b", Ppt.default_profile) ]
+     && Ppt.decode_permissions
+          (T.Table
+             [
+               ("a", T.Table [ ("description", T.String "old") ]);
+               ("a", T.Table []);
+             ])
+        = Ok [ ("a", Ppt.default_profile) ]
+     && Ppt.decode_permissions
+          (T.Table [ ("a", T.Integer 1L); ("a", T.Table []) ])
+        = Error
+            "invalid type: integer `1`, expected struct PermissionProfileToml"
+     && Ppt.permissions_is_empty []
+     && not (Ppt.permissions_is_empty [ ("a", Ppt.default_profile) ]));
+
+  check "round64 permission profile typed serde network mitm"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ppt.decode_network v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let ok src = match decode src with Ok _ -> true | Error _ -> false in
+     decode "" = Ok Ppt.default_network
+     (* unknown network keys ignored (schemars-only deny) *)
+     && ok "bogus = 1\nenabled = true\n"
+     && err "enabled = 'yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     && err "proxy_url = 1\n" "invalid type: integer `1`, expected a string"
+     && Ppt.decode_network
+          (T.Table [ ("enabled", T.Boolean true); ("enabled", T.Boolean false) ])
+        = Error "duplicate field `enabled`"
+     && Ppt.decode_network (T.String "x")
+        = Error "invalid type: string \"x\", expected struct NetworkToml"
+     (* mode derive enum wording *)
+     && err "mode = 'bogus'\n"
+          "unknown variant `bogus`, expected `limited` or `full`"
+     && err "mode = 1\n" "invalid type: integer `1`, expected enum NetworkMode"
+     && (match decode "mode = 'limited'\n" with
+         | Ok n -> n.Ppt.network_mode = Some Ppt.Limited
+         | Error _ -> false)
+     (* domains / unix_sockets flatten enum maps *)
+     && (match
+           decode
+             "[domains]\n'b.com' = 'deny'\n'a.com' = 'allow'\n\
+              [unix_sockets]\n'/run/a.sock' = 'allow'\n'/run/b.sock' = 'deny'\n"
+         with
+         | Ok n ->
+             n.Ppt.network_domains
+             = Some [ ("a.com", Ppt.Domain_allow); ("b.com", Ppt.Domain_deny) ]
+             && Ppt.allowed_domains
+                  [ ("a.com", Ppt.Domain_allow); ("b.com", Ppt.Domain_deny) ]
+                = Some [ "a.com" ]
+             && Ppt.denied_domains [ ("a.com", Ppt.Domain_allow) ] = None
+             && Ppt.allow_unix_sockets
+                  (Option.value n.Ppt.network_unix_sockets ~default:[])
+                = [ "/run/a.sock" ]
+         | Error _ -> false)
+     && err "[domains]\n'a.com' = 'bogus'\n"
+          "unknown variant `bogus`, expected `allow` or `deny`"
+     && err "[domains]\n'a.com' = 1\n"
+          "invalid type: integer `1`, expected enum \
+           NetworkDomainPermissionToml"
+     && err "[unix_sockets]\n'/s' = 1\n"
+          "invalid type: integer `1`, expected enum \
+           NetworkUnixSocketPermissionToml"
+     && err "domains = 'x'\n" "invalid type: string \"x\", expected a map"
+     && Ppt.domain_permission_to_string Ppt.Domain_allow = "allow"
+     && Ppt.socket_permission_to_string Ppt.Socket_deny = "deny"
+     (* mitm unchecked shape: deny_unknown, duplicate, version u8 *)
+     && err "[mitm]\nbogus = 1\n"
+          "unknown field `bogus`, expected one of `version`, `hooks`, \
+           `actions`"
+     && err "[mitm]\nversion = 'x'\n"
+          "invalid type: string \"x\", expected u8"
+     && err "[mitm]\nversion = 256\n"
+          "invalid value: integer `256`, expected u8"
+     && err "[mitm]\nversion = 1\n" "unsupported network.mitm.version 1"
+     && err "[mitm]\nversion = 3\n" "unsupported network.mitm.version 3"
+     && ok "[mitm]\nversion = 2\n"
+     && Ppt.decode_mitm
+          (T.Table [ ("version", T.Integer 2L); ("version", T.Integer 2L) ])
+        = Error "duplicate field `version`"
+     && err "mitm = 1\n" "invalid type: integer `1`, expected struct NetworkMitmToml"
+     && err "[mitm]\nhooks = 1\n" "invalid type: integer `1`, expected a map"
+     (* hook: required/defaults, deny_unknown, ports u16 before
+        missing, query/headers string-list maps *)
+     && err "[mitm.hooks.h]\nports = [70000]\n"
+          "invalid value: integer `70000`, expected u16"
+     && err "[mitm.hooks.h]\nports = ['x']\n"
+          "invalid type: string \"x\", expected u16"
+     && err "[mitm.hooks.h]\nhost = 'a.com'\n" "missing field `methods`"
+     && err
+          "[mitm.hooks.h]\nhost = 'a.com'\nmethods = []\npath_prefixes = []\n"
+          "missing field `action`"
+     && err
+          "[mitm.hooks.h]\nhost = 'a.com'\nmethods = []\npath_prefixes = []\n\
+           action = ['a']\nbogus = 1\n"
+          "unknown field `bogus`, expected one of `schemes`, `ports`, \
+           `host`, `methods`, `path_prefixes`, `query`, `headers`, `body`, \
+           `action`"
+     && err
+          "[mitm.hooks.h]\nhost = 'a.com'\nmethods = [1]\npath_prefixes = []\n\
+           action = ['a']\n"
+          "invalid type: integer `1`, expected a string"
+     && err
+          "[mitm.hooks.h]\nhost = 'a.com'\nmethods = []\npath_prefixes = []\n\
+           action = ['a']\nquery = { q = [1] }\n"
+          "invalid type: integer `1`, expected a string"
+     && err
+          "[mitm.hooks.h]\nhost = 'a.com'\nmethods = []\npath_prefixes = []\n\
+           action = ['a']\nquery = { q = 'x' }\n"
+          "invalid type: string \"x\", expected a sequence"
+     && ok
+          "[mitm.hooks.h]\nhost = 'a.com'\nmethods = ['GET']\n\
+           path_prefixes = ['/']\naction = ['a']\nquery = { q = ['x'] }\n\
+           headers = { h = ['y'] }\nbody = { any = [1, true] }\n\
+           [mitm.actions.a]\nstrip_request_headers = ['authorization']\n"
+     (* validate order: version, actions, hooks; scoped rules *)
+     && err "[mitm.actions.a]\nstrip_request_headers = []\n"
+          "network.mitm.actions.a must define at least one operation"
+     && err "[mitm.actions.a]\nbogus = 1\n"
+          "unknown field `bogus`, expected one of \
+           `body_secret_substitution`, `aws_sigv4`, \
+           `strip_request_headers`, `inject_request_headers`"
+     && err
+          "[[mitm.actions.a.inject_request_headers]]\nname = 'x-api-key'\n\
+           placeholder = 'dummy'\n"
+          "scoped MITM actions require network.mitm.version = 2"
+     && err
+          "[mitm.hooks.h]\nhost = 'a.com'\nschemes = ['https']\n\
+           methods = ['GET']\npath_prefixes = ['/']\naction = ['a']\n\
+           [mitm.actions.a]\nstrip_request_headers = ['x']\n"
+          "scoped MITM hooks require network.mitm.version = 2"
+     && err
+          "[mitm.hooks.h]\nhost = 'a.com'\nmethods = ['GET']\n\
+           path_prefixes = ['/']\naction = []\n"
+          "network.mitm.hooks.h.action must not be empty"
+     (* action/header serde(default): missing name defaults to "" *)
+     && (match
+           decode
+             "[[mitm.actions.a.inject_request_headers]]\n\
+              secret_env_var = 'KEY'\n"
+         with
+         | Ok n -> (
+             match n.Ppt.network_mitm with
+             | Some mitm -> (
+                 match mitm.Ppt.mitm_actions with
+                 | Some [ ("a", action) ] -> (
+                     match action.Ppt.inject_request_headers with
+                     | [ header ] -> header.Ppt.header_name = ""
+                     | _ -> false)
+                 | _ -> false)
+             | None -> false)
+         | Error _ -> false)
+     && err
+          "[[mitm.actions.a.inject_request_headers]]\nname = 'x'\nbogus = 1\n"
+          "unknown field `bogus`, expected one of `placeholder`, `name`, \
+           `secret_env_var`, `secret_file`, `prefix`"
+     (* secret source externally tagged + aws/body defaults *)
+     && Ppt.decode_proxy_secret_source
+          (T.Table [ ("env_var", T.String "KEY") ])
+        = Ok (Ppt.Env_var "KEY")
+     && Ppt.decode_proxy_secret_source (T.Table [ ("vault", T.String "x") ])
+        = Error "unknown variant `vault`, expected `env_var` or `file`"
+     && Ppt.decode_proxy_secret_source
+          (T.Table [ ("env_var", T.String "K"); ("file", T.String "/x") ])
+        = Error "expected map with a single key"
+     && Ppt.decode_proxy_secret_source (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected enum ProxySecretSource"
+     && Ppt.decode_proxy_secret_source (T.Table [ ("env_var", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a string"
+     && (match
+           Ppt.decode_aws_sigv4
+             (match
+                T.parse
+                  "placeholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\n\
+                   service = 's3'\naccess_key_id = { env_var = 'AK' }\n\
+                   secret_access_key = { file = '/trusted/secret' }\n"
+              with
+              | Ok v -> v
+              | Error _ -> T.Table [])
+         with
+         | Ok aws ->
+             aws.Ppt.aws_port = 443
+             && aws.Ppt.aws_max_body_bytes = 8 * 1024 * 1024
+             && aws.Ppt.aws_session_token = None
+         | Error _ -> false)
+     && err
+          "[mitm]\nversion = 2\n[mitm.actions.a.aws_sigv4]\nregion = 'r'\n"
+          "missing field `placeholder_access_key_id`"
+     && err
+          "[mitm]\nversion = 2\n[mitm.actions.a.aws_sigv4]\n\
+           placeholder_access_key_id = 'M'\nregion = 'r'\nservice = 's'\n\
+           access_key_id = { env_var = 'A' }\n\
+           secret_access_key = { file = '/x' }\nbogus = 1\n"
+          "unknown field `bogus`, expected one of \
+           `placeholder_access_key_id`, `region`, `service`, \
+           `access_key_id`, `secret_access_key`, `session_token`, `port`, \
+           `max_body_bytes`"
+     && err
+          "[mitm]\nversion = 2\n[mitm.actions.a.body_secret_substitution]\n\
+           replacements = [{ placeholder = 'p', secret = { env_var = 'S' }, \
+           bogus = 1 }]\n"
+          "unknown field `bogus`, expected `placeholder` or `secret`"
+     && err
+          "[mitm]\nversion = 2\n[mitm.actions.a.body_secret_substitution]\n\
+           port = 443\n"
+          "missing field `replacements`"
+     (* IndexMap duplicate hook: last wins, first position;
+        ill-typed first sighting still errors *)
+     && (match
+           Ppt.decode_mitm
+             (T.Table
+                [
+                  ( "hooks",
+                    T.Table
+                      [
+                        ( "h",
+                          T.Table
+                            [
+                              ("host", T.String "old.com");
+                              ("methods", T.Array []);
+                              ("path_prefixes", T.Array []);
+                              ("action", T.Array [ T.String "a" ]);
+                            ] );
+                        ( "g",
+                          T.Table
+                            [
+                              ("host", T.String "g.com");
+                              ("methods", T.Array []);
+                              ("path_prefixes", T.Array []);
+                              ("action", T.Array [ T.String "a" ]);
+                            ] );
+                        ( "h",
+                          T.Table
+                            [
+                              ("host", T.String "new.com");
+                              ("methods", T.Array []);
+                              ("path_prefixes", T.Array []);
+                              ("action", T.Array [ T.String "a" ]);
+                            ] );
+                      ] );
+                ])
+         with
+         | Ok mitm -> (
+             match mitm.Ppt.mitm_hooks with
+             | Some [ ("h", h); ("g", _) ] -> h.Ppt.hook_host = "new.com"
+             | _ -> false)
+         | Error _ -> false));
+
+  check "round64 permission profile encode debug apply and loader wiring"
+    (let decode_profile src =
+       match T.parse src with
+       | Ok v -> Ppt.decode_profile v
+       | Error e -> Error e.message
+     in
+     let encoded src =
+       match decode_profile src with
+       | Ok p -> Ppt.profile_to_value p
+       | Error _ -> T.String "error"
+     in
+     (* encode: None omitted, declaration order, none -> deny,
+        sorted flatten maps, unknown keys dropped *)
+     encoded "bogus = 1\nextends = 'base'\ndescription = 'd'\n"
+     = T.Table [ ("description", T.String "d"); ("extends", T.String "base") ]
+     && encoded "[filesystem]\n'/tmp' = 'none'\nglob_scan_max_depth = 3\n"
+        = T.Table
+            [
+              ( "filesystem",
+                T.Table
+                  [
+                    ("glob_scan_max_depth", T.Integer 3L);
+                    ("/tmp", T.String "deny");
+                  ] );
+            ]
+     && encoded "[workspace_roots]\n'/b' = true\n'/a' = false\n"
+        = T.Table
+            [
+              ( "workspace_roots",
+                T.Table [ ("/a", T.Boolean false); ("/b", T.Boolean true) ] );
+            ]
+     && encoded "" = T.Table []
+     (* hook/action defaults materialize on encode *)
+     && (match
+           decode_profile
+             "[network.mitm.hooks.h]\nhost = 'a.com'\nmethods = ['GET']\n\
+              path_prefixes = ['/']\naction = ['a']\n\
+              [network.mitm.actions.a]\nstrip_request_headers = ['x']\n"
+         with
+         | Ok p -> (
+             match p.Ppt.profile_network with
+             | Some n -> (
+                 match n.Ppt.network_mitm with
+                 | Some mitm ->
+                     Ppt.mitm_to_value mitm
+                     = T.Table
+                         [
+                           ( "hooks",
+                             T.Table
+                               [
+                                 ( "h",
+                                   T.Table
+                                     [
+                                       ("schemes", T.Array []);
+                                       ("ports", T.Array []);
+                                       ("host", T.String "a.com");
+                                       ("methods", T.Array [ T.String "GET" ]);
+                                       ( "path_prefixes",
+                                         T.Array [ T.String "/" ] );
+                                       ("query", T.Table []);
+                                       ("headers", T.Table []);
+                                       ("action", T.Array [ T.String "a" ]);
+                                     ] );
+                               ] );
+                           ( "actions",
+                             T.Table
+                               [
+                                 ( "a",
+                                   T.Table
+                                     [
+                                       ( "strip_request_headers",
+                                         T.Array [ T.String "x" ] );
+                                       ("inject_request_headers", T.Array []);
+                                     ] );
+                               ] );
+                         ]
+                 | None -> false)
+             | None -> false)
+         | Error _ -> false)
+     (* Debug spellings *)
+     && Ppt.profile_debug Ppt.default_profile
+        = "PermissionProfileToml { description: None, extends: None, \
+           workspace_roots: None, filesystem: None, network: None, \
+           credentials: None }"
+     && Ppt.permissions_debug []
+        = "PermissionsToml { entries: {} }"
+     && Ppt.network_debug Ppt.default_network
+        = "NetworkToml { enabled: None, proxy_url: None, enable_socks5: \
+           None, transparent_tcp: None, socks_url: None, \
+           enable_socks5_udp: None, allow_upstream_proxy: None, \
+           dangerously_allow_non_loopback_proxy: None, \
+           dangerously_allow_all_unix_sockets: None, mode: None, domains: \
+           None, unix_sockets: None, allow_local_binding: None, mitm: None }"
+     && Ppt.filesystem_permission_debug (Ppt.Access Ppt.Deny) = "Access(Deny)"
+     && Ppt.filesystem_permission_debug
+          (Ppt.Scoped [ (".", Ppt.Write) ])
+        = "Scoped({\".\": Write})"
+     && Ppt.credential_file_rule_debug
+          {
+            Ppt.rule_path = "/k";
+            rule_extract = None;
+            rule_url_prefixes = [ "https://a.com" ];
+          }
+        = "CredentialFileRule { path: \"/k\", extract: None, url_prefixes: \
+           [\"https://a.com\"] }"
+     && Ppt.mitm_debug Ppt.default_mitm
+        = "NetworkMitmToml { version: None, hooks: None, actions: None }"
+     && Ppt.proxy_secret_source_debug (Ppt.Env_var "KEY") = "EnvVar(\"KEY\")"
+     (* apply_to_network_proxy_config: defaults, overlay with
+        normalize_host replacement keeping original spelling,
+        mitm flag from limited mode / hooks *)
+     && (let config = Ppt.network_to_proxy_config Ppt.default_network in
+         config.Ppt.proxy_enabled = false
+         && config.Ppt.proxy_proxy_url = "http://127.0.0.1:3128"
+         && config.Ppt.proxy_enable_socks5
+         && config.Ppt.proxy_socks_url = "http://127.0.0.1:8081"
+         && config.Ppt.proxy_mode = Ppt.Full
+         && config.Ppt.proxy_mitm = false
+         && config.Ppt.proxy_domains = None)
+     && (match
+           decode_profile
+             "[network]\nmode = 'limited'\n[network.domains]\n\
+              'EXAMPLE.com.' = 'allow'\n"
+         with
+         | Ok p -> (
+             match p.Ppt.profile_network with
+             | Some n ->
+                 let config =
+                   Ppt.apply_to_proxy_config n
+                     {
+                       Ppt.default_proxy_config with
+                       proxy_domains =
+                         Some [ ("example.com", Ppt.Domain_deny) ];
+                     }
+                 in
+                 config.Ppt.proxy_mitm
+                 && config.Ppt.proxy_domains
+                    = Some [ ("EXAMPLE.com.", Ppt.Domain_allow) ]
+             | None -> false)
+         | Error _ -> false)
+     (* runtime hooks: unknown actions skipped, strip/inject
+        extend in selection order, last signing wins *)
+     && (match
+           decode_profile
+             "[network.mitm]\nversion = 2\n\
+              [network.mitm.hooks.h]\nhost = 'a.com'\nmethods = ['GET']\n\
+              path_prefixes = ['/']\naction = ['missing', 'a', 'b']\n\
+              [network.mitm.actions.a]\nstrip_request_headers = ['x']\n\
+              [network.mitm.actions.b]\nstrip_request_headers = ['y']\n"
+         with
+         | Ok p -> (
+             match p.Ppt.profile_network with
+             | Some n -> (
+                 match n.Ppt.network_mitm with
+                 | Some mitm -> (
+                     match
+                       Ppt.mitm_to_runtime_hooks mitm mitm.Ppt.mitm_actions
+                     with
+                     | [ hook ] ->
+                         hook.Ppt.runtime_actions
+                           .Ppt.runtime_strip_request_headers
+                         = [ "x"; "y" ]
+                         && hook.Ppt.runtime_host = "a.com"
+                     | _ -> false)
+                 | None -> false)
+             | None -> false)
+         | Error _ -> false)
+     (* legacy decode_profile strictness + resolve merge over
+        encoded typed profiles (unknown dropped, none -> deny) *)
+     && (match T.parse "bogus = 1\ndescription = 'd'\n" with
+         | Ok v -> (
+             match Perm.decode_profile v with
+             | Ok p -> p.Perm.description = Some "d"
+             | Error _ -> false)
+         | Error _ -> false)
+     && (match T.parse "description = 1\n" with
+         | Ok v ->
+             Perm.decode_profile v
+             = Error "invalid type: integer `1`, expected a string"
+         | Error _ -> false)
+     && (match
+           ( T.parse
+               "bogus = 1\ndescription = 'parent'\n[filesystem]\n\
+                '/tmp' = 'none'\n",
+             T.parse "extends = 'base'\n[network]\nenabled = true\n" )
+         with
+         | Ok base, Ok child -> (
+             match
+               Perm.resolve_profile
+                 [ ("base", base); ("child", child) ]
+                 "child" (fun _ -> None)
+             with
+             | Ok p ->
+                 p.Perm.description = None
+                 && p.Perm.extends = Some "base"
+                 && T.get "bogus" p.Perm.raw = None
+                 && T.get_path [ "filesystem"; "/tmp" ] p.Perm.raw
+                    = Some (T.String "deny")
+                 && T.get_path [ "network"; "enabled" ] p.Perm.raw
+                    = Some (T.Boolean true)
+             | Error _ -> false)
+         | _ -> false)
+     (* loader wiring: duplicate profile field, credential rule
+        unknown field, mitm document order, valid query map *)
+     && (let err_path src =
+           match T.parse src with
+           | Ok v -> (
+               match Ty.decode v with
+               | Error e -> Some (e.Ty.path, e.Ty.message)
+               | Ok _ -> None)
+           | Error _ -> None
+         in
+         err_path
+           "[[permissions.p.credentials.files]]\npath = '/k'\n\
+            url_prefixes = []\nbogus = 1\n"
+         = Some
+             ( [ "permissions" ],
+               "unknown field `bogus`, expected one of `path`, `extract`, \
+                `url_prefixes`" )
+         && err_path
+              "[permissions.p.network.mitm.hooks.h]\nhost = 'a.com'\n\
+               methods = ['GET']\npath_prefixes = ['/']\naction = ['a']\n\
+               query = { q = ['x'] }\nheaders = { h = ['y'] }\n\
+               [permissions.p.network.mitm.actions.a]\n\
+               strip_request_headers = ['x']\n"
+            = None
+         && err_path
+              "[permissions.p.network.mitm.hooks.h]\nports = [70000]\n"
+            = Some
+                ( [ "permissions" ],
+                  "invalid value: integer `70000`, expected u16" )
+         && err_path
+              "[permissions.p.network.mitm]\nversion = 'x'\nbogus = 1\n"
+            = Some
+                ( [ "permissions" ],
+                  "invalid type: string \"x\", expected u8" )
+         && err_path
+              "[permissions.p.network.mitm]\nbogus = 1\nversion = 'x'\n"
+            = Some
+                ( [ "permissions" ],
+                  "unknown field `bogus`, expected one of `version`, \
+                   `hooks`, `actions`" )
+         && err_path "[permissions.p]\nbogus = 1\ndescription = 'd'\n" = None
+         && err_path "[permissions.p.network]\nbogus = 1\nenabled = true\n"
+            = None));
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

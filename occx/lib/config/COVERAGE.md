@@ -9509,3 +9509,97 @@ with the loader) and Windows path normalization stays platform
 capture; duplicate known fields are only reachable
 programmatically since TOML text rejects duplicate keys at
 parse; schemars shapes stay with the schema track.
+
+## Completeness deepening round 64 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(312 total).  One new semantic file
+(codex_config_permission_profile_toml.ml, 1599 lines).
+
+Cluster: permissions_toml.rs typed serde surface (previously
+field-name lists, the loader shape-check table, and a lenient
+extractor in codex_config_permissions).  Exact pins in three
+new checks (~110 assertion arms: profile/network unknown keys
+ignored even repeated/ill-typed (schemars-only deny), duplicate
+known field before the second value decodes vs ill-typed first
+sighting, document-order first error, struct wording;
+workspace_roots/domains/unix_sockets/permissions flatten
+BTreeMaps sorted with exact-duplicate last-wins after decoding
+every sighting; filesystem untagged Access/Scoped incl. the
+none alias, empty-table Scoped, one-bad-scoped-value untagged
+wording, glob_scan_max_depth direct-field-before-buffered-
+entries, usize wording, serde-legal 0, duplicate glob,
+is_empty ignoring glob; credentials unknown-ignored outside
+vs CredentialFileRule deny_unknown_fields, missing
+path/url_prefixes declaration order with present errors
+beating missing, is_credentials_only, constrain_with sticky
+false; mode/domain/socket derive-enum unknown-variant and
+enum-Unexpected wording, allowed/denied/allow_unix_sockets;
+mitm unchecked deny_unknown shape, version u8 range and
+unsupported-version, hook required/defaults with ports u16
+error beating missing host, query/headers string-list maps,
+body raw, validate order version/actions/hooks incl. scoped
+action/hook and empty action/operation, action/header
+serde(default) missing name decoding to "", ProxySecretSource
+externally-tagged arms, aws/body deny_unknown with port 443 /
+max_body_bytes 8 MiB defaults, two-field unknown wording
+(`placeholder` or `secret`), IndexMap duplicate hook
+last-wins at first position; Serialize None omitted in
+declaration order, unknown dropped, none re-encoded as deny,
+sorted flatten maps, hook/action defaults materialized;
+derived Debug spellings; apply_to_network_proxy_config
+defaults, domain overlay normalize_host replacement keeping
+the original spelling, mitm flag from limited mode, runtime
+hooks skipping unknown actions with strip/inject extending
+in selection order; legacy decode_profile strictness,
+resolve merge over encoded typed profiles, loader wiring for
+credential-rule unknown field, valid query/headers maps, and
+mitm document order both ways).
+
+Production fixes from the deepened pins: decode_profile
+rejected unknown profile keys (serde ignores them) while
+silently dropping ill-typed known fields (description = 1
+decoded to None, non-bool workspace roots and malformed
+credential rules vanished) -- fail-open on a security surface;
+it is now the strict typed decode, and resolve_profile merges
+the encoded typed profiles like upstream serialize-then-merge
+(unknown keys drop, defaults materialize, none -> deny) with
+the DeserializeProfileToml error wording instead of a bogus
+undefined-profile name.  The loader check_mitm ran a
+whole-tree unknown-field pre-scan before any shape check and
+range-checked hook ports only after the missing-field check,
+so an unknown key beat an earlier ill-typed field and
+ports = [70000] without host reported missing host; it now
+decodes in document order (unknown/duplicate/present-field
+interleaved, missing at end of struct) and validates over
+the effective IndexMaps.  Hook query/headers were checked as
+maps of maps instead of maps of string lists, rejecting
+valid hooks.  CredentialFileRule deny_unknown_fields was not
+enforced in the loader (new FArrayTableDeny/FIntList/
+FStringListMap checks, FTableDeny duplicate-field arm), and
+duplicate known profile fields and duplicate
+glob_scan_max_depth passed the loader check.  Two old pins
+corrected to upstream: ports-before-missing-host and the
+two-field unknown-field wording.
+
+ococ overlap registration (registration only, no linking):
+ococ lib/permission.ml is opencode ruleset semantics; it has
+no permission-profile TOML surface.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 312, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: the legacy profile record still keeps
+raw filesystem/network tables (now only after shape-checking);
+mitm hook body is kept as the raw TOML value (JSON Debug
+rendering approximated for float/table bodies); duplicate
+known fields and duplicate map keys are only reachable
+programmatically since TOML text rejects duplicate keys at
+parse; schemars shapes stay with the schema track.

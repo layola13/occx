@@ -21,6 +21,7 @@
 
 module T = Codex_toml
 module Ty = Codex_config_toml_types
+module Ppt = Codex_config_permission_profile_toml
 
 type filesystem_access_mode = Read | Write | Deny
 (* FileSystemAccessMode serde spellings *)
@@ -84,94 +85,43 @@ let network_toml_field_names =
     "mitm";
   ]
 
+(* Strict typed decode (round 64): serde ignores unknown
+   profile keys (only schemars denies them) and rejects
+   ill-typed known fields in document order; the previous
+   extractor did the opposite on both counts.  The typed body
+   lives in codex_config_permission_profile_toml; this record
+   keeps the raw filesystem/network tables for existing
+   callers, now only after they have been shape-checked. *)
 let decode_profile raw =
-  match raw with
-  | T.Table entries ->
-      let unknown =
-        List.find_opt
-          (fun (k, _) -> not (List.mem k profile_field_names))
-          entries
-      in
-      (match unknown with
-      | Some (k, _) ->
-          Error
-            (Printf.sprintf
-               "unknown field `%s`, expected one of `description`, \
-                `extends`, `workspace_roots`, `filesystem`, `network`, \
-                `credentials`"
-               k)
-      | None ->
-          let string_opt k =
-            match T.get k raw with
-            | Some (T.String s) -> Some s
-            | _ -> None
-          in
-          let workspace_roots =
-            match T.get "workspace_roots" raw with
-            | Some (T.Table fields) ->
-                Some
-                  (List.filter_map
-                     (fun (k, v) ->
-                       match v with
-                       | T.Boolean b -> Some (k, b)
-                       | _ -> None)
-                     fields)
-            | _ -> None
-          in
-          let credentials =
-            match T.get "credentials" raw with
-            | Some (T.Table _ as t) ->
-                let mask_files =
-                  match T.get "mask_files" t with
-                  | Some (T.Boolean b) -> Some b
-                  | _ -> None
-                in
-                let files =
-                  match T.get "files" t with
-                  | Some (T.Array xs) ->
-                      Some
-                        (List.filter_map
-                           (fun entry ->
-                             match T.get "path" entry with
-                             | Some (T.String path) ->
-                                 Some
-                                   {
-                                     path;
-                                     extract =
-                                       (match T.get "extract" entry with
-                                       | Some (T.String s) -> Some s
-                                       | _ -> None);
-                                     url_prefixes =
-                                       (match T.get "url_prefixes" entry with
-                                       | Some (T.Array ps) ->
-                                           List.filter_map
-                                             (function
-                                               | T.String s -> Some s
-                                               | _ -> None)
-                                             ps
-                                       | _ -> []);
-                                   }
-                             | _ -> None)
-                           xs)
-                  | _ -> None
-                in
-                Some { mask_files; files }
-            | _ -> None
-          in
-          Ok
-            {
-              description = string_opt "description";
-              extends = string_opt "extends";
-              workspace_roots;
-              filesystem = T.get "filesystem" raw;
-              network = T.get "network" raw;
-              credentials;
-              raw;
-            })
-  | v ->
-      Error
-        (Printf.sprintf "invalid type: %s, expected struct \
-                         PermissionProfileToml" (T.unexpected v))
+  match Ppt.decode_profile raw with
+  | Error _ as e -> e
+  | Ok profile ->
+      Ok
+        {
+          description = profile.Ppt.description;
+          extends = profile.Ppt.extends;
+          workspace_roots = profile.Ppt.profile_workspace_roots;
+          filesystem = T.get "filesystem" raw;
+          network = T.get "network" raw;
+          credentials =
+            Option.map
+              (fun credentials ->
+                {
+                  mask_files = credentials.Ppt.mask_files;
+                  files =
+                    Option.map
+                      (List.map
+                         (fun rule ->
+                           {
+                             path = rule.Ppt.rule_path;
+                             extract = rule.Ppt.rule_extract;
+                             url_prefixes = rule.Ppt.rule_url_prefixes;
+                           }))
+                      credentials.Ppt.credential_files;
+                })
+              profile.Ppt.profile_credentials;
+          raw;
+        }
 
 let is_credentials_only p =
   p.credentials <> None
@@ -209,6 +159,7 @@ type permission_profile_resolution_error =
       parent_profile_name : string;
     }
   | Cycle of { cycle : string list }
+  | Deserialize_profile_toml of { source : string }
 
 let resolution_error_to_string = function
   | Undefined_profile { profile_name } ->
@@ -226,6 +177,11 @@ let resolution_error_to_string = function
   | Cycle { cycle } ->
       Printf.sprintf "permissions profile inheritance cycle detected: %s"
         (String.concat " -> " cycle)
+  | Deserialize_profile_toml { source } ->
+      Printf.sprintf
+        "failed to deserialize merged permissions profile while resolving \
+         inheritance: %s"
+        source
 
 (* profile_ancestry: names from profile up to root, cycle detection *)
 let profile_ancestry profile_name parent_of =
@@ -278,11 +234,11 @@ let resolve_profile entries profile_name parent_profile =
                   Undefined_parent
                     { profile_name = child; parent_profile_name = name })
         | Some raw -> (
-            match decode_profile raw with
-            | Error e -> Error (Undefined_profile { profile_name = e })
+            match Ppt.decode_profile raw with
+            | Error e -> Error (Deserialize_profile_toml { source = e })
             | Ok profile ->
                 profiles := profile :: !profiles;
-                Ok profile.extends))
+                Ok profile.Ppt.extends))
   in
   match ancestry with
   | Error e -> Error e
@@ -356,18 +312,19 @@ let resolve_profile entries profile_name parent_profile =
                            fields)
                   | other -> other
                 in
+                let child_raw = Ppt.profile_to_value profile in
                 let parent_raw, child_raw =
-                  if has_domains parent_raw && has_domains profile.raw
+                  if has_domains parent_raw && has_domains child_raw
                   then
-                    (normalize_domains parent_raw, normalize_domains profile.raw)
-                  else (parent_raw, profile.raw)
+                    (normalize_domains parent_raw, normalize_domains child_raw)
+                  else (parent_raw, child_raw)
                 in
                 Codex_config_merge.merge_toml_values parent_raw child_raw)
-              root.raw rest
+              (Ppt.profile_to_value root) rest
           in
           (match decode_profile merged_raw with
           | Ok p -> Ok p
-          | Error e -> Error (Undefined_profile { profile_name = e })))
+          | Error e -> Error (Deserialize_profile_toml { source = e })))
 
 (* network domain helpers *)
 let allowed_domains network_raw =
