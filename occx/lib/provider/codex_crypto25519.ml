@@ -230,6 +230,13 @@ let fe_mul (a : fe) (b : fe) : fe =
       carry := v lsr 16
     done
   end;
+  (* result < 2^256 = 2p + 38, so one conditional
+     subtraction can still leave a value in [p, p+38):
+     subtract again to reach the canonical representative
+     (observed as [L]B encoding y = p+1 instead of 1) *)
+  let result =
+    if fe_compare result p >= 0 then fe_sub_raw result p else result
+  in
   if fe_compare result p >= 0 then fe_sub_raw result p else result
 
 let fe_sqr a = fe_mul a a
@@ -254,6 +261,7 @@ let fe_inv a =
   fe_pow a (Bytes.to_string exp)
 
 let fe_decode s =
+  if String.length s <> 32 then invalid_arg "fe_decode: must be 32 bytes";
   let a = fe_zero () in
   for i = 0 to 15 do
     a.(i) <- Char.code s.[2 * i] lor (Char.code s.[(2 * i) + 1] lsl 8)
@@ -274,6 +282,8 @@ let fe_equal a b = fe_compare a b = 0
 
 (* X25519 ladder (ococ lib/x25519.ml scalar_mult) *)
 let x25519 ~scalar ~u =
+  if String.length scalar <> 32 || String.length u <> 32 then
+    invalid_arg "x25519: scalar and u must be 32 bytes";
   let scalar_bytes = Array.init 32 (fun i -> Char.code scalar.[i]) in
   scalar_bytes.(0) <- scalar_bytes.(0) land 248;
   scalar_bytes.(31) <- (scalar_bytes.(31) land 127) lor 64;
@@ -500,6 +510,10 @@ let ed_recover_x y sign =
     else x
   in
   if not (fe_equal (fe_sqr x) xx) then None
+  else if fe_is_zero x && sign = 1 then
+    (* negative zero: curve25519-dalek decompress rejects
+       x = 0 with the sign bit set *)
+    None
   else
     let x_sign = Char.code (fe_encode x).[0] land 1 in
     if x_sign <> sign then Some (fe_neg x) else Some x
@@ -535,11 +549,15 @@ let ed_clamp hash_first_half =
   Bytes.to_string b
 
 let ed_public_key seed =
+  if String.length seed <> 32 then
+    invalid_arg "ed_public_key: seed must be 32 bytes";
   let h = sha512 seed in
   let a = ed_clamp (String.sub h 0 32) in
   ed_encode_point (ed_scalarmult ed_base a)
 
 let ed_sign seed message =
+  if String.length seed <> 32 then
+    invalid_arg "ed_sign: seed must be 32 bytes";
   let h = sha512 seed in
   let a_bytes = ed_clamp (String.sub h 0 32) in
   let prefix = String.sub h 32 32 in
@@ -591,6 +609,8 @@ let blake2b_sigma =
      [| 14;10;4;8;9;15;13;6;1;12;0;2;11;7;5;3 |] |]
 
 let blake2b ~out_len msg =
+  if out_len < 1 || out_len > 64 then
+    invalid_arg "blake2b: out_len must be in 1..64";
   let h = Array.copy sha512_h0 in
   h.(0) <- Int64.logxor h.(0) (Int64.of_int (0x01010000 lor out_len));
   let n = String.length msg in
@@ -654,6 +674,10 @@ let blake2b ~out_len msg =
 (* ---------- XSalsa20-Poly1305 (crypto_box) ---------- *)
 
 let salsa20_core ~rounds input add_input =
+  if String.length input <> 64 then
+    invalid_arg "salsa20_core: input must be 64 bytes";
+  if rounds <= 0 || rounds mod 2 <> 0 then
+    invalid_arg "salsa20_core: rounds must be a positive even number";
   let x = Array.make 16 0l in
   let load i =
     let o = i * 4 in
@@ -684,6 +708,8 @@ let salsa20_core ~rounds input add_input =
       Char.chr (Int32.to_int (Int32.shift_right_logical v (8 * (i mod 4))) land 0xff))
 
 let hsalsa20 ~key ~nonce16 =
+  if String.length key <> 32 || String.length nonce16 <> 16 then
+    invalid_arg "hsalsa20: key must be 32 bytes, nonce 16 bytes";
   let consts = "expand 32-byte k" in
   let input = Bytes.make 64 '\x00' in
   Bytes.blit_string consts 0 input 0 4;
@@ -702,6 +728,9 @@ let hsalsa20 ~key ~nonce16 =
   Buffer.contents buf
 
 let salsa20_stream ~key ~nonce8 len =
+  if String.length key <> 32 || String.length nonce8 <> 8 then
+    invalid_arg "salsa20_stream: key must be 32 bytes, nonce 8 bytes";
+  if len < 0 then invalid_arg "salsa20_stream: negative length";
   let consts = "expand 32-byte k" in
   let buf = Buffer.create len in
   let counter = ref 0L in
@@ -727,7 +756,11 @@ let salsa20_stream ~key ~nonce8 len =
    nonce = Blake2b-24(ephemeral_pk || recipient_pk),
    shared = HSalsa20(X25519(secret, ephemeral_pk), zeros) *)
 let sealed_box_open ~secret_key ~public_key ciphertext =
-  if String.length ciphertext < 48 then Error "failed to decrypt encrypted task id"
+  if
+    String.length ciphertext < 48
+    || String.length secret_key <> 32
+    || String.length public_key <> 32
+  then Error "failed to decrypt encrypted task id"
   else
     let ephemeral_pk = String.sub ciphertext 0 32 in
     let tag = String.sub ciphertext 32 16 in
@@ -756,6 +789,28 @@ let sealed_box_open ~secret_key ~public_key ciphertext =
 (* ---------- RSA PKCS#1 v1.5 verify (JWKS RS256) ---------- *)
 
 let rsa_verify_pkcs1_sha256 ~modulus_be ~exponent_be ~message ~signature =
+  (* JWK integers may carry leading zero bytes; the modulus
+     size k is the stripped length (rsa crate key size),
+     the signature must be exactly k bytes, and the public
+     exponent must be odd and at least 3 (RsaPublicKey::new
+     rejects e < 3, which would make EM itself a signature) *)
+  let strip_zeros s =
+    let i = ref 0 in
+    while !i < String.length s && s.[!i] = '\x00' do incr i done;
+    String.sub s !i (String.length s - !i)
+  in
+  let modulus_be = strip_zeros modulus_be in
+  let exponent_be = strip_zeros exponent_be in
+  let exponent_ok =
+    String.length exponent_be > 0
+    && Char.code exponent_be.[String.length exponent_be - 1] land 1 = 1
+    && not (String.length exponent_be = 1 && Char.code exponent_be.[0] < 3)
+  in
+  if
+    String.length modulus_be = 0 || not exponent_ok
+    || String.length signature <> String.length modulus_be
+  then false
+  else
   let n = bn_of_bytes_be modulus_be in
   let e_bytes_le =
     String.init (String.length exponent_be) (fun i ->

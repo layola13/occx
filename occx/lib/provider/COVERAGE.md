@@ -8729,3 +8729,70 @@ track 15.0.0, later-assigned codepoints remain the known
 deviation surface.  Overlap registered only: shaping from
 Codex_string_truncation, Codex_unicode_case_folding and
 Codex_json; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 63: constant-time + crypto25519 execution本体 (2026-12-26)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_constant_time_execution_semantics 207,
+codex_provider_crypto25519_execution_semantics 467) execute
+the crypto layer earlier rounds left as shaping — the
+constant-time primitives (mask/bit algebra over the full
+OCaml int range, public-length byte equality, the 32-byte
+capability-token compare with its single error wording, limb
+comparisons, conditional select/swap/negate, the RFC 7748
+ladder swap schedule reconstructed against clamped scalar
+bits, zeroize, redacted debug, ct table lookup, bit folds)
+plus the whole Curve25519 stack against independent vectors
+(FIPS 180-4 SHA-512 incl. padding boundaries, field
+arithmetic mod 2^255-19, RFC 7748 X25519 incl. small-order
+all-zero outputs and u masking, RFC 8032 Ed25519 incl. S
+range, negative-zero and non-canonical-y decoding and the
+non-strict dalek verify identity-key behaviour, RFC 7693
+Blake2b sizes/boundaries, HSalsa20/Salsa20, RFC 8439
+Poly1305 and ChaCha20-Poly1305 AEAD, a sealed box produced
+by an independent implementation, an OpenSSL RSA PKCS#1
+v1.5 signature).  58+73 registry entries.  Production
+deviations fixed: Poly1305 wrap terms used 5*r[j-i] instead
+of 5*r[i+5-j] and its final carry could leave a limb at or
+above 2^26, so sealed-box and age AEAD tags did not
+interoperate (self-consistent roundtrips masked it; RFC
+8439 vector and a 0..64 length sweep now match);
+fe_mul could return a non-canonical representative in
+[p, p+38) (observed as [L]B encoding y = p+1 instead of the
+identity), now subtracted twice; is_zero_bit/eq_bit aliased
+values at and above 2^31 to zero, widened to the full int
+range; Ed25519 point decoding accepted negative zero,
+now rejected as curve25519-dalek decompress does; RSA
+verify accepted signatures of the wrong length and an
+exponent of 1 (EM itself as signature) and rejected
+moduli with leading zero bytes, now length-exact with
+e >= 3 odd and JWK leading zeros stripped; length
+contracts that silently truncated or raised index errors
+(x25519, ed seed, hsalsa20/salsa20 key/nonce, blake2b
+out_len outside 1..64, cswap_bytes unequal lengths,
+clamp/ladder scalar length) now raise Invalid_argument,
+and sealed_box_open returns its error wording for wrong
+key lengths instead of raising.  DEMO web_search/default
+tool supply and the permissions bridge untouched.  Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider63 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r63
+(provider selftest target) passes; codex_provider_selftest
+704 ok lines, all self-checks passed (2 new: constant-time
+bit/limb/ladder/zeroize; crypto25519 sha512/fe/x25519/
+ed25519/blake2b/salsa/poly1305/aead/sealed-box/rsa/bn).
+Remaining shallow surface: 0 registered functions run
+through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; OCaml gives no
+machine-level constant-time guarantee (algorithmic leaks
+removed only, as documented in Codex_constant_time);
+Ed25519 verify remains the non-strict dalek check upstream
+calls, so small-order identity keys verify — registered,
+not silently tightened to verify_strict.  Overlap
+registered only: shaping from Codex_constant_time,
+Codex_crypto25519, Codex_age and Codex_encoding_utilities;
+nothing replaced.  ococ overlap unchanged.

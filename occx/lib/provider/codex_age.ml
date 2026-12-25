@@ -315,11 +315,14 @@ let poly1305_mac ~key msg =
             let sum = ref 0L in
             for j = 0 to 4 do
               let k = i - j in
+              (* wrap terms acc.(j) * r.(k+5) fold back with
+                 factor 5 (2^130 = 5 mod p); s1..s4 are
+                 5*r.(1)..5*r.(4), indexed by k+5, not j-i *)
               let term =
                 if k >= 0 then Int64.mul acc.(j) r.(k)
                 else
                   Int64.mul acc.(j)
-                    (match k with -1 -> s1 | -2 -> s2 | -3 -> s3 | _ -> s4)
+                    (match k with -4 -> s1 | -3 -> s2 | -2 -> s3 | _ -> s4)
               in
               sum := Int64.add !sum term
             done;
@@ -340,18 +343,21 @@ let poly1305_mac ~key msg =
     end
   in
   blocks 0;
-  (* full carry *)
-  for i = 0 to 3 do
-    let c = Int64.shift_right_logical acc.(i) 26 in
-    acc.(i) <- Int64.logand acc.(i) 0x3ffffffL;
-    acc.(i + 1) <- Int64.add acc.(i + 1) c
+  (* full carry, iterated: one pass can leave acc.(1)
+     at or above 2^26 (the acc.(0) carry lands after
+     acc.(1) was already normalized), which corrupts
+     the byte serialization; repeat until every limb
+     is below 2^26 *)
+  for _ = 1 to 3 do
+    for i = 0 to 3 do
+      let c = Int64.shift_right_logical acc.(i) 26 in
+      acc.(i) <- Int64.logand acc.(i) 0x3ffffffL;
+      acc.(i + 1) <- Int64.add acc.(i + 1) c
+    done;
+    let c = Int64.shift_right_logical acc.(4) 26 in
+    acc.(4) <- Int64.logand acc.(4) 0x3ffffffL;
+    acc.(0) <- Int64.add acc.(0) (Int64.mul c 5L)
   done;
-  let c = Int64.shift_right_logical acc.(4) 26 in
-  acc.(4) <- Int64.logand acc.(4) 0x3ffffffL;
-  acc.(0) <- Int64.add acc.(0) (Int64.mul c 5L);
-  let c = Int64.shift_right_logical acc.(0) 26 in
-  acc.(0) <- Int64.logand acc.(0) 0x3ffffffL;
-  acc.(1) <- Int64.add acc.(1) c;
   (* acc + -p selection: compute acc + 5 - 2^130, pick if no borrow *)
   let g = Array.copy acc in
   g.(0) <- Int64.add g.(0) 5L;

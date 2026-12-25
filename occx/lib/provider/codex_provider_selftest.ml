@@ -18662,6 +18662,28 @@ let () =
      && F.text_of_codepoints [ 0xd800 ] = "\xef\xbf\xbd"
      && X.production_agrees () && X.registry_count = 56);
 
+  check "r63 constant time execution"
+    (let module X =
+       P.Codex_provider_constant_time_execution_semantics
+     in
+     let module T = P.Codex_constant_time in
+     T.is_zero_bit 0x8000_0000 = 0
+     && T.eq_bit 0x8000_0000 0 = 0
+     && X.production_agrees () && X.registry_count = 58);
+
+  check "r63 crypto25519 execution"
+    (let module X =
+       P.Codex_provider_crypto25519_execution_semantics
+     in
+     let module A = P.Codex_age in
+     A.poly1305_mac
+       ~key:
+         (X.hex
+            "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
+       "Cryptographic Forum Research Group"
+     = X.hex "a8061dc1305136c6c22b8baf0c0127a9"
+     && X.production_agrees () && X.registry_count = 73);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

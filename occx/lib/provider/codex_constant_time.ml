@@ -31,17 +31,17 @@
    0 or 1; every producer below guarantees that. *)
 let mask_of_bit bit = -bit
 
-(* 1 when [x] is zero, 0 otherwise, for x in [0, 2^30). The
-   classic ((x | -x) >> 31) sign trick, kept in OCaml's
-   63-bit int range by masking to 31 bits first. *)
-let is_zero_bit x =
-  let x = x land 0x7fff_ffff in
-  1 - (((x lor (-x land 0x7fff_ffff)) lsr 30) land 1)
+(* 1 when [x] is zero, 0 otherwise, for every OCaml int:
+   x lor -x has the sign bit (bit 62) set iff x <> 0, so
+   the logical shift extracts exactly the nonzero bit.
+   (Round 63 widened this from a 31-bit mask, which aliased
+   values at and above 2^31 to zero.) *)
+let is_zero_bit x = 1 - (((x lor -x) lsr 62) land 1)
 
 let is_nonzero_bit x = 1 - is_zero_bit x
 
-(* 1 when [a < b] for a, b in [0, 2^30): borrow out of a - b
-   with the high bit forced so the sign is the borrow. *)
+(* 1 when [a < b] for a, b in [0, 2^62): the sign bit of
+   a - b is exactly the borrow in that range. *)
 let lt_bit a b =
   let diff = a - b in
   (diff lsr 62) land 1
@@ -66,8 +66,12 @@ let cswap_int ~bit a b =
   (a lxor delta, b lxor delta)
 
 let cswap_bytes ~bit a b =
+  (* subtle cswap is over equal-length arrays; unequal
+     lengths are a programming error, not a partial swap *)
+  if String.length a <> String.length b then
+    invalid_arg "cswap_bytes: unequal lengths";
   let mask = mask_of_bit bit land 0xff in
-  let len = min (String.length a) (String.length b) in
+  let len = String.length a in
   let ba = Bytes.of_string a and bb = Bytes.of_string b in
   for i = 0 to len - 1 do
     let delta =
@@ -184,6 +188,8 @@ let conditional_negate_limbs ~bit x neg_x = select_limbs ~bit neg_x x
    secret-dependent branch per bit. Bits are consumed from
    the clamped scalar exactly as x25519 does. *)
 let ladder_swap_bits scalar =
+  if String.length scalar <> 32 then
+    invalid_arg "ladder_swap_bits: scalar must be 32 bytes";
   (* scalar: 32 bytes little-endian, already clamped *)
   let bit t =
     (Char.code scalar.[t / 8] lsr (t mod 8)) land 1
@@ -199,12 +205,12 @@ let ladder_swap_bits scalar =
 
 (* Clamp is public-shape: fixed masks, no secret branch. *)
 let clamp_scalar scalar =
+  if String.length scalar <> 32 then
+    invalid_arg "clamp_scalar: scalar must be 32 bytes";
   let b = Bytes.of_string scalar in
-  if Bytes.length b = 32 then begin
-    Bytes.set b 0 (Char.chr (Char.code (Bytes.get b 0) land 248));
-    Bytes.set b 31
-      (Char.chr ((Char.code (Bytes.get b 31) land 127) lor 64))
-  end;
+  Bytes.set b 0 (Char.chr (Char.code (Bytes.get b 0) land 248));
+  Bytes.set b 31
+    (Char.chr ((Char.code (Bytes.get b 31) land 127) lor 64));
   Bytes.to_string b
 
 (* Ed25519 verification equation check: [S]B = R + [k]A is
