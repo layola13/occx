@@ -16228,6 +16228,128 @@ let () =
      | _ -> false)
 
 
+module Body46 = Codex_tools.Codex_body_let_arc_new_semantics
+module Body46_core = Codex_tools.Codex_core_body_let_arc_new_semantics
+module Body46_mcp = Codex_tools.Codex_mcp_body_let_arc_new_semantics
+module Body46_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_arc_new_semantics
+module Body46_tools = Codex_tools.Codex_tools_body_let_arc_new_semantics
+
+let body46_all =
+  Body46_core.all_occurrences @ Body46_mcp.all_occurrences
+  @ Body46_rmcp.all_occurrences @ Body46_tools.all_occurrences
+
+let () =
+  check "body46 let arc new bodied occurrences total 547"
+    (Body46_core.bodied_occurrences + Body46_mcp.bodied_occurrences
+     + Body46_rmcp.bodied_occurrences
+     + Body46_tools.bodied_occurrences = 547
+     && List.length body46_all = 547
+     && List.length Body46_core.all_occurrences = 177
+     && List.length Body46_mcp.all_occurrences = 143
+     && List.length Body46_rmcp.all_occurrences = 91
+     && List.length Body46_tools.all_occurrences = 136
+     && Body46.count_pattern_kind "ident" body46_all = 546
+     && Body46.count_pattern_kind "mut-ident" body46_all = 1);
+  check "body46 inner kind totals and derivation agreement"
+    (Body46.count_inner_kind "call" body46_all = 181
+     && Body46.count_inner_kind "sync-primitive" body46_all = 154
+     && Body46.count_inner_kind "bare-path" body46_all = 140
+     && Body46.count_inner_kind "struct-literal" body46_all = 58
+     && Body46.count_inner_kind "closure" body46_all = 5
+     && Body46.count_inner_kind "method-call" body46_all = 5
+     && Body46.count_inner_kind "macro" body46_all = 2
+     && Body46.count_inner_kind "array-literal" body46_all = 1
+     && Body46.count_inner_kind "paren" body46_all = 1
+     && Body46.count_inner_kind_agree body46_all = 547);
+  check "body46 context terminator totals"
+    (Body46.count_context "after-semicolon" body46_all = 443
+     && Body46.count_context "block-head" body46_all = 91
+     && Body46.count_context "after-close-brace" body46_all = 13
+     && Body46.count_terminator "semicolon" body46_all = 547);
+  check "body46 cast nested and scan totals"
+    (Body46.count_with_dyn_cast body46_all = 9
+     && Body46.count_with_nested_arc_new body46_all = 17
+     && Body46.count_with_move_closure body46_all = 5
+     && Body46.count_mutable body46_all = 1
+     && Body46.count_test_source body46_all = 449
+     && Body46.count_single_line body46_all = 433
+     && Body46.count_with_await body46_all = 24
+     && Body46.count_with_question_mark body46_all = 19
+     && Body46.count_with_macro body46_all = 26
+     && Body46.count_with_clone body46_all = 40);
+  check "body46 dyn cast struct literal semantics"
+    (match
+       Body46.find ~source:"core/src/tools/registry_tests.rs" ~line:244
+         Body46_core.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let plain_handler = Arc::new(TestHandler { tool_name: \
+            plain_name.clone(), }) as Arc<dyn CoreToolRuntime>;"
+         && Body46.binding_name occ = "plain_handler"
+         && Body46.inner_kind occ = "struct-literal"
+         && Body46.inner_head occ = "TestHandler"
+         && Body46.has_dyn_cast occ
+         && Body46.postfix_text occ = "as Arc<dyn CoreToolRuntime>"
+         && Body46.has_clone occ
+         && Body46.is_test_source occ
+     | None -> false);
+  check "body46 move closure and sync primitive semantics"
+    (match
+       ( Body46.find ~source:"code-mode-host/src/grpc/session.rs"
+           ~line:239 Body46_tools.all_occurrences,
+         Body46.find ~source:"code-mode-runtime/src/ui/workers.rs"
+           ~line:83 Body46_tools.all_occurrences )
+     with
+     | Some closure_occ, Some slot_occ ->
+         Body46.binding_name closure_occ = "failure_handler"
+         && Body46.inner_kind closure_occ = "closure"
+         && Body46.has_move_closure closure_occ
+         && Body46.has_macro closure_occ
+         && not (Body46.is_test_source closure_occ)
+         && slot_occ.text
+            = "let rejected_slot = Arc::new(Semaphore::new(1));"
+         && Body46.inner_kind slot_occ = "sync-primitive"
+         && Body46.inner_head slot_occ = "Semaphore::new"
+         && Body46.inner_text slot_occ = "Semaphore::new(1)"
+     | _ -> false);
+  check "body46 bare path sharing point semantics"
+    (match
+       Body46.find ~source:"core/src/tools/handlers/extension_tools.rs"
+         ~line:426 Body46_core.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "let turn = Arc::new(turn);"
+         && Body46.binding_name occ = "turn"
+         && Body46.inner_kind occ = "bare-path"
+         && Body46.inner_text occ = "turn"
+         && not (Body46.has_dyn_cast occ)
+         && not (Body46.is_mutable occ)
+     | None -> false);
+  check "body46 mut handle and paren tuple semantics"
+    (match
+       ( Body46.find
+           ~source:"codex-mcp/src/connection_manager_tests.rs"
+           ~line:2859 Body46_mcp.all_occurrences,
+         Body46.find ~source:"code-mode-runtime/src/ui/watchdog.rs"
+           ~line:37 Body46_tools.all_occurrences )
+     with
+     | Some mut_occ, Some shared_occ ->
+         mut_occ.text = "let mut manager = Arc::new(manager);"
+         && Body46.is_mutable mut_occ
+         && Body46.binding_name mut_occ = "manager"
+         && Body46.inner_kind mut_occ = "bare-path"
+         && shared_occ.text
+            = "let shared = Arc::new((Mutex::new(Execution::default()), \
+               Condvar::new()));"
+         && Body46.inner_kind shared_occ = "paren"
+         && Body46.run
+              ~check:(fun o -> Body46.inner_kind o = "paren")
+              shared_occ
+     | _ -> false)
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

@@ -1,5 +1,107 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 46 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, 56,003
+remaining); this round bodies the next coherent family, the remaining
+shared-ownership constructor let bindings [let <name> =
+Arc::new(<inner>);] -- the initializer-head partition of the [let]
+primary lens where the bound value is moved into a fresh atomically
+reference-counted allocation, so the binding site is where shared
+ownership of that value begins -- 547 occurrences. Masked census as in
+round 30 (string/comment/char-literal masked for detection, original
+text kept for verbatim excerpts; 636 files, hashless raw strings masked
+as raw strings as corrected in round 42), reproducing round 30's
+[matches!] 703, [while] 117, [loop] 101, [.await] 6,995, [break] 135,
+[continue] 304 and unsafe blocks 48 exactly as census checks ([let]
+recounts 21,815, [?] 5,797 and [match] 1,504, each a few off the
+registered figure, so registered figures are kept for the lens
+arithmetic). An Arc::new let occurrence is a [let] statement (not an [if
+let] / [while let] / let-chain head) whose initializer head is
+[Arc::new(]: 561 in all, of which 14 were already bodied under their
+pattern in rounds 40-45; this round bodies the remaining 547 and no
+occurrence is deducted twice. Patterns: plain identifier 546, [mut]
+identifier 1; no destructuring, discard, type-ascribed or let-else form
+remains in the family. Inner values (what is moved into the Arc): call
+181, sync-primitive constructor 154 (AtomicUsize::new 41, Mutex::new 41,
+Notify::new 35, AtomicBool::new 12, tokio::sync::Mutex::new 6,
+tokio::sync::Notify::new 5, std::sync::Mutex::new 3, OnceLock::new 3,
+Barrier::new 3, Semaphore::new 2, RwLock forms 2,
+tokio::sync::OnceCell::new 1), bare path 140 (an already-built value
+moved in: [turn] 58, [session] 35, [manager] 20), struct literal 58,
+closure 5 (all [move]), method call 5, macro 2, array literal 1,
+parenthesised tuple 1. Call heads are led by FileWatcher::noop 16,
+RecordingDelegate::default 15, ReleasableToolDelegate::default 11 and
+RecordingHttpClient::default 8. Binding names are led by [turn] 58,
+[session] 36, [delegate] 32, [client] 23, [manager] 23 and [watcher] 21.
+9 bindings cast the result ([as Arc<dyn CoreToolRuntime>]), 17 nest
+another [Arc::new] inside the inner value. Initializers: 26 contain a
+macro invocation, 40 a [.clone()], 24 an [.await] suspension, 19 a [?]
+try operator. Test-file 449, production-file 98; 13 of 18 crates carry
+any: core/tools 162, codex-mcp 143, rmcp-client 91, code-mode-host 39,
+code-mode-runtime 32, file-watcher 23, core/unified_exec 15, file-search
+15, code-mode 13, git-utils 6, ext/goal 5, tools 2, code-mode-protocol
+1; apply-patch, exec-server-protocol, execpolicy, file-system and shell-
+command none. Contexts (what immediately precedes the binding): after
+[;] 443, block head after [{] 91, after [}] 13. Terminators: plain [;]
+547. Bodies: 433 single-line, spans total 1,288 lines, longest 26.
+Verbatim full-text presence in prior body text (OCaml-escaped,
+whitespace-normalised): 9 of 547 already present inside earlier bodies
+and re-bodied here so the cluster denominator closes. This round bodies
+all 547 semantic 1:1 (source, line, end_line, pattern_kind, inner_kind,
+context, terminator, binding text verbatim with whitespace outside
+string literals collapsed and comments dropped, since collapsing would
+let a line comment swallow the following code; shared core
+codex_body_let_arc_new_semantics.ml (566) derives [pattern],
+[binding_name], [initializer_text], [inner_text] / [inner_head] /
+[inner_kind] (agreeing with every registry [inner_kind]), [postfix_text]
+/ [has_dyn_cast], [is_mutable], [has_nested_arc_new] / [has_await] /
+[has_question_mark] / [has_macro] / [has_clone] / [has_move_closure] on
+the masked initializer; host effects via run's check callback):
+- codex_core_body_let_arc_new_semantics.ml (811): core 177 (test-file
+  134; core/tools 162, core/unified_exec 15).
+- codex_mcp_body_let_arc_new_semantics.ml (732): codex-mcp 143 (test-
+  file 120).
+- codex_rmcp_client_body_let_arc_new_semantics.ml (452): rmcp-client 91
+  (test-file 78).
+- codex_tools_body_let_arc_new_semantics.ml (627): remaining crates 136
+  (test-file 117; code-mode-host 39, code-mode-runtime 32, file-watcher
+  23, file-search 15, code-mode 13, git-utils 6, ext/goal 5, tools 2,
+  code-mode-protocol 1).
+Recount after this round: remaining Arc::new [let <name> = Arc::new(..)]
+absent 0 of 547; body primary-lens remaining 55,456 of 64,250 registered
+by lens (let 18,303 including the 334 other-pattern let-else bindings,
+macro 11,181, if 4,867, match 1,502, for-loop 1,233, while 117, loop
+101, return 0, break 0, continue 0, [?] 5,795, [.await] 6,995, async
+block 302, closure approx 5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned expression-statement layer from
+round 30. Note the macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps in earlier rounds,
+not subtracted, since this census registers occurrences, not renamed-
+body equivalence; likewise the inner [let]/[match]/[.await]/[?] and
+other occurrences inside these 547 binding texts stay in their own lens
+remainders. Sampled construction decisions (transport cached client
+wrapped then downgraded into the cache, runtime connections
+[Arc::new(Box::pin(McpConnectionSet::new(..)))] keeping startup off the
+caller's future, failure-handler [move] closure upgrading a Weak
+session, [Arc<dyn CoreToolRuntime>] handler casts, watchdog [(Mutex,
+Condvar)] pair) match the bodied texts and the corresponding production
+surfaces; no production deviation found this round, and the
+sandbox/authorization fix ad5509ab was not touched. ococ overlap: OCaml
+values are already heap-allocated and shared by reference, the GC
+replaces the strong count, and there is no Arc/Weak distinction or [dyn]
+cast at a binding site; registered only, no replacement. Selftest +8
+checks added (1,671 total).
+
+
 Completeness deepening round 45 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769
