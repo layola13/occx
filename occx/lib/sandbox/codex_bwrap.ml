@@ -728,85 +728,229 @@ let is_executable_file path =
    output reduced to what selection consults); an unresolved policy
    (None) is treated conservatively as policy_can_write = true for
    host-writable candidates, matching upstream's is_none_or. *)
+(* current_user_can_modify: owners can chmod a currently
+   read-only file or directory before writing it, so ownership
+   alone is modifiable; otherwise faccessat2(W_OK, AT_EACCESS)
+   decides, EACCES/EROFS are a plain no, and any other error
+   propagates upstream where callers unwrap_or(true) -- the
+   conservative modifiable answer is returned here.  Unix.access
+   checks real ids, so POSIX ACL / euid divergence from
+   faccessat2 remains a registered residual. *)
 let current_user_can_modify path =
-  try
-    Unix.access path [ Unix.W_OK ];
-    true
-  with _ -> false
+  match (try Some (Unix.stat path) with _ -> None) with
+  | None -> true
+  | Some st ->
+      if st.Unix.st_uid = Unix.geteuid () then true
+      else
+        (try
+           Unix.access path [ Unix.W_OK ];
+           true
+         with
+         | Unix.Unix_error ((Unix.EACCES | Unix.EROFS), _, _) -> false
+         | _ -> true)
 
-let candidate_agent_modifiable ~writable_roots ~full_disk_write candidate =
-  let canonical =
-    try Unix.realpath candidate with _ -> candidate
-  in
-  let policy_can_write path =
-    match writable_roots with
+(* sticky_directory_allows_replacement: root always; a
+   non-sticky parent or a parent owned by the effective user
+   always; under a foreign sticky parent only the child's
+   owner may replace it.  Errors propagate upstream and the
+   candidate path unwrap_or(true)s them. *)
+let sticky_directory_allows_replacement ~parent ~child =
+  let euid = Unix.geteuid () in
+  if euid = 0 then true
+  else
+    match (try Some (Unix.stat parent) with _ -> None) with
     | None -> true
-    | Some roots ->
-        full_disk_write
-        || List.exists (fun wr -> writable_root_is_path_writable wr path) roots
+    | Some parent_st ->
+        if parent_st.Unix.st_perm land 0o1000 = 0 || parent_st.Unix.st_uid = euid
+        then true
+        else
+          (match (try Some (Unix.lstat child) with _ -> None) with
+           | None -> true
+           | Some child_st -> child_st.Unix.st_uid = euid)
+
+let policy_can_write_path ~writable_roots ~full_disk_write path =
+  match writable_roots with
+  | None -> true
+  | Some roots ->
+      full_disk_write
+      || List.exists (fun wr -> writable_root_is_path_writable wr path) roots
+
+(* path_is_replaceable: some ancestor component can be renamed
+   or unlinked through a policy-writable, host-writable parent
+   (sticky rule applied to that component).  Read-only
+   carve-outs are bind mounts and cannot themselves be
+   renamed; checking continues above them. *)
+let path_is_replaceable_agent ~writable_roots ~full_disk_write path =
+  let rec components prefix = function
+    | [] -> []
+    | part :: rest ->
+        let child = join prefix part in
+        (prefix, child) :: components child rest
   in
-  (* The executable itself: policy write + host write. *)
-  (policy_can_write canonical && current_user_can_modify canonical)
-  ||
-  (* Replacement through a writable ancestor: policy-writable parent
-     the host user can write, unless sticky-bit protected and the
-     entry is owned by someone else. *)
-  let rec ancestors path =
-    match String.rindex_opt path '/' with
-    | Some 0 -> [ "/" ]
-    | Some i -> String.sub path 0 i :: ancestors (String.sub path 0 i)
-    | None -> []
+  let pairs =
+    let _, parts = path_components path in
+    components "/" parts
   in
   List.exists
-    (fun parent ->
-      policy_can_write parent && current_user_can_modify parent
-      &&
-      let sticky_protected =
-        try
-          let st = Unix.stat parent in
-          st.Unix.st_perm land 0o1000 <> 0
-          && st.Unix.st_uid <> Unix.geteuid ()
-        with _ -> false
+    (fun (parent, child) ->
+      policy_can_write_path ~writable_roots ~full_disk_write parent
+      && not
+           (match writable_roots with
+            | None -> false
+            | Some roots ->
+                List.exists
+                  (fun wr ->
+                    List.exists (fun sub -> path_equal sub child)
+                      wr.read_only_subpaths)
+                  roots)
+      && current_user_can_modify parent
+      && sticky_directory_allows_replacement ~parent ~child)
+    pairs
+
+(* file_is_writable: a symlink itself is never the writable
+   file (its target is checked at the resolved program); a
+   missing metadata answer counts as writable upstream. *)
+let file_is_writable_agent ~writable_roots ~full_disk_write path =
+  policy_can_write_path ~writable_roots ~full_disk_write path
+  && (match (try Some (Unix.lstat path) with _ -> None) with
+      | None -> true
+      | Some st -> st.Unix.st_kind <> Unix.S_LNK)
+  && current_user_can_modify path
+
+let candidate_agent_modifiable ~writable_roots ~full_disk_write candidate =
+  let canonical = try Unix.realpath candidate with _ -> candidate in
+  file_is_writable_agent ~writable_roots ~full_disk_write canonical
+  || path_is_replaceable_agent ~writable_roots ~full_disk_write canonical
+
+(* A user-modifiable resolved bwrap inside a checkout is not a
+   system install: any ancestor directory (skip the program
+   itself) carrying a .git file or .git/HEAD disqualifies it;
+   a HEAD existence error counts as present upstream. *)
+let bwrap_in_checkout canonical =
+  let _, parts = path_components canonical in
+  let rec ancestors prefix = function
+    | [] -> [ prefix ]
+    | [ _ ] -> [ prefix ]
+    | part :: rest ->
+        let dir = join prefix part in
+        prefix :: ancestors dir rest
+  in
+  List.exists
+    (fun dir ->
+      let git = join dir ".git" in
+      let git_is_file =
+        match (try Some (Unix.stat git) with _ -> None) with
+        | Some st -> st.Unix.st_kind = Unix.S_REG
+        | None -> false
       in
-      not sticky_protected)
-    (ancestors canonical)
+      git_is_file
+      ||
+      match
+        (try
+           ignore (Unix.lstat (join git "HEAD"));
+           `Exists
+         with
+         | Unix.Unix_error (Unix.ENOENT, _, _) -> `Missing
+         | _ -> `Unknown)
+      with
+      | `Exists | `Unknown -> true
+      | `Missing -> false)
+    (ancestors "/" parts)
 
 let find_executable_in_path_for_policy ?path_env ~program ~cwd
     ~writable_roots ~full_disk_write () =
   let path_env =
     match path_env with
-    | Some p -> p
-    | None -> ( try Sys.getenv "PATH" with Not_found -> "" )
+    | Some p -> Some p
+    | None -> Sys.getenv_opt "PATH"
   in
-  let cwd_canonical = try Unix.realpath cwd with _ -> cwd in
-  let cwd_is_root = cwd_canonical = "/" in
-  let dirs = String.split_on_char ':' path_env in
-  let rec search = function
-    | [] -> None
-    | dir :: rest ->
-        let dir = if dir = "" then "." else dir in
-        (* upstream cwd.join(path): relative search entries
-           resolve against the command cwd, not the process cwd
-           (finds_first_executable_bwrap_in_joined_search_path) *)
-        let dir =
-          if is_absolute dir then dir else join cwd_canonical dir
+  match path_env with
+  | None -> None
+  | Some path_env ->
+      let cwd_canonical = try Unix.realpath cwd with _ -> cwd in
+      let cwd_is_root = cwd_canonical = "/" in
+      let dirs = String.split_on_char ':' path_env in
+      (* Let which resolve explicit program paths (more than one
+         component) and expand ~/bin search entries. *)
+      let program_is_explicit =
+        let parts =
+          String.split_on_char '/' program
+          |> List.filter (fun part -> part <> "" && part <> ".")
         in
-        let candidate = join dir program in
-        if not (is_executable_file candidate) then search rest
-        else
-          let canonical =
-            try Unix.realpath candidate with _ -> candidate
-          in
-          if
-            (not cwd_is_root) && path_starts_with canonical cwd_canonical
-          then search rest
-          else if
-            candidate_agent_modifiable ~writable_roots ~full_disk_write
-              canonical
-          then search rest
-          else Some canonical
-  in
-  search dirs
+        is_absolute program || List.length parts > 1
+        || (String.length program > 2 && String.sub program 0 2 = "./")
+        || (String.length program > 3 && String.sub program 0 3 = "../")
+      in
+      let expand_search_dir dir =
+        if dir = "~" || (String.length dir > 1 && dir.[0] = '~' && dir.[1] = '/')
+        then maybe_expand_home_directory dir
+        else dir
+      in
+      let rec search = function
+        | [] -> None
+        | dir :: rest ->
+            let candidate =
+              if program_is_explicit then
+                if is_absolute program then program
+                else join cwd_canonical program
+              else
+                let dir = if dir = "" then "." else expand_search_dir dir in
+                let dir =
+                  if is_absolute dir then dir else join cwd_canonical dir
+                in
+                join dir program
+            in
+            if not (is_executable_file candidate) then
+              if program_is_explicit then None else search rest
+            else if
+              (not (is_absolute candidate))
+              || path_is_replaceable_agent ~writable_roots ~full_disk_write
+                   candidate
+            then
+              if program_is_explicit then None else search rest
+            else
+              let file_name =
+                match List.rev (String.split_on_char '/' candidate) with
+                | name :: _ -> name
+                | [] -> candidate
+              in
+              let parent =
+                match String.rindex_opt candidate '/' with
+                | Some 0 -> "/"
+                | Some i -> String.sub candidate 0 i
+                | None -> "."
+              in
+              let resolved_parent =
+                try Some (Unix.realpath parent) with _ -> None
+              in
+              (match resolved_parent with
+               | None -> if program_is_explicit then None else search rest
+               | Some resolved_parent ->
+                   let resolved_alias = join resolved_parent file_name in
+                   let canonical =
+                     try Unix.realpath candidate with _ -> candidate
+                   in
+                   if
+                     ((not cwd_is_root)
+                      && path_starts_with resolved_alias cwd_canonical)
+                     || file_is_writable_agent ~writable_roots
+                          ~full_disk_write resolved_alias
+                     || path_is_replaceable_agent ~writable_roots
+                          ~full_disk_write resolved_alias
+                     || ((not cwd_is_root)
+                         && path_starts_with canonical cwd_canonical)
+                     || file_is_writable_agent ~writable_roots
+                          ~full_disk_write canonical
+                     || path_is_replaceable_agent ~writable_roots
+                          ~full_disk_write canonical
+                     || (program = system_bwrap_program
+                         && current_user_can_modify canonical
+                         && bwrap_in_checkout canonical)
+                   then
+                     if program_is_explicit then None else search rest
+                   else Some canonical)
+      in
+      search dirs
 
 (* Unrestricted-policy convenience used before a policy is resolved
    (launcher probing): selection without agent-modifiable rejection

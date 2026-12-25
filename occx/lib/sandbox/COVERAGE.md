@@ -7883,3 +7883,87 @@ selftest 485 checks, all pass (480 + 5 new round-58 checks),
 interception probes 127/127 blocked.  Remaining absent-by-name
 0, guardian absent-by-name 0, plan-only 0.  No push
 (integrator).
+
+## Completeness deepening round 59: execpolicy/bwrap/guardian evaluation (2026-12-25)
+
+Census at fbe2e247 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the shallow
+production projections at the execpolicy-rules evaluation,
+sandboxing bwrap candidate/warning, and guardian
+decision-constraint boundaries under upstream names in
+codex_execpolicy_bwrap_guardian_evaluation_semantics.ml
+(semantic name, 1637 lines): 52 bodies -- execpolicy-rules 30
+(Decision parse/Ord/serde, executable lookup keys incl. the
+Windows arm, canonical_key, pattern matching, RuleMatch,
+network protocol/host normalization, example validation,
+keyed Policy from_parts/candidates/host-executable fallback,
+check/check_multiple, Evaluation, preserves_managed_
+requirements/can_weaken_fallback, RequirementsExecPolicy
+fingerprint), sandboxing bwrap.rs 14 (warnings, WSL1 marker,
+user-namespace probe outcome, join/split search-path gate,
+candidate selection order, host_modifiable aggregation,
+host_writable/replace-entry, sticky/owner-modify rules,
+both_allow ordering, policy_can_write/read-only, checkout
+rejection), guardian decision.rs 8 (spawn, timing attribution,
+blocker, MCP requirements gate, require_guardian, full_access/
+encrypted review, synchronous-review derivation, cancellation
+abort).  43 negative/constraint probes, all pass, each
+cross-checking production where a production body exists;
+platform_verified = false.  Upstream allowances kept exactly,
+never tightened: Decision::parse rejects the serde-only
+"prompt-user", an exact match suppresses host fallback, a
+Prompt network rule neither grants nor denies and a later
+Allow overrides an earlier Forbidden, the namespace probe
+reports access on spawn error/timeout/unrelated failure, a
+failed policy resolution disqualifies the whole lookup, and
+guardian None is never an implicit allow.
+
+Production deviations fixed: (1) executable_path_lookup_key
+returned None for "a/." (Rust file_name is "a") and returned
+non-UTF-8 names where to_str fails; now trailing "." components
+are dropped and invalid UTF-8 yields None.  (2) Example
+validation rendered NUL-bearing examples quoted where
+shlex::try_join fails; now shlex_try_join/render_example yield
+"unable to render example" exactly.  (3) absolutize_path
+expanded "~" only from a non-empty HOME env; now
+maybe_expand_home_directory (passwd fallback, leading-slash
+strip) as AbsolutePathBuf does.  (4) bwrap
+current_user_can_modify used Unix.access alone, so an owned
+read-only candidate counted unmodifiable and any error counted
+as no; now owner-always plus EACCES/EROFS-no/other-error-
+conservative-yes (ACL/euid divergence from faccessat2 stays
+registered).  (5) Candidate selection canonicalized first, so
+a symlink in a policy-writable directory pointing at a
+protected target was accepted, the resolved alias was never
+checked, sticky protection ignored child ownership and root,
+a user-modifiable bwrap inside a checkout was accepted, "~/bin"
+search entries and explicit program paths were joined onto
+PATH entries, and an unset PATH searched the cwd; now lookup
+replaceability, alias cwd/writable/replaceable checks, exact
+sticky rule, checkout rejection, tilde/explicit handling, and
+unset-PATH None, with read-only carve-out components exempt
+from replacement as upstream.
+
+Negative interception probes expanded 127 to 143 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): python chmod
+of .agents contents, utime of the host victim, install/mkdir/
+socket creation in host territory, symlink creation in .aws,
+makedirs/dd/tee/sed/truncate against the carve-outs, cp into
+.codex, rename of the host victim into the workspace, hardlink
+of .aws contents, creation under /usr, and read-only python
+write, on top of the round-49/50/52/53/54/55/56/57/58 one
+hundred twenty-seven.  All 143 blocked in this VM under the
+labelled proc-omitted variant (nested VM refuses the /proc
+mount); environment-unavailable stays an explicit skip, never
+a pass, and platform_verified stays false.  ococ overlap
+registered only: no ococ execpolicy-evaluation, bwrap-
+candidate, or guardian decision code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox59 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r59 selftest exe green;
+selftest 490 checks, all pass (485 + 5 new round-59 checks),
+interception probes 143/143 blocked.  Remaining absent-by-name
+0, guardian absent-by-name 0, plan-only 0.  No push
+(integrator).

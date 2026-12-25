@@ -137,28 +137,56 @@ let decision_parse raw =
 
 let executable_lookup_key raw = raw
 
-(* Path::file_name: trailing separators are ignored; root, ".",
-   and ".." have no file name. *)
-let executable_path_lookup_key path =
-  let trimmed =
-    let rec strip s =
-      if String.length s > 1 && s.[String.length s - 1] = '/' then
-        strip (String.sub s 0 (String.length s - 1))
-      else s
-    in
-    strip path
+(* Path::file_name + OsStr::to_str: trailing separators and
+   trailing "." components are ignored ("a/." names "a"), root,
+   ".", "..", and a final ".." component have no file name, and
+   a non-UTF-8 file name yields None. *)
+let is_valid_utf8 s =
+  let n = String.length s in
+  let cont i = i < n && Char.code s.[i] land 0xC0 = 0x80 in
+  let rec go i =
+    if i >= n then true
+    else
+      let c = Char.code s.[i] in
+      if c < 0x80 then go (i + 1)
+      else if c >= 0xC2 && c <= 0xDF then cont (i + 1) && go (i + 2)
+      else if c = 0xE0 then
+        i + 1 < n && Char.code s.[i + 1] >= 0xA0 && Char.code s.[i + 1] <= 0xBF
+        && cont (i + 2) && go (i + 3)
+      else if (c >= 0xE1 && c <= 0xEC) || c = 0xEE || c = 0xEF then
+        cont (i + 1) && cont (i + 2) && go (i + 3)
+      else if c = 0xED then
+        i + 1 < n && Char.code s.[i + 1] >= 0x80 && Char.code s.[i + 1] <= 0x9F
+        && cont (i + 2) && go (i + 3)
+      else if c = 0xF0 then
+        i + 1 < n && Char.code s.[i + 1] >= 0x90 && Char.code s.[i + 1] <= 0xBF
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c >= 0xF1 && c <= 0xF3 then
+        cont (i + 1) && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c = 0xF4 then
+        i + 1 < n && Char.code s.[i + 1] >= 0x80 && Char.code s.[i + 1] <= 0x8F
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else false
   in
-  if trimmed = "" || trimmed = "/" || trimmed = "." || trimmed = ".." then
-    None
-  else
-    let name =
-      match String.rindex_opt trimmed '/' with
-      | Some i ->
-          String.sub trimmed (i + 1) (String.length trimmed - i - 1)
-      | None -> trimmed
-    in
-    if name = "" || name = "." || name = ".." then None
-    else Some (executable_lookup_key name)
+  go 0
+
+let executable_path_lookup_key path =
+  let parts =
+    String.split_on_char '/' path |> List.filter (fun part -> part <> "")
+  in
+  let rec drop_trailing_curdir = function
+    | [] -> []
+    | [ "." ] -> []
+    | part :: rest -> (
+        match drop_trailing_curdir rest with
+        | [] when part = "." -> []
+        | rest -> part :: rest)
+  in
+  match List.rev (drop_trailing_curdir parts) with
+  | [] | ".." :: _ -> None
+  | name :: _ ->
+      if is_valid_utf8 name then Some (executable_lookup_key name)
+      else None
 
 (* ---- rule.rs ---- *)
 
@@ -703,26 +731,43 @@ let rule_match_debug = function
       Printf.sprintf "HeuristicsRuleMatch { command: %s, decision: %s }"
         (debug_string_list command) (decision_debug decision)
 
-(* shlex::try_join approximation for example rendering. *)
+(* shlex::try_join for example rendering: a NUL byte in any
+   argument is the only failure; callers render that as
+   "unable to render example" (rule.rs). *)
+let shlex_try_join args =
+  if List.exists (fun arg -> String.contains arg '\000') args then None
+  else
+    let needs_quote s =
+      s = ""
+      || String.exists
+           (fun c ->
+             not
+               ((c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || String.contains "_@%+=:,./-" c))
+           s
+    in
+    Some
+      (String.concat " "
+         (List.map
+            (fun s ->
+              if needs_quote s then
+                "'"
+                ^ String.concat "'\\''" (String.split_on_char '\'' s)
+                ^ "'"
+              else s)
+            args))
+
 let shlex_join args =
-  let needs_quote s =
-    s = ""
-    || String.exists
-         (fun c ->
-           not
-             ((c >= 'a' && c <= 'z')
-              || (c >= 'A' && c <= 'Z')
-              || (c >= '0' && c <= '9')
-              || String.contains "_@%+=:,./-" c))
-         s
-  in
-  String.concat " "
-    (List.map
-       (fun s ->
-         if needs_quote s then
-           "'" ^ String.concat "'\\''" (String.split_on_char '\'' s) ^ "'"
-         else s)
-       args)
+  match shlex_try_join args with
+  | Some rendered -> rendered
+  | None -> String.concat " " args
+
+let render_example args =
+  match shlex_try_join args with
+  | Some rendered -> rendered
+  | None -> "unable to render example"
 
 (* ---- policy.rs ---- *)
 
@@ -846,18 +891,7 @@ let match_exact_rules policy cmd =
    upstream, so /usr/bin/../bin/git and ./git name the same
    resolved program as their normalized spellings. *)
 let absolutize_path raw =
-  let expanded =
-    if raw = "~" || (String.length raw >= 2 && String.sub raw 0 2 = "~/")
-    then
-      match Sys.getenv_opt "HOME" with
-      | Some home when home <> "" ->
-          if raw = "~" then home
-          else
-            home
-            ^ String.sub raw 1 (String.length raw - 1)
-      | _ -> raw
-    else raw
-  in
+  let expanded = Codex_sandbox_policy.maybe_expand_home_directory raw in
   let absolute =
     if Codex_sandbox_policy.is_absolute expanded then expanded
     else
@@ -973,7 +1007,7 @@ let validate_match_examples policy rules matches =
     Error
       (Example_did_not_match
          { rules = List.map prefix_rule_debug rules;
-           examples = List.map shlex_join unmatched;
+           examples = List.map render_example unmatched;
            location = None })
 
 let validate_not_match_examples policy not_matches =
@@ -990,7 +1024,7 @@ let validate_not_match_examples policy not_matches =
             Error
               (Example_did_match
                  { rule = rule_match_debug rule;
-                   example = shlex_join example;
+                   example = render_example example;
                    location = None }))
   in
   go not_matches

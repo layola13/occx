@@ -16305,7 +16305,7 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
   check "interception probes not platform verified round49"
     (not Codex_sandbox_negative_interception_probes.platform_verified
-     && List.length suite49.probes = 127
+     && List.length suite49.probes = 143
         || suite49.variant
            = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16328,7 +16328,7 @@ let () =
      && not Sc.platform_verified);
   check "sandbox negative interception probes expanded round50"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 127
+     && List.length suite49.probes = 143
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16377,7 +16377,7 @@ let () =
      && not Pa.platform_verified);
   check "sandbox negative interception probes expanded round52"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 127
+     && List.length suite49.probes = 143
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16415,7 +16415,7 @@ let () =
         = Some "v");
   check "sandbox negative interception probes expanded round53"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 127
+     && List.length suite49.probes = 143
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16452,7 +16452,7 @@ let () =
      = (Some [], true, Some [ "/w" ], [ "/dr" ], [ "/dw" ]));
   check "sandbox negative interception probes expanded round54"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 127
+     && List.length suite49.probes = 143
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16502,7 +16502,7 @@ let () =
              [ [ "git" ] ]));
   check "sandbox negative interception probes expanded round55"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 127
+     && List.length suite49.probes = 143
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16538,7 +16538,7 @@ let () =
              "https://999.999.999.999"));
   check "sandbox negative interception probes expanded round56"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 127
+     && List.length suite49.probes = 143
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16588,7 +16588,7 @@ let () =
      = [ "approved"; "approved_for_session"; "abort" ]);
   check "sandbox negative interception probes expanded round57"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 127
+     && List.length suite49.probes = 143
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16620,7 +16620,40 @@ let () =
         = Ok "10.0.0.1:*");
   check "sandbox negative interception probes expanded round58"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 127
+     && List.length suite49.probes = 143
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+
+  (* --- round59 execpolicy/bwrap/guardian evaluation boundary --- *)
+  let module Eb = Codex_execpolicy_bwrap_guardian_evaluation_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Eb.probe_passed then
+        Printf.printf "  execpolicy-bwrap-guardian probe FAILED: %s\n"
+          probe.Eb.probe_name)
+    Eb.negative_probes;
+  check "execpolicy bwrap guardian evaluation negative probes round59"
+    (List.for_all (fun probe -> probe.Eb.probe_passed) Eb.negative_probes
+     && Eb.negative_probes_pass);
+  check "execpolicy bwrap guardian evaluation counts round59"
+    (Eb.deepened_count = 52
+     && List.length Eb.negative_probes = 43
+     && not Eb.platform_verified);
+  check "execpolicy file-name and shlex nul round59"
+    (Codex_execpolicy.executable_path_lookup_key "a/." = Some "a"
+     && Codex_execpolicy.executable_path_lookup_key "/usr/bin/\xffgit" = None
+     && Codex_execpolicy.shlex_try_join [ "git\000x" ] = None
+     && Codex_execpolicy.render_example [ "git\000x" ]
+        = "unable to render example");
+  check "bwrap explicit program candidate round59"
+    (Codex_bwrap.find_executable_in_path_for_policy
+       ~path_env:"/nonexistent-occx-59" ~program:"/bin/true" ~cwd:"/"
+       ~writable_roots:(Some []) ~full_disk_write:false ()
+     <> None
+     && Codex_bwrap.current_user_can_modify "/nonexistent-occx-59/bwrap");
+  check "sandbox negative interception probes expanded round59"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     && List.length suite49.probes = 143
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
