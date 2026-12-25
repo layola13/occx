@@ -7006,3 +7006,77 @@ selftest +11 body checks (569 total).  ococ overlap
 registered only (mini/tui_input/tui_dialog/tui_notty
 shapes named in module headers); no replacement.
 Only occx/lib/tui/ files changed.
+
+### Attribute-occurrence round one (tui line, 2026-12-25)
+
+Completeness deepening round thirty-nine.  Residual
+re-verified at zero first: all 20 transcription residual
+registry modules have empty entries, the registry summary
+pins hold (25,710 declarations = 12,060 name-present
+before + 13,650 body-implemented + 0 residual, snapshots/
+assets 1,789), and an independent re-scan under the same
+definition (fn/struct/enum/trait/type/const/static/mod at
+line start, pub/async/unsafe/const prefixes) recounts
+exactly 25,710 over 1,529 .rs files (the two extern fn
+lines fall outside the prefix definition).  Next uncensused layer opened: attribute
+occurrences, which the declaration scan never counted
+(cfg gating, derive trait sets, serde directives, path
+redirects, default variants, error/debug formats,
+must_use, lint allow/expect, test-harness flavours).
+Counting definition: a #[...] or #![...] at line start
+after whitespace, plus the four inline variant-field
+attributes (two #[from], two #[cfg_attr(..)] in
+ui_tree.rs); one comment mention of #[path] in
+custom_terminal.rs is excluded; a multi-line attribute
+counts once at its head line, whitespace-collapsed.
+Census: 11,877 occurrences (139 inner) -- test 4,225,
+tokio::test 3,182, cfg 1,786, derive 1,430, path 583,
+serde 169, cfg_attr 131, allow 77, default 62, error 51,
+inline 42, strum 26, serial 26, expect 20, clap 18,
+ignore 10, debug/arg/should_panic 6 each, must_use 5,
+repr 3, rustfmt::skip/from/recursion_limit/deny/link 2
+each, serial_test::serial/track_caller/command 1 each.
+Raw occurrences: test-harness attributes and cfg(test)/
+path test-module gates on already-embodied test scenarios
+are included with no equivalent deduction, so the
+residual is an occurrence remainder, not a claim those
+tests are unimplemented.  Production-semantic eligible
+occurrences (non-test file, non-harness head, not a pure
+test gate) number 2,675.
+
+First chunk embodied: the first 350 production-semantic
+occurrences in path order (activation_key_guard.rs
+derive .. app_event.rs; derive 227, cfg 69, path 14,
+default 10, allow 9, error 5, debug 3, expect 3,
+cfg_attr 3, serde 3, must_use 2, rustfmt::skip 2) in
+codex_attribute_activation_to_app_event_surface (622
+lines), with an executable effect classifier (cfg gate,
+cfg_attr gate, derive trait list, serde directives, path
+redirect, default variant, error/debug format, must_use,
+allow/expect lint, rustfmt skip), a cfg expression
+evaluator (all/any/not over bare flags and key = "value"
+facts, unknown names false), top-level directive
+splitting, and the chunk's ten #[default] variants pinned
+in source order (Queued, Relevance, Project, Unknown,
+Idle, Conversation, Chooser, Idle, Open,
+UserRequested) -- occx previously had no explicit
+default constructor for several of these enums.  The
+remaining 11,527 occurrences are registered verbatim
+(source, line, head, full attribute, target line) in
+eight codex_attribute_residual_* modules (each
+<= 2000 lines), summarised with live entry-count pins in
+codex_attribute_census_registry.  Remaining
+production-semantic eligible: 2,325 of 2,675.
+
+Production deviation fixed: Codex_async_question_state
+.trim trimmed ASCII space/tab/newline/CR only -- it now
+follows Rust str::trim (Unicode White_Space) via
+Codex_markdown_table_render.trim_whitespace, matching
+both call sites (async-question notification title in
+chatwidget/questions.rs and PowerShell stderr in
+app/history_ui.rs open_desktop_thread_url), so NBSP /
+ideographic-space padding is removed exactly as
+upstream.  selftest +2 checks (attribute surface pin,
+attribute census pins; 571 total).  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.

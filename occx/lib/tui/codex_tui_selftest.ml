@@ -4673,4 +4673,9 @@ let () =
      && M.thread_goal_title_export_verification_warnings_pin);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
+  check "attribute activation app surface"
+    Codex_attribute_activation_to_app_event_surface
+    .attribute_activation_app_pin;
+  check "attribute census registry pins"
+    Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

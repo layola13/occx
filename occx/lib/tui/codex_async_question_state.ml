@@ -335,15 +335,12 @@ let truncate_text text max_graphemes =
     String.concat ""
       (List.map snd (take max_graphemes cps))
 
-let trim text =
-  let is_space c =
-    c = ' ' || c = '\t' || c = '\n' || c = '\r'
-  in
-  let n = String.length text in
-  let lo = ref 0 and hi = ref (n - 1) in
-  while !lo < n && is_space text.[!lo] do incr lo done;
-  while !hi >= !lo && is_space text.[!hi] do decr hi done;
-  if !hi < !lo then "" else String.sub text !lo (!hi - !lo + 1)
+(* Rust str::trim: Unicode White_Space both ends (the
+   async-question title trim in chatwidget/questions.rs
+   and the PowerShell stderr trim in app/history_ui.rs
+   both use it); ASCII-only trimming kept NBSP and
+   ideographic-space padding upstream removes. *)
+let trim = Codex_markdown_table_render.trim_whitespace
 
 let add_async_questions editor queue ~message_id questions
     ~push =
