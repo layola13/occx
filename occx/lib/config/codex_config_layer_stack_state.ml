@@ -1013,13 +1013,56 @@ let probe_windows_system_config_namespace ~config_toml_exists
 
 (* ---------- codex_home_symlink.rs ---------- *)
 
-(* allowed_symlinked_codex_home: opt-in comes only from the plain
-   user layer (profile = None); the CODEX_HOME alias is preserved
-   only when it is absolute, non-empty and canonicalizes to the
-   already-resolved home.  Env/canonicalize injected for testability;
-   [from_env] reads the real environment like upstream. *)
-let allowed_symlinked_codex_home_with ~stack ~codex_home ~env_codex_home
-    ~canonicalize =
+(* allowed_symlinked_codex_home: opt-in comes only from the first
+   enabled plain user layer (profile = None) low-to-high; a missing
+   or non-bool key there ends the lookup even if a later layer sets
+   it.  The CODEX_HOME alias goes through
+   AbsolutePathBuf::from_absolute_path (round 52: the old version
+   required a leading '/' and returned the raw spelling, so a
+   relative, "~"-prefixed or unnormalized alias that canonicalizes
+   to the resolved home was dropped or kept unnormalized):
+   "~"/"~/..." expands against the home directory, a relative path
+   absolutizes against the cwd, and "." / ".." / duplicate and
+   trailing separators normalize away before canonicalize compares
+   against the already-resolved home.  Env/cwd/home/canonicalize
+   are injected facts; the Windows drive/UNC arms stay platform
+   capture behind the supplied-facts path modules. *)
+let symlink_alias_normalize path =
+  let segments =
+    List.fold_left
+      (fun acc segment ->
+        match segment with
+        | "" | "." -> acc
+        | ".." -> ( match acc with [] -> [] | _ :: rest -> rest)
+        | segment -> segment :: acc)
+      [] (String.split_on_char '/' path)
+  in
+  "/" ^ String.concat "/" (List.rev segments)
+
+let symlink_alias_from_absolute_path ~cwd ~home_dir path =
+  let expanded =
+    match home_dir with
+    | Some home when path = "~" -> home
+    | Some home
+      when String.length path >= 2 && path.[0] = '~' && path.[1] = '/' ->
+        let rest = String.sub path 2 (String.length path - 2) in
+        let rec strip i =
+          if i < String.length rest && rest.[i] = '/' then strip (i + 1)
+          else String.sub rest i (String.length rest - i)
+        in
+        let rest = strip 0 in
+        if rest = "" then home else home ^ "/" ^ rest
+    | _ -> path
+  in
+  if expanded <> "" && expanded.[0] = '/' then
+    Some (symlink_alias_normalize expanded)
+  else
+    match cwd with
+    | Some cwd -> Some (symlink_alias_normalize (cwd ^ "/" ^ expanded))
+    | None -> None
+
+let allowed_symlinked_codex_home_with_facts ~stack ~codex_home
+    ~env_codex_home ~cwd ~home_dir ~canonicalize =
   let user_layer =
     List.find_opt
       (fun entry ->
@@ -1035,14 +1078,28 @@ let allowed_symlinked_codex_home_with ~stack ~codex_home ~env_codex_home
       | Some (T.Boolean true) ->
           let alias =
             match env_codex_home with
-            | Some path
-              when path <> "" && String.length path > 0 && path.[0] = '/'
-                   && canonicalize path = Some codex_home ->
-                Some path
+            | Some path when path <> "" -> (
+                match
+                  symlink_alias_from_absolute_path ~cwd ~home_dir path
+                with
+                | Some alias when canonicalize alias = Some codex_home ->
+                    Some alias
+                | _ -> None)
             | _ -> None
           in
           Some (Option.value alias ~default:codex_home)
       | _ -> None)
+
+let allowed_symlinked_codex_home_with ~stack ~codex_home ~env_codex_home
+    ~canonicalize =
+  allowed_symlinked_codex_home_with_facts ~stack ~codex_home
+    ~env_codex_home
+    ~cwd:(try Some (Sys.getcwd ()) with _ -> None)
+    ~home_dir:
+      (match Sys.getenv_opt "HOME" with
+      | Some "" -> None
+      | home -> home)
+    ~canonicalize
 
 let allowed_symlinked_codex_home ~stack ~codex_home =
   allowed_symlinked_codex_home_with ~stack ~codex_home

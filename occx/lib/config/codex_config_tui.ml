@@ -496,7 +496,7 @@ let validate_workspace_announcements announcements =
   let rec go index seen = function
     | [] -> Ok ()
     | announcement :: rest ->
-        if String.trim announcement.id = "" || List.mem announcement.id seen
+        if trim_white_space announcement.id = "" || List.mem announcement.id seen
         then
           Error
             (Printf.sprintf
@@ -515,7 +515,7 @@ let validate_workspace_announcements announcements =
               (fun (_field, text, max_chars) ->
                 match text with
                 | Some text ->
-                    String.trim text = "" || char_count text > max_chars
+                    trim_white_space text = "" || char_count text > max_chars
                 | None -> false)
               fields
           in

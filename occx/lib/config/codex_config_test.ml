@@ -10482,5 +10482,364 @@ all "inv" (fun src -> err src = gateway_err)
           (parse_exn "project_root_markers = [\".git\", 1]\n")
         = Error "project_root_markers must be an array of strings");
 
+
+  (* ---- round 52: auth policy + announcements + tui gates +
+     codex-home symlink exact ---- *)
+  check "managed auth policy exact"
+    (let pol methods workspaces =
+       {
+         Ext.allowed_login_methods = methods;
+         Ext.allowed_chatgpt_workspaces = workspaces;
+       }
+     in
+     let allowed policy forced forced_ws =
+       Ext.allowed_login_methods policy ~forced_login_method:forced
+         ~forced_workspaces:forced_ws
+     in
+     let allows policy method_ forced forced_ws =
+       Ext.allows_login_method policy ~method_
+         ~forced_login_method:forced ~forced_workspaces:forced_ws
+     in
+     let default = pol None None in
+     (* fixed [api; chatgpt] order, duplicates in the allowlist
+        do not duplicate the result *)
+     allowed default None None = [ "api"; "chatgpt" ]
+     && allowed (pol (Some [ "chatgpt"; "api" ]) None) None None
+        = [ "api"; "chatgpt" ]
+     && allowed (pol (Some [ "api"; "api" ]) None) None None = [ "api" ]
+     && allowed (pol (Some []) None) None None = []
+     && allowed (pol (Some [ "chatgpt" ]) None) None None = [ "chatgpt" ]
+     (* forced method intersects, never widens *)
+     && allowed default (Some "api") None = [ "api" ]
+     && allowed default (Some "chatgpt") None = [ "chatgpt" ]
+     && allowed (pol (Some [ "chatgpt" ]) None) (Some "api") None = []
+     && not (allows default "chatgpt" (Some "api") None)
+     && allows default "api" (Some "api") None
+     (* workspace gate applies to chatgpt only; Some [] differs
+        from None on either side *)
+     && allowed (pol None (Some [])) None None = [ "api" ]
+     && allowed (pol None (Some [ "ws" ])) None None
+        = [ "api"; "chatgpt" ]
+     && allowed default None (Some []) = [ "api" ]
+     && allowed default None (Some [ "ws" ]) = [ "api"; "chatgpt" ]
+     && allowed (pol None (Some [ "a" ])) None (Some [ "b" ]) = [ "api" ]
+     && allows (pol None (Some [])) "api" None None
+     (* effective workspaces: intersection keeps forced order and
+        duplicates; one-sided lists pass through verbatim *)
+     && Ext.effective_chatgpt_workspaces (pol None (Some [ "a"; "b" ]))
+          (Some [ "b"; "a"; "b" ])
+        = Some [ "b"; "a"; "b" ]
+     && Ext.effective_chatgpt_workspaces default (Some [ "x"; "x" ])
+        = Some [ "x"; "x" ]
+     && Ext.effective_chatgpt_workspaces (pol None (Some [ "y"; "y" ]))
+          None
+        = Some [ "y"; "y" ]
+     && Ext.effective_chatgpt_workspaces default None = None
+     && Ext.effective_chatgpt_workspaces (pol None (Some [ "ws" ]))
+          (Some [ "Ws" ])
+        = Some []
+     (* no trimming inside the policy itself: an empty-string or
+        space workspace is still a workspace *)
+     && allowed (pol None (Some [ "" ])) None (Some [ "" ])
+        = [ "api"; "chatgpt" ]
+     && Ext.effective_chatgpt_workspaces (pol None (Some [ " " ]))
+          (Some [ " " ])
+        = Some [ " " ]
+     (* managed_auth_policy construction: workspace trim is Rust
+        Unicode trim, blank entries drop, absent stays None while
+        present-empty stays Some [] *)
+     && (let req raw =
+           {
+             (Req.empty_requirements ~source:Req.Unknown) with
+             Req.raw = parse_exn raw;
+           }
+         in
+         let policy =
+           Req.managed_auth_policy
+             (req
+                "allowed_login_methods = [\"chatgpt\", \"chatgpt\"]\n\
+                 allowed_chatgpt_workspaces = [\"\xc2\xa0ws1\xe3\x80\x80\", \
+                 \"\xc2\xa0\", \" ws2 \", \"\"]\n")
+         in
+         policy.Req.allowed_login_methods = Some [ "chatgpt"; "chatgpt" ]
+         && policy.Req.allowed_chatgpt_workspaces = Some [ "ws1"; "ws2" ]
+         && (Req.managed_auth_policy (req ""))
+              .Req.allowed_chatgpt_workspaces
+            = None
+         && (Req.managed_auth_policy
+               (req "allowed_chatgpt_workspaces = []\n"))
+              .Req.allowed_chatgpt_workspaces
+            = Some []));
+
+  check "workspace announcements + tui gates exact"
+    (let repeat n s = String.concat "" (List.init n (fun _ -> s)) in
+     let ann id message title button_label =
+       { Tui.id; Tui.message; Tui.title; Tui.button_label }
+     in
+     let validate = Tui.validate_workspace_announcements in
+     validate [] = Ok ()
+     && validate [ ann "a" "Notice" None None ] = Ok ()
+     (* chars() counts code points: 500 two-byte and astral and
+        combining-sequence arms sit exactly on the boundary *)
+     && validate [ ann "a" (repeat 500 "\xc3\xa9") None None ] = Ok ()
+     && validate [ ann "a" (repeat 501 "\xc3\xa9") None None ]
+        = Error
+            "workspace_announcements[0].message must be nonblank and \
+             at most 500 characters"
+     && validate
+          [ ann "a" "Notice" (Some (repeat 100 "\xf0\x9d\x84\x9e")) None ]
+        = Ok ()
+     && validate
+          [ ann "a" "Notice" None (Some (repeat 101 "\xf0\x9d\x84\x9e")) ]
+        = Error
+            "workspace_announcements[0].button_label must be nonblank \
+             and at most 100 characters"
+     && validate [ ann "a" (repeat 250 "e\xcc\x81") None None ] = Ok ()
+     && validate [ ann "a" (repeat 251 "e\xcc\x81") None None ]
+        = Error
+            "workspace_announcements[0].message must be nonblank and \
+             at most 500 characters"
+     (* blank is Unicode White_Space trim; ZWSP / BOM are content *)
+     && validate [ ann "\xc2\xa0" "Notice" None None ]
+        = Error "workspace_announcements[0].id must be nonblank and unique"
+     && validate [ ann "a" "\xe3\x80\x80" None None ]
+        = Error
+            "workspace_announcements[0].message must be nonblank and \
+             at most 500 characters"
+     && validate [ ann "\xe2\x80\x8b" "\xef\xbb\xbf" None None ] = Ok ()
+     && validate [ ann "a" "Notice" (Some "") None ]
+        = Error
+            "workspace_announcements[0].title must be nonblank and at \
+             most 100 characters"
+     (* uniqueness is exact-string: case and padding differ *)
+     && validate
+          [ ann "a" "First" None None; ann "a" "Second" None None ]
+        = Error "workspace_announcements[1].id must be nonblank and unique"
+     && validate
+          [ ann "a" "First" None None; ann " a " "Second" None None;
+            ann "A" "Third" None None ]
+        = Ok ()
+     (* field order inside the validation loop: id, then message,
+        title, button_label; duplicate beats its own blank message *)
+     && validate [ ann " " " " (Some " ") (Some " ") ]
+        = Error "workspace_announcements[0].id must be nonblank and unique"
+     && validate [ ann "a" " " (Some " ") (Some " ") ]
+        = Error
+            "workspace_announcements[0].message must be nonblank and \
+             at most 500 characters"
+     && validate [ ann "a" "Notice" (Some " ") (Some " ") ]
+        = Error
+            "workspace_announcements[0].title must be nonblank and at \
+             most 100 characters"
+     && validate
+          [ ann "a" "First" None None; ann "a" " " None None ]
+        = Error "workspace_announcements[1].id must be nonblank and unique"
+     (* requirements validator: the whole vec deserializes before
+        any semantic validation, structural errors in document
+        order, unknown keys ignored *)
+     && (let req_validate src =
+           match T.get "workspace_announcements" (parse_exn src) with
+           | Some value -> Req.validate_workspace_announcements value
+           | None -> Error "absent"
+         in
+         req_validate
+           "workspace_announcements = [{ id = ' ', message = 'x' }, \
+            'nope']\n"
+         = Error
+             "workspace_announcements[1] must be a table with id and \
+              message"
+         && req_validate
+              "workspace_announcements = [{ id = 'a', message = ' ', \
+               title = 1 }]\n"
+            = Error "workspace_announcements[0].title must be a string"
+         && req_validate
+              "workspace_announcements = [{ title = 1, id = 2, \
+               message = 'x' }]\n"
+            = Error "workspace_announcements[0].title must be a string"
+         && req_validate
+              "workspace_announcements = [{ message = 1, id = 2 }]\n"
+            = Error "workspace_announcements[0].message must be a string"
+         && req_validate "workspace_announcements = [{}]\n"
+            = Error "workspace_announcements[0].id must be a string"
+         && req_validate
+              "workspace_announcements = [{ id = 'a', message = 'x', \
+               extra = 1 }]\n"
+            = Ok ()
+         && req_validate "workspace_announcements = []\n" = Ok ()
+         && Req.validate_workspace_announcements (T.Integer 7L)
+            = Error
+                "invalid type: integer `7`, expected a list for \
+                 `workspace_announcements`")
+     (* effects / rendering: serde(default) struct, every field
+        defaults true and flips independently; unknown keys are
+        serde-ignored (deny_unknown_fields is schemars-only) *)
+     && Tui.default_tui_effects
+        = {
+            Tui.starfield = true;
+            shimmer = true;
+            welcome = true;
+            effort = true;
+            progress = true;
+            title = true;
+          }
+     && Tui.default_tui_rendering
+        = { Tui.mermaid = true; math = true; tables = true; lists = true }
+     && Tui.decode_tui_effects (T.Table [])
+        = Tui.default_tui_effects
+     && Tui.decode_tui_effects
+          (parse_exn
+             "starfield = false\nshimmer = false\nwelcome = false\n\
+              effort = false\nprogress = false\ntitle = false\n")
+        = {
+            Tui.starfield = false;
+            shimmer = false;
+            welcome = false;
+            effort = false;
+            progress = false;
+            title = false;
+          }
+     && Tui.decode_tui_rendering
+          (parse_exn "mermaid = false\ntables = false\n")
+        = { Tui.mermaid = false; math = true; tables = false; lists = true }
+     && (let decode src =
+           match T.parse src with
+           | Ok v -> Ty.decode v
+           | Error e -> Error { Ty.path = []; message = e.message }
+         in
+         let err_path src =
+           match decode src with
+           | Error e -> Some (e.Ty.path, e.Ty.message)
+           | Ok _ -> None
+         in
+         let ok src = match decode src with Ok _ -> true | Error _ -> false in
+         ok "[tui.effects]\nunknown_effect = true\n"
+         && ok "[tui.rendering]\nunknown_renderer = false\n"
+         && err_path "[tui]\neffects = \"x\"\n"
+            = Some
+                ( [ "tui"; "effects" ],
+                  "invalid type: string \"x\", expected struct TuiEffects" )
+         && err_path "[tui.rendering]\nmath = 1\n"
+            = Some
+                ( [ "tui"; "rendering"; "math" ],
+                  "invalid type: integer `1`, expected a boolean" )
+         (* mouse scroll: integer speeds deserialize as f64, the
+            custom finite-positive wording beats the type wording
+            for inf/nan, a string is a plain f64 type error *)
+         && ok "[tui]\nmouse_scroll_speed = 2\n"
+         && ok "[tui]\nmouse_scroll_speed = 0.5\n"
+         && err_path "[tui]\nmouse_scroll_speed = 0\n"
+            = Some
+                ( [ "tui"; "mouse_scroll_speed" ],
+                  "tui.mouse_scroll_speed must be a finite positive \
+                   number" )
+         && err_path "[tui]\nmouse_scroll_speed = inf\n"
+            = Some
+                ( [ "tui"; "mouse_scroll_speed" ],
+                  "tui.mouse_scroll_speed must be a finite positive \
+                   number" )
+         && err_path "[tui]\nmouse_scroll_speed = nan\n"
+            = Some
+                ( [ "tui"; "mouse_scroll_speed" ],
+                  "tui.mouse_scroll_speed must be a finite positive \
+                   number" )
+         && err_path "[tui]\nmouse_scroll_speed = \"fast\"\n"
+            = Some
+                ( [ "tui"; "mouse_scroll_speed" ],
+                  "invalid type: string \"fast\", expected f64" ))
+     && Tui.validate_mouse_scroll_speed (Some 5e-324) = Ok (Some 5e-324)
+     && Tui.validate_mouse_scroll_speed (Some (-0.0))
+        = Error "tui.mouse_scroll_speed must be a finite positive number");
+
+  check "allowed symlinked codex home exact"
+    (let user ?profile src =
+       State.layer_entry
+         (LayerSource.User { file = "/u/config.toml"; profile })
+         (parse_exn src)
+     in
+     let stack layers =
+       { State.layers; State.user_config_generation = 0L }
+     in
+     let resolve layers env ?(cwd = Some "/work/proj")
+         ?(home = Some "/home/u") ?(canon = fun _ -> Some "/real/home") () =
+       State.allowed_symlinked_codex_home_with_facts ~stack:(stack layers)
+         ~codex_home:"/real/home" ~env_codex_home:env ~cwd ~home_dir:home
+         ~canonicalize:canon
+     in
+     let on = [ user "allow_symlinked_codex_home = true\n" ] in
+     (* opt-in source: only the first enabled plain user layer *)
+     resolve [] (Some "/alias/home") () = None
+     && resolve
+          [ State.layer_entry
+              (LayerSource.Project { dot_codex_folder = "/p/.codex" })
+              (parse_exn "allow_symlinked_codex_home = true\n") ]
+          (Some "/alias/home") ()
+        = None
+     && resolve
+          [ user ~profile:"work" "allow_symlinked_codex_home = true\n" ]
+          (Some "/alias/home") ()
+        = None
+     && resolve [ user "allow_symlinked_codex_home = false\n" ]
+          (Some "/alias/home") ()
+        = None
+     && resolve
+          [ user "model = \"x\"\n";
+            user "allow_symlinked_codex_home = true\n" ]
+          (Some "/alias/home") ()
+        = None
+     && resolve
+          [ State.layer_entry_disabled
+              (LayerSource.User { file = "/u/config.toml"; profile = None })
+              (parse_exn "allow_symlinked_codex_home = true\n")
+              "untrusted";
+            user "allow_symlinked_codex_home = false\n" ]
+          (Some "/alias/home") ()
+        = None
+     && resolve
+          [ State.layer_entry_disabled
+              (LayerSource.User { file = "/u/config.toml"; profile = None })
+              (parse_exn "allow_symlinked_codex_home = false\n")
+              "untrusted";
+            user "allow_symlinked_codex_home = true\n" ]
+          (Some "/alias/home") ()
+        = Some "/alias/home"
+     && resolve [ user "allow_symlinked_codex_home = \"true\"\n" ]
+          (Some "/alias/home") ()
+        = None
+     && resolve [ user "allow_symlinked_codex_home = 1\n" ]
+          (Some "/alias/home") ()
+        = None
+     && resolve [ user "[nested]\nallow_symlinked_codex_home = true\n" ]
+          (Some "/alias/home") ()
+        = None
+     (* alias fallback: no env, empty env, canonical mismatch or
+        failure all keep the resolved home *)
+     && resolve on None () = Some "/real/home"
+     && resolve on (Some "") () = Some "/real/home"
+     && resolve on (Some "/alias/home") ~canon:(fun _ -> Some "/elsewhere")
+          ()
+        = Some "/real/home"
+     && resolve on (Some "/alias/home") ~canon:(fun _ -> None) ()
+        = Some "/real/home"
+     && resolve on (Some "/alias/home") () = Some "/alias/home"
+     (* from_absolute_path normalization before canonicalize *)
+     && resolve on (Some "/alias//./sub/../home/") () = Some "/alias/home"
+     && resolve on (Some "/../alias/home") () = Some "/alias/home"
+     && resolve on (Some "/") ~canon:(fun _ -> Some "/real/home") ()
+        = Some "/"
+     (* relative aliases absolutize against the cwd; without a cwd
+        they drop, absolute aliases do not need one *)
+     && resolve on (Some "link/home") () = Some "/work/proj/link/home"
+     && resolve on (Some "../home") () = Some "/work/home"
+     && resolve on (Some "link/home") ~cwd:None () = Some "/real/home"
+     && resolve on (Some "/alias/home") ~cwd:None () = Some "/alias/home"
+     (* "~" expansion: bare and "~/..." only, extra slashes fold,
+        "~user" and a missing home stay literal-relative *)
+     && resolve on (Some "~/link") () = Some "/home/u/link"
+     && resolve on (Some "~") () = Some "/home/u"
+     && resolve on (Some "~//link") () = Some "/home/u/link"
+     && resolve on (Some "~other/link") () = Some "/work/proj/~other/link"
+     && resolve on (Some "~/link") ~home:None ()
+        = Some "/work/proj/~/link");
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

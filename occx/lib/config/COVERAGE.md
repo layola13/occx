@@ -8598,3 +8598,87 @@ grapheme-extend and general-category tables are Unicode
 15.1.0 while the Rust std tables track their own Unicode
 versions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 52 (2026-12-25)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(276 total).  No new file.
+
+Cluster: auth_policy + workspace_announcements + tui
+effects/rendering/mouse_scroll + codex_home_symlink
+(config/src/auth_policy.rs, workspace_announcements.rs incl.
+the config_requirements_tests rejects arm, tui_effects.rs,
+tui_rendering.rs, tui_mouse_scroll.rs, codex_home_symlink.rs
+over utils/absolute-path from_absolute_path; previously shape
+pins).  Exact pins in three new checks (~85 assertion arms:
+allowed-login-methods fixed [api; chatgpt] order with allowlist
+duplicates/reversal, forced-method intersection, workspace gate
+chatgpt-only, Some [] vs None on both sides, effective-workspace
+intersection order/duplicates/case, empty-string workspace,
+managed_auth_policy construction trim/drop/absent-vs-empty;
+announcement char-count code-point boundaries at 500/501 and
+100/101 (two-byte, astral, combining), Unicode-blank vs
+ZWSP/BOM content, exact-string uniqueness, field-order arms,
+two-phase structural-then-semantic validation with document
+order and unknown-key ignore; effects/rendering all-true
+defaults, independent flips, unknown-key serde ignore,
+struct/bool type errors, mouse-scroll integer-as-f64,
+inf/nan custom wording, string f64 error, denormal and -0.0;
+symlink opt-in only from the first enabled plain user layer,
+disabled/profile/project/non-bool/nested arms, alias fallback
+arms, absolutize normalization, relative-against-cwd, cwd-less
+arms, "~" expansion arms incl. "~user" literal).
+
+Production fixes from the deepened pins:
+- Announcement blank checks (tui + requirements) and
+  managed_auth_policy workspace trimming used ASCII String.trim;
+  Rust str::trim is Unicode White_Space, so NBSP/ideographic
+  padding survived and an NBSP-only workspace passed the
+  non-empty filter.  A strict-UTF-8 White_Space trim now serves
+  the requirements module (copy-style, over the unicode property
+  tables; it precedes the tui/fingerprint trims in dune order).
+- The requirements announcement validator interleaved structural
+  and semantic checks per entry; upstream deserializes the whole
+  Vec first, so a later entry's type error (and a mistyped title)
+  precedes an early entry's blank id/message.  Validation is now
+  two-phase, structural errors in document order.
+- allowed_symlinked_codex_home required a leading '/' and
+  returned the raw CODEX_HOME spelling; upstream runs it through
+  AbsolutePathBuf::from_absolute_path, so relative and
+  "~"-prefixed aliases absolutize and "." / ".." / duplicate or
+  trailing separators normalize before the canonicalize compare.
+  A facts-injected variant carries cwd/home; the existing entry
+  points keep their signatures.
+
+ococ overlap registration (registration only, no linking):
+ococ has no managed auth policy, workspace announcements, TUI
+effects/rendering gates or symlinked-home opt-in; its platform
+path helpers carry opencode XDG semantics.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 276, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: duplicate keys in a programmatically built
+announcement table are not modeled as serde duplicate-field
+errors; the symlink alias Windows drive/UNC arms and the
+dirs::home_dir passwd fallback stay platform capture behind
+injected facts; decode_tui_effects/rendering remain lenient
+post-validation extractors (typed decode owns the serde type
+errors); State.canonical_json/origins legacy bodies still
+diverge from the precise fingerprint bodies pending the
+integrator swap registered in round 18; the datetime Unexpected
+spelling follows the config-decode convention rather than a
+verified toml-crate probe; Windows-convention deny_read
+resolution stays with the supplied-facts modules; Windows WTF-8
+OsStr Debug (unpaired surrogates) is platform capture; the
+grapheme-extend and general-category tables are Unicode 15.1.0
+while the Rust std tables track their own Unicode versions;
+async transport / OAuth session manager / production-loader
+timing stay with their owning tracks.

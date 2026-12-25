@@ -47,6 +47,45 @@
 module T = Codex_toml
 module Ty = Codex_config_toml_types
 
+(* Rust str::trim strips the Unicode White_Space property, not
+   just the ASCII whitespace OCaml String.trim knows (round 52:
+   an NBSP-padded workspace id / announcement id kept its
+   padding, and an NBSP-only workspace survived the non-empty
+   filter).  Strict UTF-8 decoding via Codex_toml.utf8_decode_at:
+   overlong / surrogate sequences are not code points and never
+   trim.  Copy-style: this module precedes the tui / fingerprint
+   modules that carry the same trim in dune order. *)
+let rust_trim s =
+  let n = String.length s in
+  let is_ws cp =
+    Codex_config_unicode.property_matches "White_Space" cp
+  in
+  let start = ref 0 in
+  let rec advance () =
+    if !start < n then
+      match T.utf8_decode_at s !start with
+      | Some (width, cp) when is_ws cp ->
+          start := !start + width;
+          advance ()
+      | _ -> ()
+  in
+  advance ();
+  let stop = ref n in
+  let rec retreat () =
+    let i = ref (!stop - 1) in
+    while !i > !start && Char.code s.[!i] land 0xc0 = 0x80 do
+      decr i
+    done;
+    if !i >= !start then
+      match T.utf8_decode_at s !i with
+      | Some (width, cp) when !i + width = !stop && is_ws cp ->
+          stop := !i;
+          retreat ()
+      | _ -> ()
+  in
+  if !stop > !start then retreat ();
+  if !stop <= !start then "" else String.sub s !start (!stop - !start)
+
 (* ---------- RequirementSource ---------- *)
 
 type requirement_source =
@@ -639,7 +678,7 @@ let managed_auth_policy req =
       Option.map
         (fun xs ->
           xs
-          |> List.map String.trim
+          |> List.map rust_trim
           |> List.filter (fun s -> s <> ""))
         (string_list_of (T.get "allowed_chatgpt_workspaces" req.raw));
   }
@@ -3203,7 +3242,7 @@ let string_list_of_value = function
       else None
   | _ -> None
 
-let blank s = String.trim s = ""
+let blank s = rust_trim s = ""
 
 (* Canonical field names; serde aliases: features = feature_requirements,
    network_proxy / experimental_network = network. *)
@@ -3372,73 +3411,100 @@ let validate_enum_field context allowed = function
         (String.concat ", " (List.map (fun a -> "`" ^ a ^ "`") allowed))
         v
 
+(* workspace_announcements.rs deserialize: the whole
+   Vec<WorkspaceAnnouncementToml> deserializes first (structural
+   errors in document order, missing id before missing message),
+   and only then does the nonblank/unique/length validation loop
+   run in index order (round 52: the interleaved version reported
+   an early entry's blank id ahead of a later entry's type error,
+   and a blank message ahead of a mistyped title).  Unknown keys
+   are ignored by serde here (visible only to strict-config). *)
 let validate_workspace_announcements value =
   match value with
   | T.Array items ->
+      let structural index item =
+        if not (is_table item) then
+          err
+            "workspace_announcements[%d] must be a table with id and \
+             message"
+            index
+        else
+          let rec fields = function
+            | [] -> Ok ()
+            | (key, v) :: rest ->
+                if
+                  List.mem key
+                    [ "id"; "message"; "title"; "button_label" ]
+                  && string_of_value v = None
+                then
+                  err "workspace_announcements[%d].%s must be a string"
+                    index key
+                else fields rest
+          in
+          let* () = fields (entries_of item) in
+          if get "id" item = None then
+            err "workspace_announcements[%d].id must be a string" index
+          else if get "message" item = None then
+            err "workspace_announcements[%d].message must be a string"
+              index
+          else Ok ()
+      in
+      let rec phase1 index = function
+        | [] -> Ok ()
+        | item :: rest ->
+            let* () = structural index item in
+            phase1 (index + 1) rest
+      in
+      let* () = phase1 0 items in
       let rec go index ids = function
         | [] -> Ok ()
         | item :: rest ->
-            if not (is_table item) then
+            let id =
+              Option.value
+                (Option.bind (get "id" item) string_of_value)
+                ~default:""
+            in
+            let message =
+              Option.value
+                (Option.bind (get "message" item) string_of_value)
+                ~default:""
+            in
+            if blank id || List.mem id ids then
               err
-                "workspace_announcements[%d] must be a table with id and \
-                 message"
+                "workspace_announcements[%d].id must be nonblank and \
+                 unique"
                 index
             else
-              let id = Option.bind (get "id" item) string_of_value in
-              let message =
-                Option.bind (get "message" item) string_of_value
+              let check_label field max_chars text =
+                match text with
+                | None -> Ok ()
+                | Some text ->
+                    if
+                      blank text
+                      || announcement_char_count text > max_chars
+                    then
+                      err
+                        "workspace_announcements[%d].%s must be \
+                         nonblank and at most %d characters"
+                        index field max_chars
+                    else Ok ()
               in
-              (match (id, message) with
-              | None, _ ->
-                  err "workspace_announcements[%d].id must be a string" index
-              | _, None ->
-                  err "workspace_announcements[%d].message must be a string"
-                    index
-              | Some id, Some message ->
-                  if blank id || List.mem id ids then
-                    err
-                      "workspace_announcements[%d].id must be nonblank and \
-                       unique"
-                      index
-                  else
-                    let check_label field max_chars text =
-                      match text with
-                      | None -> Ok ()
-                      | Some text ->
-                          if
-                            blank text
-                            || announcement_char_count text > max_chars
-                          then
-                            err
-                              "workspace_announcements[%d].%s must be \
-                               nonblank and at most %d characters"
-                              index field max_chars
-                          else Ok ()
-                    in
-                    let label field =
-                      match get field item with
-                      | None -> Ok None
-                      | Some (T.String s) -> Ok (Some s)
-                      | Some _ ->
-                          err
-                            "workspace_announcements[%d].%s must be a string"
-                            index field
-                    in
-                    let* () =
-                      check_label "message" max_announcement_message_chars
-                        (Some message)
-                    in
-                    let* title = label "title" in
-                    let* () =
-                      check_label "title" max_announcement_label_chars
-                        title
-                    in
-                    let* button = label "button_label" in
-                    let* () =
-                      check_label "button_label"
-                        max_announcement_label_chars button
-                    in
-                    go (index + 1) (id :: ids) rest)
+              let label field =
+                Option.bind (get field item) string_of_value
+              in
+              let* () =
+                check_label "message" max_announcement_message_chars
+                  (Some message)
+              in
+              let* () =
+                check_label "title" max_announcement_label_chars
+                  (label "title")
+              in
+              let* () =
+                check_label "button_label" max_announcement_label_chars
+                  (label "button_label")
+              in
+              go (index + 1) (id :: ids) rest
       in
       go 0 [] items
   | v -> invalid_type v "a list" "workspace_announcements"
