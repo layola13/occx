@@ -6713,3 +6713,67 @@ guardian-context 1 (preparation/transcript/window pool_mut),
 network-proxy 5, linux-sandbox 9, sandboxing 5,
 execpolicy-rules 6, bwrap build 2, mxc 2; next sweep
 linux-sandbox + sandboxing cluster.  No push (integrator).
+
+## Completeness deepening round 42: guardian policy/evidence/checkpoint (2026-12-25)
+
+Census at 365ba11b vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  A non-test function-name sweep over every
+guardian surface (guardian-context, ext/guardian-reviewer,
+ext/guardian-v2, ext/guardian-v3, core/src/guardian,
+core/src/context/guardian_*, guardian_review.rs) found only 13
+absent-by-name bodies of 826, concentrated in small
+guardian-adjacent files earlier rounds named only through injected
+callbacks; deepened that whole cluster, 52 bodies semantic 1:1 in
+codex_guardian_policy_evidence_checkpoint_semantics.ml (1,357
+lines, semantic name, <= 2,000): config guardian 4
+(GuardianPolicyLoader new/resolve {legacy scope translation,
+catalog precedence over legacy gate, CUA allowance revocation
+without node-repl requirement}, disables_all_guardian_scoring,
+constrain_guardian_policy {allowlist without model metadata,
+model-required preserves computer-use only when initial CUA
+allowed}), config guardian_policy 4 (copy_guardian_requirements
+four+four fields, snapshot from_requirements, fallback layer
+new/project {table keeps only policy, scalar passes, omitted
+absent}), core config guardian_policy 5 (requires_trusted_
+guardian_template, allows_guardian_threshold, apply_guardian_
+policy order, resolve_guardian_policy_text managed-over-fallback,
+resolve_guardian_reviewer) + config/mod helpers 2 (normalize
+Unicode trim), auto_review_required_for_model provider-alias
+rule, FeatureToml enabled, protocol agent_path 11 (root/morpheus/
+from_string/name/join/resolve + validators verbatim), root_handoff
+7 (handoffs {preceding user order gate, MCP metadata short-circuit,
+namespace gate, recorded nested calls raw-only}, boundaries
+descendant rule, recipient/native name/exact/argument,
+guardian_mcp_handoff opt-in/native-disabled arms) +
+code_mode_name_for_tool_name + recipient matches, root evidence 6
+(Debug non-exhaustive, project root rejection, capture root-only +
+sequence-before-capture + runtime stamp, local snapshot handoff
+gate, capture_root skills-after-freeze, RootCapture project
+missing-instructions/selection rehash), host AgentGuardianContext
+trait surface 1, session checkpoint 3 (trusted-reviewer none,
+v2-only root version, fork history order), analytics guardian_v2
+serde 4 (untagged kind flattened, null options, declaration
+order), codex-api parse_guardian_assessment 1 (malformed/empty
+unavailable).  Verified GuardianModelPolicy algebra reused from
+codex_guardian_session.  Production deviation fixed in
+codex_guardian_attached_recorded_config_semantics.ml: trim_is_empty
+used OCaml String.trim (space/tab/CR/LF) where Rust str::trim is
+Unicode White_Space, so U+000B/U+00A0/U+3000-only call ids and root
+messages passed the nonempty guard; now UTF-8 White_Space decode.
+Host effects (constraint validator, requirements conversion,
+layer-stack apply/read, history clone/candidates/authorization/
+skills, DefaultHasher, rollout payloads) enter as injected
+fields/callbacks; no platform arms, platform_verified = false.
+Approximations in module header (opaque projections, list sets,
+OCaml int, ordered-assoc Value).  ococ overlap registered only:
+no ococ guardian policy/evidence code.  Build: TMPDIR=
+~/workspace/.tmp-cache/sandbox42 dune build -j2 --build-dir
+~/workspace/.build-sandbox-r42 selftest exe green (toolchain
+vanished, dpkg lock held by another restore; debs extracted to
+sandbox42 cache and used in place); selftest 423 checks, all pass
+(420 + 3 new).  Remaining absent-by-name: guardian 2 (both
+review_session *_for_test helpers), guardian-context 1
+(pool_mut), network-proxy 5, linux-sandbox 9, sandboxing 5,
+execpolicy-rules 6, bwrap build 2, mxc 2; next sweep
+linux-sandbox + sandboxing cluster.  No push (integrator).

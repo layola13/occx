@@ -68,7 +68,45 @@ let codex_error_to_string = function
 (* Winner of a biased select!, already resolved in biased order. *)
 type 'a race = Race_cancelled | Race_deadline | Race_ready of 'a
 
-let trim_is_empty s = String.trim s = ""
+(* Rust str::trim is Unicode White_Space, not OCaml String.trim
+   (space/tab/CR/LF only): a call id or root message made solely of
+   e.g. U+000B, U+00A0 or U+3000 is empty upstream.  Round 42 fix. *)
+let trim_is_empty s =
+  let is_whitespace cp =
+    (cp >= 0x09 && cp <= 0x0D) || cp = 0x20 || cp = 0x85 || cp = 0xA0
+    || cp = 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp = 0x2028
+    || cp = 0x2029 || cp = 0x202F || cp = 0x205F || cp = 0x3000
+  in
+  let n = String.length s in
+  let byte i = Char.code s.[i] in
+  let cont i = i < n && byte i land 0xC0 = 0x80 in
+  let rec go i =
+    if i >= n then true
+    else
+      let b = byte i in
+      if b < 0x80 then is_whitespace b && go (i + 1)
+      else if b >= 0xC2 && b <= 0xDF && cont (i + 1) then
+        is_whitespace (((b land 0x1F) lsl 6) lor (byte (i + 1) land 0x3F))
+        && go (i + 2)
+      else if b >= 0xE0 && b <= 0xEF && cont (i + 1) && cont (i + 2) then
+        is_whitespace
+          (((b land 0x0F) lsl 12)
+           lor ((byte (i + 1) land 0x3F) lsl 6)
+           lor (byte (i + 2) land 0x3F))
+        && go (i + 3)
+      else if
+        b >= 0xF0 && b <= 0xF4 && cont (i + 1) && cont (i + 2)
+        && cont (i + 3)
+      then
+        is_whitespace
+          (((b land 0x07) lsl 18)
+           lor ((byte (i + 1) land 0x3F) lsl 12)
+           lor ((byte (i + 2) land 0x3F) lsl 6)
+           lor (byte (i + 3) land 0x3F))
+        && go (i + 4)
+      else false
+  in
+  go 0
 
 (* ---- review_session_context.rs ---- *)
 

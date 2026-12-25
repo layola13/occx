@@ -14866,6 +14866,348 @@ let () =
      && not (A.assistant_fits 3_569 0)
      && A.answer_fits 3_600 && not (A.answer_fits 0));
 
+  check "guardian policy loader round42"
+    (let module A = Codex_guardian_policy_evidence_checkpoint_semantics in
+     let module S = Codex_guardian_session in
+     let requirements allowed required =
+       { A.req_approvals_reviewer =
+           { A.constrained_value = A.Reviewer_user;
+             constrained_can_set =
+               (fun reviewer ->
+                 if List.mem reviewer allowed then Ok ()
+                 else Error "not allowed") };
+         req_auto_review_required_models = required;
+         req_guardian_policy_config_source = None;
+         req_guardian_extra_policy_source = None }
+     in
+     let open_req =
+       requirements [ A.Reviewer_user; A.Reviewer_auto_review ] None
+     in
+     (* Legacy computer-use-only default, feature gate on. *)
+     let loader =
+       A.guardian_policy_loader_new (Some (A.Feature_enabled true))
+     in
+     let policy = A.guardian_policy_loader_resolve loader None open_req in
+     policy.S.computer_use = Some S.Review_adaptive
+     && policy.S.shell = Some S.Review_synchronous
+     && policy.S.other_tools = S.Review_synchronous
+     && policy.S.unscored_action = S.Unscored_ignore
+     && policy.S.initial_cua_call = Some true
+     && policy.S.sandboxed_exec_commands = Some false
+     (* No catalog + node-repl not required: CUA allowance revoked. *)
+     && (let model =
+           { A.model_slug = "m"; model_guardian = None;
+             model_node_repl_auto_review_required = false }
+         in
+         let policy =
+           A.guardian_policy_loader_resolve loader (Some model) open_req
+         in
+         policy.S.computer_use = Some S.Review_synchronous
+         && policy.S.initial_cua_call = Some false
+         && policy.S.unscored_action = S.Unscored_invalidate_score
+         && not (S.scoring_enabled policy))
+     (* Explicit catalog bypasses the legacy feature gate. *)
+     && (let catalog =
+           { S.guardian_model_policy_default with
+             S.computer_use = Some S.Review_adaptive;
+             shell = Some S.Review_disabled }
+         in
+         let loader =
+           A.guardian_policy_loader_new (Some (A.Feature_enabled false))
+         in
+         let model =
+           { A.model_slug = "m"; model_guardian = Some catalog;
+             model_node_repl_auto_review_required = false }
+         in
+         A.guardian_policy_loader_resolve loader (Some model) open_req
+         = catalog)
+     (* Reviewer allowlist with a single entry disables all scoring;
+        provider-alias model requirement preserves CUA mode only. *)
+     && A.disables_all_guardian_scoring
+          (requirements [ A.Reviewer_user ] None)
+     && A.auto_review_required_for_model
+          (requirements [ A.Reviewer_user; A.Reviewer_auto_review ]
+             (Some [ "protected-model" ]))
+          "provider/protected-model"
+     && not
+          (A.auto_review_required_for_model
+             (requirements [ A.Reviewer_user; A.Reviewer_auto_review ]
+                (Some [ "protected-model" ]))
+             "a/b/protected-model")
+     && (let loader =
+           A.guardian_policy_loader_new
+             (Some
+                (A.Feature_config
+                   { A.cfg_enabled = Some true;
+                     cfg_review_scope =
+                       Some
+                         { A.scope_computer_use_only = Some false;
+                           scope_sandboxed_exec_commands = Some true } }))
+         in
+         let req =
+           requirements [ A.Reviewer_user; A.Reviewer_auto_review ]
+             (Some [ "protected-model" ])
+         in
+         let policy =
+           A.guardian_policy_loader_resolve loader None req
+         in
+         policy.S.shell = Some S.Review_adaptive
+         && policy.S.unscored_action = S.Unscored_age_score
+         && policy.S.sandboxed_exec_commands = Some true
+         && (let constrained =
+               A.constrain_guardian_policy req policy
+                 (Some "provider/protected-model")
+             in
+             constrained.S.computer_use = Some S.Review_synchronous
+             && constrained.S.shell = Some S.Review_synchronous
+             && constrained.S.other_tools = S.Review_synchronous))
+     (* Fallback projection: table keeps only policy, scalar passes. *)
+     && A.guardian_fallback_layer_project ~source:"user"
+          (A.Toml_table
+             [ ("auto_review",
+                A.Toml_table
+                  [ ("policy", A.Toml_string "p");
+                    ("timeout_ms", A.Toml_integer 5) ]) ])
+        = Some
+            { A.fallback_source = "user";
+              fallback_value =
+                A.Toml_table [ ("policy", A.Toml_string "p") ] }
+     && A.guardian_fallback_layer_project ~source:"user"
+          (A.Toml_table [ ("auto_review", A.Toml_string "x") ])
+        = Some
+            { A.fallback_source = "user";
+              fallback_value = A.Toml_string "x" }
+     && A.guardian_fallback_layer_project ~source:"user"
+          (A.Toml_table [])
+        = None
+     (* Policy text: managed wins, Unicode-trimmed, extra separate. *)
+     && A.resolve_guardian_policy_text
+          { A.config_requirements_toml_default with
+            A.toml_guardian_policy_config = Some "  managed  ";
+            toml_guardian_extra_policy = Some "\227\128\128extra\227\128\128" }
+          (Some { A.auto_review_policy = Some "fallback" })
+        = (Some "managed", Some "extra")
+     && A.resolve_guardian_policy_text
+          A.config_requirements_toml_default
+          (Some { A.auto_review_policy = Some " fallback " })
+        = (Some "fallback", None));
+
+  check "guardian root evidence handoff round42"
+    (let module A = Codex_guardian_policy_evidence_checkpoint_semantics in
+     let envelope ?(inherited = false) ?order ?mcp ?call ?executed ()
+         : A.handoff_envelope =
+       { A.envelope_inherited_user_message = inherited;
+         envelope_user_input_order = order;
+         envelope_mcp_handoff = mcp;
+         envelope_function_call = call;
+         envelope_executed_calls = executed }
+     in
+     let parse text =
+       if text = "spawn" then
+         Ok (A.Json_object [ ("task_name", A.Json_string "worker") ])
+       else if text = "send" then
+         Ok
+           (A.Json_object
+              [ ("target", A.Json_string "/root/worker/child") ])
+       else Error "bad json"
+     in
+     let history =
+       [ (* No preceding user order yet: not recorded. *)
+         envelope ~call:("spawn_agent", None, "spawn") ();
+         envelope ~order:3 ();
+         envelope ~call:("spawn_agent", Some "collaboration", "spawn") ();
+         envelope ~order:7 ~inherited:true ();
+         envelope ~call:("collaboration.send_message", None, "send") ();
+         (* MCP metadata short-circuits the envelope. *)
+         envelope ~mcp:(Some "/root/other")
+           ~call:("spawn_agent", None, "spawn") ();
+         envelope
+           ~executed:
+             [ { A.executed_name = "collaboration__followup_task";
+                 executed_raw_args =
+                   Some
+                     (A.Json_object
+                        [ ("target", A.Json_string "worker") ]) };
+               { A.executed_name = "spawn_agent";
+                 executed_raw_args = None } ]
+           () ]
+     in
+     let found =
+       A.handoffs history None ~parse_arguments:parse
+         ~is_default_namespace:(fun _ _ -> false)
+     in
+     List.map
+       (fun h -> (h.A.handoff_recipient, h.A.handoff_boundary))
+       found
+     = [ ("/root/worker", A.Order_local 3);
+         ("/root/worker/child", A.Order_local 3);
+         ("/root/other", A.Order_local 3);
+         ("/root/worker", A.Order_local 3) ]
+     && A.handoff_boundaries found "/root/worker/child"
+        = [ A.Order_local 3; A.Order_local 3; A.Order_local 3 ]
+     && A.handoff_boundaries found "/root/worker2" = []
+     (* AgentPath validation wording. *)
+     && A.agent_path_resolve "/root" "BadName"
+        = Error
+            "agent_name must use only lowercase letters, digits, and \
+             underscores"
+     && A.agent_path_from_string "/not-root"
+        = Error
+            "absolute agent paths must start with `/root` or be \
+             `/morpheus`"
+     && A.agent_path_name "/morpheus" = "morpheus"
+     (* Evidence projection: root worker rejected, missing root
+        instructions mark retained context incomplete, selection
+        rehashes the revision. *)
+     && (let capture =
+           { A.capture_history_reset_version = 2;
+             capture_authorization_version =
+               { A.auth_root_runtime_id = Some "rt";
+                 auth_retained_context_complete = true;
+                 auth_payload = "" };
+             capture_root_review_revision = 10;
+             capture_trusted_skill_paths = [ "/skills/a" ];
+             capture_fixed =
+               { A.candidates_latest_user_turn_id = Some "t1";
+                 candidates_payload = "fixed" };
+             capture_handoffs = found }
+         in
+         let evidence =
+           { A.evidence_sequence = 5;
+             evidence_root_thread_id = "root-thread";
+             evidence_capture = capture;
+             evidence_elastic =
+               { A.candidates_latest_user_turn_id = None;
+                 candidates_payload = "elastic" } }
+         in
+         A.guardian_root_evidence_debug evidence
+         = "GuardianRootEvidence { root_thread_id: root-thread, \
+            sequence: 5, .. }"
+         && Result.is_error
+              (A.guardian_root_evidence_project evidence "/root"
+                 ~prepare_fixed:(fun ~fixed:_ ~boundaries:_ ~elastic:_ ->
+                   assert false)
+                 ~hash_revision:(fun _ _ -> 0))
+         && (match
+               A.guardian_root_evidence_project evidence "/root/worker"
+                 ~prepare_fixed:(fun ~fixed:_ ~boundaries ~elastic ->
+                   assert (List.length boundaries = 2);
+                   assert ((elastic ()).A.candidates_payload = "elastic");
+                   { A.prepared_messages = [ "m" ];
+                     prepared_missing_root_instructions = true;
+                     prepared_handoff_selection = Some "sel" })
+                 ~hash_revision:(fun revision selected ->
+                   revision + String.length selected)
+             with
+             | Ok snapshot ->
+                 snapshot.A.snapshot_review_context_revision = 13
+                 && not
+                      snapshot.A.snapshot_authorization_version
+                        .A.auth_retained_context_complete
+                 && snapshot.A.snapshot_has_request_candidates
+             | Error _ -> false)));
+
+  check "guardian checkpoint analytics assessment round42"
+    (let module A = Codex_guardian_policy_evidence_checkpoint_semantics in
+     let module B = Codex_guardian_attached_recorded_config_semantics in
+     (* Unicode trim deviation fix: U+3000 / U+000B alone are empty. *)
+     B.trim_is_empty "\227\128\128" && B.trim_is_empty "\011"
+     && B.trim_is_empty "\194\160" && not (B.trim_is_empty " x ")
+     && A.rust_trim "\227\128\128 x \194\160" = "x"
+     (* Checkpoint: trusted reviewer has none; fork order fixed. *)
+     && (let state =
+           { A.state_trusted_guardian_reviewer = true;
+             state_history_checkpoint = Some "cp";
+             state_reset_version = 4 }
+         in
+         A.guardian_history_checkpoint state = None
+         && A.guardian_history_checkpoint
+              { state with A.state_trusted_guardian_reviewer = false }
+            = Some "cp"
+         && A.guardian_root_history_version
+              ~multi_agent_version:(Some A.Multi_agent_v2)
+              ~thread_id:"t" ~reset_version:(fun () -> 4)
+            = Some ("t", 4)
+         && A.guardian_root_history_version
+              ~multi_agent_version:(Some A.Multi_agent_v1)
+              ~thread_id:"t" ~reset_version:(fun () -> assert false)
+            = None
+         && (let items =
+               A.guardian_fork_history ~state ~annotated_items:[ "i" ]
+                 ~retained_context:"rc" ~mcp_resource_origins:"origins"
+                 ~window_number:1 ~first_window_id:"w0"
+                 ~previous_window_id:None ~window_id:"w1"
+                 ~latest_token_usage_record:None
+                 ~world_state_checkpoint:(Some "ws")
+                 ~reference_context_item:None ~token_info:(Some "info")
+             in
+             match items with
+             | [ A.Rollout_compacted
+                   { compacted_message; compacted_guardian_history;
+                     compacted_window_id; _ };
+                 A.Rollout_world_state "ws";
+                 A.Rollout_token_count (Some "info") ] ->
+                 compacted_message = ""
+                 && compacted_guardian_history = None
+                 && compacted_window_id = Some "w1"
+             | _ -> false))
+     (* Analytics serde: untagged kind flattened after event fields,
+        absent options are null. *)
+     && A.json_render
+          (A.guardian_v2_event_to_json
+             { A.event_thread_id = "th"; event_turn_id = "tu";
+               event_item_id = None; event_model = Some "m";
+               event_occurred_at_ms = 42;
+               event_kind =
+                 A.Guardian_v2_classification
+                   { classification_context_mode = "sync";
+                     classification_outcome = "allow";
+                     classification_risk_level = None;
+                     classification_duration_ms = 7;
+                     classification_classifier_turn_id = Some "ct" } })
+        = "{\"thread_id\":\"th\",\"turn_id\":\"tu\",\"item_id\":null,\
+           \"model\":\"m\",\"occurred_at_ms\":42,\
+           \"guardian_context_mode\":\"sync\",\"outcome\":\"allow\",\
+           \"risk_level\":null,\"duration_ms\":7,\
+           \"classifier_turn_id\":\"ct\"}"
+     && A.json_render
+          (A.guardian_v2_event_to_json
+             { A.event_thread_id = "th"; event_turn_id = "tu";
+               event_item_id = Some "i"; event_model = None;
+               event_occurred_at_ms = 1;
+               event_kind =
+                 A.Guardian_v2_fast_decision { fast_decision = "deny" } })
+        = "{\"thread_id\":\"th\",\"turn_id\":\"tu\",\"item_id\":\"i\",\
+           \"model\":null,\"occurred_at_ms\":1,\"decision\":\"deny\"}"
+     (* codex-api assessment: malformed/empty stays unavailable. *)
+     && A.parse_guardian_assessment (Some "r1")
+          (Some
+             (A.Json_object
+                [ ( "guardian",
+                    A.Json_object
+                      [ ("item_id", A.Json_string "i1");
+                        ("requires_review", A.Json_bool false) ] ) ]))
+        = Some
+            { A.assessment_response_id = "r1";
+              assessment_item_id = "i1";
+              assessment_requires_review = false }
+     && A.parse_guardian_assessment (Some "")
+          (Some
+             (A.Json_object
+                [ ( "guardian",
+                    A.Json_object
+                      [ ("item_id", A.Json_string "i1");
+                        ("requires_review", A.Json_bool true) ] ) ]))
+        = None
+     && A.parse_guardian_assessment (Some "r1")
+          (Some
+             (A.Json_object
+                [ ( "guardian",
+                    A.Json_object
+                      [ ("item_id", A.Json_string "i1");
+                        ("requires_review", A.Json_string "no") ] ) ]))
+        = None);
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
