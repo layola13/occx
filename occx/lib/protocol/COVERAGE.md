@@ -9593,3 +9593,70 @@ exactly the deviations above; one interim run without
 TMPDIR died on the 512M /tmp tmpfs in generate-export
 checks, unrelated). Remaining primary body occurrences
 0 (unchanged).
+
+Round 56 (message / reasoning / delta / plan event
+negative probes; primary occurrence already 0,
+unchanged): 31 new adversarial probes in the new sibling
+file codex_message_event_negative_probes.ml over
+agent_message / user_message / agent_reasoning /
+agent_reasoning_raw_content /
+agent_reasoning_section_break /
+agent_message_content_delta / plan_delta /
+reasoning_content_delta / reasoning_raw_content_delta /
+plan_update, each triggered valid and adversarial through
+event_msg_of_json (main path) plus the message_event_gate
+sub-path re-exported from the binary protocol entry;
+wiring registry 11 points, every registered point has a
+caller. First run: 2,796 ok / 30 FAIL (29 probes + the
+binary-entry gate; the 2 controls passed), all real
+deviations verified against upstream protocol.rs /
+items.rs (+ display.rs StoredModeration) /
+memory_citation.rs / models.rs / user_input.rs /
+plan_tool.rs: (1) agent message fabricated empty, phase
+and delivery near-misses cleared, malformed questions /
+file_environment / memory_citation / moderation dropped
+or fabricated (item_id, environmentId, citation path,
+lineStart/lineEnd outside u32); (2) user message
+fabricated empty, client_id wrong type cleared, optional
+string-list, detail, order, local-media, audio-reference
+and text-element elements dropped, cleared or zeroed;
+(3) reasoning text fabricated empty, section-break
+defaults accepted wrong types; (4) delta identity/delta
+fabricated empty, summary/content index defaults accepted
+wrong types; (5) plan_update accepted missing plan,
+step-status near-miss degraded to pending, missing step
+fabricated, and unknown fields despite
+deny_unknown_fields (also on PlanItemArg and
+AsyncUserInputQuestion); (6) duplicate known fields let
+the first spelling win. All now strict serde-form errors
+via *_of_json_result forms in codex_protocol_types.ml
+(agent_message, user_message, agent_reasoning,
+agent_reasoning_raw_content,
+agent_reasoning_section_break, the four deltas,
+plan_update, plus nested moderation / question /
+file_environment / memory_citation / audio_reference /
+plan_item validators), wired into the ten event_msg
+arms; total decoders kept for other callers (agent/user
+total forms extracted verbatim from the arms). Controls
+pin upstream defaults: Option fields missing-as-None,
+serde(default) lists and indices, section-break
+defaults, moderation display / promptWellbeingResults as
+opaque fail-closed Values, delta content_format
+serde(skip), unknown extra fields ignored where upstream
+has no deny_unknown_fields. Registered divergence, not
+probed: MessagePhase skill / mention struct variants are
+valid upstream but the occx phase type carries only the
+three unit variants. ococ overlap registered only;
+nothing reused.
+
+Selftest round 56: TMPDIR=~/workspace/.tmp-cache/proto56
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+proto56/build occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+2,826 ok, 0 FAIL, "all self-checks passed" (+33 over the
+2,793 pre-round total: 31 probes + count pin +
+binary-entry gate; first pre-fix run 2,796 ok / 30 FAIL,
+exactly the deviations above; runs CPU-starved by
+concurrent tracks, one postfix run lost to a runtime
+restart and rerun clean). Remaining primary body
+occurrences 0 (unchanged).

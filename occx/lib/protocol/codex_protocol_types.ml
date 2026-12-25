@@ -5385,6 +5385,411 @@ let token_count_event_of_json_result j =
   Ok (info, rate_limits)
 
 
+(* Round 56 strict forms (protocol.rs message / reasoning /
+   delta / plan events): required fields and enum spellings
+   are serde-strict, upstream serde(default) fields stay
+   defaulted, Option fields follow serde (missing is None,
+   only a wrong type is an error), deny_unknown_fields
+   payloads (UpdatePlanArgs, PlanItemArg,
+   AsyncUserInputQuestion) reject unknown keys, and the
+   moderation decision keeps its fail-closed stored shape
+   (display / promptWellbeingResults are opaque Values
+   upstream, never a decode error). Total decoders below
+   fill fields only after these pass. *)
+let unknown_fields_r ctx j allowed =
+  match j with
+  | J.Object fields -> (
+      match
+        List.find_opt (fun (k, _) -> not (List.mem k allowed)) fields
+      with
+      | Some (k, _) ->
+          Error (Printf.sprintf "%s: unknown field `%s`" ctx k)
+      | None -> Ok ())
+  | _ -> Error (Printf.sprintf "%s: expected object" ctx)
+
+let req_u32_field_r ctx j key =
+  let* v = req_int64_field_r ctx j key in
+  if v < 0L || v > 4294967295L then
+    Error (Printf.sprintf "%s.%s: expected u32" ctx key)
+  else Ok v
+
+let string_elements_r ctx key xs =
+  if List.for_all (function J.String _ -> true | _ -> false) xs then Ok ()
+  else Error (Printf.sprintf "%s.%s: expected string array" ctx key)
+
+let opt_string_list_field_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Array xs) -> string_elements_r ctx key xs
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let default_string_list_field_r ctx j key =
+  match J.find key j with
+  | None -> Ok ()
+  | Some (J.Array xs) -> string_elements_r ctx key xs
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let default_detail_list_field_r ctx j key =
+  match J.find key j with
+  | None -> Ok ()
+  | Some (J.Array xs) ->
+      let rec go = function
+        | [] -> Ok ()
+        | J.Null :: rest -> go rest
+        | J.String v :: rest -> (
+            match Models.image_detail_of_string v with
+            | Some _ -> go rest
+            | None ->
+                Error
+                  (Printf.sprintf "%s.%s: unknown variant `%s`" ctx key v))
+        | _ :: _ ->
+            Error (Printf.sprintf "%s.%s: expected string or null" ctx key)
+      in
+      go xs
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let default_kind_list_field_r ctx j key of_string =
+  match J.find key j with
+  | None -> Ok ()
+  | Some (J.Array xs) ->
+      let rec go = function
+        | [] -> Ok ()
+        | J.String v :: rest -> (
+            match of_string v with
+            | Some _ -> go rest
+            | None ->
+                Error
+                  (Printf.sprintf "%s.%s: unknown variant `%s`" ctx key v))
+        | _ :: _ ->
+            Error (Printf.sprintf "%s.%s: expected string array" ctx key)
+      in
+      go xs
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let opt_typed_list_field_r ctx j key decode =
+  match J.find key j with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Array xs) ->
+      let rec go = function
+        | [] -> Ok ()
+        | x :: rest -> (
+            match decode x with Ok _ -> go rest | Error e -> Error e)
+      in
+      go xs
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let targeted_moderation_of_json_result j =
+  let ctx = "moderation" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "item_id"; "moderated"; "display"; "promptWellbeingResults" ]
+  in
+  let* _ = req_string_field_r ctx j "item_id" in
+  let* _ = req_bool_field_r ctx j "moderated" in
+  Ok ()
+
+let async_question_of_json_result j =
+  let ctx = "questions" in
+  let* () = unknown_fields_r ctx j [ "title"; "options" ] in
+  let* () = no_duplicate_fields_r ctx j [ "title"; "options" ] in
+  let* _ = req_string_field_r ctx j "title" in
+  opt_string_list_field_r ctx j "options"
+
+let message_file_environment_of_json_result j =
+  let ctx = "file_environment" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "environmentId"; "cwd"; "workspaceRoots" ]
+  in
+  let* _ = req_string_field_r ctx j "environmentId" in
+  let* _ = default_opt_string_field_r ctx j "cwd" in
+  let* _ = req_string_list_field_r ctx j "workspaceRoots" in
+  Ok ()
+
+let memory_citation_entry_of_json_result j =
+  let ctx = "memory_citation.entries" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "path"; "lineStart"; "lineEnd"; "note" ]
+  in
+  let* _ = req_string_field_r ctx j "path" in
+  let* _ = req_u32_field_r ctx j "lineStart" in
+  let* _ = req_u32_field_r ctx j "lineEnd" in
+  let* _ = req_string_field_r ctx j "note" in
+  Ok ()
+
+let memory_citation_of_json_result j =
+  let ctx = "memory_citation" in
+  let* () = no_duplicate_fields_r ctx j [ "entries"; "rolloutIds" ] in
+  let* () =
+    req_list_field_r ctx j "entries" memory_citation_entry_of_json_result
+  in
+  let* _ = req_string_list_field_r ctx j "rolloutIds" in
+  Ok ()
+
+let agent_message_event_of_json j : agent_message_event =
+  {
+    moderation =
+      P.opt_map Items.targeted_answer_moderation_of_json j "moderation";
+    message = Option.value (J.opt_string j "message") ~default:"";
+    phase =
+      (match J.opt_string j "phase" with
+       | Some s -> Models.message_phase_of_string s
+       | None -> None);
+    memory_citation = P.opt_map P.memory_citation_of_json j "memory_citation";
+    delivery =
+      (if J.opt_string j "delivery" = Some "async" then
+         Some Items.Delivery_async
+       else None);
+    questions =
+      (match J.opt_array j "questions" with
+       | None -> None
+       | Some xs ->
+           Some
+             (List.filter_map
+                (fun x ->
+                  match Items.async_user_input_question_of_json x with
+                  | Ok v -> Some v
+                  | Error _ -> None)
+                xs));
+    file_environment =
+      P.opt_map Items.message_file_environment_of_json j "file_environment";
+    extra =
+      extra_fields j
+        [
+          "moderation"; "message"; "phase"; "memory_citation"; "delivery";
+          "questions"; "file_environment";
+        ];
+  }
+
+let agent_message_event_of_json_result j =
+  let ctx = "agent_message" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [
+        "type"; "moderation"; "message"; "phase"; "memory_citation";
+        "delivery"; "questions"; "file_environment";
+      ]
+  in
+  let* () =
+    match J.find "moderation" j with
+    | None | Some J.Null -> Ok ()
+    | Some v -> targeted_moderation_of_json_result v
+  in
+  let* _ = req_string_field_r ctx j "message" in
+  let* _ =
+    default_opt_enum_field_r ctx j "phase" Models.message_phase_of_string
+  in
+  let* () =
+    match J.find "memory_citation" j with
+    | None | Some J.Null -> Ok ()
+    | Some v -> memory_citation_of_json_result v
+  in
+  let* _ =
+    default_opt_enum_field_r ctx j "delivery" (function
+      | "async" -> Some Items.Delivery_async
+      | _ -> None)
+  in
+  let* () =
+    opt_typed_list_field_r ctx j "questions" async_question_of_json_result
+  in
+  let* () =
+    match J.find "file_environment" j with
+    | None | Some J.Null -> Ok ()
+    | Some v -> message_file_environment_of_json_result v
+  in
+  Ok (agent_message_event_of_json j)
+
+let audio_reference_of_json_result j =
+  (* models.rs AudioReference is untagged: Inline
+     { audio_url } is tried before File { file_id }. *)
+  match (J.find "audio_url" j, J.find "file_id" j) with
+  | Some (J.String _), _ -> Ok ()
+  | _, Some (J.String _) -> Ok ()
+  | _ -> Error "audio_references: expected audio_url or file_id string"
+
+let user_message_event_of_json j : user_message_event =
+  let details key =
+    List.map
+      (function
+        | J.String s -> Models.image_detail_of_string s
+        | _ -> None)
+      (J.array_or j key)
+  in
+  let opt_strings key =
+    match J.opt_array j key with
+    | None -> None
+    | Some xs -> Some (List.filter_map J.as_string xs)
+  in
+  {
+    client_id = J.opt_string j "client_id";
+    message = Option.value (J.opt_string j "message") ~default:"";
+    images = opt_strings "images";
+    image_details = details "image_details";
+    file_ids = opt_strings "file_ids";
+    file_id_details = details "file_id_details";
+    image_order =
+      List.filter_map
+        (fun v ->
+          Option.bind (J.as_string v) P.user_message_image_kind_of_string)
+        (J.array_or j "image_order");
+    local_images = J.string_list j "local_images";
+    local_image_details = details "local_image_details";
+    audio = opt_strings "audio";
+    audio_references =
+      (match J.opt_array j "audio_references" with
+       | None -> None
+       | Some xs ->
+           Some
+             (List.filter_map
+                (fun x ->
+                  match Models.audio_reference_of_json x with
+                  | Ok v -> Some v
+                  | Error _ -> None)
+                xs));
+    audio_order =
+      List.filter_map
+        (fun v ->
+          Option.bind (J.as_string v) P.user_message_audio_kind_of_string)
+        (J.array_or j "audio_order");
+    local_audio = J.string_list j "local_audio";
+    text_elements =
+      List.map Models.text_element_of_json (J.array_or j "text_elements");
+    extra =
+      extra_fields j
+        [
+          "client_id"; "message"; "images"; "image_details"; "file_ids";
+          "file_id_details"; "image_order"; "local_images";
+          "local_image_details"; "audio"; "audio_references"; "audio_order";
+          "local_audio"; "text_elements";
+        ];
+  }
+
+let user_message_event_of_json_result j =
+  let ctx = "user_message" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [
+        "type"; "client_id"; "message"; "images"; "image_details";
+        "file_ids"; "file_id_details"; "image_order"; "local_images";
+        "local_image_details"; "audio"; "audio_references"; "audio_order";
+        "local_audio"; "text_elements";
+      ]
+  in
+  let* _ = default_opt_string_field_r ctx j "client_id" in
+  let* _ = req_string_field_r ctx j "message" in
+  let* () = opt_string_list_field_r ctx j "images" in
+  let* () = default_detail_list_field_r ctx j "image_details" in
+  let* () = opt_string_list_field_r ctx j "file_ids" in
+  let* () = default_detail_list_field_r ctx j "file_id_details" in
+  let* () =
+    default_kind_list_field_r ctx j "image_order"
+      P.user_message_image_kind_of_string
+  in
+  let* () = default_string_list_field_r ctx j "local_images" in
+  let* () = default_detail_list_field_r ctx j "local_image_details" in
+  let* () = opt_string_list_field_r ctx j "audio" in
+  let* () =
+    opt_typed_list_field_r ctx j "audio_references"
+      audio_reference_of_json_result
+  in
+  let* () =
+    default_kind_list_field_r ctx j "audio_order"
+      P.user_message_audio_kind_of_string
+  in
+  let* () = default_string_list_field_r ctx j "local_audio" in
+  let* () =
+    default_list_field_r ctx j "text_elements" (fun x ->
+        match Models.text_element_of_json_result x with
+        | Ok _ -> Ok ()
+        | Error e -> Error e)
+  in
+  Ok (user_message_event_of_json j)
+
+let agent_reasoning_event_of_json_result j =
+  let ctx = "agent_reasoning" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "text" ] in
+  let* text = req_string_field_r ctx j "text" in
+  Ok text
+
+let agent_reasoning_raw_content_event_of_json_result j =
+  let ctx = "agent_reasoning_raw_content" in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "text" ] in
+  let* text = req_string_field_r ctx j "text" in
+  Ok text
+
+let agent_reasoning_section_break_event_of_json_result j =
+  let ctx = "agent_reasoning_section_break" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "item_id"; "summary_index" ]
+  in
+  let* item_id = default_string_field_r ctx j "item_id" in
+  let* summary_index = default_int64_field_r ctx j "summary_index" in
+  Ok (item_id, summary_index)
+
+let delta_identity_fields_r ctx j =
+  let* _ = req_string_field_r ctx j "thread_id" in
+  let* _ = req_string_field_r ctx j "turn_id" in
+  let* _ = req_string_field_r ctx j "item_id" in
+  let* _ = req_string_field_r ctx j "delta" in
+  Ok ()
+
+let agent_message_content_delta_event_of_json_result j =
+  let ctx = "agent_message_content_delta" in
+  (* content_format is serde(skip) upstream: ignored. *)
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "thread_id"; "turn_id"; "item_id"; "delta" ]
+  in
+  let* () = delta_identity_fields_r ctx j in
+  Ok (agent_message_content_delta_event_of_json j)
+
+let plan_delta_event_of_json_result j =
+  let ctx = "plan_delta" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "thread_id"; "turn_id"; "item_id"; "delta" ]
+  in
+  let* () = delta_identity_fields_r ctx j in
+  Ok (plan_delta_event_of_json j)
+
+let reasoning_content_delta_event_of_json_result j =
+  let ctx = "reasoning_content_delta" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "thread_id"; "turn_id"; "item_id"; "delta"; "summary_index" ]
+  in
+  let* () = delta_identity_fields_r ctx j in
+  let* _ = default_int64_field_r ctx j "summary_index" in
+  Ok (reasoning_content_delta_event_of_json j)
+
+let reasoning_raw_content_delta_event_of_json_result j =
+  let ctx = "reasoning_raw_content_delta" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "thread_id"; "turn_id"; "item_id"; "delta"; "content_index" ]
+  in
+  let* () = delta_identity_fields_r ctx j in
+  let* _ = default_int64_field_r ctx j "content_index" in
+  Ok (reasoning_raw_content_delta_event_of_json j)
+
+let plan_item_arg_of_json_result j =
+  let ctx = "plan_update.plan" in
+  let* () = unknown_fields_r ctx j [ "step"; "status" ] in
+  let* () = no_duplicate_fields_r ctx j [ "step"; "status" ] in
+  let* _ = req_string_field_r ctx j "step" in
+  let* _ =
+    req_enum_field_r ctx j "status" P.step_status_of_string
+  in
+  Ok ()
+
+let plan_update_event_of_json_result j =
+  let ctx = "plan_update" in
+  let* () = unknown_fields_r ctx j [ "type"; "explanation"; "plan" ] in
+  let* () = no_duplicate_fields_r ctx j [ "type"; "explanation"; "plan" ] in
+  let* _ = default_opt_string_field_r ctx j "explanation" in
+  let* () = req_list_field_r ctx j "plan" plan_item_arg_of_json_result in
+  P.update_plan_args_of_json j
+
 let event_msg_of_json j =
   match J.opt_string j "type" with
   | Some "error" -> (
@@ -5420,114 +5825,27 @@ let event_msg_of_json j =
       match token_count_event_of_json_result j with
       | Ok (info, rate_limits) -> Ok (Token_count_event { info; rate_limits })
       | Error e -> Error e)
-  | Some "agent_message" ->
-      Ok
-        (Agent_message_event
-           {
-             moderation =
-               P.opt_map Items.targeted_answer_moderation_of_json j "moderation";
-             message = Option.value (J.opt_string j "message") ~default:"";
-             phase =
-               (match J.opt_string j "phase" with
-                | Some s -> Models.message_phase_of_string s
-                | None -> None);
-             memory_citation =
-               P.opt_map P.memory_citation_of_json j "memory_citation";
-             delivery =
-               (if J.opt_string j "delivery" = Some "async"
-                then Some Items.Delivery_async
-                else None);
-             questions =
-               (match J.opt_array j "questions" with
-                | None -> None
-                | Some xs ->
-                    Some
-                      (List.filter_map
-                         (fun x ->
-                           match Items.async_user_input_question_of_json x with
-                           | Ok v -> Some v
-                           | Error _ -> None)
-                         xs));
-             file_environment =
-               P.opt_map Items.message_file_environment_of_json j "file_environment";
-             extra =
-               extra_fields j
-                 [
-                   "moderation"; "message"; "phase"; "memory_citation";
-                   "delivery"; "questions"; "file_environment";
-                 ];
-           })
-  | Some "user_message" ->
-      let details key =
-        List.map
-          (function
-            | J.String s -> Models.image_detail_of_string s
-            | _ -> None)
-          (J.array_or j key)
-      in
-      let opt_strings key =
-        match J.opt_array j key with
-        | None -> None
-        | Some xs -> Some (List.filter_map J.as_string xs)
-      in
-      Ok
-        (User_message_event
-           {
-             client_id = J.opt_string j "client_id";
-             message = Option.value (J.opt_string j "message") ~default:"";
-             images = opt_strings "images";
-             image_details = details "image_details";
-             file_ids = opt_strings "file_ids";
-             file_id_details = details "file_id_details";
-             image_order =
-               List.filter_map
-                 (fun v ->
-                   Option.bind (J.as_string v) P.user_message_image_kind_of_string)
-                 (J.array_or j "image_order");
-             local_images = J.string_list j "local_images";
-             local_image_details = details "local_image_details";
-             audio = opt_strings "audio";
-             audio_references =
-               (match J.opt_array j "audio_references" with
-                | None -> None
-                | Some xs ->
-                    Some
-                      (List.filter_map
-                         (fun x ->
-                           match Models.audio_reference_of_json x with
-                           | Ok v -> Some v
-                           | Error _ -> None)
-                         xs));
-             audio_order =
-               List.filter_map
-                 (fun v ->
-                   Option.bind (J.as_string v) P.user_message_audio_kind_of_string)
-                 (J.array_or j "audio_order");
-             local_audio = J.string_list j "local_audio";
-             text_elements =
-               List.map Models.text_element_of_json (J.array_or j "text_elements");
-             extra =
-               extra_fields j
-                 [
-                   "client_id"; "message"; "images"; "image_details"; "file_ids";
-                   "file_id_details"; "image_order"; "local_images";
-                   "local_image_details"; "audio"; "audio_references";
-                   "audio_order"; "local_audio"; "text_elements";
-                 ];
-           })
-  | Some "agent_reasoning" ->
-      Ok (Agent_reasoning_event { text = Option.value (J.opt_string j "text") ~default:"" })
-  | Some "agent_reasoning_raw_content" ->
-      Ok
-        (Agent_reasoning_raw_content_event
-           { text = Option.value (J.opt_string j "text") ~default:"" })
-  | Some "agent_reasoning_section_break" ->
-      Ok
-        (Agent_reasoning_section_break_event
-           {
-             item_id = Option.value (J.opt_string j "item_id") ~default:"";
-             summary_index = J.int64_or j "summary_index" 0L;
-           })
+  | Some "agent_message" -> (
+      match agent_message_event_of_json_result j with
+      | Ok e -> Ok (Agent_message_event e)
+      | Error e -> Error e)
+  | Some "user_message" -> (
+      match user_message_event_of_json_result j with
+      | Ok e -> Ok (User_message_event e)
+      | Error e -> Error e)
+  | Some "agent_reasoning" -> (
+      match agent_reasoning_event_of_json_result j with
+      | Ok text -> Ok (Agent_reasoning_event { text })
+      | Error e -> Error e)
+  | Some "agent_reasoning_raw_content" -> (
+      match agent_reasoning_raw_content_event_of_json_result j with
+      | Ok text -> Ok (Agent_reasoning_raw_content_event { text })
+      | Error e -> Error e)
+  | Some "agent_reasoning_section_break" -> (
+      match agent_reasoning_section_break_event_of_json_result j with
+      | Ok (item_id, summary_index) ->
+          Ok (Agent_reasoning_section_break_event { item_id; summary_index })
+      | Error e -> Error e)
   | Some "session_configured" ->
       let session_id = Option.value (J.opt_string j "session_id") ~default:"" in
       let cwd = Option.value (J.opt_string j "cwd") ~default:"" in
@@ -5600,7 +5918,7 @@ let event_msg_of_json j =
       | Ok e -> Ok (Apply_patch_approval_request_event e)
       | Error e -> Error e)
   | Some "plan_update" -> (
-      match P.update_plan_args_of_json j with
+      match plan_update_event_of_json_result j with
       | Ok args -> Ok (Plan_update_event args)
       | Error e -> Error e)
   | Some "turn_aborted" -> (
@@ -5671,10 +5989,22 @@ let event_msg_of_json j =
       match hook_completed_event_of_json_result j with
       | Ok e -> Ok (HookCompleted_event e)
       | Error e -> Error e)
-  | Some "agent_message_content_delta" -> Ok (AgentMessageContentDelta_event (agent_message_content_delta_event_of_json j))
-  | Some "plan_delta" -> Ok (PlanDelta_event (plan_delta_event_of_json j))
-  | Some "reasoning_content_delta" -> Ok (ReasoningContentDelta_event (reasoning_content_delta_event_of_json j))
-  | Some "reasoning_raw_content_delta" -> Ok (ReasoningRawContentDelta_event (reasoning_raw_content_delta_event_of_json j))
+  | Some "agent_message_content_delta" -> (
+      match agent_message_content_delta_event_of_json_result j with
+      | Ok e -> Ok (AgentMessageContentDelta_event e)
+      | Error e -> Error e)
+  | Some "plan_delta" -> (
+      match plan_delta_event_of_json_result j with
+      | Ok e -> Ok (PlanDelta_event e)
+      | Error e -> Error e)
+  | Some "reasoning_content_delta" -> (
+      match reasoning_content_delta_event_of_json_result j with
+      | Ok e -> Ok (ReasoningContentDelta_event e)
+      | Error e -> Error e)
+  | Some "reasoning_raw_content_delta" -> (
+      match reasoning_raw_content_delta_event_of_json_result j with
+      | Ok e -> Ok (ReasoningRawContentDelta_event e)
+      | Error e -> Error e)
   | Some "collab_agent_spawn_begin" -> Ok (CollabAgentSpawnBegin_event (collab_agent_spawn_begin_event_of_json j))
   | Some "collab_agent_spawn_end" -> (
       match collab_agent_spawn_end_event_of_json_result j with

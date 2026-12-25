@@ -2082,3 +2082,7 @@ let tool_call_event_gate_entry =
 (* Turn-lifecycle event constraint gate (round 55 wiring). *)
 let turn_lifecycle_event_gate_entry =
   Codex_turn_lifecycle_event_negative_probes.turn_lifecycle_event_gate
+
+(* Message event constraint gate (round 56 wiring). *)
+let message_event_gate_entry =
+  Codex_message_event_negative_probes.message_event_gate

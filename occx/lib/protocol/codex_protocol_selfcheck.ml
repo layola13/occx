@@ -3706,6 +3706,21 @@ let () =
     Codex_protocol.Codex_turn_lifecycle_event_negative_probes.checks;
   check "turn lifecycle event negative probe count"
     (Codex_protocol.Codex_turn_lifecycle_event_negative_probes.check_count = 30);
+  List.iter
+    (fun (name, ok) -> check ("message event negative probe: " ^ name) ok)
+    Codex_protocol.Codex_message_event_negative_probes.checks;
+  check "message event negative probe count"
+    (Codex_protocol.Codex_message_event_negative_probes.check_count = 31);
+  check "binary entry message gate intercepts phase near-miss"
+    (match
+       Entry.message_event_gate_entry
+         (J.Object
+            [ ("type", J.String "agent_message");
+              ("message", J.String "hello");
+              ("phase", J.String "final_answerr") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry turn lifecycle gate intercepts abort near-miss"
     (match
        Entry.turn_lifecycle_event_gate_entry
