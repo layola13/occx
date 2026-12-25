@@ -202,7 +202,16 @@ let ask_popup ~cmd ~prefix =
   | None -> Reject
   | Some fd ->
       let write s =
-        let b = Bytes.of_string s in
+        (* The TUI leaves the tty in raw mode (OPOST/ONLCR off), so a
+           bare \n moves down without returning to column 0 and each
+           popup line stair-steps right.  Emit explicit \r\n. *)
+        let buf = Buffer.create (String.length s + 16) in
+        String.iter
+          (fun c ->
+            if c = '\n' then Buffer.add_string buf "\r\n"
+            else Buffer.add_char buf c)
+          s;
+        let b = Bytes.of_string (Buffer.contents buf) in
         ignore (Unix.write fd b 0 (Bytes.length b))
       in
       let saved = Unix.tcgetattr fd in
