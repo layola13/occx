@@ -7742,3 +7742,66 @@ one unrelated sigterm check flaked once and passed on rerun);
   full appserver selftest 1373 checks, 0 failures (dune
   -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver63).
+
+## Deepening round 65 (appserver round64 dispatch)
+
+- Platform-arm audit of the last 22 blocked census entries in
+  `codex_appserver_platform_arm_decision_semantics.ml`.  Eight
+  were not platform-gated upstream and converted to
+  consistent: startup MXC preference resolution before
+  readiness (parent + 3 cases; prefer_mxc only selects MXC
+  when local binding is allowed and the runtime is available,
+  readiness Ready exactly then, config file unchanged), setup
+  completion notification (started acknowledged first,
+  completion echoes resolved mode to the requesting
+  connection), relative-cwd rejection, non-streaming
+  windows-sandbox command/exec (cfg(not(windows)): execution
+  path with exec-failed reporting, not the streaming
+  rejection) and provisioned macOS bundle seeding
+  (cfg(unix): bundled executable selected, no
+  auto-update-version pin).  The other fourteen are genuine
+  native arms and stay blocked, decision cores transcribed
+  as negative probes with rescan criteria registered in the
+  verdict basis: windows daemon backend (4; job breakaway
+  classification and telemetry tags, residual outer job,
+  stdio handle inheritance clearing, query-only process
+  access), windows release publish/select (2; 50ms x 100
+  transient-denied retry, junction retarget with
+  permission-denied system fallback, selection confined to
+  releases/), windows console exit (1; exit delivered with
+  outputDrainTimedOut before console close), macOS managed
+  preferences (1; home-relative writable roots expand
+  without blocking user writes), windows sandbox log
+  attachment (1; current .sandbox/sandbox.<date>.log under
+  windows-sandbox.log only when present), permission
+  validation before provisioning (5; registered-core
+  full/supported profiles reach the service, unsupported
+  restricted fails on :root read first, legacy full access
+  reaches shared setup).  Rescan criterion for each: a
+  native windows/macOS host exercising the arm end to end;
+  no entry was fake-converted on decision pins alone.
+  ococ overlap (no app-server windows-sandbox, daemon
+  install or managed-preferences surface) registered only.
+- Production deviation fixed: `windowsSandbox/setupStart`
+  accepted a relative (or ~/...) cwd and acknowledged
+  started:true; upstream deserializes cwd as an
+  AbsolutePathBuf without a guard base (base check before
+  home expansion), so it is now rejected -32600
+  "Invalid request: AbsolutePathBuf deserialized without a
+  base path" before acknowledgement.  Absolute and absent
+  cwd unchanged.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  3,397 consistent / 22 blocked -> 3,405 consistent / 14
+  blocked (8 entries across 3 files blocked -> consistent,
+  0 real differences; 14 native windows/macOS arms remain
+  blocked with rescan criteria).
+- Selftest: 12 new deepening65 checks incl. production and
+  negative probes (readiness notConfigured, relative and
+  tilde cwd rejection without started, completion mode
+  echo, absolute cwd accepted); full appserver selftest
+  1385 checks, 0 failures on rerun (one sigterm-timing
+  check flaked under parallel compile load in the first
+  run; dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver64).

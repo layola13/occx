@@ -1253,3 +1253,23 @@ fs/createUniqueDirectory validation and redirect boundary.
 Live model turns, sockets, native prompts, OTLP collectors
 and sidebands stay behind these decisions; the remaining
 22 blocked entries are windows/macOS platform arms.
+Deepening round 65 (platform-arm audit; appserver round64
+dispatch): audited the last 22 blocked entries against their
+upstream cfg gates in
+`codex_appserver_platform_arm_decision_semantics.ml`.  Eight
+were not platform-blocked and converted (startup MXC
+preference parent + 3 cases, setup completion, relative-cwd
+rejection, non-streaming windows-sandbox exec under
+cfg(not(windows)), provisioned bundle seeding under
+cfg(unix))); fourteen genuine native windows/macOS arms stay
+blocked with decision cores transcribed (daemon job/handle
+semantics, junction publish/select, console exit drain,
+managed-preferences home expansion, sandbox log attachment,
+permission validation before provisioning) and per-arm
+rescan criteria in the verdict registry.  Generic-note
+modules stay 0, all 300 inventory modules stay Partial,
+census verdicts advance 3,397 consistent / 22 blocked ->
+3,405 consistent / 14 blocked (8 blocked -> consistent, 0
+real differences).  Production deviation fixed:
+windowsSandbox/setupStart accepted relative/tilde cwd
+instead of rejecting -32600 before acknowledgement.

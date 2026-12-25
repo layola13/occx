@@ -2407,8 +2407,19 @@ let dispatch env state wire params : dispatch_result =
   | "windowsSandbox/setupStart" -> (
       (* Linux host: upstream acknowledges started:true, then the
          setup task fails off-Windows and reports
-         windowsSandbox/setupCompleted{success:false}. *)
+         windowsSandbox/setupCompleted{success:false}.  The cwd
+         is an AbsolutePathBuf deserialized without a guard base
+         (base check before home expansion), so a relative or
+         ~/... cwd is rejected before acknowledgement. *)
       match str params "mode" with
+      | Some ("elevated" | "unelevated")
+        when (match str params "cwd" with
+              | None -> false
+              | Some cwd -> cwd = "" || cwd.[0] <> '/') ->
+          no_notify
+            (invalid
+               "Invalid request: AbsolutePathBuf deserialized \
+                without a base path")
       | Some ("elevated" | "unelevated" as mode) ->
           with_notify
             (ok (J.Object [ ("started", J.Bool true) ]))

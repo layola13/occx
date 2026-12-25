@@ -3874,7 +3874,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 3397 && V.blocked_count = 22
+     (V.consistent_count = 3405 && V.blocked_count = 14
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -30235,6 +30235,198 @@ for line in sys.stdin:
      (List.exists (contains64 {|"directoryClaimAttempted":false|})
         unpermitted
       && Sys.readdir plain_target = [||]));
+
+  (* deepening round 65 (dispatch round 64): audit of the last
+     22 blocked census entries; 8 not platform-gated upstream
+     converted, 14 native arms stay blocked with decision
+     cores transcribed and rescan criteria registered *)
+  (let module M =
+     Codex_appserver.Codex_appserver_platform_arm_decision_semantics
+   in
+   let contains65 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   check_eq "deepening65 modules transcribed" "8"
+     (string_of_int (List.length M.transcribed_modules));
+   check "mxc preference resolution and readiness decisions"
+     (not
+        (M.mxc_selected ~prefer_mxc:false ~deny_local_binding:false
+           ~mxc_available:true)
+      && M.mxc_selected ~prefer_mxc:true ~deny_local_binding:false
+           ~mxc_available:true
+      && not
+           (M.mxc_selected ~prefer_mxc:true ~deny_local_binding:true
+              ~mxc_available:true)
+      && not
+           (M.mxc_selected ~prefer_mxc:true ~deny_local_binding:false
+              ~mxc_available:false)
+      && M.readiness_status ~windows:false ~mxc_selected:true
+           ~level:"elevated" ~setup_complete:true
+         = "notConfigured"
+      && M.readiness_status ~windows:true ~mxc_selected:true
+           ~level:"disabled" ~setup_complete:false
+         = "ready"
+      && M.readiness_status ~windows:true ~mxc_selected:false
+           ~level:"elevated" ~setup_complete:false
+         = "updateRequired"
+      && not M.mxc_resolution_rewrites_config);
+   check "setup completion and mode gate decisions"
+     (M.setup_started_acknowledged_before_completion
+      && (M.setup_completion ~mode:"unelevated" ~setup_result:(Ok ()))
+           .M.success
+      && (M.setup_completion ~mode:"elevated"
+            ~setup_result:(Error "boom"))
+           .M.error
+         = Some "boom"
+      && M.setup_mode_allowed ~allowed:None ~requested:"elevated"
+      && M.setup_mode_allowed ~allowed:(Some "elevated")
+           ~requested:"elevated"
+      && not
+           (M.setup_mode_allowed ~allowed:(Some "elevated")
+              ~requested:"unelevated")
+      && M.setup_mode_rejection_code = -32600
+      && M.setup_without_cwd_workspace_roots = []);
+   check "setup cwd absolute-only decisions"
+     (M.setup_cwd_accepted None
+      && M.setup_cwd_accepted (Some "/tmp/root")
+      && not (M.setup_cwd_accepted (Some "relative-root"))
+      && not (M.setup_cwd_accepted (Some "~/root"))
+      && not (M.setup_cwd_accepted (Some ""))
+      && M.setup_cwd_rejection_code = -32600
+      && contains65 "Invalid request" M.setup_cwd_rejection_message);
+   check "provisioning validation route decisions"
+     (M.provisioning_route ~mode:"elevated" ~registered_core:true
+        ~service_feature:false ~workload_identity:false
+        ~profile:"disabled"
+      = M.Service_provisioning
+      && M.provisioning_route ~mode:"elevated" ~registered_core:true
+           ~service_feature:false ~workload_identity:false
+           ~profile:"supported_restricted"
+         = M.Service_provisioning
+      && M.provisioning_route ~mode:"elevated" ~registered_core:true
+           ~service_feature:false ~workload_identity:false
+           ~profile:"unsupported_restricted"
+         = M.Fail_before_service
+             "elevated Windows sandbox requires effective `:root` read \
+              access"
+      && M.provisioning_route ~mode:"elevated" ~registered_core:false
+           ~service_feature:true ~workload_identity:false
+           ~profile:"disabled"
+         = M.Shared_setup
+      && M.provisioning_route ~mode:"elevated" ~registered_core:true
+           ~service_feature:false ~workload_identity:true
+           ~profile:"disabled"
+         = M.Shared_setup
+      && M.provisioning_route ~mode:"unelevated" ~registered_core:true
+           ~service_feature:false ~workload_identity:false
+           ~profile:"disabled"
+         = M.Shared_setup
+      && contains65 "refusing helper fallback"
+           M.service_unavailable_error
+      && contains65 "only managed permission profiles"
+           M.shared_setup_full_access_error
+      && not M.provisioning_rewrites_config);
+   check "non-streaming windows exec decisions"
+     (not
+        (M.windows_exec_streaming_rejected ~tty:false ~stream_stdin:false
+           ~stream_stdout_stderr:false)
+      && M.windows_exec_streaming_rejected ~tty:false ~stream_stdin:false
+           ~stream_stdout_stderr:true
+      && M.windows_exec_failure_prefix = "exec failed:"
+      && M.windows_exec_failure_code = -32603);
+   check "bundle seed and native-arm decision cores"
+     (M.bundle_seed_selected_executable
+      = "CodexCLI.app/Contents/MacOS/codex"
+      && not M.bundle_seed_writes_auto_update_version
+      && M.captured_stdio_closes_while_child_alive
+      && M.detached_launch_verdict ~breakaway_spawn:(Ok ())
+           ~plain_spawn:(Ok ())
+         = M.Launch_allowed
+      && M.detached_launch_verdict
+           ~breakaway_spawn:(Error "access_denied")
+           ~plain_spawn:(Ok ())
+         = M.Launch_restricted
+      && M.detached_launch_verdict
+           ~breakaway_spawn:(Error "access_denied")
+           ~plain_spawn:(Error "not_executable")
+         = M.Launch_spawn_failure
+      && List.assoc "failure_reason" M.detached_restricted_failure_tags
+         = "windows_detach_restricted"
+      && M.residual_outer_job_retained && M.breakaway_inner_job_left
+      && not M.identity_query_can_terminate
+      && M.publish_retry_interval_ms = 50 && M.publish_retry_limit = 100
+      && M.publish_retries ~error_kind:"permission_denied" ~retries:99
+      && not (M.publish_retries ~error_kind:"permission_denied" ~retries:100)
+      && not (M.publish_retries ~error_kind:"not_found" ~retries:0)
+      && M.select_route ~retarget_result:(Ok ()) = M.Native_retarget
+      && M.select_route ~retarget_result:(Error "permission_denied")
+         = M.System_junction_fallback
+      && M.select_route ~retarget_result:(Error "io") = M.Select_error
+      && not M.select_creates_standalone_links
+      && M.console_exit_delivered_before_close
+      && M.console_exit_drain_timed_out
+      && M.expand_home_path ~home:"/home/u" "~/code" = "/home/u/code"
+      && not M.write_value_blocked_by_managed_home_expansion
+      && M.sandbox_log_path ~codex_home:"/home/u/.codex"
+           ~utc_date:"2026-12-26"
+         = "/home/u/.codex/.sandbox/sandbox.2026-12-26.log"
+      && M.sandbox_log_attachment ~windows:true ~log_is_file:true
+         = Some "windows-sandbox.log"
+      && M.sandbox_log_attachment ~windows:true ~log_is_file:false = None
+      && M.sandbox_log_attachment ~windows:false ~log_is_file:true = None
+      && M.converted_entries = 8 && M.remaining_blocked_entries = 14
+      && List.length M.blocked_rescan_criteria = 6);
+   (* production probes *)
+   let session = S.create_session test_config in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest65","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let readiness =
+     feed session
+       {|{"id":2,"method":"windowsSandbox/readiness","params":null}|}
+   in
+   check "windowsSandbox readiness notConfigured on this host"
+     (List.exists (contains65 {|"status":"notConfigured"|}) readiness);
+   let relative_cwd =
+     feed session
+       {|{"id":3,"method":"windowsSandbox/setupStart","params":{"mode":"unelevated","cwd":"relative-root"}}|}
+   in
+   check "windowsSandbox setupStart rejects relative cwd"
+     (List.exists
+        (fun line ->
+          contains65 {|"code":-32600|} line
+          && contains65 "Invalid request" line)
+        relative_cwd
+      && not
+           (List.exists (contains65 {|"started":true|}) relative_cwd));
+   let tilde_cwd =
+     feed session
+       {|{"id":4,"method":"windowsSandbox/setupStart","params":{"mode":"unelevated","cwd":"~/root"}}|}
+   in
+   check "windowsSandbox setupStart rejects tilde cwd without base"
+     (List.exists (contains65 {|"code":-32600|}) tilde_cwd);
+   let setup_start =
+     feed session
+       {|{"id":5,"method":"windowsSandbox/setupStart","params":{"mode":"unelevated"}}|}
+   in
+   check "windowsSandbox setupStart started plus completion mode echo"
+     (List.exists (contains65 {|"started":true|}) setup_start
+      && List.exists
+           (fun line ->
+             contains65 "windowsSandbox/setupCompleted" line
+             && contains65 {|"mode":"unelevated"|} line)
+           setup_start);
+   let absolute_cwd =
+     feed session
+       {|{"id":6,"method":"windowsSandbox/setupStart","params":{"mode":"elevated","cwd":"/tmp"}}|}
+   in
+   check "windowsSandbox setupStart accepts absolute cwd"
+     (List.exists (contains65 {|"started":true|}) absolute_cwd));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
