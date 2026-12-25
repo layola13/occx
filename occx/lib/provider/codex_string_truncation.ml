@@ -227,10 +227,14 @@ let approx_token_count text =
   / approx_bytes_per_token
 
 let approx_tokens_from_byte_count bytes =
+  (* saturating_add((ratio - 1)) over the u64 byte count *)
   let bytes64 = Int64.of_int bytes in
-  Int64.div
-    (Int64.add bytes64 (Int64.of_int (approx_bytes_per_token - 1)))
-    (Int64.of_int approx_bytes_per_token)
+  let bump = Int64.of_int (approx_bytes_per_token - 1) in
+  let bumped =
+    if bytes64 > Int64.sub Int64.max_int bump then Int64.max_int
+    else Int64.add bytes64 bump
+  in
+  Int64.div bumped (Int64.of_int approx_bytes_per_token)
 
 let split_budget budget =
   let left = budget / 2 in
@@ -335,12 +339,39 @@ let truncate_middle_with_token_budget s max_tokens =
 (* json.rs over Codex_json values (serde_json::Value shape)          *)
 (* ================================================================== *)
 
+(* A serde_json::Value stores numbers as i64/u64/f64, so
+   serialization respells float forms through ryu (1e2 ->
+   100.0, 1.50 -> 1.5) and the integer -0 as i64 0; integer
+   spellings in u64 range pass through verbatim.  Normalize
+   before printing so the byte count and both string forms
+   match the Value serializer, not the raw spelling. *)
+let rec normalize_value_numbers = function
+  | J.Num raw ->
+      if raw = "-0" then J.Num "0"
+      else if
+        String.contains raw '.' || String.contains raw 'e'
+        || String.contains raw 'E'
+      then
+        match float_of_string_opt raw with
+        | Some f when Float.is_finite f -> J.float f
+        | _ -> J.Num raw
+      else J.Num raw
+  | J.Arr items -> J.Arr (List.map normalize_value_numbers items)
+  | J.Obj fields ->
+      J.Obj
+        (List.map
+           (fun (k, v) -> (k, normalize_value_numbers v))
+           fields)
+  | scalar -> scalar
+
 (* JsonByteCounter: saturating byte count of the serialized form,
    output itself not retained. *)
-let serialized_json_bytes value = String.length (J.to_string value)
+let serialized_json_bytes value =
+  String.length (J.to_string (normalize_value_numbers value))
 
 (* AsciiJsonFormatter arm already executed by Codex_json. *)
-let to_ascii_json_string value = J.to_ascii_string value
+let to_ascii_json_string value =
+  J.to_ascii_string (normalize_value_numbers value)
 
 (* BoundedBuffer: a write that would exceed max_bytes fails with
    WriteZero / "JSON byte limit exceeded" and nothing is retained;
@@ -349,7 +380,7 @@ let to_ascii_json_string value = J.to_ascii_string value
 let json_byte_limit_error = "JSON byte limit exceeded"
 
 let to_json_string_bounded value max_bytes =
-  let serialized = J.to_string value in
+  let serialized = J.to_string (normalize_value_numbers value) in
   if String.length serialized > max_bytes then
     Error json_byte_limit_error
   else Ok serialized

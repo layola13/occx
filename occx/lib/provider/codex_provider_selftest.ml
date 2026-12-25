@@ -18571,6 +18571,25 @@ let () =
         = "599 <unknown status code>"
      && X.production_agrees () && X.registry_count = 43);
 
+  check "r58 string utilities execution"
+    (let module X =
+       P.Codex_provider_string_utilities_execution_semantics
+     in
+     let module S = P.Codex_string_truncation in
+     S.serialized_json_bytes (J.Num "1e2") = 5
+     && S.to_ascii_json_string (J.Num "1.50") = "1.5"
+     && S.to_json_string_bounded (J.Num "-0") 1 = Ok "0"
+     && X.production_agrees () && X.registry_count = 55);
+
+  check "r58 json cache utilities execution"
+    (let module X =
+       P.Codex_provider_json_cache_utilities_execution_semantics
+     in
+     let module C = P.Codex_json_cache_utilities in
+     C.cached_str_debug (C.cached_str_of_string "a\xc2\x85b")
+     = "\"a\\u{85}b\""
+     && X.production_agrees () && X.registry_count = 56);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

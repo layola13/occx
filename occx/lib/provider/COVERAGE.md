@@ -8436,3 +8436,62 @@ clock/stderr primitives are host callbacks with the same
 ordering.  Overlap registered only: shaping from
 Codex_local_providers_websocket and Codex_backend; nothing
 replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 58: string + json/cache utilities execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_string_utilities_execution_semantics 487,
+codex_provider_json_cache_utilities_execution_semantics 488)
+transcribe the executing layer earlier rounds left as shaping
+over supplied state — utils/string whole (JsonByteCounter
+saturating writer, BoundedBuffer exceeding-write WriteZero
+failure retaining prior bytes, AsciiJsonFormatter fragment
+writes with UTF-16 surrogate pairs, the serde compact
+serializer driving them piece by piece over a Value,
+truncate/lib algorithms as executing state) plus
+utils/{json-equality,json-to-toml,cached-str,head-tail-buffer,
+fuzzy-match,approval-presets,elapsed,cache,oss} whole (span
+index driven step by step, interning/clone sharing,
+push_buffer merging, fold/score execution, BlockingLruCache
+runtime-flavor ladder, elapsed over a u64 Duration count with
+the truncating i64 cast, ensure_oss_provider_ready through
+host callbacks).  55+56 registry entries.  Production
+deviations fixed: serialized_json_bytes/to_ascii_json_string/
+to_json_string_bounded in Codex_string_truncation now respell
+Value numbers as serde does (1e2 -> 100.0, 1.50 -> 1.5, -0 ->
+0; raw spelling was counted/emitted) and
+approx_tokens_from_byte_count saturates instead of wrapping;
+cached_str_debug in Codex_json_cache_utilities escapes
+non-printable Unicode (Cc/Cf/Zl/Zp ranges) as \u{...} instead
+of passing the bytes through; blc_get_or_init outside a
+runtime panics with the block_in_place wording instead of
+running the factory on a fresh entry (upstream returns the
+fresh OnceLock from the no-op lookup, then block_in_place
+panics); the OSS plan comment now records that Ollama
+connect/version errors return unwrapped through [?] and only
+the final ensure_oss_ready error is wrapped, and the
+json_to_toml comment records u64-above-i64 rounding to f64
+with the Display-string arm unreachable.  DEMO
+web_search/default tool supply and the permissions bridge
+untouched.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider58 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r58
+(provider selftest target) passes; codex_provider_selftest
+694 ok lines, all self-checks passed (2 new: string utilities
+writer/serializer + number respelling; json/cache utilities
+span index/interning/cache runtime ladder/oss wrap order).
+Remaining shallow surface: 0 registered functions run through
+the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; writer/runtime/host
+primitives are callbacks with the same ordering; cached-str
+hash/ord internals and the full Unicode printable table
+behind escape_debug remain engine-bound.  Overlap registered
+only: shaping from Codex_string_truncation, Codex_json and
+Codex_json_cache_utilities, and the config partition copy of
+several utils crates; nothing replaced.  ococ overlap
+unchanged.

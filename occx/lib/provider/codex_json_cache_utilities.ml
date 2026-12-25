@@ -474,8 +474,9 @@ let json_equivalent left right =
 
 (* ================================================================== *)
 (* 2. utils/json-to-toml: serde_json::Value -> toml::Value.          *)
-(*    Null becomes the empty string; numbers prefer i64, then f64,   *)
-(*    then their Display string (u64 above i64::MAX).                *)
+(*    Null becomes the empty string; numbers prefer i64, then f64    *)
+(*    (a u64 above i64::MAX rounds to f64; the Display-string arm   *)
+(*    is unreachable for a valid serde Number).                      *)
 (* ================================================================== *)
 
 type toml_value =
@@ -586,21 +587,43 @@ let cached_str_of_json = function
 let cached_str_debug s =
   let buf = Buffer.create (String.length s.cs_text + 2) in
   Buffer.add_char buf '"';
+  (* escape_debug also escapes non-printable Unicode (general
+     categories Cc/Cf/Zl/Zp and friends) as \u{...}; graphic
+     Unicode is kept verbatim. *)
+  let non_printable cp =
+    cp < 0x20
+    || (cp >= 0x7f && cp <= 0x9f)
+    || cp = 0xad
+    || (cp >= 0x600 && cp <= 0x605)
+    || cp = 0x61c || cp = 0x6dd || cp = 0x70f
+    || (cp >= 0x890 && cp <= 0x891)
+    || cp = 0x8e2 || cp = 0x180e
+    || (cp >= 0x200b && cp <= 0x200f)
+    || (cp >= 0x2028 && cp <= 0x202e)
+    || (cp >= 0x2060 && cp <= 0x2064)
+    || (cp >= 0x2066 && cp <= 0x206f)
+    || cp = 0xfeff
+    || (cp >= 0xfff9 && cp <= 0xfffb)
+  in
   let rec go i =
     if i < String.length s.cs_text then begin
-      let c = s.cs_text.[i] in
-      (match c with
-       | '"' -> Buffer.add_string buf "\\\""
-       | '\\' -> Buffer.add_string buf "\\\\"
-       | '\n' -> Buffer.add_string buf "\\n"
-       | '\r' -> Buffer.add_string buf "\\r"
-       | '\t' -> Buffer.add_string buf "\\t"
-       | '\x00' -> Buffer.add_string buf "\\0"
-       | c when Char.code c < 0x20 || Char.code c = 0x7f ->
-           Buffer.add_string buf
-             (Printf.sprintf "\\u{%x}" (Char.code c))
-       | c -> Buffer.add_char buf c);
-      go (i + 1)
+      match U.utf8_decode_at s.cs_text i with
+      | Some cp, used ->
+          (match cp with
+           | 0x22 -> Buffer.add_string buf "\\\""
+           | 0x5c -> Buffer.add_string buf "\\\\"
+           | 0x0a -> Buffer.add_string buf "\\n"
+           | 0x0d -> Buffer.add_string buf "\\r"
+           | 0x09 -> Buffer.add_string buf "\\t"
+           | 0x00 -> Buffer.add_string buf "\\0"
+           | cp when non_printable cp ->
+               Buffer.add_string buf (Printf.sprintf "\\u{%x}" cp)
+           | _ ->
+               Buffer.add_string buf (String.sub s.cs_text i used));
+          go (i + used)
+      | None, used ->
+          Buffer.add_char buf s.cs_text.[i];
+          go (i + max 1 used)
     end
   in
   go 0;
@@ -1132,6 +1155,13 @@ let once_lock_get_or_init entry value =
   wait ()
 
 let blc_get_or_init cache key value =
+  (* Outside a runtime the entry lookup is a no-op returning a
+     fresh OnceLock, and the following block_in_place panics;
+     the factory never runs. *)
+  if not cache.blc_in_runtime then
+    failwith
+      "can call blocking only when running on the multi-threaded \
+       runtime";
   let entry = blc_get_or_insert_with cache key once_lock_create in
   once_lock_get_or_init entry value
 
@@ -1150,10 +1180,13 @@ let get_default_model_for_oss_provider provider_id =
   else None
 
 (* ensure_oss_provider_ready verdicts. Error-kind asymmetry is
-   upstream: the Ollama arm evaluates base_url() before the
-   setup_error wrap, so provider/base_url errors keep their
-   kind; the LM Studio arm wraps them as Other. Unknown
-   providers are Ok(()) without touching base_url. *)
+   upstream: the Ollama arm returns base_url/connect/version
+   errors through [?] before the outer setup_error wrap, so
+   they keep their kind and message; only its final
+   ensure_oss_ready error is wrapped. The LM Studio arm wraps
+   its base_url error once (also through [?]) and its ensure
+   error at the outer wrap. Unknown providers are Ok(())
+   without touching base_url. *)
 type oss_ready_plan =
   | Oss_ready_noop
   | Oss_ready_error of { oss_kind : string; oss_message : string }
@@ -1182,8 +1215,9 @@ let ensure_oss_provider_ready_plan ~provider_id ~provider_base_url
     | Error (kind, message) -> snd (setup_error kind message)
     | Ok url -> Oss_ready_lmstudio { oss_model = model; oss_base_url = url }
   else if provider_id = Info.ollama_oss_provider_id then
-    (* connect/version errors precede model setup and are then
-       wrapped by setup_error at the outer map_err *)
+    (* connect/version errors precede model setup and return
+       unwrapped through [?]; only the final ensure_oss_ready
+       error reaches the outer setup_error wrap *)
     match base_url () with
     | Error (kind, message) -> Oss_ready_error { oss_kind = kind; oss_message = message }
     | Ok url -> Oss_ready_ollama { oss_model = model; oss_base_url = url }
