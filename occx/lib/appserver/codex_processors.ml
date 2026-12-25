@@ -1275,6 +1275,44 @@ let dispatch ctx id wire raw_params =
             invalid id
               (Printf.sprintf "no rollout found for thread id %s"
                  thread.Store.id)
+          else if
+            (* prediction fork: the sole accepted config override,
+               thread_unload_delay_secs, must be a non-negative
+               integer that does not overflow the monotonic clock
+               (thread_fork_inner inheritance; upstream
+               inheriting_fork_preserves_parent_config) *)
+            prediction
+            &&
+            match J.find "config" params with
+            | Some (J.Object fields) -> (
+                match List.assoc_opt "thread_unload_delay_secs" fields with
+                | Some (J.Number text) ->
+                    Codex_appserver_thread_resume_fork_semantics
+                    .unload_delay_error ~value_text:text
+                    <> None
+                | Some _ -> true
+                | None -> false)
+            | _ -> false
+          then
+            invalid id
+              (match J.find "config" params with
+              | Some (J.Object fields) -> (
+                  match
+                    List.assoc_opt "thread_unload_delay_secs" fields
+                  with
+                  | Some (J.Number text) ->
+                      Option.value
+                        (Codex_appserver_thread_resume_fork_semantics
+                         .unload_delay_error ~value_text:text)
+                        ~default:
+                          "`thread_unload_delay_secs` must be a \
+                           non-negative integer"
+                  | _ ->
+                      "`thread_unload_delay_secs` must be a \
+                       non-negative integer")
+              | _ ->
+                  "`thread_unload_delay_secs` must be a non-negative \
+                   integer")
           else
           (* config overrides land on the fork's resolved
              settings (thread_fork_inner override mapping);
@@ -1340,8 +1378,20 @@ let dispatch ctx id wire raw_params =
           fork.Store.persisted_turns <- List.length fork.Store.turns;
           fork.Store.next_rollout_ordinal <-
             thread.Store.next_rollout_ordinal;
-          (* fork preview starts empty (new thread summary);
-             name carries over *)
+          (* fork preview carries the source's retained-prompt
+             preview through the fork boundary; a beforeTurnId
+             cutoff at the first turn excludes it and previews
+             empty (upstream
+             paginated_thread_fork_previews_only_retained_prompts).
+             Name carries over. *)
+          fork.Store.preview <-
+            (match str_field params "beforeTurnId" with
+            | Some before_id
+              when (match thread.Store.turns with
+                    | first :: _ -> first.Store.id = before_id
+                    | [] -> false) ->
+                ""
+            | _ -> thread.Store.preview);
           fork.Store.name <- thread.Store.name;
           (* goal snapshot inherits only on deferGoalContinuation
              (thread_fork_goal inherit_thread_goal_snapshot:

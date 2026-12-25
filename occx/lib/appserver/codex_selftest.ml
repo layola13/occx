@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1826 && V.blocked_count = 1593
+     (V.consistent_count = 1882 && V.blocked_count = 1537
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -20690,6 +20690,324 @@ for line in sys.stdin:
          = Some ([ "standard" ], "default")
       && T.access_programs_json None = None
       && (List.hd models).T.reasoning_efforts = [ "max"; "low"; "focused" ]));
+
+
+  (* deepening round 34: thread resume/fork decision core *)
+  (let module T =
+     Codex_appserver.Codex_appserver_thread_resume_fork_semantics
+   in
+   check_eq "deepening34 modules transcribed" "7"
+     (string_of_int (List.length T.transcribed_modules));
+   check "external goal daybreak live updated resumed switched"
+     (let goal scenario initial =
+        T.goal_access_program ~propagation:true ~scenario
+          ~programs:(Some [ T.Standard; T.Daybreak_blue ])
+          ~initial_choice:initial
+      in
+      goal T.Updated (Some true) = Some T.Standard
+      && goal T.Resumed (Some false) = Some T.Standard
+      && goal T.Resumed_api_key (Some false) = Some T.Standard
+      && goal T.Switched_account (Some true) = Some T.Standard
+      && T.reported_propagation_enrolled ~propagation:true = Some true);
+   check "external goal daybreak propagation disabled omits program"
+     (T.goal_access_program ~propagation:false ~scenario:T.Live
+        ~programs:(Some [ T.Standard ]) ~initial_choice:(Some true)
+      = None);
+   check "external goal required daybreak overrides saved choice"
+     (T.goal_access_program ~propagation:true ~scenario:T.Live
+        ~programs:(Some [ T.Daybreak_red ])
+        ~initial_choice:(Some false)
+      = Some T.Daybreak_red
+      && T.goal_access_program ~propagation:true ~scenario:T.Live
+           ~programs:(Some [ T.Daybreak_red ]) ~initial_choice:None
+         = Some T.Daybreak_red);
+   check "external goal saved on standard only falls back standard"
+     (T.goal_access_program ~propagation:true ~scenario:T.Live
+        ~programs:(Some [ T.Standard ]) ~initial_choice:(Some true)
+      = Some T.Standard);
+   check "external goal empty or missing metadata pins standard when off"
+     (T.goal_access_program ~propagation:true ~scenario:T.Live
+        ~programs:(Some []) ~initial_choice:(Some false)
+      = Some T.Standard
+      && T.goal_access_program ~propagation:true ~scenario:T.Live
+           ~programs:(Some []) ~initial_choice:(Some true)
+         = None
+      && T.goal_access_program ~propagation:true ~scenario:T.Live
+           ~programs:(Some []) ~initial_choice:None
+         = None
+      && T.goal_access_program ~propagation:true ~scenario:T.Live
+           ~programs:None ~initial_choice:(Some false)
+         = Some T.Standard);
+   check "resume rejects unmaterialized either mode either turns flag"
+     (List.for_all
+        (fun (history_mode, exclude_turns) ->
+          T.resume_unmaterialized ~history_mode ~exclude_turns
+            ~materialized:false ~thread_id:"t1"
+          = Error "no rollout found for thread id t1")
+        [
+          (T.Legacy, false); (T.Legacy, true); (T.Paginated, false);
+          (T.Paginated, true);
+        ]);
+   check "fork rejects unmaterialized either mode"
+     (T.fork_unmaterialized ~history_mode:T.Legacy ~materialized:false
+        ~thread_id:"t2"
+      = Error "no rollout found for thread id t2"
+      && T.fork_unmaterialized ~history_mode:T.Paginated
+           ~materialized:false ~thread_id:"t2"
+         = Error "no rollout found for thread id t2");
+   check "prediction fork requires persisted parent fresh or ephemeral"
+     (List.for_all
+        (fun (history_mode, ephemeral) ->
+          T.prediction_parent_gate ~history_mode ~ephemeral
+            ~persisted:false ~thread_id:"p1"
+          = Error "no rollout found for thread id p1")
+        [
+          (T.Legacy, false); (T.Legacy, true); (T.Paginated, false);
+          (T.Paginated, true);
+        ]
+      && not T.fork_materializes_parent);
+   check "resume preserves persisted approvals reviewer"
+     (T.start_effective_reviewer ~requested:T.User
+        ~required_on_model:true
+      = T.Auto_review
+      && T.resume_reviewer ~persisted:T.Auto_review
+           ~config_reviewer:T.User ~allowlist:None
+         = T.Auto_review
+      && T.resume_reviewer ~persisted:T.User ~config_reviewer:T.User
+           ~allowlist:None
+         = T.User
+      && T.resume_reviewer ~persisted:T.User ~config_reviewer:T.User
+           ~allowlist:(Some [ T.Auto_review ])
+         = T.Auto_review);
+   check "cold resume reresolves persisted active permission profile"
+     (List.for_all
+        (fun _initial ->
+          T.reresolve_active_profile ~profile_id:"dev"
+            ~current_extends:(Some ":read-only")
+            ~default_permissions:":danger-full-access"
+            ~persisted_roots:[ "/prev-root" ]
+            ~profile_roots:[ "/profile-root" ]
+          = ( T.Read_only,
+              Some { T.id = "dev"; T.extends = Some ":read-only" },
+              [ "/prev-root" ] ))
+        [ "extends-workspace"; "filesystem-root-write" ]);
+   check "cold resume without profile restores saved full access"
+     (T.restore_base_permissions ~saved_sandbox:T.Danger_full_access
+        ~configured_default:":workspace"
+        ~requirements:T.No_requirements ~saved_approval:"never"
+      = (T.Danger_full_access, "never"));
+   check "cold resume managed modes and catalog constrain saved sandbox"
+     (T.restore_base_permissions ~saved_sandbox:T.Danger_full_access
+        ~configured_default:":workspace"
+        ~requirements:(T.Allowed_sandbox_modes [ T.Read_only ])
+        ~saved_approval:"never"
+      = (T.Read_only, "never")
+      && T.restore_base_permissions ~saved_sandbox:T.Danger_full_access
+           ~configured_default:":workspace"
+           ~requirements:(T.Managed_default_profile T.Read_only)
+           ~saved_approval:"never"
+         = (T.Read_only, "never"));
+   check "saved read only wins before incompatible default validation"
+     (T.restore_base_permissions ~saved_sandbox:T.Read_only
+        ~configured_default:":danger-full-access"
+        ~requirements:(T.Allowed_sandbox_modes [ T.Read_only ])
+        ~saved_approval:"never"
+      = (T.Read_only, "never"));
+   check "cold paginated resume restores usage explicit compaction corrupt"
+     (let usage =
+        T.Token_count
+          {
+            total_tokens = 150;
+            last_tokens = 90;
+            model_context_window = Some 200_000;
+          }
+      in
+      let expected =
+        Some
+          {
+            T.turn_id = "persisted-token-usage-turn";
+            T.total_tokens = 150;
+            T.last_tokens = 90;
+            T.model_context_window = Some 200_000;
+          }
+      in
+      T.replay_usage
+        [ T.Turn_started "persisted-token-usage-turn"; usage ]
+      = expected
+      && T.replay_usage
+           [
+             T.Turn_started "persisted-token-usage-turn";
+             T.Compaction_in_turn "persisted-token-usage-turn";
+             usage;
+           ]
+         = expected
+      && not T.attached_child_replays_parent_usage);
+   check "cold paginated resume omits ambiguous usage"
+     (let usage =
+        T.Token_count
+          {
+            total_tokens = 150;
+            last_tokens = 90;
+            model_context_window = Some 200_000;
+          }
+      in
+      T.replay_usage
+        [ usage; T.Turn_started "interrupted-turn-after-token-usage" ]
+      = None
+      && T.replay_usage
+           [
+             T.Compaction_in_turn "rolled-back-turn";
+             T.Thread_rolled_back 1;
+             usage;
+             T.Turn_started "interrupted-turn-after-token-usage";
+           ]
+         = None);
+   check "resume provider error missing definition overrides do not bypass"
+     (List.for_all
+        (fun override ->
+          match
+            T.resume_provider_admission ~saved_provider:"old_provider"
+              ~definition_present:false ~required_provider:None
+              ~override
+          with
+          | Error (T.Provider_not_configured "old_provider") -> true
+          | _ -> false)
+        [
+          T.No_override;
+          T.Config_override "mock_provider";
+          T.Typed_override "mock_provider";
+        ]
+      && T.provider_error_code = -32600
+      && T.provider_error_data (T.Provider_not_configured "old_provider")
+         = [
+             ("type", "modelProviderNotConfigured");
+             ("modelProvider", "old_provider");
+           ]);
+   check "resume provider policy conflict overrides do not bypass"
+     (List.for_all
+        (fun override ->
+          match
+            T.resume_provider_admission ~saved_provider:"old_provider"
+              ~definition_present:true
+              ~required_provider:(Some "mock_provider") ~override
+          with
+          | Error
+              (T.Provider_policy_conflict
+                 {
+                   model_provider = "old_provider";
+                   required_model_provider = "mock_provider";
+                 }) ->
+              true
+          | _ -> false)
+        [ T.Config_override "mock_provider"; T.Typed_override "mock_provider" ]
+      && T.provider_error_data
+           (T.Provider_policy_conflict
+              {
+                model_provider = "old_provider";
+                required_model_provider = "mock_provider";
+              })
+         = [
+             ("type", "modelProviderPolicyConflict");
+             ("modelProvider", "old_provider");
+             ("requiredModelProvider", "mock_provider");
+           ]);
+   check "paginated fork previews only retained prompts"
+     (let heartbeat =
+        "<heartbeat>\n  <automation_id>daily</automation_id>\n  \
+         <instructions>\nCheck the build.\n  </instructions>\n\
+         </heartbeat>\n"
+      in
+      T.retained_preview ~kind:T.Delegation ~output:"Check the build."
+      = Some "Check the build."
+      && T.retained_preview ~kind:T.Automation ~output:heartbeat
+         = Some "Check the build."
+      && T.retained_preview ~kind:T.Automation
+           ~output:"Check the build."
+         = None
+      && T.retained_preview ~kind:T.Tool_result ~output:heartbeat = None
+      && T.fork_preview ~kind:T.Delegation ~output:"Check the build."
+           ~boundary:`Before_retained_turn
+         = ""
+      && T.listed_preview ~is_fork:true ~preview:None = Some ""
+      && T.listed_preview ~is_fork:false ~preview:None = None);
+   check "fork freezes active paginated turn marker roles and listing"
+     (let frozen version attach =
+        T.freeze_active_turn ~version ~attach_to_source:attach
+          ~active_turn_id:"active-turn"
+          ~root_turn_id:(Some "causal-root")
+          ~pending_call_id:(Some "pending")
+      in
+      (frozen T.V1 false).T.marker_role = "user"
+      && (frozen T.V2 false).T.marker_role = "developer"
+      && (frozen T.V1 false).T.child_rollout_kinds
+         = [
+             "session_meta"; "thread_settings_applied";
+             "response_item_message"; "turn_aborted";
+           ]
+      && (frozen T.V1 false).T.pending_call_output
+         = Some ("pending", "aborted")
+      && (frozen T.V1 false).T.listed_turns
+         = [ ("active-turn", Some "causal-root", "interrupted") ]
+      && (frozen T.V1 true).T.listed_turns = []
+      && T.last_turn_active_error ~turn_id:"active-turn"
+         = "lastTurnId 'active-turn' identifies an in-progress turn"
+      && T.attached_cutoff_error ~turn_id:"active-turn"
+         = "turn not found: active-turn");
+   check "inheriting fork preserves parent config either mode"
+     (let parent =
+        {
+          T.model = "model-x";
+          T.reasoning_effort = Some "high";
+          T.service_tier = Some "tier-1";
+          T.disabled_plugin_ids = [ "unused@plugin" ];
+          T.base_instructions = Some "Retain these base instructions.";
+          T.developer_instructions =
+            Some "Retain this system policy context.";
+          T.plan_instructions =
+            Some "Keep the parent's planning instructions.";
+          T.dynamic_tools = [ "parent_tool" ];
+          T.prompt_cache_key = "parent-key";
+        }
+      in
+      let child = T.inherit_parent_config parent in
+      child.T.child_model = "model-x"
+      && child.T.child_reasoning_effort = Some "high"
+      && child.T.child_service_tier = Some "tier-1"
+      && child.T.child_disabled_plugin_ids = [ "unused@plugin" ]
+      && child.T.child_path = None
+      && child.T.child_prompt_cache_key = "parent-key"
+      && child.T.child_dynamic_tools = [ "parent_tool" ]);
+   check "prediction unload delay validation verbatim"
+     (T.unload_delay_error ~value_text:"-1"
+      = Some "`thread_unload_delay_secs` must be a non-negative integer"
+      && T.unload_delay_error ~value_text:"18446744073709551615"
+         = Some "`thread_unload_delay_secs` is too large"
+      && T.unload_delay_error ~value_text:"0" = None);
+   check "fork option disables mcp only incremental lite prediction"
+     (not
+        (T.disables_prediction_mcp ~disable_mcp:false
+           ~incremental_tools:true ~responses_lite:true)
+      && T.disables_prediction_mcp ~disable_mcp:true
+           ~incremental_tools:true ~responses_lite:true
+      && not
+           (T.disables_prediction_mcp ~disable_mcp:true
+              ~incremental_tools:false ~responses_lite:true)
+      && not
+           (T.disables_prediction_mcp ~disable_mcp:true
+              ~incremental_tools:true ~responses_lite:false)
+      && T.prediction_notice_counts ~disables:true = [ 0; 1; 0 ]
+      && T.prediction_notice_counts ~disables:false = [ 0; 0; 0 ]
+      && T.mcp_unavailable_notice
+         = "MCP tools are unavailable for this request.");
+   check "inheriting fork rejects invalid prediction flags in order"
+     (T.prediction_head_guard ~prediction_mode:true ~disable_mcp:false
+        ~ephemeral:false ~has_config_overrides:false
+      = Some "`experimentalPredictionMode` requires `ephemeral: true`"
+      && T.prediction_head_guard ~prediction_mode:false ~disable_mcp:true
+           ~ephemeral:false ~has_config_overrides:false
+         = Some
+             "`experimentalDisablePredictionMcp` requires \
+              `experimentalPredictionMode: true`"));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

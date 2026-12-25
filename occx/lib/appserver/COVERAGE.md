@@ -6023,3 +6023,59 @@ one unrelated sigterm check flaked once and passed on rerun);
   861 checks, 0 failures (dune -j 2, unique build dir and TMPDIR
   under ~/workspace/.tmp-cache/app32; /tmp was full from
   concurrent tracks).
+
+### Completeness deepening round 34 (thread resume/fork; appserver round33 dispatch)
+
+- New `codex_appserver_thread_resume_fork_semantics.ml`
+  (645 lines): executable decision core for all 34 blocked
+  `app-server/tests/suite/v2/thread_resume.rs` entries and all
+  22 blocked `thread_fork.rs` entries (both files now have no
+  blocked entries): external-goal Daybreak program selection
+  (propagation gate, current saved choice across live update/
+  resume/API-key/account switch, required-Daybreak override,
+  Standard-only fallback, empty/missing metadata pinning
+  Standard when off, enrollment reporting); unmaterialized
+  resume/fork rejection in both history modes and turns flags;
+  persisted approvals-reviewer restoration clamped only by the
+  current allowlist; cold-resume active permission profile
+  re-resolution against the current definition with persisted
+  runtime roots; base-permission restoration over the configured
+  default subject to managed modes/catalog, saved read-only
+  winning before incompatible-default validation; token-usage
+  replay attribution (explicit turn, compaction inside the turn,
+  unreadable history index) vs ambiguous omission (implicit
+  turn, rolled-back compacted turn) and no parent-usage replay
+  for empty attached children; saved-provider admission
+  (NotConfigured/PolicyConflict verbatim wordings and typed
+  error data at -32600, typed/config/model overrides never
+  bypassing); retained-prompt fork preview (delegation verbatim,
+  automation heartbeat instructions, unrecognized/tool-result
+  empty, before-turn empty, list visibility); freezing an
+  active paginated turn as interrupted (child rollout shape,
+  v1 user vs v2 developer marker role, aborted pending call,
+  lastTurnId-active rejection, attached turn-not-found);
+  inheriting prediction fork (parent config/tools/cache-key
+  preservation, ephemeral no path, thread_unload_delay_secs
+  validation verbatim, MCP disablement only with incremental
+  tools + Responses Lite and its single unavailable notice,
+  invalid prediction-flag guard order, persisted-parent
+  requirement without materializing the parent). Live rollout/
+  sqlite/model/MCP execution stays behind these decisions.
+  ococ overlap (JSON framing) registered only.
+- Production deviations fixed in `codex_processors.ml`:
+  prediction `thread/fork` accepted any
+  `config.thread_unload_delay_secs`; upstream validates it
+  (non-negative integer, monotonic-clock overflow) with verbatim
+  errors, now enforced after the materialized-parent check.
+  Fork preview was always empty; upstream carries the source's
+  retained-prompt preview through the boundary (empty only for
+  a beforeTurnId cutoff at the first turn), now carried.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,826 consistent / 1,593 blocked -> 1,882 consistent / 1,537
+  blocked (34 thread_resume + 22 thread_fork entries blocked ->
+  consistent, 0 real differences).
+- Selftest: 24 new deepening34 pins; full appserver selftest
+  885 checks, 0 failures (dune -j 2, unique build dir and TMPDIR
+  under ~/workspace/.tmp-cache/appserver33).

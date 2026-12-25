@@ -356,3 +356,16 @@ behind the decisions); generic-note modules stay 0, all 300
 inventory modules stay Partial, census verdicts advance 1,578
 consistent / 1,841 blocked -> 1,628 consistent / 1,791 blocked
 (50 blocked -> consistent, 0 real differences).
+Deepening round 34 (thread resume/fork): executable decision
+core for all 34 blocked thread_resume.rs and all 22 blocked
+thread_fork.rs entries in
+`codex_appserver_thread_resume_fork_semantics.ml` (external-goal
+Daybreak selection, unmaterialized rejection, approvals-reviewer
+and permission-profile/base restoration, token-usage replay
+attribution, saved-provider admission, retained-prompt fork
+preview, active-turn freeze, inheriting prediction fork incl.
+unload-delay validation and MCP disablement); generic-note
+modules stay 0, all 300 inventory modules stay Partial, census
+verdicts advance 1,826 consistent / 1,593 blocked -> 1,882
+consistent / 1,537 blocked (56 blocked -> consistent, 0 real
+differences).
