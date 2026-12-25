@@ -9784,5 +9784,397 @@ all "inv" (fun src -> err src = gateway_err)
                 Literal(\"!\")] }"
          | Error _ -> false));
 
+
+  (* ---- round 50: layer source + merge + overrides exact ---- *)
+  check "layer source exact precedence format status-line"
+    (let module LS = LayerSource in
+     let packaged = LS.Packaged_defaults { file = "/pkg/defaults.toml" } in
+     let mdm = LS.Mdm { domain = "com.openai.codex"; key = "config" } in
+     let system = LS.System { file = "/etc/codex/config.toml" } in
+     let enterprise =
+       LS.Enterprise_managed { id = "ent-1"; name = "Acme" }
+     in
+     let user =
+       LS.User { file = "/home/u/.codex/config.toml"; profile = None }
+     in
+     let user_profile =
+       LS.User
+         { file = "/home/u/.codex/config.toml"; profile = Some "work" }
+     in
+     let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
+     let legacy_file =
+       LS.Legacy_managed_config_toml_from_file
+         { file = "/etc/codex/managed_config.toml" }
+     in
+     List.map LS.precedence
+       [ packaged; mdm; system; enterprise; user; user_profile; project;
+         LS.Session_flags; legacy_file;
+         LS.Legacy_managed_config_toml_from_mdm ]
+     = [ -10; 0; 10; 15; 20; 21; 25; 30; 40; 50 ]
+     && LS.format_config_layer_source packaged "config.toml"
+        = "packaged defaults (/pkg/defaults.toml)"
+     && LS.format_config_layer_source mdm "config.toml"
+        = "MDM (com.openai.codex:config)"
+     && LS.format_config_layer_source system "config.toml"
+        = "system (/etc/codex/config.toml)"
+     && LS.format_config_layer_source enterprise "config.toml"
+        = "enterprise-managed (Acme, ent-1)"
+     && LS.format_config_layer_source user_profile "config.toml"
+        = "user (/home/u/.codex/config.toml)"
+     && LS.format_config_layer_source project "config.toml"
+        = "project (/repo/.codex/config.toml)"
+     && LS.format_config_layer_source
+          (LS.Project { dot_codex_folder = "/repo/.codex/" }) "config.toml"
+        = "project (/repo/.codex//config.toml)"
+     && LS.format_config_layer_source LS.Session_flags "config.toml"
+        = "session-flags"
+     && LS.format_config_layer_source legacy_file "config.toml"
+        = "legacy managed_config.toml (/etc/codex/managed_config.toml)"
+     && LS.format_config_layer_source
+          LS.Legacy_managed_config_toml_from_mdm "config.toml"
+        = "legacy managed_config.toml (MDM)"
+     && List.map LS.allows_status_line_provider
+          [ packaged; mdm; system; enterprise; user; project;
+            LS.Session_flags; legacy_file;
+            LS.Legacy_managed_config_toml_from_mdm ]
+        = [ false; true; true; true; true; false; true; true; true ]
+     && LS.status_line_provider_is_valid (T.Table []) = None
+     && LS.status_line_provider_is_valid
+          (parse_exn "[tui]\nstatus_line_provider = \"default\"\n")
+        = Some true
+     && LS.status_line_provider_is_valid
+          (parse_exn "[tui]\nstatus_line_provider = \"Default\"\n")
+        = Some false
+     && LS.status_line_provider_is_valid
+          (parse_exn
+             "[tui.status_line_provider]\nserver = \"\"\ntool = \"\"\n")
+        = Some true
+     && LS.status_line_provider_is_valid
+          (parse_exn
+             "[tui.status_line_provider]\nserver = \"s\"\ntool = \"t\"\n\
+              extra = 1\n")
+        = Some false
+     && LS.status_line_provider_is_valid
+          (parse_exn "[tui.status_line_provider]\nserver = \"s\"\n")
+        = Some false
+     && LS.status_line_provider_is_valid
+          (parse_exn
+             "[tui.status_line_provider]\nserver = 1\ntool = \"t\"\n")
+        = Some false
+     && LS.status_line_provider_is_valid
+          (parse_exn "[tui]\nstatus_line_provider = [\"s\", \"t\"]\n")
+        = Some false
+     && LS.status_line_provider_is_valid
+          (T.Table [ ("tui", T.String "x") ]) = None
+     && LS.status_line_provider_is_valid (T.String "x") = None
+     (* effective_values: strip arms *)
+     && LS.effective_values
+          (LS.make_layer packaged
+             (parse_exn
+                "model = \"m\"\n[tui]\nstatus_line_provider = \"default\"\n"))
+        = parse_exn "model = \"m\"\n"
+     && LS.effective_values
+          (LS.make_layer project
+             (parse_exn
+                "[tui]\ntheme = \"dark\"\nstatus_line_provider = \"default\"\n"))
+        = parse_exn "[tui]\ntheme = \"dark\"\n"
+     (* invalid selection in an allowed layer rewrites in place,
+        keeping key position (preserve_order) *)
+     && LS.effective_values
+          (LS.make_layer user
+             (parse_exn
+                "[tui]\ntheme = \"dark\"\nstatus_line_provider = 7\n\
+                 pet = \"cat\"\n"))
+        = T.Table
+            [ ( "tui",
+                T.Table
+                  [ ("theme", T.String "dark");
+                    ("status_line_provider", T.String "default");
+                    ("pet", T.String "cat") ] ) ]
+     && LS.effective_values
+          (LS.make_layer LS.Session_flags
+             (parse_exn "[tui]\nstatus_line_provider = \"bogus\"\n"))
+        = parse_exn "[tui]\nstatus_line_provider = \"default\"\n"
+     && LS.effective_values
+          (LS.make_layer user
+             (parse_exn "[tui]\nstatus_line_provider = \"default\"\n"))
+        = parse_exn "[tui]\nstatus_line_provider = \"default\"\n"
+     && LS.effective_values (LS.make_layer user (T.String "x"))
+        = T.String "x"
+     (* stack assembly *)
+     && (let layers =
+           LS.insert_layer_by_precedence
+             [ LS.make_layer user (T.Table []);
+               LS.make_layer project (T.Table []) ]
+             (LS.make_layer system (T.Table []))
+         in
+         List.map (fun l -> LS.precedence l.LS.name) layers = [ 10; 20; 25 ])
+     && (let a = LS.make_layer user (T.Table [ ("v", T.Integer 1L) ]) in
+         let b =
+           LS.make_layer user_profile (T.Table [ ("v", T.Integer 2L) ])
+         in
+         let c =
+           LS.make_layer ~disabled_reason:"untrusted" project
+             (T.Table [ ("v", T.Integer 3L) ])
+         in
+         LS.effective_config [ c; b; a ]
+         = T.Table [ ("v", T.Integer 2L) ]
+         && LS.origin_of_path [ a; b; c ] [ "v" ] = Some user_profile
+         && LS.origin_of_path [ a ] [ "missing" ] = None
+         && LS.is_disabled c && not (LS.is_disabled a))
+     && LS.hooks_config_folder (LS.make_layer project (T.Table []))
+        = Some "/repo/.codex"
+     && LS.hooks_config_folder
+          (LS.make_layer ~hooks_config_folder_override:"/main/.codex" project
+             (T.Table []))
+        = Some "/main/.codex"
+     && LS.hooks_config_folder (LS.make_layer user (T.Table [])) = None
+     && LS.project_local_config_denylist
+        = [ "openai_base_url"; "chatgpt_base_url"; "apps_mcp_product_sku";
+            "responses_api_metadata"; "model_provider"; "model_providers";
+            "notify"; "profile"; "profiles";
+            "experimental_realtime_webrtc_call_base_url";
+            "experimental_realtime_ws_base_url"; "otel" ]
+     && LS.strip_project_local_denylist
+          (parse_exn
+             "model = \"m\"\nopenai_base_url = \"https://x\"\n\
+              [otel]\nlog_user_prompt = true\n")
+        = parse_exn "model = \"m\"\n"
+     && LS.strip_project_local_denylist (T.Integer 1L) = T.Integer 1L);
+
+  check "merge exact tables aliases features shell-env domains"
+    (M.merge_toml_values
+       (parse_exn "a = 1\n[t]\nx = 1\ny = 2\narr = [1, 2]\n")
+       (parse_exn "b = 2\n[t]\ny = 3\nz = 4\narr = [3]\n")
+     = T.Table
+         [ ("a", T.Integer 1L);
+           ( "t",
+             T.Table
+               [ ("x", T.Integer 1L); ("y", T.Integer 3L);
+                 ("arr", T.Array [ T.Integer 3L ]); ("z", T.Integer 4L) ] );
+           ("b", T.Integer 2L) ]
+     && M.merge_toml_values (parse_exn "a = 1\n") (parse_exn "[a]\nx = 1\n")
+        = parse_exn "[a]\nx = 1\n"
+     && M.merge_toml_values (parse_exn "[a]\nx = 1\n") (parse_exn "a = 1\n")
+        = parse_exn "a = 1\n"
+     && M.merge_toml_values (T.String "base") (T.Table [])
+        = T.Table []
+     (* aliases: canonical present wins, legacy dropped *)
+     && M.merge_toml_values (T.Table [])
+          (parse_exn
+             "[agents]\nmax_threads = 4\n\
+              max_concurrent_threads_per_session = 9\n")
+        = parse_exn "[agents]\nmax_concurrent_threads_per_session = 9\n"
+     && M.merge_toml_values (T.Table [])
+          (parse_exn "[tui]\nwhimsy = true\n")
+        = parse_exn "[tui.effects]\nstarfield = true\n"
+     (* destination parent not a table: legacy removed, parent kept *)
+     && M.merge_toml_values (T.Table [])
+          (parse_exn "[tui]\nwhimsy = true\neffects = \"x\"\n")
+        = parse_exn "[tui]\neffects = \"x\"\n"
+     && M.merge_toml_values (T.Table [])
+          (parse_exn
+             "[memories]\nno_memories_if_mcp_or_web_search = true\n")
+        = parse_exn "[memories]\ndisable_on_external_context = true\n"
+     (* base alias normalized only when overlay reaches the table *)
+     && M.merge_toml_values
+          (parse_exn
+             "[memories]\nno_memories_if_mcp_or_web_search = false\n\
+              [agents]\nmax_depth = 1\n")
+          (parse_exn "[agents]\nmax_depth = 2\n")
+        = parse_exn
+            "[memories]\nno_memories_if_mcp_or_web_search = false\n\
+             [agents]\nmax_depth = 2\n"
+     && M.merge_toml_values
+          (parse_exn "[agents]\nmax_threads = 4\n")
+          (parse_exn "[agents]\nmax_depth = 2\n")
+        = parse_exn
+            "[agents]\nmax_concurrent_threads_per_session = 4\n\
+             max_depth = 2\n"
+     (* structured features *)
+     && M.is_structured_feature_path [ "features"; "code_mode" ]
+     && M.is_structured_feature_path
+          [ "profiles"; "dev"; "features"; "guardianv3" ]
+     && not (M.is_structured_feature_path [ "features"; "other" ])
+     && not
+          (M.is_structured_feature_path
+             [ "features"; "code_mode"; "nested" ])
+     && M.structured_feature_toggle_field
+          [ "features"; "send_message_to_user_async" ]
+        = Some "root_agent"
+     && M.merge_toml_values
+          (parse_exn "[features]\ncode_mode = false\n")
+          (parse_exn "[features.code_mode]\nmax_tokens = 3\n")
+        = parse_exn "[features.code_mode]\nenabled = false\nmax_tokens = 3\n"
+     && M.merge_toml_values
+          (parse_exn "[features.code_mode]\nmax_tokens = 3\n")
+          (parse_exn "[features]\ncode_mode = true\n")
+        = parse_exn "[features.code_mode]\nmax_tokens = 3\nenabled = true\n"
+     && M.merge_toml_values
+          (parse_exn "[features.code_mode]\nenabled = true\nmax_tokens = 3\n")
+          (parse_exn "[features]\ncode_mode = false\n")
+        = parse_exn "[features.code_mode]\nenabled = false\nmax_tokens = 3\n"
+     && M.merge_toml_values
+          (parse_exn "[features]\nother = false\n")
+          (parse_exn "[features.other]\nx = 1\n")
+        = parse_exn "[features.other]\nx = 1\n"
+     (* shell-environment representation switching *)
+     && M.shell_env_representation_of_policy
+          (parse_exn "filters = {}\nexclude = []\n")
+        = Some M.Filters
+     && M.shell_env_representation_of_policy (parse_exn "include_only = []\n")
+        = Some M.Legacy
+     && M.shell_env_representation_of_policy (parse_exn "inherit = \"all\"\n")
+        = None
+     && M.shell_env_representation_of_policy (T.String "x") = None
+     && M.displaced_fields M.Filters = [ "exclude"; "include_only" ]
+     && M.displaced_fields M.Legacy = [ "filters" ]
+     && M.merge_toml_values
+          (parse_exn
+             "[shell_environment_policy]\nexclude = [\"A\"]\n\
+              include_only = [\"B\"]\ninherit = \"all\"\n")
+          (parse_exn "[shell_environment_policy.filters]\nFOO = \"include\"\n")
+        (* overlay-only filters table inserts wholesale upstream:
+           key lowercasing only runs when both sides merge *)
+        = parse_exn
+            "[shell_environment_policy]\ninherit = \"all\"\n\
+             [shell_environment_policy.filters]\nFOO = \"include\"\n"
+     && M.merge_toml_values (T.Table [])
+          (parse_exn
+             "[permissions.dev.network.domains]\n\"EXAMPLE.com.\" = \"allow\"\n")
+        = parse_exn
+            "[permissions.dev.network.domains]\n\"EXAMPLE.com.\" = \"allow\"\n"
+     && M.merge_toml_values
+          (parse_exn
+             "[shell_environment_policy.filters]\nFOO = \"include\"\n")
+          (parse_exn "[shell_environment_policy]\nexclude = [\"A\"]\n")
+        = parse_exn "[shell_environment_policy]\nexclude = [\"A\"]\n"
+     (* filters keys lowercased on both sides, merged case-insensitively *)
+     && M.merge_toml_values
+          (parse_exn "[shell_environment_policy.filters]\nFoo = \"exclude\"\n")
+          (parse_exn "[shell_environment_policy.filters]\nFOO = \"include\"\n")
+        = parse_exn "[shell_environment_policy.filters]\nfoo = \"include\"\n"
+     (* network domain keys normalized on both sides *)
+     && M.merge_toml_values
+          (parse_exn
+             "[permissions.dev.network.domains]\n\"EXAMPLE.com.\" = \"allow\"\n")
+          (parse_exn
+             "[permissions.dev.network.domains]\n\"example.com:443\" = \"deny\"\n")
+        = parse_exn
+            "[permissions.dev.network.domains]\n\"example.com\" = \"deny\"\n"
+     && M.merge_toml_values
+          (parse_exn "[application.network.domains]\n\"EXAMPLE.com\" = \"allow\"\n")
+          (parse_exn "[application.network.domains]\n\"other.com\" = \"deny\"\n")
+        = parse_exn
+            "[application.network.domains]\n\"example.com\" = \"allow\"\n\
+             \"other.com\" = \"deny\"\n"
+     (* status_line_provider replaces wholesale, no half identity *)
+     && M.merge_toml_values
+          (parse_exn "[tui.status_line_provider]\nserver = \"s\"\ntool = \"t\"\n")
+          (parse_exn "[tui.status_line_provider]\nserver = \"s2\"\n")
+        = parse_exn "[tui.status_line_provider]\nserver = \"s2\"\n"
+     (* credentials env-source eviction *)
+     && M.merge_toml_values
+          (parse_exn
+             "[features.code_mode.credentials.a]\nenv = [\"KEY\"]\n\
+              [features.code_mode.credentials.b]\nenv = [\"OTHER\"]\n")
+          (parse_exn "[features.code_mode.credentials.c]\nenv = [\"KEY\"]\n")
+        = parse_exn
+            "[features.code_mode.credentials.b]\nenv = [\"OTHER\"]\n\
+             [features.code_mode.credentials.c]\nenv = [\"KEY\"]\n"
+     (* normalize_host exact arms *)
+     && M.normalize_host "  EXAMPLE.com.  " = "example.com"
+     && M.normalize_host "\xc2\xa0EXAMPLE.com\xc2\xa0" = "example.com"
+     && M.normalize_host "[::1]:443" = "::1"
+     && M.normalize_host "[FE80::1%25eth0]" = "fe80::1%eth0"
+     && M.normalize_host "example.com:443" = "example.com"
+     && M.normalize_host "::1" = "::1"
+     && M.normalize_host "fe80::1%eth0" = "fe80::1%eth0"
+     && M.normalize_host "1.2.3.4%25scope" = "1.2.3.4%scope"
+     && M.normalize_host "01.2.3.4%25scope" = "01.2.3.4%25scope"
+     && M.normalize_host "256.2.3.4%25scope" = "256.2.3.4%25scope"
+     && M.normalize_host "1:2:3:4:5:6:7:8:9%25s" = "1:2:3:4:5:6:7:8:9%25s"
+     && M.normalize_host ":::1%25s" = ":::1%25s"
+     && M.normalize_host "::ffff:1.2.3.4%25s" = "::ffff:1.2.3.4%s"
+     && M.normalize_host "12345::%25s" = "12345::%25s"
+     && M.normalize_host "[unclosed" = "[unclosed"
+     && M.normalize_host "..." = "");
+
+  check "cli overrides exact parse guardian layer"
+    (M.parse_override "model=a=b" = Ok ("model", T.String "a=b")
+     && M.parse_override "  model  =  \"o3\"  "
+        = Ok ("model", T.String "o3")
+     && M.parse_override "\xc2\xa0model\xc2\xa0=\xc2\xa0o3\xc2\xa0"
+        = Ok ("model", T.String "o3")
+     && M.parse_override "=true"
+        = Error "Empty key in override: =true"
+     && M.parse_override "model=" = Ok ("model", T.String "")
+     && M.parse_override "model=''o3''" = Ok ("model", T.String "o3")
+     && M.parse_override "arr=[1, 2]"
+        = Ok ("arr", T.Array [ T.Integer 1L; T.Integer 2L ])
+     && M.parse_override "use_legacy_landlock=true"
+        = Ok ("features.use_legacy_landlock", T.Boolean true)
+     && M.parse_override "features.use_legacy_landlock=true"
+        = Ok ("features.use_legacy_landlock", T.Boolean true)
+     && M.parse_override
+          "features.guardianv3.housekeeper=['route', 100]"
+        = Ok
+            ( "features.guardianv3.housekeeper",
+              T.Table
+                [ ("routing_instructions", T.String "route");
+                  ("batch_timeout_ms", T.Integer 100L) ] )
+     && M.parse_override
+          "features.guardianv3.housekeeper=['a', 1, 2]"
+        = Error
+            "too many positional fields for \
+             `features.guardianv3.housekeeper` in -c/--config"
+     && M.parse_override "features.guardianv3.reviewer=['read']"
+        = Ok
+            ( "features.guardianv3.reviewer",
+              T.Array [ T.String "read" ] )
+     && M.parse_override
+          "profiles.dev.features.guardianv3.housekeeper=['route']"
+        = Ok
+            ( "profiles.dev.features.guardianv3.housekeeper",
+              T.Table [ ("routing_instructions", T.String "route") ] )
+     && M.parse_override
+          "features={guardianv3={housekeeper=['route', 5]}}"
+        = Ok
+            ( "features",
+              T.Table
+                [ ( "guardianv3",
+                    T.Table
+                      [ ( "housekeeper",
+                          T.Table
+                            [ ("routing_instructions", T.String "route");
+                              ("batch_timeout_ms", T.Integer 5L) ] ) ] ) ] )
+     && M.parse_override "other=['a', 1]"
+        = Ok ("other", T.Array [ T.String "a"; T.Integer 1L ])
+     && M.parse_overrides [ "a=1"; "b=2" ]
+        = Ok [ ("a", T.Integer 1L); ("b", T.Integer 2L) ]
+     && M.parse_overrides [ "a=1"; "missing"; "=2" ]
+        = Error "Invalid override (missing '='): missing"
+     && M.build_cli_overrides_layer
+          [ ("a.b", T.Integer 1L); ("a", T.String "x") ]
+        = T.Table [ ("a", T.String "x") ]
+     && M.build_cli_overrides_layer
+          [ ("a", T.String "x"); ("a.b", T.Integer 1L) ]
+        = T.Table [ ("a", T.Table [ ("b", T.Integer 1L) ]) ]
+     && M.build_cli_overrides_layer
+          [ ("features.code_mode.max_tokens", T.Integer 3L);
+            ("features.code_mode", T.Boolean false) ]
+        = parse_exn
+            "[features.code_mode]\nmax_tokens = 3\nenabled = false\n"
+     && M.build_cli_overrides_layer
+          [ ("profiles.dev.features.guardianv2", T.Boolean true);
+            ("profiles.dev.features.guardianv2.x", T.Integer 1L) ]
+        = parse_exn
+            "[profiles.dev.features.guardianv2]\nenabled = true\nx = 1\n"
+     && M.build_cli_overrides_layer [ ("a..b", T.Integer 1L) ]
+        = T.Table [ ("a", T.Table [ ("", T.Table [ ("b", T.Integer 1L) ]) ]) ]
+     && M.apply_toml_override (T.String "root") [ "a" ] (T.Integer 1L)
+        = T.Table [ ("a", T.Integer 1L) ]);
+
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

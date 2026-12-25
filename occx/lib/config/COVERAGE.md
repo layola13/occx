@@ -8419,3 +8419,101 @@ grapheme-extend and general-category tables are Unicode
 15.1.0 while the Rust std tables track their own Unicode
 versions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 50 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(270 total).  No new file.
+
+Cluster: config layer source + layer merge + CLI overrides
+(config/src/config_layer_source.rs, merge.rs, key_aliases.rs,
+overrides.rs, utils/cli config_override.rs entries arm,
+network-proxy domain_matcher normalize_host).  Exact pins in
+three new checks (~110 assertion arms: all ten precedence
+values, all nine format arms incl. the project double-slash,
+allows_status_line_provider per variant, status-line validity
+(default/Default/empty server+tool/extra field/missing tool/
+mistyped server/array/non-table tui/non-table config),
+effective_values strip arms with empty-tui removal and
+sibling preservation, invalid-selection rewrite, insert-by-
+precedence, effective_config with a disabled project layer,
+origin lookup skipping disabled, hooks folder override,
+denylist verbatim + strip; merge table recursion/key order/
+array replacement/scalar-table swaps, alias canonical-wins,
+destination-parent-not-table dropping the legacy key,
+base-alias only-when-reached both ways, structured-feature
+paths/toggle fields/bool-table arms, shell-environment
+representation/displaced fields/switching both ways,
+case-insensitive filter merge, network-domain normalization
+on both domain paths, overlay-only filters/domains inserting
+wholesale unnormalized exactly as upstream, status-line
+wholesale replacement, credentials env-source eviction,
+normalize_host bracket/port/trailing-dot/scoped-IP arms;
+override first-= split, trim arms, empty key/value, quote-run
+strip fallback, landlock canonicalization, guardian
+housekeeper naming/too-many wording/reviewer array kept/
+profiles prefix/table-form recursion, parse_overrides order
+and first error, build_cli_overrides_layer scalar-table
+swaps, structured toggle both ways, empty path segment,
+non-table root).
+
+Production fixes from the deepened pins:
+- effective_values invalid status-line rewrite moved
+  status_line_provider to the front of the tui table; toml
+  preserve_order assignment keeps the existing key position,
+  now rewritten in place.
+- Codex_config_merge.parse_override (the loader's entry)
+  lacked canonicalize_override_key and name_guardian_positions
+  that the cli-overrides module already carried, so
+  use_legacy_landlock stayed uncanonicalized and guardian
+  housekeeper positional arrays stayed arrays on the loader
+  path; both now run in upstream order (naming before
+  canonicalization), frozen guardian field lists carried
+  copy-style because the vocabulary module sits after merge
+  in dune order.
+- parse_override key/value trim and normalize_host trim used
+  ASCII String.trim; Rust str::trim is Unicode White_Space,
+  so NBSP-padded keys/hosts kept the padding.  A rust_trim
+  over the White_Space set now serves both.
+- normalize_host scoped-IP detection accepted non-IP
+  spellings as IP literals (leading-zero IPv4, 256.x, nine
+  IPv6 groups, :::, overlong hex groups) and rewrote their
+  %25 scope delimiter; is_ip_literal now follows Rust std
+  IpAddr::from_str strictness (no leading zeros, :: at most
+  once and compressing at least one group, IPv4 tail counts
+  as two groups).
+
+ococ overlap registration (registration only, no linking):
+ococ lib/browser_egress.ml normalize_host is the opencode
+egress-policy helper (strip one leading [ and one trailing ],
+trailing dots, ASCII lowercase; no port strip, no scoped-IP
+rewrite, no Unicode trim), a different algorithm from
+network-proxy normalize_host here.  ococ has no config layer
+sources, TOML layer merge, key aliases or -c override parsing.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 270, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: the frozen guardian field lists are now
+carried in two config modules (merge + cli vocabulary) and
+must move together if upstream refreezes; merge parse_value_str
+is the local TOML value parser rather than the sentinel-wrap
+parse_toml_value, so trailing-comment/newline spellings follow
+the local parser; duplicate keys in a programmatically built
+raw table are not modeled as serde duplicate-field errors; the
+datetime Unexpected spelling follows the config-decode
+convention rather than a verified toml-crate probe;
+Windows-convention deny_read resolution stays with the
+supplied-facts modules; dirs::home_dir passwd fallback and the
+Windows "~\\" expansion arm are platform capture; Windows
+WTF-8 OsStr Debug (unpaired surrogates) is platform capture;
+the grapheme-extend and general-category tables are Unicode
+15.1.0 while the Rust std tables track their own Unicode
+versions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

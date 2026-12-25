@@ -148,13 +148,16 @@ let effective_values layer =
                  if k = "tui" then
                    match v with
                    | T.Table tui ->
+                       (* toml preserve_order: assigning an existing
+                          key keeps its position (round 50). *)
                        ( k,
                          T.Table
-                           (("status_line_provider", T.String "default")
-                           :: List.filter
-                                (fun (tk, _) ->
-                                  tk <> "status_line_provider")
-                                tui) )
+                           (List.map
+                              (fun (tk, tv) ->
+                                if tk = "status_line_provider" then
+                                  (tk, T.String "default")
+                                else (tk, tv))
+                              tui) )
                    | other -> (k, other)
                  else (k, v))
                entries)
