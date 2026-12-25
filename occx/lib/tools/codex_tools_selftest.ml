@@ -17764,6 +17764,146 @@ let () =
              [ "powershell"; "-Command";
                "Remove-Item -Recurse -Force C:\\x"; "extra" ]))
 
+module Body54 = Codex_tools.Codex_body_let_unwrap_semantics
+module Body54_core =
+  Codex_tools.Codex_core_body_let_unwrap_semantics
+module Body54_mcp =
+  Codex_tools.Codex_mcp_body_let_unwrap_semantics
+module Body54_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_unwrap_semantics
+module Body54_tools =
+  Codex_tools.Codex_tools_body_let_unwrap_semantics
+
+let body54_all =
+  Body54_core.all_occurrences @ Body54_mcp.all_occurrences
+  @ Body54_rmcp.all_occurrences @ Body54_tools.all_occurrences
+
+let () =
+  check "body54 panic extraction let bodied occurrences total 517"
+    (Body54_core.bodied_occurrences + Body54_mcp.bodied_occurrences
+     + Body54_rmcp.bodied_occurrences
+     + Body54_tools.bodied_occurrences = 517
+     && List.length body54_all = 517
+     && List.length Body54_core.all_occurrences = 72
+     && List.length Body54_mcp.all_occurrences = 59
+     && List.length Body54_rmcp.all_occurrences = 131
+     && List.length Body54_tools.all_occurrences = 255
+     && Body54.count_tail_kind "unwrap" body54_all = 342
+     && Body54.count_tail_kind "expect_err" body54_all = 134
+     && Body54.count_tail_kind "unwrap_err" body54_all = 41
+     && Body54.count_tail_kind_agree body54_all = 517
+     && Body54.count_pattern_kind_agree body54_all = 517
+     && Body54.count_panic_extraction body54_all = 517);
+  check "body54 pattern context terminator totals"
+    (Body54.count_pattern_kind "ident" body54_all = 488
+     && Body54.count_pattern_kind "mut-ident" body54_all = 15
+     && Body54.count_pattern_kind "tuple" body54_all = 14
+     && Body54.count_mutable body54_all = 15
+     && Body54.count_context "after-semicolon" body54_all = 394
+     && Body54.count_context "block-head" body54_all = 108
+     && Body54.count_context "after-close-brace" body54_all = 11
+     && Body54.count_context "after-attribute" body54_all = 4
+     && Body54.count_terminator "semicolon" body54_all = 517);
+  check "body54 scan totals"
+    (Body54.count_test_source body54_all = 435
+     && Body54.count_single_line body54_all = 266
+     && Body54.count_extracts_error body54_all = 175
+     && Body54.count_has_await body54_all = 246
+     && Body54.count_has_try body54_all = 33
+     && Body54.count_lock_guard body54_all = 14);
+  check "body54 protocol mode expect_err semantics"
+    (match
+       Body54.find ~source:"rmcp-client/src/protocol_mode.rs"
+         ~line:122 Body54_rmcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "let error = McpProtocolMode::V20260728 \
+            .stdio_mode(Some(OsStr::new(\"1999-01-01\"))) \
+            .expect_err(\"an unknown protocol marker must fail\");"
+         && Body54.binding_name occ = "error"
+         && Body54.tail_kind occ = "expect_err"
+         && Body54.is_expect_err occ
+         && Body54.extracts_error occ
+         && Body54.message_text occ
+            = "\"an unknown protocol marker must fail\""
+         && Body54.run ~check:Body54.is_panic_extraction occ
+     | None -> false);
+  check "body54 file search lock guard unwrap semantics"
+    (match
+       Body54.find ~source:"file-search/src/lib.rs" ~line:651
+         Body54_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "let mut completed = mutex.lock().unwrap();"
+         && Body54.binding_name occ = "completed"
+         && Body54.is_mutable occ && Body54.is_unwrap occ
+         && Body54.is_lock_guard occ
+         && not (Body54.extracts_error occ)
+         && Body54.message_text occ = ""
+     | None -> false);
+  check "body54 execpolicy wildcard expect_err semantics"
+    (match
+       Body54.find ~source:"execpolicy/src/amend.rs" ~line:329
+         Body54_tools.all_occurrences
+     with
+     | Some occ ->
+         Body54.binding_name occ = "err"
+         && Body54.is_expect_err occ
+         && Body54.message_text occ
+            = "\"wildcards should be rejected\""
+     | None -> false);
+  check "body54 await try unwrap tail semantics"
+    (match
+       Body54.find
+         ~source:
+           "rmcp-client/src/user_verification_cancellation_tests.rs"
+         ~line:279 Body54_rmcp.all_occurrences
+     with
+     | Some occ ->
+         Body54.tail_kind occ = "unwrap"
+         && Body54.has_await occ && Body54.has_try occ
+     | None -> false);
+  check "body54 span totals"
+    (List.fold_left (fun acc o -> acc + Body54.span_lines o) 0
+       body54_all
+     = 2080
+     && List.fold_left
+          (fun acc o -> max acc (Body54.span_lines o))
+          0 body54_all
+        = 34);
+  (* Negative probes: the bodied expect_err sites must
+     actually constrain -- an unknown stdio protocol
+     marker is rejected under the modern mode while
+     the legacy mode ignores it (the unwrap side), and
+     a wildcard network-rule host is rejected by the
+     amend line builder while a specific host is
+     accepted. *)
+  check "body54 negative probe unknown protocol marker rejected"
+    (let module PM =
+       Codex_tools.Codex_rmcp_transport_client_semantics
+     in
+     (match PM.stdio_mode PM.V20260728 (Some "1999-01-01") with
+      | Error error -> contains error "1999-01-01"
+      | Ok _ -> false)
+     && PM.stdio_mode PM.Legacy (Some "1999-01-01") = Ok PM.Legacy
+     && PM.stdio_mode PM.V20260728 (Some "2026-07-28")
+        = Ok PM.V20260728);
+  check "body54 negative probe wildcard network host rejected"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     (match
+        EP.amend_network_rule_line "*.example.com" EP.Https EP.Allow
+          None
+      with
+      | Error _ -> true
+      | Ok _ -> false)
+     && (match
+           EP.amend_network_rule_line "api.example.com" EP.Https
+             EP.Allow None
+         with
+         | Ok line -> contains line "api.example.com"
+         | Error _ -> false))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

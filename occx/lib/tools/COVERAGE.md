@@ -1,5 +1,110 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 54 (2026-12-25, tools line): body-level
+surface opened in round 30 (primary-lens total 64,250, predicate macros
+769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
+round 32, runtime macros 553 round 33, loop-transfer keywords 439 round
+34, [async move] blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-constructor returns 619
+round 38, plain-value returns 575 round 39 closing the [return] lens,
+Option/Result constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings 514 round 42,
+type-ascribed let bindings 457 round 43, discard-pattern let bindings
+453 round 44, struct-literal let bindings 534 round 45, Arc::new let
+bindings 547 round 46, conversion-constructor let bindings 490 round
+47, remaining let-else destructure bindings 336 round 48 closing the
+let-else lens, literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail let bindings 631
+round 51, literal-value let bindings 476 round 52, plain
+place-expression let bindings 495 round 53, 51,977 remaining); this
+round bodies the next coherent family, the remaining panic-variant
+extraction let bindings -- the initializer-tail partition of the [let]
+primary lens where the bound value is extracted from an
+[Option]/[Result] by a tail call that panics on the opposite variant:
+[let <pat> = <expr>.unwrap();] (342), [.unwrap_err();] (41) and
+[.expect_err(msg);] (134), 517 occurrences. The message-carrying
+success-side [.expect(msg)] tail (1,198 remaining) and the defaulting
+[.unwrap_or*] tails are their own later families. Masked census as in
+round 30 (string/comment/char-literal masked for detection, original
+text kept for verbatim excerpts; 636 files), reproducing round 30's
+[let] 21,822 exactly as a census check (if-let 1,036 and while-let 56
+inside it; let-chain heads excluded from this family as in earlier
+rounds). A panic-extraction let occurrence is a [let] statement whose
+whole initializer, after stripping a trailing [?] (2, both
+[.await?.unwrap()?]) or [.await], ends in a [.unwrap()] /
+[.unwrap_err()] / [.expect_err(...)] method call: 585 in all, of
+which 67 were already bodied in rounds 40-53 under their pattern or
+initializer partitions and 1 is a let-chain head; this round bodies
+the remaining 517 and no occurrence is deducted twice. Patterns: plain
+identifier 488, [mut] identifier 15, tuple destructure 14; no struct,
+slice, discard, type-ascribed or let-else form remains in the family.
+Binding names led by [error] 128, [dir] 31, [response] 18, [err] 14.
+Test-file 435, production-file 82 (mostly inline test modules in
+production files); 16 of 18 crates carry any: rmcp-client 131,
+code-mode-runtime 75, core/tools 62, codex-mcp 59, apply-patch 52,
+code-mode-host 37, shell-command 34, file-search 23, code-mode 10,
+core/unified_exec 10, tools 8, execpolicy 6, exec-server-protocol 5,
+code-mode-protocol 2, file-watcher 2, ext/goal 1; git-utils and
+file-system none. Contexts: after [;] 394, block head after [{] 108,
+after [}] 11, after an attribute 4 (the file-search
+[#[allow(clippy::unwrap_used)]] lock sites). Terminator [;]
+throughout. Bodies: 266 single-line, spans total 2,080 lines, longest
+34. The initializer itself awaits in 246, carries a [?] in 33 and an
+inner [.expect(...)] in 14; 14 bind a [.lock().unwrap()] mutex guard,
+where the panic is lock poisoning, not a variant mismatch. Verbatim
+full-text presence in prior body text (whitespace-normalised): 6 of
+517 already present inside earlier bodies and re-bodied here so the
+cluster denominator closes. This round bodies all 517 semantic 1:1
+(source, line, end_line, pattern_kind, tail_kind, context, terminator,
+binding text verbatim with whitespace outside string literals
+collapsed and comments dropped, since collapsing would let a line
+comment swallow the following code; shared core
+codex_body_let_unwrap_semantics.ml (534) derives [pattern] /
+[binding_name], [initializer_text], [pattern_kind] and [tail_kind]
+(agreeing with every registry field), [extracts_error] /
+[message_text] / [has_await] / [has_try] / [is_lock_guard] on the
+masked initializer; host effects via run's check callback):
+- codex_core_body_let_unwrap_semantics.ml (382): core 72
+  (core/tools 62, core/unified_exec 10).
+- codex_mcp_body_let_unwrap_semantics.ml (400): codex-mcp 59.
+- codex_rmcp_client_body_let_unwrap_semantics.ml (749):
+  rmcp-client 131.
+- codex_tools_body_let_unwrap_semantics.ml (1,397): remaining
+  crates 255 (code-mode-runtime 75, apply-patch 52, code-mode-host
+  37, shell-command 34, file-search 23, code-mode 10, tools 8,
+  execpolicy 6, exec-server-protocol 5, code-mode-protocol 2,
+  file-watcher 2, ext/goal 1).
+Recount after this round: remaining panic-variant extraction
+[let <pat> = <expr>.unwrap()/unwrap_err()/expect_err(msg);] absent 0
+of 517; body primary-lens remaining 51,460 of 64,250 registered by
+lens (let 14,307, macro 11,181, if 4,867, match 1,502, for-loop
+1,233, while 117, loop 101, return 0, break 0, continue 0, [?]
+5,795, [.await] 6,995, async block 302, closure approx 5,012, unsafe
+block 48), plus the secondary expression lenses and the
+unpartitioned expression-statement layer from round 30. Note the
+macro remainder still contains the assert-family occurrences already
+bodied as test assertion steps in earlier rounds, not subtracted,
+since this census registers occurrences, not renamed-body
+equivalence; likewise the inner [let]/[match]/[.await]/[?] and other
+occurrences inside these 517 binding texts stay in their own lens
+remainders. Sampled extraction decisions (rmcp protocol-mode
+[let error = McpProtocolMode::V20260728.stdio_mode(Some("1999-01-01"))
+.expect_err(...)], execpolicy amend wildcard network-rule
+[expect_err("wildcards should be rejected")], file-search
+[let mut completed = mutex.lock().unwrap();] poison-panic guard and
+[let json = serde_json::to_string(file_match).unwrap();] stdio
+reporter) match the bodied texts and the corresponding production
+surfaces; no production deviation found this round. Negative probes
+added: an unknown stdio protocol marker [1999-01-01] is rejected
+under the modern mode while the legacy mode ignores it and the
+modern marker selects modern, and a wildcard network-rule host
+[*.example.com] is rejected by the amend line builder while a
+specific host is accepted. ococ overlap: OCaml [Option.get] /
+[Result.get_ok] panic on the wrong variant too but there is no
+[expect_err] message surface or method-tail extraction grammar;
+registered only, no replacement. Selftest +10 checks added (1,771
+total).
+
 Completeness deepening round 53 (2026-12-25, tools line): body-level
 surface opened in round 30 (primary-lens total 64,250, predicate macros
 769 bodied round 30, anyhow error macros 391 round 31, panic macros 509
