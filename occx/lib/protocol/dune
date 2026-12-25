@@ -224,7 +224,11 @@
   codex_manual_impl_registry_core
   codex_manual_impl_registry_app_server
   codex_manual_impl_surface
-  codex_manual_impl_census))
+  codex_manual_impl_census
+  codex_method_signature_registry_core
+  codex_method_signature_registry_app_server
+  codex_method_signature_surface
+  codex_method_signature_census))
 
 (executable
  (name codex_protocol_selfcheck)

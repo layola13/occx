@@ -135,9 +135,20 @@ type tool_name = { namespace : string; name : string }
    modelling None) namespace renders the bare name; any other
    namespace is concatenated directly -- it carries its own
    separator, no dot is inserted. *)
+(* is_default_namespace: None (modelled as ""), Some "" and
+   Some "functions" are all the default namespace. *)
+let tool_name_is_default_namespace t =
+  t.namespace = "" || t.namespace = default_function_namespace
+
+(* with_default_namespace: fills in "functions" only when the
+   namespace is absent or empty; an explicit namespace --
+   including "functions" itself -- is kept as is. *)
+let tool_name_with_default_namespace t =
+  if t.namespace = "" then { t with namespace = default_function_namespace }
+  else t
+
 let tool_name_qualified t =
-  if t.namespace = "" || t.namespace = default_function_namespace
-  then t.name
+  if tool_name_is_default_namespace t then t.name
   else t.namespace ^ t.name
 
 (* agent_path.rs: AgentPath, serde try_from/into String.

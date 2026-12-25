@@ -3472,6 +3472,16 @@ let () =
     Codex_protocol.Codex_manual_impl_census.checks;
   check "manual impl census pin count"
     (Codex_protocol.Codex_manual_impl_census.check_count = 9);
+  List.iter
+    (fun (name, ok) -> check ("method signature surface: " ^ name) ok)
+    Codex_protocol.Codex_method_signature_surface.checks;
+  check "method signature surface pin count"
+    (Codex_protocol.Codex_method_signature_surface.check_count = 24);
+  List.iter
+    (fun (name, ok) -> check ("method signature census: " ^ name) ok)
+    Codex_protocol.Codex_method_signature_census.checks;
+  check "method signature census pin count"
+    (Codex_protocol.Codex_method_signature_census.check_count = 13);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
