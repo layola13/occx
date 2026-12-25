@@ -299,7 +299,11 @@
   codex_body_loop_transfer_semantics
   codex_core_body_loop_transfer_semantics
   codex_mcp_body_loop_transfer_semantics
-  codex_tools_body_loop_transfer_semantics)
+  codex_tools_body_loop_transfer_semantics
+  codex_body_async_move_block_semantics
+  codex_core_body_async_move_block_semantics
+  codex_mcp_body_async_move_block_semantics
+  codex_tools_body_async_move_block_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

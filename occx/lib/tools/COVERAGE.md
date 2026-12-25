@@ -1,5 +1,103 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 35 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, 61,589
+remaining); this round bodies the next coherent
+family, the [async move] blocks -- the move-capture
+half of the async-block lens (719), the plain
+[async] blocks (302) staying their own remainder --
+417 occurrences.  Masked census as in round 30
+(string/comment/char-literal masked for detection,
+original text kept for verbatim excerpts; 636
+files), reproducing round 30's [matches!] 703, the
+70 distinct macro paths and the async-block total
+719 (417 move + 302 plain) exactly as census
+checks.  Test-file 196, production-file 221; 12 of
+18 crates carry any: rmcp-client 124, codex-mcp 91,
+core/tools 58, code-mode-host 35,
+code-mode-runtime 24, git-utils 24,
+core/unified_exec 20, code-mode 19, ext/goal 12,
+file-system 6, code-mode-protocol 3, file-watcher
+1; apply-patch, exec-server-protocol, execpolicy,
+file-search, shell-command and tools none.
+Contexts (what immediately precedes the block):
+[Box::pin(] 109, [tokio::spawn(] 108, tail position
+after [;] 97, closure body 40, bound by [=] 23,
+[spawn(] 19, argument after [,] 8, block head 5,
+[push(] 3, [AssertUnwindSafe(] 2,
+[Ok(]/[spawn_on(]/[Some(] 1 each.  Suffixes (what
+immediately follows): [)] 275, [}] 64, [.boxed()]
+48, [;] 13, [,] 11, [.instrument(..)] 3,
+[.map(..)] 3; no block is immediately [.await]ed --
+every one is handed off (spawned, pinned, boxed,
+returned or bound) before it runs.  Bodies: 343
+contain an [.await] (539 in all), 74 a [return],
+111 a [?] (try operator or [?Sized] bound), 36 nest
+a further async block (40 in all); 55 single-line.
+Verbatim full-text presence in prior body text: 7
+of 417 already present inside earlier bodies and
+re-bodied here so the cluster denominator closes.
+This round bodies all 417 semantic 1:1 (source,
+line, end_line, context, suffix, block text
+verbatim with whitespace outside string literals
+collapsed, line comments keeping their terminating
+newline; shared core
+codex_body_async_move_block_semantics.ml (408)
+derives [call_target]/[disposition]
+(spawned 128, pinned 109, boxed 48, tail 66,
+closure 40, bound 14, argument 8, call 4),
+[await_count]/[has_return]/[has_question_mark]/
+[nested_async_count] over the masked body; host
+effects via run's check callback):
+- codex_core_body_async_move_block_semantics.ml
+  (910): core/tools + core/unified_exec 78
+  (test-file 23).
+- codex_mcp_body_async_move_block_semantics.ml
+  (1,722): codex-mcp + rmcp-client 215
+  (test-file 114).
+- codex_tools_body_async_move_block_semantics.ml
+  (876): remaining crates 124 (test-file 59;
+  code-mode-host 35, code-mode-runtime 24,
+  git-utils 24, code-mode 19, ext/goal 12,
+  file-system 6, code-mode-protocol 3,
+  file-watcher 1).
+Recount after this round: [async move] blocks
+absent 0 of 417; body primary-lens remaining
+61,172 of 64,250 registered by lens (let 21,822,
+macro 11,181, if 4,867, match 1,502, for-loop
+1,233, while 117, loop 101, return 2,197, break 0,
+continue 0, [?] 5,795, [.await] 6,995, async
+block 302, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and the
+unpartitioned expression-statement layer from
+round 30.  Note the macro remainder still contains
+the assert-family occurrences already bodied as
+test assertion steps in earlier rounds, not
+subtracted, since this census registers
+occurrences, not renamed-body equivalence.
+Production deviation found and fixed: elicitation.rs
+make_sender's [async move] body (line 501) answers a
+user-verification elicitation whose route the host
+did not enable with Cancel plus meta
+UserVerificationReason::ApprovalUnavailable
+.into_meta() ({"openai/userVerificationReason":
+"approvalUnavailable"}) -- codex_guardian_elicitation
+sender_decision returned the bare cancel_response
+with meta None; approval_unavailable_cancel_response
+now carries the reason meta.  Sampled async-move
+decisions (eager-worker boxed client waits,
+shutdown_before_retry spawn, git change-probe
+closure) already match production bodies.  ococ
+overlap: ococ is OCaml with no Rust [async move]
+surface; registered only, no replacement.
+Selftest +7 checks added (1,582 total; two runs
+1581/1582 with a watcher timing check flaky under
+parallel load, green 1582/1582 on rerun).
+
 Completeness deepening round 34 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

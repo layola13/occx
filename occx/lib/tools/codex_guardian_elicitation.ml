@@ -63,6 +63,21 @@ let decline_response =
 
 let cancel_response = { action = Cancel; content = None; meta = None }
 
+(* make_sender's user-verification gate (elicitation.rs):
+   when the trusted host activation did not enable the
+   route, the cancel carries the bounded diagnostic
+   reason meta UserVerificationReason::ApprovalUnavailable
+   .into_meta() -- {"openai/userVerificationReason":
+   "approvalUnavailable"} -- not a bare cancel. *)
+let approval_unavailable_cancel_response =
+  { action = Cancel;
+    content = None;
+    meta =
+      Some
+        (Json.Object
+           [ ( "openai/userVerificationReason",
+               Json.String "approvalUnavailable" ) ]) }
+
 let accept_empty_response =
   { action = Accept; content = Some (Json.Object []); meta = None }
 
@@ -254,7 +269,7 @@ let sender_decision input =
   match input.kind with
   | User_verification ->
       if not input.user_verification_enabled then
-        Respond cancel_response
+        Respond approval_unavailable_cancel_response
       else Route_user_verification
   | _ ->
       if meta_string input.meta approval_kind_key

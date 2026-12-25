@@ -14888,6 +14888,120 @@ let () =
      Http.build_default_headers ~client_version:"1.2" config
      = [ ("user-agent", "codex-mcp-client/1.2"); ("x-good", "1") ])
 
+module Body35 = Codex_tools.Codex_body_async_move_block_semantics
+module Body35_core =
+  Codex_tools.Codex_core_body_async_move_block_semantics
+module Body35_mcp =
+  Codex_tools.Codex_mcp_body_async_move_block_semantics
+module Body35_tools =
+  Codex_tools.Codex_tools_body_async_move_block_semantics
+
+let body35_all =
+  Body35_core.all_occurrences @ Body35_mcp.all_occurrences
+  @ Body35_tools.all_occurrences
+
+let () =
+  check "body35 async-move bodied occurrences total 417"
+    (Body35_core.bodied_occurrences
+     + Body35_mcp.bodied_occurrences
+     + Body35_tools.bodied_occurrences = 417
+     && List.length body35_all = 417
+     && List.length Body35_core.all_occurrences = 78
+     && List.length Body35_mcp.all_occurrences = 215
+     && List.length Body35_tools.all_occurrences = 124);
+  check "body35 context suffix disposition totals"
+    (Body35.count_context "call:Box::pin" body35_all = 109
+     && Body35.count_context "call:tokio::spawn" body35_all = 108
+     && Body35.count_context "tail" body35_all = 97
+     && Body35.count_context "closure" body35_all = 40
+     && Body35.count_context "bound" body35_all = 23
+     && Body35.count_suffix "close-paren" body35_all = 275
+     && Body35.count_suffix "boxed" body35_all = 48
+     && Body35.count_suffix "await" body35_all = 0
+     && Body35.count_disposition "spawned" body35_all = 128
+     && Body35.count_disposition "pinned" body35_all = 109
+     && Body35.count_disposition "boxed" body35_all = 48
+     && Body35.count_disposition "tail" body35_all = 66);
+  check "body35 body scan totals"
+    (Body35.count_test_source body35_all = 196
+     && Body35.count_with_await body35_all = 343
+     && Body35.total_await_count body35_all = 539
+     && Body35.count_with_return body35_all = 74
+     && Body35.count_with_question_mark body35_all = 111
+     && Body35.count_with_nested_async body35_all = 36
+     && Body35.total_nested_async_count body35_all = 40
+     && Body35.count_single_line body35_all = 55);
+  check "body35 elicitation sender boxed tail semantics"
+    (match
+       Body35.find ~source:"codex-mcp/src/elicitation.rs" ~line:501
+         Body35_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body35.captures_by_move occ && Body35.is_tail occ
+         && Body35.is_boxed occ
+         && Body35.disposition occ = "boxed"
+         && Body35.call_target occ = None
+         && Body35.span_lines occ = 250
+         && Body35.await_count occ = 4 && Body35.has_return occ
+         && Body35.has_question_mark occ
+         && Body35.nested_async_count occ = 0
+         && not (Body35.is_test_source occ)
+     | None -> false);
+  check "body35 spawned shutdown semantics"
+    (match
+       Body35.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:463
+         Body35_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "async move { client.shutdown_before_retry().await }"
+         && Body35.is_spawned occ
+         && Body35.call_target occ = Some "tokio::spawn"
+         && Body35.disposition occ = "spawned"
+         && Body35.is_single_line occ && Body35.await_count occ = 1
+         && Body35.run
+              ~check:(fun o -> Body35.count_disposition "spawned" [ o ] = 1)
+              occ
+     | None -> false);
+  check "body35 eager worker boxed push semantics"
+    (match
+       Body35.find
+         ~source:"codex-mcp/src/connection_manager.rs" ~line:924
+         Body35_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "async move { (server_key, client.client().await) }"
+         && Body35.call_target occ = Some "push"
+         && Body35.disposition occ = "boxed"
+         && not (Body35.is_spawned occ)
+         && not (Body35.has_return occ)
+     | None -> false);
+  check "body35 user-verification gate cancel carries reason meta"
+    (let module G = Codex_tools.Codex_guardian_elicitation in
+     let module J = Codex_tools.Codex_json in
+     let input enabled : G.sender_input =
+       { kind = G.User_verification;
+         meta = None;
+         user_verification_enabled = enabled;
+         has_authority = true;
+         has_permission_profile = true;
+         approval_policy = G.On_request;
+         has_reviewer = false;
+         permission_prompt_auto_approved = false;
+         full_access_form_input_enabled = false }
+     in
+     G.sender_decision (input false)
+     = G.Respond
+         { G.action = G.Cancel;
+           content = None;
+           meta =
+             Some
+               (J.Object
+                  [ ( "openai/userVerificationReason",
+                      J.String "approvalUnavailable" ) ]) }
+     && G.sender_decision (input true) = G.Route_user_verification)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
