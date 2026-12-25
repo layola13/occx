@@ -3442,6 +3442,16 @@ let () =
     Codex_protocol.Codex_cfg_arm_census.checks;
   check "cfg arm census pin count"
     (Codex_protocol.Codex_cfg_arm_census.check_count = 6);
+  List.iter
+    (fun (name, ok) -> check ("serde attr surface: " ^ name) ok)
+    Codex_protocol.Codex_serde_attr_surface.checks;
+  check "serde attr surface pin count"
+    (Codex_protocol.Codex_serde_attr_surface.check_count = 19);
+  List.iter
+    (fun (name, ok) -> check ("serde attr census: " ^ name) ok)
+    Codex_protocol.Codex_serde_attr_census.checks;
+  check "serde attr census pin count"
+    (Codex_protocol.Codex_serde_attr_census.check_count = 8);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

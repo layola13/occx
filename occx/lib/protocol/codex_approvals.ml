@@ -349,6 +349,12 @@ let exec_approval_request_of_json j =
     | None | Some J.Null -> None
     | Some v -> ( match f v with Ok x -> Some x | Error _ -> None)
   in
+  (* rename environmentId, alias environment_id: serde reports
+     a duplicate field when both spellings appear (round 34;
+     previously the canonical name silently won) *)
+  if J.find "environmentId" j <> None && J.find "environment_id" j <> None
+  then Error "duplicate field `environmentId`"
+  else
   Ok
     {
       kind =

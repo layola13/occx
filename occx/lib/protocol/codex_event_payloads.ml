@@ -2078,6 +2078,40 @@ type request_permissions_args = {
   rpa_permissions : request_permission_profile;
 }
 
+(* RequestPermissionsArgs serde shape (request_permissions.rs,
+   round 34: previously no codec): environment_id renames to
+   environment_id with alias environmentId (both spellings
+   present is a duplicate-field error), reason is
+   skip_serializing_if none, permissions is required. *)
+let request_permissions_args_to_json a =
+  J.obj
+    [
+      ("environment_id", J.opt (fun s -> J.String s) a.rpa_environment_id);
+      ("reason", J.opt (fun s -> J.String s) a.rpa_reason);
+      ( "permissions",
+        J.some (request_permission_profile_to_json a.rpa_permissions) );
+    ]
+
+let request_permissions_args_of_json j =
+  if J.find "environment_id" j <> None && J.find "environmentId" j <> None
+  then Error "duplicate field `environment_id`"
+  else
+    match J.find "permissions" j with
+    | None -> Error "request_permissions_args.permissions: missing"
+    | Some permissions -> (
+        match request_permission_profile_of_json permissions with
+        | Error e -> Error e
+        | Ok rpa_permissions ->
+            Ok
+              {
+                rpa_environment_id =
+                  (match J.opt_string j "environment_id" with
+                   | Some _ as v -> v
+                   | None -> J.opt_string j "environmentId");
+                rpa_reason = J.opt_string j "reason";
+                rpa_permissions;
+              })
+
 type request_permissions_response = {
   rpr_permissions : request_permission_profile;
   rpr_scope : permission_grant_scope;

@@ -2865,7 +2865,16 @@ let request_permissions_event_of_json j : request_permissions_event =
     reply_id = None;
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    environment_id = (match J.find "environmentId" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    (* rename environmentId, alias environment_id (round 34:
+       the alias was previously dropped on decode) *)
+    environment_id =
+      (match J.find "environmentId" j with
+       | Some J.Null -> None
+       | Some v -> Some ((match v with J.String s -> s | _ -> ""))
+       | None -> (
+           match J.find "environment_id" j with
+           | None | Some J.Null -> None
+           | Some v -> Some ((match v with J.String s -> s | _ -> ""))));
     started_at_ms = (match J.as_int64 (Option.value (J.find "started_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
     reason = (match J.find "reason" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     permissions = typed_or P.request_permission_profile_of_json j "permissions" { P.rpp_network = None; rpp_file_system = None };

@@ -212,7 +212,11 @@
   codex_derive_set_surface
   codex_derive_set_census
   codex_cfg_arm_surface
-  codex_cfg_arm_census))
+  codex_cfg_arm_census
+  codex_serde_attr_registry_core
+  codex_serde_attr_registry_app_server
+  codex_serde_attr_surface
+  codex_serde_attr_census))
 
 (executable
  (name codex_protocol_selfcheck)

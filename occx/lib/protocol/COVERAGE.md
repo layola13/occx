@@ -7701,3 +7701,91 @@ actual 35 variants; table was right, pin was wrong), fixed
 and rerun green; the toolchain disappeared once mid-round
 (service restart) and was restored with
 ~/workspace/occx-toolchain/restore-toolchain.sh.
+
+## Round 34 — serde attribute layer (2026-12-25)
+
+New census layer (the per-field serde attribute tables named
+at the end of round 33; shallow pins and absent
+pub/private/variant/field-name/field-type/derive-set/cfg-arm
+surfaces were already 0).  Method as before: upstream codex
+52baeae, owned crates protocol / history / rollout / state /
+app-server-protocol / prompts + the named utils subcrates;
+non-test .rs, #[cfg(test)] items stripped with line numbers
+preserved.
+
+Census: 2,869 attribute occurrences = 2,846 #[serde(...)] +
+11 #[serde_with::skip_serializing_none] + 11 #[serde_as(...)]
++ 1 #[serde_with::serde_as]; 3,958 serde key occurrences over
+24 keys (rename_all 1,214, default 1,127,
+skip_serializing_if 862, rename 286, tag 96,
+deserialize_with 53, flatten 48, alias 46,
+deny_unknown_fields 43, untagged 36, skip 29,
+serialize_with 28, with 19, other 17, transparent 10,
+rename_all_fields 9, skip_deserializing 7, try_from 6, into
+6, from 5, content 4, skip_serializing 3, borrow 3, remote
+1); 293 distinct normalized inner forms; 5 macro templates
+(rename = $wire in app-server common.rs).  By crate:
+app-server-protocol 1,591, protocol 1,165, history 90,
+rollout 10, state 5, utils/path-uri 3,
+utils/model-facing-id 2, utils/redacted-string 2,
+utils/json-equality 1; prompts and the other named utils
+subcrates have none.  Every occurrence is registered with
+crate/file/line/family/inner text
+(`codex_serde_attr_registry_core.ml` 1,299 lines / 1,278
+entries, `codex_serde_attr_registry_app_server.ml` 1,612 /
+1,591), counts and registry agreement in
+`codex_serde_attr_census.ml` (197 lines, 8 pins), semantics in
+`codex_serde_attr_surface.ml` (758 lines, 19 pins): attribute
+parser, serde rename-rule engine (field and variant forms;
+occurring rules camelCase/snake_case/lowercase/kebab-case/
+SCREAMING_SNAKE_CASE), representation decision (transparent
+10, untagged 36, adjacently tagged 4, internally tagged 92,
+externally tagged the rest; tag values type/kind/method/
+mode/match/state/handlerType/role), per-field wire decision
+(serialize name, deserialize names incl. aliases, skip /
+skip_serializing / skip_deserializing directions, default
+kind, flatten), duplicate-field and unknown-field decisions,
+other-variant catch-all decode, the skip_serializing_if
+predicate table (12 predicates, 862 occurrences, incl. the
+inverted is_true and should_serialize_reasoning_content),
+the default-fn value table (10 fns), and with /
+serialize_with / deserialize_with module semantics
+(double_option tri-state, unwrap_or_skip, OptionalWireItemId,
+DefaultOnError, empty-path-as-none, named codecs classified).
+
+Production deviations found by auditing the rare keys
+(alias/other/deny_unknown_fields/flatten/transparent/skip
+directions/default fns) against production codecs and fixed
+in place: (1) RequestPermissionsEvent dropped its
+environment_id alias on decode (known for extra-field
+purposes, never read) -- now accepted; (2)
+ExecApprovalRequestEvent silently preferred environmentId
+when both it and alias environment_id appeared -- now the
+serde duplicate-field error; (3) RequestPermissionsArgs had
+no codec at all -- added beside the type (rename
+environment_id, alias environmentId with duplicate-field
+error, reason skip-if-none, required permissions).
+Registered but not changed: the 3 serde(skip) EventMsg
+variants and app-server InheritedMetadata keep occx's
+in-process wire form (upstream serde refuses to serialize a
+skipped variant; occx's event_msg_to_json has no error
+channel, so that is a correctness-pass API decision).
+
+ococ overlap registered only; nothing reused.
+
+Remaining: absent serde-attribute surface 0 (2,869/2,869
+occurrences registered, 3,958/3,958 key occurrences
+classified, semantics homed); absent
+pub/private/variant/field-name/field-type/derive-set/cfg-arm
+0; shallow pins 0.  Next layers not yet censused: manual
+impl bodies, ts/schemars/strum attribute tables (2,296 /
+141 / 51 lexical occurrences at round start).
+
+Selftest round 34: `TMPDIR=~/workspace/.tmp-cache/protocol34/run
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/protocol34/build
+occx/lib/protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run (not a subset): 1,975 ok, 0 FAIL,
+"all self-checks passed" (+29 over round 33's 1,946).  The
+first run had 2 FAIL (distinct-key count pinned as 23,
+actual 24; registry and key census were right), fixed and
+rerun green.
