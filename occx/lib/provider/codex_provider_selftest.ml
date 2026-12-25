@@ -18553,6 +18553,24 @@ let () =
      && X.window_id_parse "00000000-0000-4000-8000-00000000000a" = None
      && X.production_agrees () && X.registry_count = 60);
 
+  check "r57 ollama execution"
+    (let module X = P.Codex_provider_ollama_execution_semantics in
+     let module L = P.Codex_local_providers_websocket in
+     L.json_as_u64 (J.Num "18446744073709551615") = Some (-1L)
+     && L.json_as_u64 (J.Num "-0") = Some 0L
+     && P.Codex_backend.json_u64 (Some (J.Num "9223372036854775808"))
+        = Some Int64.min_int
+     && X.production_agrees () && X.registry_count = 64);
+
+  check "r57 lmstudio execution"
+    (let module X = P.Codex_provider_lmstudio_execution_semantics in
+     P.Codex_backend.http_status_display 418 = "418 I'm a teapot"
+     && P.Codex_backend.http_status_display 599
+        = "599 <unknown status code>"
+     && P.Codex_encoding_utilities.http_status_display 599
+        = "599 <unknown status code>"
+     && X.production_agrees () && X.registry_count = 43);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

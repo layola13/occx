@@ -8384,3 +8384,55 @@ Codex_attachment_diagnostics_timing,
 Codex_call_identity_cancellation_backoff and
 Codex_guardian_reviewer, bignum from Codex_crypto25519;
 nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 57: ollama + lmstudio execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_ollama_execution_semantics 533,
+codex_provider_lmstudio_execution_semantics 360) transcribe
+the executing layer earlier rounds left as shaping over
+supplied state — ollama/src whole (connect probe before the
+client exists with route-error verbatim vs connection-error
+collapse, fetch_models/fetch_version request order and error
+collapse, pull NDJSON stream driven chunk by chunk with
+double-Success and error precedence, pull_with_reporter
+initial-status-before-request and reporter-error abortion,
+Cli/Tui reporter writes with upstream state-mutation order on
+write failure, ensure_oss_ready, ensure_responses_supported)
+plus lmstudio/src whole (connect check_server, fetch/load
+wordings and InvalidData split, find_lms PATH-then-fallback,
+download_model process execution with signal code -1,
+ensure_oss_ready with spawned background load returning
+before it completes).  64+43 registry entries.  Production
+deviations fixed: pull chunk counts are full u64 in both
+Codex_local_providers_websocket.json_as_u64 and
+Codex_backend.json_u64 (values above i64::MAX were absent,
+"-0" was absent in the backend copy; overflow now absent
+instead of wrapping), the CLI reporter sums/compare/float
+conversion are unsigned (a total above i64::MAX rendered
+nothing), http status Display gains the canonical reason
+table in Codex_backend (418 and friends were unknown) and
+the unknown-status suffix in both Codex_backend and
+Codex_encoding_utilities (bare code was rendered), and
+find_lms rejects a directory named lms in PATH (which checks
+an executable file) and roots an empty-home fallback at
+/.lmstudio/bin/lms (was a relative path).  DEMO
+web_search/default tool supply and the permissions bridge
+untouched.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider57 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r57
+(provider selftest target) passes; codex_provider_selftest
+692 ok lines, all self-checks passed (2 new: ollama full-u64
+chunk counts + execution; lmstudio status Display + execution).
+Remaining shallow surface: 0 registered functions run through
+the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; transport/process/spawn/
+clock/stderr primitives are host callbacks with the same
+ordering.  Overlap registered only: shaping from
+Codex_local_providers_websocket and Codex_backend; nothing
+replaced.  ococ overlap unchanged.

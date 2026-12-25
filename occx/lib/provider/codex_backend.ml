@@ -157,14 +157,24 @@ type ollama_pull_progress = {
   total : int64 option;
 }
 
-(* parser.rs as_u64: only non-negative integer spellings count;
-   negatives, fractions and exponents are absent. *)
+(* parser.rs as_u64: the full u64 range counts (values above
+   i64::MAX ride in int64 bit patterns), "-0" is u64 zero;
+   negatives, fractions, exponents and overflow are absent. *)
 let json_u64 = function
   | Some (J.Num n) ->
-      if
-        n <> ""
-        && String.for_all (fun c -> c >= '0' && c <= '9') n
-      then Int64.of_string_opt n
+      if n = "-0" then Some 0L
+      else if
+        n <> "" && String.for_all (fun c -> c >= '0' && c <= '9') n
+      then
+        let rec go i acc =
+          if i >= String.length n then Some acc
+          else
+            let digit = Int64.of_int (Char.code n.[i] - Char.code '0') in
+            let limit = Int64.unsigned_div (Int64.sub (-1L) digit) 10L in
+            if Int64.unsigned_compare acc limit > 0 then None
+            else go (i + 1) (Int64.add (Int64.mul acc 10L) digit)
+        in
+        go 0 0L
       else None
   | _ -> None
 
@@ -263,29 +273,13 @@ let lmstudio_default_base_url = "http://localhost:1234/v1"
 let lmstudio_models_path = "/models"
 let lmstudio_responses_path = "/responses"
 
-(* http::StatusCode Display: "404 Not Found". *)
+(* http::StatusCode Display: "404 Not Found", and
+   "{code} <unknown status code>" without a canonical reason;
+   the reason table is Codex_encoding_utilities. *)
 let http_status_display status =
-  let reason =
-    match status with
-    | 200 -> "OK"
-    | 201 -> "Created"
-    | 204 -> "No Content"
-    | 301 -> "Moved Permanently"
-    | 302 -> "Found"
-    | 400 -> "Bad Request"
-    | 401 -> "Unauthorized"
-    | 403 -> "Forbidden"
-    | 404 -> "Not Found"
-    | 408 -> "Request Timeout"
-    | 409 -> "Conflict"
-    | 429 -> "Too Many Requests"
-    | 500 -> "Internal Server Error"
-    | 502 -> "Bad Gateway"
-    | 503 -> "Service Unavailable"
-    | 504 -> "Gateway Timeout"
-    | _ -> "<unknown status code>"
-  in
-  Printf.sprintf "%d %s" status reason
+  match Codex_encoding_utilities.http_status_reason status with
+  | Some reason -> Printf.sprintf "%d %s" status reason
+  | None -> Printf.sprintf "%d <unknown status code>" status
 
 let lmstudio_list_models ~base_url =
   let url =
@@ -306,8 +300,11 @@ let lmstudio_list_models ~base_url =
                 Ok (List.filter_map (fun item -> J.get_string "id" item) items)
             | None -> Error "No 'data' array in response")
 
-(* find_lms_with_home_dir: "lms" in PATH first (which), then the
-   ~/.lmstudio/bin/lms fallback by existence, not executability. *)
+(* find_lms_with_home_dir: "lms" in PATH first (which: an
+   executable file, a directory does not count), then the
+   {home}/.lmstudio/bin/lms fallback by existence, not
+   executability; an empty home roots the fallback at
+   "/.lmstudio/bin/lms". *)
 let find_lms ~home_dir =
   let in_path =
     match Sys.getenv_opt "PATH" with
@@ -316,14 +313,15 @@ let find_lms ~home_dir =
         String.split_on_char ':' path
         |> List.exists (fun dir ->
                let dir = if dir = "" then "." else dir in
+               let candidate = Filename.concat dir "lms" in
                try
-                 Unix.access (Filename.concat dir "lms") [ Unix.X_OK ];
-                 true
-               with Unix.Unix_error _ -> false)
+                 Unix.access candidate [ Unix.X_OK ];
+                 not (Sys.is_directory candidate)
+               with Unix.Unix_error _ | Sys_error _ -> false)
   in
   if in_path then Some "lms"
   else
-    let candidate = Filename.concat home_dir ".lmstudio/bin/lms" in
+    let candidate = home_dir ^ "/.lmstudio/bin/lms" in
     if Sys.file_exists candidate then Some candidate else None
 
 (* ---------- secrets ---------- *)

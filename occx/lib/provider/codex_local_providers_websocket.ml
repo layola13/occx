@@ -596,12 +596,33 @@ type pull_event =
   | Pull_success
   | Pull_error of string
 
+(* serde_json as_u64: the full u64 range counts (values above
+   i64::MAX ride in int64 bit patterns), "-0" is u64 zero,
+   negatives/fractions/exponents/overflow are absent. *)
 let json_as_u64 = function
-  | J.Num raw -> (
-      match Int64.of_string_opt raw with
-      | Some v when v >= 0L -> Some v
-      | _ -> None)
+  | J.Num raw ->
+      if raw = "-0" then Some 0L
+      else if
+        raw <> ""
+        && String.for_all (fun c -> c >= '0' && c <= '9') raw
+      then
+        let rec go i acc =
+          if i >= String.length raw then Some acc
+          else
+            let digit = Int64.of_int (Char.code raw.[i] - Char.code '0') in
+            let limit =
+              Int64.unsigned_div (Int64.sub (-1L) digit) 10L
+            in
+            if Int64.unsigned_compare acc limit > 0 then None
+            else go (i + 1) (Int64.add (Int64.mul acc 10L) digit)
+        in
+        go 0 0L
+      else None
   | _ -> None
+
+let u64_to_float v =
+  if v >= 0L then Int64.to_float v
+  else Int64.to_float (Int64.logand v Int64.max_int) +. 9223372036854775808.0
 
 let ollama_pull_events_from_value value =
   let status_events =
@@ -785,32 +806,36 @@ let cli_pull_reporter_on_event reporter ~now = function
           (fun (at, ac) (_, (t, c)) -> (Int64.add at t, Int64.add ac c))
           (0L, 0L) reporter.cpr_totals
       in
-      if sum_total <= 0L then ""
+      if sum_total = 0L then ""
       else
         let header =
           if reporter.cpr_printed_header then ""
           else begin
             reporter.cpr_printed_header <- true;
             Printf.sprintf "\r\x1b[2KDownloading model: total %.2f GB\n"
-              (Int64.to_float sum_total /. gib)
+              (u64_to_float sum_total /. gib)
           end
         in
         let dt = max 0.001 (now -. reporter.cpr_last_instant) in
         let dbytes =
-          Int64.to_float
-            (if sum_completed >= reporter.cpr_last_completed_sum then
-               Int64.sub sum_completed reporter.cpr_last_completed_sum
-             else 0L)
+          if
+            Int64.unsigned_compare sum_completed
+              reporter.cpr_last_completed_sum
+            >= 0
+          then
+            u64_to_float
+              (Int64.sub sum_completed reporter.cpr_last_completed_sum)
+          else 0.0
         in
         let speed_mb_s = dbytes /. mib /. dt in
         reporter.cpr_last_completed_sum <- sum_completed;
         reporter.cpr_last_instant <- now;
         let text =
           Printf.sprintf "%.2f/%.2f GB (%.1f%%) %.1f MB/s"
-            (Int64.to_float sum_completed /. gib)
-            (Int64.to_float sum_total /. gib)
-            (Int64.to_float sum_completed *. 100.0
-             /. Int64.to_float sum_total)
+            (u64_to_float sum_completed /. gib)
+            (u64_to_float sum_total /. gib)
+            (u64_to_float sum_completed *. 100.0
+             /. u64_to_float sum_total)
             speed_mb_s
         in
         let pad =

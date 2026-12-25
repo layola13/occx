@@ -443,10 +443,12 @@ let http_status_reason = function
   | 511 -> Some "Network Authentication Required"
   | _ -> None
 
+(* http::StatusCode Display: "{code} {reason}", with
+   "<unknown status code>" when there is no canonical reason. *)
 let http_status_display status =
   match http_status_reason status with
   | Some reason -> Printf.sprintf "%d %s" status reason
-  | None -> string_of_int status
+  | None -> Printf.sprintf "%d <unknown status code>" status
 
 (* ---------- substring helpers (Rust str::contains / replace) ---------- *)
 
