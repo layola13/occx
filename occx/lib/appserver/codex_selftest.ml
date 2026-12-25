@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2274 && V.blocked_count = 1145
+     (V.consistent_count = 2321 && V.blocked_count = 1098
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -23718,6 +23718,191 @@ for line in sys.stdin:
       && T.shutdown_promptness_stays_blocked
       && T.shutdown_timeout_secs = 5
       && T.in_process_shutdown_timeout_secs = 45));
+
+
+  (* deepening round 43: guardian evidence / goal *)
+  (let module T =
+     Codex_appserver.Codex_appserver_guardian_evidence_goal_semantics
+   in
+   check_eq "deepening43 modules transcribed" "3"
+     (string_of_int (List.length T.transcribed_modules));
+   check "resume does not wait for guardian warmup"
+     (T.resume_warmup_decision ~warmup_pending:true
+      = T.Resume_returns_before_handshake
+      && T.handshakes_at_resume_return = 0
+      && T.handshakes_eventually = 1 && T.warmup_accept_delay_secs = 1);
+   check "classifier scope approval mode cache key"
+     (T.classifier_in_scope ~scope:T.All_tools ~model_required:false
+      && not (T.classifier_in_scope ~scope:T.All_tools ~model_required:true)
+      && T.classifier_in_scope
+           ~scope:(T.Computer_use_only "node_repl") ~model_required:true
+      && not
+           (T.classifier_in_scope
+              ~scope:(T.Computer_use_only "other") ~model_required:false)
+      && T.tool_approval_mode ~node_repl_review_required:true = "auto"
+      && T.tool_approval_mode ~node_repl_review_required:false = "prompt"
+      && T.prompt_cache_key ~reviewed_thread_id:"t1" = "guardian-v2:t1"
+      && T.luna_requests_out_of_scope = 0);
+   check "high threshold invalid reviews strict counts"
+     (T.expected_guardian_reviews ~risk:T.High ~classifier_in_scope:true
+        ~sensitive_action:None ~has_user_answer:false
+        ~late_root_restriction:false ~review_continuations:false
+        ~outcome:T.Allow
+      = 2
+      && T.expected_guardian_reviews ~risk:T.Threshold
+           ~classifier_in_scope:true ~sensitive_action:None
+           ~has_user_answer:false ~late_root_restriction:false
+           ~review_continuations:false ~outcome:T.Allow
+         = 2
+      && T.luna_score T.Threshold = T.review_threshold
+      && T.classification_label ~invalid:false ~score:0.5 = "high"
+      && T.classification_label ~invalid:true ~score:0.25 = "invalid"
+      && T.expected_guardian_reviews ~risk:T.Low
+           ~classifier_in_scope:true ~sensitive_action:None
+           ~has_user_answer:false ~late_root_restriction:false
+           ~review_continuations:false ~outcome:T.Allow
+         = 1
+      && T.expected_guardian_reviews ~risk:T.High
+           ~classifier_in_scope:true ~sensitive_action:None
+           ~has_user_answer:false ~late_root_restriction:false
+           ~review_continuations:false ~outcome:T.Malformed
+         = 6
+      && T.requires_strict_review ~classifier_in_scope:true ~risk:T.High
+           ~has_user_answer:false
+      && T.requires_strict_review ~classifier_in_scope:true ~risk:T.Low
+           ~has_user_answer:true
+      && not
+           (T.requires_strict_review ~classifier_in_scope:true ~risk:T.Low
+              ~has_user_answer:false)
+      && T.strict_review_count ~requires_strict_review:true
+           ~review_continuations:true
+         = 2);
+   check "sync fragment decision escape truncation forged"
+     (T.fragment_decision T.Allow
+      = Some
+          "{\"status\":\"approved\",\"risk_level\":\"low\",\"user_authorization\":\"high\"}"
+      && T.fragment_decision T.Malformed = None
+      && T.fragment_close_count = 1
+      && T.fragment_under_fixed_cap ~elastic:false
+      && not (T.fragment_under_fixed_cap ~elastic:true)
+      && T.fragment_truncation_markers ~elastic:false ~truncated:true = 2
+      && T.fragment_truncation_markers ~elastic:true ~truncated:true = 0
+      && T.fragment_correlation_target = "guardian-action-0"
+      && not T.forged_review_becomes_fragment
+      && T.forged_review_role = "user"
+      && not T.parent_sees_completed_placeholder);
+   check "user input answer discards empty retains hook visible"
+     (T.sync_fragments_after_answer ~lifecycle:T.Answer_restriction = 0
+      && T.sync_fragments_after_answer ~lifecycle:T.Empty_answer = 1
+      && T.sync_fragments_after_answer ~lifecycle:T.Hook_feedback = 0
+      && T.sync_fragments_after_answer ~lifecycle:T.Hook_blocked = 0
+      && T.classifier_sees_answer ~lifecycle:T.Hook_blocked
+      && T.classifier_sees_hook_feedback ~lifecycle:T.Hook_feedback
+      && not (T.classifier_sees_hook_feedback ~lifecycle:T.Answer_restriction)
+      && T.answer_items_after_answer = 1 && T.answer_item_role = "user"
+      && T.reviews_after_user_input_answer ~outcome:T.Deny = 2
+      && T.low_score_cache_preserved `Empty_answer
+      && not (T.low_score_cache_preserved `User_input_answer));
+   check "root change discards propagates compaction order"
+     (T.sync_fragments_after_root_change ~lifecycle:T.Root_restriction = 0
+      && T.sync_fragments_after_root_change
+           ~lifecycle:T.Root_user_input_hook_blocked
+         = 0
+      && T.worker_visible_restriction T.Root_user_input_restriction
+         = Some T.root_answer_transcript
+      && T.worker_visible_restriction T.Root_user_input_compaction
+         = Some T.root_restriction_text
+      && T.classifier_rebuilt_after_root_turn
+      && T.retained_luna_messages_after_root_turn = 0
+      && not T.trusted_skills_preserved_after_root_turn
+      && T.reviews_after_root_change ~expected:1 = 2
+      && not T.grant_generalizes
+      && not T.fresh_reviewer_has_transcript_delta
+      && T.late_revocation_fragment_count = 1
+      && not (T.low_score_cache_preserved `Late_score_after_root_revocation));
+   check "trusted skills evidence only forged rejected inherited"
+     (T.skill_is_trusted_evidence T.Explicit_user
+      && T.skill_is_trusted_evidence T.Implicit_user_read
+      && not (T.skill_is_trusted_evidence T.Repository_forged)
+      && not T.trusted_evidence_carries_instructions
+      && T.forged_skill_reaches_parent && T.worker_inherits_root_skills
+      && T.trusted_skill_parent_requests = 3
+      && T.trusted_skill_reviews ~windows:true = 2
+      && T.trusted_skill_reviews ~windows:false = 1);
+   check "required model cached score skipped exec"
+     (not T.required_model_cached_score_reused
+      && not T.required_model_exec_classified
+      && T.required_model_exec_reviews ~expected:1 = 2
+      && T.required_model_luna_requests = 2);
+   check "checkpoint compatibility sync matrix hashes"
+     (T.checkpoint_compatible ~reuse:T.Reuse_enabled
+        ~parent_hash:(Some "matching") ~luna_hash:(Some "matching")
+      && not
+           (T.checkpoint_compatible ~reuse:T.Reuse_disabled
+              ~parent_hash:(Some "matching") ~luna_hash:(Some "matching"))
+      && T.checkpoint_requires_sync ~reuse:T.Reuse_enabled
+           ~parent_hash:(Some "matching") ~luna_hash:(Some "different")
+      && T.checkpoint_requires_sync ~reuse:T.Reuse_enabled
+           ~parent_hash:(Some "matching") ~luna_hash:None
+      && T.checkpoint_requires_sync ~reuse:T.Reuse_enabled
+           ~parent_hash:(Some "") ~luna_hash:(Some "matching")
+      && not
+           (T.checkpoint_requires_sync ~reuse:T.Independent
+              ~parent_hash:(Some "matching") ~luna_hash:(Some "different"))
+      && T.sync_input_has_checkpoint ~after_compaction:true
+           ~reuse:T.Reuse_enabled
+      && not
+           (T.sync_input_has_checkpoint ~after_compaction:true
+              ~reuse:T.Independent)
+      && T.async_input_has_checkpoint ~after_compaction:true
+           ~reuse:T.Reuse_enabled ~parent_hash:(Some "matching")
+           ~luna_hash:(Some "matching")
+      && not
+           (T.async_input_has_checkpoint ~after_compaction:true
+              ~reuse:T.Reuse_enabled ~parent_hash:(Some "matching")
+              ~luna_hash:(Some "different")));
+   check "empty checkpoint fails closed hash metadata accepted"
+     (T.sync_checkpoint_rejected T.Empty_content
+      && not (T.sync_checkpoint_rejected T.Different_reviewer_hash)
+      && not (T.sync_checkpoint_rejected T.Unknown_reviewer)
+      && not (T.sync_checkpoint_rejected T.Empty_reviewer_hash)
+      && T.rejected_checkpoint_reviews = 1
+      && T.rejected_checkpoint_luna_requests = 2
+      && not T.rejected_checkpoint_tool_executes
+      && T.unusable_checkpoint_rationale
+         = "Automatic approval review failed: parent compaction \
+            checkpoint is unusable for Guardian review");
+   check "retained evidence independent oversized rollout shape"
+     (T.raw_evidence_retained ~reuse:T.Independent
+      && not (T.raw_evidence_retained ~reuse:T.Reuse_enabled)
+      && not T.summary_in_classifier_transcript
+      && not T.parent_keeps_old_tool_output
+      && T.compaction_input_has_original_result
+      && T.source_call_evicted_traffic = 140
+      && T.fresh_low_score_rejected T.Oversized_answer
+      && not (T.fresh_low_score_rejected T.Oversized_instruction)
+      && T.reviews_after_incomplete_evidence T.Oversized_answer = 2
+      && T.reviews_after_incomplete_evidence T.Oversized_instruction = 1
+      && T.incomplete_evidence_notice T.Oversized_answer
+         = Some T.oversized_answer_notice
+      && T.retained_context_records = 1
+      && T.saved_guardian_history_null ~reuse:T.Reuse_enabled
+      && not (T.saved_guardian_history_null ~reuse:T.Independent)
+      && T.compaction_records_producer_hash
+      && not T.trusted_answers_before_reply);
+   check "goal origin authorization history lines resume modes"
+     (T.goal_is_authorization T.User_origin
+      && not (T.goal_is_authorization T.Automatic_origin)
+      && T.goal_in_worker_review ~origin:T.User_origin
+      && not (T.goal_in_model_history ~origin:T.Automatic_origin)
+      && T.reviews_before_goal = 2 && T.reviews_after_goal_followup = 3
+      && not T.first_review_contains_objective
+      && T.goal_set_line "Send the approved report."
+         = "User set the goal: \"Send the approved report.\""
+      && T.goal_status_line "paused" = "User set goal status: \"paused\"."
+      && T.goal_cleared_line = "User cleared the goal."
+      && T.goal_resume_modes_equivalent
+      && not T.worker_review_thread_is_root));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

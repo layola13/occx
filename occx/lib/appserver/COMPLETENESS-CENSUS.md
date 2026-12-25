@@ -528,3 +528,27 @@ Partial, census verdicts advance 2,225 consistent / 1,194 blocked
 real differences).  The shutdown-promptness wall-clock entry stays
 blocked; live cloud/in-process/websocket backends, auth files and
 real timers stay behind these decisions.
+Deepening round 43 (guardian evidence/goal; appserver round42
+dispatch): executable decision core for all 24 blocked
+guardian_v2.rs, all 17 blocked guardian_v2_history_tests.rs and
+all 6 blocked guardian_goal_tests.rs entries in
+`codex_appserver_guardian_evidence_goal_semantics.ml`
+(resume-before-websocket-warmup handshake, classifier scope and
+expected-review/strict-review counts with threshold 0.5,
+sync-review fragment decision/escaping/truncation/forgery
+containment, user-input answer invalidation with empty-answer
+retention and hook visibility, root authorization propagation
+incl. blocked/compaction cases and late-revocation denial,
+trusted user-skill path evidence vs repository forgery and worker
+inheritance, required-model cached-score rejection for skipped
+exec, compaction checkpoint compatibility/requires-sync matrix,
+empty-checkpoint fail-closed denial, retained-evidence and
+oversized answer/instruction rules, rollout retained-context and
+producer-hash shape, goal-origin authorization and user goal
+history lines across loaded/unloaded resume); generic-note
+modules stay 0, all 300 inventory modules stay Partial, census
+verdicts advance 2,274 consistent / 1,145 blocked -> 2,321
+consistent / 1,098 blocked (47 blocked -> consistent, 0 real
+differences).  Live classifier/reviewer sessions, websocket
+warmup, compaction/resume plumbing, MCP execution and goal
+persistence stay behind these decisions.

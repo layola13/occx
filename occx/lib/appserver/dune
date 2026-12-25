@@ -111,6 +111,7 @@
   codex_appserver_remote_control_websocket_retry_semantics
   codex_appserver_remote_control_enrollment_pairing_semantics
   codex_appserver_client_cloud_connection_semantics
+  codex_appserver_guardian_evidence_goal_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

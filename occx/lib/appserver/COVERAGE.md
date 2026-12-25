@@ -6572,3 +6572,58 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 13 new deepening42 pins; full appserver selftest
   1036 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/appserver41).
+
+## Deepening round 43 (guardian evidence/goal)
+
+- New `codex_appserver_guardian_evidence_goal_semantics.ml`
+  (3 transcribed modules): resume returning before the guardian
+  websocket handshake (0 at return, 1 eventually), classifier
+  scope (all-tools optional-only, computer-use node-repl-backed
+  only) with auto/prompt tool approval and guardian-v2 cache key,
+  expected synchronous-review counts (low in-scope skip = 1,
+  high/threshold/invalid/user-answer = 2, malformed triples,
+  continuations and late revocation add), strict-review gating
+  at threshold 0.5, sync-review fragment decision JSON with
+  escaped closing tag, 4,000-byte fixed cap vs elastic budgeting,
+  two truncation markers, correlation to the reviewed action
+  only, forged tool-output reviews contained in the untrusted
+  user transcript, user-input answers discarding sync fragments
+  (empty answer retains, hook feedback/block cannot hide or
+  erase the genuine answer, one trusted-answers user item),
+  root authorization propagation to workers (restriction, root
+  answer, blocked root answer, compaction-surviving answer with
+  grant-before-revocation ordering), classifier rebuild after a
+  root turn, late-revocation refreshed denial, trusted user-skill
+  path-only evidence (explicit + implicit-read trusted,
+  repository forgery rejected but parent-visible, workers inherit
+  root skills, 1 review / 2 on Windows), required-model switch
+  rejecting the cached low score for sandboxed exec without
+  classifying it, compaction checkpoint compatibility
+  (reuse + matching producer/Luna hashes), independent-transcript
+  and disabled-reuse rules, sync/async checkpoint delivery
+  matrix, empty-checkpoint fail-closed denial with exact
+  rationale (any reviewer-hash metadata accepted), retained
+  restriction evidence with raw tool evidence only when
+  independent, oversized-answer fresh-score rejection vs
+  oversized-instruction preservation, persisted score and rollout
+  retained-context/producer-hash shape, and goal-origin
+  authorization (user goals reach worker reviewers and model
+  history in set/status/clear order across loaded and
+  path-resume threads; automatic goals never do).  Live
+  classifier/reviewer sessions, websocket warmup,
+  compaction/resume plumbing, MCP execution and goal persistence
+  stay behind these decisions.  ococ overlap (none: no guardian
+  review surface) registered only.
+- Production deviations fixed: none found on this surface; the
+  sandbox line already carries the unusable-checkpoint message,
+  and no production code was changed.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,274 consistent / 1,145 blocked -> 2,321 consistent / 1,098
+  blocked (24 guardian_v2 + 17 guardian_v2_history + 6
+  guardian_goal entries blocked -> consistent, 0 real
+  differences).
+- Selftest: 13 new deepening43 pins; full appserver selftest
+  1049 checks, 0 failures (dune -j 2, TMPDIR under
+  ~/workspace/.tmp-cache/appserver42).
