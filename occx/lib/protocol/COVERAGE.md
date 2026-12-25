@@ -10451,3 +10451,74 @@ deviations above plus the binary-entry gate; runs
 CPU-starved by concurrent tracks and /tmp tmpfs pressure
 required TMPDIR under the workspace cache for the run as
 well). Remaining primary body occurrences 0 (unchanged).
+
+Round 69 (request-permissions negative probes; primary
+occurrence already 0, unchanged): 26 new adversarial probes
+in the new sibling file
+codex_request_permissions_negative_probes.ml over the
+request-permissions args / response / profile wire
+(protocol/src/request_permissions.rs PermissionGrantScope /
+RequestPermissionProfile / RequestPermissionsArgs /
+RequestPermissionsResponse, over models.rs NetworkPermissions
+/ FileSystemPermissions), each triggered valid and
+adversarial through the main path
+(Payloads.request_permissions_args_of_json,
+Payloads.request_permissions_response_of_json,
+Payloads.request_permission_profile_of_json,
+Proto.event_msg_of_json) plus the request_permissions_gate
+sub-path re-exported from the binary protocol entry; wiring
+registry 5 points, every registered point has a caller.
+Round 53 already closed the request_permissions event
+envelope and round 49 the additional-profile interior; this
+round covers the tool args a model emits and the grant
+response a client replies with. First run: 3,175 ok / 13
+FAIL (12 probes + binary-entry gate; the count pin and 14
+probes passed), all real deviations verified against
+upstream request_permissions.rs / models.rs: (1)
+RequestPermissionProfile is deny_unknown_fields upstream but
+delegated to the non-denying AdditionalPermissionProfile
+decoder, so a forged extra field or the app-server camelCase
+fileSystem spelling was silently ignored on the args,
+response and event paths; (2) the args decoder cleared a
+present wrong-typed environment_id (either spelling) or
+reason to None and let duplicate environment_id /
+environmentId / reason / permissions first-spelling-win;
+(3) the response decoder degraded a bogus or wrong-typed
+scope to a turn grant, cleared a wrong-typed
+strict_auto_review to false, and let duplicate scope /
+strict_auto_review / permissions first-spelling-win. All now
+strict serde-form semantics in codex_event_payloads.ml
+(valid fixtures unchanged). One correction in the other
+direction: reason is Option + skip_serializing_if none with
+no default upstream, so an absent reason parses as None
+(serde Option missing-as-None, the round-57 correction);
+the round-53 event layer required reason present, now
+defaulted in codex_protocol_types.ml and the round-53 probe
+updated. Controls pin upstream defaults and degradations:
+Args / Response / NetworkPermissions have no
+deny_unknown_fields (unknown extra and duplicate unknown
+fields ignored, including a forged reply_id sibling on
+args), Option fields (environment_id, reason, network,
+file_system, enabled) absent or null, a present-but-empty
+network / file_system arm is still a non-empty request,
+scope defaults to turn and strict_auto_review to false only
+when absent, the environment alias pair collides in either
+combination, file_system untagged canonical / legacy arms
+reject mixed spellings with strict depth / roots / entries,
+profile conversion to and from AdditionalPermissionProfile
+preserves provenance, canonical serialization (environment_id
+spelling, reason / strict_auto_review omission) and wire
+roundtrip. Registered divergence, not probed as
+upstream-accept: none new. ococ overlap registered only;
+nothing reused.
+
+Selftest round 69: TMPDIR=~/workspace/.tmp-cache/protocol69
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol69/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,188 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,160 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,175 ok / 13 FAIL, exactly the
+deviations above plus the binary-entry gate; runs
+CPU-starved by concurrent tracks). Remaining primary body
+occurrences 0 (unchanged).

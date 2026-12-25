@@ -2138,3 +2138,7 @@ let turn_input_gate_entry = Codex_turn_input_negative_probes.turn_input_gate
 (* Dynamic-tool constraint gate (round 68 wiring). *)
 let dynamic_tool_gate_entry =
   Codex_dynamic_tool_negative_probes.dynamic_tool_gate
+
+(* Request-permissions constraint gate (round 69 wiring). *)
+let request_permissions_gate_entry =
+  Codex_request_permissions_negative_probes.request_permissions_gate

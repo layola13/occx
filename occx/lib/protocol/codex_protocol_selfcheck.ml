@@ -3784,6 +3784,24 @@ let () =
     Codex_protocol.Codex_dynamic_tool_negative_probes.checks;
   check "dynamic tool negative probe count"
     (Codex_protocol.Codex_dynamic_tool_negative_probes.check_count = 26);
+  List.iter
+    (fun (name, ok) ->
+      check ("request permissions negative probe: " ^ name) ok)
+    Codex_protocol.Codex_request_permissions_negative_probes.checks;
+  check "request permissions negative probe count"
+    (Codex_protocol.Codex_request_permissions_negative_probes.check_count
+     = 26);
+  check "binary entry request permissions gate intercepts forged scope"
+    (match
+       Entry.request_permissions_gate_entry
+         (J.Object
+            [
+              ("permissions", J.Object []);
+              ("scope", J.String "forever");
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry dynamic tool gate intercepts forged success"
     (match
        Entry.dynamic_tool_gate_entry

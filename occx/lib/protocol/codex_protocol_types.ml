@@ -3604,8 +3604,11 @@ let request_permissions_event_of_json j : request_permissions_event =
 
 
 (* Round 53 strict form (request_permissions.rs): call_id /
-   started_at_ms / reason / permissions required, turn_id and
-   environmentId defaulted, alias duplicate is an error. *)
+   started_at_ms / permissions required, turn_id and
+   environmentId defaulted, alias duplicate is an error.
+   Round 69 correction: reason is Option + skip_serializing_if
+   none with no default upstream, so an absent reason parses
+   as None (serde Option missing-as-None), never an error. *)
 let request_permissions_event_of_json_result j =
   let ctx = "request_permissions" in
   let* _ = req_string_field_r ctx j "call_id" in
@@ -3618,7 +3621,7 @@ let request_permissions_event_of_json_result j =
   let* _ = default_opt_string_field_r ctx j "environmentId" in
   let* _ = default_opt_string_field_r ctx j "environment_id" in
   let* _ = req_int64_field_r ctx j "started_at_ms" in
-  let* _ = req_opt_string_field_r ctx j "reason" in
+  let* _ = default_opt_string_field_r ctx j "reason" in
   let* _ =
     req_typed_field_r ctx j "permissions"
       P.request_permission_profile_of_json

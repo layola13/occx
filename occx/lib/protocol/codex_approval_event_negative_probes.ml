@@ -182,13 +182,7 @@ let checks =
                (replace_field
                   (("type", J.String "request_permissions")
                   :: valid_permissions_fields)
-                  "reason" (J.Number "7")))
-      && is_error_safe (fun () ->
-             Proto.event_msg_of_json
-               (drop_field
-                  (("type", J.String "request_permissions")
-                  :: valid_permissions_fields)
-                  "reason")) );
+                  "reason" (J.Number "7"))) );
     (* ---- guardian assessment (approvals.rs) ---- *)
     ( "guardian valid control keeps denied critical",
       match ev "guardian_assessment" valid_guardian_fields with

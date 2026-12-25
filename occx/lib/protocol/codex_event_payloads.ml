@@ -2377,10 +2377,32 @@ let request_permission_profile_to_json p =
   Models.additional_profile_to_json
     { Models.add_network = p.rpp_network; add_file_system = p.rpp_file_system }
 
+(* Strict serde form (round 69): RequestPermissionProfile is
+   deny_unknown_fields upstream, unlike AdditionalPermissionProfile,
+   so a forged extra field (or the app-server camelCase
+   fileSystem spelling) is an error, never silently ignored. *)
 let request_permission_profile_of_json j =
-  match Models.additional_profile_of_json j with
-  | Ok a -> Ok { rpp_network = a.Models.add_network; rpp_file_system = a.add_file_system }
-  | Error e -> Error e
+  match j with
+  | J.Object fields -> (
+      match
+        List.find_opt
+          (fun (k, _) -> k <> "network" && k <> "file_system")
+          fields
+      with
+      | Some (k, _) ->
+          Error
+            ("unknown field `" ^ k
+           ^ "`, expected `network` or `file_system`")
+      | None -> (
+          match Models.additional_profile_of_json j with
+          | Ok a ->
+              Ok
+                {
+                  rpp_network = a.Models.add_network;
+                  rpp_file_system = a.add_file_system;
+                }
+          | Error e -> Error e))
+  | _ -> Error "invalid type for `permissions`, expected a struct"
 
 let request_permission_profile_to_additional p : Models.additional_permission_profile =
   { Models.add_network = p.rpp_network; add_file_system = p.rpp_file_system }
@@ -2409,25 +2431,34 @@ let request_permissions_args_to_json a =
         J.some (request_permission_profile_to_json a.rpa_permissions) );
     ]
 
+(* Strict serde form (round 69): duplicate known fields (either
+   environment spelling, reason, permissions) are duplicate-field
+   errors, and a present wrong-typed environment_id / reason is
+   an error, never cleared to None. Unknown fields are ignored
+   (no deny_unknown_fields upstream). *)
 let request_permissions_args_of_json j =
+  let ctx = "request_permissions_args" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "environment_id"; "environmentId"; "reason"; "permissions" ]
+  in
   if J.find "environment_id" j <> None && J.find "environmentId" j <> None
   then Error "duplicate field `environment_id`"
   else
+    let* rpa_environment_id =
+      match default_opt_string_r ctx j "environment_id" with
+      | Ok (Some _ as v) -> Ok v
+      | Ok None -> default_opt_string_r ctx j "environmentId"
+      | Error e -> Error e
+    in
+    let* rpa_reason = default_opt_string_r ctx j "reason" in
     match J.find "permissions" j with
     | None -> Error "request_permissions_args.permissions: missing"
     | Some permissions -> (
         match request_permission_profile_of_json permissions with
         | Error e -> Error e
         | Ok rpa_permissions ->
-            Ok
-              {
-                rpa_environment_id =
-                  (match J.opt_string j "environment_id" with
-                   | Some _ as v -> v
-                   | None -> J.opt_string j "environmentId");
-                rpa_reason = J.opt_string j "reason";
-                rpa_permissions;
-              })
+            Ok { rpa_environment_id; rpa_reason; rpa_permissions })
 
 type request_permissions_response = {
   rpr_permissions : request_permission_profile;
@@ -2449,26 +2480,44 @@ let request_permissions_response_to_json r =
         if r.rpr_strict_auto_review then J.some (J.Bool true) else None );
     ]
 
+(* Strict serde form (round 69): scope / strict_auto_review
+   default only when absent; a present bogus or wrong-typed
+   value is an error, never degraded to a turn grant or a
+   cleared strict review. Duplicate known fields are
+   duplicate-field errors; unknown fields are ignored. *)
 let request_permissions_response_of_json j =
+  let ctx = "request_permissions_response" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "permissions"; "scope"; "strict_auto_review" ]
+  in
+  let* rpr_scope =
+    match J.find "scope" j with
+    | None -> Ok Grant_turn
+    | Some (J.String s) -> (
+        match permission_grant_scope_of_string s with
+        | Some scope -> Ok scope
+        | None ->
+            Error
+              (Printf.sprintf
+                 "%s.scope: unknown variant `%s`, expected `turn` or \
+                  `session`"
+                 ctx s))
+    | Some _ -> Error (ctx ^ ".scope: expected string")
+  in
+  let* rpr_strict_auto_review =
+    match J.find "strict_auto_review" j with
+    | None -> Ok false
+    | Some (J.Bool b) -> Ok b
+    | Some _ -> Error (ctx ^ ".strict_auto_review: expected bool")
+  in
   match J.find "permissions" j with
   | None -> Error "request_permissions_response.permissions: missing"
   | Some permissions -> (
       match request_permission_profile_of_json permissions with
       | Error e -> Error e
       | Ok rpr_permissions ->
-          Ok
-            {
-              rpr_permissions;
-              rpr_scope =
-                (match
-                   Option.bind (J.opt_string j "scope")
-                     permission_grant_scope_of_string
-                 with
-                 | Some scope -> scope
-                 | None -> Grant_turn);
-              rpr_strict_auto_review =
-                J.bool_or j "strict_auto_review" false;
-            })
+          Ok { rpr_permissions; rpr_scope; rpr_strict_auto_review })
 
 type request_user_input_question_option = {
   ruiqo_label : string;
