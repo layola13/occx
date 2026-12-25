@@ -8538,3 +8538,109 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Keys, field names, type spellings and counts only,
 no fixture values.
+
+## Completeness deepening round 59: live-test helper-body equals surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-58 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon and colon surfaces, but no round registered
+the single equals signs the 141 helper fns themselves
+spell -- the initializer equals behind every binding
+round 39 counted from the name side, the select! arm
+equals that bind each future, and the cfg key equals
+that gate the platform branches.  Independently
+re-extracted from upstream 52baeae over all 67
+live-test .rs files (string/comment/raw-string aware,
+nested fn bodies excluded from their parent and
+counted in their own row, closure bodies included;
+the fn census reconciles exactly 565 = 424 cases +
+141 helpers, the row set and order equal the round-20
+Helper_fn set and the round-58 rows with async
+agreement): 646 entries in 114 helpers, the other 27
+spelling none.  Async-led: 47 of 55 async helpers
+carry 452 entries against 67 of 86 sync carrying 194.
+Domains integration 493/78, exec 101/22, support
+34/9, doctor 18/5; 39 files define helpers, 38 carry
+entries; max 120 in worktree_start_and_fork, then
+daemon_startup 104 -- the two hold 224 of the 646.
+Let_equals 552 in 112 (output 23, wildcard 18, mut
+cmd 15, mut subjects 98; right hands path-call:new+try
+60, path-call:new 25, macro:format 19), Let_else_equals
+14 in 8 (Some 9, Ok 4, array 1), Condition_let_equals
+22 in 12 (if_let 15, let_chain 4, while_let 3),
+Select_arm_equals 14 in 5 and every one async (bytes
+5, guarded 2, never depth 0), Assignment_equals 16
+in 10 (existing_daemon and skipping 2 each, field,
+deref and index pairs; no compound assignment
+anywhere), Attribute_cfg_equals 21 in 8 (target_os
+15, target_arch 6; cfg 7, cfg-all 8, cfg-not 2,
+cfg-not-all 4), Macro_cfg_equals 5 in 3 (target_os 4,
+target_env 1), Const_equals 1 (MODEL_LABEL),
+Format_arg_equals 1 (width).  358 distinct subjects,
+261 singletons; 261 distinct details, path-call:new+try
+60 the mode.  Brace depth 0 holds 386, 1 holds 121,
+2 holds 49, 3 holds 32, 4 holds 9, 5 holds 26, 6
+holds 8, 7 holds 9, 8 the deepest 6.  Deepened in
+codex_cli_live_test_helper_equals_surface (1,542
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,040 checks incl. 20 new, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli59).  Goldens pin every kind, subject
+and right-hand shape, the exact round-20/round-58
+row-set and order equality and async agreement,
+per-domain splits and depths.
+
+Outside the taxonomy, counted here: the 141 bodies
+spell 973 equals characters outside strings and
+comments -- these 646 single equals plus 252 inside
+the 126 equality operators, 14 in !=, 5 in >=, 1 in
+<=, 54 in the fat arrows and 1 in the inclusive
+range 43..=128; signature and generic-default equals
+sit outside the body, and no type-alias, static,
+discriminant, associated-type or generic-default
+equals occurs in-body.  Recheck of rounds 39/57/58
+against this extractor (registered, earlier rounds
+not rewritten): the row set, order and async flags
+reproduce round 58 exactly; the let family
+552 + 14 + 22 reproduces round 39's 588 bindings with
+its contexts, 98 mut and 18 wildcard subjects and
++try 259 / +await 95 / both 69 flags helper for
+helper; the 16 assignments are round 57's 16
+Assignment_semicolon entries in the same 10 helpers;
+the 14 select! arms are round 39's 14 select branches
+inside the 54 fat arrows (39 match, 14 select, 1
+insta); the const equals is round 58's MODEL_LABEL
+const colon from the value side.  Extractor
+deviations found and fixed this round: an if/match
+right hand first read its else as let-else (14 false
+entries), the inclusive range first split at the
+number lexer into a false assignment, a condition-let
+name before its block brace first read as a struct
+literal, and the const type ascription first hid the
+const keyword.  The漏登记 is the equals layer itself:
+646 separators no round registered as a surface, in
+particular the 14 select! arm equals and the 26 cfg
+key equals.  No production deviation found this round
+(test-only surface, no production cli code touched).
+Remaining untranscribed cli surface: none known; live
+replay of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper equals data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Pattern, key and head names and counts only, no
+fixture values.

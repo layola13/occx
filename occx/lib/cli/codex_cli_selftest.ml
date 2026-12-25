@@ -3499,6 +3499,13 @@ let () =
     (Live_test_helper_colon_surface
      .live_helper_colon_goldens_check ());
   List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper equals surface: " ^ name)
+        ok)
+    (Live_test_helper_equals_surface
+     .live_helper_equals_goldens_check ());
+  List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
