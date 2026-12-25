@@ -16305,7 +16305,7 @@ let () =
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
   check "interception probes not platform verified round49"
     (not Codex_sandbox_negative_interception_probes.platform_verified
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
         || suite49.variant
            = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16328,7 +16328,7 @@ let () =
      && not Sc.platform_verified);
   check "sandbox negative interception probes expanded round50"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16377,7 +16377,7 @@ let () =
      && not Pa.platform_verified);
   check "sandbox negative interception probes expanded round52"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16415,7 +16415,7 @@ let () =
         = Some "v");
   check "sandbox negative interception probes expanded round53"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16452,7 +16452,7 @@ let () =
      = (Some [], true, Some [ "/w" ], [ "/dr" ], [ "/dw" ]));
   check "sandbox negative interception probes expanded round54"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16502,7 +16502,7 @@ let () =
              [ [ "git" ] ]));
   check "sandbox negative interception probes expanded round55"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16538,7 +16538,7 @@ let () =
              "https://999.999.999.999"));
   check "sandbox negative interception probes expanded round56"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16588,7 +16588,7 @@ let () =
      = [ "approved"; "approved_for_session"; "abort" ]);
   check "sandbox negative interception probes expanded round57"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16620,7 +16620,7 @@ let () =
         = Ok "10.0.0.1:*");
   check "sandbox negative interception probes expanded round58"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16653,7 +16653,7 @@ let () =
      && Codex_bwrap.current_user_can_modify "/nonexistent-occx-59/bwrap");
   check "sandbox negative interception probes expanded round59"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 
@@ -16684,7 +16684,59 @@ let () =
         = [ "codex-resources/bwrap"; "bwrap" ]);
   check "sandbox negative interception probes expanded round60"
     (Codex_sandbox_negative_interception_probes.suite_passed suite49
-     && List.length suite49.probes = 159
+     && List.length suite49.probes = 175
+     || suite49.variant
+        = Codex_sandbox_negative_interception_probes.Environment_unavailable);
+
+  (* --- round61 manager/policy-transform boundary --- *)
+  let module Mp = Codex_manager_policy_transform_boundary_semantics in
+  List.iter
+    (fun probe ->
+      if not probe.Mp.probe_passed then
+        Printf.printf "  manager-policy-transform probe FAILED: %s\n"
+          probe.Mp.probe_name)
+    Mp.negative_probes;
+  check "manager policy transform boundary negative probes round61"
+    (List.for_all (fun probe -> probe.Mp.probe_passed) Mp.negative_probes
+     && Mp.negative_probes_pass);
+  check "manager policy transform boundary counts round61"
+    (Mp.deepened_count = 56
+     && List.length Mp.negative_probes = 50
+     && not Mp.platform_verified);
+  check "merge keeps outer some enabled none round61"
+    (Codex_sandbox_launch.merge_permission_profiles None
+       (Some
+          { Codex_sandbox_launch.network =
+              Some { Codex_sandbox_launch.enabled = None };
+            file_system = None })
+     <> None);
+  check "resolve access equal depth and deny glob round61"
+    (let context =
+       { Codex_sandbox_launch.cwd = "/ws";
+         workspace_roots = [ "/ws" ];
+         user_home_dir = Some "/home/u";
+         temporary_directories = None;
+         convention = Codex_sandbox_launch.Posix }
+     in
+     Codex_sandbox_launch.resolve_access
+       [ { Codex_sandbox_launch.path = Codex_sandbox_launch.Fs_path "/ws";
+           access = Codex_sandbox_integrity.Write };
+         { Codex_sandbox_launch.path = Codex_sandbox_launch.Fs_path "/ws";
+           access = Codex_sandbox_integrity.Read } ]
+       "/ws/a" context
+     = Codex_sandbox_integrity.Read
+     && Codex_sandbox_launch.resolve_access
+          [ { Codex_sandbox_launch.path =
+                Codex_sandbox_launch.Fs_path "/ws";
+              access = Codex_sandbox_integrity.Write };
+            { Codex_sandbox_launch.path =
+                Codex_sandbox_launch.Fs_glob "/ws/*.key";
+              access = Codex_sandbox_integrity.Deny } ]
+          "/ws/id.key" context
+        = Codex_sandbox_integrity.Deny);
+  check "sandbox negative interception probes expanded round61"
+    (Codex_sandbox_negative_interception_probes.suite_passed suite49
+     && List.length suite49.probes = 175
      || suite49.variant
         = Codex_sandbox_negative_interception_probes.Environment_unavailable);
 

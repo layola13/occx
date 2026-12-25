@@ -8049,3 +8049,79 @@ selftest 495 checks, all pass (490 + 5 new round-60 checks),
 interception probes 159/159 blocked.  Remaining absent-by-name
 0, guardian absent-by-name 0, plan-only 0.  No push
 (integrator).
+
+## Completeness deepening round 61: manager/policy-transform boundary (2026-12-26)
+
+Census at c875dc84 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the whole
+policy-transform algebra plus manager selection/transform gates
+round 45/55 left shallow (policy_transforms.rs, manager.rs,
+linux.rs prepare) under upstream names in
+codex_manager_policy_transform_boundary_semantics.ml (semantic
+name, 1657 lines): 56 bodies -- policy_transforms 33
+(normalize, normalize-with-context, materialize-additional,
+merge, intersect, glob-depth merge/effective, granted-within-
+request, retain/constrains deny, glob static prefix, overlap,
+access_covers, root entry, materialize cwd/entry list,
+resolve path, merge entries, merge/effective fs policy,
+merge/effective network, effective profile, should-require
+both arms, three is_empty definitions, resolve_access
+precedence, read-deny matcher, full-disk write/read),
+manager+linux 23 (platform sandbox, MITM CA readable root,
+program_and_args, hash inputs, prepare-native order, error
+Display/source, manager defaults/builders, select_initial,
+should_sandbox, runtime readable paths, helper-network gate,
+Auto-to-Require upgrade, backend selection, inherited-metadata
+and helper-backend gates, sandbox_exe, route retention, MXC
+validation, windows wrapper env allowlist, linux mode/WSL1/
+arg0/argv).  50 negative/constraint probes, all pass, each
+cross-checking production where a production body exists;
+platform_verified = false.  Upstream allowances kept exactly,
+never tightened: merge keeps Some({enabled: None}) because
+AdditionalPermissionProfile::is_empty tests only the outer
+options, a Tmpdir grant over an empty temporary-directory list
+materializes to no entries even for Deny, effective network
+merges by OR so an Enabled base stays Enabled under disabled
+additional permissions, and transform select_initial is fed
+the original request permissions, not the effective profile.
+
+Production deviations fixed: (1) additional_permissions_is_empty
+tested inner emptiness, so merge dropped Some({enabled: None});
+now the protocol outer-options definition.  (2) launch
+resolve_access sorted by depth only, so equal-depth Read/Write
+order decided the result and deny globs never forced Deny;
+now deny-glob-first plus equal-depth most-restrictive,
+matching PathAccessMatcher.  (3) Merged glob_scan_max_depth
+could land as Some 0 in FileSystemPermissions; NonZeroUsize
+landing makes it None in merge and intersect (policy-level
+depth stays a plain usize).  (4) Home-relative deny globs were
+joined without lexical normalization, so "~/../secret/*.key"
+kept its parent component; normalized like PathUri join.
+(5) glob_static_prefix_path joined cwd/prefix raw, keeping
+".." components; normalized.  (6) manager prepare_linux arg0
+used a basename split with no UTF-8 gate, so a non-UTF-8 exe
+path ending in the helper basename became arg0; now
+exe.to_str() plus Path::file_name semantics, matching linux.rs
+and the launch-side helper.
+
+Negative interception probes expanded 159 to 175 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): python
+chmod/utime against the .git/.agents carve-outs, install/
+symlink/mkdir/makedirs/dd/cp/tee/sed/rename/hardlink/truncate
+against the carve-outs, creation under /etc, read-only python
+truncate, and unix-socket bind inside .git, on top of the
+round-49/50/52/53/54/55/56/57/58/59/60 one hundred fifty-nine.
+All 175 blocked in this VM under the labelled proc-omitted
+variant (nested VM refuses the /proc mount);
+environment-unavailable stays an explicit skip, never a pass,
+and platform_verified stays false.  ococ overlap registered
+only: no ococ permission-profile algebra or sandbox manager
+code.  Build: TMPDIR=~/workspace/.tmp-cache/sandbox61 dune
+build -j2 --build-dir ~/workspace/.build-sandbox-r61 selftest
+exe green; selftest 500 checks, all pass (495 + 5 new round-61
+checks), interception probes 175/175 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

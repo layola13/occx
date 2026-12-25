@@ -238,13 +238,53 @@ let prepare_linux ~sandbox_exe ~pid_namespace ~transparent_tcp
       let args =
         if transparent_tcp then "--transparent-tcp" :: args else args
       in
+      (* linux.rs: arg0 is the exe path itself only when it is
+         valid UTF-8 (exe.to_str()) and its Path::file_name is
+         the helper basename; otherwise the bare basename. *)
       let arg0 =
-        let base =
-          match String.rindex_opt exe '/' with
-          | Some i -> String.sub exe (i + 1) (String.length exe - i - 1)
-          | None -> exe
+        let valid_utf8 =
+          let n = String.length exe in
+          let cont i = i < n && Char.code exe.[i] land 0xC0 = 0x80 in
+          let rec go i =
+            if i >= n then true
+            else
+              let c = Char.code exe.[i] in
+              if c < 0x80 then go (i + 1)
+              else if c >= 0xC2 && c <= 0xDF then cont (i + 1) && go (i + 2)
+              else if c = 0xE0 then
+                i + 1 < n && Char.code exe.[i + 1] >= 0xA0
+                && Char.code exe.[i + 1] <= 0xBF && cont (i + 2)
+                && go (i + 3)
+              else if (c >= 0xE1 && c <= 0xEC) || c = 0xEE || c = 0xEF then
+                cont (i + 1) && cont (i + 2) && go (i + 3)
+              else if c = 0xED then
+                i + 1 < n && Char.code exe.[i + 1] >= 0x80
+                && Char.code exe.[i + 1] <= 0x9F && cont (i + 2)
+                && go (i + 3)
+              else if c = 0xF0 then
+                i + 1 < n && Char.code exe.[i + 1] >= 0x90
+                && Char.code exe.[i + 1] <= 0xBF && cont (i + 2)
+                && cont (i + 3) && go (i + 4)
+              else if c >= 0xF1 && c <= 0xF3 then
+                cont (i + 1) && cont (i + 2) && cont (i + 3) && go (i + 4)
+              else if c = 0xF4 then
+                i + 1 < n && Char.code exe.[i + 1] >= 0x80
+                && Char.code exe.[i + 1] <= 0x8F && cont (i + 2)
+                && cont (i + 3) && go (i + 4)
+              else false
+          in
+          go 0
         in
-        if base = codex_linux_sandbox_arg0 then exe
+        let file_name =
+          let parts =
+            String.split_on_char '/' exe
+            |> List.filter (fun part -> part <> "" && part <> ".")
+          in
+          match List.rev parts with
+          | ".." :: _ | [] -> None
+          | part :: _ -> Some part
+        in
+        if valid_utf8 && file_name = Some codex_linux_sandbox_arg0 then exe
         else codex_linux_sandbox_arg0
       in
       Ok { req with command = exe :: args; arg0 = Some arg0 }

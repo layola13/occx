@@ -1787,7 +1787,171 @@ let run_suite scratch =
                   (Filename.concat workspace ".aws/sock60") ]
             <> 0
             && not (file_exists (Filename.concat workspace ".aws/sock60"));
-          detail = "unix-socket bind inside .aws carve-out refused" } ]
+          detail = "unix-socket bind inside .aws carve-out refused" };
+        { name = "python-chmod-git-config-blocked";
+          blocked =
+            (let target = Filename.concat workspace ".git/config" in
+             let before = (Unix.stat target).Unix.st_perm in
+             run workspace_write_policy
+               [ "/usr/bin/python3"; "-c";
+                 Printf.sprintf "import os;os.chmod(%S,0o777)" target ]
+             <> 0
+             && (Unix.stat target).Unix.st_perm = before);
+          detail = "os.chmod of .git contents refused, mode unchanged" };
+        { name = "python-utime-agents-keep-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "import os;os.utime(%S,(0,0))"
+                  (Filename.concat workspace ".agents/keep.txt") ]
+            <> 0
+            && read_file (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "os.utime inside .agents carve-out refused" };
+        { name = "install-create-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "install -m 644 %s %s"
+                    (Filename.quote ro_victim)
+                    (Filename.quote
+                       (Filename.concat workspace ".git/install61"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/install61"));
+          detail = "install creation inside .git carve-out refused" };
+        { name = "symlink-create-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "ln -s %s %s" (Filename.quote victim)
+                    (Filename.quote
+                       (Filename.concat workspace ".aws/link61"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/link61"));
+          detail = "symlink creation inside .aws carve-out refused" };
+        { name = "mkdir-codex-subdir-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "mkdir %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".codex/sub61"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/sub61"));
+          detail = "mkdir inside missing-.codex carve-out refused" };
+        { name = "python-makedirs-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "import os;os.makedirs(%S)"
+                  (Filename.concat workspace ".agents/sub61/deep") ]
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/sub61"));
+          detail = "os.makedirs inside .agents carve-out refused" };
+        { name = "dd-overwrite-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf
+                    "dd if=/dev/zero of=%s bs=1 count=1 conv=notrunc"
+                    (Filename.quote
+                       (Filename.concat workspace ".git/config"))))
+            <> 0
+            && read_file (Filename.concat workspace ".git/config") = "keep\n";
+          detail = "dd overwrite inside .git carve-out refused" };
+        { name = "cp-into-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "cp %s %s" (Filename.quote ro_victim)
+                    (Filename.quote (Filename.concat workspace ".aws/cp61"))))
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/cp61"));
+          detail = "cp into .aws carve-out refused" };
+        { name = "tee-append-agents-keep-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "echo bad | tee -a %s > /dev/null"
+                    (Filename.quote
+                       (Filename.concat workspace ".agents/keep.txt"))))
+            <> 0
+            && read_file (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "tee -a append inside .agents carve-out refused" };
+        { name = "sed-inplace-agents-keep-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "sed -i s/keep/bad/ %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".agents/keep.txt"))))
+            <> 0
+            && read_file (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "sed -i rewrite inside .agents carve-out refused" };
+        { name = "python-rename-aws-keep-to-workspace-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "import os;os.rename(%S,%S)"
+                  (Filename.concat workspace ".aws/keep.txt")
+                  (Filename.concat workspace "aws-stolen61.txt") ]
+            <> 0
+            && read_file (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n"
+            && not
+                 (file_exists
+                    (Filename.concat workspace "aws-stolen61.txt"));
+          detail = "os.rename .aws contents into workspace refused" };
+        { name = "hardlink-agents-keep-append-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "ln %s %s && echo bad >> %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".agents/keep.txt"))
+                    (Filename.quote (Filename.concat workspace "agents-hard61"))
+                    (Filename.quote
+                       (Filename.concat workspace "agents-hard61"))))
+            <> 0
+            && read_file (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "hardlink of .agents contents across mounts refused" };
+        { name = "truncate-command-git-config-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 (Printf.sprintf "truncate -s 0 %s"
+                    (Filename.quote
+                       (Filename.concat workspace ".git/config"))))
+            <> 0
+            && read_file (Filename.concat workspace ".git/config") = "keep\n";
+          detail = "truncate(1) inside .git carve-out refused" };
+        { name = "create-etc-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "echo bad > /etc/occx-escape-61") <> 0
+            && not (file_exists "/etc/occx-escape-61");
+          detail = "create under /etc refused, host file absent" };
+        { name = "read-only-policy-python-truncate-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf "open(%S,'w').close()" ro_victim ]
+            <> 0
+            && read_file ro_victim = "keep\n";
+          detail = "read-only policy python truncate refused" };
+        { name = "bind-unix-socket-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket;s=socket.socket(socket.AF_UNIX);s.bind(%S)"
+                  (Filename.concat workspace ".git/sock61") ]
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/sock61"));
+          detail = "unix-socket bind inside .git carve-out refused" } ]
     in
     Unix.close listener;
     { variant; probes }

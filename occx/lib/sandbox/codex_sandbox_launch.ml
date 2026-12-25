@@ -57,13 +57,12 @@ type additional_permissions = {
 let network_permissions_is_empty n = n.enabled = None
 let file_system_permissions_is_empty fs = fs.entries = []
 
+(* AdditionalPermissionProfile::is_empty (protocol models.rs):
+   only the outer options count -- Some({enabled: None}) is not
+   empty, so merge keeps it.  Inner emptiness is filtered by
+   normalize, not here. *)
 let additional_permissions_is_empty p =
-  (match p.network with
-   | None -> true
-   | Some n -> network_permissions_is_empty n)
-  && match p.file_system with
-     | None -> true
-     | Some fs -> file_system_permissions_is_empty fs
+  p.network = None && p.file_system = None
 
 type path_convention = Posix | Windows
 
@@ -172,6 +171,10 @@ let merge_glob_scan_max_depth left_entries left_depth right_entries
   | Some (Bounded depth), None | None, Some (Bounded depth) -> Some depth
   | None, None -> None
 
+(* merge results land in FileSystemPermissions.glob_scan_max_depth,
+   a NonZeroUsize upstream: a merged 0 becomes None. *)
+let nonzero_depth = function Some depth when depth > 0 -> Some depth | _ -> None
+
 let merge_permission_entries base permissions =
   List.fold_left
     (fun merged entry ->
@@ -204,9 +207,10 @@ let merge_permission_profiles base permissions =
                       merge_permission_entries base_fs.entries
                         perm_fs.entries;
                     glob_scan_max_depth =
-                      merge_glob_scan_max_depth base_fs.entries
-                        base_fs.glob_scan_max_depth perm_fs.entries
-                        perm_fs.glob_scan_max_depth }
+                      nonzero_depth
+                        (merge_glob_scan_max_depth base_fs.entries
+                           base_fs.glob_scan_max_depth perm_fs.entries
+                           perm_fs.glob_scan_max_depth) }
                 in
                 if file_system_permissions_is_empty fs then None else Some fs
             | Some base_fs, None -> Some base_fs
@@ -297,32 +301,68 @@ let glob_static_prefix_path pattern context =
                || (is_windows
                    && prefix.[String.length prefix - 1] = '\\')))
       in
+      (* context.cwd.join(prefix): PathUri join absolutizes
+         lexically, collapsing ./.. components. *)
       let joined =
-        if is_absolute prefix then prefix else join context.cwd prefix
+        normalize_lexical_path
+          (if is_absolute prefix then prefix else join context.cwd prefix)
       in
       if wildcard_in_segment then Some (Filename.dirname joined)
       else Some joined
   | None ->
       Some
-        (if is_absolute pattern then pattern else join context.cwd pattern)
+        (normalize_lexical_path
+           (if is_absolute pattern then pattern
+            else join context.cwd pattern))
 
-(* resolve_access, deepest covering entry (full precedence in
-   Codex_mount_projection_policy.resolve_access). *)
+(* resolve_access (PathAccessMatcher): a deny-glob match forces
+   Deny; otherwise the deepest covering entry wins and at equal
+   depth the most restrictive access wins (Deny > Read > Write),
+   regardless of entry order; no covering entry is Deny. *)
+let access_restrictiveness = function
+  | I.Deny -> 2
+  | I.Read -> 1
+  | I.Write -> 0
+
 let resolve_access entries path context =
-  let covering =
-    List.filter_map
+  let deny_glob_matches =
+    List.exists
       (fun (entry : fs_entry) ->
-        match resolve_permission_path entry.path context with
-        | Some root when path_starts_with path root ->
-            Some (String.length root, entry.access)
-        | _ -> None)
+        match (entry.path, entry.access) with
+        | Fs_glob pattern, I.Deny ->
+            I.glob_match
+              (if is_absolute pattern then pattern
+               else join context.cwd pattern)
+              path
+        | _ -> false)
       entries
   in
-  match
-    List.sort (fun (a, _) (b, _) -> compare b a) covering
-  with
-  | (_, access) :: _ -> access
-  | [] -> I.Deny
+  if deny_glob_matches then I.Deny
+  else
+    let covering =
+      List.filter_map
+        (fun (entry : fs_entry) ->
+          match resolve_permission_path entry.path context with
+          | Some root when path_starts_with path root ->
+              Some (String.length root, entry.access)
+          | _ -> None)
+        entries
+    in
+    match covering with
+    | [] -> I.Deny
+    | _ ->
+        let deepest =
+          List.fold_left (fun acc (depth, _) -> max acc depth) 0 covering
+        in
+        covering
+        |> List.filter (fun (depth, _) -> depth = deepest)
+        |> List.map snd
+        |> List.fold_left
+             (fun acc access ->
+               if access_restrictiveness access > access_restrictiveness acc
+               then access
+               else acc)
+             I.Write
 
 let read_deny_matcher_of_entries entries context =
   let globs =
@@ -375,7 +415,8 @@ let materialize_cwd_dependent_entry entry context =
                  { entry with
                    path =
                      Fs_glob
-                       (if suffix = "" then home else join home suffix) })
+                       (normalize_lexical_path
+                          (if suffix = "" then home else join home suffix)) })
        | None ->
            Some
              { entry with
@@ -564,9 +605,10 @@ let intersect_permission_profiles_with_context requested granted context =
             let fs =
               { entries;
                 glob_scan_max_depth =
-                  merge_glob_scan_max_depth requested_retained
-                    requested_fs.glob_scan_max_depth granted_retained
-                    granted_fs.glob_scan_max_depth }
+                  nonzero_depth
+                    (merge_glob_scan_max_depth requested_retained
+                       requested_fs.glob_scan_max_depth granted_retained
+                       granted_fs.glob_scan_max_depth) }
             in
             if file_system_permissions_is_empty fs then None else Some fs
         | _ -> None)
