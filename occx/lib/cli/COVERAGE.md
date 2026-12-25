@@ -7356,3 +7356,131 @@ surface); helper aggregate data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Shapes, contexts and counts
 only, no string or fixture values.
+
+## Completeness deepening round 48: live-test helper explicit type surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper surface.  Rounds 20/22/24/26-47
+transcribed the helper definitions, imports,
+attributes and helper-body async/time, filesystem,
+JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure and aggregate surfaces, but no
+round extracted the explicit type spellings the 141
+helper fns themselves carry -- round 20 kept only a
+parameter count and the top return type, round 39
+counted the 34 let ascriptions as a binding flag,
+rounds 34/43/44 each counted one turbofish family,
+round 35 four of the casts and round 45 the
+reference types.  Independently re-extracted from
+upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included, attribute spans
+excluded; the fn census reconciles exactly
+565 = 424 cases + 141 helpers, the row set and
+order equal the round-20 Helper_fn set and the
+round-47 rows with async agreement): 441 entries,
+every helper carrying at least one, 358 signature
+spellings against 83 in-body (28 helpers spell a
+type in-body, 113 signature only).  Async helpers
+carry 243 against 198 sync; the in-body layer is
+async-led too, 66 of 83 in 18 of 55 async helpers
+against 17 in 10 sync.  Domains integration 299,
+exec 107, support 27, doctor 8 (doctor signature
+only); 39 files define helpers, 18 carry an
+in-body type; max 28 in worktree_start_and_fork,
+then daemon_startup 15, the two holding 43.
+Param_type 222 in 116 (&Path 44, &str 36, &[&str]
+15, &AbsolutePathBuf 15; 169 references, 20 of
+those slices; self receivers 21 as &Self 16,
+&mut Self 4, Self 1, so 201 named parameters over
+99 names, codex_home 23 the mode; params per
+helper 0 x25, 1 x56, 2 x37, 3 x8, 4 x10, 5 x2,
+6 x3), Return_type 128 (13 implicit unit, none
+spelling -> (); Result<()> 24,
+Result<assert_cmd::Command> 16, Result<Value> 7;
+102 Result family, 50 distinct), Generic_param 5
+in 4 and Where_bound 3 in 2 (S/R/T/F/Fut, only R
+bounded inline, no lifetime or const generic),
+Let_annotation 34 in 17 (Value 11 plus
+serde_json::Value 4, BTreeMap<_, _> 4, Vec<_> 3,
+mut 5, plain 27, the 2 let Ok(item) variant
+ascriptions, the sole dyn reader), Turbofish 35
+in 10 (method 20 as collect 18 and parse 2, path
+15 as Ok::<_, anyhow::Error> 11 and serde_json
+from_slice/from_str 2 each; worktree alone 18),
+Cast 8 in 4 (value casts usize 2, u32, u64; the
+4 *const/*mut libc::c_void FFI pointer casts),
+Closure_param_type 5 in 4 (all integration,
+&wiremock::Request 4, &str 1, no closure return
+annotation), Const_annotation 1 (MODEL_LABEL
+&str; no static, no in-body type alias).  128
+distinct subjects, &Path 44 the mode, then &str
+38; the 11 subjects with >= 10 hold 218, 73
+singletons; 144 distinct details, return:explicit
+128 the mode; nesting 0 holds 255, 1 holds 125, 2
+holds 57, 3 holds 4, none deeper; kinds per
+helper 34 one, 80 two, 19 three, 5 four, 3 five.
+Deepened in codex_cli_live_test_helper_type_surface
+(1,395 lines, typed kind/domain variants, wired
+into codex_cli_parse + codex_cli_selftest; selftest
+total 1,735 + 21 = 1,756 checks, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli48).  Goldens pin every type
+spelling, the exact round-20/round-47 row-set and
+order equality and async agreement, per-domain
+splits, subject/detail shapes and nesting.
+
+Recheck of rounds 20/34/35/39/43/44/45/47 against
+this extractor (registered, earlier rounds not
+rewritten): round 39's ascription census reproduces
+term for term (34 = Plain 27 + Mut 5 + Variant 2,
+Value 15, BTreeMap 5, Vec 6, Result 2, slice and
+dyn singletons), round 34's collect turbofish 18
+with its Vec<_> 7 / String 6 split, round 44's 11
+turbofish Ok constructors, round 43's 20 turbofish
+method calls and its 3 serde_json turbofish calls
+(the fourth serde spelling here is the
+.map(serde_json::from_str::<Value>) fn-pointer
+reference in exec worktree, not a call), round
+35's Cast 4 as the value casts (the 4 raw-pointer
+casts sat outside its conversion taxonomy), round
+45's dyn reference type and 3 [u8] slice types
+(the &[u8] let annotation plus the two daemon
+tuple queues), round 47's 2 tuple types as the
+same two queues.  Against round 20 the top returns
+reproduce, with three registered deviations in its
+detail strings: its () 14 is the 13 implicit
+returns plus workspace_fixture, whose tuple return
+(TempDir, AbsolutePathBuf) it filed as (); its self
+census (&self 13, &mut 4, mut 1, free 123) misses
+the 3 pub(super) &self methods of TestDaemon,
+filed free with self counted in params
+(command/lifecycle/pid, and new filed params:1 for
+params:0), so its params distribution and this
+round's differ exactly there and at remote_exec
+start (6 named parameters here, params:5 there)
+and run_code_under_sandbox (3 here, params:4 there
+with the where clause folded into its return
+detail).  The漏登记 is the explicit-type layer
+itself: 441 spellings no round registered as a
+surface, in particular the 222 parameter types,
+128 returns and 35 turbofish targets.  No
+production deviation found this round (test-only
+surface, no production cli code touched).
+Remaining untranscribed cli surface: none known;
+live replay of the 424 stays with the differential
+loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper type data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.  Type
+spellings, site names and counts only, no string
+or fixture values.

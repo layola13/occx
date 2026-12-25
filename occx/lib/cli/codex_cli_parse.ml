@@ -155,6 +155,8 @@ module Live_test_helper_closure_surface =
   Codex_cli_live_test_helper_closure_surface
 module Live_test_helper_aggregate_surface =
   Codex_cli_live_test_helper_aggregate_surface
+module Live_test_helper_type_surface =
+  Codex_cli_live_test_helper_type_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

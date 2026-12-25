@@ -3421,5 +3421,12 @@ let () =
         ok)
     (Live_test_helper_aggregate_surface
      .live_helper_aggregate_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper type surface: " ^ name)
+        ok)
+    (Live_test_helper_type_surface
+     .live_helper_type_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
