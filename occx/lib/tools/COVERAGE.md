@@ -1,5 +1,103 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 38 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async
+move] blocks 417 round 35, success-constructor
+returns 463 round 36, empty returns 541 round 37,
+60,168 remaining); this round bodies the next
+coherent family, the error-constructor early returns
+[return Err(..)] -- the failure half of the
+abrupt-transfer [return] lens (2,197), completing
+the constructor/empty partition of rounds 36-37 and
+leaving only the 574 plain-value returns -- 619
+occurrences.  Masked census as in round 30
+(string/comment/char-literal masked for detection,
+original text kept for verbatim excerpts; 636
+files), reproducing round 30's [matches!] 703,
+[while] 117, [loop] 101, unsafe blocks 48,
+[.await] 6,995, [?] 5,795, the async-block total
+719 and [return] 2,197, and rounds 36-37's
+[return Ok(] 370 / [return Some(] 91 / [return
+None] 277 / [return;] 245 sub-counts exactly as
+census checks (the 2 further [Ok] carry a turbofish
+and no [Err] does).  Test-file 35, production-file
+584; 16 of 18 crates carry any: rmcp-client 161,
+core/tools 155, codex-mcp 60, code-mode-runtime
+53, code-mode 39, code-mode-host 35, apply-patch
+26, core/unified_exec 26, shell-command 23,
+execpolicy 13, git-utils 7, tools 7,
+code-mode-protocol 6, ext/goal 5,
+exec-server-protocol 2, file-system 1; file-search
+and file-watcher none.  Contexts (what immediately
+precedes the return): block head after [{] 500,
+after [;] 62, match/select arm after [=>] 45,
+after [}] 12.  Terminators: [;] 574, match-arm
+[,] 45.  15 carry a chained [.context(..)] (7) or
+[.with_context(..)] (8) anyhow context suffix on
+the [Err(..)] result, all in codex-mcp/rmcp-client,
+and the registry text includes the full chained
+return expression.  Payload forms (the constructor
+argument): constructor call 214, call/method
+expression 130, string literal 88 (mostly
+["..".to_string()]), macro invocation 67
+([format!] 40, [anyhow!] 24, [anyhow::anyhow!] 2,
+[concat!] 1), path/field 51, plain identifier 48,
+struct literal 19, unit [()] 2.  Bodies: 320
+single-line, none contains a [?] try operator, 4
+contain an [.await] (all core/tools registry.rs
+[fail_before_execution(..).await] arms).  Verbatim
+full-text presence in prior body text: 69 of 619
+already present inside earlier bodies and re-bodied
+here so the cluster denominator closes.  This round
+bodies all 619 semantic 1:1 (source, line,
+end_line, kind, context, terminator, return text
+verbatim; shared core
+codex_body_error_return_semantics.ml (451) derives
+[payload], [context_chain], [payload_form],
+[caller_observes] error throughout,
+[has_question_mark] / [has_await] /
+[has_context_chain]; host effects via run's check
+callback):
+- codex_core_body_error_return_semantics.ml (730):
+  core/tools + core/unified_exec 181 (test-file 5).
+- codex_mcp_body_error_return_semantics.ml (869):
+  codex-mcp + rmcp-client 221 (test-file 30; all 15
+  context chains).
+- codex_tools_body_error_return_semantics.ml
+  (833): remaining crates 217 (test-file 0;
+  code-mode-runtime 53, code-mode 39,
+  code-mode-host 35, apply-patch 26, shell-command
+  23, execpolicy 13, git-utils 7, tools 7,
+  code-mode-protocol 6, ext/goal 5,
+  exec-server-protocol 2, file-system 1).
+Recount after this round: [return Err(..)] absent 0
+of 619; body primary-lens remaining 59,549 of
+64,250 registered by lens (let 21,822, macro
+11,181, if 4,867, match 1,502, for-loop 1,233,
+while 117, loop 101, return 574, break 0,
+continue 0, [?] 5,795, [.await] 6,995, async block
+302, closure approx 5,012, unsafe block 48), plus
+the secondary expression lenses and the
+unpartitioned expression-statement layer from round
+30.  Note the macro remainder still contains the
+assert-family occurrences already bodied as test
+assertion steps in earlier rounds, not subtracted,
+since this census registers occurrences, not
+renamed-body equivalence.  Sampled error-return
+decisions (registry fail_before_execution await
+arms, elicitation delivery-context chain,
+code-mode-host frame-limit macro rejection,
+unified_exec stdin denied-read rejection) already
+match production bodies.  ococ overlap: ococ is
+OCaml with no Rust [Result::Err]
+constructor-return surface; registered only, no
+replacement.  Selftest +8 checks added (1,607
+total).
+
 Completeness deepening round 37 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

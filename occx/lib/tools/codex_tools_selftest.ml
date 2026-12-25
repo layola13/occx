@@ -15234,6 +15234,105 @@ let () =
           ~enabled_count:2 ~input:None
         = V8.Dispatch_tool_call { id = "tool-3"; input = None })
 
+module Body38 = Codex_tools.Codex_body_error_return_semantics
+module Body38_core =
+  Codex_tools.Codex_core_body_error_return_semantics
+module Body38_mcp =
+  Codex_tools.Codex_mcp_body_error_return_semantics
+module Body38_tools =
+  Codex_tools.Codex_tools_body_error_return_semantics
+
+let body38_all =
+  Body38_core.all_occurrences @ Body38_mcp.all_occurrences
+  @ Body38_tools.all_occurrences
+
+let () =
+  check "body38 error-return bodied occurrences total 619"
+    (Body38_core.bodied_occurrences
+     + Body38_mcp.bodied_occurrences
+     + Body38_tools.bodied_occurrences = 619
+     && List.length body38_all = 619
+     && List.length Body38_core.all_occurrences = 181
+     && List.length Body38_mcp.all_occurrences = 221
+     && List.length Body38_tools.all_occurrences = 217
+     && Body38.count_kind "Err" body38_all = 619);
+  check "body38 context terminator totals"
+    (Body38.count_context "block-head" body38_all = 500
+     && Body38.count_context "after-semicolon" body38_all = 62
+     && Body38.count_context "arm" body38_all = 45
+     && Body38.count_context "after-close-brace" body38_all = 12
+     && Body38.count_terminator "semicolon" body38_all = 574
+     && Body38.count_terminator "comma" body38_all = 45);
+  check "body38 payload form totals"
+    (Body38.count_payload_form "ctor" body38_all = 214
+     && Body38.count_payload_form "call" body38_all = 130
+     && Body38.count_payload_form "string" body38_all = 88
+     && Body38.count_payload_form "macro" body38_all = 67
+     && Body38.count_payload_form "path" body38_all = 51
+     && Body38.count_payload_form "ident" body38_all = 48
+     && Body38.count_payload_form "struct" body38_all = 19
+     && Body38.count_unit_payload body38_all = 2);
+  check "body38 caller-observes and body scan totals"
+    (Body38.count_caller_observes "error" body38_all = 619
+     && Body38.count_test_source body38_all = 35
+     && Body38.count_single_line body38_all = 320
+     && Body38.count_with_question_mark body38_all = 0
+     && Body38.count_with_await body38_all = 4
+     && Body38.count_with_context_chain body38_all = 15
+     && List.for_all Body38.is_err body38_all);
+  check "body38 registry await arm error semantics"
+    (match
+       Body38.find ~source:"core/src/tools/registry.rs" ~line:953
+         Body38_core.all_occurrences
+     with
+     | Some occ ->
+         occ.text
+         = "return Err(fail_before_execution(dispatch_trace, \
+            &invocation, err).await)"
+         && Body38.is_arm occ && occ.terminator = "comma"
+         && Body38.has_await occ
+         && Body38.payload_form occ = "call"
+         && Body38.context_chain occ = ""
+         && not (Body38.is_test_source occ)
+     | None -> false);
+  check "body38 elicitation context chain semantics"
+    (match
+       Body38.find ~source:"codex-mcp/src/elicitation.rs"
+         ~line:404 Body38_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "return Err(error).context(delivery_context)"
+         && Body38.payload occ = "error"
+         && Body38.payload_form occ = "ident"
+         && Body38.context_chain occ = ".context(delivery_context)"
+         && Body38.has_context_chain occ
+         && Body38.run
+              ~check:(fun o -> Body38.count_kind "Err" [ o ] = 1)
+              occ
+     | None -> false);
+  check "body38 code-mode frame limit macro semantics"
+    (match
+       Body38.find ~source:"code-mode-host/src/grpc/events.rs"
+         ~line:146 Body38_tools.all_occurrences
+     with
+     | Some occ ->
+         Body38.payload_form occ = "macro"
+         && Body38.span_lines occ = 3
+         && occ.context = "block-head"
+         && occ.terminator = "semicolon"
+     | None -> false);
+  check "body38 stdin denied-read rejection semantics"
+    (match
+       Body38.find
+         ~source:"core/src/unified_exec/stdin_approval.rs"
+         ~line:133 Body38_core.all_occurrences
+     with
+     | Some occ ->
+         Body38.payload_form occ = "string"
+         && Body38.caller_observes occ = "error"
+         && not (Body38.is_test_source occ)
+     | None -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
