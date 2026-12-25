@@ -9046,3 +9046,46 @@ retirement_at keeps its raw spelling instead of chrono's
 UTC rendering (registered, not silently claimed). Overlap
 registered only: shaping from Codex_models; nothing
 replaced. ococ overlap unchanged.
+
+## Completeness deepening round 69: connector directory strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_connector_directory_strictness_execution_semantics
+697) executes the connector-directory serde strictness surface
+earlier rounds left as shaping — AppInfo/AppBranding/AppReview/
+AppScreenshot/AppMetadata camelCase decoding, DirectoryApp
+snake_case primaries with camelCase aliases, the
+DirectoryListResponse envelope and pagination/workspace failure
+ladder, BatchApp/BatchAppToolSummary/GetAppsResponse, and the
+connector-directory disk-cache envelope. 137 registry entries.
+Production deviations fixed: one fail-open decoder served both
+AppInfo and DirectoryApp, accepting either spelling everywhere,
+dropping wrong-typed fields, keeping the last duplicated known
+field, filtering non-string map/list elements, and passing
+branding/app_metadata through raw (now typed and normalized,
+with required isDiscoverableApp/status/userPrompt); directory
+pages dropped malformed apps — including hidden ones, which
+upstream decodes before filtering — instead of failing the page
+with the parse error, while a malformed workspace page stays
+ignored; the batch metadata decoder dropped malformed
+apps/tools instead of failing the response; and the disk-cache
+envelope accepted duplicated fields and non-u8 schema_version
+spellings (fraction, hex, out of range). DEMO web_search/default
+tool supply and the permissions bridge untouched. Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider69 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r69
+(provider selftest target) passes; codex_provider_selftest 711
+ok lines, all self-checks passed (1 new: connector directory
+strictness app-info/branding/metadata/directory/batch/disk
+envelope). Remaining shallow surface: 0 registered functions run
+through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; branding/app_metadata stay
+normalized JSON objects rather than typed records, and HashMap
+fields keep insertion order with last-value-wins duplicates
+instead of upstream hash order (registered, not silently
+claimed). Overlap registered only: shaping from Codex_connectors
+and Codex_connector_runtime, and the BatchApp shaping copy in
+the chatgpt-local wire semantics module; nothing replaced. ococ
+overlap unchanged.

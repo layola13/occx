@@ -252,7 +252,8 @@
   codex_provider_encoding_strictness_execution_semantics
   codex_provider_retry_rate_limit_strictness_execution_semantics
   codex_provider_age_kdf_execution_semantics
-  codex_provider_model_catalog_strictness_execution_semantics))
+  codex_provider_model_catalog_strictness_execution_semantics
+  codex_provider_connector_directory_strictness_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

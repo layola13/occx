@@ -43,65 +43,358 @@ let app_info_blank id =
     is_accessible = false; is_enabled = true; plugin_display_names = [];
   }
 
-let string_map_of_json = function
-  | J.Obj fields ->
-      Some
-        (List.filter_map
-           (fun (k, v) -> match v with J.Str s -> Some (k, s) | _ -> None)
-           fields)
+(* Strict serde-derive decoding (round 69).  Unknown fields are
+   ignored, duplicated known fields (including a primary name
+   together with its alias) are errors, Option fields accept
+   missing or null but reject wrong types, and defaulted fields
+   reject null.  The outer option is decode success. *)
+let strict_field fields names =
+  match List.filter (fun (k, _) -> List.mem k names) fields with
+  | [] -> Some None
+  | [ (_, value) ] -> Some (Some value)
   | _ -> None
 
-let get_alias names j =
-  List.find_map (fun name -> J.get name j) names
+let req_string_field fields names =
+  match strict_field fields names with
+  | Some (Some (J.Str s)) -> Some s
+  | _ -> None
 
-let get_string_alias names j =
-  List.find_map (fun name -> J.get_string name j) names
+let opt_string_field fields names =
+  match strict_field fields names with
+  | Some None | Some (Some J.Null) -> Some None
+  | Some (Some (J.Str s)) -> Some (Some s)
+  | _ -> None
 
-let app_info_of_json j =
-  match (J.get_string "id" j, J.get_string "name" j) with
-  | Some id, Some name ->
-      Some
-        {
-          id;
-          name;
-          description = J.get_string "description" j;
-          logo_url = get_string_alias [ "logoUrl"; "logo_url" ] j;
-          logo_url_dark = get_string_alias [ "logoUrlDark"; "logo_url_dark" ] j;
-          icon_assets =
-            Option.bind (get_alias [ "iconAssets"; "icon_assets" ] j)
-              string_map_of_json;
-          icon_dark_assets =
-            Option.bind (get_alias [ "iconDarkAssets"; "icon_dark_assets" ] j)
-              string_map_of_json;
-          distribution_channel =
-            get_string_alias [ "distributionChannel"; "distribution_channel" ] j;
-          branding =
-            (match J.get "branding" j with
-             | Some J.Null | None -> None
-             | some -> some);
-          app_metadata =
-            (match get_alias [ "appMetadata"; "app_metadata" ] j with
-             | Some J.Null | None -> None
-             | some -> some);
-          labels = Option.bind (J.get "labels" j) string_map_of_json;
-          install_url = get_string_alias [ "installUrl"; "install_url" ] j;
-          is_accessible =
-            Option.value
-              (match J.get_bool "isAccessible" j with
-               | Some b -> Some b
-               | None -> J.get_bool "is_accessible" j)
-              ~default:false;
-          is_enabled =
-            Option.value
-              (match J.get_bool "isEnabled" j with
-               | Some b -> Some b
-               | None -> J.get_bool "is_enabled" j)
-              ~default:true;
-          plugin_display_names =
-            (match get_alias [ "pluginDisplayNames"; "plugin_display_names" ] j with
-             | Some (J.Arr items) -> List.filter_map J.as_string items
-             | _ -> []);
-        }
+let opt_bool_field fields names =
+  match strict_field fields names with
+  | Some None | Some (Some J.Null) -> Some None
+  | Some (Some (J.Bool b)) -> Some (Some b)
+  | _ -> None
+
+let default_bool_field fields names default =
+  match strict_field fields names with
+  | Some None -> Some default
+  | Some (Some (J.Bool b)) -> Some b
+  | _ -> None
+
+(* HashMap<String, String>: every value must be a string; a
+   repeated key keeps the last value (map insert). *)
+let string_map_of_json = function
+  | J.Obj fields ->
+      List.fold_left
+        (fun acc (k, v) ->
+          match (acc, v) with
+          | Some pairs, J.Str s ->
+              Some
+                (if List.mem_assoc k pairs then
+                   List.map
+                     (fun (k', v') -> if k' = k then (k, s) else (k', v'))
+                     pairs
+                 else pairs @ [ (k, s) ])
+          | _ -> None)
+        (Some []) fields
+  | _ -> None
+
+let opt_string_map_field fields names =
+  match strict_field fields names with
+  | Some None | Some (Some J.Null) -> Some None
+  | Some (Some value) ->
+      Option.map (fun pairs -> Some pairs) (string_map_of_json value)
+  | None -> None
+
+let string_list_of_json = function
+  | J.Arr items ->
+      if List.for_all (fun item -> J.as_string item <> None) items then
+        Some (List.filter_map J.as_string items)
+      else None
+  | _ -> None
+
+let opt_string_list_field fields names =
+  match strict_field fields names with
+  | Some None | Some (Some J.Null) -> Some None
+  | Some (Some value) ->
+      Option.map (fun items -> Some items) (string_list_of_json value)
+  | None -> None
+
+let default_string_list_field fields names =
+  match strict_field fields names with
+  | Some None -> Some []
+  | Some (Some value) -> string_list_of_json value
+  | None -> None
+
+let opt_str_json = function None -> J.null | Some s -> J.str s
+let opt_bool_json = function None -> J.null | Some b -> J.bool b
+
+(* AppBranding (rename_all camelCase): the Option fields may be
+   missing or null, isDiscoverableApp is a required bool, and
+   snake_case spellings are unknown fields.  Decoded branding is
+   normalized to the full camelCase wire object. *)
+let branding_of_json = function
+  | J.Obj fields -> (
+      match
+        ( opt_string_field fields [ "category" ],
+          opt_string_field fields [ "developer" ],
+          opt_string_field fields [ "website" ],
+          opt_string_field fields [ "privacyPolicy" ],
+          opt_string_field fields [ "termsOfService" ],
+          default_bool_field fields [ "isDiscoverableApp" ] false )
+      with
+      | ( Some category,
+          Some developer,
+          Some website,
+          Some privacy_policy,
+          Some terms_of_service,
+          Some is_discoverable_app )
+        when strict_field fields [ "isDiscoverableApp" ] <> Some None ->
+          Some
+            (J.obj
+               [ ("category", opt_str_json category);
+                 ("developer", opt_str_json developer);
+                 ("website", opt_str_json website);
+                 ("privacyPolicy", opt_str_json privacy_policy);
+                 ("termsOfService", opt_str_json terms_of_service);
+                 ("isDiscoverableApp", J.bool is_discoverable_app) ])
+      | _ -> None)
+  | _ -> None
+
+let opt_branding_field fields names =
+  match strict_field fields names with
+  | Some None | Some (Some J.Null) -> Some None
+  | Some (Some value) ->
+      Option.map (fun branding -> Some branding) (branding_of_json value)
+  | None -> None
+
+(* AppReview: status is a required string. *)
+let review_of_json = function
+  | J.Obj fields ->
+      Option.map
+        (fun status -> J.obj [ ("status", J.str status) ])
+        (req_string_field fields [ "status" ])
+  | _ -> None
+
+(* AppScreenshot (rename_all camelCase, snake aliases for
+   file_id/user_prompt): userPrompt is required. *)
+let screenshot_of_json = function
+  | J.Obj fields -> (
+      match
+        ( opt_string_field fields [ "url" ],
+          opt_string_field fields [ "fileId"; "file_id" ],
+          req_string_field fields [ "userPrompt"; "user_prompt" ] )
+      with
+      | Some url, Some file_id, Some user_prompt ->
+          Some
+            (J.obj
+               [ ("url", opt_str_json url);
+                 ("fileId", opt_str_json file_id);
+                 ("userPrompt", J.str user_prompt) ])
+      | _ -> None)
+  | _ -> None
+
+(* AppMetadata (rename_all camelCase): every field is Option,
+   nested review/screenshots are typed, snake_case spellings
+   other than the screenshot aliases are unknown fields. *)
+let app_metadata_of_json = function
+  | J.Obj fields -> (
+      let review =
+        match strict_field fields [ "review" ] with
+        | Some None | Some (Some J.Null) -> Some None
+        | Some (Some value) ->
+            Option.map (fun r -> Some r) (review_of_json value)
+        | None -> None
+      in
+      let screenshots =
+        match strict_field fields [ "screenshots" ] with
+        | Some None | Some (Some J.Null) -> Some None
+        | Some (Some (J.Arr items)) ->
+            let decoded = List.map screenshot_of_json items in
+            if List.for_all Option.is_some decoded then
+              Some (Some (List.filter_map Fun.id decoded))
+            else None
+        | _ -> None
+      in
+      match
+        ( review,
+          opt_string_list_field fields [ "categories" ],
+          opt_string_list_field fields [ "subCategories" ],
+          opt_string_field fields [ "seoDescription" ],
+          screenshots,
+          opt_string_field fields [ "developer" ],
+          opt_string_field fields [ "version" ],
+          opt_string_field fields [ "versionId" ],
+          opt_string_field fields [ "versionNotes" ],
+          opt_bool_field fields [ "firstPartyRequiresInstall" ],
+          opt_bool_field fields [ "showInComposerWhenUnlinked" ] )
+      with
+      | ( Some review,
+          Some categories,
+          Some sub_categories,
+          Some seo_description,
+          Some screenshots,
+          Some developer,
+          Some version,
+          Some version_id,
+          Some version_notes,
+          Some first_party_requires_install,
+          Some show_in_composer_when_unlinked ) ->
+          let opt_list_json = function
+            | None -> J.null
+            | Some items -> J.arr (List.map J.str items)
+          in
+          Some
+            (J.obj
+               [ ("review", Option.value review ~default:J.null);
+                 ("categories", opt_list_json categories);
+                 ("subCategories", opt_list_json sub_categories);
+                 ("seoDescription", opt_str_json seo_description);
+                 ( "screenshots",
+                   match screenshots with
+                   | None -> J.null
+                   | Some items -> J.arr items );
+                 ("developer", opt_str_json developer);
+                 ("version", opt_str_json version);
+                 ("versionId", opt_str_json version_id);
+                 ("versionNotes", opt_str_json version_notes);
+                 ( "firstPartyRequiresInstall",
+                   opt_bool_json first_party_requires_install );
+                 ( "showInComposerWhenUnlinked",
+                   opt_bool_json show_in_composer_when_unlinked ) ])
+      | _ -> None)
+  | _ -> None
+
+let opt_app_metadata_field fields names =
+  match strict_field fields names with
+  | Some None | Some (Some J.Null) -> Some None
+  | Some (Some value) ->
+      Option.map (fun metadata -> Some metadata) (app_metadata_of_json value)
+  | None -> None
+
+(* AppInfo (rename_all camelCase, disk-cache wire): snake_case
+   spellings are unknown fields and are ignored, not picked up.
+   isAccessible defaults false, isEnabled defaults true,
+   pluginDisplayNames defaults []. *)
+let app_info_of_json = function
+  | J.Obj fields -> (
+      match
+        ( req_string_field fields [ "id" ],
+          req_string_field fields [ "name" ],
+          opt_string_field fields [ "description" ],
+          opt_string_field fields [ "logoUrl" ],
+          opt_string_field fields [ "logoUrlDark" ],
+          opt_string_map_field fields [ "iconAssets" ],
+          opt_string_map_field fields [ "iconDarkAssets" ],
+          opt_string_field fields [ "distributionChannel" ],
+          opt_branding_field fields [ "branding" ],
+          opt_app_metadata_field fields [ "appMetadata" ],
+          opt_string_map_field fields [ "labels" ],
+          opt_string_field fields [ "installUrl" ],
+          default_bool_field fields [ "isAccessible" ] false,
+          default_bool_field fields [ "isEnabled" ] true,
+          default_string_list_field fields [ "pluginDisplayNames" ] )
+      with
+      | ( Some id,
+          Some name,
+          Some description,
+          Some logo_url,
+          Some logo_url_dark,
+          Some icon_assets,
+          Some icon_dark_assets,
+          Some distribution_channel,
+          Some branding,
+          Some app_metadata,
+          Some labels,
+          Some install_url,
+          Some is_accessible,
+          Some is_enabled,
+          Some plugin_display_names ) ->
+          Some
+            { id;
+              name;
+              description;
+              logo_url;
+              logo_url_dark;
+              icon_assets;
+              icon_dark_assets;
+              distribution_channel;
+              branding;
+              app_metadata;
+              labels;
+              install_url;
+              is_accessible;
+              is_enabled;
+              plugin_display_names }
+      | _ -> None)
+  | _ -> None
+
+(* DirectoryApp (connectors lib.rs): snake_case primary names
+   with camelCase aliases; no install_url/is_accessible/
+   is_enabled/plugin_display_names fields (those spellings are
+   unknown and ignored), plus visibility.  The projection to
+   AppInfo applies the directory defaults. *)
+let directory_app_of_json = function
+  | J.Obj fields -> (
+      match
+        ( req_string_field fields [ "id" ],
+          req_string_field fields [ "name" ],
+          opt_string_field fields [ "description" ],
+          opt_app_metadata_field fields [ "app_metadata"; "appMetadata" ],
+          opt_branding_field fields [ "branding" ],
+          opt_string_map_field fields [ "labels" ],
+          opt_string_field fields [ "logo_url"; "logoUrl" ],
+          opt_string_field fields [ "logo_url_dark"; "logoUrlDark" ],
+          opt_string_map_field fields [ "icon_assets"; "iconAssets" ],
+          opt_string_map_field fields [ "icon_dark_assets"; "iconDarkAssets" ],
+          opt_string_field fields
+            [ "distribution_channel"; "distributionChannel" ],
+          opt_string_field fields [ "visibility" ] )
+      with
+      | ( Some id,
+          Some name,
+          Some description,
+          Some app_metadata,
+          Some branding,
+          Some labels,
+          Some logo_url,
+          Some logo_url_dark,
+          Some icon_assets,
+          Some icon_dark_assets,
+          Some distribution_channel,
+          Some visibility ) ->
+          Some
+            ( { id;
+                name;
+                description;
+                logo_url;
+                logo_url_dark;
+                icon_assets;
+                icon_dark_assets;
+                distribution_channel;
+                branding;
+                app_metadata;
+                labels;
+                install_url = None;
+                is_accessible = false;
+                is_enabled = true;
+                plugin_display_names = [] },
+              visibility )
+      | _ -> None)
+  | _ -> None
+
+(* DirectoryListResponse: apps is required and every element
+   must decode (a malformed hidden app still fails the page,
+   filtering happens after decoding); next_token accepts the
+   nextToken alias. *)
+let directory_list_response_of_json = function
+  | J.Obj fields -> (
+      match
+        ( strict_field fields [ "apps" ],
+          opt_string_field fields [ "next_token"; "nextToken" ] )
+      with
+      | Some (Some (J.Arr items)), Some next_token ->
+          let decoded = List.map directory_app_of_json items in
+          if List.for_all Option.is_some decoded then
+            Some (List.filter_map Fun.id decoded, next_token)
+          else None
+      | _ -> None)
   | _ -> None
 
 let non_empty_category = function
@@ -459,14 +752,16 @@ let merge_directory_apps apps =
     apps;
   !merged
 
+(* None is a typed-decode failure of the whole page; hidden
+   apps are filtered only after every element decoded. *)
 let directory_page_apps j =
-  match J.get_list "apps" j with
-  | Some items ->
+  Option.map
+    (fun (apps, _next_token) ->
       List.filter_map
-        (fun item ->
-          if is_hidden_directory_app item then None else app_info_of_json item)
-        items
-  | None -> []
+        (fun (app, visibility) ->
+          if visibility = Some "HIDDEN" then None else Some app)
+        apps)
+    (directory_list_response_of_json j)
 
 let list_directory_connectors ~fetch_page =
   let rec loop next_token acc =
@@ -479,18 +774,27 @@ let list_directory_connectors ~fetch_page =
     in
     match fetch_page path with
     | Error e -> Error e
-    | Ok response ->
-        let acc = acc @ directory_page_apps response in
-        let next =
-          match
-            (J.get_string "next_token" response, J.get_string "nextToken" response)
-          with
-          | Some token, _ | None, Some token ->
-              let trimmed = String.trim token in
-              if trimmed = "" then None else Some trimmed
-          | None, None -> None
-        in
-        (match next with None -> Ok acc | Some token -> loop (Some token) acc)
+    | Ok response -> (
+        match directory_list_response_of_json response with
+        | None -> Error "Failed to parse JSON response"
+        | Some (apps, next_token) ->
+            let acc =
+              acc
+              @ List.filter_map
+                  (fun (app, visibility) ->
+                    if visibility = Some "HIDDEN" then None else Some app)
+                  apps
+            in
+            let next =
+              match next_token with
+              | Some token ->
+                  let trimmed = String.trim token in
+                  if trimmed = "" then None else Some trimmed
+              | None -> None
+            in
+            (match next with
+             | None -> Ok acc
+             | Some token -> loop (Some token) acc))
   in
   loop None []
 
@@ -516,7 +820,11 @@ let list_all_connectors_with_options ~cache_key ~is_workspace_account
         match (directory_result, workspace_result) with
         | Error e, _ -> Error e
         | Ok apps, Some (Ok response) ->
-            Ok (apps @ directory_page_apps response)
+            (* A workspace failure, including a typed-decode
+               failure, is ignored upstream. *)
+            Ok
+              (apps
+              @ Option.value (directory_page_apps response) ~default:[])
         | Ok apps, _ -> Ok apps
       in
       match apps_result with
@@ -656,47 +964,90 @@ type connector_metadata = {
   tool_summaries : tool_summary list option;
 }
 
-let batch_app_to_metadata j =
-  match (J.get_string "id" j, J.get_string "name" j) with
-  | Some id, Some name ->
+(* BatchAppToolSummary: name/description required, title
+   Option, is_enabled a defaulted Option<bool> (missing or
+   null becomes true), disabled_reason defaulted Option,
+   is_read_only a defaulted bool (null is an error). *)
+let batch_tool_summary_of_json = function
+  | J.Obj fields -> (
+      match
+        ( req_string_field fields [ "name" ],
+          opt_string_field fields [ "title" ],
+          req_string_field fields [ "description" ],
+          opt_bool_field fields [ "is_enabled" ],
+          opt_string_field fields [ "disabled_reason" ],
+          default_bool_field fields [ "is_read_only" ] false )
+      with
+      | ( Some tool_name,
+          Some title,
+          Some tool_description,
+          Some is_enabled,
+          Some disabled_reason,
+          Some is_read_only ) ->
+          Some
+            { tool_name;
+              title;
+              tool_description;
+              tool_is_enabled = Option.value is_enabled ~default:true;
+              disabled_reason;
+              is_read_only }
+      | _ -> None)
+  | _ -> None
+
+(* BatchApp: id/name required; description/icon_url Option;
+   icon_dark_url is the rename with icon_url_dark as alias;
+   distribution_channel and tools are defaulted Options.
+   Unknown backend fields are ignored. *)
+let batch_app_to_metadata = function
+  | J.Obj fields -> (
       let tools =
-        match J.get_list "tools" j with
-        | None -> None
-        | Some items ->
-            Some
-              (List.filter_map
-                 (fun tool ->
-                   match
-                     (J.get_string "name" tool, J.get_string "description" tool)
-                   with
-                   | Some tool_name, Some tool_description ->
-                       Some
-                         {
-                           tool_name;
-                           title = J.get_string "title" tool;
-                           tool_description;
-                           tool_is_enabled =
-                             Option.value (J.get_bool "is_enabled" tool)
-                               ~default:true;
-                           disabled_reason = J.get_string "disabled_reason" tool;
-                           is_read_only =
-                             Option.value (J.get_bool "is_read_only" tool)
-                               ~default:false;
-                         }
-                   | _ -> None)
-                 items)
+        match strict_field fields [ "tools" ] with
+        | Some None | Some (Some J.Null) -> Some None
+        | Some (Some (J.Arr items)) ->
+            let decoded = List.map batch_tool_summary_of_json items in
+            if List.for_all Option.is_some decoded then
+              Some (Some (List.filter_map Fun.id decoded))
+            else None
+        | _ -> None
       in
-      Some
-        {
-          meta_id = id;
-          meta_name = name;
-          meta_description = J.get_string "description" j;
-          icon_url = J.get_string "icon_url" j;
-          icon_url_dark =
-            get_string_alias [ "icon_dark_url"; "icon_url_dark" ] j;
-          meta_distribution_channel = J.get_string "distribution_channel" j;
-          tool_summaries = tools;
-        }
+      match
+        ( req_string_field fields [ "id" ],
+          req_string_field fields [ "name" ],
+          opt_string_field fields [ "description" ],
+          opt_string_field fields [ "icon_url" ],
+          opt_string_field fields [ "icon_dark_url"; "icon_url_dark" ],
+          opt_string_field fields [ "distribution_channel" ],
+          tools )
+      with
+      | ( Some meta_id,
+          Some meta_name,
+          Some meta_description,
+          Some icon_url,
+          Some icon_url_dark,
+          Some meta_distribution_channel,
+          Some tool_summaries ) ->
+          Some
+            { meta_id;
+              meta_name;
+              meta_description;
+              icon_url;
+              icon_url_dark;
+              meta_distribution_channel;
+              tool_summaries }
+      | _ -> None)
+  | _ -> None
+
+(* GetAppsResponse: apps is required and every element must
+   decode; a malformed element fails the whole response. *)
+let get_apps_response_of_json = function
+  | J.Obj fields -> (
+      match strict_field fields [ "apps" ] with
+      | Some (Some (J.Arr items)) ->
+          let decoded = List.map batch_app_to_metadata items in
+          if List.for_all Option.is_some decoded then
+            Some (List.filter_map Fun.id decoded)
+          else None
+      | _ -> None)
   | _ -> None
 
 type metadata_scope = {
@@ -794,27 +1145,28 @@ let read_connector_metadata ~send ~base_url ~auth_headers ~uses_codex_backend
             ~product_sku:(Option.value product_sku ~default:default_apps_product_sku)
         with
         | Error e -> Error e
-        | Ok response ->
-            let requested = ref missing_ids in
-            let fetched =
-              match J.get_list "apps" response with
-              | Some items ->
-                  List.filter_map
-                    (fun item ->
-                      match batch_app_to_metadata item with
-                      | Some metadata when List.mem metadata.meta_id !requested ->
-                          requested :=
-                            List.filter (fun id -> id <> metadata.meta_id) !requested;
-                          Some metadata
-                      | _ -> None)
+        | Ok response -> (
+            match get_apps_response_of_json response with
+            | None -> Error "Failed to parse JSON response"
+            | Some items ->
+                let requested = ref missing_ids in
+                let fetched =
+                  List.filter
+                    (fun metadata ->
+                      if List.mem metadata.meta_id !requested then begin
+                        requested :=
+                          List.filter
+                            (fun id -> id <> metadata.meta_id)
+                            !requested;
+                        true
+                      end
+                      else false)
                     items
-              | None -> []
-            in
-            metadata_commit scope fetched;
-            by_id :=
-              !by_id
-              @ List.map (fun m -> (m.meta_id, m)) fetched;
-            Ok ()
+                in
+                metadata_commit scope fetched;
+                by_id :=
+                  !by_id @ List.map (fun m -> (m.meta_id, m)) fetched;
+                Ok ())
     in
     match fetch_result with
     | Error e -> Error e

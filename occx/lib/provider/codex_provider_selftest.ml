@@ -18760,6 +18760,28 @@ let () =
              ]))
      && X.production_agrees () && X.registry_count = 140);
 
+  check "r69 connector directory strictness execution"
+    (let module X =
+       P.Codex_provider_connector_directory_strictness_execution_semantics
+     in
+     let module C = P.Codex_connectors in
+     let module J = P.Codex_json in
+     C.app_info_of_json
+       (J.obj
+          [ ("id", J.str "alpha"); ("name", J.str "Alpha");
+            ("logo_url", J.str "logo.png") ])
+     |> Option.map (fun app -> app.C.logo_url)
+     = Some None
+     && C.directory_page_apps
+          (J.obj
+             [ ( "apps",
+                 J.arr
+                   [ J.obj
+                       [ ("id", J.str "beta");
+                         ("visibility", J.str "HIDDEN") ] ] ) ])
+        = None
+     && X.production_agrees () && X.registry_count = 137);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

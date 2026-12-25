@@ -324,11 +324,21 @@ let strict_fields json known =
       else Some fields
   | _ -> None
 
+(* serde_json u8: plain decimal integer grammar only, no sign,
+   fraction, exponent, hex/underscore spellings or leading
+   zeros, and within 0..=255. *)
 let u8_of_json = function
-  | Some (J.Num text) -> (
-      match int_of_string_opt text with
-      | Some value when 0 <= value && value <= 255 -> Some value
-      | _ -> None)
+  | Some (J.Num text) ->
+      let digits =
+        text <> ""
+        && String.for_all (fun c -> c >= '0' && c <= '9') text
+        && (String.length text = 1 || text.[0] <> '0')
+      in
+      if not digits then None
+      else (
+        match int_of_string_opt text with
+        | Some value when value <= 255 -> Some value
+        | _ -> None)
   | _ -> None
 
 let tools_disk_cache_of_json ~modified_at json =
@@ -1318,6 +1328,28 @@ let app_info_to_json (app : C.app_info) =
       ( "pluginDisplayNames",
         J.arr (List.map J.str app.plugin_display_names) ) ]
 
+(* ConnectorDirectoryDiskCache serde shape: schema_version is
+   a required u8, connectors a required AppInfo list, known
+   fields may not repeat, unknown fields are ignored.  A
+   schema-version mismatch is rejected here too; upstream
+   reports both that and parse failure as Invalid and removes
+   the file. *)
+let directory_disk_cache_of_json json =
+  match strict_fields json [ "schema_version"; "connectors" ] with
+  | None -> None
+  | Some _ -> (
+      match
+        ( u8_of_json (J.get "schema_version" json),
+          J.get_list "connectors" json )
+      with
+      | Some schema_version, Some items
+        when schema_version = connector_directory_disk_cache_schema_version ->
+          let parsed = List.map C.app_info_of_json items in
+          if List.for_all Option.is_some parsed then
+            Some (List.filter_map Fun.id parsed)
+          else None
+      | _ -> None)
+
 let load_cached_directory_connectors_from_disk context =
   let path = directory_cache_path context in
   let read =
@@ -1337,29 +1369,12 @@ let load_cached_directory_connectors_from_disk context =
       | Error _ ->
           (try Sys.remove path with Sys_error _ -> ());
           Directory_invalid
-      | Ok json ->
-          if
-            J.get_int "schema_version" json
-            <> Some connector_directory_disk_cache_schema_version
-          then (
-            (try Sys.remove path with Sys_error _ -> ());
-            Directory_invalid)
-          else
-            (* Serde parse failure (missing connectors list, an
-               entry without string id/name) removes the file
-               and reports Invalid, like a schema mismatch. *)
-            (match J.get_list "connectors" json with
-             | Some items ->
-                 let parsed = List.map C.app_info_of_json items in
-                 if List.for_all Option.is_some parsed then
-                   Directory_hit (List.filter_map Fun.id parsed)
-                 else begin
-                   (try Sys.remove path with Sys_error _ -> ());
-                   Directory_invalid
-                 end
-             | None ->
-                 (try Sys.remove path with Sys_error _ -> ());
-                 Directory_invalid))
+      | Ok json -> (
+          match directory_disk_cache_of_json json with
+          | Some connectors -> Directory_hit connectors
+          | None ->
+              (try Sys.remove path with Sys_error _ -> ());
+              Directory_invalid))
 let write_cached_directory_connectors_to_disk context connectors =
   let path = directory_cache_path context in
   let parent =
