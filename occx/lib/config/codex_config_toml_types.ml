@@ -4583,7 +4583,11 @@ let remaining_field_checks : (string * field_check) list =
       FTable
         ( "MemoriesToml",
           [
-            ("version", FEnum [ "v1"; "v2" ]);
+            (* MemoryVersion is a derive enum (round 71): a
+               non-string is "expected enum MemoryVersion", not
+               the unit-variant wording, and a datetime
+               deserializes as its string spelling *)
+            ("version", FDeriveEnum ("MemoryVersion", [ "v1"; "v2" ]));
             ("dual_write", FBool);
             ("disable_on_external_context", FBool);
             ("generate_memories", FBool);

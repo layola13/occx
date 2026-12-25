@@ -19143,5 +19143,541 @@ all "inv" (fun src -> err src = gateway_err)
            trace_exporter='none'\nmetrics_exporter='statsig'\n"
         = None);
 
+
+  check "round71 memories config typed serde decode"
+    (let module Mem = Codex_config.Codex_config_memories_config_toml in
+     let decode src =
+       match T.parse src with
+       | Ok v -> Mem.decode v
+       | Error e -> Error e.message
+     in
+     let err src msg = decode src = Error msg in
+     let unknown v =
+       "unknown variant `" ^ v ^ "`, expected `v1` or `v2`"
+     in
+     decode "" = Ok Mem.default_memories_toml
+     && Mem.default_memories_toml.Mem.mt_version = None
+     && Mem.default_memories_toml.Mem.mt_use_memories = None
+     && Mem.default_memories_toml.Mem.mt_extract_model = None
+     (* full document: every field, round trip *)
+     && (match
+           decode
+             "version='v2'\ndual_write=true\n\
+              disable_on_external_context=true\n\
+              generate_memories=false\nuse_memories=false\n\
+              dedicated_tools=true\n\
+              max_raw_memories_for_consolidation=512\n\
+              max_unused_days=45\nmax_rollout_age_days=20\n\
+              max_rollouts_per_startup=4\nmin_rollout_idle_hours=12\n\
+              min_rate_limit_remaining_percent=50\n\
+              extract_model='extract-x'\n\
+              consolidation_model='consolidate-y'\n\
+              consolidation_service_tier='flex'\n"
+         with
+        | Ok c ->
+            c.Mem.mt_version = Some Mem.V2
+            && c.Mem.mt_dual_write = Some true
+            && c.Mem.mt_disable_on_external_context = Some true
+            && c.Mem.mt_generate_memories = Some false
+            && c.Mem.mt_use_memories = Some false
+            && c.Mem.mt_dedicated_tools = Some true
+            && c.Mem.mt_max_raw_memories_for_consolidation = Some 512L
+            && c.Mem.mt_max_unused_days = Some 45L
+            && c.Mem.mt_max_rollout_age_days = Some 20L
+            && c.Mem.mt_max_rollouts_per_startup = Some 4L
+            && c.Mem.mt_min_rollout_idle_hours = Some 12L
+            && c.Mem.mt_min_rate_limit_remaining_percent = Some 50L
+            && c.Mem.mt_extract_model = Some "extract-x"
+            && c.Mem.mt_consolidation_model = Some "consolidate-y"
+            && c.Mem.mt_consolidation_service_tier = Some "flex"
+            && Mem.decode (Mem.encode c) = Ok c
+        | Error _ -> false)
+     (* MemoryVersion derive-enum wording *)
+     && decode "version='v1'\n"
+        = Ok { Mem.default_memories_toml with Mem.mt_version = Some Mem.V1 }
+     && err "version='v3'\n" (unknown "v3")
+     && err "version='V2'\n" (unknown "V2")
+     && err "version=''\n" (unknown "")
+     && err "version=2026-01-02\n" (unknown "2026-01-02")
+     && err "version=2\n"
+          "invalid type: integer `2`, expected enum MemoryVersion"
+     && err "version=true\n"
+          "invalid type: boolean `true`, expected enum MemoryVersion"
+     && err "version=[]\n"
+          "invalid type: sequence, expected enum MemoryVersion"
+     && err "version=1.5\n"
+          "invalid type: floating point `1.5`, expected enum \
+           MemoryVersion"
+     && err "version={}\n" "invalid type: map, expected enum MemoryVersion"
+     (* alias decodes into the canonical field *)
+     && decode "no_memories_if_mcp_or_web_search=true\n"
+        = Ok
+            { Mem.default_memories_toml with
+              Mem.mt_disable_on_external_context = Some true }
+     && err "no_memories_if_mcp_or_web_search='yes'\n"
+          "invalid type: string \"yes\", expected a boolean"
+     (* alias + canonical either order, alias twice: duplicate
+        naming the canonical field, before the second value *)
+     && err
+          "no_memories_if_mcp_or_web_search=true\n\
+           disable_on_external_context=7\n"
+          "duplicate field `disable_on_external_context`"
+     && err
+          "disable_on_external_context=false\n\
+           no_memories_if_mcp_or_web_search=7\n"
+          "duplicate field `disable_on_external_context`"
+     && Mem.decode
+          (T.Table
+             [ ("no_memories_if_mcp_or_web_search", T.Boolean true);
+               ("no_memories_if_mcp_or_web_search", T.Integer 7L) ])
+        = Error "duplicate field `disable_on_external_context`"
+     && Mem.decode
+          (T.Table
+             [ ("dual_write", T.Boolean true);
+               ("dual_write", T.Integer 7L) ])
+        = Error "duplicate field `dual_write`"
+     && Mem.decode
+          (T.Table
+             [ ("dual_write", T.Integer 7L);
+               ("dual_write", T.Boolean true) ])
+        = Error "invalid type: integer `7`, expected a boolean"
+     (* unknown keys ignored repeated / ill-typed *)
+     && decode "bogus=7\nbogus2={x=[1,true]}\nuse_memories=true\n"
+        = Ok
+            { Mem.default_memories_toml with
+              Mem.mt_use_memories = Some true }
+     && Mem.decode
+          (T.Table
+             [ ("bogus", T.Integer 7L); ("bogus", T.String "x");
+               ("dual_write", T.Boolean true) ])
+        = Ok
+            { Mem.default_memories_toml with
+              Mem.mt_dual_write = Some true }
+     (* boolean fields are not coerced *)
+     && err "dual_write='true'\n"
+          "invalid type: string \"true\", expected a boolean"
+     && err "generate_memories=1\n"
+          "invalid type: integer `1`, expected a boolean"
+     && err "use_memories=0\n"
+          "invalid type: integer `0`, expected a boolean"
+     && err "dedicated_tools=[]\n"
+          "invalid type: sequence, expected a boolean"
+     (* usize fields: negative is invalid-value, zero and
+        over-clamp values decode (clamping is effective-only) *)
+     && err "max_raw_memories_for_consolidation=-1\n"
+          "invalid value: integer `-1`, expected usize"
+     && err "max_rollouts_per_startup=-2\n"
+          "invalid value: integer `-2`, expected usize"
+     && err "max_rollouts_per_startup='4'\n"
+          "invalid type: string \"4\", expected usize"
+     && err "max_raw_memories_for_consolidation=1.5\n"
+          "invalid type: floating point `1.5`, expected usize"
+     && decode "max_raw_memories_for_consolidation=0\n\
+                max_rollouts_per_startup=999999\n"
+        = Ok
+            { Mem.default_memories_toml with
+              Mem.mt_max_raw_memories_for_consolidation = Some 0L;
+              mt_max_rollouts_per_startup = Some 999999L }
+     (* i64 fields: negatives and extremes decode, float and
+        string do not coerce *)
+     && decode "max_unused_days=-5\nmax_rollout_age_days=9223372036854775807\n\
+                min_rollout_idle_hours=-9223372036854775808\n\
+                min_rate_limit_remaining_percent=101\n"
+        = Ok
+            { Mem.default_memories_toml with
+              Mem.mt_max_unused_days = Some (-5L);
+              mt_max_rollout_age_days = Some 9223372036854775807L;
+              mt_min_rollout_idle_hours = Some (-9223372036854775808L);
+              mt_min_rate_limit_remaining_percent = Some 101L }
+     && err "max_unused_days=1.5\n"
+          "invalid type: floating point `1.5`, expected i64"
+     && err "min_rollout_idle_hours='6'\n"
+          "invalid type: string \"6\", expected i64"
+     && err "min_rate_limit_remaining_percent=true\n"
+          "invalid type: boolean `true`, expected i64"
+     (* string fields: datetime spelling decodes, others do not *)
+     && decode "extract_model=2026-01-02\n"
+        = Ok
+            { Mem.default_memories_toml with
+              Mem.mt_extract_model = Some "2026-01-02" }
+     && err "consolidation_model=7\n"
+          "invalid type: integer `7`, expected a string"
+     && err "consolidation_service_tier=false\n"
+          "invalid type: boolean `false`, expected a string"
+     (* document-order first error, both directions *)
+     && err "version='v3'\ndual_write='x'\n" (unknown "v3")
+     && err "dual_write='x'\nversion='v3'\n"
+          "invalid type: string \"x\", expected a boolean"
+     (* non-table shapes *)
+     && Mem.decode (T.Integer 7L)
+        = Error "invalid type: integer `7`, expected struct MemoriesToml"
+     && Mem.decode (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct MemoriesToml"
+     && Mem.decode (T.Array [])
+        = Error "invalid type: sequence, expected struct MemoriesToml"
+     && Mem.decode (T.Boolean true)
+        = Error "invalid type: boolean `true`, expected struct \
+                 MemoriesToml");
+
+  check "round71 memories encode debug effective"
+    (let module Mem = Codex_config.Codex_config_memories_config_toml in
+     let full =
+       {
+         Mem.mt_version = Some Mem.V2;
+         mt_dual_write = Some true;
+         mt_disable_on_external_context = Some true;
+         mt_generate_memories = Some false;
+         mt_use_memories = Some false;
+         mt_dedicated_tools = Some true;
+         mt_max_raw_memories_for_consolidation = Some 512L;
+         mt_max_unused_days = Some 45L;
+         mt_max_rollout_age_days = Some 20L;
+         mt_max_rollouts_per_startup = Some 4L;
+         mt_min_rollout_idle_hours = Some 12L;
+         mt_min_rate_limit_remaining_percent = Some 50L;
+         mt_extract_model = Some "extract-x";
+         mt_consolidation_model = Some "consolidate-y";
+         mt_consolidation_service_tier = Some "flex";
+       }
+     in
+     let eff toml = Mem.effective_of_toml toml in
+     let tier value =
+       (eff
+          { Mem.default_memories_toml with
+            Mem.mt_consolidation_service_tier = value })
+         .Mem.mc_consolidation_service_tier
+     in
+     (* MemoryVersion surface *)
+     Mem.default_memory_version = Mem.V1
+     && Mem.memory_version_to_string Mem.V1 = "v1"
+     && Mem.memory_version_to_string Mem.V2 = "v2"
+     && Mem.memory_version_of_string "v1" = Some Mem.V1
+     && Mem.memory_version_of_string "v2" = Some Mem.V2
+     && Mem.memory_version_of_string "V1" = None
+     && Mem.memory_version_directory_name Mem.V1 = "memories"
+     && Mem.memory_version_directory_name Mem.V2 = "memories_v2"
+     (* encode: all-None empty, declaration order, canonical
+        alias key, no clamping on encode *)
+     && Mem.encode Mem.default_memories_toml = T.Table []
+     && Mem.encode full
+        = T.Table
+            [
+              ("version", T.String "v2");
+              ("dual_write", T.Boolean true);
+              ("disable_on_external_context", T.Boolean true);
+              ("generate_memories", T.Boolean false);
+              ("use_memories", T.Boolean false);
+              ("dedicated_tools", T.Boolean true);
+              ("max_raw_memories_for_consolidation", T.Integer 512L);
+              ("max_unused_days", T.Integer 45L);
+              ("max_rollout_age_days", T.Integer 20L);
+              ("max_rollouts_per_startup", T.Integer 4L);
+              ("min_rollout_idle_hours", T.Integer 12L);
+              ("min_rate_limit_remaining_percent", T.Integer 50L);
+              ("extract_model", T.String "extract-x");
+              ("consolidation_model", T.String "consolidate-y");
+              ("consolidation_service_tier", T.String "flex");
+            ]
+     && Mem.encode
+          { Mem.default_memories_toml with
+            Mem.mt_max_raw_memories_for_consolidation = Some 0L;
+            mt_max_unused_days = Some (-5L) }
+        = T.Table
+            [
+              ("max_raw_memories_for_consolidation", T.Integer 0L);
+              ("max_unused_days", T.Integer (-5L));
+            ]
+     (* MemoriesConfig Serialize: everything materializes,
+        models skip when None *)
+     && Mem.encode_config Mem.default_memories_config
+        = T.Table
+            [
+              ("version", T.String "v1");
+              ("dual_write", T.Boolean false);
+              ("disable_on_external_context", T.Boolean false);
+              ("generate_memories", T.Boolean true);
+              ("use_memories", T.Boolean true);
+              ("dedicated_tools", T.Boolean false);
+              ("max_raw_memories_for_consolidation", T.Integer 256L);
+              ("max_unused_days", T.Integer 30L);
+              ("max_rollout_age_days", T.Integer 10L);
+              ("max_rollouts_per_startup", T.Integer 2L);
+              ("min_rollout_idle_hours", T.Integer 6L);
+              ("min_rate_limit_remaining_percent", T.Integer 25L);
+              ("consolidation_service_tier", T.String "default");
+            ]
+     && Mem.encode_config (eff full)
+        = T.Table
+            [
+              ("version", T.String "v2");
+              ("dual_write", T.Boolean true);
+              ("disable_on_external_context", T.Boolean true);
+              ("generate_memories", T.Boolean false);
+              ("use_memories", T.Boolean false);
+              ("dedicated_tools", T.Boolean true);
+              ("max_raw_memories_for_consolidation", T.Integer 512L);
+              ("max_unused_days", T.Integer 45L);
+              ("max_rollout_age_days", T.Integer 20L);
+              ("max_rollouts_per_startup", T.Integer 4L);
+              ("min_rollout_idle_hours", T.Integer 12L);
+              ("min_rate_limit_remaining_percent", T.Integer 50L);
+              ("extract_model", T.String "extract-x");
+              ("consolidation_model", T.String "consolidate-y");
+              ("consolidation_service_tier", T.String "flex");
+            ]
+     (* derived Debug *)
+     && Mem.debug Mem.default_memories_toml
+        = "MemoriesToml { version: None, dual_write: None, \
+           disable_on_external_context: None, generate_memories: \
+           None, use_memories: None, dedicated_tools: None, \
+           max_raw_memories_for_consolidation: None, \
+           max_unused_days: None, max_rollout_age_days: None, \
+           max_rollouts_per_startup: None, min_rollout_idle_hours: \
+           None, min_rate_limit_remaining_percent: None, \
+           extract_model: None, consolidation_model: None, \
+           consolidation_service_tier: None }"
+     && Mem.debug full
+        = "MemoriesToml { version: Some(V2), dual_write: Some(true), \
+           disable_on_external_context: Some(true), \
+           generate_memories: Some(false), use_memories: \
+           Some(false), dedicated_tools: Some(true), \
+           max_raw_memories_for_consolidation: Some(512), \
+           max_unused_days: Some(45), max_rollout_age_days: \
+           Some(20), max_rollouts_per_startup: Some(4), \
+           min_rollout_idle_hours: Some(12), \
+           min_rate_limit_remaining_percent: Some(50), \
+           extract_model: Some(\"extract-x\"), consolidation_model: \
+           Some(\"consolidate-y\"), consolidation_service_tier: \
+           Some(\"flex\") }"
+     && Mem.debug_config Mem.default_memories_config
+        = "MemoriesConfig { version: V1, dual_write: false, \
+           disable_on_external_context: false, generate_memories: \
+           true, use_memories: true, dedicated_tools: false, \
+           max_raw_memories_for_consolidation: 256, max_unused_days: \
+           30, max_rollout_age_days: 10, max_rollouts_per_startup: \
+           2, min_rollout_idle_hours: 6, \
+           min_rate_limit_remaining_percent: 25, extract_model: \
+           None, consolidation_model: None, \
+           consolidation_service_tier: \"default\" }"
+     (* effective defaults and full override *)
+     && eff Mem.default_memories_toml = Mem.default_memories_config
+     && eff full
+        = {
+            Mem.mc_version = Mem.V2;
+            mc_dual_write = true;
+            mc_disable_on_external_context = true;
+            mc_generate_memories = false;
+            mc_use_memories = false;
+            mc_dedicated_tools = true;
+            mc_max_raw_memories_for_consolidation = 512L;
+            mc_max_unused_days = 45L;
+            mc_max_rollout_age_days = 20L;
+            mc_max_rollouts_per_startup = 4L;
+            mc_min_rollout_idle_hours = 12L;
+            mc_min_rate_limit_remaining_percent = 50L;
+            mc_extract_model = Some "extract-x";
+            mc_consolidation_model = Some "consolidate-y";
+            mc_consolidation_service_tier = "flex";
+          }
+     (* version selects the pipeline, other defaults stay
+        (upstream types_tests) *)
+     && eff
+          { Mem.default_memories_toml with Mem.mt_version = Some Mem.V2 }
+        = { Mem.default_memories_config with Mem.mc_version = Mem.V2 }
+     (* clamps: low, high and both boundaries per field *)
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_raw_memories_for_consolidation = Some 0L })
+          .Mem.mc_max_raw_memories_for_consolidation
+        = 1L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_raw_memories_for_consolidation = Some 4097L })
+          .Mem.mc_max_raw_memories_for_consolidation
+        = 4096L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_raw_memories_for_consolidation = Some 4096L })
+          .Mem.mc_max_raw_memories_for_consolidation
+        = 4096L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_unused_days = Some (-1L) })
+          .Mem.mc_max_unused_days
+        = 0L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_unused_days = Some 366L })
+          .Mem.mc_max_unused_days
+        = 365L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_unused_days = Some 365L })
+          .Mem.mc_max_unused_days
+        = 365L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_rollout_age_days = Some (-1L) })
+          .Mem.mc_max_rollout_age_days
+        = 0L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_rollout_age_days = Some 91L })
+          .Mem.mc_max_rollout_age_days
+        = 90L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_rollout_age_days = Some 90L })
+          .Mem.mc_max_rollout_age_days
+        = 90L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_rollouts_per_startup = Some 0L })
+          .Mem.mc_max_rollouts_per_startup
+        = 1L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_rollouts_per_startup = Some 129L })
+          .Mem.mc_max_rollouts_per_startup
+        = 128L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_max_rollouts_per_startup = Some 128L })
+          .Mem.mc_max_rollouts_per_startup
+        = 128L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_min_rollout_idle_hours = Some 0L })
+          .Mem.mc_min_rollout_idle_hours
+        = 1L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_min_rollout_idle_hours = Some 49L })
+          .Mem.mc_min_rollout_idle_hours
+        = 48L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_min_rollout_idle_hours = Some 1L })
+          .Mem.mc_min_rollout_idle_hours
+        = 1L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_min_rate_limit_remaining_percent = Some (-1L) })
+          .Mem.mc_min_rate_limit_remaining_percent
+        = 0L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_min_rate_limit_remaining_percent = Some 101L })
+          .Mem.mc_min_rate_limit_remaining_percent
+        = 100L
+     && (eff
+           { Mem.default_memories_toml with
+             Mem.mt_min_rate_limit_remaining_percent = Some 100L })
+          .Mem.mc_min_rate_limit_remaining_percent
+        = 100L
+     (* service-tier normalization matrix *)
+     && tier None = "default"
+     && tier (Some "fast") = "priority"
+     && tier (Some "priority") = "priority"
+     && tier (Some "flex") = "flex"
+     && tier (Some "default") = "default"
+     && tier (Some "Fast") = "Fast"
+     && tier (Some "") = ""
+     && tier (Some "custom-tier") = "custom-tier");
+
+  check "round71 memories config wiring"
+    (let err_path src =
+       match T.parse src with
+       | Ok v -> (
+           match Ty.decode v with
+           | Error e -> Some (e.Ty.path, e.Ty.message)
+           | Ok _ -> None)
+       | Error _ -> None
+     in
+     err_path "memories=7\n"
+     = Some
+         ( [ "memories" ],
+           "invalid type: integer `7`, expected struct MemoriesToml" )
+     (* version derive-enum wording through Ty.decode (was the
+        unit-variant wording before round 71) *)
+     && err_path "[memories]\nversion=2\n"
+        = Some
+            ( [ "memories"; "version" ],
+              "invalid type: integer `2`, expected enum MemoryVersion" )
+     && err_path "[memories]\nversion=true\n"
+        = Some
+            ( [ "memories"; "version" ],
+              "invalid type: boolean `true`, expected enum \
+               MemoryVersion" )
+     && err_path "[memories]\nversion=[]\n"
+        = Some
+            ( [ "memories"; "version" ],
+              "invalid type: sequence, expected enum MemoryVersion" )
+     && err_path "[memories]\nversion=2026-01-02\n"
+        = Some
+            ( [ "memories"; "version" ],
+              "unknown variant `2026-01-02`, expected `v1` or `v2`" )
+     && err_path "[memories]\nversion='v3'\n"
+        = Some
+            ( [ "memories"; "version" ],
+              "unknown variant `v3`, expected `v1` or `v2`" )
+     && err_path "[memories]\nversion='v2'\ndual_write=true\n" = None
+     (* alias ill-typed reports the canonical path; alias +
+        canonical is a duplicate at the memories path *)
+     && err_path "[memories]\nno_memories_if_mcp_or_web_search='yes'\n"
+        = Some
+            ( [ "memories"; "disable_on_external_context" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     && err_path
+          "[memories]\nno_memories_if_mcp_or_web_search=true\n\
+           disable_on_external_context=false\n"
+        = Some
+            ( [ "memories" ],
+              "duplicate field `disable_on_external_context`" )
+     && err_path "[memories]\nno_memories_if_mcp_or_web_search=true\n"
+        = None
+     (* remaining field arms keep their paths *)
+     && err_path "[memories]\nmax_rollouts_per_startup=-1\n"
+        = Some
+            ( [ "memories"; "max_rollouts_per_startup" ],
+              "invalid value: integer `-1`, expected usize" )
+     && err_path "[memories]\nmax_unused_days=1.5\n"
+        = Some
+            ( [ "memories"; "max_unused_days" ],
+              "invalid type: floating point `1.5`, expected i64" )
+     && err_path "[memories]\nextract_model=7\n"
+        = Some
+            ( [ "memories"; "extract_model" ],
+              "invalid type: integer `7`, expected a string" )
+     && err_path "[memories]\nuse_memories='yes'\n"
+        = Some
+            ( [ "memories"; "use_memories" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     (* unknown keys ignored; duplicate known field through
+        Ty.decode (programmatic) *)
+     && err_path "[memories]\nbogus=7\nversion='v1'\n" = None
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "memories",
+                    T.Table
+                      [ ("version", T.String "v2");
+                        ("version", T.Integer 7L) ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "memories" ]
+            && e.Ty.message = "duplicate field `version`"
+        | Ok _ -> false)
+     && err_path
+          "[memories]\nversion='v2'\ndual_write=true\n\
+           generate_memories=false\nuse_memories=false\n\
+           max_raw_memories_for_consolidation=0\n\
+           min_rate_limit_remaining_percent=101\n\
+           consolidation_service_tier='fast'\n"
+        = None);
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

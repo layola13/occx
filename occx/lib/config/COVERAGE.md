@@ -10082,3 +10082,72 @@ is core's resolve_config and stays with the otel provider
 track; the remaining FEnum fields keep their unit-variant
 wording pending their own pins; schemars shapes stay with
 the schema track.
+
+## Completeness deepening round 71 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(333 total).  One new semantic file
+(codex_config_memories_config_toml.ml, 469 lines).
+
+Cluster: types.rs MemoriesToml / MemoriesConfig plus
+protocol memory_version.rs MemoryVersion typed serde surface
+(previously only the FTable field-check arm, with the
+no_memories_if_mcp_or_web_search alias already canonicalized
+there).  Exact pins in three new checks (~120 assertion arms:
+empty/derived-Default decode; full document with every field
+and round trip; MemoryVersion v1/v2 vs bogus/case/empty/datetime
+unknown-variant wording and integer/boolean/sequence/float/map
+enum-expectation wording; alias decode, ill-typed alias,
+alias+canonical in both orders and alias twice as duplicate
+naming the canonical field before the second value, duplicate
+known field and ill-typed-first ordering; unknown keys ignored
+repeated/ill-typed; boolean fields not coerced; usize negative
+invalid-value vs string/float invalid-type, zero and
+over-clamp values decoding; i64 negatives and i64 extremes
+decoding, float/string/bool not coercing; string fields
+accepting a datetime spelling; document-order first error both
+directions; non-table struct wording; Serialize all-None empty
+table, declaration order, canonical alias key, out-of-clamp
+values encoding as-is; MemoriesConfig Serialize-only body with
+models skipping when None; derived Debug for both structs;
+MemoryVersion to/of string, default and directory_name;
+effective defaults, full override, version-only override
+keeping other defaults; all six clamps at low/high/boundary;
+consolidation service-tier normalization matrix fast/priority
+to priority, flex, default, case variant, empty and custom
+passing through; ConfigToml wiring path+wording incl. alias
+canonical path, duplicate version through Ty.decode).
+
+Production fixes from the deepened pins: the version field
+used the custom string-only "unit variant" wording (FEnum)
+instead of the derive-enum wording, so a non-string version
+reported the wrong error and a datetime spelling was not an
+unknown variant; now FDeriveEnum "MemoryVersion".  The typed
+MemoriesToml decode/encode/Debug, MemoryVersion surface and
+the MemoriesConfig effective defaults/clamps/service-tier
+normalization, Serialize body and Debug had no bodies; all
+added in the new file with upstream semantics.  The schemars
+range annotations stay schema-only: serde accepts any in-type
+value and only the effective conversion clamps (pinned).
+
+ococ overlap registration (registration only, no linking):
+ococ has no memories-config surface.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 333, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: usize values above the TOML i64 range are
+unreachable from TOML text and not pinned programmatically;
+the fresh-profile v2/dual-write selection described in the
+field comments lives in core profile resolution, not in
+MemoriesConfig::from (which defaults V1/false, pinned as
+upstream); the remaining FEnum fields keep their unit-variant
+wording pending their own pins; schemars shapes stay with the
+schema track.

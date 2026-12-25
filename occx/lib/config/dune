@@ -108,7 +108,8 @@
   codex_config_apps_config_toml
   codex_config_plugins_config_toml
   codex_config_marketplaces_config_toml
-  codex_config_otel_config_toml)
+  codex_config_otel_config_toml
+  codex_config_memories_config_toml)
  (libraries unix str))
 
 (test
