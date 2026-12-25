@@ -127,6 +127,8 @@ module Live_test_helper_assertion_failure_surface =
   Codex_cli_live_test_helper_assertion_failure_surface
 module Live_test_helper_text_surface =
   Codex_cli_live_test_helper_text_surface
+module Live_test_helper_collection_surface =
+  Codex_cli_live_test_helper_collection_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

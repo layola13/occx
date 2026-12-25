@@ -6011,3 +6011,93 @@ copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Secret-shaped wording is
 flag/key names and redaction markers only, no fixture
 credential values.
+
+## Completeness deepening round 34: live-test helper-body collection/iterator surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds 20/22/24/26-33
+transcribed the helper definitions, imports, attributes
+and helper-body async/time, filesystem, JSON, network,
+environment/configuration, process-launch,
+assertion/failure and text surfaces, but no round
+extracted how the 141 helper fns themselves build and
+walk collections -- the VecDeque of expected-screen
+steps the daemon scenario pops as output arrives, the
+env/args maps and vectors the scenario builders mutate,
+and the iterator chains that flatten metric payloads and
+request logs into assertions.  Independently
+re-extracted from upstream 52baeae over all 67 live-test
+.rs files (string/comment/raw-string aware, nested fn
+bodies excluded from their parent and counted in their
+own row, closure bodies included; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers, the
+row set and order equal the round-20 Helper_fn set and
+the round-33 rows with async agreement, and the same
+extractor's method census reproduces round 33's
+outside-taxonomy counts join 192, clone 28, as_str 27,
+len 20, is_empty 17, into_owned 10, chars 7): 339
+entries in 46 helpers, 95 building and walking no
+collection in-body.  Async-led: 26 of 55 async helpers
+carry entries against 20 of 86 sync.  Domains
+integration 287/21, exec 49/23, support 1/1, doctor
+2/1; 39 files define helpers, 20 carry entries; max 120
+in worktree_start_and_fork, then daemon_startup 97 and
+assert_metric_point 22 -- the two scenario helpers hold
+217 of the 339.  Construct 36/24 (vec! 21 carrying 54
+elements, Vec::new 7, HashMap::new 4, HashMap::from 2,
+BTreeMap::from 1, VecDeque::new 1), the steps queue in
+daemon_startup alone Push_back 32 / Push_front 1 /
+Front 3 / Pop_front 1, Map 29/17 (closure 17, fn: 12),
+Collect 28/11 (inferred 10, turbofish 18: Vec<_> 7,
+String 6), Insert 28/4 every key literal (env-family
+22), Iter 22/8, Into_iter 19/5, Flatten 15/2,
+Flat_map 12/2, Extend 20/4 (array 17 carrying 52
+elements, one if_expr), Push 14/7, Any 13/5, Find
+11/5, Filter 10/6, Filter_map 8/4, Remove 9/4 (env 7),
+Take 6/2 all chars().take literal 4000 x5 / 200, Clear
+4, Count 3, Next 3, Extend_from_slice 3, Skip 2, and
+Once/Chain/Entry/Retain/Find_map/All/Into_values 1
+each.  Details closure 73, empty 71, literal: 49,
+tuple 33, array 17, dynamic: 18, fn: 13; receivers
+chain 162, empty 37, steps 37, env 29, args 21.
+Outside the taxonomy, counted: get 15 (round 29 JSON
+Get_key), take 7 non-iterator (Option::take 6,
+Read::take 1), next 6 stream, to_vec 10, as_slice 1,
+push_str 11, len 20 / is_empty 17 (round 33), PTY
+resize 1; zero census iter_mut, into_keys, copied,
+cloned, enumerate, zip, rev, sort, dedup, drain, pop,
+first, last, keys, values, contains_key, get_mut,
+swap_remove, append, truncate, reserve, capacity,
+fold, sum, min, max, position, partition, for_each.
+Deepened in codex_cli_live_test_helper_collection_surface
+(979 lines, typed kind/domain variants, wired into
+codex_cli_selftest; selftest total 1,431 + 25 = 1,456
+checks, 0 failures; dune build -j 2, isolated build
+dir + TMPDIR=~/workspace/.tmp-cache).  Goldens pin every aggregate, the
+exact round-20/round-33 row-set and order equality and
+async agreement, per-domain splits, detail shapes and
+overlaps.
+
+Recheck of round 30 against this extractor (registered,
+round 30 not rewritten): its Env_map_remove 7
+reproduces exactly (5 literal, 2 dynamic:key), but its
+Env_map_insert 20 is 2 short -- the isolated and
+client_env CODEX_SQLITE_HOME inserts in
+worktree_start_and_fork, clones of the env map for the
+rejected-start and fork-client runs, were not
+registered there; this taxonomy counts all 22
+env-family inserts.  Round 29's Get_key 15 also
+reproduces as this extractor's get census, including
+the two map gets it classifies as JSON.  No other
+漏登记 found.  No production deviation found this
+round.  Remaining untranscribed cli surface: none
+known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper collection data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Literal details are key names,
+argv words and counts only, no fixture credential
+values.
