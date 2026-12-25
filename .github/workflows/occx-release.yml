@@ -72,8 +72,41 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          {
+            echo "occx $TAG linux-x64: codex + sqrequest. See README inside the tarball for config."
+            case "$TAG" in
+              v0.0.2*)
+                cat <<'NOTES'
+
+          ## Security fix: sandbox was not wired into tool execution
+
+          In v0.0.1 the OS sandbox (bubblewrap/seccomp) existed as the
+          `codex sandbox` arm but was NOT applied to `exec_command` tool
+          calls: model-issued shell commands ran directly on the host,
+          without sandbox isolation and without an approval prompt for
+          writes outside the workspace. Anyone who ran v0.0.1 with a
+          model that issued tool calls was effectively running in
+          danger-full-access mode regardless of `sandbox_mode`.
+
+          v0.0.2 wires the sandbox into tool execution: commands first
+          run under the sandbox, and a sandbox denial retries
+          unsandboxed only after the user approves the escalation in
+          the approval popup.
+
+          **If you downloaded v0.0.1, you must upgrade to v0.0.2.**
+          Do not keep using v0.0.1 for tool-using sessions.
+          NOTES
+                ;;
+            esac
+          } > release-notes.md
           gh release create "$TAG" "$ASSET" \
             --repo "$GITHUB_REPOSITORY" \
             --title "occx $TAG" \
-            --notes "occx $TAG linux-x64: codex + sqrequest. See README inside the tarball for config." \
+            --notes-file release-notes.md \
           || gh release upload "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
+          # Keep title/notes in sync when re-tagging an existing release
+          # (create fails then, and upload alone would leave stale notes).
+          gh release edit "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "occx $TAG" \
+            --notes-file release-notes.md
