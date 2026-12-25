@@ -8165,3 +8165,46 @@ label passed.  selftest +1 check (key code slash input
 mcp elicitation surface; 623 checks ok).  ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Key-code occurrence round six (tui line, 2026-12-26)
+
+Completeness deepening round sixty-three.  Next chunk
+embodied: occurrences 3,501..4,200 of the key-event
+branch census in path-component order
+(src/bottom_pane/mcp_server_elicitation.rs:2311
+KeyCode::Char('n') ..
+src/chatwidget/tests/app_server.rs:1533 KeyCode::Right;
+Char 323, Esc 73, Enter 65, F 35, Backspace 29, Tab 29,
+Down 26, Left 17, PageDown 17, Modifier 14, Right 13,
+Up 11, End 11, Delete 9, Home 8, Insert 5, PageUp 5,
+Null 3, BackTab 2, CapsLock/Menu/PrintScreen/ScrollLock/
+Pause 1 each) across 52 files in
+codex_key_code_mcp_elicitation_to_app_server_tests_surface
+(836 lines), each entry carrying source, line, variant,
+parenthesised argument and trimmed source line, reusing
+the round fifty-eight semantic category classifier and
+Codex_key.code mapping.  This chunk exhausts the
+Modifier (19/19), CapsLock, Menu, PrintScreen,
+ScrollLock and Pause heads.  Census registry pins
+updated: embodied 4,200, residual 3,216 of 7,416 (246
+embodied files; next occurrence
+src/chatwidget/tests/app_server.rs:1540 KeyCode::Esc);
+no cross-track sums; key-code sequence kept separate
+from the cleared attribute sequence.
+
+Production deviation fixed:
+Codex_cloud_ide_permissions_plan_readonly_surface
+.plan_implementation_items tested approved-plan
+blankness with OCaml String.trim (ASCII whitespace
+only) -- it now follows chatwidget/plan_implementation.rs
+line 51, where Rust str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides, so
+an NBSP-only or ideographic-space-only plan keeps the
+clear-context item disabled with the no-approved-plan
+reason, while an NBSP-padded real plan still enables it
+exactly as upstream.  Working spinner, approval overlay
+and bottom-pane semantics untouched.  selftest +1 check
+(key code mcp elicitation app server tests surface; 624
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.

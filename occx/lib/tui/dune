@@ -563,6 +563,7 @@
   codex_key_code_background_task_app_tests_surface
   codex_key_code_app_tests_to_slash_input_surface
   codex_key_code_slash_input_to_mcp_elicitation_surface
+  codex_key_code_mcp_elicitation_to_app_server_tests_surface
   codex_key_code_census_registry
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh

@@ -499,7 +499,10 @@ let plan_implementation_items ~has_default_mask
       Some plan_implementation_default_unavailable
     else
       match plan_markdown with
-      | Some plan when String.trim plan <> "" -> None
+      | Some plan
+        when Codex_markdown_table_render.trim_whitespace plan
+             <> "" ->
+          None
       | _ -> Some plan_implementation_no_approved_plan
   in
   [ { (selection_item plan_implementation_yes) with
