@@ -7822,3 +7822,62 @@ only: shaping from Codex_message_board,
 Codex_message_board_mcp_remote, Codex_skills_catalog and
 Codex_system_skills_installer; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 49: plugin load + plugin-host execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_plugin_load_execution_semantics 774,
+codex_provider_plugin_host_execution_semantics 581)
+transcribe the executing layer earlier rounds left as
+root/remote shaping — plugin/src whole (lib.rs app dedupe and
+summary/hook/telemetry shapes, manifest.rs display_name
+Pattern_White_Space trim ladder and try_map_resources
+evaluation/short-circuit order hooks→mcp→interface→skills→
+onboarding→apps with inline/object arms unmapped, provider.rs
+authority-bound locator and from_environment manifest-path-
+first validation over path-uri starts_with segment-boundary
+containment incl. host/encoded-separator fail-closed and
+windows-drive ASCII case-insensitivity, load_outcome.rs
+is_active/summary gate/prompt_safe/without_plugins catalog
+retain by id and remote id/effective skill roots first-plugin
+dedupe plus path sort/mcp first-wins/apps/hooks/warnings
+active-only, bundled_hooks.rs seven-entry allowlist,
+dream-memory SessionStart recognizer, cleanup matcher and
+app-connector rules) plus utils/plugins discovery/priority/
+metadata defaults; plugin-host/src whole (helper argument,
+READY banner, MAX_INSTANCES, framing little-endian u32 codec
+executed over partial buffers with 1 MiB cap, protocol packet
+envelope and host/runtime deny-unknown camelCase wire,
+returnMode, six snake_case error codes, script-error redacted
+Debug, limits and const assert, process spawn ladder,
+stderr-tail 16 KiB drain executed over chunks, backpressure
+boundary 1, READY handshake with biased cancel, handshake
+failure closes before reporting, close idempotent
+terminate/reap/join order, drop terminate+abort, exit/error
+Display and redacted Debug shapes).  72+67 registry entries.
+Production deviation fixed: prompt_safe_plugin_description in
+the remote-detail module split only on ASCII space/tab/newline/
+carriage-return; upstream split_whitespace is the full Unicode
+White_Space property, so NBSP/ideographic-space/VT/line-
+separator now split and join (manifest display_name trim
+keeps the distinct Pattern_White_Space set, NBSP untrimmed).
+DEMO web_search CLI coverage wiring and sandbox/approval
+bridge untouched.  Missing remains 0: no registry entry was
+removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider49 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r49
+(provider selftest target) passes; codex_provider_selftest
+670 ok lines, all self-checks passed (2 new: unicode prompt-
+safe + dream-memory recognizer + priority; framing/handshake/
+error-code).  Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum field
+types remain Codex_json.t at the JSON boundary; process/pipe/
+filesystem primitives are host callbacks with the same
+ordering.  Overlap registered only: dedupe/prompt-safe
+shaping from the remote-detail module, root supply from
+Codex_provider_plugin_root_semantics, JSON from Codex_json;
+nothing replaced.  ococ overlap unchanged.

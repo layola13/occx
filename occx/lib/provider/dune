@@ -216,7 +216,9 @@
   codex_provider_connectors_directory_execution_semantics
   codex_provider_analytics_auxiliary_event_execution_semantics
   codex_provider_message_board_execution_semantics
-  codex_provider_skills_selection_execution_semantics))
+  codex_provider_skills_selection_execution_semantics
+  codex_provider_plugin_load_execution_semantics
+  codex_provider_plugin_host_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

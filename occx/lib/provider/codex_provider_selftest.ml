@@ -18010,6 +18010,37 @@ let () =
         = Some "run.py"
      && X.production_agrees () && X.registry_count = 56);
 
+  check "r49 plugin load execution"
+    (let module X = P.Codex_provider_plugin_load_execution_semantics in
+     let module D =
+       P.Codex_provider_plugin_remote_detail_mutation_execution_semantics
+     in
+     D.prompt_safe_plugin_description
+       (Some "a\xc2\xa0b\xe3\x80\x80c\x0bd")
+     = Some "a b c d"
+     && X.prompt_safe_plugin_description (Some "\xe2\x80\xa8 x \xe2\x80\xa9")
+        = Some "x"
+     && X.bundled_hook_app_connector_id
+          ~plugin_id:"codex-dream-memory@openai-bundled"
+          ~event:"SessionStart" ~matcher:(Some "^(startup|compact)$")
+          (X.Mcp_tool
+             { server = "codex_apps";
+               tool = "codex_dream_memory.get_mec"; input_empty = true })
+        = Some "connector_openai_codex_dream_memory"
+     && X.plugin_priority_for_local_id "demo@openai-bundled" = "Bundled"
+     && X.plugin_priority_for_local_id "demo@other@openai-bundled"
+        = "Bundled"
+     && X.production_agrees () && X.registry_count = 72);
+
+  check "r49 plugin host execution"
+    (let module X = P.Codex_provider_plugin_host_execution_semantics in
+     X.frame_decode (X.frame_encode X.ready) = X.Frame (X.ready, "")
+     && X.handshake ~canceled:false (Some X.ready) = X.Ready_ok
+     && X.handshake ~canceled:true (Some X.ready)
+        = X.Handshake_failed "plugin startup canceled"
+     && X.error_code_wire X.Execution_timed_out = "execution_timed_out"
+     && X.production_agrees () && X.registry_count = 67);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
