@@ -7862,3 +7862,70 @@ differ; serde_json Number Debug for exponent-range f64 follows
 ryu_format_finite rather than a fresh crate golden; async
 transport / OAuth session manager / production-loader timing
 stay with their owning tracks.
+
+## Completeness deepening round 43 (2026-12-25)
+
+Registry re-verified mechanically: the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  One new config_test check name.  No
+new file.
+
+Cluster: AbsolutePathBuf::from_absolute_path absolutize + "~"
+guard expansion + dirs $HOME gate (utils/absolute-path lib.rs /
+absolutize.rs, the HOME="" long-tail item).  58 new exact pins
+in one new check (12 absolute normalize, 12 relative against
+cwd, 4 cwd-consultation/error arms, 12 "~" expansion, 6
+missing/relative guard home, 5 dirs_home_dir_from_env, 7
+find_codex_home joins).
+
+Production fixes from the deepened pins:
+- default_from_absolute_path was the from_absolute_path_checked
+  gate: relative spellings errored "path is not absolute" and
+  absolute spellings kept "/home/./u/../u//.codex" verbatim.
+  Upstream from_absolute_path expands a leading "~" against
+  the guard home, then absolutizes: absolute paths are only
+  normalized (CurDir dropped, ParentDir pops, root pop stays,
+  separators collapse), relative paths join onto the cwd
+  first, and the only failure is the cwd lookup, consulted
+  only for relative spellings.  New from_absolute_path_with
+  injects cwd/guard home so every arm is pinnable; the live
+  default reads Sys.getcwd and the dirs $HOME gate.
+- live_home_facts.home_dir passed $HOME through raw, so
+  HOME="" joined ".codex" onto "" and resolved "/.codex";
+  dirs::home_dir treats empty as unset (passwd fallback is
+  platform capture), so the live facts now read it as no
+  home.  A relative $HOME now resolves against the cwd
+  instead of erroring, matching dirs + absolutize.
+
+ococ overlap registration (registration only, no linking):
+ococ reads $HOME ad hoc per module (browser_tools,
+claude_agent_proc's non-empty gate, credential_chain) with no
+dirs::home_dir / absolutize / "~"-guard body; nothing verified
+to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 257, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: duplicate keys in a programmatically built
+raw table are not modeled as serde duplicate-field errors; the
+datetime Unexpected spelling follows the config-decode convention
+rather than a verified toml-crate probe; BTreeMap-valued fields
+other than application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+dirs::home_dir passwd fallback and the Windows "~\\" expansion
+arm are platform capture, and a cwd-lookup failure renders the
+OCaml error_message without std's " (os error N)" suffix;
+valid/decode_ok boolean helpers remain where the exact value is
+already pinned by sibling assertions; Windows WTF-8 OsStr Debug
+(unpaired surrogates) is platform capture; the grapheme-extend
+and general-category tables are Unicode 15.1.0 while the Rust
+std and unicode-general-category tables track their own Unicode
+versions, so codepoints added or recategorized after 15.1 may
+differ; serde_json Number Debug for exponent-range f64 follows
+ryu_format_finite rather than a fresh crate golden; async
+transport / OAuth session manager / production-loader timing
+stay with their owning tracks.

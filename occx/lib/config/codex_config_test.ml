@@ -7705,5 +7705,118 @@ all "inv" (fun src -> err src = gateway_err)
      && Tui.is_literal_character 0x301
      && Tui.is_literal_character 0x378);
 
+  (* round 43: AbsolutePathBuf::from_absolute_path absolutize
+     + "~" guard expansion + dirs $HOME gate (the HOME=""
+     long-tail item).  58 exact pins: 12 absolute normalize,
+     12 relative against cwd, 4 cwd-consultation/error arms,
+     12 "~" expansion, 6 missing/relative guard home,
+     5 dirs_home_dir_from_env, 7 find_codex_home joins. *)
+  check "round43 from_absolute_path absolutize and home gate"
+    (let abs ?(cwd = "/base/cwd") ?(guard = Some "/home/u") path =
+       HomeDirectory.from_absolute_path_with
+         ~cwd:(fun () -> Ok cwd) ~guard_home:guard path
+     in
+     let ok ?cwd ?guard path expected =
+       abs ?cwd ?guard path = Ok expected
+     in
+     (* absolute: normalize only, dots and separators fold *)
+     ok "/a/b" "/a/b" && ok "/" "/" && ok "//a///b//" "/a/b"
+     && ok "/a/./b" "/a/b" && ok "/a/b/../c" "/a/c"
+     && ok "/../a" "/a" && ok "/a/../../b" "/b" && ok "/." "/"
+     && ok "/.." "/" && ok "/a/." "/a" && ok "/a/.." "/"
+     && ok "/.../..x/.y" "/.../..x/.y"
+     (* relative: joined onto cwd, then normalized *)
+     && ok "a" "/base/cwd/a" && ok "./a" "/base/cwd/a"
+     && ok "../a" "/base/a" && ok "../../a" "/a"
+     && ok "" "/base/cwd" && ok "." "/base/cwd"
+     && ok ".." "/base" && ok "a/./b/../c" "/base/cwd/a/c"
+     && ok "a//b" "/base/cwd/a/b" && ok "../.." "/"
+     && ok "a/b/../../c" "/base/cwd/c"
+     && ok ".codex" "/base/cwd/.codex"
+     (* cwd is consulted only for relative spellings; its
+        failure propagates verbatim *)
+     && HomeDirectory.from_absolute_path_with
+          ~cwd:(fun () ->
+            Error
+              (HomeDirectory.io_error
+                 HomeDirectory.Kind_other "cwd gone"))
+          ~guard_home:(Some "/home/u") "/a/./b"
+        = Ok "/a/b"
+     && HomeDirectory.from_absolute_path_with
+          ~cwd:(fun () ->
+            Error
+              (HomeDirectory.io_error
+                 HomeDirectory.Kind_other "cwd gone"))
+          ~guard_home:(Some "/home/u") "~/x"
+        = Ok "/home/u/x"
+     && HomeDirectory.from_absolute_path_with
+          ~cwd:(fun () ->
+            Error
+              (HomeDirectory.io_error
+                 HomeDirectory.Kind_not_found "cwd gone"))
+          ~guard_home:None "a"
+        = Error
+            (HomeDirectory.io_error
+               HomeDirectory.Kind_not_found "cwd gone")
+     && ok ~cwd:"/" ".." "/"
+     (* "~" expansion against the guard home *)
+     && ok "~" "/home/u" && ok "~/" "/home/u"
+     && ok "~//" "/home/u" && ok "~/x" "/home/u/x"
+     && ok "~///x/y" "/home/u/x/y" && ok "~/./x" "/home/u/x"
+     && ok "~/../x" "/home/x" && ok "~u" "/base/cwd/~u"
+     && ok "~u/x" "/base/cwd/~u/x" && ok "~~" "/base/cwd/~~"
+     && ok "~/.." "/home" && ok "~/.codex" "/home/u/.codex"
+     (* missing or relative guard home *)
+     && ok ~guard:None "~" "/base/cwd/~"
+     && ok ~guard:None "~/x" "/base/cwd/~/x"
+     && ok ~guard:(Some "relhome") "~" "/base/cwd/relhome"
+     && ok ~guard:(Some "relhome") "~/x"
+          "/base/cwd/relhome/x"
+     && ok ~guard:(Some "/") "~/x" "/x"
+     && ok ~guard:(Some "/home/u/") "~/x" "/home/u/x"
+     (* dirs::home_dir $HOME gate: empty reads as unset *)
+     && HomeDirectory.dirs_home_dir_from_env None = None
+     && HomeDirectory.dirs_home_dir_from_env (Some "") = None
+     && HomeDirectory.dirs_home_dir_from_env (Some "/h")
+        = Some "/h"
+     && HomeDirectory.dirs_home_dir_from_env (Some "rel")
+        = Some "rel"
+     && HomeDirectory.dirs_home_dir_from_env (Some " ")
+        = Some " "
+     (* find_codex_home joins through the real gate *)
+     && (let facts ?(guard = None) home =
+           { HomeDirectory.metadata = (fun _ -> Ok true);
+             HomeDirectory.canonicalize = (fun p -> Ok p);
+             HomeDirectory.home_dir = (fun () -> home);
+             HomeDirectory.from_absolute_path =
+               HomeDirectory.from_absolute_path_with
+                 ~cwd:(fun () -> Ok "/base/cwd")
+                 ~guard_home:guard }
+         in
+         HomeDirectory.find_codex_home_from_env
+           (facts (Some "rel")) None
+         = Ok "/base/cwd/rel/.codex"
+         && HomeDirectory.find_codex_home_from_env
+              (facts (Some "/home/./u/../u")) None
+            = Ok "/home/u/.codex"
+         && HomeDirectory.find_codex_home_from_env
+              (facts (Some "/")) None
+            = Ok "/.codex"
+         && HomeDirectory.find_codex_home_from_env
+              (facts (Some "/home/u/")) None
+            = Ok "/home/u/.codex"
+         && HomeDirectory.find_codex_home_from_env
+              (facts ~guard:(Some "/home/u") (Some "~")) None
+            = Ok "/home/u/.codex"
+         && HomeDirectory.find_codex_home_from_env
+              (facts (Some "/home/u")) (Some "/real/./x/../y")
+            = Ok "/real/y"
+         && HomeDirectory.find_codex_home_from_env
+              (facts None) None
+            = Error
+                (HomeDirectory.io_error
+                   HomeDirectory.Kind_not_found
+                   "Could not find home directory")));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

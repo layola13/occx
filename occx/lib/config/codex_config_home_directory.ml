@@ -10,6 +10,12 @@
      Unset/empty falls back to dirs::home_dir() joined with
      ".codex" without existence verification; no home directory
      is NotFound "Could not find home directory".
+   - utils/absolute-path/src/lib.rs from_absolute_path +
+     absolutize.rs (round 43): "~" expansion against the
+     guard home, then absolutize/normalize; a relative
+     spelling resolves against the cwd instead of erroring.
+     dirs::home_dir's Unix $HOME gate (non-empty wins) is
+     transcribed; its passwd fallback is platform capture.
    - utils/absolute-path/src/system_aliases.rs (35 lines):
      AbsolutePathBuf::normalize_system_aliases -- only the
      top-level component (direct child of the root, e.g. macOS
@@ -92,12 +98,96 @@ type home_facts = {
 let is_absolute_spelling path =
   String.length path > 0 && path.[0] = '/'
 
-let default_from_absolute_path path =
-  if is_absolute_spelling path then Ok path
+(* dirs::home_dir() Unix arm: $HOME wins only when set and
+   non-empty (var_os, so non-UTF8 bytes pass through); empty
+   or unset falls to the passwd entry, which stays platform
+   capture in the long tail below, so the live facts read it
+   as no home rather than joining ".codex" onto "" (which
+   spelled "/.codex"). *)
+let dirs_home_dir_from_env = function
+  | Some home when home <> "" -> Some home
+  | _ -> None
+
+(* AbsolutePathBuf::maybe_expand_home_directory, POSIX arm:
+   "~" is the guard home itself, "~/rest" joins rest with
+   every leading '/' trimmed onto it; "~user" and a missing
+   guard home leave the path untouched.  The Windows "~\\"
+   arm is platform capture. *)
+let expand_home_directory ~guard_home path =
+  match guard_home with
+  | None -> path
+  | Some home ->
+      if path = "~" then home
+      else if
+        String.length path >= 2 && path.[0] = '~' && path.[1] = '/'
+      then
+        let rest =
+          String.sub path 2 (String.length path - 2)
+        in
+        let i = ref 0 in
+        while !i < String.length rest && rest.[!i] = '/' do
+          incr i
+        done;
+        let rest =
+          String.sub rest !i (String.length rest - !i)
+        in
+        if rest = "" then home
+        else if
+          String.length home > 0
+          && home.[String.length home - 1] = '/'
+        then home ^ rest
+        else home ^ "/" ^ rest
+      else path
+
+(* absolutize.rs normalize_path over an already-absolute
+   spelling: components walk, CurDir dropped, ParentDir pops
+   (pop at the root stays at the root), repeated separators
+   collapse.  The empty-normalized "." arm is unreachable
+   once a root component was pushed. *)
+let normalize_absolute_path path =
+  let stack =
+    List.fold_left
+      (fun stack component ->
+        match component with
+        | "" | "." -> stack
+        | ".." -> (
+            match stack with [] -> [] | _ :: rest -> rest)
+        | normal -> normal :: stack)
+      [] (String.split_on_char '/' path)
+  in
+  "/" ^ String.concat "/" (List.rev stack)
+
+(* AbsolutePathBuf::from_absolute_path (round 43): expand a
+   leading "~", normalize_for_platform (identity on POSIX),
+   then absolutize -- an absolute path is only normalized,
+   a relative one is joined onto the current directory
+   first, so the only failure is the cwd lookup itself.
+   The previous body was the from_absolute_path_checked
+   gate ("path is not absolute"), which rejected a relative
+   $HOME and kept "/home/./u/../u//.codex" verbatim.
+   [cwd] is injected so the failure arm is pinnable; it is
+   consulted only for relative spellings, exactly as
+   absolutize short-circuits absolute paths. *)
+let from_absolute_path_with ~cwd ~guard_home path =
+  let expanded = expand_home_directory ~guard_home path in
+  if is_absolute_spelling expanded then
+    Ok (normalize_absolute_path expanded)
   else
-    Error
-      (io_error Kind_invalid_input
-         ("path is not absolute: " ^ path))
+    match cwd () with
+    | Error err -> Error err
+    | Ok base ->
+        Ok (normalize_absolute_path (base ^ "/" ^ expanded))
+
+let default_from_absolute_path path =
+  from_absolute_path_with
+    ~cwd:(fun () ->
+      match Sys.getcwd () with
+      | cwd -> Ok cwd
+      | exception Unix.Unix_error (err, _, _) ->
+          Error
+            (io_error Kind_other (Unix.error_message err)))
+    ~guard_home:(dirs_home_dir_from_env (Sys.getenv_opt "HOME"))
+    path
 
 let find_codex_home_from_env facts codex_home_env =
   match codex_home_env_value codex_home_env with
@@ -265,7 +355,8 @@ let live_home_facts =
         | exception Unix.Unix_error (err, _, _) ->
             Error
               (io_error Kind_other (Unix.error_message err)));
-    home_dir = (fun () -> Sys.getenv_opt "HOME");
+    home_dir =
+      (fun () -> dirs_home_dir_from_env (Sys.getenv_opt "HOME"));
     from_absolute_path = default_from_absolute_path;
   }
 
