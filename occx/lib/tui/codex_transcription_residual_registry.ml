@@ -825,27 +825,72 @@
    codex_config_terminal_cwd_daemon_checks,
    codex_daybreak_debug_config_device_login_diff_checks.
    Residual is 2,494.
+   Body round thirty-four (completeness deepening round
+   thirty-three, 2026-12-25): 350 more registered
+   declarations moved to semantic 1:1 bodies -- the
+   root_activation tail (275, diff_render gallery..keymap
+   defaults) and root_keymap_setup declarations 1-75
+   (keymap_setup helpers..lib_tests session target label;
+   fn 339, struct 5, mod 2, const 2, static 2),
+   transcribed as ordered setup/act/check/snapshot
+   scenarios plus executable pins; registry entries
+   removed, residual 2,494 -> 2,144, still entirely
+   inline-test declarations.  Production deviations
+   fixed: detect_lang_for_path (codex_diff_render_surface)
+   accepted ".rs" and rejected "foo.rs/" -- it now follows
+   Path::extension, and wrap_styled_spans counted bytes
+   and split UTF-8 -- it now wraps by codepoint display
+   width (tab 4, wide 2); truncate_dynamic_response
+   (codex_app_info_backend_cli) cut JSON at 8,000 bytes
+   with a truncated suffix -- it now implements
+   dynamic_tools_response serialize (structural reduction
+   of turns/polls/threads, truncated markers, binary
+   -searched per-field char limits, metadata-over-budget
+   error); shell_quote/strip_bash_lc were simplified
+   (extra argv stripped, no -c/PowerShell, unsafe chars
+   unquoted) -- they now follow shlex try_join and
+   extract_shell_command, with split_command_string
+   round-trip rules; preview_size truncated instead of
+   rounding; parse_spec (codex_keymap) accepted aliases,
+   uppercase modifiers and trimming -- it now follows
+   parse_keybinding exactly; matches_binding
+   (codex_key) had no shifted-letter/C0/ctrl-5/BackTab
+   normalization -- normalize_key_parts is transcribed;
+   key capture (codex_keymap_setup_capture_surface)
+   rejected C0 control chars -- they serialize as ctrl
+   chords; determine_alt_screen_mode was missing -- it
+   now lives in codex_terminal.  Modules
+   codex_diff_gallery_theme_wrap_checks,
+   codex_dynamic_tools_empty_state_exec_checks,
+   codex_external_editor_footer_checks,
+   codex_git_diff_directives_goal_image_checks,
+   codex_inline_visualization_iterm_key_hint_checks,
+   codex_keymap_shadowing_pruning_checks,
+   codex_keymap_conflict_fixed_parse_checks,
+   codex_keymap_setup_picker_debug_checks,
+   codex_key_capture_replacement_startup_checks.
+   Residual is 2,144.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 11156
-let declarations_registered_residual = 2494
+let declarations_body_implemented_after_registry = 11506
+let declarations_registered_residual = 2144
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (11156 implemented):
-   fn 2382, const 55, struct 9, enum 22, mod 20, type 3,
-   static 3, trait 0. *)
+(* Residual by kind after body rounds (11506 implemented):
+   fn 2043, const 53, struct 4, enum 22, mod 18, type 3,
+   static 1, trait 0. *)
 let residual_kinds =
-  [ ("fn", 2382); ("const", 55); ("struct", 9);
-    ("enum", 22); ("mod", 20); ("type", 3);
-    ("static", 3); ("trait", 0) ]
+  [ ("fn", 2043); ("const", 53); ("struct", 4);
+    ("enum", 22); ("mod", 18); ("type", 3);
+    ("static", 1); ("trait", 0) ]
 
 let residual_modules =
-  [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 275);
-    ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 402);
+  [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 0);
+    ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 327);
     ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 0);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 0);
     ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 0);

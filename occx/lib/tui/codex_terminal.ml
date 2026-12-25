@@ -19,6 +19,21 @@
    terminal_capabilities/. *)
 
 (* Escape sequences (crossterm shapes) *)
+type alt_screen_mode = Alt_auto | Alt_always | Alt_never
+
+(* determine_alt_screen_mode (lib.rs): --no-alt-screen
+   always wins; Always/Never follow config; Auto uses
+   the alternate screen unless the terminal probe
+   prefers inline (native scrollback). *)
+let determine_alt_screen_mode ~no_alt_screen mode
+    ~prefer_inline_screen =
+  if no_alt_screen then false
+  else
+    match mode with
+    | Alt_always -> true
+    | Alt_never -> false
+    | Alt_auto -> not prefer_inline_screen
+
 let enter_alternate_screen = "\x1b[?1049h"
 let leave_alternate_screen = "\x1b[?1049l"
 let enable_bracketed_paste = "\x1b[?2004h"

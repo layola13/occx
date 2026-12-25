@@ -109,3 +109,17 @@ let primary_hint_label context action =
   match Codex_keymap.bindings_for context action with
   | b :: _ -> Some (label_of_binding b)
   | [] -> None
+
+(* is_plain_text_key_event: literal text input for
+   searchable pickers -- a non-control character without
+   ctrl/alt/super (shift alone is still text). *)
+let is_plain_text_key_event ev =
+  match ev.code with
+  | Char c ->
+      Char.code c >= 0x20 && Char.code c <> 0x7F
+      && not ev.modifiers.ctrl && not ev.modifiers.alt
+      && not ev.modifiers.super_
+  | _ -> false
+
+(* has_ctrl_or_alt (non-Windows: AltGr never applies). *)
+let has_ctrl_or_alt (m : Codex_key.modifiers) = m.ctrl || m.alt

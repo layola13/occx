@@ -6453,3 +6453,115 @@ inline-test declarations.  ococ overlap registered only
 (mini/tui_input/tui_dialog/tui_notty shapes named in
 module headers); no replacement.  Only occx/lib/tui/
 files changed; not committed, not pushed.
+
+### Body-implementation round thirty-four (tui line, 2026-12-25)
+
+Completeness deepening round thirty-three: 350 more
+registered declarations moved to semantic 1:1 bodies --
+the root_activation tail (275, diff_render gallery..
+keymap defaults) plus root_keymap_setup declarations
+1-75 (keymap_setup helpers..lib_tests session target
+label), transcribed as ordered
+setup/act/check/snapshot step scenarios over the
+already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow
+upstream), plus executable semantic pins for the
+pure-logic assertions (diff language detection and
+tab/wide-char wrapping, dynamic-tool response JSON
+budgeting, shlex quoting and shell-wrapper stripping,
+editor resolution/directory policy and footer hint
+wrapping, git diff argv/exit codes/filter overrides,
+goal elapsed/summary wording, inline-visualization
+directives, iTerm session-status encoding and protocol
+selection, key-hint shifted/C0 matching, keymap spec
+parsing and defaults, keymap-setup menus, key-capture
+serialization and alternate-screen startup); registry
+entries removed, residual 2,494 -> 2,144 of 25,710
+(12,060 name-present before + 11,506 body + 2,144
+residual), still entirely inline-test declarations.
+New modules (semantic names, each <= 2000 lines, 6,137
+lines total):
+
+- codex_diff_gallery_theme_wrap_checks (680;
+  diff_render 43; 43 scenarios).
+- codex_dynamic_tools_empty_state_exec_checks (861;
+  dynamic_tools_response 2, dynamic_tools 19,
+  empty_state_animation 8, exec_command 4,
+  experimental_features 2; 35 scenarios).
+- codex_external_editor_footer_checks (584;
+  external_editor 6 incl. struct + mod,
+  external_editor_tests 17 incl. struct, footer_hint 3,
+  footer_selection 3; 29 declarations, 26 scenarios).
+- codex_git_diff_directives_goal_image_checks (692;
+  get_git_diff 23 incl. 2 consts + 3 structs,
+  git_action_directives 6, goal_display 3, ide_context
+  1, image_decode 4; 37 declarations, 32 scenarios).
+- codex_inline_visualization_iterm_key_hint_checks
+  (837; inline_visualization 2 statics,
+  inline_visualization_tests 22, insert_history 1,
+  iterm_session_status 7, key_hint 13 incl. mod,
+  key_hint_label 2; 47 declarations, 44 scenarios).
+- codex_keymap_shadowing_pruning_checks (649; keymap
+  declarations 1-47; 47 scenarios).
+- codex_keymap_conflict_fixed_parse_checks (533;
+  keymap declarations 48-84; 37 scenarios).
+- codex_keymap_setup_picker_debug_checks (725;
+  keymap_setup declarations 1-43; 43 scenarios).
+- codex_key_capture_replacement_startup_checks (576;
+  keymap_setup declarations 44-59, lib_tests 1-16; 32
+  scenarios).
+
+The root_activation residual registry module is emptied
+(0 entries); the root_keymap_setup registry keeps its
+tail (327 entries, lib_tests daemon auto-connect..
+resume_picker).  Production deviations fixed:
+detect_lang_for_path in codex_diff_render_surface
+accepted ".rs" as an extension and rejected "foo.rs/"
+-- it now follows Path::extension (final component,
+leading-dot names have none, trailing dot is Some ""),
+and wrap_styled_spans counted bytes and could split
+UTF-8 -- it now wraps by codepoint display width (tab
+4, wide chars 2, combining marks 0);
+truncate_dynamic_response in
+codex_app_info_backend_cli cut JSON at 8,000 bytes and
+appended a truncated suffix -- it now implements
+dynamic_tools_response::serialize (structural reduction
+of turns/polls/threads keeping every entry and cursor
+fields, truncated markers, binary-searched per-field
+character limits for text/title/summary/message, and
+the metadata-over-budget error); shell_quote and
+strip_bash_lc were simplified (extra argv still
+stripped, no -c or PowerShell form, glob characters
+unquoted) -- they now follow shlex try_join quoting
+and extract_shell_command (exactly [shell, -lc|-c,
+script] or PowerShell -NoLogo/-NoProfile before
+-Command/-c), with split_command_string round-trip
+rules added; preview_size truncated scaled dimensions
+instead of rounding with a 1px floor; parse_spec in
+codex_keymap accepted aliases (return/pgup/control),
+uppercase modifiers and surrounding whitespace -- it
+now follows parse_keybinding exactly (exact lowercase
+modifiers, named keys, f1..f24, single-scalar literals,
+ctrl-z reserved); matches_binding in codex_key had no
+terminal compatibility normalization -- BackTab/shift
+-tab, bare C0 control chars as ctrl chords (ESC/DEL
+stay literal), uppercase letters gaining shift and
+legacy ctrl-5 as ctrl-] now follow normalize_key_parts,
+and is_plain_text_key_event/has_ctrl_or_alt were added
+to codex_key_hint; key capture in
+codex_keymap_setup_capture_surface rejected C0 control
+characters as unprintable -- they now serialize as
+their ctrl chords (LF -> ctrl-j); determine_alt_screen
+_mode was missing -- it now lives in codex_terminal
+(no-alt-screen wins, Always/Never follow config, Auto
+yields to the inline preference).  Host effects are
+explicit ordered steps; guard order, wording,
+constants and asserted outcomes follow upstream.
+selftest +9 body checks (522 total).  Remaining
+residual by kind: fn 2,043, const 53, struct 4, enum
+22, mod 18, type 3, static 1, trait 0 -- all
+inline-test declarations.  ococ overlap registered
+only (mini/tui_input/tui_dialog/tui_notty shapes named
+in module headers); no replacement.  Only
+occx/lib/tui/ files changed; not committed, not
+pushed.

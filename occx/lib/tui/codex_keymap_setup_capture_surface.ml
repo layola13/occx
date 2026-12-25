@@ -438,6 +438,23 @@ let key_parts_to_config_key_spec code modifiers =
              max_function_key)
     | Char ' ' -> simple "space"
     | Char '-' -> Ok (format_key_spec modifiers "minus")
+    | Char ch when Char.code ch < 0x20 ->
+        (* normalize_key_parts first: a bare C0 control
+           character serializes as its ctrl chord
+           (LF -> ctrl-j); ESC has no ctrl letter and
+           falls through to the printable-key error. *)
+        (match Codex_key.c0_control_char_to_ctrl_char ch with
+         | Some ctrl_char when modifiers = no_modifiers ->
+             if ctrl_char = ' ' then
+               Ok (format_key_spec { modifiers with ctrl = true } "space")
+             else
+               Ok
+                 (format_key_spec { modifiers with ctrl = true }
+                    (String.make 1 ctrl_char))
+         | _ -> Error "Only printable keys can be stored in `tui.keymap`.")
+    | Char '5' when modifiers = { no_modifiers with ctrl = true } ->
+        (* Legacy Ctrl+] is reported as Ctrl+5. *)
+        Ok (format_key_spec modifiers "]")
     | Char ch ->
         if Char.code ch < 0x21 || Char.code ch > 0x7e then
           Error "Only printable keys can be stored in `tui.keymap`."

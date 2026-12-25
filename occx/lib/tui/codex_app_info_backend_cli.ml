@@ -313,38 +313,545 @@ let needs_device_login ~supports_device_auth ~prefer_device =
   supports_device_auth && prefer_device
 
 (* ---- dynamic_tools_response.rs ---- *)
+(* serialize: bound a task result to 8,000 bytes without
+   cutting JSON.  Oversized values are marked truncated
+   and structurally reduced first (turns keep id/status/
+   error message and only the last agentMessage item,
+   polls keep schemaVersion/thread/cursor/changed/
+   latestTurn/latestAssistantMessage, threads keep
+   id/kind/title/summary/status -- every entry is kept so
+   pagination cursors stay valid); if still oversized, a
+   binary search finds the largest per-field character
+   limit for text/title/summary/message strings that
+   fits, marking each shortened object truncated.  IDs,
+   cursors and other protocol fields are never shortened.
+   Metadata alone over budget is an error.  The JSON
+   value layer below preserves object key order and
+   number spelling, as serde_json does here. *)
 let dynamic_response_max_bytes = 8_000
 
+type dynamic_json =
+  | Dj_null
+  | Dj_bool of bool
+  | Dj_num of string
+  | Dj_str of string
+  | Dj_arr of dynamic_json list
+  | Dj_obj of (string * dynamic_json) list
+
+let dj_parse s =
+  let n = String.length s in
+  let i = ref 0 in
+  let fail = ref false in
+  let peek () = if !i < n then s.[!i] else '\x00' in
+  let skip_ws () =
+    while
+      !i < n
+      && (s.[!i] = ' ' || s.[!i] = '\t' || s.[!i] = '\n'
+         || s.[!i] = '\r')
+    do
+      incr i
+    done
+  in
+  let add_utf8 buf cp =
+    if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+    else if cp < 0x800 then (
+      Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F))))
+    else if cp < 0x10000 then (
+      Buffer.add_char buf (Char.chr (0xE0 lor (cp lsr 12)));
+      Buffer.add_char buf
+        (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F))))
+    else (
+      Buffer.add_char buf (Char.chr (0xF0 lor (cp lsr 18)));
+      Buffer.add_char buf
+        (Char.chr (0x80 lor ((cp lsr 12) land 0x3F)));
+      Buffer.add_char buf
+        (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F))))
+  in
+  let hex4 () =
+    if !i + 4 > n then (
+      fail := true;
+      0)
+    else
+      let v = ref 0 in
+      for k = 0 to 3 do
+        let c = s.[!i + k] in
+        let d =
+          if c >= '0' && c <= '9' then Char.code c - 48
+          else if c >= 'a' && c <= 'f' then Char.code c - 87
+          else if c >= 'A' && c <= 'F' then Char.code c - 55
+          else (
+            fail := true;
+            0)
+        in
+        v := (!v * 16) + d
+      done;
+      i := !i + 4;
+      !v
+  in
+  let parse_string () =
+    incr i;
+    let buf = Buffer.create 32 in
+    let closed = ref false in
+    while (not !closed) && !i < n do
+      let c = s.[!i] in
+      if c = '"' then (
+        closed := true;
+        incr i)
+      else if c = '\\' && !i + 1 < n then (
+        let e = s.[!i + 1] in
+        i := !i + 2;
+        match e with
+        | '"' -> Buffer.add_char buf '"'
+        | '\\' -> Buffer.add_char buf '\\'
+        | '/' -> Buffer.add_char buf '/'
+        | 'b' -> Buffer.add_char buf '\x08'
+        | 'f' -> Buffer.add_char buf '\x0C'
+        | 'n' -> Buffer.add_char buf '\n'
+        | 'r' -> Buffer.add_char buf '\r'
+        | 't' -> Buffer.add_char buf '\t'
+        | 'u' ->
+            let cp = hex4 () in
+            if cp >= 0xD800 && cp <= 0xDBFF
+               && !i + 1 < n && s.[!i] = '\\' && s.[!i + 1] = 'u'
+            then (
+              i := !i + 2;
+              let lo = hex4 () in
+              if lo >= 0xDC00 && lo <= 0xDFFF then
+                add_utf8 buf
+                  (0x10000 + ((cp - 0xD800) * 0x400) + (lo - 0xDC00))
+              else fail := true)
+            else add_utf8 buf cp
+        | _ -> fail := true)
+      else (
+        Buffer.add_char buf c;
+        incr i)
+    done;
+    if not !closed then fail := true;
+    Buffer.contents buf
+  in
+  let rec value () =
+    skip_ws ();
+    match peek () with
+    | '{' ->
+        incr i;
+        skip_ws ();
+        if peek () = '}' then (
+          incr i;
+          Dj_obj [])
+        else
+          let rec members acc =
+            skip_ws ();
+            if peek () <> '"' then (
+              fail := true;
+              Dj_obj (List.rev acc))
+            else
+              let key = parse_string () in
+              skip_ws ();
+              if peek () <> ':' then fail := true else incr i;
+              let v = value () in
+              skip_ws ();
+              if peek () = ',' then (
+                incr i;
+                members ((key, v) :: acc))
+              else if peek () = '}' then (
+                incr i;
+                Dj_obj (List.rev ((key, v) :: acc)))
+              else (
+                fail := true;
+                Dj_obj (List.rev ((key, v) :: acc)))
+          in
+          members []
+    | '[' ->
+        incr i;
+        skip_ws ();
+        if peek () = ']' then (
+          incr i;
+          Dj_arr [])
+        else
+          let rec elems acc =
+            let v = value () in
+            skip_ws ();
+            if peek () = ',' then (
+              incr i;
+              elems (v :: acc))
+            else if peek () = ']' then (
+              incr i;
+              Dj_arr (List.rev (v :: acc)))
+            else (
+              fail := true;
+              Dj_arr (List.rev (v :: acc)))
+          in
+          elems []
+    | '"' -> Dj_str (parse_string ())
+    | 't' ->
+        if String.sub s !i (min 4 (n - !i)) = "true" then (
+          i := !i + 4;
+          Dj_bool true)
+        else (
+          fail := true;
+          Dj_null)
+    | 'f' ->
+        if String.sub s !i (min 5 (n - !i)) = "false" then (
+          i := !i + 5;
+          Dj_bool false)
+        else (
+          fail := true;
+          Dj_null)
+    | 'n' ->
+        if String.sub s !i (min 4 (n - !i)) = "null" then (
+          i := !i + 4;
+          Dj_null)
+        else (
+          fail := true;
+          Dj_null)
+    | '-' | '0' .. '9' ->
+        let start = !i in
+        while
+          !i < n
+          && (let c = s.[!i] in
+              (c >= '0' && c <= '9') || c = '-' || c = '+'
+              || c = '.' || c = 'e' || c = 'E')
+        do
+          incr i
+        done;
+        Dj_num (String.sub s start (!i - start))
+    | _ ->
+        fail := true;
+        Dj_null
+  in
+  let v = value () in
+  skip_ws ();
+  if !fail || !i <> n then None else Some v
+
+let dj_print v =
+  let buf = Buffer.create 256 in
+  let add_string str =
+    Buffer.add_char buf '"';
+    String.iter
+      (fun c ->
+        match c with
+        | '"' -> Buffer.add_string buf "\\\""
+        | '\\' -> Buffer.add_string buf "\\\\"
+        | '\n' -> Buffer.add_string buf "\\n"
+        | '\r' -> Buffer.add_string buf "\\r"
+        | '\t' -> Buffer.add_string buf "\\t"
+        | '\x08' -> Buffer.add_string buf "\\b"
+        | '\x0C' -> Buffer.add_string buf "\\f"
+        | c when Char.code c < 0x20 ->
+            Buffer.add_string buf
+              (Printf.sprintf "\\u%04x" (Char.code c))
+        | c -> Buffer.add_char buf c)
+      str;
+    Buffer.add_char buf '"'
+  in
+  let rec go = function
+    | Dj_null -> Buffer.add_string buf "null"
+    | Dj_bool b -> Buffer.add_string buf (if b then "true" else "false")
+    | Dj_num num -> Buffer.add_string buf num
+    | Dj_str str -> add_string str
+    | Dj_arr items ->
+        Buffer.add_char buf '[';
+        List.iteri
+          (fun idx item ->
+            if idx > 0 then Buffer.add_char buf ',';
+            go item)
+          items;
+        Buffer.add_char buf ']'
+    | Dj_obj members ->
+        Buffer.add_char buf '{';
+        List.iteri
+          (fun idx (key, item) ->
+            if idx > 0 then Buffer.add_char buf ',';
+            add_string key;
+            Buffer.add_char buf ':';
+            go item)
+          members;
+        Buffer.add_char buf '}'
+  in
+  go v;
+  Buffer.contents buf
+
+let dj_get key = function
+  | Dj_obj members -> (
+      match List.assoc_opt key members with
+      | Some v -> v
+      | None -> Dj_null)
+  | _ -> Dj_null
+
+(* serde_json value[key] = v: replace in place, else append;
+   a non-object becomes an object holding just the key. *)
+let dj_set key v = function
+  | Dj_obj members ->
+      if List.mem_assoc key members then
+        Dj_obj
+          (List.map
+             (fun (k, old) -> if k = key then (k, v) else (k, old))
+             members)
+      else Dj_obj (members @ [ (key, v) ])
+  | _ -> Dj_obj [ (key, v) ]
+
+let dj_error_message v =
+  match dj_get "error" v with
+  | Dj_obj _ as error ->
+      Dj_obj [ ("message", dj_get "message" error) ]
+  | _ -> Dj_null
+
+let dj_reduce value =
+  let value = dj_set "truncated" (Dj_bool true) value in
+  match dj_get "turns" value with
+  | Dj_arr turns ->
+      let turns =
+        List.map
+          (fun turn ->
+            let answer =
+              match dj_get "items" turn with
+              | Dj_arr items ->
+                  List.fold_left
+                    (fun acc item ->
+                      if dj_get "type" item = Dj_str "agentMessage"
+                      then Some item
+                      else acc)
+                    None items
+              | _ -> None
+            in
+            Dj_obj
+              [ ("id", dj_get "id" turn);
+                ("status", dj_get "status" turn);
+                ("error", dj_error_message turn);
+                ( "items",
+                  Dj_arr
+                    (match answer with
+                     | Some item -> [ item ]
+                     | None -> []) );
+                ("truncated", Dj_bool true) ])
+          turns
+      in
+      let thread = dj_get "thread" value in
+      value
+      |> dj_set "turns" (Dj_arr turns)
+      |> dj_set "thread"
+           (Dj_obj
+              [ ("id", dj_get "id" thread);
+                ("status", dj_get "status" thread) ])
+  | _ -> (
+      match dj_get "polls" value with
+      | Dj_arr polls ->
+          let polls =
+            List.map
+              (fun poll ->
+                let latest =
+                  match dj_get "latestTurn" poll with
+                  | Dj_obj _ as turn ->
+                      Dj_obj
+                        [ ("id", dj_get "id" turn);
+                          ("status", dj_get "status" turn);
+                          ("error", dj_error_message turn) ]
+                  | _ -> Dj_null
+                in
+                Dj_obj
+                  [ ("schemaVersion", dj_get "schemaVersion" poll);
+                    ("thread", dj_get "thread" poll);
+                    ("cursor", dj_get "cursor" poll);
+                    ("changed", dj_get "changed" poll);
+                    ("latestTurn", latest);
+                    ( "latestAssistantMessage",
+                      dj_get "latestAssistantMessage" poll );
+                    ("truncated", Dj_bool true) ])
+              polls
+          in
+          dj_set "polls" (Dj_arr polls) value
+      | _ -> (
+          match dj_get "threads" value with
+          | Dj_arr threads ->
+              let threads =
+                List.map
+                  (fun thread ->
+                    Dj_obj
+                      [ ("id", dj_get "id" thread);
+                        ("kind", dj_get "kind" thread);
+                        ("title", dj_get "title" thread);
+                        ("summary", dj_get "summary" thread);
+                        ("status", dj_get "status" thread);
+                        ("truncated", Dj_bool true) ])
+                  threads
+              in
+              dj_set "threads" (Dj_arr threads) value
+          | _ -> value))
+
+(* Character (codepoint) count and prefix, for the
+   per-field limit which counts chars, not bytes. *)
+let dj_char_count s =
+  let count = ref 0 in
+  String.iter
+    (fun c -> if Char.code c land 0xC0 <> 0x80 then incr count)
+    s;
+  !count
+
+let dj_char_prefix s limit =
+  let count = ref 0 in
+  let cut = ref (String.length s) in
+  String.iteri
+    (fun idx c ->
+      if Char.code c land 0xC0 <> 0x80 then (
+        if !count = limit && !cut = String.length s then cut := idx;
+        incr count))
+    s;
+  String.sub s 0 !cut
+
+let rec dj_truncate_content limit = function
+  | Dj_obj members ->
+      let truncated = ref false in
+      let members =
+        List.map
+          (fun (key, v) ->
+            match v with
+            | Dj_str text
+              when List.mem key [ "text"; "title"; "summary"; "message" ]
+                   && dj_char_count text > limit ->
+                truncated := true;
+                (key, Dj_str (dj_char_prefix text limit))
+            | _ -> (key, dj_truncate_content limit v))
+          members
+      in
+      let obj = Dj_obj members in
+      if !truncated then dj_set "truncated" (Dj_bool true) obj
+      else obj
+  | Dj_arr items -> Dj_arr (List.map (dj_truncate_content limit) items)
+  | v -> v
+
 let truncate_dynamic_response s =
-  if String.length s <= dynamic_response_max_bytes then s
-  else String.sub s 0 dynamic_response_max_bytes ^ "… truncated"
+  match dj_parse s with
+  | None -> Error "invalid JSON"
+  | Some value ->
+      let text = dj_print value in
+      if String.length text <= dynamic_response_max_bytes then Ok text
+      else
+        let value = dj_reduce value in
+        let text = dj_print value in
+        if String.length text <= dynamic_response_max_bytes then
+          Ok text
+        else
+          let low = ref 0 in
+          let high = ref dynamic_response_max_bytes in
+          let best = ref None in
+          while !low <= !high do
+            let limit = !low + ((!high - !low) / 2) in
+            let candidate =
+              dj_print (dj_truncate_content limit value)
+            in
+            if String.length candidate <= dynamic_response_max_bytes
+            then (
+              best := Some candidate;
+              low := limit + 1)
+            else if limit = 0 then low := !high + 1
+            else high := limit - 1
+          done;
+          (match !best with
+           | Some text -> Ok text
+           | None ->
+               Error "Task response metadata exceeds the output budget")
 
 (* ---- exec_command.rs ---- *)
-(* strip_bash_lc_and_escape: unwrap bash -lc '...' and
-   shell-quote arguments for display. *)
+(* escape_command: shlex::try_join, plain space join when
+   any argument contains NUL.  shell_quote is try_quote:
+   empty -> '', shell-safe words pass through, otherwise
+   single quotes with '\'' escaping. *)
 let shell_quote arg =
-  let needs_quote =
-    arg = ""
-    || String.exists
-         (fun c ->
-           List.mem c
-             [ ' '; '\t'; '\''; '"'; '&'; '|'; ';'; '$'; '`'; '\\' ])
-         arg
-  in
-  if not needs_quote then arg
+  if arg = "" then "''"
   else
-    "'"
-    ^ String.concat "'\\''" (String.split_on_char '\'' arg)
-    ^ "'"
+    let safe c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9')
+      || String.contains "_@%+=:,./-" c
+    in
+    let rec all i =
+      i >= String.length arg || (safe arg.[i] && all (i + 1))
+    in
+    if all 0 then arg
+    else
+      "'"
+      ^ String.concat "'\\''" (String.split_on_char '\'' arg)
+      ^ "'"
+
+let escape_command command =
+  if List.exists (fun arg -> String.contains arg '\x00') command
+  then String.concat " " command
+  else String.concat " " (List.map shell_quote command)
+
+(* split_command_string: shlex split, kept only when the
+   re-join round-trips exactly or re-splits to the same
+   parts without a Windows drive path (":\\") present;
+   otherwise the whole string is one part. *)
+let split_command_string command =
+  match Codex_slash_prompt_args.shlex_split command with
+  | None -> [ command ]
+  | Some parts -> (
+      let joined =
+        let rec go acc = function
+          | [] -> Some (String.concat " " (List.rev acc))
+          | w :: rest -> (
+              match Codex_slash_prompt_args.shlex_try_quote w with
+              | Ok q -> go (q :: acc) rest
+              | Error _ -> None)
+        in
+        go [] parts
+      in
+      match joined with
+      | Some round_trip
+        when round_trip = command
+             || (not
+                   (let rec contains i =
+                      i + 1 < String.length command
+                      && ((command.[i] = ':' && command.[i + 1] = '\\')
+                         || contains (i + 1))
+                    in
+                    contains 0)
+                 && Codex_slash_prompt_args.shlex_split round_trip
+                    = Some parts) ->
+          parts
+      | _ -> [ command ])
+
+(* strip_bash_lc_and_escape: extract_shell_command unwraps
+   exactly [bash|zsh|sh, -lc|-c, script] (file stem decides
+   the shell, so /bin/bash and bash.exe both count) or a
+   PowerShell invocation whose flags before -Command/-c
+   are only -NoLogo/-NoProfile (case-insensitive);
+   anything else is escape_command. *)
+let shell_stem shell =
+  let base = Filename.basename shell in
+  match String.rindex_opt base '.' with
+  | Some idx when idx > 0 -> String.sub base 0 idx
+  | _ -> base
+
+let extract_shell_script command =
+  match command with
+  | [ shell; flag; script ]
+    when (flag = "-lc" || flag = "-c")
+         && List.mem (shell_stem shell) [ "bash"; "zsh"; "sh" ] ->
+      Some script
+  | shell :: rest
+    when List.mem (shell_stem shell) [ "pwsh"; "powershell" ] ->
+      let rec scan = function
+        | flag :: script :: _
+          when String.lowercase_ascii flag = "-command"
+               || String.lowercase_ascii flag = "-c" ->
+            Some script
+        | flag :: rest
+          when List.mem (String.lowercase_ascii flag)
+                 [ "-nologo"; "-noprofile" ] ->
+            scan rest
+        | _ -> None
+      in
+      if List.length rest >= 2 then scan rest else None
+  | _ -> None
 
 let strip_bash_lc command =
-  match command with
-  | shell :: "-lc" :: script :: _
-    when Filename.basename shell = "bash"
-         || Filename.basename shell = "zsh"
-         || Filename.basename shell = "sh" ->
-      script
-  | _ -> String.concat " " (List.map shell_quote command)
+  match extract_shell_script command with
+  | Some script -> script
+  | None -> escape_command command
 
 let relativize_to_home ~home path =
   if home <> "" && path = home then "~"
@@ -489,8 +996,10 @@ let preview_size ~width ~height =
   if longest <= max_preview_edge then (width, height)
   else
     let scale = float_of_int max_preview_edge /. float_of_int longest in
-    ( int_of_float (float_of_int width *. scale),
-      int_of_float (float_of_int height *. scale) )
+    let fit axis =
+      max 1 (int_of_float ((float_of_int axis *. scale) +. 0.5))
+    in
+    (fit width, fit height)
 
 (* ---- live_call.rs / realtime_call.rs ---- *)
 let live_call_model = "gpt-live-1.1-codex"

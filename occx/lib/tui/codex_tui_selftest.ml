@@ -4411,6 +4411,53 @@ let () =
      in
      List.length M.all_scenarios = 42
      && M.daybreak_debug_config_device_login_diff_pin);
+  check "body diff gallery theme wrap checks"
+    (let module M = Codex_diff_gallery_theme_wrap_checks in
+     List.length M.all_scenarios = 43
+     && M.diff_gallery_theme_wrap_pin);
+  check "body dynamic tools empty state exec checks"
+    (let module M = Codex_dynamic_tools_empty_state_exec_checks in
+     List.length M.all_scenarios = 35
+     && M.dynamic_tools_empty_state_exec_pin);
+  check "body external editor footer checks"
+    (let module M = Codex_external_editor_footer_checks in
+     List.length M.all_scenarios = 26
+     && M.external_editor_footer_pin
+     && M.envguard_decl <> ""
+     && M.buffer_tests_decl <> ""
+     && M.editorpaths_decl <> "");
+  check "body git diff directives goal image checks"
+    (let module M = Codex_git_diff_directives_goal_image_checks in
+     List.length M.all_scenarios = 32
+     && M.git_diff_directives_goal_image_pin
+     && M.staged_args_const <> ""
+     && M.fakeresponse_decl <> ""
+     && M.fakerunner_decl <> ""
+     && M.local_runner_const <> ""
+     && M.localrunner_decl <> "");
+  check "body inline visualization iterm key hint checks"
+    (let module M = Codex_inline_visualization_iterm_key_hint_checks in
+     List.length M.all_scenarios = 44
+     && M.inline_visualization_iterm_key_hint_pin
+     && M.root_resolutions_static <> ""
+     && M.code_block_scans_static <> ""
+     && M.label_tests_decl <> "");
+  check "body keymap shadowing pruning checks"
+    (let module M = Codex_keymap_shadowing_pruning_checks in
+     List.length M.all_scenarios = 47
+     && M.keymap_shadowing_pruning_pin);
+  check "body keymap conflict fixed parse checks"
+    (let module M = Codex_keymap_conflict_fixed_parse_checks in
+     List.length M.all_scenarios = 37
+     && M.keymap_conflict_fixed_parse_pin);
+  check "body keymap setup picker debug checks"
+    (let module M = Codex_keymap_setup_picker_debug_checks in
+     List.length M.all_scenarios = 43
+     && M.keymap_setup_picker_debug_pin);
+  check "body key capture replacement startup checks"
+    (let module M = Codex_key_capture_replacement_startup_checks in
+     List.length M.all_scenarios = 32
+     && M.key_capture_replacement_startup_pin);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

@@ -253,51 +253,72 @@ let reserved_ctrl_z = "ctrl-z is reserved for suspend"
 
 (* --- spec parser + conflict validation (keymap.rs
    parse_keybinding / validate_conflicts) --- *)
-let known_keys =
-  [ "enter"; "tab"; "esc"; "backspace"; "delete"; "left"; "right";
-    "up"; "down"; "home"; "end"; "pageup"; "pagedown"; "insert";
-    "space" ]
-  @ List.init 24 (fun i -> "f" ^ string_of_int (i + 1))
-
+(* parse_keybinding: consume exact lowercase modifier
+   prefixes ctrl/alt/shift/super (duplicates collapse, as
+   a modifier set), the remainder rejoined with '-' is
+   the key name, so "page-up", "alt-minus", "alt--" and
+   "-" all parse.  A single character (one Unicode
+   scalar) is a literal key; named keys are exactly
+   enter/tab/backspace/esc/delete/up/down/left/right/
+   home/end/page-up/page-down/space/minus; fN parses as
+   a u8 and must lie in 1..=24.  No trimming and no
+   aliases: "Ctrl-a", "return", "pgup" do not parse.
+   Errors carry upstream-style wording; ctrl-z is
+   reserved for suspend. *)
 let canonical_key k =
-  match String.lowercase_ascii k with
-  | "return" -> Some "Enter"
-  | "escape" -> Some "Esc"
-  | "pgup" -> Some "PageUp"
-  | "pgdn" | "pgdown" -> Some "PageDown"
-  | "del" -> Some "Delete"
-  | "space" -> Some " "
-  | "minus" -> Some "-"
+  match k with
+  | "enter" -> Some "Enter"
+  | "tab" -> Some "Tab"
+  | "backspace" -> Some "Backspace"
+  | "esc" -> Some "Esc"
+  | "delete" -> Some "Delete"
+  | "up" -> Some "Up"
+  | "down" -> Some "Down"
+  | "left" -> Some "Left"
+  | "right" -> Some "Right"
+  | "home" -> Some "Home"
+  | "end" -> Some "End"
   | "page-up" -> Some "PageUp"
   | "page-down" -> Some "PageDown"
-  | lower when List.mem lower known_keys ->
-      Some
-        (String.capitalize_ascii lower
-         |> fun s ->
-         match s with
-         | "Pageup" -> "PageUp"
-         | "Pagedown" -> "PageDown"
-         | s -> s)
-  | _ when String.length k = 1 -> Some k
-  | _ -> None
+  | "space" -> Some " "
+  | "minus" -> Some "-"
+  | _ when String.length k > 1 && k.[0] = 'f' ->
+      let digits = String.sub k 1 (String.length k - 1) in
+      let digits =
+        if String.length digits > 0 && digits.[0] = '+' then
+          String.sub digits 1 (String.length digits - 1)
+        else digits
+      in
+      if
+        digits <> ""
+        && String.for_all (fun c -> c >= '0' && c <= '9') digits
+      then
+        match int_of_string_opt digits with
+        | Some n when n >= 1 && n <= 24 -> Some ("F" ^ string_of_int n)
+        | _ -> None
+      else None
+  | _ ->
+      (* One Unicode scalar: lead byte length covers all. *)
+      let n = String.length k in
+      if n = 0 then None
+      else
+        let lead = Char.code k.[0] in
+        let len =
+          if lead < 0x80 then 1
+          else if lead < 0xE0 then 2
+          else if lead < 0xF0 then 3
+          else 4
+        in
+        if len = n then Some k else None
 
-(* Parse "ctrl-shift-enter" / "alt-." / "?" into a binding.
-   Errors carry upstream-style wording. *)
 let parse_spec spec =
-  (* keymap.rs parse_keybinding: consume modifier prefixes,
-     the remainder rejoined with '-' is the key name, so
-     "page-up", "alt-minus", "alt--" and "-" all parse. *)
-  let parts = String.split_on_char '-' (String.trim spec) in
+  let parts = String.split_on_char '-' spec in
   let rec mods acc = function
     | [] -> Error ("empty keybinding: " ^ spec)
     | m :: rest -> (
-        match String.lowercase_ascii m with
-        | "ctrl" | "control" when rest <> [] ->
-            mods ("control" :: acc) rest
-        | "alt" | "option" when rest <> [] -> mods ("alt" :: acc) rest
-        | "shift" when rest <> [] -> mods ("shift" :: acc) rest
-        | "super" | "cmd" | "command" when rest <> [] ->
-            mods ("super" :: acc) rest
+        match m with
+        | ("ctrl" | "alt" | "shift" | "super") when rest <> [] ->
+            mods (if List.mem m acc then acc else m :: acc) rest
         | _ ->
             let key = String.concat "-" (m :: rest) in
             match canonical_key key with
@@ -311,8 +332,7 @@ let parse_spec spec =
                 Ok { modifiers; key = k })
   in
   match mods [] parts with
-  | Ok b when spec_of_binding b = "ctrl-z"
-              || (b.modifiers = "control" && b.key = "z") ->
+  | Ok b when b.modifiers = "ctrl" && b.key = "z" ->
       Error reserved_ctrl_z
   | r -> r
 

@@ -434,14 +434,29 @@ let compact_change_label change cwd =
   in
   String.concat " \xe2\x86\x92 " (List.map compact paths)
 
+(* Path::extension semantics: trailing slashes are
+   ignored, only the final component counts, a leading-dot
+   file name (".rs") has no extension, ".." / "." have
+   none, and a trailing dot yields Some "". *)
 let detect_lang_for_path path =
-  match String.rindex_opt path '.' with
-  | Some idx when idx + 1 < String.length path ->
-      let ext =
-        String.sub path (idx + 1) (String.length path - idx - 1)
-      in
-      if String.contains ext '/' then None else Some ext
-  | _ -> None
+  let n = ref (String.length path) in
+  while !n > 0 && path.[!n - 1] = '/' do
+    decr n
+  done;
+  let base =
+    match String.rindex_from_opt path (!n - 1) '/' with
+    | Some idx -> String.sub path (idx + 1) (!n - idx - 1)
+    | None -> String.sub path 0 !n
+  in
+  if base = "" || base = "." || base = ".." then None
+  else
+    match String.rindex_opt base '.' with
+    | Some 0 -> None
+    | Some idx ->
+        Some
+          (String.sub base (idx + 1)
+             (String.length base - idx - 1))
+    | None -> None
 
 let display_path_for path cwd =
   if path = "" || path.[0] <> '/' then path
@@ -481,9 +496,31 @@ let display_path_for path cwd =
 (* -- Wrapped diff lines -- *)
 
 let display_width text =
-  (* Byte length default; host measure is wiring.  Tabs are
-     handled by the caller. *)
-  String.length text
+  (* Unicode display width (wide chars count 2, combining
+     marks 0); tabs are handled by the caller. *)
+  Codex_unicode_width.display_width text
+
+(* Decode one UTF-8 codepoint at [i]: (byte length, cp).
+   Invalid lead bytes consume one byte as U+FFFD, matching
+   Codex_fuzzy_match.codepoints. *)
+let decode_codepoint text i =
+  let n = String.length text in
+  let c = Char.code text.[i] in
+  if c < 0x80 then (1, c)
+  else if c < 0xE0 && i + 1 < n then
+    (2, ((c land 0x1F) lsl 6) lor (Char.code text.[i + 1] land 0x3F))
+  else if c < 0xF0 && i + 2 < n then
+    ( 3,
+      ((c land 0x0F) lsl 12)
+      lor ((Char.code text.[i + 1] land 0x3F) lsl 6)
+      lor (Char.code text.[i + 2] land 0x3F) )
+  else if i + 3 < n then
+    ( 4,
+      ((c land 0x07) lsl 18)
+      lor ((Char.code text.[i + 1] land 0x3F) lsl 12)
+      lor ((Char.code text.[i + 2] land 0x3F) lsl 6)
+      lor (Char.code text.[i + 3] land 0x3F) )
+  else (1, 0xFFFD)
 
 let replace_tabs text =
   String.concat tab_replacement (String.split_on_char '\t' text)
@@ -505,30 +542,34 @@ let wrap_styled_spans spans max_cols =
         let chars_col = ref 0 in
         let idx = ref 0 in
         while !idx < String.length text do
-          let grapheme = String.sub text !idx 1 in
+          let len, cp = decode_codepoint text !idx in
           let w =
-            if grapheme = "\t" then tab_width
-            else display_width grapheme
+            if cp = 0x09 then tab_width
+            else
+              match Codex_unicode_width.char_width cp with
+              | Some w -> w
+              | None -> 0
           in
           if !col + !chars_col + w > max_cols then
             idx := String.length text
           else (
-            byte_end := !byte_end + 1;
+            byte_end := !byte_end + len;
             chars_col := !chars_col + w;
-            incr idx)
+            idx := !idx + len)
         done;
         if !byte_end = 0 then (
           if !current <> [] then flush ();
-          let grapheme = String.sub text 0 1 in
+          let len, cp = decode_codepoint text 0 in
+          let grapheme = String.sub text 0 len in
           current :=
             { text = replace_tabs grapheme;
               span_style = span.span_style }
             :: !current;
           col :=
-            (if grapheme = "\t" then tab_width
+            (if cp = 0x09 then tab_width
              else max 1 (display_width grapheme));
           remaining :=
-            String.sub text 1 (String.length text - 1))
+            String.sub text len (String.length text - len))
         else (
           let chunk = String.sub text 0 !byte_end in
           current :=
