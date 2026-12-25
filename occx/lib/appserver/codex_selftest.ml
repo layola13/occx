@@ -3872,7 +3872,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 3243 && V.blocked_count = 176
+     (V.consistent_count = 3295 && V.blocked_count = 124
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -29122,6 +29122,268 @@ for line in sys.stdin:
       (List.exists
          (fun line -> contains "you need to use auto review" line)
          disabled)));
+
+  (* deepening round 62: account/MCP runtime decision core *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_account_mcp_runtime_decision_semantics
+   in
+   check_eq "deepening62 modules transcribed" "27"
+     (string_of_int (List.length M.transcribed_modules));
+   check "background routing skips config, account read reloads"
+     (not (M.routing_loads_config M.Startup)
+      && not (M.routing_loads_config M.Connection_initialized)
+      && M.routing_loads_config M.Account_read
+      && M.account_read_config_loads = 1
+      && M.account_wire_type ~has_api_key:true ~has_chatgpt_tokens:false
+         = Some "apiKey"
+      && M.account_wire_type ~has_api_key:false ~has_chatgpt_tokens:false
+         = None
+      && M.rpc_span_kind = "server" && M.rpc_span_system = "jsonrpc"
+      && M.span_keeps_remote_trace ~remote_trace_id:"t" ~span_trace_id:"t"
+      && not
+           (M.span_keeps_remote_trace ~remote_trace_id:"t"
+              ~span_trace_id:"u"));
+   check "enrollment keyed by target and account"
+     (let entries =
+        [
+          { M.target = "a"; account_id = "acct" };
+          { M.target = "b"; account_id = "acct" };
+        ]
+      in
+      M.enrollment_after_clear entries ~target:"a" ~account_id:"acct"
+      = [ { M.target = "b"; account_id = "acct" } ]
+      && M.enrollment_parse_error ~url:"https://x/enroll"
+           ~status:"200 OK" ~request_ids:[] ~body:"{}"
+           ~decode_error:"missing field `remote_control_token`"
+         = "failed to parse remote control server enrollment response \
+            from `https://x/enroll`: HTTP 200 OK, request IDs: none, \
+            body: {}, decode error: missing field \
+            `remote_control_token`"
+      && M.actor_requests_share_runtime && M.pairing_keeps_server_token
+      && M.invalid_custom_ca_reaches_server
+      && M.pairing_responsive M.Handshake_pending
+      && not (M.pairing_responsive M.Overload_observed)
+      && M.overload_preserves_retry_deadline
+      && M.stdio_file_read_line "{}" = "{}\n"
+      && not M.stdio_file_read_reencodes);
+   check "plugin catalog and installed duration decisions"
+     (M.metadata_refresh_preserves_live_mcp
+      && M.metadata_refresh_preserves_plugin_skills
+      && M.plugin_display_name ~manifest_name:"sample"
+           ~overlay_name:(Some "First")
+         = "First"
+      && M.plugin_display_name ~manifest_name:"sample" ~overlay_name:None
+         = "sample"
+      && M.app_metadata_chunks ~app_count:101 = 2
+      && M.app_metadata_requests_after_failure = 1
+      && M.app_metadata_skips_remaining_chunks
+      && M.installed_duration_samples ~successes:2 ~failures:1 = 2
+      && M.installed_duration_samples ~successes:0 ~failures:1 = 0
+      && M.plugin_path_contained ~root:"/p" ~resolved:"/p/x"
+      && not (M.plugin_path_contained ~root:"/p" ~resolved:"/outside/x"));
+   check "auth status export decisions"
+     (let status mode token include_token permanent =
+        M.auth_status ~requires_openai_auth:true ~mode ~token
+          ~include_token ~permanent_refresh_failure:permanent
+      in
+      (status (Some M.Api_key) (Some "sk") true false).token = Some "sk"
+      && (status (Some M.Api_key) (Some "sk") false false).token = None
+      && (status (Some M.Api_key) (Some "sk") false false).method_wire
+         = Some "apiKey"
+      && (status (Some M.Personal_access_token) (Some "at") true false)
+           .token
+         = None
+      && (status (Some M.Personal_access_token) (Some "at") true false)
+           .method_wire
+         = Some "personalAccessToken"
+      && (status (Some M.Chatgpt) (Some "tok") true true).token = None
+      && (status (Some M.Chatgpt) (Some "tok") true true).method_wire
+         = Some "chatgpt"
+      && (status (Some M.Chatgpt) (Some "") true false).method_wire = None
+      && (M.auth_status ~requires_openai_auth:false
+            ~mode:(Some M.Api_key) ~token:(Some "sk") ~include_token:true
+            ~permanent_refresh_failure:false)
+           .requires_openai_auth
+         = false
+      && M.browser_login_uses_system_proxy ~cloud_enables_proxy:true
+      && M.thread_usage_supports_external_auth
+      && M.thread_usage_canonical_thread_ids);
+   check "bedrock gcp and consume decisions"
+     (M.gcp_tracks_provider_changes
+      && M.bedrock_unreadable_credentials_preserve_login
+      && M.bedrock_checks_current_provider_without_restart
+      && not M.bedrock_discover_writes_dotenv
+      && M.bedrock_setup_preserves_dotenv
+      && M.bedrock_runtime_provider = "amazon-bedrock-runtime"
+      && M.gcp_conflict_rejects_before_save && M.gcp_setup_restores_adc
+      && M.gcp_revocation_stops_credential_command
+      && M.gcp_auth_failure_reason = "authCommandFailed"
+      && M.gcp_location None = "global"
+      && M.gcp_location (Some " us-central1 ") = "us-central1"
+      && M.consume_validation_error ~idempotency_key:(Some "")
+           ~credit_id:None
+         = Some "idempotencyKey must not be empty"
+      && M.consume_validation_error ~idempotency_key:(Some "k")
+           ~credit_id:(Some "")
+         = Some "creditId must not be empty"
+      && M.consume_validation_error ~idempotency_key:(Some "k")
+           ~credit_id:(Some "c")
+         = None
+      && M.consume_invalid_code = -32600
+      && M.consume_internal_code = -32603
+      && M.consume_timeout_releases_auth_queue);
+   check "routing cache metadata and mcp runtime decisions"
+     (M.guardian_overrides_survive_rediscovery
+      && M.routing_rediscovery_backend_requests = 2
+      && M.project_reload_precedes_shared_discovery
+      && M.project_config_reused ~cache_hit:true
+      && not (M.project_config_reused ~cache_hit:false)
+      && M.image_fact_record_type = "steerInlineImage"
+      && not M.image_facts_contain_pixels
+      && M.cache_publishes ~continuous:true ~successful:true
+      && not (M.cache_publishes ~continuous:false ~successful:true)
+      && not
+           (M.cache_reader_available ~cache_created:false
+              ~write_in_flight:false)
+      && M.cache_reader_available ~cache_created:true ~write_in_flight:true
+      && not M.cache_read_creates_file
+      && M.curated_sync_loads_existing_thread
+      && M.event_stream_waits_for_activation && M.event_stream_cancels
+      && M.hosted_apps_mcp_path = "/api/codex/ps/mcp"
+      && M.widget_read_survives_compaction && M.widget_read_survives_restart);
+   check "resource read reserved meta decisions"
+     (M.reserved_meta_key ~server:"custom" ~keys:[ "connector_id" ]
+        ~codex_apps_has_resource_uri:false
+      = None
+      && M.reserved_meta_key ~server:"codex_apps" ~keys:[ "connector_id" ]
+           ~codex_apps_has_resource_uri:false
+         = Some "connector_id"
+      && M.reserved_meta_key ~server:"custom" ~keys:[ "threadId" ]
+           ~codex_apps_has_resource_uri:false
+         = Some "threadId"
+      && M.reserved_meta_key ~server:"custom"
+           ~keys:[ "x-codex-turn-metadata" ]
+           ~codex_apps_has_resource_uri:false
+         = Some "x-codex-turn-metadata"
+      && M.reserved_meta_key ~server:"custom"
+           ~keys:[ "codex/connectionLease" ]
+           ~codex_apps_has_resource_uri:false
+         = Some "codex/connectionLease"
+      && M.reserved_meta_key ~server:"codex_apps" ~keys:[ "_codex_apps" ]
+           ~codex_apps_has_resource_uri:false
+         = None
+      && M.reserved_meta_key ~server:"codex_apps" ~keys:[ "_codex_apps" ]
+           ~codex_apps_has_resource_uri:true
+         = Some "_codex_apps"
+      && M.reserved_meta_error "threadId"
+         = "reserved resource read metadata key: threadId");
+   (* production probes: auth status/account, consume and
+      resource-read meta gates, incl. negative probes *)
+   (let contains needle line =
+      let rec find i =
+        i + String.length needle <= String.length line
+        && (String.sub line i (String.length needle) = needle
+            || find (i + 1))
+      in
+      find 0
+    in
+    let home62 =
+      Filename.concat (Filename.get_temp_dir_name ())
+        (Printf.sprintf "occx-appserver-selftest62-%d" (Unix.getpid ()))
+    in
+    (try Unix.mkdir home62 0o755 with Unix.Unix_error _ -> ());
+    let write62 name text =
+      let oc = open_out_bin (Filename.concat home62 name) in
+      output_string oc text;
+      close_out oc
+    in
+    write62 "auth.json" {|{"OPENAI_API_KEY":"sk-selftest62"}|};
+    let session =
+      S.create_session { test_config with codex_home = home62 }
+    in
+    ignore
+      (feed session
+         {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest62","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+    ignore (feed session {|{"method":"initialized"}|});
+    let status =
+      feed session
+        {|{"id":2,"method":"getAuthStatus","params":{"includeToken":true,"refreshToken":false}}|}
+    in
+    check "auth status returns stored api key token"
+      (List.exists
+         (fun line ->
+           contains {|"authMethod":"apiKey"|} line
+           && contains {|"authToken":"sk-selftest62"|} line)
+         status);
+    let status_no_token =
+      feed session
+        {|{"id":3,"method":"getAuthStatus","params":{"includeToken":false,"refreshToken":false}}|}
+    in
+    check "auth status omits token without includeToken"
+      (List.exists
+         (fun line ->
+           contains {|"authMethod":"apiKey"|} line
+           && contains {|"authToken":null|} line)
+         status_no_token);
+    let account =
+      feed session
+        {|{"id":4,"method":"account/read","params":{"refreshToken":false}}|}
+    in
+    check "account read reports apiKey account"
+      (List.exists
+         (fun line -> contains {|"account":{"type":"apiKey"}|} line)
+         account);
+    let consume_empty_key =
+      feed session
+        {|{"id":5,"method":"account/rateLimitResetCredit/consume","params":{"idempotencyKey":""}}|}
+    in
+    check "consume rejects empty idempotencyKey"
+      (List.exists
+         (fun line ->
+           contains "-32600" line
+           && contains "idempotencyKey must not be empty" line)
+         consume_empty_key);
+    let consume_empty_credit =
+      feed session
+        {|{"id":6,"method":"account/rateLimitResetCredit/consume","params":{"idempotencyKey":"k","creditId":""}}|}
+    in
+    check "consume rejects empty creditId"
+      (List.exists
+         (fun line ->
+           contains "-32600" line
+           && contains "creditId must not be empty" line)
+         consume_empty_credit);
+    let reserved_thread =
+      feed session
+        {|{"id":7,"method":"mcpServer/resource/read","params":{"server":"custom","uri":"test://x","_meta":{"threadId":"spoofed"}}}|}
+    in
+    check "resource read rejects reserved threadId meta"
+      (List.exists
+         (fun line ->
+           contains "-32600" line
+           && contains "reserved resource read metadata key: threadId" line)
+         reserved_thread);
+    let meta_not_map =
+      feed session
+        {|{"id":8,"method":"mcpServer/resource/read","params":{"server":"custom","uri":"test://x","_meta":[]}}|}
+    in
+    check "resource read rejects non-object meta"
+      (List.exists
+         (fun line -> contains "-32600" line && contains "map" line)
+         meta_not_map);
+    let caller_meta_allowed =
+      feed session
+        {|{"id":9,"method":"mcpServer/resource/read","params":{"server":"custom","uri":"test://x","_meta":{"connector_id":"c","link_id":"l"}}}|}
+    in
+    check "resource read forwards caller meta on stdio server"
+      (List.exists
+         (fun line -> contains "unknown MCP server 'custom'" line)
+         caller_meta_allowed
+      && not
+           (List.exists
+              (fun line -> contains "reserved" line)
+              caller_meta_allowed))));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

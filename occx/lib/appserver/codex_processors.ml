@@ -188,6 +188,42 @@ let int_field params key =
 
 let bool_field params key = J.bool_field key params
 
+(* Stored credential for getAuthStatus/account/read
+   (account_processor.rs, deepening62): auth.json written by
+   account/login/start (OPENAI_API_KEY or tokens.access_token)
+   and the CODEX_ACCESS_TOKEN personal-access-token env.
+   Returns (mode, token); the decision core decides export. *)
+module Account_mcp_runtime =
+  Codex_appserver_account_mcp_runtime_decision_semantics
+
+let stored_auth ctx =
+  match Sys.getenv_opt "CODEX_ACCESS_TOKEN" with
+  | Some token when token <> "" ->
+      (Some Account_mcp_runtime.Personal_access_token, Some token)
+  | _ -> (
+      match
+        Account_access.read_file_opt
+          (Filename.concat ctx.codex_home "auth.json")
+      with
+      | None -> (None, None)
+      | Some text -> (
+          match J.parse text with
+          | Error _ -> (None, None)
+          | Ok json -> (
+              let access_token =
+                match J.find "tokens" json with
+                | Some tokens -> J.string_field "access_token" tokens
+                | None -> None
+              in
+              match access_token with
+              | Some token when token <> "" ->
+                  (Some Account_mcp_runtime.Chatgpt, Some token)
+              | _ -> (
+                  match J.string_field "OPENAI_API_KEY" json with
+                  | Some key when key <> "" ->
+                      (Some Account_mcp_runtime.Api_key, Some key)
+                  | _ -> (None, None)))))
+
 let user_config_json ctx =
   match
     Codex_appserver_config_origins.load_user_layer
@@ -4946,10 +4982,15 @@ let dispatch ctx id wire raw_params =
       ok id
         (J.Object [ ("data", J.Array data); ("nextCursor", next_cursor) ])
   | "mcpServer/resource/read" -> (
-      (* mcp_processor.rs: unknown threadId fails thread-not-found
-         before server lookup; reserved _meta keys (connector_id,
-         link_id, _codex_apps) are rejected -32600 naming the key
-         before dispatch. *)
+      (* mcp_processor.rs read_mcp_resource (deepening62):
+         unknown threadId fails thread-not-found before server
+         lookup; reserved _meta keys reject -32600 naming the
+         key: x-codex-turn-metadata/threadId/
+         codex/connectionLease always, connector_id/link_id
+         only for codex_apps, _codex_apps only there with
+         resource_uri; non-object _meta rejects.  Ordinary
+         caller keys (connector_id on stdio servers,
+         traceparent/tracestate) forward. *)
       let thread_gate =
         match str_field params "threadId" with
         | None -> Ok ()
@@ -4960,18 +5001,26 @@ let dispatch ctx id wire raw_params =
                 Error
                   (Printf.sprintf "thread not found: %s" thread_id))
       in
-      let reserved_meta_key =
+      let meta_error =
         match J.find "_meta" params with
+        | None | Some J.Null -> None
         | Some (J.Object fields) ->
-            List.find_opt
-              (fun key -> List.mem_assoc key fields)
-              [ "connector_id"; "link_id"; "_codex_apps" ]
-        | _ -> None
+            let codex_apps_has_resource_uri =
+              match List.assoc_opt "_codex_apps" fields with
+              | Some value -> Option.is_some (J.find "resource_uri" value)
+              | None -> false
+            in
+            Option.map Account_mcp_runtime.reserved_meta_error
+              (Account_mcp_runtime.reserved_meta_key
+                 ~server:
+                   (Option.value (str_field params "server") ~default:"")
+                 ~keys:(List.map fst fields)
+                 ~codex_apps_has_resource_uri)
+        | Some _ -> Some Account_mcp_runtime.meta_must_be_map_error
       in
-      match (thread_gate, reserved_meta_key) with
+      match (thread_gate, meta_error) with
       | Error message, _ -> invalid id message
-      | Ok (), Some key ->
-          invalid id (Printf.sprintf "_meta key %s is reserved" key)
+      | Ok (), Some message -> invalid id message
       | Ok (), None -> (
           match (str_field params "server", str_field params "uri") with
           | Some server, Some uri -> (
@@ -5224,11 +5273,31 @@ let dispatch ctx id wire raw_params =
   | "account/read" ->
       (* requires_openai_auth comes from the active provider:
          built-in openai true, custom providers default false
-         (model-provider-info) *)
+         (model-provider-info).  The stored credential decides
+         the account (deepening62): apiKey login reports the
+         apiKey account, chatgpt/PAT reports a chatgpt account
+         with null email until whoami/claims are fetched. *)
+      let mode, _token = stored_auth ctx in
+      let account =
+        match mode with
+        | Some Account_mcp_runtime.Api_key ->
+            J.Object [ ("type", J.String "apiKey") ]
+        | Some
+            ( Account_mcp_runtime.Chatgpt
+            | Account_mcp_runtime.Personal_access_token ) ->
+            J.Object
+              [
+                ("type", J.String "chatgpt");
+                ("email", J.Null);
+                ("planType", J.String "free");
+                ("workspaceName", J.Null);
+              ]
+        | _ -> J.Null
+      in
       ok id
         (J.Object
            [
-             ("account", J.Null);
+             ("account", account);
              ("userId", J.Null);
              ( "requiresOpenaiAuth",
                J.Bool (ctx.default_model_provider = "openai") );
@@ -5236,13 +5305,23 @@ let dispatch ctx id wire raw_params =
            ])
   | "account/logout" -> empty id
   | "getAuthStatus" ->
+      (* account_processor.rs get_auth_status_response
+         (deepening62): stored mode/token, includeToken gate,
+         host-owned modes never export. *)
+      let mode, token = stored_auth ctx in
+      let status =
+        Account_mcp_runtime.auth_status
+          ~requires_openai_auth:(ctx.default_model_provider = "openai")
+          ~mode ~token
+          ~include_token:(bool_field params "includeToken" = Some true)
+          ~permanent_refresh_failure:false
+      in
       ok id
         (J.Object
            [
-             ("authMethod", J.Null);
-             ("authToken", J.Null);
-             ( "requiresOpenaiAuth",
-               J.Bool (ctx.default_model_provider = "openai") );
+             ("authMethod", J.opt_string status.method_wire);
+             ("authToken", J.opt_string status.token);
+             ("requiresOpenaiAuth", J.Bool status.requires_openai_auth);
            ])
   | "getConversationSummary" -> (
       match str_field params "threadId" with

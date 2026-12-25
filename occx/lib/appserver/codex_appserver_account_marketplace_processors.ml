@@ -2489,6 +2489,17 @@ let dispatch env state wire params : dispatch_result =
             (internal
                "failed to fetch codex rate limits: no snapshots returned"))
   | "account/rateLimitResetCredit/consume" -> (
+      (* rate_limit_resets.rs (deepening62): empty
+         idempotencyKey/creditId reject -32600 naming the
+         field before the backend/auth gate. *)
+      match
+        Codex_appserver_account_mcp_runtime_decision_semantics
+        .consume_validation_error
+          ~idempotency_key:(str params "idempotencyKey")
+          ~credit_id:(str params "creditId")
+      with
+      | Some message -> no_notify (invalid message)
+      | None -> (
       match str params "idempotencyKey" with
       | None -> no_notify (missing "idempotencyKey")
       | Some _ -> (
@@ -2496,7 +2507,7 @@ let dispatch env state wire params : dispatch_result =
           | Error _ as e -> no_notify e
           | Ok () ->
               no_notify
-                (ok (J.Object [ ("outcome", J.String "noCredit") ]))))
+                (ok (J.Object [ ("outcome", J.String "noCredit") ])))))
   | "account/usage/read" -> (
       match require_chatgpt env ~what:"read token usage" with
       | Error _ as e -> no_notify e

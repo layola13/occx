@@ -1105,3 +1105,53 @@ auto_review approvals reviewer (rejecting when guardian
 approval is disabled).  Live model turns, sockets, sqlite
 stores, filesystem watchers and cloud fetches stay behind
 these decisions; windows/macOS platform entries stay blocked.
+Deepening round 62 (workspace routing/tracing, remote
+enrollment/pairing, plugin catalog/apps, account auth,
+bedrock/gcp setup, rate-limit reset, routing cache,
+turn-metadata cache, MCP runtime; appserver round61
+dispatch): executable decision core for all 3 blocked
+message_processor_workspace_routing_tests.rs, both blocked
+message_processor_tracing_tests.rs, all 3 blocked enroll.rs,
+the blocked runtime_auth_tests.rs, the blocked websocket.rs,
+both blocked websocket_refresh_tests.rs, the blocked
+stdio_tests.rs, the blocked plugin_metadata_refresh.rs, the
+blocked plugin_manifest_cache.rs, the blocked plugin_read.rs,
+both blocked installed_tests.rs, the blocked
+plugin_config_tests.rs, all 6 blocked auth.rs, the blocked
+account_gcp.rs, the blocked account_system_proxy_tests.rs,
+both blocked account_thread_usage.rs, both blocked
+bedrock_gov_cloud_tests.rs, both blocked bedrock_setup.rs,
+all 4 blocked gcp_setup_tests.rs, all 3 blocked
+rate_limit_reset_credits.rs, all 3 blocked
+workspace_routing_tests.rs, all 3 blocked
+turn_metadata/cache_tests.rs, the blocked
+curated_mcp_sync.rs, the blocked mcp_event_stream.rs, the
+blocked mcp_protocol_default.rs, both blocked
+caller_metadata.rs and the blocked mcp_resource_origin.rs
+entries in
+`codex_appserver_account_mcp_runtime_decision_semantics.ml`
+(background routing config-skip and account/read reload,
+JSON-RPC span parenting, enrollment keying/clearing/parse
+error, pairing overload, stdio file-read line, plugin
+metadata/manifest/batch/installed decisions, escaping
+symlink rejection, auth-status token export, provider
+setup, consume validation, routing-cache reuse,
+turn-metadata cache publication, curated/event/protocol
+MCP refresh, caller-metadata reserved keys, widget origin);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 3,243 consistent / 176
+blocked -> 3,295 consistent / 124 blocked (52 blocked ->
+consistent, 0 real differences).  Production deviations
+fixed: getAuthStatus/account/read always answered null auth
+even after an apiKey login persisted auth.json (ignoring
+includeToken and personal-access-token mode);
+account/rateLimitResetCredit/consume accepted empty
+idempotencyKey/creditId instead of rejecting -32600 before
+the auth gate; mcpServer/resource/read rejected
+connector_id/link_id/_codex_apps for every server while
+accepting the actually-reserved threadId /
+x-codex-turn-metadata / codex/connectionLease keys and
+non-object _meta.  Live model turns, sockets, sqlite
+stores, credential commands and cloud fetches stay behind
+these decisions; windows/macOS platform entries stay
+blocked.

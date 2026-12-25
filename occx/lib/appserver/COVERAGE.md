@@ -7582,3 +7582,50 @@ one unrelated sigterm check flaked once and passed on rerun);
   and import-policy rejection, guardian-disabled rejection);
   full appserver selftest 1307 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver60).
+
+## Deepening round 62 (appserver round61 dispatch)
+
+- Account/MCP runtime decision core in
+  `codex_appserver_account_mcp_runtime_decision_semantics.ml`:
+  background workspace-routing config-skip vs explicit
+  account/read reload, JSON-RPC server-span parenting,
+  remote-control enrollment keying/clearing/parse error and
+  pairing overload, stdio file-read line, plugin catalog
+  metadata/manifest/batch-stop/installed-duration and
+  escaping-symlink decisions, auth-status token export
+  (apiKey/chatgpt/personal-access-token, refresh failure),
+  system-proxy login bootstrap, thread usage, bedrock/gcp
+  setup, rate-limit reset consume validation, workspace
+  routing cache reuse, turn-metadata cache publication,
+  curated MCP sync, event stream, hosted-apps protocol
+  refresh, caller-metadata reserved keys and widget origin.
+  Live model turns, sockets, sqlite stores, credential
+  commands and cloud fetches stay behind these decisions.
+  ococ overlap (no app-server account/workspace routing,
+  remote-control enrollment or MCP resource-origin surface)
+  registered only.
+- Production deviations fixed: `getAuthStatus`/`account/read`
+  always answered null auth even after an apiKey login
+  persisted auth.json (ignoring includeToken and
+  personal-access-token mode);
+  `account/rateLimitResetCredit/consume` accepted empty
+  idempotencyKey/creditId instead of rejecting -32600 before
+  the auth gate; `mcpServer/resource/read` rejected
+  connector_id/link_id/_codex_apps for every server while
+  accepting the actually-reserved threadId /
+  x-codex-turn-metadata / codex/connectionLease keys and
+  non-object _meta.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  3,243 consistent / 176 blocked -> 3,295 consistent / 124
+  blocked (52 entries across 27 files blocked -> consistent,
+  0 real differences; windows/macOS platform entries stay
+  blocked).
+- Selftest: 16 new deepening62 checks incl. production and
+  negative probes (stored apiKey token with/without
+  includeToken, apiKey account, empty consume fields,
+  reserved threadId meta, non-object _meta, caller meta
+  forwarded on stdio servers); full appserver selftest
+  1323 checks, 0 failures (dune -j 2, TMPDIR/build-dir
+  under ~/workspace/.tmp-cache/appserver61).
