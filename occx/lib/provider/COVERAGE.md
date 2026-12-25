@@ -6977,3 +6977,87 @@ record/validation from Codex_provider_info, endpoint
 validation from Codex_http_client, originator/UA/JWT from
 Codex_auth, revocable/endpoint shaping from
 Codex_auth_modes; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 37: login OAuth flow + gateway discovery execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_login_oauth_flow_execution_semantics 954,
+codex_provider_gateway_discovery_execution_semantics 446)
+transcribe the executing layer earlier rounds left as shaping
+helpers over supplied state — oauth/authorization.rs +
+oauth/pkce.rs + callback_params.rs whole (authorization URL
+append order incl. existing query/fragment, state/PKCE byte
+arms, callback last-wins + state-before-error validation,
+life-sciences suffix), server.rs whole (options defaults,
+shutdown claimed-callback gate, run-login auth-url ladder
+with prompt=select_account, process_request every route incl.
+409-before-completion and streamlined/legacy success,
+disconnect response bytes, workspace-login authorize arms,
+cancel bytes/timeouts, bind cancel/retry/fallback ladder,
+exchange fallback classification, persist add-account gates/
+provenance/dispatch, workspace wording, error page,
+obtain_api_key form), success_page.rs whole, device_code_
+auth.rs whole (strict usercode/interval decode, poll retry/
+timeout ladder, complete ladder), oauth/device.rs whole
+(bounded-body clear rule, grant error kinds, authorize_device
+validation/permit/present ordering, denied/expired arms),
+device_login.rs + credential_export.rs whole;
+config_server.rs whole (untagged explicit/discover serde with
+expecting wording, deny-unknown overrides, try_from
+validation, validated_base_url ladder), gateway.rs whole
+(auth flatten/delivery, into_requirements, expand strip/
+conflict/merge, extend_mdm_allowlist, include_gateway),
+model_provider_requirements.rs + model_provider_defaults.rs
+whole, cloud-config discovery.rs whole (cache triple,
+explicit-no-traffic, anonymous-vs-configured, client-id/
+device/scopes arms), rmcp oauth_discovery.rs whole (bare-
+Bearer probe, same-origin pointer, candidates, absent vs
+failure, issuer mismatch, unusable discard, scope filter/
+dedupe), www_authenticate.rs whole (discovery challenges,
+field re-quoting, insufficient-scope arms).  56+54 registry
+entries.  Production deviations fixed: ensure_workspace_
+allowed in codex_auth now uses the upstream restricted/
+missing-claim wording and treats Some [] as a restriction
+(was a different message and [] = unrestricted),
+validate_callback there takes the last repeated parameter
+(from_url assignment; was first), build_authorize_url there
+no longer trims the issuer slash and gains workspace-login
+arms; compose_success_url in codex_login_flow keeps the
+hosted fragment and encodes local params with
+urlencoding::encode (space %20, ~ literal; was form encoding
+and fragment dropped), obtain_api_key there likewise,
+jwt_auth_claims requires an object auth claim, parse_query
+skips empty sequences, streamlined success matches any pair
+(was first), device usercode decode is serde-strict (string
+interval trimmed u64, missing = 0, alias duplicate errors;
+was numeric/default-5) and device status wording uses the
+status Display; challenge_resource_metadata in
+codex_gateway_discovery is now the www_authenticate
+challenge parser (Bearer chunking, quoted-pair decoding,
+relative join, same-origin gate; was a substring search)
+with discovery_challenges/insufficient_scope_challenge
+exported, and origin_of_url drops default ports and
+lowercases the host.  Missing remains 0: no registry entry
+was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider37 dune
+build -j 2 --build-dir ~/workspace/.tmp-cache/build-provider-r37
+(provider selftest target) passes; codex_provider_selftest
+644 ok lines, all self-checks passed (3 new: authorization
+URL/callback last-wins/workspace wording/strict device
+decode; server process routes + poll ladder + bind fallback
++ hosted success fragment; gateway untagged serde +
+discovery challenges/insufficient-scope + scope selection).
+Remaining shallow surface: 0 registered functions run through
+the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; HTTP/clock/RNG/browser are
+host callbacks with the same ordering, and the callback
+server socket loop runs through the production seam.
+Overlap registered only: authorize/PKCE/callback shaping from
+Codex_auth, server/device execution from Codex_login_flow,
+enrollment/discovery shaping from Codex_gateway_discovery,
+provider validation from Codex_provider_info; nothing
+replaced.  ococ overlap unchanged.

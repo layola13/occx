@@ -15894,6 +15894,213 @@ let () =
      claims_ok && extra_segment_ok && account_user_ok && exp_ok
      && revoke_ok);
 
+  check "r37 login oauth flow execution"
+    (let module F = P.Codex_provider_login_oauth_flow_execution_semantics in
+     let module A = P.Codex_auth in
+     let pkce = A.pkce_of_verifier "verifier" in
+     let url_ok =
+       match
+         F.build_authorization_url
+           {
+             F.endpoint = "https://auth.example.com/oauth/authorize?x=1#frag";
+             client_id = "cid";
+             redirect_uri = "http://127.0.0.1:1455/auth/callback";
+             scope = Some "openid profile";
+             resource = None;
+             pkce;
+             state = "st";
+             extra_parameters = [ ("originator", "codex_cli_rs") ];
+           }
+       with
+       | Ok url ->
+           P.Codex_encoding_utilities.starts_with
+             ~prefix:
+               "https://auth.example.com/oauth/authorize?x=1&response_type=code&"
+             url
+           && P.Codex_encoding_utilities.ends_with ~suffix:"#frag" url
+       | Error _ -> false
+     in
+     let callback_ok =
+       let params =
+         F.callback_parameters_of_query
+           "state=wrong&state=st&code=first&code=second"
+       in
+       F.validate_callback_parameters params ~expected_state:"st"
+       = Ok "second"
+       && F.strip_life_sciences_suffix ~expected_state:"st"
+            "st.onboarding_entrypoint=life_sciences"
+          = ("st", Some P.Codex_auth_modes.Life_sciences)
+     in
+     let workspace_ok =
+       let info =
+         { (A.empty_id_token_info "h.e30.s") with chatgpt_account_id = Some "ws1" }
+       in
+       F.ensure_workspace_allowed (Some []) info
+       = Error "Login is restricted to workspace id(s) ."
+       && F.ensure_workspace_allowed (Some [ "ws2" ]) info
+          = Error "Login is restricted to workspace id(s) ws2."
+       && F.ensure_workspace_allowed None info = Ok ()
+     in
+     let device_ok =
+       F.parse_user_code_response
+         {|{"device_auth_id":"d1","usercode":"ABCD","interval":" 7 "}|}
+       = Ok ("d1", "ABCD", 7)
+       && (match
+             F.parse_user_code_response
+               {|{"device_auth_id":"d1","user_code":"A","interval":7}|}
+           with
+          | Error _ -> true
+          | Ok _ -> false)
+       && F.parse_user_code_response
+            {|{"device_auth_id":"d1","user_code":"A"}|}
+          = Ok ("d1", "A", 0)
+     in
+     url_ok && callback_ok && workspace_ok && device_ok
+     && F.registry_count = 56);
+
+  check "r37 login server/device execution"
+    (let module F = P.Codex_provider_login_oauth_flow_execution_semantics in
+     let module L = P.Codex_login_flow in
+     let options =
+       F.server_options_defaults ~codex_home:"/tmp/home" ~client_id:"cid"
+         ~forced_chatgpt_workspace_id:None
+     in
+     let tokens : L.exchanged_tokens =
+       {
+         L.id_token = "h.e30.s";
+         access_token = "h.e30.s";
+         refresh_token = "r";
+       }
+     in
+     let process_ok =
+       (match
+          F.process_request ~options
+            ~redirect_uri:"http://127.0.0.1:1455/auth/callback"
+            ~actual_port:1455 ~state:"st" ~callback_completed:false
+            ~exchange:(fun ~redirect_uri:_ ~code:_ -> Ok tokens)
+            ~obtain_api_key:(fun _ -> Error "no")
+            ~persist:(fun ~api_key:_ ~tokens:_ -> Ok ())
+            ~target:"/auth/callback?state=wrong&code=x"
+        with
+       | F.Respond { status = 400; body = "State mismatch"; _ } -> true
+       | _ -> false)
+       &&
+       match
+         F.process_request ~options
+           ~redirect_uri:"http://127.0.0.1:1455/auth/callback"
+           ~actual_port:1455 ~state:"st" ~callback_completed:false
+           ~exchange:(fun ~redirect_uri:_ ~code:_ -> Ok tokens)
+           ~obtain_api_key:(fun _ -> Error "no")
+           ~persist:(fun ~api_key:_ ~tokens:_ -> Ok ())
+           ~target:"/success?codex_streamlined_login=false&codex_streamlined_login=true"
+       with
+       | F.Respond_and_exit { body; result = Ok (); _ } ->
+           body = P.Codex_login_pages.success_html
+       | _ -> false
+     in
+     let poll_ok =
+       let calls = ref 0 in
+       let slept = ref 0.0 in
+       let result =
+         F.poll_for_token_with
+           ~send:(fun ~url:_ ~body:_ ->
+             incr calls;
+             if !calls < 3 then Ok (403, "")
+             else
+               Ok
+                 ( 200,
+                   {|{"authorization_code":"c","code_challenge":"ch","code_verifier":"v"}|}
+                 ))
+           ~now:(fun () -> 1000.0)
+           ~sleep:(fun seconds -> slept := !slept +. seconds)
+           ~issuer:"https://auth.openai.com" ~device_auth_id:"d"
+           ~user_code:"ABCD" ~interval:5
+       in
+       (match result with
+       | Ok success -> success.L.authorization_code = "c"
+       | Error _ -> false)
+       && !slept = 10.0
+     in
+     let bind_ok =
+       let state =
+         {
+           F.bind_port = 1455;
+           bind_attempts = 9;
+           bind_cancel_attempted = true;
+           bind_using_fallback = false;
+         }
+       in
+       match F.bind_step ~preferred_port:1455 state `Addr_in_use with
+       | F.Bind_fallback next -> next.F.bind_port = 1457
+       | _ -> false
+     in
+     let success_url_ok =
+       match
+         L.compose_success_url ~port:1455
+           ~issuer:"https://auth.openai.com" ~id_token:"h.e30.s"
+           ~access_token:"h.e30.s" ~codex_streamlined_login:false
+           ~login_success_page:
+             (L.Hosted_page
+                {
+                  url = "https://example.com/done?old=1#keep";
+                  app_brand = L.Codex_brand;
+                })
+       with
+       | L.Hosted_redirect url ->
+           url = "https://example.com/done?source=login&app_brand=codex#keep"
+       | L.Local_redirect _ -> false
+     in
+     process_ok && poll_ok && bind_ok && success_url_ok);
+
+  check "r37 gateway discovery execution"
+    (let module G = P.Codex_provider_gateway_discovery_execution_semantics in
+     let module D = P.Codex_gateway_discovery in
+     let serde_ok =
+       (match
+          G.config_server_oauth_of_json
+            (P.Codex_json.Obj
+               [
+                 ("client_id", P.Codex_json.Str "cid");
+                 ("scopes", P.Codex_json.Arr []);
+               ])
+        with
+       | Ok (D.Discover_oauth overrides) ->
+           overrides.D.ov_scopes = Some []
+       | _ -> false)
+       &&
+       match
+         G.config_server_oauth_of_json
+           (P.Codex_json.Obj [ ("bogus", P.Codex_json.Str "x") ])
+       with
+       | Error message -> message = G.config_server_oauth_expecting
+       | Ok _ -> false
+     in
+     let challenge_ok =
+       G.discovery_challenges
+         ~resource:"https://mcp.example.com:443/api"
+         "Basic realm=\"x\", Bearer resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource\", scope=\"read write\", Bearer resource_metadata=\"https://evil.example.com/meta\""
+       = [
+           "Bearer resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource\", scope=\"read write\"";
+         ]
+       &&
+       match
+         G.insufficient_scope_challenge
+           [
+             ( "WWW-Authenticate",
+               "Bearer error=\"insufficient_scope\", scope=\"read write\"" );
+           ]
+       with
+       | Some challenge -> challenge.D.required_scope = Some "read write"
+       | None -> false
+     in
+     let scopes_ok =
+       G.select_discovered_scopes [ "read"; "bad scope"; "read"; "write" ]
+       = [ "read"; "write" ]
+       && G.discovery_status_class 405 = `Absent
+       && G.discovery_status_class 500 = `Failure
+     in
+     serde_ok && challenge_ok && scopes_ok && G.registry_count = 54);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

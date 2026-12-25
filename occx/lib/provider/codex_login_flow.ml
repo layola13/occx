@@ -360,19 +360,35 @@ let code_exchange_should_retry_with_system_proxy ~failure
   failure = Exchange_connect_failed && allows_system_proxy_fallback
   && not redirect_observed
 
+(* urlencoding::encode: unreserved [A-Za-z0-9-_.~] literal,
+   everything else %XX (space is %20, not '+'). Distinct from
+   the form/query_pairs encoding in U.encode_query. *)
+let urlencoding_encode s =
+  let buf = Buffer.create (String.length s) in
+  String.iter
+    (fun c ->
+      match c with
+      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' ->
+          Buffer.add_char buf c
+      | c -> Buffer.add_string buf (Printf.sprintf "%%%02X" (Char.code c)))
+    s;
+  Buffer.contents buf
+
 (* obtain_api_key: RFC 8693 token exchange for an API key,
    best-effort (caller ignores failure). *)
 let obtain_api_key ~issuer ~client_id ~id_token =
   let endpoint = A.token_endpoint_of_issuer issuer in
   let form =
-    U.encode_query
-      [
-        ("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange");
-        ("client_id", client_id);
-        ("requested_token", "openai-api-key");
+    String.concat "&"
+      (List.map
+         (fun (k, v) -> k ^ "=" ^ urlencoding_encode v)
+         [
+           ("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange");
+           ("client_id", client_id);
+           ("requested_token", "openai-api-key");
         ("subject_token", id_token);
-        ("subject_token_type", "urn:ietf:params:oauth:token-type:id_token");
-      ]
+           ("subject_token_type", "urn:ietf:params:oauth:token-type:id_token");
+         ])
   in
   match post_form endpoint form with
   | Error msg -> Error msg
@@ -688,8 +704,8 @@ let jwt_auth_claims jwt =
   match A.decode_jwt_payload jwt with
   | Ok j -> (
       match J.get "https://api.openai.com/auth" j with
-      | Some claims -> claims
-      | None -> J.obj [])
+      | Some ((J.Obj _) as claims) -> claims
+      | _ -> J.obj [])
   | Error _ -> J.obj []
 
 let compose_success_url ~port ~issuer ~id_token ~access_token
@@ -709,14 +725,23 @@ let compose_success_url ~port ~issuer ~id_token ~access_token
   let needs_setup = (not completed_onboarding) && is_org_owner in
   match login_success_page with
   | Hosted_page { url; app_brand } when not needs_setup ->
+      (* Url::set_query(None) drops the query but keeps any
+         fragment; query_pairs_mut inserts before the fragment. *)
+      let before_fragment, fragment =
+        match String.index_opt url '#' with
+        | Some i ->
+            ( String.sub url 0 i,
+              String.sub url i (String.length url - i) )
+        | None -> (url, "")
+      in
       let base =
-        match String.index_opt url '?' with
-        | Some i -> String.sub url 0 i
-        | None -> url
+        match String.index_opt before_fragment '?' with
+        | Some i -> String.sub before_fragment 0 i
+        | None -> before_fragment
       in
       Hosted_redirect
-        (Printf.sprintf "%s?source=login&app_brand=%s" base
-           (brand_to_string app_brand))
+        (Printf.sprintf "%s?source=login&app_brand=%s%s" base
+           (brand_to_string app_brand) fragment)
   | _ ->
       let access_claims = jwt_auth_claims access_token in
       let plan_type =
@@ -744,7 +769,10 @@ let compose_success_url ~port ~issuer ~id_token ~access_token
       in
       Local_redirect
         (Printf.sprintf "http://127.0.0.1:%d/success?%s" port
-           (U.encode_query params))
+           (String.concat "&"
+              (List.map
+                 (fun (k, v) -> k ^ "=" ^ urlencoding_encode v)
+                 params)))
 
 (* ---------- server.rs callback server ---------- *)
 
@@ -847,6 +875,7 @@ let parse_query query =
   if query = "" then []
   else
     String.split_on_char '&' query
+    |> List.filter (fun pair -> pair <> "")
     |> List.filter_map (fun pair ->
            match String.index_opt pair '=' with
            | Some i ->
@@ -1136,7 +1165,9 @@ let block_until_done server =
     | "/success" ->
         let params = parse_query query in
         let streamlined =
-          List.assoc_opt "codex_streamlined_login" params = Some "true"
+          List.exists
+            (fun (k, v) -> k = "codex_streamlined_login" && v = "true")
+            params
         in
         let body =
           if streamlined then Codex_login_pages.success_html
@@ -1162,6 +1193,58 @@ let block_until_done server =
 
 (* ---------- device_code_auth.rs execution ---------- *)
 
+(* deserialize_interval: a JSON string, trimmed, parsed as
+   u64 (leading '+' accepted by Rust, no underscores/spaces);
+   a missing interval defaults to 0, any other shape errors. *)
+let parse_device_interval = function
+  | None -> Ok 0
+  | Some (J.Str raw) -> (
+      let trimmed = String.trim raw in
+      let digits =
+        if String.length trimmed > 0 && trimmed.[0] = '+' then
+          String.sub trimmed 1 (String.length trimmed - 1)
+        else trimmed
+      in
+      if
+        digits = ""
+        || not
+             (String.for_all (fun c -> c >= '0' && c <= '9') digits)
+      then Error "invalid interval"
+      else
+        match Int64.of_string_opt digits with
+        | Some v when v <= 4611686018427387903L -> Ok (Int64.to_int v)
+        | _ -> Error "interval out of range")
+  | Some _ -> Error "invalid type for interval"
+
+(* UserCodeResp serde shape: device_auth_id + user_code
+   (alias usercode; both present is a duplicate-field error),
+   typed strings, unknown fields ignored. *)
+let parse_user_code_response body =
+  match J.of_string body with
+  | Error e -> Error e
+  | Ok (J.Obj fields as j) -> (
+      let count name =
+        List.length (List.filter (fun (k, _) -> k = name) fields)
+      in
+      if count "device_auth_id" > 1 then
+        Error "duplicate field `device_auth_id`"
+      else if count "user_code" + count "usercode" > 1 then
+        Error "duplicate field `user_code`"
+      else if count "interval" > 1 then Error "duplicate field `interval`"
+      else
+        match
+          ( J.get_string "device_auth_id" j,
+            (match J.get_string "user_code" j with
+            | Some _ as c -> c
+            | None -> J.get_string "usercode" j),
+            parse_device_interval (J.get "interval" j) )
+        with
+        | Some device_auth_id, Some user_code, Ok interval ->
+            Ok (device_auth_id, user_code, interval)
+        | _, _, Error e -> Error e
+        | _ -> Error "device code response missing device_auth_id/user_code")
+  | Ok _ -> Error "device code response is not an object"
+
 let request_device_code ~issuer ~client_id =
   let url = A.device_usercode_url issuer in
   match post_json url (A.device_usercode_request_json ~client_id) with
@@ -1170,36 +1253,19 @@ let request_device_code ~issuer ~client_id =
       if resp.T.status = 404 then Error A.device_code_not_enabled_message
       else if resp.T.status < 200 || resp.T.status >= 300 then
         Error
-          (Printf.sprintf "device code request failed with status %d"
-             resp.T.status)
+          (Printf.sprintf "device code request failed with status %s"
+             (U.http_status_display resp.T.status))
       else
-        match J.of_string resp.T.body with
+        match parse_user_code_response resp.T.body with
         | Error e -> Error e
-        | Ok j -> (
-            let user_code =
-              match J.get_string "user_code" j with
-              | Some _ as c -> c
-              | None -> J.get_string "usercode" j
-            in
-            match (J.get_string "device_auth_id" j, user_code) with
-            | Some device_auth_id, Some user_code ->
-                let interval =
-                  match J.get "interval" j with
-                  | Some (J.Str s) ->
-                      Option.value (int_of_string_opt (String.trim s))
-                        ~default:5
-                  | Some (J.Num n) ->
-                      Option.value (int_of_string_opt n) ~default:5
-                  | _ -> 5
-                in
-                Ok
-                  {
-                    A.verification_url = A.device_verification_url issuer;
-                    user_code;
-                    device_auth_id;
-                    interval;
-                  }
-            | _ -> Error "device code response missing device_auth_id/user_code")
+        | Ok (device_auth_id, user_code, interval) ->
+            Ok
+              {
+                A.verification_url = A.device_verification_url issuer;
+                user_code;
+                device_auth_id;
+                interval;
+              }
 
 type device_code_success = {
   authorization_code : string;
@@ -1240,7 +1306,8 @@ let poll_for_token ~issuer ~device_auth_id ~user_code ~interval =
           end
         else
           Error
-            (Printf.sprintf "device auth failed with status %d" resp.T.status)
+            (Printf.sprintf "device auth failed with status %s"
+               (U.http_status_display resp.T.status))
   in
   loop ()
 

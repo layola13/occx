@@ -1341,7 +1341,7 @@ let pkce_of_verifier code_verifier =
 let generate_state () = U.base64url_encode (U.random_bytes 32)
 
 let build_authorize_url ~issuer ~client_id ~redirect_uri ~pkce ~state
-    ?forced_chatgpt_workspace_ids ?originator_value () =
+    ?forced_chatgpt_workspace_ids ?workspace_login ?originator_value () =
   let originator_value =
     Option.value originator_value ~default:(originator ())
   in
@@ -1357,6 +1357,22 @@ let build_authorize_url ~issuer ~client_id ~redirect_uri ~pkce ~state
     | Some ids -> extra @ [ ("allowed_workspace_id", String.concat "," ids) ]
     | None -> extra
   in
+  (* workspace_login (server.rs): current_workspace_id, then
+     login_hint / connection when present, in that order. *)
+  let extra =
+    match workspace_login with
+    | None -> extra
+    | Some (workspace_id, email, connection) ->
+        let extra = extra @ [ ("current_workspace_id", workspace_id) ] in
+        let extra =
+          match email with
+          | Some email -> extra @ [ ("login_hint", email) ]
+          | None -> extra
+        in
+        (match connection with
+        | Some connection -> extra @ [ ("connection", connection) ]
+        | None -> extra)
+  in
   let params =
     [
       ("response_type", "code");
@@ -1369,9 +1385,7 @@ let build_authorize_url ~issuer ~client_id ~redirect_uri ~pkce ~state
     ]
     @ extra
   in
-  Printf.sprintf "%s/oauth/authorize?%s"
-    (U.trim_end_matches '/' issuer)
-    (U.encode_query params)
+  Printf.sprintf "%s/oauth/authorize?%s" issuer (U.encode_query params)
 
 let redirect_uri_for_port port =
   Printf.sprintf "http://127.0.0.1:%d/auth/callback" port
@@ -1384,7 +1398,13 @@ type callback_error =
   | Missing_code
 
 let validate_callback ~expected_state params =
-  let get k = List.assoc_opt k params in
+  (* from_url assigns each recognized field in query order:
+     a repeated parameter's last value wins. *)
+  let get k =
+    List.fold_left
+      (fun acc (name, value) -> if name = k then Some value else acc)
+      None params
+  in
   if get "state" <> Some expected_state then Error State_mismatch
   else
     match get "error" with
@@ -1395,18 +1415,30 @@ let validate_callback ~expected_state params =
         | Some code when code <> "" -> Ok code
         | _ -> Error Missing_code)
 
-(* ensure_workspace_allowed wording (login/src/server.rs) *)
-let workspace_not_allowed_message =
-  "This account is not currently authorized to use Codex in this \
-   workspace."
+(* ensure_workspace_allowed wording (login/src/server.rs):
+   no restriction permits; a restriction (even an empty list)
+   requires the chatgpt_account_id claim, then membership. *)
+let workspace_claim_missing_message =
+  "Login is restricted to a specific workspace, but the token did not \
+   include an chatgpt_account_id claim."
 
-let ensure_workspace_allowed forced_ids id_token =
+let ensure_workspace_account_allowed forced_ids actual =
   match forced_ids with
-  | None | Some [] -> Ok ()
-  | Some ids -> (
-      match id_token.chatgpt_account_id with
-      | Some account when List.mem account ids -> Ok ()
-      | _ -> Error workspace_not_allowed_message)
+  | None -> Ok ()
+  | Some ids ->
+      if List.mem actual ids then Ok ()
+      else
+        Error
+          (Printf.sprintf "Login is restricted to workspace id(s) %s."
+             (String.concat ", " ids))
+
+let ensure_workspace_allowed forced_ids id_token_info =
+  match forced_ids with
+  | None -> Ok ()
+  | Some _ -> (
+      match id_token_info.chatgpt_account_id with
+      | None -> Error workspace_claim_missing_message
+      | Some account -> ensure_workspace_account_allowed forced_ids account)
 
 (* Token exchange / refresh request bodies. Exchange is form
    encoded (TokenEncoding::Form, server.rs); refresh is JSON

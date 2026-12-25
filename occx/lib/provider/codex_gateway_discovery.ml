@@ -92,10 +92,15 @@ let origin_of_url url =
       | Some host ->
           Some
             (Printf.sprintf "%s://%s%s" u.scheme
-               (if String.contains host ':' then "[" ^ host ^ "]" else host)
+               (let host = String.lowercase_ascii host in
+                if String.contains host ':' then "[" ^ host ^ "]" else host)
                (match u.port with
-               | Some p -> Printf.sprintf ":%d" p
-               | None -> ""))
+               | Some p
+                 when not
+                        ((u.scheme = "https" && p = 443)
+                        || (u.scheme = "http" && p = 80)) ->
+                   Printf.sprintf ":%d" p
+               | _ -> ""))
       | None -> None)
   | None -> None
 
@@ -1094,51 +1099,329 @@ let authorization_server_candidates url =
           ]
   | _ -> []
 
-(* WWW-Authenticate Bearer challenge parsing: the seeded
-   challenge is a bare "Bearer" so scope hints from the base
-   URL are ignored; a resource_metadata pointer is followed
-   only on the resource's own origin (a cross-origin challenge
-   falls back to local well-known metadata). *)
-let challenge_resource_metadata headers =
-  let values =
-    List.filter_map
-      (fun (name, value) ->
-        if String.lowercase_ascii name = "www-authenticate" then Some value
-        else None)
-      headers
-  in
-  List.find_map
-    (fun value ->
-      let lower = String.lowercase_ascii value in
-      let key = "resource_metadata" in
-      let rec find i =
-        if i + String.length key > String.length lower then None
-        else if String.sub lower i (String.length key) = key then Some i
-        else find (i + 1)
+(* www_authenticate.rs whole: discovery challenges keep each
+   Bearer challenge separate, follow resource_metadata only on
+   the resource's own origin, and re-quote fields so '=' in a
+   value cannot start another parameter; insufficient-scope
+   challenges parse auth-params with duplicate/invalid arms. *)
+let is_http_token value =
+  value <> ""
+  && String.for_all
+       (fun c ->
+         (c >= 'a' && c <= 'z')
+         || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9')
+         || String.contains "!#$%&'*+-.^_`|~" c)
+       value
+
+let split_unquoted_segments header =
+  let segments = ref [] in
+  let start = ref 0 in
+  let in_quotes = ref false in
+  let escaped = ref false in
+  String.iteri
+    (fun i c ->
+      if !escaped then escaped := false
+      else
+        match c with
+        | '\\' when !in_quotes -> escaped := true
+        | '"' -> in_quotes := not !in_quotes
+        | (',' | ';') when not !in_quotes ->
+            segments := String.sub header !start (i - !start) :: !segments;
+            start := i + 1
+        | _ -> ())
+    header;
+  let segments = List.rev !segments in
+  if not !in_quotes then
+    ( segments
+      @ [ String.sub header !start (String.length header - !start) ],
+      true )
+  else (segments, false)
+
+let parse_auth_param_value value =
+  let n = String.length value in
+  if n >= 1 && value.[0] = '"' then
+    if n < 2 || value.[n - 1] <> '"' then None
+    else
+      let buf = Buffer.create n in
+      let rec go i =
+        if i >= n - 1 then Some (Buffer.contents buf)
+        else if value.[i] = '\\' then
+          if i + 1 >= n - 1 then None
+          else begin
+            Buffer.add_char buf value.[i + 1];
+            go (i + 2)
+          end
+        else begin
+          Buffer.add_char buf value.[i];
+          go (i + 1)
+        end
       in
-      match find 0 with
+      go 1
+  else if is_http_token value then Some value
+  else None
+
+let parse_auth_param segment =
+  let segment = String.trim segment in
+  match String.index_opt segment '=' with
+  | None -> None
+  | Some i ->
+      let name = String.trim (String.sub segment 0 i) in
+      if is_http_token name then
+        Some
+          ( name,
+            parse_auth_param_value
+              (String.trim
+                 (String.sub segment (i + 1)
+                    (String.length segment - i - 1))) )
+      else None
+
+(* Url::join for the relative forms a challenge can carry. *)
+let join_url base value =
+  match Http.parse_url value with
+  | Some _ -> Some value
+  | None -> (
+      match Http.parse_url base with
       | None -> None
-      | Some i ->
-          let rest =
-            String.sub value (i + String.length key)
-              (String.length value - i - String.length key)
+      | Some parts -> (
+          match origin_of_url base with
+          | None -> None
+          | Some origin ->
+              if starts_with "//" value then
+                Some (parts.scheme ^ ":" ^ value)
+              else if starts_with "/" value then Some (origin ^ value)
+              else if starts_with "?" value || starts_with "#" value then
+                Some (origin ^ parts.path ^ value)
+              else
+                let dir =
+                  match String.rindex_opt parts.path '/' with
+                  | Some i -> String.sub parts.path 0 (i + 1)
+                  | None -> "/"
+                in
+                Some (origin ^ dir ^ value)))
+
+let discovery_challenge ~resource segments =
+  let first_word s =
+    let s = String.trim s in
+    match
+      String.index_opt s ' '
+      |> Option.map (fun i -> String.sub s 0 i)
+    with
+    | Some w -> Some w
+    | None -> if s = "" then None else Some s
+  in
+  match segments with
+  | [] -> None
+  | first :: _ -> (
+      match first_word first with
+      | Some scheme when String.lowercase_ascii scheme = "bearer" ->
+          let fields =
+            List.filter_map
+              (fun segment ->
+                match String.index_opt segment '=' with
+                | None -> None
+                | Some i ->
+                    let key = String.sub segment 0 i in
+                    let name =
+                      match
+                        List.rev
+                          (String.split_on_char ' ' (String.trim key)
+                          |> List.filter (fun w -> w <> ""))
+                      with
+                      | name :: _ -> name
+                      | [] -> ""
+                    in
+                    let raw =
+                      String.trim
+                        (String.sub segment (i + 1)
+                           (String.length segment - i - 1))
+                    in
+                    let value =
+                      if raw <> "" && raw.[0] = '"' then
+                        parse_auth_param_value raw
+                      else first_word raw
+                    in
+                    (match value with
+                    | None -> None
+                    | Some value ->
+                        let lower_name = String.lowercase_ascii name in
+                        let value =
+                          if lower_name = "resource_metadata" then
+                            let value = String.trim value in
+                            match join_url resource value with
+                            | Some url
+                              when value <> ""
+                                   && (match Http.parse_url url with
+                                      | Some u ->
+                                          u.scheme = "http"
+                                          || u.scheme = "https"
+                                      | None -> false)
+                                   && origin_of_url url
+                                      = origin_of_url resource ->
+                                Some url
+                            | _ -> None
+                          else if lower_name = "scope" then Some value
+                          else None
+                        in
+                        Option.map
+                          (fun value ->
+                            let value =
+                              replace_all ~pattern:"\\" ~with_:"\\\\" value
+                              |> replace_all ~pattern:"\"" ~with_:"\\\""
+                              |> replace_all ~pattern:"=" ~with_:"\\="
+                            in
+                            Printf.sprintf "%s=\"%s\"" name value)
+                          value))
+              segments
           in
-          let rest = String.trim rest in
-          if starts_with "=" rest then
-            let rest = String.trim (String.sub rest 1 (String.length rest - 1)) in
-            if starts_with "\"" rest then
-              match String.index_from_opt rest 1 '"' with
-              | Some j -> Some (String.sub rest 1 (j - 1))
-              | None -> None
-            else
-              let token =
-                match String.index_opt rest ',' with
-                | Some j -> String.sub rest 0 j
-                | None -> rest
-              in
-              Some (String.trim token)
-          else None)
-    values
+          if fields = [] then None
+          else Some ("Bearer " ^ String.concat ", " fields)
+      | _ -> None)
+
+let discovery_challenges ~resource header =
+  let segments, _complete = split_unquoted_segments header in
+  (* chunk_by: a segment joins the current challenge when it
+     is empty or parses as an auth-param. *)
+  let chunks =
+    List.fold_left
+      (fun acc segment ->
+        match acc with
+        | [] -> [ [ segment ] ]
+        | current :: rest ->
+            if
+              String.trim segment = ""
+              || parse_auth_param segment <> None
+            then (current @ [ segment ]) :: rest
+            else [ segment ] :: current :: rest)
+      [] segments
+    |> List.rev
+  in
+  List.filter_map (discovery_challenge ~resource) chunks
+
+type insufficient_scope_challenge = {
+  www_authenticate_header : string;
+  required_scope : string option;
+}
+
+let valid_scope scope =
+  List.for_all valid_scope_token (String.split_on_char ' ' scope)
+
+let parse_bearer_insufficient_scope header =
+  let segments, complete = split_unquoted_segments header in
+  if not complete then None
+  else
+    (* Parameter state per field: missing / value / invalid. *)
+    let add state name value =
+      let error, scope = state in
+      let update current =
+        match (current, value) with
+        | `Missing, Some v -> `Value v
+        | `Missing, None | `Value _, _ | `Invalid, _ -> `Invalid
+      in
+      if String.lowercase_ascii name = "error" then (update error, scope)
+      else if String.lowercase_ascii name = "scope" then
+        (error, update scope)
+      else state
+    in
+    let finish = function
+      | None -> None
+      | Some (`Value "insufficient_scope", scope) ->
+          Some
+            (match scope with
+            | `Value scope when valid_scope scope -> Some scope
+            | _ -> None)
+      | Some _ -> None
+    in
+    let parse_challenge_start segment =
+      let segment = String.trim segment in
+      let ws =
+        let rec find i =
+          if i >= String.length segment then None
+          else if
+            segment.[i] = ' ' || segment.[i] = '\t'
+            || segment.[i] = '\n' || segment.[i] = '\r'
+          then Some i
+          else find (i + 1)
+        in
+        find 0
+      in
+      match ws with
+      | Some i ->
+          let scheme = String.sub segment 0 i in
+          if is_http_token scheme then
+            Some
+              ( scheme,
+                parse_auth_param
+                  (String.sub segment i (String.length segment - i)) )
+          else None
+      | None ->
+          if is_http_token segment then Some (segment, None) else None
+    in
+    let rec go challenge = function
+      | [] -> finish challenge
+      | segment :: rest -> (
+          match parse_auth_param segment with
+          | Some (name, value) ->
+              go
+                (Option.map (fun state -> add state name value) challenge)
+                rest
+          | None -> (
+              match finish challenge with
+              | Some _ as found -> found
+              | None -> (
+                  match parse_challenge_start segment with
+                  | None -> None
+                  | Some (scheme, parameter) ->
+                      if String.lowercase_ascii scheme = "bearer" then
+                        let state =
+                          match parameter with
+                          | Some (name, value) ->
+                              add (`Missing, `Missing) name value
+                          | None -> (`Missing, `Missing)
+                        in
+                        go (Some state) rest
+                      else go None rest)))
+    in
+    go None segments
+
+let insufficient_scope_challenge headers =
+  List.find_map
+    (fun (name, value) ->
+      if String.lowercase_ascii name = "www-authenticate" then
+        Option.map
+          (fun required_scope ->
+            { www_authenticate_header = value; required_scope })
+          (parse_bearer_insufficient_scope value)
+      else None)
+    headers
+
+(* The pointer RMCP follows: first same-origin
+   resource_metadata across Bearer challenges. *)
+let challenge_resource_metadata ~resource headers =
+  List.find_map
+    (fun (name, value) ->
+      if String.lowercase_ascii name = "www-authenticate" then
+        List.find_map
+          (fun challenge ->
+            match parse_auth_param (String.sub challenge 7 (String.length challenge - 7)) with
+            | Some (param, Some url)
+              when String.lowercase_ascii param = "resource_metadata" ->
+                Some url
+            | _ ->
+                (* fields after the first are comma-separated *)
+                let segments, _ = split_unquoted_segments challenge in
+                List.find_map
+                  (fun segment ->
+                    match parse_auth_param segment with
+                    | Some (param, Some url)
+                      when String.lowercase_ascii param
+                           = "resource_metadata" ->
+                        Some url
+                    | _ -> None)
+                  segments)
+          (discovery_challenges ~resource value)
+      else None)
+    headers
 
 let json_string_list j key =
   match J.get key j with
@@ -1219,10 +1502,7 @@ let discover_authorization_metadata_with ~send ~url =
   let pointer =
     match get url with
     | Ok resp when resp.T.status = 401 -> (
-        match challenge_resource_metadata resp.T.headers with
-        | Some target when origin_of_url target = origin_of_url url ->
-            Some target
-        | _ -> None)
+        challenge_resource_metadata ~resource:url resp.T.headers)
     | _ -> None
   in
   if expired () then Error Discovery_timed_out

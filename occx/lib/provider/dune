@@ -192,7 +192,9 @@
   codex_provider_responses_stream_execution_semantics
   codex_provider_client_retry_rate_limit_execution_semantics
   codex_provider_model_provider_info_execution_semantics
-  codex_provider_login_client_token_execution_semantics))
+  codex_provider_login_client_token_execution_semantics
+  codex_provider_login_oauth_flow_execution_semantics
+  codex_provider_gateway_discovery_execution_semantics))
 
 (executable
  (name codex_provider_selftest)
