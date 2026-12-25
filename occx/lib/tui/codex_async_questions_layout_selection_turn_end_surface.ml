@@ -488,6 +488,15 @@ let is_name_byte c =
   (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
   || (c >= '0' && c <= '9') || c = '_' || c = '-'
 
+(* Rust str::trim_start: Unicode White_Space, via the
+   markdown table render bounds (lo is the first
+   non-whitespace byte). *)
+let trim_start_whitespace text =
+  let lo, _ =
+    Codex_markdown_table_render.trim_whitespace_bounds text
+  in
+  String.sub text lo (String.length text - lo)
+
 (* container_name: unsupported labels and malformed
    attributes are recognized too (skipping them would
    renumber later questions); file citations are leaf
@@ -513,8 +522,10 @@ let container_name line =
       let name = String.sub header 0 length in
       if name = "codex-file-citation" then None
       else
+        (* suffix.trim_start() only: trailing padding
+           stays, so "{x} " does not end with '}'. *)
         let suffix =
-          String.trim
+          trim_start_whitespace
             (String.sub header length
                (String.length header - length))
         in
@@ -550,45 +561,62 @@ let container_marker_decision ~marker_text ~indent ~in_literal
       `Open_nested
     else `Open_question
 
-(* columns: tabs advance to the next multiple of 4 *)
+(* columns: chars (Unicode scalar values, not bytes);
+   tabs advance to the next multiple of 4 *)
 let indent_columns indent =
-  String.fold_left
-    (fun n c -> if c = '\t' then n + 4 - n mod 4 else n + 1)
-    0 indent
+  List.fold_left
+    (fun n cp -> if cp = 9 then n + 4 - n mod 4 else n + 1)
+    0
+    (Codex_fuzzy_match.codepoints indent)
 
-(* content_indent: columns up to the content after the
-   list marker *)
+(* content_indent (turn_end_questions.rs): first.trim_start()
+   (Unicode White_Space), split_once([' ', '\t']), then
+   content.trim_start(); empty content is None, otherwise
+   columns of everything before the content. *)
 let content_indent first =
-  let trimmed =
-    let rec drop i =
-      if i < String.length first
-         && (first.[i] = ' ' || first.[i] = '\t')
-      then drop (i + 1)
-      else i
-    in
-    String.sub first (drop 0) (String.length first - drop 0)
+  let trimmed = trim_start_whitespace first in
+  let rec find_split i =
+    if i >= String.length trimmed then None
+    else if trimmed.[i] = ' ' || trimmed.[i] = '\t' then
+      Some i
+    else find_split (i + 1)
   in
-  match String.index_opt trimmed ' ' with
-  | None ->
-      (match String.index_opt trimmed '\t' with
-       | None -> None
-       | Some _ -> Some (indent_columns first))
+  match find_split 0 with
+  | None -> None
   | Some split ->
-      let rest =
-        String.trim
-          (String.sub trimmed split (String.length trimmed - split))
+      let content =
+        trim_start_whitespace
+          (String.sub trimmed (split + 1)
+             (String.length trimmed - split - 1))
       in
-      if rest = "" then None
+      if content = "" then None
       else
         Some
           (indent_columns
              (String.sub first 0
-                (String.length first - String.length rest)))
+                (String.length first - String.length content)))
 
-(* check_indent: continuation lines align at or beyond
-   the content indent; blank lines after content fail. *)
+(* check_indent (turn_end_questions.rs):
+   item.trim_end().lines(); continuation lines after
+   skipping blank (Unicode-trim-empty) lines must have
+   non-empty trim_start text aligned at or beyond the
+   content indent, columns counting chars. *)
 let check_indent item =
-  let lines = String.split_on_char '\n' item in
+  let trimmed_end =
+    Codex_markdown_table_render.trim_end_whitespace item
+  in
+  let raw_lines = String.split_on_char '\n' trimmed_end in
+  let lines =
+    List.mapi
+      (fun i line ->
+        if
+          i < List.length raw_lines - 1
+          && String.length line > 0
+          && line.[String.length line - 1] = '\r'
+        then String.sub line 0 (String.length line - 1)
+        else line)
+      raw_lines
+  in
   match lines with
   | [] -> false
   | first :: rest ->
@@ -596,40 +624,39 @@ let check_indent item =
        | None -> false
        | Some indent ->
            let rec skip_blank = function
-             | line :: xs when String.trim line = "" -> skip_blank xs
+             | line :: xs
+               when Codex_markdown_table_render.trim_whitespace
+                      line
+                    = "" ->
+                 skip_blank xs
              | xs -> xs
            in
            List.for_all
              (fun line ->
-               let text = String.trim line in
+               let text = trim_start_whitespace line in
                text <> ""
                && indent_columns
                     (String.sub line 0
                        (String.length line
-                        - String.length
-                            (let rec drop i =
-                               if i < String.length line
-                                  && (line.[i] = ' '
-                                      || line.[i] = '\t')
-                               then drop (i + 1)
-                               else
-                                 String.sub line i
-                                   (String.length line - i)
-                             in
-                             drop 0)))
+                        - String.length text))
                   >= indent)
              (skip_blank rest))
 
 (* parse_body validation: recommend attribute must parse
-   and land in 1..=options; prompt non-empty; option
-   labels unique and non-empty; no reference definitions
-   or unsupported blocks inside the body. *)
+   and land in 1..=options; prompt non-empty after Rust
+   Unicode trim; option labels unique and non-empty after
+   the same trim; no reference definitions or unsupported
+   blocks inside the body. *)
 let parse_body_valid ~prompt ~labels ~recommended
     ~has_reference_definitions ~has_unsupported_block =
-  String.trim prompt <> ""
+  Codex_markdown_table_render.trim_whitespace prompt <> ""
   && (not has_reference_definitions)
   && (not has_unsupported_block)
-  && List.for_all (fun label -> String.trim label <> "") labels
+  && List.for_all
+       (fun label ->
+         Codex_markdown_table_render.trim_whitespace label
+         <> "")
+       labels
   && List.length labels
      = List.length (List.sort_uniq compare labels)
   && (match recommended with

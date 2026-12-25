@@ -8124,3 +8124,44 @@ semantics untouched.  selftest +1 check (key code app
 tests slash input surface; 622 checks ok).  ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Key-code occurrence round five (tui line, 2026-12-26)
+
+Completeness deepening round sixty-two.  Next chunk
+embodied: occurrences 2,801..3,500 of the key-event
+branch census in path-component order
+(src/bottom_pane/chat_composer/slash_input.rs:855
+KeyCode::Tab ..
+src/bottom_pane/mcp_server_elicitation.rs:2307
+KeyCode::Char('3'); Char 286, Enter 150, Esc 86,
+Tab 42, Backspace 34, Up 22, Down 19, F 14, Left 10,
+Delete 10, PageDown 9, Home 5, PageUp 5, Right 4,
+End 3, Null 1) across 23 files in
+codex_key_code_slash_input_to_mcp_elicitation_surface
+(841 lines), each entry carrying source, line, variant,
+parenthesised argument and trimmed source line, reusing
+the round fifty-eight semantic category classifier and
+Codex_key.code mapping.  Census registry pins updated:
+embodied 3,500, residual 3,916 of 7,416 (195 embodied
+files; next occurrence
+src/bottom_pane/mcp_server_elicitation.rs:2311
+KeyCode::Char('n')); no cross-track sums.
+
+Production deviations fixed, all in
+Codex_async_questions_layout_selection_turn_end_surface
+against turn_end_questions.rs (Rust Unicode White_Space
+trim / trim_start / trim_end and char-count columns, via
+Codex_markdown_table_render trim helpers):
+container_name trimmed the attribute suffix on both ends
+with OCaml String.trim, accepting ":::other {x} " and
+rejecting an NBSP before the attributes -- upstream is
+suffix.trim_start() only; content_indent / check_indent
+skipped only ASCII space/tab and counted indent bytes,
+so NBSP padding mis-measured the content column and an
+NBSP-only continuation line was not skipped as blank;
+parse_body_valid tested prompt / label blankness with
+ASCII trim, so an NBSP-only prompt or ideographic-space
+label passed.  selftest +1 check (key code slash input
+mcp elicitation surface; 623 checks ok).  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
