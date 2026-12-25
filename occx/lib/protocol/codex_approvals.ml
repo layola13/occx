@@ -50,10 +50,18 @@ let network_approval_context_to_json c =
         J.some (J.String (network_approval_protocol_to_string c.protocol)) );
     ]
 
+(* Strict serde form (round 49): host/protocol are required
+   strings; a missing or wrong-typed field is an Error,
+   not an exception escaping the codec. *)
 let network_approval_context_of_json j =
-  match network_approval_protocol_of_string (J.req_string "network_approval_context" j "protocol") with
-  | Ok protocol -> Ok { host = J.req_string "network_approval_context" j "host"; protocol }
-  | Error e -> Error e
+  match (J.find "host" j, J.find "protocol" j) with
+  | Some (J.String host), Some (J.String protocol) ->
+      Result.map
+        (fun protocol -> { host; protocol })
+        (network_approval_protocol_of_string protocol)
+  | None, _ -> Error "missing field `host`"
+  | _, None -> Error "missing field `protocol`"
+  | Some _, _ -> Error "invalid type for `host`, expected a string"
 
 (* NetworkPolicyRuleAction / NetworkPolicyAmendment (approvals.rs).
    Amendment shape verified from ReviewDecision usage; fields host/action. *)
@@ -145,6 +153,9 @@ let review_decision_of_json = function
   | J.String "approved_mcp_policy_amendment" -> Ok Approved_mcp_policy_amendment
   | J.String "timed_out" -> Ok Timed_out
   | J.String "abort" -> Ok Abort
+  | J.Object fields when List.length fields <> 1 ->
+      (* externally tagged: exactly one variant key *)
+      Error "review_decision: unknown object shape"
   | J.Object _ as j -> (
       match J.find "approved_execpolicy_amendment" j with
       | Some inner -> (
@@ -225,17 +236,32 @@ let file_change_to_json = function
             J.some (match move_path with None -> J.Null | Some s -> J.String s) );
         ]
 
+(* Strict serde form (round 49): content/unified_diff are
+   required strings, move_path is Option<PathBuf>. *)
 let file_change_of_json j =
+  let required name =
+    match J.find name j with
+    | Some (J.String v) -> Ok v
+    | None -> Error ("missing field `" ^ name ^ "`")
+    | Some _ ->
+        Error ("invalid type for `" ^ name ^ "`, expected a string")
+  in
   match J.opt_string j "type" with
-  | Some "add" -> Ok (File_add { content = J.req_string "file_change" j "content" })
-  | Some "delete" -> Ok (File_delete { content = J.req_string "file_change" j "content" })
-  | Some "update" ->
-      Ok
-        (File_update
-           {
-             unified_diff = J.req_string "file_change" j "unified_diff";
-             move_path = J.opt_string j "move_path";
-           })
+  | Some "add" ->
+      Result.map (fun content -> File_add { content }) (required "content")
+  | Some "delete" ->
+      Result.map
+        (fun content -> File_delete { content })
+        (required "content")
+  | Some "update" -> (
+      match (required "unified_diff", J.find "move_path" j) with
+      | Ok unified_diff, (None | Some J.Null) ->
+          Ok (File_update { unified_diff; move_path = None })
+      | Ok unified_diff, Some (J.String move_path) ->
+          Ok (File_update { unified_diff; move_path = Some move_path })
+      | Ok _, Some _ ->
+          Error "invalid type for `move_path`, expected a string"
+      | Error e, _ -> Error e)
   | Some other -> Error (Printf.sprintf "unknown file change type: %s" other)
   | None -> Error "file_change: missing type"
 
@@ -270,20 +296,40 @@ let parsed_command_to_json = function
       J.obj [ ("type", J.some (J.String "unknown"));
               ("cmd", J.some (J.String cmd)) ]
 
+(* Strict serde form (round 49): cmd/name/path are required
+   strings where the variant carries them; optional fields
+   may be absent or null but not wrong-typed. *)
 let parsed_command_of_json j =
-  let cmd = Option.value (J.opt_string j "cmd") ~default:"" in
+  let required name =
+    match J.find name j with
+    | Some (J.String v) -> Ok v
+    | None -> Error ("missing field `" ^ name ^ "`")
+    | Some _ ->
+        Error ("invalid type for `" ^ name ^ "`, expected a string")
+  in
+  let optional name =
+    match J.find name j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String v) -> Ok (Some v)
+    | Some _ ->
+        Error ("invalid type for `" ^ name ^ "`, expected a string")
+  in
   match J.opt_string j "type" with
-  | Some "read" ->
-      Ok (Parsed_read
-            { cmd;
-              name = Option.value (J.opt_string j "name") ~default:"";
-              path = Option.value (J.opt_string j "path") ~default:"" })
-  | Some "list_files" ->
-      Ok (Parsed_list_files { cmd; path = J.opt_string j "path" })
-  | Some "search" ->
-      Ok (Parsed_search
-            { cmd; query = J.opt_string j "query"; path = J.opt_string j "path" })
-  | Some "unknown" -> Ok (Parsed_unknown { cmd })
+  | Some "read" -> (
+      match (required "cmd", required "name", required "path") with
+      | Ok cmd, Ok name, Ok path -> Ok (Parsed_read { cmd; name; path })
+      | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e)
+  | Some "list_files" -> (
+      match (required "cmd", optional "path") with
+      | Ok cmd, Ok path -> Ok (Parsed_list_files { cmd; path })
+      | Error e, _ | _, Error e -> Error e)
+  | Some "search" -> (
+      match (required "cmd", optional "query", optional "path") with
+      | Ok cmd, Ok query, Ok path ->
+          Ok (Parsed_search { cmd; query; path })
+      | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e)
+  | Some "unknown" ->
+      Result.map (fun cmd -> Parsed_unknown { cmd }) (required "cmd")
   | Some other ->
       Error ("unknown variant `" ^ other
              ^ "`, expected one of `read`, `list_files`, `search`, `unknown`")
@@ -357,11 +403,57 @@ let exec_approval_request_to_json e =
       ("parsed_cmd", J.some (J.Array (List.map parsed_command_to_json e.parsed_cmd)));
     ]
 
+(* Strict serde form (round 49 negative probes): kind is
+   #[serde(default)] only when absent -- an unknown spelling
+   (e.g. a near-miss human_command, which upstream requires
+   a fresh human decision for) is an error, never degraded
+   to command. Required fields (call_id, started_at_ms,
+   command, cwd, parsed_cmd) must be present and correctly
+   typed; a present-but-invalid nested constraint object
+   (amendment, decision, additional permissions) is an
+   error, never silently dropped. *)
 let exec_approval_request_of_json j =
-  let opt_map f key =
-    match J.find key j with
-    | None | Some J.Null -> None
-    | Some v -> ( match f v with Ok x -> Some x | Error _ -> None)
+  let ( let* ) = Result.bind in
+  let required_string name =
+    match J.find name j with
+    | Some (J.String v) -> Ok v
+    | None -> Error ("missing field `" ^ name ^ "`")
+    | Some _ ->
+        Error ("invalid type for `" ^ name ^ "`, expected a string")
+  in
+  let optional_string name =
+    match J.find name j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String v) -> Ok (Some v)
+    | Some _ ->
+        Error ("invalid type for `" ^ name ^ "`, expected a string")
+  in
+  let default_string name =
+    match J.find name j with
+    | None -> Ok ""
+    | Some (J.String v) -> Ok v
+    | Some _ ->
+        Error ("invalid type for `" ^ name ^ "`, expected a string")
+  in
+  let optional_map name f =
+    match J.find name j with
+    | None | Some J.Null -> Ok None
+    | Some v -> Result.map (fun x -> Some x) (f v)
+  in
+  let optional_list name f =
+    match J.find name j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Array xs) ->
+        let rec go acc = function
+          | [] -> Ok (Some (List.rev acc))
+          | x :: rest -> (
+              match f x with
+              | Ok v -> go (v :: acc) rest
+              | Error e -> Error e)
+        in
+        go [] xs
+    | Some _ ->
+        Error ("invalid type for `" ^ name ^ "`, expected a sequence")
   in
   (* rename environmentId, alias environment_id: serde reports
      a duplicate field when both spellings appear (round 34;
@@ -369,52 +461,98 @@ let exec_approval_request_of_json j =
   if J.find "environmentId" j <> None && J.find "environment_id" j <> None
   then Error "duplicate field `environmentId`"
   else
-  Ok
-    {
-      kind =
-        exec_approval_kind_of_string
-          (Option.value (J.opt_string j "kind") ~default:"command");
-      call_id = J.req_string "exec_approval_request" j "call_id";
-      plugin_id = J.opt_string j "plugin_id";
-      script_path = J.opt_string j "script_path";
-      approval_id = J.opt_string j "approval_id";
-      turn_id = Option.value (J.opt_string j "turn_id") ~default:"";
-      environment_id =
-        (match J.opt_string j "environmentId" with
-         | Some _ as v -> v
-         | None -> J.opt_string j "environment_id");
-      started_at_ms = J.int64_or j "started_at_ms" 0L;
-      command = J.string_list j "command";
-      cwd = Option.value (J.opt_string j "cwd") ~default:"";
-      reason = J.opt_string j "reason";
-      network_approval_context = opt_map network_approval_context_of_json "network_approval_context";
-      proposed_execpolicy_amendment =
-        opt_map exec_policy_amendment_of_json "proposed_execpolicy_amendment";
-      proposed_network_policy_amendments =
-        (match J.opt_array j "proposed_network_policy_amendments" with
-         | None -> None
-         | Some xs ->
-             Some
-               (List.filter_map
-                  (fun x ->
-                    match network_policy_amendment_of_json x with Ok v -> Some v | Error _ -> None)
-                  xs));
-      additional_permissions =
-        opt_map Models.additional_profile_of_json "additional_permissions";
-      available_decisions =
-        (match J.opt_array j "available_decisions" with
-         | None -> None
-         | Some xs ->
-             Some
-               (List.filter_map
-                  (fun x ->
-                    match review_decision_of_json x with Ok v -> Some v | Error _ -> None)
-                  xs));
-      parsed_cmd =
-        List.filter_map
-          (fun x -> match parsed_command_of_json x with Ok v -> Some v | Error _ -> None)
-          (J.array_or j "parsed_cmd");
-    }
+    let* kind =
+      match J.find "kind" j with
+      | None -> Ok Approval_command
+      | Some (J.String "command") -> Ok Approval_command
+      | Some (J.String "human_command") -> Ok Approval_human_command
+      | Some (J.String "write_stdin") -> Ok Approval_write_stdin
+      | Some (J.String other) ->
+          Error ("unknown variant `" ^ other ^ "` for exec approval kind")
+      | Some _ -> Error "invalid type for `kind`, expected a string"
+    in
+    let* call_id = required_string "call_id" in
+    let* plugin_id = optional_string "plugin_id" in
+    let* script_path = optional_string "script_path" in
+    let* approval_id = optional_string "approval_id" in
+    let* turn_id = default_string "turn_id" in
+    let* environment_id =
+      match J.find "environmentId" j with
+      | Some _ -> optional_string "environmentId"
+      | None -> optional_string "environment_id"
+    in
+    let* started_at_ms =
+      match J.find "started_at_ms" j with
+      | Some v -> (
+          match J.as_int64 v with
+          | Some n -> Ok n
+          | None ->
+              Error "invalid type for `started_at_ms`, expected i64")
+      | None -> Error "missing field `started_at_ms`"
+    in
+    let* command =
+      match J.find "command" j with
+      | Some (J.Array xs)
+        when List.for_all (fun x -> J.as_string x <> None) xs ->
+          Ok (List.filter_map J.as_string xs)
+      | None -> Error "missing field `command`"
+      | Some _ ->
+          Error "invalid type for `command`, expected a sequence of strings"
+    in
+    let* cwd = required_string "cwd" in
+    let* reason = optional_string "reason" in
+    let* network_approval_context =
+      optional_map "network_approval_context"
+        network_approval_context_of_json
+    in
+    let* proposed_execpolicy_amendment =
+      optional_map "proposed_execpolicy_amendment"
+        exec_policy_amendment_of_json
+    in
+    let* proposed_network_policy_amendments =
+      optional_list "proposed_network_policy_amendments"
+        network_policy_amendment_of_json
+    in
+    let* additional_permissions =
+      optional_map "additional_permissions"
+        Models.additional_profile_of_json
+    in
+    let* available_decisions =
+      optional_list "available_decisions" review_decision_of_json
+    in
+    let* parsed_cmd =
+      match J.find "parsed_cmd" j with
+      | Some (J.Array xs) ->
+          let rec go acc = function
+            | [] -> Ok (List.rev acc)
+            | x :: rest -> (
+                match parsed_command_of_json x with
+                | Ok v -> go (v :: acc) rest
+                | Error e -> Error e)
+          in
+          go [] xs
+      | None -> Error "missing field `parsed_cmd`"
+      | Some _ ->
+          Error "invalid type for `parsed_cmd`, expected a sequence"
+    in
+    Ok
+      { kind;
+        call_id;
+        plugin_id;
+        script_path;
+        approval_id;
+        turn_id;
+        environment_id;
+        started_at_ms;
+        command;
+        cwd;
+        reason;
+        network_approval_context;
+        proposed_execpolicy_amendment;
+        proposed_network_policy_amendments;
+        additional_permissions;
+        available_decisions;
+        parsed_cmd }
 
 (* upstream effective_approval_id / default_available_decisions *)
 let exec_approval_effective_id e =
@@ -469,19 +607,18 @@ let registered_path_to_json r =
       ("path", J.some (J.String (Path_uri.path_uri_to_string r.rp_path)));
     ]
 
+(* Strict serde form (round 49): environment_id and path
+   are both required strings. *)
 let registered_path_of_json j =
-  match J.opt_string j "path" with
-  | None -> Error "registered_path: missing field `path`"
-  | Some path -> (
+  match (J.find "environment_id" j, J.find "path" j) with
+  | Some (J.String rp_environment_id), Some (J.String path) -> (
       match Path_uri.path_uri_parse path with
-      | Ok rp_path ->
-          Ok
-            {
-              rp_environment_id =
-                Option.value (J.opt_string j "environment_id") ~default:"";
-              rp_path;
-            }
+      | Ok rp_path -> Ok { rp_environment_id; rp_path }
       | Error e -> Error (Path_uri.parse_error_to_string e))
+  | None, _ -> Error "registered_path: missing field `environment_id`"
+  | _, None -> Error "registered_path: missing field `path`"
+  | Some _, _ ->
+      Error "invalid type for `environment_id`, expected a string"
 
 (* ApplyPatchApprovalRequestEvent (approvals.rs) *)
 type apply_patch_approval_request_event = {
@@ -508,27 +645,67 @@ let apply_patch_approval_request_to_json e =
       ("grant_root", J.opt (fun s -> J.String s) e.grant_root);
     ]
 
+(* Strict serde form (round 49): call_id/started_at_ms/
+   changes are required, every change must decode, and a
+   present environment_cwd/reason/grant_root must be
+   correctly typed -- never dropped to None/[] . *)
 let apply_patch_approval_request_of_json j =
-  let changes =
+  let ( let* ) = Result.bind in
+  let required_string name =
+    match J.find name j with
+    | Some (J.String v) -> Ok v
+    | None -> Error ("missing field `" ^ name ^ "`")
+    | Some _ ->
+        Error ("invalid type for `" ^ name ^ "`, expected a string")
+  in
+  let optional_string name =
+    match J.find name j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String v) -> Ok (Some v)
+    | Some _ ->
+        Error ("invalid type for `" ^ name ^ "`, expected a string")
+  in
+  let* call_id = required_string "call_id" in
+  let* turn_id =
+    match J.find "turn_id" j with
+    | None -> Ok ""
+    | Some (J.String v) -> Ok v
+    | Some _ -> Error "invalid type for `turn_id`, expected a string"
+  in
+  let* started_at_ms =
+    match J.find "started_at_ms" j with
+    | Some v -> (
+        match J.as_int64 v with
+        | Some n -> Ok n
+        | None -> Error "invalid type for `started_at_ms`, expected i64")
+    | None -> Error "missing field `started_at_ms`"
+  in
+  let* changes =
     match J.find "changes" j with
     | Some (J.Object pairs) ->
-        List.filter_map
-          (fun (k, v) ->
-            match file_change_of_json v with Ok fc -> Some (k, fc) | Error _ -> None)
-          pairs
-    | _ -> []
+        let rec go acc = function
+          | [] -> Ok (List.rev acc)
+          | (k, v) :: rest -> (
+              match file_change_of_json v with
+              | Ok fc -> go ((k, fc) :: acc) rest
+              | Error e -> Error e)
+        in
+        go [] pairs
+    | None -> Error "missing field `changes`"
+    | Some _ -> Error "invalid type for `changes`, expected a map"
   in
+  let* environment_cwd =
+    match J.find "environment_cwd" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> Result.map (fun r -> Some r) (registered_path_of_json v)
+  in
+  let* reason = optional_string "reason" in
+  let* grant_root = optional_string "grant_root" in
   Ok
-    {
-      call_id = J.req_string "apply_patch_approval_request" j "call_id";
-      turn_id = Option.value (J.opt_string j "turn_id") ~default:"";
-      started_at_ms = J.int64_or j "started_at_ms" 0L;
+    { call_id;
+      turn_id;
+      started_at_ms;
       changes;
-      environment_cwd =
-        (match J.find "environment_cwd" j with
-         | Some J.Null | None -> None
-         | Some v -> (
-             match registered_path_of_json v with Ok r -> Some r | Error _ -> None));
-      reason = J.opt_string j "reason";
-      grant_root = J.opt_string j "grant_root";
-    }
+      environment_cwd;
+      reason;
+      grant_root }

@@ -479,24 +479,43 @@ let special_path_to_json = function
               ("path", J.some (J.String path));
               ("subpath", J.opt (fun s -> J.String s) subpath) ]
 
+(* Strict serde form (round 49): source/path are required
+   strings where the variant carries them and subpath is
+   Option<String>; unknown kind tokens stay representable
+   (forward-compat, permissions.rs) but a wrong-typed
+   subpath is still an error. *)
 let special_path_of_json j =
+  let subpath =
+    match J.find "subpath" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String v) -> Ok (Some v)
+    | Some _ -> Error "invalid type for `subpath`, expected a string"
+  in
   match J.opt_string j "kind" with
-  | Some "inherited_metadata" ->
-      Ok (Special_inherited_metadata
-            { source = Option.value (J.opt_string j "source") ~default:"" })
+  | Some "inherited_metadata" -> (
+      match J.find "source" j with
+      | Some (J.String source) ->
+          Ok (Special_inherited_metadata { source })
+      | None -> Error "missing field `source`"
+      | Some _ -> Error "invalid type for `source`, expected a string")
   | Some "root" -> Ok Special_root
   | Some "minimal" -> Ok Special_minimal
   | Some ("project_roots" | "current_working_directory") ->
-      Ok (Special_project_roots { subpath = J.opt_string j "subpath" })
+      Result.map (fun subpath -> Special_project_roots { subpath }) subpath
   | Some "tmpdir" -> Ok Special_tmpdir
   | Some "slash_tmp" -> Ok Special_slash_tmp
-  | Some "unknown" ->
-      Ok (Special_unknown
-            { path = Option.value (J.opt_string j "path") ~default:"";
-              subpath = J.opt_string j "subpath" })
+  | Some "unknown" -> (
+      match (J.find "path" j, subpath) with
+      | Some (J.String path), Ok subpath ->
+          Ok (Special_unknown { path; subpath })
+      | _, Error e -> Error e
+      | None, _ -> Error "missing field `path`"
+      | Some _, _ -> Error "invalid type for `path`, expected a string")
   | Some other ->
       (* forward-compat: unknown tokens stay representable (permissions.rs) *)
-      Ok (Special_unknown { path = other; subpath = J.opt_string j "subpath" })
+      Result.map
+        (fun subpath -> Special_unknown { path = other; subpath })
+        subpath
   | None -> Error "file_system_special_path: missing field `kind`"
 
 (* FileSystemPath / RawFileSystemPath (tag="type", snake_case) *)
@@ -574,12 +593,13 @@ let fs_entry_of_json j =
             | Some a ->
                 (match file_system_access_mode_of_string a with
                  | Error e -> Error e
-                 | Ok entry_access ->
-                     let missing_path_behavior =
-                       match J.opt_string j "missing_path_behavior" with
-                       | Some "skip" -> Some Missing_skip
-                       | _ -> None
-                     in
+                 | Ok entry_access -> (
+                     (* strict (round 49): only "skip" or
+                        absent/null; an unknown spelling is an
+                        error, not silently no-skip *)
+                     match J.find "missing_path_behavior" j with
+                     | None | Some J.Null ->
+                         let missing_path_behavior = None in
                      (* InheritedMetadata validation (permissions.rs
                         TryFrom<RawFileSystemSandboxEntry>, round 27):
                         Linux/macOS only, access must be Deny, no skip,
@@ -596,7 +616,26 @@ let fs_entry_of_json j =
                             "invalid or unsupported inherited metadata \
                              boundary"
                       | _ ->
-                          Ok { entry_path; entry_access; missing_path_behavior }))))
+                          Ok { entry_path; entry_access; missing_path_behavior })
+                     | Some (J.String "skip") ->
+                         let missing_path_behavior = Some Missing_skip in
+                         (match entry_path with
+                          | Fs_special (Special_inherited_metadata _)
+                            ->
+                              Error
+                                "invalid or unsupported inherited                                  metadata boundary"
+                          | _ ->
+                              Ok
+                                { entry_path;
+                                  entry_access;
+                                  missing_path_behavior })
+                     | Some (J.String other) ->
+                         Error
+                           ("unknown variant `" ^ other
+                          ^ "` for missing_path_behavior")
+                     | Some _ ->
+                         Error
+                           "invalid type for `missing_path_behavior`, expected a string"))))
 
 let fs_entries_of_json xs =
   let rec go acc = function
@@ -663,20 +702,38 @@ let fs_policy_to_json p =
        if p.fs_entries = [] then None
        else J.some (J.Array (List.map fs_entry_to_json p.fs_entries))) ]
 
+(* Strict serde form (round 49): entries may be absent
+   (skip_serializing_if empty upstream) but a present
+   non-array is an error, and glob_scan_max_depth is
+   Option<usize> -- negative or wrong-typed is an error,
+   never silently unbounded. *)
 let fs_policy_of_json j =
+  let entries =
+    match J.find "entries" j with
+    | None -> Ok []
+    | Some (J.Array xs) -> fs_entries_of_json xs
+    | Some _ -> Error "invalid type for `entries`, expected a sequence"
+  in
+  let depth =
+    match J.find "glob_scan_max_depth" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match J.as_int64 v with
+        | Some n when n >= 0L -> Ok (Some (Int64.to_int n))
+        | Some n ->
+            Error
+              (Printf.sprintf
+                 "invalid value: integer `%Ld`, expected a usize" n)
+        | None ->
+            Error "invalid type for `glob_scan_max_depth`, expected a usize")
+  in
   match J.opt_string j "kind" with
   | None -> Error "file_system_sandbox_policy: missing field `kind`"
-  | Some k ->
-      (match fs_kind_of_string k with
-       | Error e -> Error e
-       | Ok fs_kind ->
-           (match fs_entries_of_json (J.array_or j "entries") with
-            | Error e -> Error e
-            | Ok fs_entries ->
-                Ok { fs_kind;
-                     glob_scan_max_depth =
-                       Option.map Int64.to_int (J.opt_int64 j "glob_scan_max_depth");
-                     fs_entries }))
+  | Some k -> (
+      match (fs_kind_of_string k, entries, depth) with
+      | Ok fs_kind, Ok fs_entries, Ok glob_scan_max_depth ->
+          Ok { fs_kind; glob_scan_max_depth; fs_entries }
+      | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e)
 
 (* ManagedFileSystemPermissions (models.rs, tag="type", snake_case) *)
 type managed_file_system_permissions =
@@ -696,23 +753,35 @@ let managed_fs_to_json = function
 
 let managed_fs_of_json j =
   match J.opt_string j "type" with
-  | Some "restricted" ->
-      (match fs_entries_of_json (J.array_or j "entries") with
-       | Error e -> Error e
-       | Ok entries ->
-           (match J.opt_int64 j "glob_scan_max_depth" with
-            | Some n when n <= 0L ->
-                (* Option<NonZeroUsize>: 0 fails deserialization *)
+  | Some "restricted" -> (
+      (* strict (round 49): entries must be an array when
+         present; depth is Option<NonZeroUsize> *)
+      let entries =
+        match J.find "entries" j with
+        | None -> Ok []
+        | Some (J.Array xs) -> fs_entries_of_json xs
+        | Some _ ->
+            Error "invalid type for `entries`, expected a sequence"
+      in
+      let depth =
+        match J.find "glob_scan_max_depth" j with
+        | None | Some J.Null -> Ok None
+        | Some v -> (
+            match J.as_int64 v with
+            | Some n when n > 0L -> Ok (Some (Int64.to_int n))
+            | Some n ->
                 Error
                   (Printf.sprintf
-                     "invalid value: integer `%Ld`, expected a nonzero usize"
+                     "invalid value: integer `%Ld`, expected a nonzero                       usize"
                      n)
-            | depth ->
-                Ok
-                  (Managed_restricted
-                     { entries;
-                       glob_scan_max_depth =
-                         Option.map Int64.to_int depth })))
+            | None ->
+                Error
+                  "invalid type for `glob_scan_max_depth`, expected a                    nonzero usize")
+      in
+      match (entries, depth) with
+      | Ok entries, Ok glob_scan_max_depth ->
+          Ok (Managed_restricted { entries; glob_scan_max_depth })
+      | Error e, _ | _, Error e -> Error e)
   | Some "unrestricted" -> Ok Managed_unrestricted
   | Some other -> Error ("unknown variant `" ^ other ^ "` for managed_file_system_permissions")
   | None -> Error "managed_file_system_permissions: missing field `type`"
@@ -804,13 +873,34 @@ let fsp_of_json j =
            ("unknown field `" ^ k
             ^ "`, expected `entries` or `glob_scan_max_depth`")
      | None -> (
-         match J.opt_int64 j "glob_scan_max_depth" with
-         | Some n when n <= 0L ->
-             Error
-               (Printf.sprintf
-                  "invalid value: integer `%Ld`, expected a nonzero usize" n)
-         | depth -> (
-             match fs_entries_of_json (J.array_or j "entries") with
+         (* strict (round 49): depth Option<NonZeroUsize>,
+            entries a sequence when present *)
+         let depth_result =
+           match J.find "glob_scan_max_depth" j with
+           | None | Some J.Null -> Ok None
+           | Some v -> (
+               match J.as_int64 v with
+               | Some n when n > 0L -> Ok (Some n)
+               | Some n ->
+                   Error
+                     (Printf.sprintf
+                        "invalid value: integer `%Ld`, expected a                          nonzero usize"
+                        n)
+               | None ->
+                   Error
+                     "invalid type for `glob_scan_max_depth`, expected                       a nonzero usize")
+         in
+         let entries_result =
+           match J.find "entries" j with
+           | None -> Ok []
+           | Some (J.Array xs) -> fs_entries_of_json xs
+           | Some _ ->
+               Error "invalid type for `entries`, expected a sequence"
+         in
+         match depth_result with
+         | Error e -> Error e
+         | Ok depth -> (
+             match entries_result with
              | Error e -> Error e
              | Ok fsp_entries ->
                  Ok
@@ -828,12 +918,21 @@ let fsp_of_json j =
     (match unknown with
      | Some (k, _) -> Error ("unknown field `" ^ k ^ "`, expected `read` or `write`")
      | None ->
+         (* strict (round 49): roots are Option<Vec<String>> *)
          let roots k =
-           match J.opt_array j k with
-           | None -> None
-           | Some xs -> Some (List.filter_map J.as_string xs)
+           match J.find k j with
+           | None | Some J.Null -> Ok None
+           | Some (J.Array xs)
+             when List.for_all (fun x -> J.as_string x <> None) xs ->
+               Ok (Some (List.filter_map J.as_string xs))
+           | Some _ ->
+               Error
+                 ("invalid type for `" ^ k
+                ^ "`, expected a sequence of strings")
          in
-         Ok (fsp_from_read_write_roots (roots "read") (roots "write")))
+         (match (roots "read", roots "write") with
+          | Ok read, Ok write -> Ok (fsp_from_read_write_roots read write)
+          | Error e, _ | _, Error e -> Error e))
 
 type network_permissions = { net_enabled : bool option }
 let network_permissions_is_empty n = n.net_enabled = None
@@ -857,18 +956,33 @@ let additional_profile_to_json p =
          p.add_network);
       ("file_system", J.opt fsp_to_json p.add_file_system) ]
 
+(* Strict serde form (round 49): network/file_system are
+   Option structs and enabled is Option<bool>; a present
+   wrong-typed value is an error, never silently treated
+   as no permission requested. *)
 let additional_profile_of_json j =
   let add_network =
     match J.find "network" j with
-    | Some (J.Object _ as n) -> Some { net_enabled = J.opt_bool n "enabled" }
-    | _ -> None
+    | None | Some J.Null -> Ok None
+    | Some (J.Object _ as n) -> (
+        match J.find "enabled" n with
+        | None | Some J.Null -> Ok (Some { net_enabled = None })
+        | Some (J.Bool b) -> Ok (Some { net_enabled = Some b })
+        | Some _ ->
+            Error "invalid type for `enabled`, expected a boolean")
+    | Some _ -> Error "invalid type for `network`, expected a struct"
   in
-  match J.find "file_system" j with
-  | Some (J.Object _ as fs) ->
-      (match fsp_of_json fs with
-       | Ok f -> Ok { add_network; add_file_system = Some f }
-       | Error e -> Error e)
-  | _ -> Ok { add_network; add_file_system = None }
+  let add_file_system =
+    match J.find "file_system" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Object _ as fs) ->
+        Result.map (fun f -> Some f) (fsp_of_json fs)
+    | Some _ -> Error "invalid type for `file_system`, expected a struct"
+  in
+  match (add_network, add_file_system) with
+  | Ok add_network, Ok add_file_system ->
+      Ok { add_network; add_file_system }
+  | Error e, _ | _, Error e -> Error e
 
 (* SandboxEnforcement (models.rs, snake_case) *)
 type sandbox_enforcement = Enforce_managed | Enforce_disabled | Enforce_external

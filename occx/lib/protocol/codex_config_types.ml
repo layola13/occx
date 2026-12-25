@@ -216,28 +216,46 @@ let collaboration_mode_to_json cm =
              ]) );
     ]
 
+(* Strict serde form (round 49 negative probes): Settings
+   model is a required string; the two Option fields may be
+   absent or null but a present wrong-typed value (or an
+   unknown reasoning effort) is an error, never silently
+   cleared. *)
 let collaboration_mode_of_json j =
   match (J.opt_string j "mode", J.find "settings" j) with
-  | Some m, Some settings -> (
+  | Some m, Some (J.Object _ as settings) -> (
       match mode_kind_of_string m with
       | Error e -> Error e
-      | Ok mode ->
+      | Ok mode -> (
           let effort =
             match J.find "reasoning_effort" settings with
-            | None | Some J.Null -> None
+            | None | Some J.Null -> Ok None
             | Some v -> (
-                match reasoning_effort_of_json v with Ok e -> Some e | Error _ -> None)
+                match reasoning_effort_of_json v with
+                | Ok e -> Ok (Some e)
+                | Error e -> Error e)
           in
-          Ok
-            {
-              mode;
-              settings =
-                {
-                  model = Option.value (J.opt_string settings "model") ~default:"";
-                  reasoning_effort = effort;
-                  developer_instructions = J.opt_string settings "developer_instructions";
-                };
-            })
+          let instructions =
+            match J.find "developer_instructions" settings with
+            | None | Some J.Null -> Ok None
+            | Some (J.String s) -> Ok (Some s)
+            | Some _ ->
+                Error
+                  "invalid type for `developer_instructions`, expected a                    string"
+          in
+          match (J.find "model" settings, effort, instructions) with
+          | Some (J.String model), Ok reasoning_effort,
+            Ok developer_instructions ->
+              Ok
+                { mode;
+                  settings =
+                    { model; reasoning_effort; developer_instructions } }
+          | _, Error e, _ | _, _, Error e -> Error e
+          | None, _, _ -> Error "missing field `model`"
+          | Some _, _, _ ->
+              Error "invalid type for `model`, expected a string"))
+  | Some _, Some _ ->
+      Error "invalid type for `settings`, expected a struct"
   | _ -> Error "collaboration_mode: missing mode/settings"
 
 (* --- GranularApprovalConfig + AskForApproval (protocol.rs) ---
@@ -325,12 +343,13 @@ let ask_for_approval_of_json = function
   | J.String "untrusted" -> Ok Unless_trusted
   | J.String ("on-request" | "on-failure") -> Ok On_request
   | J.String "never" -> Ok Never
-  | J.Object _ as j -> (
-      match J.find "granular" j with
-      | Some g ->
+  | J.Object fields as j -> (
+      (* externally tagged: exactly one variant key *)
+      match (fields, J.find "granular" j) with
+      | [ _ ], Some g ->
           Result.map (fun granular -> Granular granular)
             (granular_of_json_result g)
-      | None -> Error "ask_for_approval: unknown object shape")
+      | _ -> Error "ask_for_approval: unknown object shape")
   | _ -> Error "ask_for_approval: expected string or {granular:...}"
 
 (* --- NetworkAccess (protocol.rs, kebab-case, default restricted) --- *)
@@ -651,26 +670,46 @@ let web_search_tool_config_of_json j =
         | Error e -> Error e)
     | Some _ -> Error "context_size: expected string or null"
   in
-  match context_size with
-  | Error e -> Error e
-  | Ok wstc_context_size ->
-      Ok
-        {
-          wstc_context_size;
-          wstc_allowed_domains =
-            (match J.find "allowed_domains" j with
-             | Some (J.Array domains) ->
-                 Some
-                   (List.filter_map
-                      (function J.String s -> Some s | _ -> None)
-                      domains)
-             | _ -> None);
-          wstc_location =
-            (match J.find "location" j with
-             | Some (J.Object _ as location) ->
-                 Some (web_search_location_of_json location)
-             | _ -> None);
-        }
+  (* Strict serde form (round 49): allowed_domains is
+     Option<Vec<String>> and location Option<WebSearchLocation>
+     with Option<String> fields; a wrong-typed value or a
+     non-string element is an error, never dropped. *)
+  let allowed_domains =
+    match J.find "allowed_domains" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Array domains)
+      when List.for_all (fun d -> J.as_string d <> None) domains ->
+        Ok (Some (List.filter_map J.as_string domains))
+    | Some _ ->
+        Error "invalid type for `allowed_domains`, expected a sequence"
+  in
+  let location =
+    match J.find "location" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Object _ as loc) ->
+        let field name =
+          match J.find name loc with
+          | None | Some J.Null -> Ok ()
+          | Some (J.String _) -> Ok ()
+          | Some _ ->
+              Error
+                ("invalid type for `" ^ name ^ "`, expected a string")
+        in
+        (match
+           ( field "country", field "region", field "city",
+             field "timezone" )
+         with
+         | Ok (), Ok (), Ok (), Ok () ->
+             Ok (Some (web_search_location_of_json loc))
+         | Error e, _, _, _ | _, Error e, _, _ | _, _, Error e, _
+         | _, _, _, Error e ->
+             Error e)
+    | Some _ -> Error "invalid type for `location`, expected a struct"
+  in
+  match (context_size, allowed_domains, location) with
+  | Ok wstc_context_size, Ok wstc_allowed_domains, Ok wstc_location ->
+      Ok { wstc_context_size; wstc_allowed_domains; wstc_location }
+  | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e
 
 (* ModeKind TUI visibility: both kinds are visible, in
    Default-then-Plan order. *)

@@ -1,4 +1,4 @@
-(* Protocol round 48: correctness negative probes +
+(* Protocol rounds 48-49: correctness negative probes +
    wiring-reachability audit for constraint-shaped surface
    (permissions / sandbox / override parameters / protocol
    validation). Primary occurrence census is complete, so
@@ -127,7 +127,50 @@ let deny_glob p = entry (Models.Fs_glob_pattern p) Models.Access_deny
 
 let is_error = function Error _ -> true | Ok _ -> false
 
+(* Round 49: a probe that raises instead of returning
+   Error is a failed interception, not a pass. *)
+let is_error_safe f = try is_error (f ()) with _ -> false
+
 let obj fields = J.Object fields
+
+(* Round 49 fixtures: a fully valid exec-approval request
+   and apply-patch request, mutated one field at a time so
+   each probe violates exactly one constraint. *)
+let valid_exec_fields =
+  [
+    ("kind", J.String "human_command");
+    ("call_id", J.String "call-1");
+    ("turn_id", J.String "turn-1");
+    ("started_at_ms", J.Number "1000");
+    ("command", J.Array [ J.String "rm"; J.String "-rf" ]);
+    ("cwd", J.String "/work");
+    ("reason", J.Null);
+    ("parsed_cmd", J.Array []);
+  ]
+
+let valid_patch_fields =
+  [
+    ("call_id", J.String "call-1");
+    ("turn_id", J.String "turn-1");
+    ("started_at_ms", J.Number "1000");
+    ( "changes",
+      obj
+        [ ( "/work/a.txt",
+            obj
+              [ ("type", J.String "add");
+                ("content", J.String "hello") ] ) ] );
+    ("reason", J.Null);
+    ("grant_root", J.Null);
+  ]
+
+let replace_field fields key value =
+  obj
+    (List.map
+       (fun (k, v) -> if k = key then (k, value) else (k, v))
+       fields)
+
+let drop_field fields key =
+  obj (List.filter (fun (k, _) -> k <> key) fields)
 
 (* ---- adversarial probes: each must be intercepted ---- *)
 
@@ -399,6 +442,323 @@ let checks =
       && List.exists
            (fun (_, cls) -> cls = Gate_connected_round48)
            wiring_registry );
+    (* ---- round 49: extended constraint surface ---- *)
+    (* collaboration mode: ModeKind aliases are Default
+       upstream; Settings fields are strictly typed *)
+    ( "mode kind alias code is default not an error",
+      Cfg.mode_kind_of_string "code" = Ok Cfg.Mode_default
+      && Cfg.mode_kind_of_string "execute" = Ok Cfg.Mode_default );
+    ( "collaboration mode rejects non-string reasoning effort",
+      is_error_safe (fun () ->
+          Cfg.collaboration_mode_of_json
+            (obj
+               [ ("mode", J.String "plan");
+                 ( "settings",
+                   obj
+                     [ ("model", J.String "m");
+                       ("reasoning_effort", J.Number "7") ] ) ])) );
+    ( "collaboration mode rejects missing model",
+      is_error_safe (fun () ->
+          Cfg.collaboration_mode_of_json
+            (obj
+               [ ("mode", J.String "plan");
+                 ("settings", obj [ ("reasoning_effort", J.Null) ]) ])) );
+    ( "collaboration mode rejects non-string developer instructions",
+      is_error_safe (fun () ->
+          Cfg.collaboration_mode_of_json
+            (obj
+               [ ("mode", J.String "default");
+                 ( "settings",
+                   obj
+                     [ ("model", J.String "m");
+                       ("developer_instructions", J.Number "7") ] ) ])) );
+    ( "collaboration mode rejects non-object settings",
+      is_error_safe (fun () ->
+          Cfg.collaboration_mode_of_json
+            (obj [ ("mode", J.String "plan"); ("settings", J.String "m") ])) );
+    (* web search tool config: domains/location strictly
+       typed, a bad element is not dropped *)
+    ( "web search config rejects non-string allowed domain",
+      is_error
+        (Cfg.web_search_tool_config_of_json
+           (obj
+              [ ( "allowed_domains",
+                  J.Array [ J.String "example.com"; J.Number "7" ] ) ])) );
+    ( "web search config rejects non-array allowed domains",
+      is_error
+        (Cfg.web_search_tool_config_of_json
+           (obj [ ("allowed_domains", J.String "example.com") ])) );
+    ( "web search config rejects non-object location",
+      is_error
+        (Cfg.web_search_tool_config_of_json
+           (obj [ ("location", J.String "US") ])) );
+    ( "web search config rejects non-string location country",
+      is_error
+        (Cfg.web_search_tool_config_of_json
+           (obj
+              [ ( "location",
+                  obj [ ("country", J.Number "7") ] ) ])) );
+    (* externally tagged enums: exactly one variant key *)
+    ( "ask for approval rejects second variant key",
+      is_error
+        (Cfg.ask_for_approval_of_json
+           (obj
+              [ ( "granular",
+                  obj
+                    [ ("sandbox_approval", J.Bool true);
+                      ("rules", J.Bool true);
+                      ("mcp_elicitations", J.Bool true) ] );
+                ("never", J.Null) ])) );
+    ( "review decision rejects second variant key",
+      is_error
+        (Approvals.review_decision_of_json
+           (obj
+              [ ("denied", obj [ ("rejection", J.String "no") ]);
+                ( "approved_execpolicy_amendment",
+                  obj
+                    [ ( "proposed_execpolicy_amendment",
+                        J.Array [ J.String "rm" ] ) ] ) ])) );
+    (* approval payloads: required fields and nested
+       constraint objects are strict, never dropped *)
+    ( "network approval context requires host",
+      is_error_safe (fun () ->
+          Approvals.network_approval_context_of_json
+            (obj [ ("protocol", J.String "https") ])) );
+    ( "file change add requires content",
+      is_error_safe (fun () ->
+          Approvals.file_change_of_json
+            (obj [ ("type", J.String "add") ])) );
+    ( "file change update rejects non-string move path",
+      is_error_safe (fun () ->
+          Approvals.file_change_of_json
+            (obj
+               [ ("type", J.String "update");
+                 ("unified_diff", J.String "@@");
+                 ("move_path", J.Number "7") ])) );
+    ( "parsed command read requires path",
+      is_error_safe (fun () ->
+          Approvals.parsed_command_of_json
+            (obj
+               [ ("type", J.String "read");
+                 ("cmd", J.String "cat a");
+                 ("name", J.String "a") ])) );
+    ( "parsed command rejects non-string optional path",
+      is_error_safe (fun () ->
+          Approvals.parsed_command_of_json
+            (obj
+               [ ("type", J.String "list_files");
+                 ("cmd", J.String "ls");
+                 ("path", J.Number "7") ])) );
+    ( "exec approval rejects near-miss human kind",
+      is_error_safe (fun () ->
+          Approvals.exec_approval_request_of_json
+            (replace_field valid_exec_fields "kind"
+               (J.String "human_commandx"))) );
+    ( "exec approval rejects non-string command element",
+      is_error_safe (fun () ->
+          Approvals.exec_approval_request_of_json
+            (replace_field valid_exec_fields "command"
+               (J.Array [ J.String "rm"; J.Number "7" ]))) );
+    ( "exec approval requires command",
+      is_error_safe (fun () ->
+          Approvals.exec_approval_request_of_json
+            (drop_field valid_exec_fields "command")) );
+    ( "exec approval requires cwd",
+      is_error_safe (fun () ->
+          Approvals.exec_approval_request_of_json
+            (drop_field valid_exec_fields "cwd")) );
+    ( "exec approval rejects string started_at_ms",
+      is_error_safe (fun () ->
+          Approvals.exec_approval_request_of_json
+            (replace_field valid_exec_fields "started_at_ms"
+               (J.String "1000"))) );
+    ( "exec approval rejects invalid available decision element",
+      is_error_safe (fun () ->
+          Approvals.exec_approval_request_of_json
+            (obj
+               (valid_exec_fields
+               @ [ ( "available_decisions",
+                     J.Array [ J.String "approvedd" ] ) ]))) );
+    ( "exec approval rejects invalid network amendment element",
+      is_error_safe (fun () ->
+          Approvals.exec_approval_request_of_json
+            (obj
+               (valid_exec_fields
+               @ [ ( "proposed_network_policy_amendments",
+                     J.Array
+                       [ obj
+                           [ ("host", J.String "example.com");
+                             ("action", J.String "block") ] ] ) ]))) );
+    ( "exec approval rejects invalid execpolicy amendment",
+      is_error_safe (fun () ->
+          Approvals.exec_approval_request_of_json
+            (obj
+               (valid_exec_fields
+               @ [ ( "proposed_execpolicy_amendment",
+                     J.Array [ J.Number "7" ] ) ]))) );
+    ( "exec approval rejects invalid additional permissions",
+      is_error_safe (fun () ->
+          Approvals.exec_approval_request_of_json
+            (obj
+               (valid_exec_fields
+               @ [ ( "additional_permissions",
+                     obj [ ("network", J.String "enabled") ] ) ]))) );
+    ( "exec approval rejects non-string reason",
+      is_error_safe (fun () ->
+          Approvals.exec_approval_request_of_json
+            (replace_field valid_exec_fields "reason" (J.Number "7"))) );
+    ( "exec approval admits valid human command request",
+      match
+        Approvals.exec_approval_request_of_json (obj valid_exec_fields)
+      with
+      | Ok e -> e.Approvals.kind = Approvals.Approval_human_command
+      | Error _ -> false );
+    ( "apply patch rejects invalid change element",
+      is_error_safe (fun () ->
+          Approvals.apply_patch_approval_request_of_json
+            (replace_field valid_patch_fields "changes"
+               (obj
+                  [ ( "/work/a.txt",
+                      obj [ ("type", J.String "add") ] ) ]))) );
+    ( "apply patch requires changes",
+      is_error_safe (fun () ->
+          Approvals.apply_patch_approval_request_of_json
+            (drop_field valid_patch_fields "changes")) );
+    ( "apply patch rejects invalid environment cwd",
+      is_error_safe (fun () ->
+          Approvals.apply_patch_approval_request_of_json
+            (obj
+               (valid_patch_fields
+               @ [ ( "environment_cwd",
+                     obj [ ("path", J.String "relative/path") ] ) ]))) );
+    ( "apply patch rejects non-string grant root",
+      is_error_safe (fun () ->
+          Approvals.apply_patch_approval_request_of_json
+            (replace_field valid_patch_fields "grant_root" (J.Number "7"))) );
+    ( "registered path requires environment id",
+      is_error_safe (fun () ->
+          Approvals.registered_path_of_json
+            (obj [ ("path", J.String "/work") ])) );
+    (* permission profile wire: entries/depth/roots strict *)
+    ( "fs entry rejects unknown missing path behavior",
+      is_error
+        (Models.fs_entry_of_json
+           (obj
+              [ ( "path",
+                  obj
+                    [ ("type", J.String "path");
+                      ("path", J.String "/work") ] );
+                ("access", J.String "read");
+                ("missing_path_behavior", J.String "ignore") ])) );
+    ( "fs policy rejects non-array entries",
+      is_error
+        (Models.fs_policy_of_json
+           (obj
+              [ ("kind", J.String "restricted");
+                ("entries", J.String "/work") ])) );
+    ( "fs policy rejects negative glob scan depth",
+      is_error
+        (Models.fs_policy_of_json
+           (obj
+              [ ("kind", J.String "restricted");
+                ("entries", J.Array []);
+                ("glob_scan_max_depth", J.Number "-1") ])) );
+    ( "managed fs rejects non-array entries",
+      is_error
+        (Models.managed_fs_of_json
+           (obj
+              [ ("type", J.String "restricted");
+                ("entries", J.String "/work") ])) );
+    ( "managed fs rejects string glob scan depth",
+      is_error
+        (Models.managed_fs_of_json
+           (obj
+              [ ("type", J.String "restricted");
+                ("entries", J.Array []);
+                ("glob_scan_max_depth", J.String "3") ])) );
+    ( "file system permissions reject non-string legacy root",
+      is_error
+        (Models.fsp_of_json
+           (obj
+              [ ( "read",
+                  J.Array [ J.String "/work"; J.Number "7" ] ) ])) );
+    ( "file system permissions reject non-array entries",
+      is_error
+        (Models.fsp_of_json (obj [ ("entries", J.String "/work") ])) );
+    ( "additional profile rejects string network enabled",
+      is_error
+        (Models.additional_profile_of_json
+           (obj
+              [ ( "network",
+                  obj [ ("enabled", J.String "true") ] ) ])) );
+    ( "additional profile rejects non-object file system",
+      is_error
+        (Models.additional_profile_of_json
+           (obj [ ("file_system", J.String "/work") ])) );
+    ( "special path inherited metadata requires source",
+      is_error
+        (Models.special_path_of_json
+           (obj [ ("kind", J.String "inherited_metadata") ])) );
+    ( "special path rejects non-string project roots subpath",
+      is_error
+        (Models.special_path_of_json
+           (obj
+              [ ("kind", J.String "project_roots");
+                ("subpath", J.Number "7") ])) );
+    (* policy behaviour controls *)
+    ( "can_write deny entry overrides writable parent",
+      not
+        (Policy.can_write_local_path_with_cwd
+           (restricted [ write_path "/work"; deny_path "/work/secret" ])
+           "/work/secret/key" "/work") );
+    ( "read matcher deny path overrides readable parent",
+      match
+        Policy.local_read_path_matcher
+          (restricted [ read_path "/work"; deny_path "/work/secret" ])
+          "/work"
+      with
+      | Ok can_read ->
+          (not (can_read "/work/secret/key")) && can_read "/work/open"
+      | Error _ -> false );
+    ( "approved command gate widening still cannot write denied path",
+      let policy =
+        restricted [ write_path "/work"; deny_path "/work/secret" ]
+      in
+      let gated =
+        approved_command_gate ctx
+          ~required:(restricted [ deny_path "/work/secret" ])
+          policy
+      in
+      not
+        (Policy.can_write_local_path_with_cwd gated "/work/secret/key"
+           "/work") );
+    ( "intersect with read-only preserves deny entries",
+      match
+        Policy.intersect_with_read_only
+          (Policy.from_runtime_permissions
+             (restricted [ write_path "/work"; deny_path "/work/secret" ])
+             Models.Network_enabled)
+      with
+      | Some profile ->
+          List.exists
+            (fun (e : Models.file_system_sandbox_entry) ->
+              e.Models.entry_access = Models.Access_deny)
+            (Policy.profile_file_system_policy profile).Models.fs_entries
+      | None -> false );
+    ( "writable root read-only subpath prefix sibling stays writable",
+      Cfg.writable_root_is_path_writable
+        { Cfg.root = "/work";
+          read_only_subpaths = [ "/work/keep" ];
+          protected_entries = [];
+          protected_metadata_names = [] }
+        "/work/keep2/file"
+      && not
+           (Cfg.writable_root_is_path_writable
+              { Cfg.root = "/work";
+                read_only_subpaths = [ "/work/keep" ];
+                protected_entries = [];
+                protected_metadata_names = [] }
+              "/work/keep/file") );
   ]
 
 let check_count = List.length checks

@@ -9231,3 +9231,52 @@ passed" (+45 over round 47: 43 probes, probe count,
 binary-entry gate; first pre-fix run 2,508 ok / 11 FAIL,
 exactly the deviations above; runs CPU-starved by
 concurrent tracks, about eight minutes wall each).
+
+Round 49 (constraint negative probes extended; primary
+occurrence already 0, unchanged): 48 new adversarial
+probes (91 total) over collaboration-mode Settings,
+web-search tool config, externally-tagged variant keys
+(ask-for-approval / review-decision second key),
+approval payloads (network context, file change, parsed
+command, exec-approval request, apply-patch request,
+registered path) and permission-profile wire (fs entry
+missing-path behavior, fs policy / managed fs / file
+system permissions entries+depth+legacy roots, additional
+profile, special paths), plus policy controls (deny
+overrides writable/readable parent, approved-command
+gate widening still cannot write a denied path, intersect
+preserves deny, read-only-subpath prefix sibling). First
+run: 2,526 ok / 42 FAIL (40 probes + one probe whose
+assumption was wrong -- approved widening is legitimate,
+the invariant is the deny survives -- + count pin), all
+40 real deviations fail-open and fixed this round:
+(1) collaboration mode silently cleared a wrong-typed
+reasoning effort / developer instructions and defaulted
+a missing model; (2) web-search config dropped
+non-string allowed domains and wrong-typed location;
+(3) externally-tagged enums accepted a second variant
+key; (4) approval codecs raised exceptions instead of
+Error (network context host, file-change content) or
+dropped invalid nested constraint objects -- notably an
+unknown exec-approval kind degraded to command, so a
+near-miss human_command lost its fresh-human-decision
+requirement, and invalid amendments/decisions/additional
+permissions vanished; (5) permission wire silently
+ignored unknown missing_path_behavior, non-array entries,
+negative/string glob depth, non-string legacy roots and
+wrong-typed additional-profile fields. All now strict
+serde-form errors; valid-shape controls pass. ococ
+overlap registered only; nothing reused.
+
+Selftest round 49: TMPDIR=~/workspace/.tmp-cache/
+protocol49 dune build -j 2 --build-dir
+~/workspace/.tmp-cache/protocol49/build occx/lib/
+protocol/codex_protocol_selfcheck.exe clean; full
+protocol selfcheck: 2,568 ok, 0 FAIL, "all self-checks
+passed" (+48 over round 48's 2,520; intermediate runs
+2,566 ok / 2 FAIL and 2,567 ok / 1 FAIL were a probe
+using "ultra" -- a valid open-string reasoning effort --
+and the probe-count pin, both corrected; runs
+CPU-starved by concurrent tracks, about eight minutes
+wall each, one run lost to a runtime restart and rerun).
+Remaining primary body occurrences 0 (unchanged).
