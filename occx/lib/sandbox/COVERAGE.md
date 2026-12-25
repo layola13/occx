@@ -8706,3 +8706,74 @@ green; selftest 545 checks, all pass (540 + 5 new round-70
 checks), interception probes 319/319 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 71: seatbelt profile boundary (2026-12-26)
+
+Census at 6a82f72e vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+seatbelt profile boundary algebra under upstream names in
+codex_seatbelt_profile_boundary_semantics.ml (semantic name):
+52 bodies -- socket/proxy/normalize 12, network policy 8,
+writable root 8, access policy 8, glob policy 8,
+assembly/daemon/scratch/credential 8.  52 negative/constraint
+probes, all pass, cross-checking all three production copies
+(Codex_seatbelt_windows assembly,
+Codex_seatbelt_terminal_semantics, Codex_platform_exec);
+platform_verified = false.  Upstream allowances kept exactly,
+never tightened: top-level macOS aliases stay compatible, a
+missing writable root grants subpath creation, allow-all unix
+sockets grant bind/outbound without parameters, and full-disk
+write skips the daemon and fcntl denies.
+
+Production fail-open deviations fixed: (1)
+Codex_platform_exec.seatbelt_nested_symlink_component measured
+symlink depth from the leaf, so a symlink at /a/b under
+writable root /a/b/c was missed while the top-level alias /a
+was flagged; depth is now the ancestor's own component count
+(upstream parent().and_then(parent)).  (2)
+Codex_platform_exec.seatbelt_daemon_protection_policy
+interpolated the directory into SBPL quotes unescaped, so a
+quote or backslash broke out of the string literal; it now
+JSON-quotes like serde_json::to_string.  (3) The
+Codex_seatbelt_windows assembly silently omitted the daemon
+protection section when no directory was supplied; upstream
+always resolves the directory or propagates the error, so a
+missing directory is now a preparation error.  (4)
+strip_prefix_path in both seatbelt copies sliced by string
+length, so /a//b under /a stripped to "/b" and /a/b under /a/
+stripped to ""; nested-grant exclusions and metadata names
+rebased onto those spellings never matched the real paths.
+Stripping is component-wise now, and the terminal copy's
+starts_with is component-wise too.  (5) ancestors_of kept the
+trailing-slash leaf spelling, so lstat on /a/b/ followed a
+leaf symlink to its target and the nested-symlink check saw a
+directory; ancestors yield the trimmed leaf and parent_of
+ignores trailing separators.  (6) join_path invented
+dir ^ "/" ^ name for absolute names; Path::join replaces dir
+entirely.  (7) Protected ancestor/entry parameters sorted by
+raw string instead of BTreeSet<PathBuf> component order, and
+platform-exec unreadable-glob variants were not in BTreeSet
+order.
+
+Negative interception probes expanded 319 to 335 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host):
+seatbelt-profile shaped attempts -- SBPL allow text and -D
+parameter spellings in the environment, fallocate, split,
+install -D, cp --reflink, hardlink, python os.replace,
+os.symlink and os.chmod, mkdir -p, chmod -R, touch -d, tee
+append and dd conv=notrunc into .git/.agents/.codex/.aws,
+read-only fallocate -- on top of the round-49..70 three
+hundred nineteen.  All 335 blocked in this VM under the
+labelled proc-omitted variant; environment-unavailable stays
+an explicit skip, never a pass, and platform_verified stays
+false.  ococ overlap registered only: ococ has no seatbelt
+profile builder to reuse.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox71 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r71 selftest exe
+green; selftest 550 checks, all pass (545 + 5 new round-71
+checks), interception probes 335/335 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

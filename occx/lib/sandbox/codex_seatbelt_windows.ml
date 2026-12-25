@@ -446,22 +446,47 @@ let starts_with path prefix =
   Codex_sandbox_policy.path_starts_with path prefix
 
 let parent_of path =
-  match String.rindex_opt path '/' with
+  (* Path::parent ignores trailing separators: parent of
+     /a/b/ is /a, never /a/b itself. *)
+  let trimmed =
+    let rec strip s =
+      if String.length s > 1 && s.[String.length s - 1] = '/' then
+        strip (String.sub s 0 (String.length s - 1))
+      else s
+    in
+    strip path
+  in
+  match String.rindex_opt trimmed '/' with
   | None -> None
-  | Some 0 -> if path = "/" then None else Some "/"
-  | Some i -> Some (String.sub path 0 i)
+  | Some 0 -> if trimmed = "/" then None else Some "/"
+  | Some i -> Some (String.sub trimmed 0 i)
 
 let ancestors_of path =
+  (* Path::ancestors yields the trimmed leaf: /a/b/ has
+     ancestors /a/b, /a, / -- the trailing-slash spelling
+     would make lstat follow a leaf symlink to its target. *)
+  let trimmed =
+    let rec strip s =
+      if String.length s > 1 && s.[String.length s - 1] = '/' then
+        strip (String.sub s 0 (String.length s - 1))
+      else s
+    in
+    strip path
+  in
   let rec go acc p =
     let acc = p :: acc in
     match parent_of p with None -> acc | Some parent -> go acc parent
   in
-  List.rev (go [] path)
+  List.rev (go [] trimmed)
 
 let join_path dir name =
-  if name = "" then dir
+  (* Path::join: an absolute name replaces dir entirely;
+     joining onto the empty path yields name unchanged. *)
+  if is_absolute name then name
+  else if name = "" then dir
   else if dir = "/" then "/" ^ name
   else if dir = "" then name
+  else if dir.[String.length dir - 1] = '/' then dir ^ name
   else dir ^ "/" ^ name
 
 (* absolutize::normalize_path: drop CurDir, pop on ParentDir
@@ -483,14 +508,21 @@ let absolutize_lexical path =
 
 (* Path::strip_prefix: relative remainder, "" for equal paths. *)
 let strip_prefix_path path prefix =
+  (* Component-wise remainder: spellings such as /a//b under
+     /a or /a/b under /a/ strip to "b", never "/b" or "". *)
   if not (starts_with path prefix) then None
-  else if path = prefix then Some ""
-  else if prefix = "/" then
-    Some (String.sub path 1 (String.length path - 1))
   else
-    Some
-      (String.sub path (String.length prefix + 1)
-         (String.length path - String.length prefix - 1))
+    let components p =
+      String.split_on_char '/' p
+      |> List.filter (fun part -> part <> "" && part <> ".")
+    in
+    let rec drop parts prefix =
+      match (parts, prefix) with
+      | rest, [] -> rest
+      | _ :: rest, _ :: prefix -> drop rest prefix
+      | [], _ :: _ -> []
+    in
+    Some (String.concat "/" (drop (components path) (components prefix)))
 
 (* BTreeSet<PathBuf> order: component-wise lexicographic. *)
 let compare_path_components a b =
@@ -1495,7 +1527,7 @@ let create_seatbelt_command_args_with_profile params profile
                            Printf.sprintf "PROTECTED_ANCESTOR_%d" index;
                          path
                        })
-                     (List.sort_uniq String.compare
+                     (List.sort_uniq compare_path_components
                         !protected_ancestors))
               in
               let proxy =
@@ -1543,7 +1575,15 @@ let create_seatbelt_command_args_with_profile params profile
                           add policy;
                           Ok ()
                       | Error e -> Error e)
-                  | None, None -> Ok ()
+                  | None, None ->
+                      (* Upstream always resolves the daemon
+                         directory or propagates the error;
+                         omitting the protection section would
+                         reopen the app-server RPC transport. *)
+                      Error
+                        (File_system
+                           "cannot resolve shared daemon socket \
+                            directory")
               in
               (match daemon_result with
                | Error e -> Error e
@@ -1575,7 +1615,8 @@ let create_seatbelt_command_args_with_profile params profile
                        protected_ancestor_params :=
                          !protected_ancestor_params
                          @ [ { name; path } ])
-                     (List.sort_uniq String.compare !protected_entries);
+                     (List.sort_uniq compare_path_components
+                        !protected_entries);
                    (* These fcntls mutate files through read-only
                       descriptors, bypassing file-write* and
                       file-ioctl. F_MAKECOMPRESSED = 80,

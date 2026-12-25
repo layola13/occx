@@ -129,12 +129,21 @@ let components path =
 (* Path::starts_with is component-wise; "/" prefixes every
    absolute path. *)
 let starts_with path prefix =
-  if prefix = "/" then is_absolute path
-  else
-    let lp = String.length prefix in
-    String.length path >= lp
-    && String.sub path 0 lp = prefix
-    && (String.length path = lp || path.[lp] = '/')
+  (* Component-wise: /a/b starts with /a/ and /a/./, and
+     /a/../b starts with /a (ParentDir stays literal). *)
+  let parts p =
+    String.split_on_char '/' p
+    |> List.filter (fun part -> part <> "" && part <> ".")
+  in
+  is_absolute path = is_absolute prefix
+  &&
+  let rec go parts prefix =
+    match (parts, prefix) with
+    | _, [] -> true
+    | [], _ :: _ -> false
+    | part :: parts, pre :: prefix -> part = pre && go parts prefix
+  in
+  go (parts path) (parts prefix)
 
 let parent_of path =
   let trimmed =
@@ -151,22 +160,38 @@ let parent_of path =
   | Some i -> Some (String.sub trimmed 0 i)
 
 let ancestors_of path =
+  (* Path::ancestors yields the trimmed leaf: /a/b/ has
+     ancestors /a/b, /a, / -- the trailing-slash spelling
+     would make lstat follow a leaf symlink to its target. *)
+  let trimmed =
+    let rec strip s =
+      if String.length s > 1 && s.[String.length s - 1] = '/' then
+        strip (String.sub s 0 (String.length s - 1))
+      else s
+    in
+    strip path
+  in
   let rec go acc p =
     let acc = p :: acc in
     match parent_of p with None -> acc | Some parent -> go acc parent
   in
-  List.rev (go [] path)
+  List.rev (go [] trimmed)
 
 (* Path::strip_prefix: relative remainder, "" for equal paths. *)
 let strip_prefix_path path prefix =
   if not (starts_with path prefix) then None
-  else if path = prefix then Some ""
-  else if prefix = "/" then
-    Some (String.sub path 1 (String.length path - 1))
   else
-    Some
-      (String.sub path (String.length prefix + 1)
-         (String.length path - String.length prefix - 1))
+    let parts p =
+      String.split_on_char '/' p
+      |> List.filter (fun part -> part <> "" && part <> ".")
+    in
+    let rec drop parts prefix =
+      match (parts, prefix) with
+      | rest, [] -> rest
+      | _ :: rest, _ :: prefix -> drop rest prefix
+      | [], _ :: _ -> []
+    in
+    Some (String.concat "/" (drop (parts path) (parts prefix)))
 
 (* PathBuf::join / join_literal over a relative suffix. *)
 let join_literal base suffix =

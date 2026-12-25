@@ -270,14 +270,19 @@ let seatbelt_network_policy ~network_enabled ~enforce_managed_network
    ancestor chain has a grandparent is user-controlled and
    rejected. [ancestors] is (path, is_symlink) leaf-first. *)
 let seatbelt_nested_symlink_component ancestors =
-  let rec go depth = function
-    | [] -> None
-    | (path, is_symlink) :: rest ->
-        (* ancestor.parent().and_then(parent) is Some iff the
-           ancestor is at least two levels below root. *)
-        if is_symlink && depth >= 2 then Some path else go (depth + 1) rest
+  (* ancestor.parent().and_then(parent) is Some iff the
+     ancestor itself is at least two components below root
+     (/a/b qualifies, the top-level alias /tmp does not);
+     depth is measured from the root, never from the leaf. *)
+  let components path =
+    String.split_on_char '/' path
+    |> List.filter (fun part -> part <> "" && part <> ".")
+    |> List.length
   in
-  go 0 ancestors
+  List.find_map
+    (fun (path, is_symlink) ->
+      if is_symlink && components path >= 2 then Some path else None)
+    ancestors
 
 let seatbelt_symlinked_writable_root_error ~root ~symlink =
   Printf.sprintf
@@ -607,10 +612,11 @@ let seatbelt_unreadable_glob_policy ~patterns ~canonical_twins =
   List.iter
     (fun pattern ->
       let variants =
-        pattern
-        :: (match List.assoc_opt pattern canonical_twins with
-            | Some twin when twin <> pattern -> [ twin ]
-            | _ -> [])
+        List.sort_uniq String.compare
+          (pattern
+          :: (match List.assoc_opt pattern canonical_twins with
+              | Some twin when twin <> pattern -> [ twin ]
+              | _ -> []))
       in
       List.iter
         (fun variant ->
@@ -688,7 +694,27 @@ let seatbelt_glob_static_prefix_end pattern =
    ancestor directory. Emitted after all grants whenever the
    policy lacks full-disk write. *)
 let seatbelt_daemon_protection_policy ~directory =
-  let quoted s = Printf.sprintf "\"%s\"" s in
+  (* serde_json::to_string quoting: a quote, backslash or
+     control byte in the directory must not break out of the
+     SBPL string literal. *)
+  let quoted s =
+    let buf = Buffer.create (String.length s + 2) in
+    Buffer.add_char buf '"';
+    String.iter
+      (fun c ->
+        match c with
+        | '"' -> Buffer.add_string buf "\\\""
+        | '\\' -> Buffer.add_string buf "\\\\"
+        | '\n' -> Buffer.add_string buf "\\n"
+        | '\r' -> Buffer.add_string buf "\\r"
+        | '\t' -> Buffer.add_string buf "\\t"
+        | c when Char.code c < 0x20 ->
+            Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c))
+        | c -> Buffer.add_char buf c)
+      s;
+    Buffer.add_char buf '"';
+    Buffer.contents buf
+  in
   let head =
     Printf.sprintf
       "(deny file-read* file-write* (literal %s) (subpath %s))\n\

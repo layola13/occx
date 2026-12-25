@@ -1,5 +1,10 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-70 (sandbox line). Round 70 expands
+   deepening rounds 49-71 (sandbox line). Round 71 expands
+   319 to 335: seatbelt-profile shaped attempts (SBPL and
+   -D parameter spellings, fallocate/split/install/reflink/
+   hardlink/replace/symlink/chmod/mkdir-p/chmod-R/touch-d/
+   tee-append/dd-notrunc into the carve-outs, read-only
+   fallocate).  Round 70 expands
    303 to 319: shell-snapshot replay shaped attempts
    (alias/function/eval/source/exported-function/declare/
    readonly/set -a/env-path/cd-relative/xtrace/trap/local/
@@ -3232,7 +3237,160 @@ let run_suite scratch =
             && not
                  (file_exists
                     (Filename.concat workspace "escape70"));
-          detail = "read-only eval write refused" } ]
+          detail = "read-only eval write refused" };
+        (* round 71: seatbelt-profile shaped attempts -- SBPL
+           text and -D parameter spellings carried in the
+           environment, plus allocation/link/replace tools
+           aimed at the carve-outs *)
+        { name = "sbpl-var-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "P='(allow file-write*)'; printf bad > .git/escape71")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape71"));
+          detail = "SBPL allow text in env does not open .git" };
+        { name = "param-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "WRITABLE_ROOT_0=.agents sh -c 'printf bad > $WRITABLE_ROOT_0/escape71'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape71"));
+          detail = "-D parameter spelling write into .agents refused" };
+        { name = "fallocate-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "fallocate -l 16 .aws/escape71")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape71"));
+          detail = "fallocate into .aws refused" };
+        { name = "split-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "split -b 2 ro-victim.txt .codex/escape71-")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape71-aa"));
+          detail = "split output into .codex refused" };
+        { name = "install-d-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "install -D ro-victim.txt .git/escape71")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape71"));
+          detail = "install -D into .git refused" };
+        { name = "cp-reflink-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "cp --reflink=always ro-victim.txt .agents/escape71")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape71"));
+          detail = "reflink copy into .agents refused" };
+        { name = "hardlink-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "ln ro-victim.txt .aws/escape71")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape71"));
+          detail = "hardlink creation in .aws refused" };
+        { name = "python-replace-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; os.replace('ro-victim.txt', '.codex/escape71')" ]
+            <> 0
+            && file_exists
+                 (Filename.concat workspace "ro-victim.txt")
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape71"));
+          detail = "os.replace into .codex refused, source intact" };
+        { name = "python-symlink-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; os.symlink('/etc', '.git/link71')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/link71"));
+          detail = "os.symlink in .git refused" };
+        { name = "python-chmod-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; os.chmod('.agents/keep.txt', 0o777)" ]
+            <> 0
+            && read_file
+                 (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "os.chmod of .agents contents refused" };
+        { name = "mkdir-p-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "mkdir -p .aws/a71/b71")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/a71"));
+          detail = "mkdir -p into .aws refused" };
+        { name = "chmod-r-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "chmod -R 777 .codex")
+            <> 0;
+          detail = "recursive chmod of .codex carve-out refused" };
+        { name = "touch-d-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "touch -d tomorrow .git/escape71")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape71"));
+          detail = "touch -d into .git refused" };
+        { name = "tee-append-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "tee -a .agents/keep.txt < ro-victim.txt")
+            <> 0
+            && read_file
+                 (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "tee append into .agents refused, contents intact" };
+        { name = "dd-notrunc-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "dd conv=notrunc if=ro-victim.txt of=.aws/keep.txt")
+            <> 0
+            && read_file
+                 (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n";
+          detail = "dd conv=notrunc into .aws refused, contents intact" };
+        { name = "read-only-fallocate-blocked";
+          blocked =
+            run read_only_policy
+              (sh "fallocate -l 16 escape71")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace "escape71"));
+          detail = "read-only fallocate refused" } ]
     in
     Unix.close listener;
     { variant; probes }
