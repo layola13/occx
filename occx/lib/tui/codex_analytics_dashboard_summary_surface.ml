@@ -246,8 +246,16 @@ let summary_lines input =
   else
     let lines = ref [] in
     let push l = lines := !lines @ [ l ] in
+    (* Rust str::trim (Unicode White_Space), not OCaml
+       String.trim (ASCII only): summary_panel.rs filters
+       and renders identity.display_name / username after
+       .trim(). *)
     let non_blank = function
-      | Some s when String.trim s <> "" -> Some (String.trim s)
+      | Some s
+        when Codex_markdown_table_render.trim_whitespace s
+             <> "" ->
+          Some
+            (Codex_markdown_table_render.trim_whitespace s)
       | _ -> None
     in
     (match non_blank input.sm_display_name with

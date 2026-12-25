@@ -7790,3 +7790,59 @@ upstream.  selftest +1 check (attribute markdown
 render startup draft surface; 614 checks ok).  ococ
 overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Attribute-occurrence round seventeen (tui line, 2026-12-25)
+
+Completeness deepening round fifty-five.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+fifty-four's startup_draft_tests.rs:700 #[tokio::test]
+(startup_draft_tests.rs:730 #[test] ..
+transcript_view/copy_mode_tests.rs:27 #[test]; test
+432, tokio::test 88, cfg 125, path 52, derive 1,
+serial 1, cfg_attr 1) in
+codex_attribute_startup_draft_to_copy_mode_surface
+(934 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  The chunk
+exhausts the markdown_render_to_table_detect residual
+module (339 -> 0, kept empty so the census table keeps
+its shape) and takes the first 361 entries of the
+table_detect_to_ui_tree_tests module (1,119 -> 758).
+It pins the 520 harness fn names
+(startup_draft_allows_local_editor_shortcuts_without_startup_actions
+.. navigate_copy_resize_and_exit), the 13 tokio
+runtime arguments (all start_paused), the cfg census
+(111 cfg(test) of which 16 inner #![cfg(test)], plus
+unix 10, all(test, unix) 3 and the windows AltGr
+gate), the 52 path redirects (the startup, status,
+statusline, streaming, style, summary-shimmer,
+system-sleep, task-mentions, terminal-capabilities,
+theme-picker, thread, tool-output, tooltips and
+transcript-view test-module tables, ending at the
+copy-mode tests), the single keyless #[serial] (the
+WezTerm ambient-pet kitty-graphics image test), the
+single derive trait list (Debug, on the
+statusline-provider discovery-tests Call enum) and
+the single cfg_attr gate (the test-gated
+allow(dead_code) on the terminal-probe imp module).
+Attribute residual 1,727 -> 1,027 of 11,877 (10,850
+embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+0/0/0/0/0/0/758/269; the residual serial head is
+exhausted).
+
+Production deviation fixed:
+Codex_analytics_dashboard_summary_surface.summary_lines
+trimmed the identity display name and username with
+OCaml String.trim (ASCII whitespace only) -- it now
+follows analytics/summary_panel.rs summary_lines,
+where Rust str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) decides
+the non-blank filter and the rendered text, so an
+NBSP-only identity name is dropped and NBSP /
+ideographic-space padding around a username is
+removed exactly as upstream.  selftest +1 check
+(attribute startup draft copy mode surface; 615
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
