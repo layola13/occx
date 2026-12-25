@@ -119,6 +119,46 @@ let release_flock holder =
 let max_batch_rows = 128
 let max_batch_bytes = 64 * 1024
 
+(* u64 carried as int64 bits: serde ts / usize fields accept the
+   full unsigned range, so decimal parsing/rendering is unsigned
+   (a signed Int64 parse rejected ts above i64::MAX upstream
+   accepts, and signed rendering printed it negative). *)
+let u64_of_decimal raw =
+  let n = String.length raw in
+  if n = 0 || (n > 1 && raw.[0] = '0') then None
+  else
+    let rec go i acc =
+      if i = n then Some acc
+      else
+        let c = raw.[i] in
+        if c < '0' || c > '9' then None
+        else
+          let digit = Int64.of_int (Char.code c - Char.code '0') in
+          (* acc * 10 + digit <= u64::MAX, checked unsigned *)
+          if Int64.unsigned_compare acc 1844674407370955161L > 0
+             || (Int64.unsigned_compare acc 1844674407370955161L = 0
+                 && digit > 5L)
+          then None
+          else go (i + 1) Int64.(add (mul acc 10L) digit)
+    in
+    go 0 0L
+
+let u64_to_decimal value =
+  if value = 0L then "0"
+  else
+    let buf = Buffer.create 20 in
+    let rec go v =
+      if v <> 0L then begin
+        go (Int64.unsigned_div v 10L);
+        Buffer.add_char buf
+          (Char.chr
+             (Char.code '0'
+              + Int64.to_int (Int64.unsigned_rem v 10L)))
+      end
+    in
+    go value;
+    Buffer.contents buf
+
 (* ---------- config shapes (config/src/types.rs) ---------- *)
 
 (* HistoryPersistence, serde rename_all = "kebab-case",
@@ -149,29 +189,47 @@ let history_settings_default =
   { settings_persistence = Save_all; settings_max_bytes = None }
 
 let history_settings_of_json json =
+  (* serde History: #[serde(default)] only -- unknown fields are
+     ignored by Deserialize (deny_unknown_fields is schemars-only
+     upstream), duplicate known fields are rejected by the derive,
+     persistence must be a kebab-case string, max_bytes null or a
+     usize. *)
   match json with
   | J.Obj fields ->
-      let rec go persistence max_bytes = function
+      let rec go persistence max_bytes seen_p seen_m = function
         | [] ->
             Some
               {
                 settings_persistence = persistence;
                 settings_max_bytes = max_bytes;
               }
-        | ("persistence", J.Str value) :: rest -> begin
-            match history_persistence_of_string value with
-            | Some parsed -> go parsed max_bytes rest
-            | None -> None
-          end
-        | ("max_bytes", J.Null) :: rest -> go persistence None rest
+        | ("persistence", J.Str value) :: rest ->
+            if seen_p then None
+            else begin
+              match history_persistence_of_string value with
+              | Some parsed -> go parsed max_bytes true seen_m rest
+              | None -> None
+            end
+        | ("persistence", _) :: _ -> None
+        | ("max_bytes", J.Null) :: rest ->
+            if seen_m then None
+            else go persistence None seen_p true rest
         | ("max_bytes", J.Num raw) :: rest -> begin
-            match int_of_string_opt raw with
-            | Some value when value >= 0 -> go persistence (Some value) rest
-            | _ -> None
+            if seen_m then None
+            else
+              match u64_of_decimal raw with
+              | Some value
+                when Int64.unsigned_compare value
+                       (Int64.of_int max_int)
+                     <= 0 ->
+                  go persistence (Some (Int64.to_int value)) seen_p true
+                    rest
+              | _ -> None
           end
-        | _ :: _ -> None
+        | ("max_bytes", _) :: _ -> None
+        | _ :: rest -> go persistence max_bytes seen_p seen_m rest
       in
-      go Save_all None fields
+      go Save_all None false false fields
   | _ -> None
 
 let history_settings_to_json settings =
@@ -219,7 +277,7 @@ let history_entry_to_json entry =
   J.Obj
     [
       ("session_id", J.Str entry.session_id);
-      ("ts", J.int64 entry.ts);
+      ("ts", J.Num (u64_to_decimal entry.ts));
       ("text", J.Str entry.text);
     ]
 
@@ -247,9 +305,9 @@ let history_entry_of_json json =
         | ("ts", J.Num raw) :: rest -> begin
             if ts <> None then None
             else
-              match Int64.of_string_opt raw with
-              | Some value when value >= 0L -> go session_id (Some value) text rest
-              | _ -> None
+              match u64_of_decimal raw with
+              | Some value -> go session_id (Some value) text rest
+              | None -> None
           end
         | ("ts", _) :: _ -> None
         | ("text", J.Str value) :: rest ->
@@ -266,9 +324,9 @@ let history_entry_of_string raw =
   | Error _ -> None
 
 let history_entry_debug entry =
-  Printf.sprintf "HistoryEntry { session_id: %s, ts: %Ld, text: %s }"
+  Printf.sprintf "HistoryEntry { session_id: %s, ts: %s, text: %s }"
     (J.to_string (J.Str entry.session_id))
-    entry.ts
+    (u64_to_decimal entry.ts)
     (J.to_string (J.Str entry.text))
 
 (* ---------- small filesystem helpers ---------- *)
@@ -380,34 +438,49 @@ let line_lengths_of_contents contents =
 
 let enforce_history_limit_contents contents max_bytes =
   match max_bytes with
-  | None -> None
-  | Some 0 -> None
-  | Some max_bytes when max_bytes < 0 -> None
+  | None -> Ok None
+  | Some 0 -> Ok None
+  | Some max_bytes when max_bytes < 0 -> Ok None
   | Some max_bytes ->
       let current_len = String.length contents in
-      if current_len <= max_bytes then None
+      if current_len <= max_bytes then Ok None
       else
+        (* BufRead::read_line validates UTF-8 per line and the
+           error propagates before any rewrite; the append that
+           triggered trimming is already written and flushed. *)
         let lengths = line_lengths_of_contents contents in
-        begin match lengths with
-        | [] -> None
-        | _ ->
-            let last_index = List.length lengths - 1 in
-            let newest_len = List.nth lengths last_index in
-            let target = trim_target_bytes max_bytes newest_len in
-            let rec drop remaining drop_bytes index = function
-              | [] -> (remaining, drop_bytes)
-              | _ when index >= last_index -> (remaining, drop_bytes)
-              | line_len :: rest ->
-                  if remaining > target then
-                    drop (remaining - line_len) (drop_bytes + line_len)
-                      (index + 1) rest
-                  else (remaining, drop_bytes)
-            in
-            let _remaining, drop_bytes = drop current_len 0 0 lengths in
-            if drop_bytes = 0 then None
-            else
-              Some
-                (String.sub contents drop_bytes (current_len - drop_bytes))
+        let rec lines_utf8 start = function
+          | [] -> true
+          | len :: rest ->
+              Codex_encoding_utilities.utf8_is_valid
+                (String.sub contents start len)
+              && lines_utf8 (start + len) rest
+        in
+        if not (lines_utf8 0 lengths) then
+          Error "stream did not contain valid UTF-8"
+        else begin
+          match lengths with
+          | [] -> Ok None
+          | _ ->
+              let last_index = List.length lengths - 1 in
+              let newest_len = List.nth lengths last_index in
+              let target = trim_target_bytes max_bytes newest_len in
+              let rec drop remaining drop_bytes index = function
+                | [] -> (remaining, drop_bytes)
+                | _ when index >= last_index -> (remaining, drop_bytes)
+                | line_len :: rest ->
+                    if remaining > target then
+                      drop (remaining - line_len) (drop_bytes + line_len)
+                        (index + 1) rest
+                    else (remaining, drop_bytes)
+              in
+              let _remaining, drop_bytes = drop current_len 0 0 lengths in
+              if drop_bytes = 0 then Ok None
+              else
+                Ok
+                  (Some
+                     (String.sub contents drop_bytes
+                        (current_len - drop_bytes)))
         end
 
 let enforce_history_limit fd max_bytes =
@@ -421,8 +494,9 @@ let enforce_history_limit fd max_bytes =
         ignore (Unix.lseek fd 0 Unix.SEEK_SET);
         let contents = read_all_fd fd in
         match enforce_history_limit_contents contents max_bytes with
-        | None -> ()
-        | Some tail ->
+        | Error message -> failwith message
+        | Ok None -> ()
+        | Ok (Some tail) ->
             Unix.ftruncate fd 0;
             ignore (Unix.lseek fd 0 Unix.SEEK_SET);
             write_all_fd fd tail
@@ -499,6 +573,7 @@ let append_entry_at text conversation_id ts config =
                       | () -> Ok Appended
                       | exception Unix.Unix_error (error, _, _) ->
                           Error (Unix.error_message error)
+                      | exception Failure message -> Error message
                     in
                     release ();
                     result
@@ -545,13 +620,28 @@ let append_entry_at text conversation_id ts config =
 let append_entry text conversation_id config =
   match config.persistence with
   | Persistence_none -> Ok Skipped_no_persistence
-  | Save_all ->
-      let now = Unix.gettimeofday () in
-      if now < 0.0 then
-        Error
-          (Printf.sprintf "system clock before Unix epoch: %f seconds" now)
-      else
-        append_entry_at text conversation_id (Int64.of_float now) config
+  | Save_all -> begin
+      (* Upstream order: parent directory creation first, then
+         the clock; a clock failure therefore still creates the
+         parent but never the history file. *)
+      let path = history_filepath config in
+      let parent_result =
+        match parent_dir path with
+        | Some parent -> create_dir_all parent
+        | None -> Ok ()
+      in
+      match parent_result with
+      | Error _ as error -> error
+      | Ok () ->
+          let now = Unix.gettimeofday () in
+          if now < 0.0 then
+            Error
+              "system clock before Unix epoch: system time before \
+               Unix epoch"
+          else
+            append_entry_at text conversation_id (Int64.of_float now)
+              config
+    end
 
 (* ---------- history_metadata ---------- *)
 
@@ -609,9 +699,19 @@ let lines_of_contents contents =
   go 0 []
 
 let lookup_in_contents contents offset =
-  match List.nth_opt (lines_of_contents contents) offset with
-  | None -> None
-  | Some line -> history_entry_of_string line
+  (* BufRead::lines read_line-validates UTF-8 on every line it
+     yields, so an invalid line at or before offset aborts the
+     lookup even when the target row itself is well-formed;
+     lines after offset are never read. *)
+  let lines = lines_of_contents contents in
+  let rec go index = function
+    | [] -> None
+    | line :: rest ->
+        if not (Codex_encoding_utilities.utf8_is_valid line) then None
+        else if index = offset then history_entry_of_string line
+        else go (index + 1) rest
+  in
+  if offset < 0 then None else go 0 lines
 
 (* Shared-lock retry loop shared by lookup and lookup_batch.
    Returns the lock verdict wording per caller. *)
@@ -1025,8 +1125,13 @@ let message_history_checks =
     ( "settings default persistence",
       history_settings_of_json (J.Obj [])
       = Some history_settings_default );
-    ( "settings reject unknown field",
-      history_settings_of_json (J.Obj [ ("bogus", J.int 1) ]) = None );
+    ( "settings ignore unknown field serde",
+      history_settings_of_json (J.Obj [ ("bogus", J.int 1) ])
+      = Some history_settings_default
+      && history_settings_of_json
+           (J.Obj
+              [ ("max_bytes", J.int 5); ("max_bytes", J.int 6) ])
+         = None );
     ( "append plan skipped when persistence none",
       append_plan_of "hi" "s" 1L
         { sample_config with persistence = Persistence_none }
@@ -1040,21 +1145,22 @@ let message_history_checks =
     ( "trim target keeps newest entry",
       trim_target_bytes 100 95 = 95 && trim_target_bytes 1 0 = 1 );
     ( "enforce limit none and zero caps",
-      enforce_history_limit_contents sample_contents None = None
-      && enforce_history_limit_contents sample_contents (Some 0) = None );
+      enforce_history_limit_contents sample_contents None = Ok None
+      && enforce_history_limit_contents sample_contents (Some 0)
+         = Ok None );
     ( "enforce limit within cap",
       enforce_history_limit_contents sample_contents
         (Some (String.length sample_contents))
-      = None );
+      = Ok None );
     ( "enforce limit drops oldest to soft cap",
       match
         enforce_history_limit_contents "aaaa\nbbbb\ncccc\ndddd\n" (Some 14)
       with
-      | Some tail -> tail = "cccc\ndddd\n"
-      | None -> false );
+      | Ok (Some tail) -> tail = "cccc\ndddd\n"
+      | _ -> false );
     ( "enforce limit never drops newest",
       enforce_history_limit_contents "a\n0123456789\n" (Some 5)
-      = Some "0123456789\n" );
+      = Ok (Some "0123456789\n") );
     ( "line lengths include newlines",
       line_lengths_of_contents "ab\ncde\nf" = [ 3; 4; 1 ]
       && line_lengths_of_contents "" = []

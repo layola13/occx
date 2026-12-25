@@ -15,6 +15,64 @@ module J = Codex_json
 
 let starts_with = Cloud_wire.starts_with
 
+(* Rust Debug for str: quoted, quote/backslash/control escaped
+   (\n \r \t \0, other Cc as \u{..}), printable non-ASCII kept. *)
+let rust_debug_string value =
+  let buf = Buffer.create (String.length value + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | '\000' -> Buffer.add_string buf "\\0"
+      | c when Char.code c < 0x20 || Char.code c = 0x7f ->
+          Buffer.add_string buf
+            (Printf.sprintf "\\u{%x}" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    value;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+(* u64 fields (size_bytes, duration_ms) carried as int64 bits. *)
+let attachment_u64_of_decimal raw =
+  let n = String.length raw in
+  if n = 0 || (n > 1 && raw.[0] = '0') then None
+  else
+    let rec go i acc =
+      if i = n then Some acc
+      else
+        let c = raw.[i] in
+        if c < '0' || c > '9' then None
+        else
+          let digit = Int64.of_int (Char.code c - Char.code '0') in
+          if Int64.unsigned_compare acc 1844674407370955161L > 0
+             || (Int64.unsigned_compare acc 1844674407370955161L = 0
+                 && digit > 5L)
+          then None
+          else go (i + 1) Int64.(add (mul acc 10L) digit)
+    in
+    go 0 0L
+
+let attachment_u64_to_decimal value =
+  if value = 0L then "0"
+  else
+    let buf = Buffer.create 20 in
+    let rec go v =
+      if v <> 0L then begin
+        go (Int64.unsigned_div v 10L);
+        Buffer.add_char buf
+          (Char.chr
+             (Char.code '0'
+              + Int64.to_int (Int64.unsigned_rem v 10L)))
+      end
+    in
+    go value;
+    Buffer.contents buf
+
 (* ================================================================== *)
 (* 4. Attachment store (attachment-store/src/lib.rs)                  *)
 (* ================================================================== *)
@@ -51,13 +109,18 @@ type upload_content =
 let upload_content_debug = function
   | Upload_image { file_name; tags; _ } ->
       Printf.sprintf "Image { file_name: %s, tags: {%s}, data: \"<redacted>\" }"
-        (match file_name with Some n -> "Some(\"" ^ n ^ "\")" | None -> "None")
+        (match file_name with
+         | Some n -> "Some(" ^ rust_debug_string n ^ ")"
+         | None -> "None")
         (String.concat ", "
-           (List.map (fun (k, v) -> "\"" ^ k ^ "\": \"" ^ v ^ "\"") tags))
+           (List.map
+              (fun (k, v) ->
+                rust_debug_string k ^ ": " ^ rust_debug_string v)
+              tags))
   | Upload_tool_audio { declared_mime_type; _ } ->
       Printf.sprintf
-        "ToolAudio { declared_mime_type: \"%s\", data: \"<redacted>\" }"
-        declared_mime_type
+        "ToolAudio { declared_mime_type: %s, data: \"<redacted>\" }"
+        (rust_debug_string declared_mime_type)
 
 type upload_request = {
   ur_thread_id : string;
@@ -66,8 +129,9 @@ type upload_request = {
 }
 
 let upload_request_debug req =
-  Printf.sprintf "UploadRequest { thread_id: \"%s\", ephemeral: %b, content: %s }"
-    req.ur_thread_id req.ur_ephemeral (upload_content_debug req.ur_content)
+  Printf.sprintf "UploadRequest { thread_id: %s, ephemeral: %b, content: %s }"
+    (rust_debug_string req.ur_thread_id) req.ur_ephemeral
+    (upload_content_debug req.ur_content)
 
 (* ResolveRequest: download_url_ttl absent -> file_url must be
    omitted, cached metadata allowed; present -> URL valid for at
@@ -114,7 +178,7 @@ let attachment_metadata_to_json m =
   (match m.amd_file_name with Some v -> add "file_name" (J.str v) | None -> ());
   (match m.amd_digest with Some v -> add "digest" (J.str v) | None -> ());
   (match m.amd_size_bytes with
-   | Some v -> add "size_bytes" (J.int64 v)
+   | Some v -> add "size_bytes" (J.Num (attachment_u64_to_decimal v))
    | None -> ());
   (match m.amd_mime_type with Some v -> add "mime_type" (J.str v) | None -> ());
   (match m.amd_format_specific with
@@ -135,7 +199,9 @@ let attachment_metadata_to_json m =
        let inner = [ ("kind", J.str "audio") ] in
        let inner =
          match am.am_duration_ms with
-         | Some d -> inner @ [ ("duration_ms", J.int64 d) ]
+         | Some d ->
+             inner
+             @ [ ("duration_ms", J.Num (attachment_u64_to_decimal d)) ]
          | None -> inner
        in
        add "format_specific" (J.obj inner)
@@ -143,48 +209,176 @@ let attachment_metadata_to_json m =
   (match m.amd_file_url with Some v -> add "file_url" (J.str v) | None -> ());
   J.obj !fields
 
+(* Strict serde decode: every field Option (missing/null -> None,
+   wrong type -> error), duplicate known fields rejected, unknown
+   fields ignored, size_bytes/duration_ms u64, width/height u32,
+   format_specific internally tagged kind=image|audio with any
+   other/missing kind an error.  The previous decode silently
+   mapped every malformed shape to None fields. *)
 let attachment_metadata_of_json j =
-  let format_specific =
-    match J.get "format_specific" j with
-    | Some inner -> (
-        match J.get_string "kind" inner with
-        | Some "image" ->
-            Some
-              (Format_image
-                 {
-                   im_width = J.get_int "width" inner;
-                   im_height = J.get_int "height" inner;
-                 })
-        | Some "audio" ->
-            Some (Format_audio { am_duration_ms = J.get_int64 "duration_ms" inner })
-        | _ -> None)
-    | None -> None
+  let opt_string = function
+    | J.Null -> Some None
+    | J.Str v -> Some (Some v)
+    | _ -> None
   in
-  {
-    amd_file_name = J.get_string "file_name" j;
-    amd_digest = J.get_string "digest" j;
-    amd_size_bytes = J.get_int64 "size_bytes" j;
-    amd_mime_type = J.get_string "mime_type" j;
-    amd_format_specific = format_specific;
-    amd_file_url = J.get_string "file_url" j;
-  }
+  let opt_u64 = function
+    | J.Null -> Some None
+    | J.Num raw -> (
+        match attachment_u64_of_decimal raw with
+        | Some v -> Some (Some v)
+        | None -> None)
+    | _ -> None
+  in
+  let opt_u32 = function
+    | J.Null -> Some None
+    | J.Num raw -> (
+        match attachment_u64_of_decimal raw with
+        | Some v
+          when Int64.unsigned_compare v 4294967295L <= 0 ->
+            Some (Some (Int64.to_int v))
+        | _ -> None)
+    | _ -> None
+  in
+  let format_specific_of_json = function
+    | J.Null -> Some None
+    | J.Obj fields -> begin
+        let rec go kind width height duration seen = function
+          | [] -> begin
+              match kind with
+              | Some "image" ->
+                  Some
+                    (Some
+                       (Format_image
+                          { im_width = width; im_height = height }))
+              | Some "audio" ->
+                  Some
+                    (Some
+                       (Format_audio { am_duration_ms = duration }))
+              | _ -> None
+            end
+          | ("kind", J.Str v) :: rest ->
+              if List.mem "kind" seen then None
+              else go (Some v) width height duration ("kind" :: seen) rest
+          | ("kind", _) :: _ -> None
+          | ("width", v) :: rest ->
+              if List.mem "width" seen then None
+              else begin
+                match opt_u32 v with
+                | Some parsed ->
+                    go kind parsed height duration ("width" :: seen)
+                      rest
+                | None -> None
+              end
+          | ("height", v) :: rest ->
+              if List.mem "height" seen then None
+              else begin
+                match opt_u32 v with
+                | Some parsed ->
+                    go kind width parsed duration ("height" :: seen)
+                      rest
+                | None -> None
+              end
+          | ("duration_ms", v) :: rest ->
+              if List.mem "duration_ms" seen then None
+              else begin
+                match opt_u64 v with
+                | Some parsed ->
+                    go kind width height parsed
+                      ("duration_ms" :: seen) rest
+                | None -> None
+              end
+          | _ :: rest -> go kind width height duration seen rest
+        in
+        go None None None None [] fields
+      end
+    | _ -> None
+  in
+  match j with
+  | J.Obj fields ->
+      let rec go acc seen = function
+        | [] -> Some acc
+        | (name, value) :: rest ->
+            if
+              List.mem name
+                [ "file_name"; "digest"; "size_bytes"; "mime_type";
+                  "format_specific"; "file_url" ]
+              && List.mem name seen
+            then None
+            else begin
+              let seen = name :: seen in
+              match name with
+              | "file_name" -> begin
+                  match opt_string value with
+                  | Some v ->
+                      go { acc with amd_file_name = v } seen rest
+                  | None -> None
+                end
+              | "digest" -> begin
+                  match opt_string value with
+                  | Some v -> go { acc with amd_digest = v } seen rest
+                  | None -> None
+                end
+              | "size_bytes" -> begin
+                  match opt_u64 value with
+                  | Some v ->
+                      go { acc with amd_size_bytes = v } seen rest
+                  | None -> None
+                end
+              | "mime_type" -> begin
+                  match opt_string value with
+                  | Some v ->
+                      go { acc with amd_mime_type = v } seen rest
+                  | None -> None
+                end
+              | "format_specific" -> begin
+                  match format_specific_of_json value with
+                  | Some v ->
+                      go { acc with amd_format_specific = v } seen rest
+                  | None -> None
+                end
+              | "file_url" -> begin
+                  match opt_string value with
+                  | Some v -> go { acc with amd_file_url = v } seen rest
+                  | None -> None
+                end
+              | _ -> go acc seen rest
+            end
+      in
+      go attachment_metadata_default [] fields
+  | _ -> None
 
 (* Debug: file_url redacted, other fields shown. *)
 let attachment_metadata_debug m =
-  let opt_s = function Some v -> "Some(\"" ^ v ^ "\")" | None -> "None" in
+  let opt_s = function
+    | Some v -> "Some(" ^ rust_debug_string v ^ ")"
+    | None -> "None"
+  in
+  let opt_u64 = function
+    | Some v -> "Some(" ^ attachment_u64_to_decimal v ^ ")"
+    | None -> "None"
+  in
+  let opt_int = function
+    | Some v -> "Some(" ^ string_of_int v ^ ")"
+    | None -> "None"
+  in
   Printf.sprintf
     "AttachmentMetadata { file_name: %s, digest: %s, size_bytes: %s, \
      mime_type: %s, format_specific: %s, file_url: %s }"
     (opt_s m.amd_file_name) (opt_s m.amd_digest)
-    (match m.amd_size_bytes with
-     | Some v -> "Some(" ^ Int64.to_string v ^ ")"
-     | None -> "None")
-    (opt_s m.amd_mime_type)
+    (opt_u64 m.amd_size_bytes) (opt_s m.amd_mime_type)
     (match m.amd_format_specific with
-     | Some (Format_image _) -> "Some(Image(..))"
-     | Some (Format_audio _) -> "Some(Audio(..))"
+     | Some (Format_image im) ->
+         Printf.sprintf
+           "Some(Image(ImageMetadata { width: %s, height: %s }))"
+           (opt_int im.im_width) (opt_int im.im_height)
+     | Some (Format_audio am) ->
+         Printf.sprintf
+           "Some(Audio(AudioMetadata { duration_ms: %s }))"
+           (opt_u64 am.am_duration_ms)
      | None -> "None")
-    (match m.amd_file_url with Some _ -> "Some(\"<redacted>\")" | None -> "None")
+    (match m.amd_file_url with
+     | Some _ -> "Some(\"<redacted>\")"
+     | None -> "None")
 
 type upload_result =
   | Upload_inline of string (* original bytes *)
@@ -204,9 +398,60 @@ let upload_result_to_json = function
   | Upload_file file_id ->
       J.obj [ ("File", J.obj [ ("file_id", J.str file_id) ]) ]
 
+(* Strict externally-tagged decode: exactly one variant key,
+   Inline bytes a JSON array of u8, File file_id a string,
+   duplicate inner fields rejected, unknown inner fields
+   ignored by the serde derive. *)
+let upload_result_of_json = function
+  | J.Obj [ ("Inline", J.Obj fields) ] ->
+      let rec go bytes seen = function
+        | [] -> (
+            match bytes with
+            | Some data -> Some (Upload_inline data)
+            | None -> None)
+        | ("bytes", J.Arr items) :: rest ->
+            if seen then None
+            else begin
+              let buf = Buffer.create (List.length items) in
+              let rec bytes_go = function
+                | [] -> Some (Buffer.contents buf)
+                | J.Num raw :: rest -> begin
+                    match attachment_u64_of_decimal raw with
+                    | Some v
+                      when Int64.unsigned_compare v 255L <= 0 ->
+                        Buffer.add_char buf
+                          (Char.chr (Int64.to_int v));
+                        bytes_go rest
+                    | _ -> None
+                  end
+                | _ :: _ -> None
+              in
+              match bytes_go items with
+              | Some data -> go (Some data) true rest
+              | None -> None
+            end
+        | ("bytes", _) :: _ -> None
+        | _ :: rest -> go bytes seen rest
+      in
+      go None false fields
+  | J.Obj [ ("File", J.Obj fields) ] ->
+      let rec go file_id seen = function
+        | [] -> (
+            match file_id with
+            | Some id -> Some (Upload_file id)
+            | None -> None)
+        | ("file_id", J.Str id) :: rest ->
+            if seen then None else go (Some id) true rest
+        | ("file_id", _) :: _ -> None
+        | _ :: rest -> go file_id seen rest
+      in
+      go None false fields
+  | _ -> None
+
 let upload_result_debug = function
   | Upload_inline _ -> "Inline { bytes: \"<redacted>\" }"
-  | Upload_file file_id -> Printf.sprintf "File { file_id: \"%s\" }" file_id
+  | Upload_file file_id ->
+      Printf.sprintf "File { file_id: %s }" (rust_debug_string file_id)
 
 type attachment_error_kind =
   | Attachment_not_found

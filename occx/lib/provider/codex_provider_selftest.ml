@@ -18155,6 +18155,55 @@ let () =
         = Ok ("::ffff:127.0.0.1", 4318)
      && X.production_agrees () && X.registry_count = 58);
 
+  check "r53 message history execution"
+    (let module X =
+       P.Codex_provider_message_history_execution_semantics
+     in
+     let module S = P.Codex_message_history_store in
+     S.history_entry_of_string
+       "{\"session_id\":\"s\",\"ts\":18446744073709551615,\"text\":\"x\"}"
+     = Some { S.session_id = "s"; ts = -1L; text = "x" }
+     && S.history_settings_of_json
+          (P.Codex_json.obj [ ("bogus", P.Codex_json.int 1) ])
+        = Some S.history_settings_default
+     && S.lookup_in_contents
+          ("\xff\n{\"session_id\":\"b\",\"ts\":2,\"text\":\"two\"}\n")
+          1
+        = None
+     && S.enforce_history_limit_contents "\xff\xfe\n0123456789\n"
+          (Some 5)
+        = Error "stream did not contain valid UTF-8"
+     && X.production_agrees () && X.registry_count = 74);
+
+  check "r53 graph attachment headers execution"
+    (let module X =
+       P.Codex_provider_graph_attachment_headers_execution_semantics
+     in
+     let module A = P.Codex_attachment_diagnostics_timing in
+     let module O = P.Codex_analytics_statsig_otel in
+     A.attachment_metadata_of_json
+       (P.Codex_json.obj
+          [ ("file_name", P.Codex_json.str "a");
+            ("file_name", P.Codex_json.str "b") ])
+     = None
+     && A.upload_result_of_json
+          (P.Codex_json.obj
+             [ ( "Inline",
+                 P.Codex_json.obj
+                   [ ( "bytes",
+                       P.Codex_json.arr [ P.Codex_json.int 256 ] ) ] )
+             ])
+        = None
+     && O.headers_helper_run_decision ~spawn_error:None
+          ~output_bytes:(64 * 1024 + 1) ~exit_success:false
+          ~exit_status:"exit status: 1" ~elapsed_ms:20_000
+        = O.Headers_helper_error
+            "headers helper output exceeds 64 KiB"
+     && O.headers_helper_parse
+          "\xc2\xa0{\"Authorization\":\"secret\"}\xe3\x80\x80"
+        = O.Headers_helper_ok [ ("Authorization", "secret") ]
+     && X.production_agrees () && X.registry_count = 69);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -224,7 +224,9 @@
   codex_provider_realtime_webrtc_execution_semantics
   codex_provider_agent_message_board_client_execution_semantics
   codex_provider_message_board_mcp_execution_semantics
-  codex_provider_board_host_trace_websocket_execution_semantics))
+  codex_provider_board_host_trace_websocket_execution_semantics
+  codex_provider_message_history_execution_semantics
+  codex_provider_graph_attachment_headers_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

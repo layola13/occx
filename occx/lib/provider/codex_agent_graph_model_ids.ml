@@ -293,6 +293,46 @@ type agent_graph_store = {
     (string list, agent_graph_store_error) result;
 }
 
+(* ThreadId boundary: Uuid::parse_str accepts hyphenated,
+   simple, braced and urn forms in any case, and Display (the
+   SQLite bind) is lowercase hyphenated, so the same thread in
+   different spellings is one edge key upstream. *)
+let thread_id_normalize value =
+  let lower = String.lowercase_ascii value in
+  let body =
+    if String.length lower >= 9 && String.sub lower 0 9 = "urn:uuid:"
+    then String.sub value 9 (String.length value - 9)
+    else if
+      String.length value >= 2 && value.[0] = '{'
+      && value.[String.length value - 1] = '}'
+    then String.sub value 1 (String.length value - 2)
+    else value
+  in
+  let hex c =
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+    || (c >= 'A' && c <= 'F')
+  in
+  let digits =
+    if String.length body = 36 then
+      if List.for_all (fun i -> body.[i] = '-') [ 8; 13; 18; 23 ]
+      then
+        Some
+          (String.concat ""
+             (List.map
+                (fun (a, b) -> String.sub body a b)
+                [ (0, 8); (9, 4); (14, 4); (19, 4); (24, 12) ]))
+      else None
+    else if String.length body = 32 then Some body
+    else None
+  in
+  match digits with
+  | Some d when String.for_all hex d ->
+      let d = String.lowercase_ascii d in
+      String.concat "-"
+        [ String.sub d 0 8; String.sub d 8 4; String.sub d 12 4;
+          String.sub d 16 4; String.sub d 20 12 ]
+  | _ -> value
+
 (* Executed in-memory store with the exact SQL semantics below
    (ON CONFLICT(child) replace, ORDER BY child_thread_id,
    recursive subtree ORDER BY depth, child_thread_id). *)
@@ -300,12 +340,15 @@ let memory_agent_graph_store () =
   let edges = ref [] in
   (* (child, parent, status) *)
   let upsert ~parent ~child ~status =
+    let parent = thread_id_normalize parent in
+    let child = thread_id_normalize child in
     edges :=
       (child, parent, status)
       :: List.filter (fun (c, _, _) -> c <> child) !edges;
     Ok ()
   in
   let set_status ~child ~status =
+    let child = thread_id_normalize child in
     edges :=
       List.map
         (fun (c, p, s) -> if c = child then (c, p, status) else (c, p, s))
@@ -313,6 +356,7 @@ let memory_agent_graph_store () =
     Ok ()
   in
   let children_of parent status_filter =
+    let parent = thread_id_normalize parent in
     !edges
     |> List.filter (fun (_, p, s) ->
            p = parent

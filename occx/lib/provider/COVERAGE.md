@@ -8081,3 +8081,91 @@ shaping from Codex_message_board_mcp_remote, host verdicts
 from Codex_message_board, trace shaping from
 Codex_cloud_wire_tcp_tunnel; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 53: message-history + graph/attachment/headers execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_message_history_execution_semantics 638,
+codex_provider_graph_attachment_headers_execution_semantics
+489) transcribe the executing layer earlier rounds left as
+shaping over supplied state — message-history/src whole
+(append persistence gate, parent create before clock,
+serialize+newline pre-open, rdwr/create/append mode 0o600,
+owner-only fix-up, spawn_blocking exclusive try_lock 10x100ms
+loop with seek/write/flush/enforce under the lock and
+WouldBlock exhaustion wording; enforce no/zero/within-cap
+no-ops, soft cap floor(max*0.8) clamped and never below the
+newest entry, oldest-drop never last line, read_line UTF-8
+error before rewrite, set_len/seek/write/flush tail rewrite;
+metadata (0,0)/(log_id,0) ladders, 8192-byte newline count,
+Interrupted retry, join-failure default; lookup open/stat
+warn, identity-none silent, log_id wildcard, shared-lock
+loop, lines read/parse warn with post-offset lines unread;
+batch open/metadata propagation, mismatch default, anchor
+only uncapped unchanged revision, capped anchor strip,
+forward/backward 128-row/64KiB retention with oversized
+replace/alone/defer, unbuffered materialization, finish
+anchor at oldest retained, malformed offset kept, \n-then-\r
+strip) plus agent-graph-store/src whole (status snake_case,
+error wordings, upsert replace/one-parent, set-status missing
+no-op, children stable exact filter, descendants BFS
+depth-then-id with filter on every edge and UNION ALL
+duplicates, local delegation split filtered/unfiltered state
+methods, status identity map, all failures Internal,
+InvalidRequest never local, ThreadId UUID spellings
+normalized) plus attachment-store/src whole (prepared-image
+info/color, trait defaults delegating upload and
+is_resolvable true/false-only-confirmed-missing, content/
+request/resolve shapes and TTL contract, metadata
+Option skip-none strict serde with tagged format_specific,
+upload-result externally tagged strict decode, Debug
+redaction, inline store exact bytes + NotFound wording,
+error kind/display) plus http-headers-helper/src whole
+(10s/64KiB, drop kill group/job then child, shell argv
+unix/windows COMSPEC quoted raw arg, run stdio/process-group/
+kill-on-drop/containment-before-spawn order with pid/stdout/
+spawn/containment wordings, capped read oversize before wait,
+exit/timeout wordings, parse UTF-8 gate, Unicode trim,
+wire-order duplicates, name/value validation with sensitive
+marking, errors never expose output).  74+69 registry
+entries.  Production deviations fixed: history ts accepts and
+renders the full u64 range (signed Int64 rejected/negated
+above i64::MAX), History settings ignore unknown fields and
+reject duplicates (deny_unknown_fields is schemars-only;
+unknown was rejected, duplicates accepted), append creates
+the parent before the clock check with upstream clock wording
+(was clock first with invented wording), lookup validates
+UTF-8 on lines at/before offset and enforce propagates the
+read_line UTF-8 error before rewriting (both silently
+accepted invalid bytes), attachment metadata decode is strict
+serde returning option (wrong types/duplicates/unknown kind/
+negative or over-range u32/u64 were silently None fields),
+upload-result strict decode added, attachment Debug escapes
+strings and renders format_specific for real (was unescaped
+with invented Some(Image(..))), size/duration render unsigned,
+agent-graph memory store normalizes ThreadId UUID spellings
+to one edge key (uppercase/braced were distinct), headers
+oversize beats timeout/exit (was timeout first) and parse
+trims Unicode White_Space (was ASCII only).  DEMO
+web_search/default tool supply wiring untouched.  Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider53 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r53
+(provider selftest target) passes; codex_provider_selftest
+678 ok lines, all self-checks passed (2 new: u64 ts +
+settings serde + lookup/enforce UTF-8; attachment strict
+serde + headers oversize/Unicode trim).  Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; filesystem/lock/process/SQLite/clock
+primitives are host callbacks with the same ordering.
+Overlap registered only: shaping and real file execution
+from Codex_message_history_store, graph shaping from
+Codex_agent_graph_model_ids, attachment shaping from
+Codex_attachment_diagnostics_timing, headers shaping from
+Codex_analytics_statsig_otel; nothing replaced.  ococ overlap
+unchanged.

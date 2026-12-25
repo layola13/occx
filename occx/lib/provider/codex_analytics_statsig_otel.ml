@@ -1370,10 +1370,15 @@ let headers_helper_run_decision ~spawn_error ~output_bytes ~exit_success
   match spawn_error with
   | Some error -> Headers_helper_error ("headers helper failed to start: " ^ error)
   | None ->
-      if elapsed_ms > headers_helper_timeout_ms then
-        Headers_helper_error "headers helper timed out after 10 seconds"
-      else if output_bytes > headers_helper_max_output_bytes then
+      (* The capped read completes as soon as 64KiB+1 bytes are
+         available and oversize returns before waiting for exit,
+         so oversize wins over both a later hang (timeout) and
+         the exit status; timeout only fires while the read or
+         the wait is still pending within the cap. *)
+      if output_bytes > headers_helper_max_output_bytes then
         Headers_helper_error "headers helper output exceeds 64 KiB"
+      else if elapsed_ms > headers_helper_timeout_ms then
+        Headers_helper_error "headers helper timed out after 10 seconds"
       else if not exit_success then
         Headers_helper_error
           ("headers helper exited with status " ^ exit_status)
@@ -1398,11 +1403,56 @@ let headers_helper_valid_value value =
       let code = Char.code c in
       code = 9 || (code >= 32 && code <> 127))
 
+(* Rust str::trim removes Unicode White_Space, not just ASCII:
+   NBSP, U+1680, U+2000..U+200A, U+2028/29, U+202F, U+205F,
+   U+3000, U+0085 around the JSON object are trimmed upstream
+   (BOM U+FEFF is not White_Space and still errors). *)
+let headers_helper_trim_unicode output =
+  let n = String.length output in
+  let decode i =
+    let b0 = Char.code output.[i] in
+    if b0 < 0x80 then (b0, 1)
+    else if b0 < 0xe0 && i + 1 < n then
+      (((b0 land 0x1f) lsl 6)
+       lor (Char.code output.[i + 1] land 0x3f), 2)
+    else if b0 < 0xf0 && i + 2 < n then
+      (((b0 land 0x0f) lsl 12)
+       lor ((Char.code output.[i + 1] land 0x3f) lsl 6)
+       lor (Char.code output.[i + 2] land 0x3f), 3)
+    else if i + 3 < n then
+      (((b0 land 0x07) lsl 18)
+       lor ((Char.code output.[i + 1] land 0x3f) lsl 12)
+       lor ((Char.code output.[i + 2] land 0x3f) lsl 6)
+       lor (Char.code output.[i + 3] land 0x3f), 4)
+    else (b0, 1)
+  in
+  let is_ws cp =
+    (cp >= 0x09 && cp <= 0x0d) || cp = 0x20 || cp = 0x85
+    || cp = 0xa0 || cp = 0x1680 || (cp >= 0x2000 && cp <= 0x200a)
+    || cp = 0x2028 || cp = 0x2029 || cp = 0x202f || cp = 0x205f
+    || cp = 0x3000
+  in
+  let rec lead i =
+    if i >= n then i
+    else
+      let cp, len = decode i in
+      if is_ws cp then lead (i + len) else i
+  in
+  let start = lead 0 in
+  let rec trail_end i last_non_ws =
+    if i >= n then last_non_ws
+    else
+      let cp, len = decode i in
+      trail_end (i + len) (if is_ws cp then last_non_ws else i + len)
+  in
+  let stop = trail_end start start in
+  if stop <= start then "" else String.sub output start (stop - start)
+
 let headers_helper_parse output =
   if not (Codex_encoding_utilities.utf8_is_valid output) then
     Headers_helper_error "headers helper wrote non-UTF-8 data"
   else
-    match Codex_json.of_string (trim output) with
+    match Codex_json.of_string (headers_helper_trim_unicode output) with
     | Ok (Codex_json.Obj fields) ->
         let rec go seen acc = function
           | [] -> Headers_helper_ok (List.rev acc)
