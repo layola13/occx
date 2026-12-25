@@ -852,7 +852,10 @@ let diff_error_text error =
   Printf.sprintf "Failed to compute diff: %s" error
 
 let diff_chunks text =
-  if String.trim text = "" then [ "" ]
+  (* diff.rs cells: empty after Rust str::trim (Unicode
+     White_Space), not OCaml String.trim (ASCII only). *)
+  if Codex_markdown_table_render.trim_whitespace text = ""
+  then [ "" ]
   else
     let lines = lines_of text in
     let rec chunk acc cur n = function

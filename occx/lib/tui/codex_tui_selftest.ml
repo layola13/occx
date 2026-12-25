@@ -4691,6 +4691,9 @@ let () =
   check "attribute analytics plot right click paste surface"
     Codex_attribute_analytics_plot_to_right_click_paste_surface
     .attribute_analytics_plot_right_click_paste_pin;
+  check "attribute right click paste key chords surface"
+    Codex_attribute_right_click_paste_to_key_chords_surface
+    .attribute_right_click_paste_key_chords_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

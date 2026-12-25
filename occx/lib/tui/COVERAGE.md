@@ -7318,3 +7318,44 @@ check (attribute analytics plot right click paste
 surface; 576 checks ok).  ococ overlap registered only;
 no replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Attribute-occurrence round seven (tui line, 2026-12-25)
+
+Completeness deepening round forty-five.  Next chunk
+embodied: the next 350 test-harness / test-gate
+attribute occurrences in path order after round
+forty-four's app/right_click_paste_tests.rs:73
+#[tokio::test] (app/right_click_paste_tests.rs:107
+#[cfg(not(target_os = "android"))] ..
+app/tests/key_chords.rs:1753 #[tokio::test];
+tokio::test 218, cfg 73, test 47, path 12) in
+codex_attribute_right_click_paste_to_key_chords_surface
+(509 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  It pins the 265
+harness fn names
+(keyboard_guide_modifier_preserves_pending_right_click_paste
+.. pane_direction_without_neighbor_preserves_fresh_typing),
+the 6 tokio runtime arguments (all start_paused), the
+cfg census (32 cfg(test) of which 17 inner
+#![cfg(test)], plus the platform gates this chunk is
+rich in: unix 18, target_os linux 6, not(linux) 6,
+not(windows) 4 of which 1 inner, macos 2, windows 2,
+not(android) 1, all(test, windows) 1, not(unix) 1;
+18 inner in total) and the 12 path redirects.
+Attribute residual 8,377 -> 8,027 of 11,877 (3,850
+embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+406/1352/1225/1402/1106/1148/1119/269).
+
+Production deviation fixed:
+Codex_sidebar_document.diff_chunks tested emptiness
+with OCaml String.trim (ASCII whitespace only) -- it
+now follows sidebar_document/diff.rs cells, where text
+empty after Rust str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) is a
+single empty chunk, so an NBSP-only or
+ideographic-space-only diff is not chunked as content.
+selftest +1 check (attribute right click paste key
+chords surface; 577 checks ok).  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
