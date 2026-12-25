@@ -1030,12 +1030,20 @@ let editor_error_message = function
   | Editor_parse_failed -> "failed to parse editor command"
   | Editor_empty_command -> "editor command is empty"
 
-(* VISUAL wins over EDITOR. *)
+(* VISUAL wins over EDITOR by presence only
+   (external_editor.rs resolve_editor_command: env::var
+   or_else falls through only when unset).  A set-but-
+   blank value does not fall through; blank by Rust
+   str::trim (Unicode White_Space) parses to zero parts,
+   the empty-command error. *)
 let editor_command ~visual ~editor =
-  match (visual, editor) with
-  | Some v, _ when String.trim v <> "" -> Ok v
-  | _, Some e when String.trim e <> "" -> Ok e
-  | _ -> Error Editor_missing
+  let raw = match visual with Some v -> Some v | None -> editor in
+  match raw with
+  | None -> Error Editor_missing
+  | Some v ->
+      if Codex_markdown_table_render.trim_whitespace v = ""
+      then Error Editor_empty_command
+      else Ok v
 
 (* ---- git_action_directives.rs ---- *)
 type git_action =

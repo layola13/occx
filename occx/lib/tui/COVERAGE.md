@@ -7271,3 +7271,50 @@ substantive text.  selftest +1 check (attribute system
 sleep wrapping surface).  ococ overlap registered only;
 no replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Attribute-occurrence round six (tui line, 2026-12-25)
+
+Completeness deepening round forty-four.  Next chunk
+embodied: the next 700 test-harness / test-gate
+attribute occurrences in path order after round
+forty-three's analytics/plot_tests.rs:400 #[test]
+(analytics/plot_tests.rs:441 #[test] ..
+app/right_click_paste_tests.rs:73 #[tokio::test];
+tokio::test 384, test 138, cfg 100, path 61, cfg_attr
+13, derive 4) in
+codex_attribute_analytics_plot_to_right_click_paste_surface
+(898 lines), entries moved verbatim out of the
+codex_attribute_residual_* registry.  It pins the 522
+harness fn names
+(duplicate_message_dates_render_the_full_other_remainder
+.. pending_primary_paste_survives_release_but_not_other_input),
+the 19 tokio runtime arguments (10 start_paused, 1
+multi_thread with worker_threads = 2, 1 current_thread,
+7 current_thread with start_paused), the cfg census
+(95 cfg(test) of which 18 inner #![cfg(test)], plus
+unix / windows / not(windows) / linux and
+all(test, not(windows)) platform gates on individual
+tests), the 61 path redirects, the 13 cfg_attr(test, ..)
+gates (10 derive(serde::Deserialize) and 1
+serde(default) on the analytics report_data structs, 2
+derive(Clone) on the model_welcome structs) and the 4
+derive trait lists on test-local helper enums.
+Attribute residual 9,077 -> 8,377 of 11,877 (3,500
+embodied).  Census registry pins updated
+(embodied/residual by head, residual module counts
+756/1352/1225/1402/1106/1148/1119/269).
+
+Production deviation fixed:
+Codex_analytics_agent_panels.editor_command fell
+through from a blank VISUAL to EDITOR (and trimmed with
+OCaml String.trim, ASCII whitespace only) -- it now
+follows external_editor.rs resolve_editor_command,
+where VISUAL wins by env::var presence only and a
+set-but-blank value (blank by Rust str::trim, Unicode
+White_Space, via
+Codex_markdown_table_render.trim_whitespace) is the
+empty-command error, not a fallthrough.  selftest +1
+check (attribute analytics plot right click paste
+surface; 576 checks ok).  ococ overlap registered only;
+no replacement.  Only occx/lib/tui/ files changed; not
+pushed.

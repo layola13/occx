@@ -4688,6 +4688,9 @@ let () =
   check "attribute system sleep wrapping surface"
     Codex_attribute_system_sleep_to_wrapping_surface
     .attribute_system_sleep_wrapping_pin;
+  check "attribute analytics plot right click paste surface"
+    Codex_attribute_analytics_plot_to_right_click_paste_surface
+    .attribute_analytics_plot_right_click_paste_pin;
   check "attribute census registry pins"
     Codex_attribute_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
