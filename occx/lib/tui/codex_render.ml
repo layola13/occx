@@ -785,6 +785,32 @@ let approval_styled_line is_first line : styled_line =
     pair_of_spans [ span ~style:bold_style line ]
   else pair_of_plain line
 
+(* Whole overlay: title bold, the selected option row
+   (including its wrapped continuation rows) reverse+
+   bold, elision dim. *)
+let approval_styled_lines lines : styled_line list =
+  let prev_selected = ref false in
+  List.mapi
+    (fun i line ->
+      if
+        String.length line >= 4
+        && String.sub line 0 4 = "\xe2\x80\xba "
+      then (
+        prev_selected := true;
+        pair_of_spans (selected_row_spans line))
+      else if !prev_selected && is_continuation line then
+        pair_of_spans (selected_continuation_spans line)
+      else (
+        prev_selected := false;
+        if i = 0 && line <> "" then
+          pair_of_spans [ span ~style:bold_style line ]
+        else if
+          String.length line >= 4
+          && String.sub line 0 4 = "  [\xe2"
+        then pair_of_spans [ span ~style:dim_style line ]
+        else pair_of_plain line))
+    lines
+
 (* Generic override surfaces (picker bottom block):
    title lines before the first blank bold, selected row
    reverse+bold, hint line keys bold / rest dim. *)
@@ -1196,15 +1222,24 @@ let style_diff_lines lines : styled_line list =
 let bottom_block_lines ~width ~model_label ~cwd_display
     ?bottom_override ?(vim_label = "") ?warning_label
     ?(above_composer = []) ?(hint_blank = false)
-    ?(footer_override = [])
+    ?(footer_override = []) ?max_height
     (app : Codex_app.t) =
   match bottom_override with
   | Some lines -> (lines, List.length lines - 1, 0)
   | None ->
       let chat = app.chat in
       if Codex_approval.is_active chat.approval then
+        (* The overlay replaces the whole bottom pane:
+           composer, Working status, queued-input preview
+           and tips are not painted while it is up
+           (bottom_pane renderable_for_views). *)
         let lines =
-          Codex_approval_render.render_lines ~width chat.approval
+          match max_height with
+          | Some max_height ->
+              Codex_approval_render.render_lines_fitted ~width
+                ~max_height chat.approval
+          | None ->
+              Codex_approval_render.render_lines ~width chat.approval
         in
         (lines, List.length lines - 1, 0)
       else
@@ -1269,7 +1304,7 @@ let bottom_block_lines ~width ~model_label ~cwd_display
 let bottom_styled_lines ~width ~model_label ~cwd_display
     ?bottom_override ?(vim_label = "") ?warning_label
     ?(above_composer = []) ?(hint_blank = false)
-    ?(footer_override = [])
+    ?(footer_override = []) ?max_height
     (app : Codex_app.t)
     : styled_line list * int * int =
   match bottom_override with
@@ -1279,12 +1314,14 @@ let bottom_styled_lines ~width ~model_label ~cwd_display
       let chat = app.chat in
       if Codex_approval.is_active chat.approval then
         let lines =
-          Codex_approval_render.render_lines ~width chat.approval
+          match max_height with
+          | Some max_height ->
+              Codex_approval_render.render_lines_fitted ~width
+                ~max_height chat.approval
+          | None ->
+              Codex_approval_render.render_lines ~width chat.approval
         in
-        ( List.mapi
-            (fun i l -> approval_styled_line (i = 0) l)
-            lines,
-          List.length lines - 1, 0 )
+        (approval_styled_lines lines, List.length lines - 1, 0)
       else
         let composer_styled, crow, ccol =
           composer_styled_block ~width chat.composer
@@ -1635,9 +1672,13 @@ let screen_of_app ~width ~height ~version ~cwd_display ~model_label
       ~cwd_display:
         (Option.value status_cwd_display ~default:cwd_display)
       ?bottom_override ?vim_label ?warning_label
-      ?above_composer ?hint_blank ?footer_override app
+      ?above_composer ?hint_blank ?footer_override
+      ~max_height:(height - 1) app
   in
   let bottom = take_last (height - 1) bottom in
+  let cursor_in_bottom =
+    min cursor_in_bottom (max 0 (List.length bottom - 1))
+  in
   let avail = max 0 (height - List.length bottom) in
   (* Transcript overlay (ctrl-t) keeps the header and
      composer; it reveals retained warning cells that

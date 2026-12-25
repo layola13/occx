@@ -36,6 +36,10 @@ let pty_harness () =
       file_candidates = [ "README.md" ];
       warnings = [] }
   in
+  (* Approval PTY probe state: exact-command session
+     cache mirroring the root wiring (ApprovedForSession
+     survives across turns, different commands re-ask). *)
+  let approval_probe_cache = ref [] in
   let callbacks =
     { (Codex_interactive_session.default_callbacks options) with
       run_turn =
@@ -115,6 +119,65 @@ let pty_harness () =
               ~call_id:"call_1" ~output:"Success";
             ctx.emit_delta "Got your answer, thanks.";
             Ok ())
+          else if contains "approve-write" then (
+            (* Sandbox-escape write probe: the command
+               writes outside the workspace, so the turn
+               blocks on the approval overlay.  Accept /
+               amendment / session write the file; decline
+               and cancel must not.  Option 3 caches the
+               exact command for later turns. *)
+            let dir =
+              Sys.getenv_opt "OCCX_APPROVAL_PROBE_DIR"
+              |> Option.value ~default:"/tmp"
+            in
+            let target =
+              Filename.concat dir
+                (if contains "approve-write-other" then
+                   "probe-other.txt"
+                 else "probe.txt")
+            in
+            let cmd = "touch " ^ target in
+            let write_file () =
+              let oc = open_out target in
+              output_string oc "written\n";
+              close_out oc
+            in
+            if List.mem cmd !approval_probe_cache then (
+              write_file ();
+              ctx.emit_delta "wrote without asking";
+              Ok ())
+            else
+              let module A = Codex_approval in
+              match
+                ctx.request_approval
+                  (A.Exec
+                     { thread_id = "pty-probe"; id = "1";
+                       command = [ cmd ]; reason = None;
+                       available_decisions =
+                         [ A.Accept;
+                           A.Accept_with_execpolicy_amendment "touch";
+                           A.Accept_for_session; A.Decline; A.Cancel ];
+                       network_host = None;
+                       has_additional_permissions = false })
+              with
+              | A.Command A.Accept_for_session ->
+                  approval_probe_cache :=
+                    cmd :: !approval_probe_cache;
+                  write_file ();
+                  ctx.emit_delta "wrote for session";
+                  Ok ()
+              | A.Command
+                  (A.Accept
+                  | A.Accept_with_execpolicy_amendment _) ->
+                  write_file ();
+                  ctx.emit_delta "wrote once";
+                  Ok ()
+              | A.Command A.Decline ->
+                  ctx.emit_delta "declined, not written";
+                  Ok ()
+              | _ ->
+                  ctx.emit_delta "cancelled, not written";
+                  Ok ())
           else (
             ctx.emit_delta "Hello from mock. Second line here.";
             Ok ()));
@@ -664,6 +727,308 @@ let () =
     (List.mem "  Environment: local" lines);
   check "approval hint"
     (List.mem "  Press enter to confirm or esc to cancel" lines);
+
+  (* --- approval overlay negative probes (sandbox scan):
+     five-option semantics/keys, queue discipline, MCP
+     esc contract, narrow-terminal wrap + height
+     clipping, input isolation, spinner-free frame --- *)
+  let module A = Codex_approval in
+  let five_req =
+    A.Exec
+      { thread_id = "t"; id = "1";
+        command = [ "touch /outside/probe.txt" ];
+        reason = None;
+        available_decisions =
+          [ A.Accept;
+            A.Accept_with_execpolicy_amendment "touch";
+            A.Accept_for_session; A.Decline; A.Cancel ];
+        network_host = None; has_additional_permissions = false }
+  in
+  let five = A.enqueue A.empty five_req in
+  let decided key state =
+    match A.handle_key state key with
+    | A.Decided (_, decision, next) -> Some (decision, next)
+    | _ -> None
+  in
+  let plain c = Codex_key.plain (Codex_key.Char c) in
+  check "probe five option rows"
+    (let lines = Codex_approval_render.render_lines ~width:80 five in
+     List.mem "\xe2\x80\xba 1. Yes, proceed (y)" lines
+     && List.mem
+          "  2. Yes, and don't ask again for commands that start with `touch` (p)"
+          lines
+     && List.mem
+          "  3. Yes, and don't ask again for this command in this session (a)"
+          lines
+     && List.mem "  4. No, continue without running it (d)" lines
+     && List.mem
+          "  5. No, and tell Codex what to do differently (esc)" lines);
+  check "probe key y once"
+    (decided (plain 'y') five
+     = Some (A.Command A.Accept, { five with A.current = None;
+                                        done_ = true }));
+  check "probe key p amendment"
+    (match decided (plain 'p') five with
+     | Some (A.Command (A.Accept_with_execpolicy_amendment "touch"), _) ->
+         true
+     | _ -> false);
+  check "probe key a session"
+    (match decided (plain 'a') five with
+     | Some (A.Command A.Accept_for_session, _) -> true
+     | _ -> false);
+  check "probe key d decline not cancel"
+    (match decided (plain 'd') five with
+     | Some (A.Command A.Decline, _) -> true
+     | _ -> false);
+  check "probe key n cancel option"
+    (match decided (plain 'n') five with
+     | Some (A.Command A.Cancel, _) -> true
+     | _ -> false);
+  check "probe digit 3 session"
+    (match decided (plain '3') five with
+     | Some (A.Command A.Accept_for_session, _) -> true
+     | _ -> false);
+  check "probe digit 9 ignored"
+    (match A.handle_key five (plain '9') with
+     | A.Ignored _ -> true
+     | _ -> false);
+  check "probe nav wraps down"
+    (match
+       A.handle_key { five with A.selected = 4 }
+         (Codex_key.plain Codex_key.Down)
+     with
+     | A.Moved t -> t.A.selected = 0
+     | _ -> false);
+  check "probe nav wraps up"
+    (match A.handle_key five (Codex_key.plain Codex_key.Up) with
+     | A.Moved t -> t.A.selected = 4
+     | _ -> false);
+  check "probe enter accepts selection"
+    (match
+       decided (Codex_key.plain Codex_key.Enter)
+         { five with A.selected = 3 }
+     with
+     | Some (A.Command A.Decline, _) -> true
+     | _ -> false);
+  check "probe input isolation ignored keys"
+    (List.for_all
+       (fun key ->
+         match A.handle_key five key with
+         | A.Ignored t -> t.A.selected = 0 && A.is_active t
+         | _ -> false)
+       [ plain 'x'; plain 'o';
+         Codex_key.plain Codex_key.Tab;
+         Codex_key.plain Codex_key.Backspace;
+         Codex_key.with_ctrl (Codex_key.Char 'a');
+         Codex_key.with_ctrl (Codex_key.Char 'z') ]);
+  (* esc / ctrl-c / ctrl-d cancel_current: queue cleared,
+     even when no Cancel option is offered *)
+  let queued =
+    five |> fun t -> A.enqueue t five_req |> fun t -> A.enqueue t five_req
+  in
+  check "probe esc clears queue"
+    (match decided (Codex_key.plain Codex_key.Esc) queued with
+     | Some (A.Command A.Cancel, next) ->
+         next.A.current = None && next.A.queue = [] && next.A.done_
+     | _ -> false);
+  check "probe ctrl-c clears queue"
+    (match
+       decided (Codex_key.with_ctrl (Codex_key.Char 'c')) queued
+     with
+     | Some (A.Command A.Cancel, next) -> next.A.queue = []
+     | _ -> false);
+  check "probe ctrl-d eof cancels"
+    (match
+       decided (Codex_key.with_ctrl (Codex_key.Char 'd')) queued
+     with
+     | Some (A.Command A.Cancel, next) -> next.A.queue = []
+     | _ -> false);
+  check "probe esc without cancel option still cancels"
+    (let req =
+       A.Exec
+         { thread_id = "t"; id = "2"; command = [ "echo hi" ];
+           reason = None;
+           available_decisions = [ A.Accept; A.Decline ];
+           network_host = None; has_additional_permissions = false }
+     in
+     match
+       decided (Codex_key.plain Codex_key.Esc) (A.enqueue A.empty req)
+     with
+     | Some (A.Command A.Cancel, _) -> true
+     | _ -> false);
+  (* selecting an option advances to the back of the queue *)
+  check "probe selection advances pop-back"
+    (let req2 =
+       A.Exec
+         { thread_id = "t"; id = "second"; command = [ "echo second" ];
+           reason = None; available_decisions = [ A.Accept; A.Cancel ];
+           network_host = None; has_additional_permissions = false }
+     in
+     let req3 =
+       A.Exec
+         { thread_id = "t"; id = "third"; command = [ "echo third" ];
+           reason = None; available_decisions = [ A.Accept; A.Cancel ];
+           network_host = None; has_additional_permissions = false }
+     in
+     let state =
+       A.enqueue (A.enqueue (A.enqueue A.empty five_req) req2) req3
+     in
+     match decided (plain 'y') state with
+     | Some (_, next) -> next.A.current = Some req3
+     | None -> false);
+  (* permissions esc denies only current, queue advances *)
+  check "probe permissions esc denies and advances"
+    (let perm =
+       A.Permissions_req
+         { thread_id = "t"; request_id = "r"; reason = Some "need" }
+     in
+     let state = A.enqueue (A.enqueue A.empty perm) five_req in
+     match decided (Codex_key.plain Codex_key.Esc) state with
+     | Some (A.Permissions A.Deny_permissions, next) ->
+         next.A.current = Some five_req
+     | _ -> false);
+  (* MCP elicitation: required fields drop Accept, esc is
+     Cancel (never Decline), n declines, c cancels *)
+  let mcp_req required =
+    A.Mcp_elicitation_req
+      { thread_id = "t"; server_name = "test-server";
+        request_id = "r"; message = "Need more information";
+        has_required_fields = required }
+  in
+  check "probe mcp required options"
+    (List.map (fun o -> o.A.label) (A.options_for (mcp_req true))
+     = [ "Decline and continue"; "Cancel this request" ]);
+  check "probe mcp esc cancels not declines"
+    (match
+       decided (Codex_key.plain Codex_key.Esc)
+         (A.enqueue A.empty (mcp_req true))
+     with
+     | Some (A.Mcp_elicitation `Cancel, _) -> true
+     | _ -> false);
+  check "probe mcp n declines"
+    (match decided (plain 'n') (A.enqueue A.empty (mcp_req true)) with
+     | Some (A.Mcp_elicitation `Decline, _) -> true
+     | _ -> false);
+  check "probe mcp required y ignored"
+    (match A.handle_key (A.enqueue A.empty (mcp_req true)) (plain 'y') with
+     | A.Ignored _ -> true
+     | _ -> false);
+  check "probe mcp header"
+    (let lines =
+       Codex_approval_render.render_lines ~width:80
+         (A.enqueue A.empty (mcp_req true))
+     in
+     List.hd lines
+     = "  Codex cannot display this form from test-server."
+     && List.mem "  Server: test-server" lines
+     && List.mem "\xe2\x80\xba 1. Decline and continue (n)" lines
+     && List.mem "  2. Cancel this request (esc)" lines);
+  (* network + patch headers *)
+  check "probe network header no command"
+    (let req =
+       A.Exec
+         { thread_id = "t"; id = "n"; command = [ "curl example.com" ];
+           reason = Some "network request blocked";
+           available_decisions =
+             [ A.Accept; A.Accept_for_session; A.Cancel ];
+           network_host = Some "example.com";
+           has_additional_permissions = false }
+     in
+     let lines =
+       Codex_approval_render.render_lines ~width:100
+         (A.enqueue A.empty req)
+     in
+     List.hd lines
+     = "  Do you want to approve network access to \"example.com\"?"
+     && not (List.exists (fun l -> String.length l > 4
+                                   && String.sub l 0 4 = "  $ ") lines));
+  check "probe patch description destination"
+    (let req =
+       A.Apply_patch
+         { thread_id = "t"; id = "p";
+           reason = Some "The model wants to apply changes";
+           changed_files = [ "README.md" ] }
+     in
+     let lines =
+       Codex_approval_render.render_lines ~width:80
+         (A.enqueue A.empty req)
+     in
+     List.mem "  Description: The model wants to apply changes" lines
+     && List.mem "  Destination: README.md" lines);
+  (* narrow terminal: everything wraps, nothing exceeds
+     the width, hint and options stay readable *)
+  check "probe narrow 40 wraps"
+    (let lines = Codex_approval_render.render_lines ~width:40 five in
+     List.for_all
+       (fun l -> Codex_text.display_width l <= 40)
+       lines
+     && List.mem "  Would you like to run the following" lines
+     && List.mem "  command?" lines
+     && List.mem "  Press enter to confirm or esc to" lines
+     && List.mem "  cancel" lines);
+  (* short pane: header clips behind an elision row,
+     options + hint survive *)
+  check "probe fitted clipping"
+    (let req =
+       A.Exec
+         { thread_id = "t"; id = "c";
+           command = [ "printf destructive_suffix" ];
+           reason =
+             Some
+               (String.concat ""
+                  (List.init 20 (fun _ ->
+                       "A reason requiring review.\n")));
+           available_decisions = [ A.Accept; A.Cancel ];
+           network_host = None; has_additional_permissions = false }
+     in
+     let lines =
+       Codex_approval_render.render_lines_fitted ~width:40
+         ~max_height:10 (A.enqueue A.empty req)
+     in
+     List.length lines <= 10
+     && List.exists
+          (fun l ->
+            String.length l > 4 && String.sub l 0 4 = "  [\xe2")
+          lines
+     && List.mem "\xe2\x80\xba 1. Yes, proceed (y)" lines
+     && List.mem "  cancel" lines
+     && not
+          (List.exists
+             (fun l ->
+               let needle = "destructive_suffix" in
+               let n = String.length l and m = String.length needle in
+               let rec go i =
+                 i + m <= n && (String.sub l i m = needle || go (i + 1))
+               in
+               go 0)
+             lines));
+  (* frame: approval replaces composer + Working status *)
+  check "probe frame no working no composer"
+    (let app =
+       { app with
+         Codex_app.chat = { app.Codex_app.chat with
+                            Codex_chatwidget.approval = five } }
+     in
+     let screen =
+       Codex_render.screen_of_app ~width:80 ~height:24
+         ~version:"0.164.0-alpha.9" ~cwd_display:"~/work"
+         ~model_label:"gpt-mock default"
+         ~above_composer:[ "\xe2\x80\xa2 Working (3s)"; ""; "" ]
+         app
+     in
+     List.for_all
+       (fun l ->
+         not
+           (let needle = "Working" in
+            let n = String.length l and m = String.length needle in
+            let rec go i =
+              i + m <= n && (String.sub l i m = needle || go (i + 1))
+            in
+            go 0))
+       screen.screen_lines
+     && List.mem "\xe2\x80\xba 1. Yes, proceed (y)"
+          screen.screen_lines
+     && screen.screen_cursor_row < 24);
   (* local slash outcomes *)
   let options = Codex_interactive_session.default_options in
   let quit_cmd =

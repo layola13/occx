@@ -46,6 +46,15 @@ let request_approval session req =
   in
   let decision = loop () in
   session.approval_active <- false;
+  (* Cancel is upstream ReviewDecision::Abort: the turn
+     is interrupted, not merely declined.  Decline (d)
+     leaves the turn running. *)
+  (match decision with
+   | Codex_approval.Command Codex_approval.Cancel
+   | Codex_approval.File_change Codex_approval.Cancel
+   | Codex_approval.Mcp_elicitation `Cancel ->
+       session.interrupt_requested <- true
+   | _ -> ());
   set_program_status session Codex_terminal_title_status.Working;
   paint session;
   decision

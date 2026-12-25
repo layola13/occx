@@ -276,6 +276,11 @@ type session = {
        the next turn (upstream tip is not history) *)
   mutable leader_pending : bool;
     (* ctrl-x leader chord awaiting completion *)
+  paint_lock : Mutex.t;
+    (* serialises paints: the turn worker paints the
+       approval overlay while the main thread paints the
+       Working spinner; interleaved diff paints would
+       corrupt last_painted_lines and drop rows *)
 }
 let write session s = Codex_terminal.write_all session.fd_out s
 let title_base session =
@@ -461,7 +466,7 @@ let blossom_overlay session =
             Codex_blossom_render.stage_lines ~columns:w ~rows:h
               ~phase,
             opacity )
-let paint_screen session screen =
+let paint_screen_unlocked session screen =
   session.last_plain_lines <- screen.Codex_render.screen_lines;
   let screen =
     if Codex_selection_surface.is_empty session.selection then screen
@@ -516,6 +521,12 @@ let paint_screen session screen =
     session.last_painted_lines <- lines;
     session.last_painted_cursor <- cursor;
     write session (Codex_render.paint_screen screen))
+
+let paint_screen session screen =
+  Mutex.lock session.paint_lock;
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock session.paint_lock)
+    (fun () -> paint_screen_unlocked session screen)
 
 (* Turn tips (entry 43/55): working tip after 30s,
    completion tip every 3rd completed turn (max 2),

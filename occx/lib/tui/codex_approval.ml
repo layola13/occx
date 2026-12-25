@@ -170,19 +170,27 @@ let options_for = function
         ~additional_permissions:has_additional_permissions
   | Permissions_req _ -> permissions_options
   | Apply_patch _ -> apply_patch_options
-  | Mcp_elicitation_req _ ->
-      (* labels verbatim; required-fields form: codex_elicitation_form.ml,
-         approval_overlay.rs mcp_elicitation_options *)
-      [
-        { label = "Accept without optional fields";
-          decision = Mcp_elicitation `Accept; shortcut_action = "approve" };
-        { label = "Decline and continue";
-          decision = Mcp_elicitation `Decline; shortcut_action = "decline" };
-        { label = "Cancel this request";
-          decision = Mcp_elicitation `Cancel; shortcut_action = "cancel" };
-      ]
+  | Mcp_elicitation_req { has_required_fields; _ } ->
+      (* elicitation_options (approval_overlay.rs): a form
+         with required fields offers no Accept row at all;
+         Esc is hard-wired to Cancel (never Decline), so
+         the decline shortcuts drop Esc (n only) and the
+         cancel shortcuts gain it (esc + c). *)
+      (if has_required_fields then []
+       else
+         [ { label = "Accept without optional fields";
+             decision = Mcp_elicitation `Accept;
+             shortcut_action = "approve" } ])
+      @ [
+          { label = "Decline and continue";
+            decision = Mcp_elicitation `Decline;
+            shortcut_action = "decline_without_esc" };
+          { label = "Cancel this request";
+            decision = Mcp_elicitation `Cancel;
+            shortcut_action = "cancel_with_esc" };
+        ]
 
-(* ApprovalOverlay: one current request + FIFO queue,
+(* ApprovalOverlay: one current request + queue,
    selected index into options. *)
 type t = {
   current : request option;
@@ -204,41 +212,118 @@ type outcome =
   | Moved of t
   | Ignored of t
 
+(* advance_queue (approval_overlay.rs): the next request
+   is popped from the BACK of the queue (Vec::pop), so
+   queued prompts surface most-recent-first. *)
+let advance t =
+  match List.rev t.queue with
+  | [] -> { current = None; queue = []; selected = 0; done_ = true }
+  | next :: rest_rev ->
+      { current = Some next; queue = List.rev rest_rev; selected = 0;
+        done_ = false }
+
 let decide t opt =
   match t.current with
   | None -> Ignored t
-  | Some req ->
-      let next, queue =
-        match t.queue with [] -> (None, []) | h :: rest -> (Some h, rest)
-      in
+  | Some req -> Decided (req, opt.decision, advance t)
+
+(* cancel_current_request (approval_overlay.rs), reached
+   via list.cancel (esc), on_ctrl_c, and -- in this port,
+   where the terminal reader synthesises ctrl-d on EOF --
+   ctrl-d, so a closed PTY cannot spin the overlay
+   forever.  Exec/patch/MCP cancel aborts and clears the
+   whole queue; denying permissions answers only the
+   current request and the queue advances.  This is NOT
+   the same as selecting the Cancel option (n / enter),
+   which advances the queue like any other selection. *)
+let cancel_current t =
+  match t.current with
+  | None -> Ignored t
+  | Some (Permissions_req _ as req) ->
+      Decided (req, Permissions Deny_permissions, advance t)
+  | Some (Exec _ as req) ->
       Decided
         ( req,
-          opt.decision,
-          { current = next; queue; selected = 0; done_ = next = None } )
+          Command Cancel,
+          { current = None; queue = []; selected = 0; done_ = true } )
+  | Some (Apply_patch _ as req) ->
+      Decided
+        ( req,
+          File_change Cancel,
+          { current = None; queue = []; selected = 0; done_ = true } )
+  | Some (Mcp_elicitation_req _ as req) ->
+      Decided
+        ( req,
+          Mcp_elicitation `Cancel,
+          { current = None; queue = []; selected = 0; done_ = true } )
 
-(* Keys: list navigation (up/down, j/k via list keymap),
-   Enter accepts selected, approval shortcuts jump-decide. *)
+let shortcut_pressed action (ev : Codex_key.event) =
+  match action with
+  | "strict_auto_review_r" -> ev = Codex_key.plain (Codex_key.Char 'r')
+  | "decline_without_esc" ->
+      (* decline bindings minus the cancel set: n only *)
+      ev = Codex_key.plain (Codex_key.Char 'n')
+  | "cancel_with_esc" ->
+      ev = Codex_key.plain Codex_key.Esc
+      || Codex_key.action_pressed "approval" "cancel" ev
+  | _ -> Codex_key.action_pressed "approval" action ev
+
+(* Keys, in upstream order (try_handle_shortcut, then
+   ListSelectionView::handle_key_event): list.cancel
+   (esc) and ctrl-c/ctrl-d cancel the current request
+   before any option shortcut is consulted -- so esc
+   cancels even when no Cancel option is offered, and
+   never falls through to a decline row.  Then approval
+   shortcuts jump-decide (y/p/a/d/n/c/r), list navigation
+   wraps (move_up_wrap/move_down_wrap, j/k, ctrl-p/n),
+   page/jump clamp, Enter accepts the selection, and
+   plain digits 1-9 select-and-accept that row
+   (auto_number_shortcuts).  Everything else is ignored:
+   the composer behind the overlay sees no input. *)
 let handle_key t (ev : Codex_key.event) =
   match t.current with
   | None -> Ignored t
   | Some req ->
       let options = options_for req in
       let n = List.length options in
-      if Codex_key.action_pressed "list" "move_down" ev then
-        Moved { t with selected = min (t.selected + 1) (n - 1) }
-      else if Codex_key.action_pressed "list" "move_up" ev then
-        Moved { t with selected = max (t.selected - 1) 0 }
-      else if Codex_key.action_pressed "list" "accept" ev then
-        decide t (List.nth options t.selected)
+      let selected = max 0 (min t.selected (n - 1)) in
+      if
+        Codex_key.action_pressed "list" "cancel" ev
+        || ev = Codex_key.with_ctrl (Codex_key.Char 'c')
+        || ev = Codex_key.with_ctrl (Codex_key.Char 'd')
+      then cancel_current t
       else
         match
           List.find_opt
-            (fun o ->
-              if o.shortcut_action = "strict_auto_review_r" then
-                ev = Codex_key.plain (Codex_key.Char 'r')
-              else
-                Codex_key.action_pressed "approval" o.shortcut_action ev)
+            (fun o -> shortcut_pressed o.shortcut_action ev)
             options
         with
         | Some o -> decide t o
-        | None -> Ignored t
+        | None ->
+            if n = 0 then Ignored t
+            else if Codex_key.action_pressed "list" "move_down" ev then
+              Moved { t with selected = (selected + 1) mod n }
+            else if Codex_key.action_pressed "list" "move_up" ev then
+              Moved { t with selected = (selected + n - 1) mod n }
+            else if Codex_key.action_pressed "list" "page_down" ev then
+              (* page step = visible rows (max_popup_rows 8),
+                 clamped, no wrap (scroll_state.rs) *)
+              Moved
+                { t with selected = min (selected + min n 8) (n - 1) }
+            else if Codex_key.action_pressed "list" "page_up" ev then
+              Moved { t with selected = max (selected - min n 8) 0 }
+            else if Codex_key.action_pressed "list" "jump_top" ev then
+              Moved { t with selected = 0 }
+            else if Codex_key.action_pressed "list" "jump_bottom" ev then
+              Moved { t with selected = n - 1 }
+            else if Codex_key.action_pressed "list" "accept" ev then
+              decide t (List.nth options selected)
+            else
+              match ev with
+              | { Codex_key.code = Codex_key.Char c;
+                  modifiers = { ctrl = false; alt = false; _ } }
+                when c >= '1' && c <= '9' ->
+                  let idx = Char.code c - Char.code '1' in
+                  if idx < n then decide t (List.nth options idx)
+                  else Ignored t
+              | _ -> Ignored t
