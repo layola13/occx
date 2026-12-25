@@ -6858,3 +6858,102 @@ surface); helper method-call data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Method names, receiver
 terminals and counts only, no string or fixture values.
+
+## Completeness deepening round 43: live-test helper-body free/path call surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-42 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection and method-call
+surfaces, but no round extracted the non-method calls
+the 141 helper fns themselves spell -- the
+Command::new / TempDir::new constructions, std::fs
+writes and imported wiremock matchers, each previously
+counted only as a receiver or argument of its own
+round's taxonomy.  Independently re-extracted from
+upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included, attribute spans
+excluded; the fn census reconciles exactly 565 = 424
+cases + 141 helpers, the row set and order equal the
+round-20 Helper_fn set and the round-42 rows with
+async agreement): 842 entries in 133 helpers, 8
+calling nothing free/path in-body.  Async-led: 54 of
+55 async helpers carry entries (564) against 79 of 86
+sync (278).  Domains integration 623/87, exec 138/32,
+support 48/9, doctor 33/5; 38 of 39 helper files carry
+entries (only app_server_daemon_windows, sole helper a
+Drop impl, none); max 143 in worktree_start_and_fork,
+then daemon_startup 67.  Type_path_call 344 in 97
+(new 151: TempDir 27, ResponseTemplate 22, Command 21,
+assert_cmd::Command 14; from_utf8_lossy 38 all String,
+from_secs 27, given 25), Module_path_call 323 in 87
+(write 63 = std::fs 39/fs 22/libc 2, cargo_bin 28,
+create_dir_all/read 18, timeout 17; qualifiers
+std::fs 75, fs 55, serde_json 35+3 turbofish,
+codex_utils_cargo_bin 33, responses 23, tokio::time
+22), Free_call 173 in 61 (method/path 18, header 16,
+git 14, timeout 8; ctx:arg 69, ctx:stmt 53, ctx:bind
+40), Self_path_call 2 (Self::for_backend,
+Self::with_scopes, both integration and awaited); no
+crate::/super::, leading-:: or qualified <Type>:: call
+anywhere.  Turbofish 3, all serde_json (from_slice 2,
+from_str 1).  138 distinct subjects, 54 singletons, 18
+subjects >= 10 hold 529; 105 distinct details,
+qual:std::fs 75 the mode; depth 0 holds 558, depth
+>= 4 holds 43, max 9; kinds per helper 50 one, 52 two,
+31 three, none four.  Post-call shape counted by the
+extractor: 130 directly method-chained (type 101,
+module 27, free 2), 84 .await-ed, 298 ?-tried.
+Outside the taxonomy, counted: macro calls 375 (paren
+346, bracket 21, brace 8), capitalized constructors
+244 (Ok 144, Some 74; 35 directly after let/for,
+pattern position), keyword parens 28 (let 16, for 9,
+if 2, mut 1), attribute spans 32 holding 47 inner
+calls (cfg 32, not 9, all 6), the sole paren call (an
+immediately-invoked async closure); the 3,787 '('
+tokens reconcile exactly as 842 entries + 2,121 plain
+method + 20 turbofish method + 346 macro + 244
+constructor + 28 keyword + 186 grouping/tuple/unit/
+pattern parens.  Deepened in
+codex_cli_live_test_helper_call_surface (1,160 lines,
+typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,632 + 19 = 1,651 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli43).  Goldens pin every aggregate, the
+exact round-20/round-42 row-set and order equality and
+async agreement, per-domain splits, subject/detail
+shapes and depths.
+
+Recheck of rounds 26/39/40/42 against this extractor
+(registered, earlier rounds not rewritten): round 42's
+assoc: 127 reproduces as the 128 method-chained path
+calls here minus the turbofish
+serde_json::from_str::<Value>(..).ok it filed under
+turbofish-call:, its call: 2 as the 2 method-chained
+free calls, its assoc:new 59 as the 59 method-chained
+new entries; round 40's 375 macro bangs reproduce as
+the 375 macro calls outside the taxonomy; rounds
+26/39's timeout shapes reproduce as subject timeout 25
+(17 module-path, 8 free).  The漏登记 is the free/path
+call layer itself: 842 calls no round registered as a
+surface, in particular the 151 ::new constructions, 63
+fs writes and 52 imported wiremock matcher calls.  No
+production deviation found this round (test-only
+surface, no production cli code touched).  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper call data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Callee names, qualifiers and
+counts only, no argument or fixture values.
