@@ -7906,3 +7906,105 @@ semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Introducers, forms and counts only, no string or
 fixture values.
+
+## Completeness deepening round 53: live-test helper-body bracket-group surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-52 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern and
+brace-block surfaces, but no round extracted the
+square-bracket groups the 141 helper fns themselves
+spell as one surface -- every index, array literal,
+vec! bracket, json! array, repeat, slice type and
+slice pattern, each previously counted only inside
+another round's taxonomy (round 41 kept the 123
+indexes and tallied the other [ tokens outside its
+taxonomy, round 37 the 21 vec! brackets, round 28
+the json! values, round 51 the one array pattern).
+Independently re-extracted from upstream 52baeae
+over all 67 live-test .rs files (string/comment/
+raw-string aware, nested fn bodies excluded from
+their parent and counted in their own row, closure
+bodies included, attribute spans excluded; the fn
+census reconciles exactly 565 = 424 cases + 141
+helpers, the row set and order equal the round-20
+Helper_fn set and the round-52 rows with async
+agreement): 276 entries in 63 helpers, the other 78
+spelling no bracket group in-body.  Async-led: 35
+of 55 async helpers carry 206 entries against 28
+of 86 sync carrying 70.  Domains integration
+225/37, exec 43/18, support 4/4, doctor 4/4; 39
+files define helpers, 27 carry entries; max 87 in
+worktree_start_and_fork, then daemon_startup 37 --
+the two hold 124 of the 276.  Index_bracket 123 in
+16 (string keys 109, number 10, range 3, name 1;
+chained 18, try 4, inside json! 8; metric 13,
+request 10, attribute 9), Array_bracket 99 in 36
+(string-led 76, tuple-led 12, empty 6 all borrowed;
+arg 48, borrowed 27, for-iter 17, block tail 5,
+assign 1, &mut single 1; elems 3 x28, 2 x27,
+trailing comma 27), Json_array_bracket 23 in 11
+(object-led 9, empty 6, string-led 5; elems:1 16),
+Macro_bracket 21 in 16, every one vec! (exec 12),
+Repeat_bracket 6 in 3 ([0; 1], [0i32; 2] x2,
+[0u8; 64] x2, [0; 8192] &mut), Type_bracket 3,
+all &[u8] in daemon_startup (generic 2, ascription
+1), Pattern_bracket 1 (the let-else [before, after]).
+50 distinct subjects, string 81 the mode, vec 21,
+19 singletons; 58 distinct details, key:string 82
+the mode; brace depth 0 holds 92, 1 holds 71, 2
+holds 56, 3 holds 26, 4 holds 9, 5/6 hold 4 each,
+7 holds 13, 8 holds 1.  Deepened in
+codex_cli_live_test_helper_bracket_surface (1,117
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+1,843 + 20 = 1,863 checks, 0 failures; dune build
+-j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli53).  Goldens pin every kind, subject
+and flag shape, the exact round-20/round-52 row-set
+and order equality and async agreement, per-domain
+splits and depths.
+
+Recheck of rounds 28/37/41/51/52 against this
+extractor (registered, earlier rounds not rewritten):
+the 308 [ tokens reconcile exactly as 276 bracket
+entries + 32 attribute brackets, round 41's census
+reproducing term for term (123 indexes + 48 after (
++ 32 attribute + 30 after & + 23 after : + 21 vec![
++ 17 for-in + 6 after = + 5 after { + 2 after &mut
++ 1 let-else pattern), its 109 string keys, 18
+chained and 4 try receivers reproducing; two
+classifications corrected here -- of the 30 after-&
+brackets 3 are the &[u8] slice type and only 27
+array literals, and of the 2 &mut brackets only
+[0; 8192] is a repeat, the other the single-element
+[0] array; round 37's Vec_macro 21 in 16 and round
+51's sole array pattern reproduce, round 52's 487
+opening braces as 486 here plus the one nested-fn
+brace excluded with its row; the 3,788 parenthesis
+groups stay counted only, outside this round.  The
+漏登记 is the bracket layer itself: 276 groups no
+round registered as a surface, in particular the 99
+array literals, the 23 json! arrays and the 6
+repeats.  No production deviation found this round
+(test-only surface, no production cli code touched).
+Remaining untranscribed cli surface: none known;
+live replay of the 424 stays with the differential
+loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper bracket data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.  Heads,
+forms and counts only, no string key or fixture
+values.
