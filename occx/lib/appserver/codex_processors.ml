@@ -3554,30 +3554,39 @@ let dispatch ctx id wire raw_params =
               turn.Store.items <- turn.Store.items @ items
           | _ -> ());
           empty id)
-  | "thread/compact/start" ->
-      (* Compaction state machine (deep round): concurrent starts
+  | "thread/compact/start" -> (
+      (* thread_compact_start_inner: load_thread parses the id
+         first (malformed -> invalid_request "invalid thread id:
+         ...") before the store lookup ("thread not found: {id}").
+         Compaction state machine (deep round): concurrent starts
          join the in-flight compaction; core summarization is the
          integrator hook, completion surfaces thread/compacted. *)
-      with_thread ctx id params (fun thread ->
-          let module Sem = Permissions_history.Processors_semantics in
-          let state =
-            Option.value
-              (Hashtbl.find_opt ctx.compaction_states thread.Store.id)
-              ~default:Sem.Compaction_idle
-          in
-          let turn = Store.start_turn ctx.store thread (J.Array []) in
-          let state, _turn_id, _started =
-            Sem.compaction_start state ~turn_id:turn.Store.id
-          in
-          let state =
-            Sem.compaction_finish state ~success:true ~error:None
-          in
-          Hashtbl.replace ctx.compaction_states thread.Store.id state;
-          Store.finish_turn thread turn Store.Completed;
-          let method_, payload =
-            Sem.compacted_notification ~thread_id:thread.Store.id
-          in
-          ctx.notify method_ payload @ empty id)
+      match str_field params "threadId" with
+      | Some thread_id -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None ->
+              with_thread ctx id params (fun thread ->
+                  let module Sem = Permissions_history.Processors_semantics in
+                  let state =
+                    Option.value
+                      (Hashtbl.find_opt ctx.compaction_states thread.Store.id)
+                      ~default:Sem.Compaction_idle
+                  in
+                  let turn = Store.start_turn ctx.store thread (J.Array []) in
+                  let state, _turn_id, _started =
+                    Sem.compaction_start state ~turn_id:turn.Store.id
+                  in
+                  let state =
+                    Sem.compaction_finish state ~success:true ~error:None
+                  in
+                  Hashtbl.replace ctx.compaction_states thread.Store.id state;
+                  Store.finish_turn thread turn Store.Completed;
+                  let method_, payload =
+                    Sem.compacted_notification ~thread_id:thread.Store.id
+                  in
+                  ctx.notify method_ payload @ empty id))
+      | None -> invalid id "missing field `threadId`")
   | "thread/shellCommand" ->
       with_thread ctx id params (fun _ ->
           (match str_field params "command" with

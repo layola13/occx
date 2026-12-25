@@ -114,6 +114,7 @@
   codex_appserver_guardian_evidence_goal_semantics
   codex_appserver_guardian_sync_v3_permissions_semantics
   codex_appserver_mcp_elicitation_tool_dynamic_semantics
+  codex_appserver_compaction_multi_agent_web_search_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

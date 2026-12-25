@@ -599,3 +599,22 @@ loads the thread before server lookup (unknown threadId reports
 thread-not-found first).  Live MCP servers, guardian reviewer
 sessions, model turns, executor refresh and rollout persistence
 stay behind these decisions.
+Deepening round 46 (compaction, multi-agent developer instructions,
+web search; appserver round45 dispatch): executable decision core
+for all 19 blocked compaction.rs, all 19 blocked
+multi_agent_v2_developer_instructions.rs and all 13 blocked
+web_search.rs entries in
+`codex_appserver_compaction_multi_agent_web_search_semantics.ml`
+(prediction forks/failures, analytics error windows, auto/manual
+compaction items and id rejection, 10-case spawn instruction
+precedence, compacted-fork prefix, cold-resume authority and
+paginated usage replay, search-MCP selection and direct-call
+policy, standalone/literature round trip, next-turn permission
+application); generic-note modules stay 0, all 300 inventory
+modules stay Partial, census verdicts advance 2,427 consistent /
+992 blocked -> 2,478 consistent / 941 blocked (51 blocked ->
+consistent, 0 real differences).  Production deviation fixed:
+thread/compact/start parses threadId before lookup (malformed id
+reports invalid-thread-id, not thread-not-found).  Live model
+turns, compaction execution, subagent sessions, search endpoints
+and rollout persistence stay behind these decisions.

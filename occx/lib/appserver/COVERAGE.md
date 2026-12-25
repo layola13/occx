@@ -6728,3 +6728,56 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 6 new deepening45 pins; full appserver selftest
   1064 checks, 0 failures (dune -j 2, TMPDIR under
   ~/workspace/.tmp-cache/appserver44).
+
+## Deepening round 46 (compaction, multi-agent instructions, web search)
+
+- New `codex_appserver_compaction_multi_agent_web_search_semantics.ml`
+  (3 transcribed modules): prediction forks never auto-compact at
+  0%/95% post-turn thresholds in legacy/paginated modes while the
+  parent compacts (request counts 3/4/5-or-6/7, comparable
+  input/instructions/tools, skill retention), prediction context
+  failures (limit fails ContextWindowExceeded with history kept,
+  model-requested reset refused in-band and completes), compaction
+  analytics error windows (implementation per route, window only on
+  429 usage_limit_reached), auto-compaction started/completed item
+  identity with local prompt vs remote trigger/encrypted summary,
+  manual compact empty response with raw usage metadata and
+  cwd/roots checkpoint restore, compact-start id rejection
+  (-32600 invalid vs not-found), the 10-case spawn developer-
+  instruction precedence matrix (role beats override, blank
+  suppresses, unset/instruction-less role falls back to parent,
+  full forks retain parent first, full fork skips default role,
+  model switch only for full-history configured role), compacted
+  full-history fork prefix preserved/filtered, cold-resume worker
+  authority (baseline shape, warm reattach ignoring caller settings,
+  cold direct-resume -32600 owner wording, stored notLoaded read,
+  parent-only load, updated-role effort with redirect/shell/
+  instruction guards, paginated usage replay 150 after response and
+  none warm), search-MCP selection (custom-provider hosted fallback,
+  runtime-launch selection, warm resume cannot switch native, fork
+  denial), direct web_run policy however routed (native vs managed
+  disabled, legal_search preserved), standalone/literature search
+  round trip (paths, commands, headers, settings, items, persisted
+  completed item with future fields), and permission changes
+  applying only on the next turn across the 4 external-access cases.
+  Live model turns, compaction execution, subagent sessions, search
+  endpoints and rollout persistence stay behind these decisions.
+  ococ overlap (none: no app-server compaction, multi-agent
+  developer-instruction or standalone web-search dispatch)
+  registered only.
+- Production deviation fixed: `thread/compact/start` now parses the
+  threadId before store lookup, so a malformed id reports
+  invalid_request "invalid thread id: ..." instead of
+  "thread not found: ..." (upstream load_thread order); a
+  well-formed unknown id still reports thread-not-found, both
+  -32600.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  2,427 consistent / 992 blocked -> 2,478 consistent / 941
+  blocked (19 compaction + 19 multi_agent_v2_developer_instructions
+  + 13 web_search entries blocked -> consistent, 0 real
+  differences).
+- Selftest: 7 new deepening46 pins; full appserver selftest
+  1071 checks, 0 failures (dune -j 2, unique build dir and TMPDIR
+  under ~/workspace/.tmp-cache/app45).

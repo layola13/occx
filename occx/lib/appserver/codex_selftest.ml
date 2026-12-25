@@ -3870,7 +3870,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 2427 && V.blocked_count = 992
+     (V.consistent_count = 2478 && V.blocked_count = 941
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -24249,6 +24249,214 @@ for line in sys.stdin:
       && T.code_mode_malformed_error
          = "dynamic tool response was invalid"
       && T.code_mode_saved_native_success = Some true));
+
+  (* deepening round 46: compaction + multi-agent instructions +
+     web search *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_compaction_multi_agent_web_search_semantics
+   in
+   check_eq "deepening46 modules transcribed" "3"
+     (string_of_int (List.length T.transcribed_modules));
+   check "prediction forks never compact parent does"
+     (T.prediction_request_counts ~post_turn_percent:0
+      = [ 3; 4; 5; 7 ]
+      && T.prediction_request_counts ~post_turn_percent:95
+         = [ 3; 4; 6; 7 ]
+      && not (T.prediction_child_auto_compacts ~post_turn_percent:0)
+      && not (T.prediction_child_auto_compacts ~post_turn_percent:95)
+      && T.prediction_parent_auto_compacts
+      && T.prediction_fork_ephemeral && T.prediction_fork_exclude_turns
+      && T.history_mode_wire T.Legacy = "legacy"
+      && T.history_mode_wire T.Paginated = "paginated"
+      && T.prediction_comparable_requests = (1, 4)
+      && T.prediction_retained_context
+         = "Remember the original context."
+      && T.prediction_compact_request_index = 5
+      && T.compact_prompt = "Summarize the conversation."
+      && not (T.prediction_failure_compacts T.Context_limit)
+      && not (T.prediction_failure_compacts T.Context_reset)
+      && T.prediction_failure_turn_status T.Context_limit = "failed"
+      && T.prediction_failure_turn_status T.Context_reset
+         = "completed"
+      && T.prediction_failure_requests T.Context_limit = 2
+      && T.prediction_failure_requests T.Context_reset = 3
+      && T.prediction_failure_error_info T.Context_limit
+         = Some "contextWindowExceeded"
+      && T.prediction_failure_error_info T.Context_reset = None
+      && T.prediction_reset_refusal
+         = "Context resets are disabled for this thread."
+      && T.prediction_limit_last_user_text = "Predict");
+   check "compaction analytics window auto manual id rejection"
+     (T.compaction_analytics ~route:T.Local ~window:(Some 300)
+        ~status:429
+      = ("responses", "standalone_turn", "failed",
+         "usage_limit_reached", Some 300)
+      && T.compaction_analytics ~route:T.Remote
+           ~window:(Some 10_080) ~status:429
+         = ("responses_compaction_v2", "standalone_turn", "failed",
+            "usage_limit_reached", Some 10_080)
+      && T.compaction_analytics ~route:T.Local ~window:None
+           ~status:429
+         = ("responses", "standalone_turn", "failed",
+            "usage_limit_reached", None)
+      && T.compaction_analytics ~route:T.Remote ~window:(Some 300)
+           ~status:400
+         = ("responses_compaction_v2", "standalone_turn", "failed",
+            "invalid_request", None)
+      && T.auto_compaction_requests = 4
+      && T.auto_compaction_request_path = "/v1/responses"
+      && T.auto_compaction_started_completed_same_id
+      && T.auto_compaction_trigger_inputs T.Local = 0
+      && T.auto_compaction_trigger_inputs T.Remote = 1
+      && T.auto_compaction_remote_encrypted
+         = "ENCRYPTED_COMPACTION_SUMMARY"
+      && T.manual_compact_response_empty
+      && T.manual_compact_usage_amount = "0.125"
+      && T.manual_compact_total_tokens = 200
+      && T.manual_compact_resume_restores_cwd
+      && T.manual_compact_resume_restores_roots
+      && T.compact_start_error_code = -32600
+      && T.compact_start_id_error ~well_formed:false ~known:false
+         = Some "invalid thread id"
+      && T.compact_start_id_error ~well_formed:true ~known:false
+         = Some "thread not found"
+      && T.compact_start_id_error ~well_formed:true ~known:true
+         = None);
+   check "spawn developer instruction precedence matrix"
+     (List.length T.spawn_cases = 10
+      && T.spawn_child_instruction_texts T.No_history
+         = [ T.child_instructions ]
+      && T.spawn_child_instruction_texts T.Full_history
+         = [ T.parent_instructions; T.child_instructions ]
+      && T.spawn_child_instruction_texts
+           T.Configured_role_without_instructions
+         = [ T.parent_instructions; T.parent_instructions ]
+      && T.spawn_child_instruction_texts T.Unset_override
+         = [ T.parent_instructions ]
+      && T.spawn_child_instruction_texts T.Blank_override
+         = [ T.parent_instructions ]
+      && T.spawn_expected T.Blank_override = None
+      && T.spawn_child_instruction_texts T.Parent_has_no_instructions
+         = [ T.child_instructions ]
+      && T.spawn_child_instruction_texts T.Explicit_configured_role
+         = [ T.role_instructions ]
+      && T.spawn_child_instruction_texts
+           T.Full_history_configured_role
+         = [ T.parent_instructions; T.role_instructions ]
+      && T.spawn_child_instruction_texts T.Implicit_configured_default
+         = [ T.role_instructions ]
+      && T.spawn_child_instruction_texts T.Full_fork_skips_default_role
+         = [ T.parent_instructions; T.child_instructions ]
+      && T.spawn_fork_turns T.No_history = Some "none"
+      && T.spawn_fork_turns T.Full_history = None
+      && T.spawn_agent_type T.Explicit_configured_role = Some "custom"
+      && T.spawn_configured_override T.Blank_override = Some "   "
+      && not T.spawn_empty_fragment_reaches_model
+      && T.spawn_parent_instructions_unchanged
+      && T.spawn_child_model T.Full_history_configured_role
+         = "gpt-5.5"
+      && T.spawn_child_model T.No_history = "gpt-5.4"
+      && T.spawn_child_inherits_parent_prompt
+           T.Full_history_configured_role
+      && T.spawn_child_model_switch_fragment
+           T.Full_history_configured_role);
+   check "compacted fork prefix and cold resume authority"
+     (T.compacted_fork_child_instructions T.Preserved
+      = [ T.parent_instructions; T.child_instructions ]
+      && T.compacted_fork_child_instructions T.Filtered
+         = [ T.child_instructions ]
+      && T.compacted_fork_requests = 3
+      && T.compacted_fork_parent_retained_after
+      && T.compacted_fork_child_inherits_summary
+      && List.length T.cold_resume_cases = 4
+      && T.cold_resume_expected_instructions T.Inherits_parent
+         = T.parent_instructions
+      && T.cold_resume_expected_instructions T.Reapplies_configured
+         = T.child_instructions
+      && T.cold_resume_expected_instructions
+           T.Reapplies_updated_role_paginated
+         = T.role_instructions
+      && T.cold_resume_expected_instructions
+           T.Reapplies_implicit_default
+         = T.role_instructions
+      && T.cold_resume_history_mode T.Reapplies_updated_role_paginated
+         = T.Paginated
+      && T.cold_resume_baseline_status = "idle"
+      && T.cold_resume_baseline_can_accept_direct_input = Some false
+      && T.cold_resume_baseline_sandbox = "readOnly"
+      && not (T.cold_resume_worker_has_shell
+                T.Reapplies_updated_role_paginated)
+      && T.cold_resume_worker_has_shell T.Inherits_parent
+      && T.cold_resume_reattached_equals_baseline
+      && T.cold_resume_error_code = -32600
+      && String.length T.cold_resume_error > 100
+      && T.cold_resume_stored_status = "notLoaded"
+      && T.cold_resume_parent_effort = "high"
+      && T.cold_resume_authority_equals_baseline
+      && T.cold_resume_resumed_effort
+           T.Reapplies_updated_role_paginated
+         = "high"
+      && T.cold_resume_resumed_effort T.Inherits_parent = "low"
+      && T.cold_resume_redirect_requests = 0
+      && T.cold_resume_usage_replays
+           T.Reapplies_updated_role_paginated
+      && not (T.cold_resume_usage_replays T.Inherits_parent)
+      && T.cold_resume_usage_replay_tokens = 150
+      && not T.cold_resume_warm_replays_usage);
+   check "web search selection direct policy standalone roundtrip"
+     (T.search_mcp_custom_fallback = "hosted"
+      && T.search_mcp_custom_denial = "selected native"
+      && T.search_mcp_custom_hosted_tool_present
+      && T.search_selection_denial T.Start = "executing model step"
+      && T.search_selection_denial T.Cold_resume
+         = "executing model step"
+      && T.search_selection_denial T.Warm_resume
+         = "executing model step"
+      && T.search_selection_denial T.Fork = "selected native"
+      && not T.search_warm_resume_can_switch_to_native
+      && T.direct_search_denial T.Native_choice = "selected native"
+      && T.direct_search_denial T.Managed_disabled
+         = "disabled by admin"
+      && List.length T.direct_search_routed_names = 2
+      && T.direct_search_recorded_calls_after_denials = 0
+      && T.direct_search_legal_calls = 1
+      && T.direct_search_legal_marker = "preserved"
+      && T.search_path T.Chatgpt = "/api/codex/alpha/search"
+      && T.search_path T.Custom_responses = "/v1/alpha/search"
+      && T.search_model ~literature:false = "mock-model"
+      && T.search_model ~literature:true = "paper-model"
+      && T.search_query ~literature:true = "plasma biomarkers"
+      && T.search_command_key ~literature:true
+         = "literature_search_query"
+      && T.search_command_key ~literature:false = "search_query"
+      && T.search_click_description
+         = "Open links from previously opened pages."
+      && not T.search_hosted_tool_present
+      && T.search_actor_authorization T.Custom_responses = None
+      && T.search_originator = "chatgpt_cca"
+      && not T.search_result_fields_present
+      && T.search_allowed_callers = [ "direct" ]
+      && T.search_external_web_access T.Chatgpt = "indexed"
+      && T.search_external_web_access T.Custom_responses = "false"
+      && T.search_context_model_id = "model-id-from-search-context"
+      && T.search_started_query = "" && T.search_started_action = None
+      && T.search_completed_action_type = "search"
+      && T.search_result_future_field_preserved
+      && T.search_persisted_items = 1);
+   check "web search permissions apply next turn only"
+     (List.length T.search_permission_cases = 4
+      && T.search_permission_access T.Explicit_cached
+         = [ "false"; "false"; "true" ]
+      && T.search_permission_access T.Implicit_indexed
+         = [ "indexed"; "indexed"; "true" ]
+      && T.search_permission_access T.Explicit_indexed
+         = [ "indexed"; "indexed"; "indexed" ]
+      && T.search_permission_access T.Implicit_indexed_without_live
+         = [ "indexed"; "indexed"; "indexed" ]
+      && T.search_permission_calls = 3
+      && T.search_permission_mid_turn_sandbox = "dangerFullAccess"
+      && not T.search_permission_applies_mid_turn));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
