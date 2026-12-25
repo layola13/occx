@@ -18,6 +18,7 @@ module Perm = Codex_config.Codex_config_permissions
 module Tui = Codex_config.Codex_config_tui
 module Ext = Codex_config.Codex_config_extensions
 module Bcr = Codex_config.Codex_config_browser_computer_requirements
+module Proj = Codex_config.Codex_config_provider_requirement_projection
 module State = Codex_config.Codex_config_layer_stack_state
 module Thread = Codex_config.Codex_config_thread_scoped_config
 module LT = Codex_config.Codex_config_path_and_shell_env
@@ -14136,6 +14137,436 @@ all "inv" (fun src -> err src = gateway_err)
            exes: Some([ComputerUseWindowsExeRequirementToml { \
            publisher_name: \"Contoso\", product_name: \"App\", \
            binary_name: Some(\"app.exe\"), access: Allow }]) }) }");
+
+
+  (* ---- round 62: mcp_requirements + model_provider_requirements ---- *)
+  check "mcp requirement matching and validation edges"
+    (let server src =
+       match Mcp.decode_mcp_server "s" (parse_exn src) with
+       | Ok s -> s
+       | Error e -> failwith e
+     in
+     let stdio = server "command = 'cli'\nargs = ['mcp', '']\n" in
+     let stdio_no_args = server "command = 'cli'\n" in
+     let http = server "url = 'https://proxy.example.com/mcp'\n" in
+     let id_cmd command =
+       Mcp.Requirement_identity (Mcp.Identity_command { command })
+     in
+     let id_url url = Mcp.Requirement_identity (Mcp.Identity_url { url }) in
+     let cmd executable args =
+       Mcp.Requirement_command { executable; args }
+     in
+     let exact value = Mcp.Exact { value } in
+     let prefix value = Mcp.Prefix { value } in
+     let regex expression = Mcp.Regex { expression } in
+     (* cross-transport never matches *)
+     not (Mcp.matches_requirement http (id_cmd "cli"))
+     && not (Mcp.matches_requirement stdio (id_url "https://x"))
+     && not (Mcp.matches_requirement http (cmd "cli" []))
+     && not (Mcp.matches_requirement stdio (Mcp.Requirement_url (exact "x")))
+     (* identity command: exact, case-sensitive, args ignored *)
+     && Mcp.matches_requirement stdio (id_cmd "cli")
+     && not (Mcp.matches_requirement stdio (id_cmd "CLI"))
+     && not (Mcp.matches_requirement stdio (id_cmd "cli "))
+     (* command matcher: arity and positional values *)
+     && Mcp.matches_requirement stdio_no_args (cmd "cli" [])
+     && not (Mcp.matches_requirement stdio (cmd "cli" []))
+     && not (Mcp.matches_requirement stdio_no_args (cmd "cli" [ exact "" ]))
+     && Mcp.matches_requirement stdio (cmd "cli" [ prefix ""; exact "" ])
+     && Mcp.matches_requirement stdio (cmd "cli" [ prefix "mcp"; prefix "" ])
+     && not (Mcp.matches_requirement stdio (cmd "cli" [ prefix "mcpx"; exact "" ]))
+     && not (Mcp.matches_requirement stdio (cmd "cli" [ exact "mcp"; exact "x" ]))
+     (* regex matcher: full value, later alternative, invalid = no match *)
+     && Mcp.matches_requirement stdio (cmd "cli" [ regex "m.p"; regex "" ])
+     && not (Mcp.matches_requirement stdio (cmd "cli" [ regex "mc"; exact "" ]))
+     && not (Mcp.matches_requirement stdio (cmd "cli" [ regex "cp"; exact "" ]))
+     && Mcp.matches_requirement stdio
+          (cmd "cli" [ regex "mcp|mcp-proxy"; exact "" ])
+     && not (Mcp.matches_requirement stdio (cmd "cli" [ regex "("; exact "" ]))
+     (* url matcher against upstream_url, incl. empty-string override *)
+     && Mcp.matches_requirement http
+          (Mcp.Requirement_url (exact "https://proxy.example.com/mcp"))
+     && not
+          (Mcp.matches_requirement http
+             (Mcp.Requirement_url (regex "https://proxy")))
+     &&
+     let hosted = { http with Mcp.upstream_url = Some "" } in
+     Mcp.matches_requirement hosted (Mcp.Requirement_url (exact ""))
+     && not (Mcp.matches_requirement hosted (id_url "https://proxy.example.com/mcp"))
+     && Mcp.matches_requirement hosted (id_url "")
+     (* validation: identity/exact/prefix always ok *)
+     && Mcp.validate_mcp_server_requirement (id_cmd "cli") = Ok ()
+     && Mcp.validate_mcp_server_requirement (id_url "not a url") = Ok ()
+     && Mcp.validate_mcp_server_requirement
+          (cmd "cli" [ exact "("; prefix "[" ])
+        = Ok ()
+     && Mcp.validate_mcp_server_requirement
+          (Mcp.Requirement_url (regex "a|b"))
+        = Ok ()
+     (* validation wording: url has no index prefix *)
+     && Mcp.validate_mcp_server_requirement
+          (Mcp.Requirement_url (regex "("))
+        = Error
+            "invalid regex `(`: regex parse error:\n    (\n    ^\nerror: \
+             unclosed group"
+     (* command args carry the index; first invalid wins *)
+     && Mcp.validate_mcp_server_requirement
+          (cmd "cli" [ exact "a"; regex "["; regex "(" ])
+        = Error
+            "invalid argument matcher at index 1: invalid regex `[`: \
+             regex parse error:\n    [\n    ^\nerror: unclosed character \
+             class"
+     && Mcp.validate_mcp_server_requirement
+          (cmd "cli" [ regex "("; regex "[" ])
+        = Error
+            "invalid argument matcher at index 0: invalid regex `(`: \
+             regex parse error:\n    (\n    ^\nerror: unclosed group"
+     (* valid alone but unwrappable for full-value matching *)
+     && Mcp.validate_mcp_server_requirement
+          (Mcp.Requirement_url (regex "(?x)mcp # trailing comment"))
+        = Error
+            "regex `(?x)mcp # trailing comment` cannot be used for \
+             full-value matching: regex parse error:\n    \
+             \\A(?:(?x)mcp # trailing comment)\\z\n      ^\nerror: \
+             unclosed group");
+
+  check "provider requirement selection rules"
+    (let req allowed pin managed =
+       {
+         Prov.allowed_model_providers = allowed;
+         pinned_model_provider = pin;
+         managed_providers = managed;
+       }
+     in
+     let named name base_url =
+       { Prov.default_provider with Prov.name; base_url }
+     in
+     let err r id =
+       match Proj.check_model_provider r id with
+       | Error e -> (Proj.io_error_kind_to_string e.Proj.kind, e.Proj.message)
+       | Ok () -> ("Ok", "")
+     in
+     (* default_allowed_model_provider *)
+     Prov.default_allowed_model_provider (req None (Some "pin") None) = None
+     && Prov.default_allowed_model_provider (req (Some []) (Some "pin") None)
+        = Some "pin"
+     && Prov.default_allowed_model_provider (req (Some []) None None) = None
+     && Prov.default_allowed_model_provider
+          (req (Some [ "a"; "b" ]) (Some "pin") None)
+        = Some "pin"
+     && Prov.default_allowed_model_provider (req (Some [ "a"; "b" ]) None None)
+        = Some "a"
+     && Prov.default_allowed_model_provider (req (Some [ "a" ]) (Some "") None)
+        = Some ""
+     (* manages_chatgpt_route *)
+     && not (Prov.manages_chatgpt_route (req None None (Some [ ("openai", named "OpenAI" None) ])))
+     && not (Prov.manages_chatgpt_route (req (Some []) None None))
+     && Prov.manages_chatgpt_route (req (Some [ "openai" ]) None None)
+     && not (Prov.manages_chatgpt_route (req (Some [ "gw" ]) None None))
+     && not
+          (Prov.manages_chatgpt_route
+             (req (Some [ "gw" ]) None (Some [ ("other", named "OpenAI" None) ])))
+     && Prov.manages_chatgpt_route
+          (req (Some [ "gw" ]) None (Some [ ("gw", named "OpenAI" None) ]))
+     && Prov.manages_chatgpt_route
+          (req (Some [ "gw" ]) None
+             (Some
+                [
+                  ( "gw",
+                    named "OpenAI" (Some "https://h.example/backend-api/codex") );
+                ]))
+     && Prov.manages_chatgpt_route
+          (req (Some [ "gw" ]) None
+             (Some
+                [
+                  ( "gw",
+                    named "OpenAI"
+                      (Some "https://h.example/backend-api/codex///") );
+                ]))
+     && not
+          (Prov.manages_chatgpt_route
+             (req (Some [ "gw" ]) None
+                (Some
+                   [
+                     ( "gw",
+                       named "OpenAI"
+                         (Some "https://h.example/backend-api/codex/v1") );
+                   ])))
+     && not
+          (Prov.manages_chatgpt_route
+             (req (Some [ "gw" ]) None
+                (Some
+                   [
+                     ( "gw",
+                       named "Gateway"
+                         (Some "https://h.example/backend-api/codex") );
+                   ])))
+     && Prov.manages_chatgpt_route
+          (req (Some [ "a"; "openai" ]) None None)
+     (* check_model_provider: kinds and exact wording *)
+     && err (req None None None) "anything" = ("Ok", "")
+     && err (req None (Some "pin") None) "" = ("Ok", "")
+     && err (req (Some []) (Some "pin") None) "pin"
+        = ( "PermissionDenied",
+            "No inference provider is permitted because \
+             allowed_model_providers is empty in requirements.toml." )
+     && err (req (Some [ "a"; "b" ]) (Some "a") None) "b"
+        = ( "PermissionDenied",
+            "Model provider 'b' is not permitted by requirements.toml." )
+     && err (req (Some [ "a" ]) None None) "b"
+        = ( "PermissionDenied",
+            "Model provider 'b' is not permitted by requirements.toml." )
+     && err (req (Some [ "gw" ]) None None) "gw"
+        = ( "PermissionDenied",
+            "Model provider 'gw' is allowed but missing a managed \
+             definition. Add [model_providers.gw] to requirements.toml." )
+     && err (req (Some [ "my gw" ]) None (Some [])) "my gw"
+        = ( "PermissionDenied",
+            "Model provider 'my gw' is allowed but missing a managed \
+             definition. Add [model_providers.\"my gw\"] to \
+             requirements.toml." )
+     && err (req (Some [ "a.b" ]) None None) "a.b"
+        = ( "PermissionDenied",
+            "Model provider 'a.b' is allowed but missing a managed \
+             definition. Add [model_providers.\"a.b\"] to \
+             requirements.toml." )
+     && err (req (Some [ "openai" ]) None None) "openai" = ("Ok", "")
+     && err
+          (req (Some [ "gw" ]) None (Some [ ("gw", named "Gateway" None) ]))
+          "gw"
+        = ("Ok", "")
+     && Prov.allows_model_provider (req None None None) "x"
+     && not (Prov.allows_model_provider (req (Some []) None None) "x")
+     && Prov.allows_model_provider (req (Some [ "openai" ]) None None) "openai");
+
+  check "provider requirement to_config and apply projection"
+    (let req allowed pin managed =
+       {
+         Prov.allowed_model_providers = allowed;
+         pinned_model_provider = pin;
+         managed_providers = managed;
+       }
+     in
+     let gateway =
+       {
+         Prov.default_provider with
+         Prov.name = "Managed gateway";
+         base_url = Some "https://gateway.example.test/v1";
+         requires_openai_auth = true;
+       }
+     in
+     let tbl entries = T.Table entries in
+     let str s = T.String s in
+     let to_config r =
+       match Proj.provider_requirements_to_config r with
+       | Ok v -> ("Ok", v)
+       | Error e ->
+           ( Proj.io_error_kind_to_string e.Proj.kind ^ ": " ^ e.Proj.message,
+             T.Table [] )
+     in
+     (* to_config: absent vs empty managed definitions *)
+     to_config (req (Some [ "gw" ]) None None) = ("Ok", tbl [])
+     && to_config (req None None (Some []))
+        = ("Ok", tbl [ ("model_providers", tbl []) ])
+     (* to_config: serde shape of a valid definition *)
+     && to_config (req None None (Some [ ("gateway", gateway) ]))
+        = ( "Ok",
+            tbl
+              [
+                ( "model_providers",
+                  tbl
+                    [
+                      ( "gateway",
+                        tbl
+                          [
+                            ("name", str "Managed gateway");
+                            ( "base_url",
+                              str "https://gateway.example.test/v1" );
+                            ("wire_api", str "responses");
+                            ("requires_openai_auth", T.Boolean true);
+                            ("supports_websockets", T.Boolean false);
+                            ( "supports_standalone_web_search",
+                              T.Boolean false );
+                          ] );
+                    ] );
+              ] )
+     (* to_config: invalid definitions, InvalidData, exact wording *)
+     && fst
+          (to_config
+             (req None None
+                (Some
+                   [
+                     ( "gateway",
+                       {
+                         Prov.default_provider with
+                         Prov.base_url = Some "https://example.test";
+                       } );
+                   ])))
+        = "InvalidData: model_providers.gateway: provider name must not \
+           be empty"
+     && fst
+          (to_config
+             (req None None
+                (Some
+                   [
+                     ( "openai",
+                       { Prov.default_provider with Prov.name = "Reserved" } );
+                   ])))
+        = "InvalidData: model_providers contains reserved built-in \
+           provider IDs: `openai`. Built-in providers cannot be \
+           overridden. Rename your custom provider (for example, \
+           `openai-custom`)."
+     && fst
+          (to_config
+             (req None None
+                (Some
+                   [
+                     ("ollama", gateway);
+                     ("lmstudio", gateway);
+                   ])))
+        = "InvalidData: model_providers contains reserved built-in \
+           provider IDs: `lmstudio`, `ollama`. Built-in providers \
+           cannot be overridden. Rename your custom provider (for \
+           example, `openai-custom`)."
+     && fst
+          (to_config
+             (req None None
+                (Some
+                   [
+                     ( "gateway",
+                       {
+                         gateway with
+                         Prov.aws =
+                           Some
+                             {
+                               Prov.profile = None;
+                               region = Some "us-east-1";
+                               credential_export = None;
+                               auth_refresh = None;
+                             };
+                       } );
+                   ])))
+        = "InvalidData: model_providers.gateway: provider aws is only \
+           supported for `amazon-bedrock` or `amazon-bedrock-runtime`"
+     (* openai via model_catalog_url only is allowed *)
+     && fst
+          (to_config
+             (req None None
+                (Some
+                   [
+                     ( "openai",
+                       {
+                         Prov.default_provider with
+                         Prov.model_catalog_url =
+                           Some "https://example.test/catalog";
+                       } );
+                   ])))
+        = "Ok"
+     (* apply: non-table config untouched *)
+     && Proj.apply_provider_requirements (str "x")
+          (req (Some [ "gw" ]) None None)
+          (tbl [ ("model_providers", tbl [ ("gw", tbl []) ]) ])
+        = str "x"
+     (* apply: allowed present inserts default, strips local redirects;
+        chatgpt_base_url kept when route not managed *)
+     && Proj.apply_provider_requirements
+          (tbl
+             [
+               ("openai_base_url", str "https://evil.example");
+               ("chatgpt_base_url", str "https://evil.example");
+               ("model_providers", tbl [ ("local", tbl []) ]);
+               ("model", str "m");
+             ])
+          (req (Some [ "gateway" ]) None None)
+          (tbl [])
+        = tbl
+             [
+               ("chatgpt_base_url", str "https://evil.example");
+               ("model", str "m");
+               ("model_provider", str "gateway");
+             ]
+     (* apply: existing model_provider kept even if not allowed;
+        managed route strips chatgpt_base_url *)
+     && Proj.apply_provider_requirements
+          (tbl
+             [
+               ("model_provider", str "local-choice");
+               ("chatgpt_base_url", str "https://evil.example");
+             ])
+          (req (Some [ "openai" ]) None None)
+          (tbl [])
+        = tbl [ ("model_provider", str "local-choice") ]
+     (* apply: empty allowed list still strips, inserts nothing *)
+     && Proj.apply_provider_requirements
+          (tbl
+             [
+               ("openai_base_url", str "https://evil.example");
+               ("model_providers", tbl [ ("local", tbl []) ]);
+             ])
+          (req (Some []) None None)
+          (tbl [])
+        = tbl []
+     (* apply: no allowed list -> no stripping, definitions still merge
+        and overwrite same-id locals in place *)
+     && Proj.apply_provider_requirements
+          (tbl
+             [
+               ("openai_base_url", str "https://keep.example");
+               ( "model_providers",
+                 tbl
+                   [
+                     ("gateway", tbl [ ("name", str "Local") ]);
+                     ("other", tbl [ ("name", str "Other") ]);
+                   ] );
+             ])
+          (req None None None)
+          (tbl
+             [
+               ( "model_providers",
+                 tbl
+                   [
+                     ("gateway", tbl [ ("name", str "Managed") ]);
+                     ("extra", tbl [ ("name", str "Extra") ]);
+                   ] );
+             ])
+        = tbl
+             [
+               ("openai_base_url", str "https://keep.example");
+               ( "model_providers",
+                 tbl
+                   [
+                     ("gateway", tbl [ ("name", str "Managed") ]);
+                     ("other", tbl [ ("name", str "Other") ]);
+                     ("extra", tbl [ ("name", str "Extra") ]);
+                   ] );
+             ]
+     (* apply: non-table local model_providers replaced by definitions;
+        allowed stripping happens before the merge *)
+     && Proj.apply_provider_requirements
+          (tbl [ ("model_providers", str "bogus") ])
+          (req (Some [ "gateway" ]) None None)
+          (tbl
+             [
+               ( "model_providers",
+                 tbl [ ("gateway", tbl [ ("name", str "Managed") ]) ] );
+             ])
+        = tbl
+             [
+               ("model_provider", str "gateway");
+               ( "model_providers",
+                 tbl [ ("gateway", tbl [ ("name", str "Managed") ]) ] );
+             ]
+     (* apply: definitions without a model_providers table merge nothing *)
+     && Proj.apply_provider_requirements
+          (tbl [ ("model", str "m") ])
+          (req None None None)
+          (tbl [ ("model_providers", str "bogus") ])
+        = tbl [ ("model", str "m") ]
+     && Proj.apply_provider_requirements
+          (tbl [ ("model", str "m") ])
+          (req None None None)
+          (str "bogus")
+        = tbl [ ("model", str "m") ]);
 
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;

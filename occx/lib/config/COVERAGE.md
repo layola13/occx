@@ -9361,3 +9361,72 @@ its existing callers; duplicate known fields and duplicate
 map keys are only reachable programmatically since TOML text
 rejects duplicate keys at parse; schemars shapes stay with
 the schema track.
+
+## Completeness deepening round 62 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(306 total).  One new semantic file
+(codex_config_provider_requirement_projection.ml, 230 lines).
+
+Cluster: mcp_requirements.rs matching/validation edges +
+model_provider_requirements.rs selection rules and projection
+arms.  Exact pins in three new checks (~78 assertion arms:
+cross-transport requirement/server pairs never match, identity
+command exact/case-sensitive with args ignored, command matcher
+arity and positional exact/prefix incl. empty prefix/exact and
+over-long prefix, regex full-value anchoring with later
+alternative and invalid regex matching nothing, url matcher
+against upstream_url incl. empty-string override, validation
+identity/exact/prefix always ok, url invalid-regex wording with
+no index prefix, command arg index wording with first-invalid
+wins, valid-but-unwrappable (?x) comment wording; provider
+default pin precedence incl. pin outside the allowed list and
+empty-string pin, manages_chatgpt_route openai/managed
+supports_codex_backend_routes arms incl. trailing-slash suffix
+and non-OpenAI name, check_model_provider PermissionDenied kind
+with exact empty-allowed / not-permitted / missing-definition
+wording incl. toml key quoting for spaced and dotted ids,
+openai exempt from managed definition, allows mirror;
+to_config absent vs empty definitions, serde shape of a valid
+definition, InvalidData kind with exact empty-name / reserved
+openai / sorted lmstudio+ollama / aws-on-gateway wording,
+openai model_catalog_url-only allowed; apply non-table config
+untouched, default or_insert with local model_providers and
+openai_base_url stripped and chatgpt_base_url kept when the
+route is unmanaged, existing model_provider kept even when not
+allowed with chatgpt_base_url stripped when managed, empty
+allowed list strips and inserts nothing, no allowed list
+strips nothing while definitions still merge overwriting
+same-id locals in place, non-table local model_providers
+replaced, definitions without a model_providers table merge
+nothing).
+
+Production fixes from the deepened pins: to_config and apply
+had no bodies; both added in the new file with upstream
+semantics, together with the typed validate_model_providers
+form (reserved IDs first, then bedrock-override / aws-only /
+non-empty name / gcp credential file / validate) and the
+io::ErrorKind tagging (check PermissionDenied, to_config
+InvalidData) that the existing string-only check dropped.
+Selection rules and MCP matching/validation bodies already
+matched upstream; no deviation found there.
+
+ococ overlap registration (registration only, no linking):
+ococ has no managed-provider or MCP server requirements
+surface.  Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 306, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: HashMap iteration order upstream is
+unspecified, so which invalid definition errors first among
+several is unspecified there and assoc order decides here;
+the toml::Table assoc model replaces in place and appends new
+keys; apply is a pure projection of the upstream in-place
+mutation; schemars shapes stay with the schema track.

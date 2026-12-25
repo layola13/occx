@@ -21,6 +21,7 @@
   codex_config_tui
   codex_config_extensions
   codex_config_browser_computer_requirements
+  codex_config_provider_requirement_projection
   codex_config_layer_stack_state
   codex_config_thread_scoped_config
   codex_config_callback_boundaries
