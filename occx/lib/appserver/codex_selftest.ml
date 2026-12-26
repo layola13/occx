@@ -39793,6 +39793,229 @@ for line in sys.stdin:
           (feed_tc "thread/list"
              {|{"cursor":"2026-01-27T12:34:56.789Z|"}|}));
 
+
+  (* unit round 17: duplicate JSON object keys in params
+     (serde_json::Value last-value-wins at every nesting
+     level, before typed decode/guards/side effects).  A
+     malformed first value shadowed by a valid last value
+     executes; a valid first value shadowed by a malformed
+     last value rejects and mutates nothing. *)
+  let module DK =
+    Codex_appserver.Codex_appserver_unit_duplicate_key_value_semantics
+  in
+  check
+    "unit duplicate-key blocked registry unchanged 14 = 13 windows + 1 macos"
+    (DK.blocked_count = 14 && DK.blocked_windows_count = 13
+     && DK.blocked_macos_count = 1
+     && DK.blocked_converted_this_round = 0
+     && List.length DK.transcribed_modules = 4);
+  check "unit duplicate-key normalize pure arms last wins nested"
+    (DK.normalize_value
+       (J.Object
+          [ ("a", J.int 1); ("b", J.int 2); ("a", J.int 3);
+            ( "nested",
+              J.Object [ ("x", J.String "first"); ("x", J.String "last") ] );
+            ("arr", J.Array [ J.Object [ ("y", J.int 1); ("y", J.int 2) ] ])
+          ])
+     = J.Object
+         [ ("a", J.int 3); ("b", J.int 2);
+           ("nested", J.Object [ ("x", J.String "last") ]);
+           ("arr", J.Array [ J.Object [ ("y", J.int 2) ] ]) ]
+     && DK.effective_field "a"
+          (J.Object [ ("a", J.int 1); ("a", J.int 2) ])
+        = Some (J.int 2)
+     && DK.normalize_value (J.Array [ J.int 1; J.int 1 ])
+        = J.Array [ J.int 1; J.int 1 ]);
+  let home_dk =
+    Filename.concat test_home "dup17-home"
+  in
+  (try Unix.mkdir home_dk 0o755 with Unix.Unix_error _ -> ());
+  let session_dk =
+    S.create_session { test_config with codex_home = home_dk }
+  in
+  ignore
+    (feed session_dk
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-dk","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session_dk {|{"method":"initialized"}|});
+  let any_dk needle lines =
+    List.exists
+      (fun line ->
+        let lh = String.length line and ln = String.length needle in
+        let rec go i =
+          i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+        in
+        ln = 0 || go 0)
+      lines
+  in
+  let feed_dk method_ params =
+    feed session_dk
+      (Printf.sprintf {|{"id":7,"method":"%s","params":%s}|} method_
+         params)
+  in
+  let tid_dk =
+    List.fold_left
+      (fun found line ->
+        match J.parse line with
+        | Ok json -> (
+            match J.find "result" json with
+            | Some result -> (
+                match J.find "thread" result with
+                | Some thread ->
+                    Option.value (J.string_field "id" thread)
+                      ~default:found
+                | None -> found)
+            | None -> found)
+        | Error _ -> found)
+      "" (feed_dk "thread/start" {|{}|})
+  in
+  let name_dk () =
+    List.fold_left
+      (fun found line ->
+        match J.parse line with
+        | Ok json -> (
+            match J.find "result" json with
+            | Some result -> (
+                match J.find "thread" result with
+                | Some thread ->
+                    Option.value (J.string_field "name" thread)
+                      ~default:found
+                | None -> found)
+            | None -> found)
+        | Error _ -> found)
+      "?"
+      (feed_dk "thread/read"
+         (Printf.sprintf {|{"threadId":%S}|} tid_dk))
+  in
+  let unknown_dk = "00000000-0000-0000-0000-000000000123" in
+  let rename_shadowed_bad =
+    feed_dk "thread/name/set"
+      (Printf.sprintf
+         {|{"threadId":%S,"name":123,"name":"dup17-alpha"}|} tid_dk)
+  in
+  let name_after_alpha = name_dk () in
+  let rename_bad_last =
+    feed_dk "thread/name/set"
+      (Printf.sprintf
+         {|{"threadId":%S,"name":"dup17-beta","name":123}|} tid_dk)
+  in
+  let name_after_beta = name_dk () in
+  let rename_unknown_first =
+    feed_dk "thread/name/set"
+      (Printf.sprintf
+         {|{"threadId":%S,"threadId":%S,"name":"dup17-gamma"}|}
+         unknown_dk tid_dk)
+  in
+  let name_after_gamma = name_dk () in
+  let rename_unknown_last =
+    feed_dk "thread/name/set"
+      (Printf.sprintf
+         {|{"threadId":%S,"threadId":%S,"name":"dup17-delta"}|} tid_dk
+         unknown_dk)
+  in
+  check
+    "negative probe duplicate name/threadId last wins, bad last renames nothing"
+    (tid_dk <> ""
+     && not (any_dk {|"error"|} rename_shadowed_bad)
+     && name_after_alpha = "dup17-alpha"
+     && any_dk {|"error"|} rename_bad_last
+     && name_after_beta = "dup17-alpha"
+     && not (any_dk {|"error"|} rename_unknown_first)
+     && name_after_gamma = "dup17-gamma"
+     && any_dk "no rollout found" rename_unknown_last
+     && name_dk () = "dup17-gamma");
+  let file_dk_a = Filename.concat home_dk "dup17-a.txt" in
+  let file_dk_b = Filename.concat home_dk "dup17-b.txt" in
+  let file_dk_c = Filename.concat home_dk "dup17-c.txt" in
+  let write_shadowed_bad =
+    feed_dk "fs/writeFile"
+      (Printf.sprintf
+         {|{"path":%S,"dataBase64":"%%%%%%","dataBase64":"aGVsbG8="}|}
+         file_dk_a)
+  in
+  let write_bad_last =
+    feed_dk "fs/writeFile"
+      (Printf.sprintf
+         {|{"path":%S,"dataBase64":"aGVsbG8=","dataBase64":"%%%%%%"}|}
+         file_dk_b)
+  in
+  let write_path_shadowed_bad =
+    feed_dk "fs/writeFile"
+      (Printf.sprintf
+         {|{"path":123,"path":%S,"dataBase64":"aGVsbG8="}|} file_dk_c)
+  in
+  let read_dk path =
+    match open_in_bin path with
+    | exception Sys_error _ -> None
+    | ic ->
+        let text = really_input_string ic (in_channel_length ic) in
+        close_in ic;
+        Some text
+  in
+  check
+    "negative probe duplicate fs/writeFile last wins, bad last writes nothing"
+    (not (any_dk {|"error"|} write_shadowed_bad)
+     && read_dk file_dk_a = Some "hello"
+     && any_dk {|"error"|} write_bad_last
+     && not (Sys.file_exists file_dk_b)
+     && not (any_dk {|"error"|} write_path_shadowed_bad)
+     && read_dk file_dk_c = Some "hello");
+  let config_write_shadowed_bad =
+    feed_dk "config/value/write"
+      {|{"keyPath":123,"keyPath":"model","value":"dup17-model","mergeStrategy":"replace"}|}
+  in
+  let config_write_bad_last =
+    feed_dk "config/value/write"
+      {|{"keyPath":"model","value":"dup17-other","mergeStrategy":"replace","keyPath":123}|}
+  in
+  let config_write_nested_dup =
+    feed_dk "config/value/write"
+      {|{"keyPath":"dup17_table","value":{"inner":"first17","inner":"second17"},"mergeStrategy":"replace"}|}
+  in
+  let config_text_dk =
+    Option.value
+      (read_dk (Filename.concat home_dk "config.toml"))
+      ~default:""
+  in
+  let contains_dk needle text =
+    any_dk needle [ text ]
+  in
+  check
+    "negative probe duplicate config/value/write last wins, bad last writes nothing"
+    (not (any_dk {|"error"|} config_write_shadowed_bad)
+     && any_dk {|"error"|} config_write_bad_last
+     && not (any_dk {|"error"|} config_write_nested_dup)
+     && contains_dk "dup17-model" config_text_dk
+     && not (contains_dk "dup17-other" config_text_dk)
+     && contains_dk "second17" config_text_dk
+     && not (contains_dk "first17" config_text_dk));
+  let enable_shadowed_bad =
+    feed_dk "experimentalFeature/enablement/set"
+      {|{"enablement":{"mentions_v2":"yes","mentions_v2":true}}|}
+  in
+  let enable_bad_last =
+    feed_dk "experimentalFeature/enablement/set"
+      {|{"enablement":{"mentions_v2":true,"mentions_v2":"yes"}}|}
+  in
+  check
+    "negative probe duplicate enablement entry last wins, bad last rejects"
+    (not (any_dk {|"error"|} enable_shadowed_bad)
+     && any_dk {|"mentions_v2":true|} enable_shadowed_bad
+     && any_dk {|"error"|} enable_bad_last);
+  let exec_shadowed_bad =
+    feed_dk "command/exec"
+      {|{"command":123,"command":["/bin/echo","dup17-exec"]}|}
+  in
+  let exec_bad_last =
+    feed_dk "command/exec"
+      {|{"command":["/bin/echo","dup17-noexec"],"command":123}|}
+  in
+  check
+    "negative probe duplicate command/exec last wins, bad last executes nothing"
+    (not (any_dk {|"error"|} exec_shadowed_bad)
+     && any_dk "dup17-exec" exec_shadowed_bad
+     && any_dk {|"error"|} exec_bad_last
+     && not (any_dk "dup17-noexec" exec_bad_last));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

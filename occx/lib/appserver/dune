@@ -173,6 +173,7 @@
   codex_appserver_unit_command_exec_policy_semantics
   codex_appserver_unit_list_cursor_value_semantics
   codex_appserver_unit_thread_list_cursor_value_semantics
+  codex_appserver_unit_duplicate_key_value_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

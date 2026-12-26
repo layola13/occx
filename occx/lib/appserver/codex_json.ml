@@ -7,7 +7,9 @@
    ococ's JSONC config parser this one is strict JSON (no comments,
    no trailing commas), matching upstream serde_json decoding of
    JSONRPCMessage in app-server-transport/src/transport/mod.rs
-   (parse_incoming_message). *)
+   (parse_incoming_message).  Duplicate object keys keep the
+   last value, matching serde_json::Value Map insert
+   (unit round 17). *)
 
 type t =
   | Null
@@ -285,7 +287,24 @@ let parse text : (t, error) result =
                   members ((key, value) :: acc)
               | Some '}' ->
                   incr pos;
-                  Object (List.rev ((key, value) :: acc))
+                  (* serde_json::Value object (unit round 17):
+                     a duplicated key keeps the LAST value,
+                     at its first-occurrence position; the
+                     shadowed value never reaches decode. *)
+                  let fields = List.rev ((key, value) :: acc) in
+                  let rec dedupe acc = function
+                    | [] -> List.rev acc
+                    | (k, v) :: rest ->
+                        if List.mem_assoc k acc then
+                          dedupe
+                            (List.map
+                               (fun (k', v') ->
+                                 if k' = k then (k', v) else (k', v'))
+                               acc)
+                            rest
+                        else dedupe ((k, v) :: acc) rest
+                  in
+                  Object (dedupe [] fields)
               | _ -> fail "expected `,` or `}`"
             in
             members [])

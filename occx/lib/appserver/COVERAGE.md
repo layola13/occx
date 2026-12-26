@@ -9692,3 +9692,67 @@ one unrelated sigterm check flaked once and passed on rerun);
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut16-appserver;
   the update-loop socket check flaked in the frozen run
   under parallel load, green on re-run).
+
+## Unit-test transcription round 17 (duplicate params keys)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host (cfg(windows) mod windows /
+  prepare-install windows module, cfg(windows) and
+  cfg(target_os = "windows") test arms, one
+  cfg(target_os = "macos") arm).  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  app-server-protocol/src/rpc.rs (JSONRPCRequest.params is
+  Option<serde_json::Value>), app-server-transport
+  transport/mod.rs (parse_incoming_message is
+  serde_json::from_str into JSONRPCMessage, so params
+  materializes as a Value before typed decode),
+  protocol/common.rs (ClientRequest::try_from inserts that
+  Value into a Map and from_value decodes typed params)
+  and serde_json Map insert-replaces (no preserve_order
+  in the app-server dependency) into
+  `codex_appserver_unit_duplicate_key_value_semantics.ml`.
+  Lion four-class: pure semantic = recursive normalize
+  decision (object keys unique, last value wins, arrays
+  keep order/duplicates); mock IO = in-process dispatch
+  probes in both orders on thread/name/set (name and
+  threadId), fs/writeFile (dataBase64 and path),
+  config/value/write (keyPath plus nested free-form
+  value), experimentalFeature/enablement/set (nested map
+  entry) and command/exec (command), with rename, file,
+  config.toml and execution side effects checked after a
+  rejection; blocked = live backends behind those arms
+  and the 14 native census arms; implementation detail =
+  surviving key keeps first-occurrence position instead
+  of BTreeMap sorted order, and duplicate envelope struct
+  fields still collapse last-wins where upstream untagged
+  struct decode would fall through/drop (registered, not
+  fake-fixed).  ococ overlap: lib/json.ml accessor shape
+  only, registered.
+- Frozen first: 7 new checks, 2 passed pre-fix (blocked
+  registry + pure arms), 5 production failures clustered
+  on duplicate-key value arms: the parser kept every
+  member, J.find returned the first, and typed params
+  decode rejected a duplicated known field outright, so
+  malformed-first/valid-last params rejected where
+  upstream executes (rename, writeFile, config write,
+  enablement, command exec), while inside free-form/map
+  values the first value silently won where upstream
+  persists/applies the last (nested config value,
+  enablement entry) and a valid-first/invalid-last
+  dataBase64 wrote the file upstream rejects.  Fixed by
+  normalizing parsed objects to last-value-wins in
+  codex_json, before params decode, guard order and side
+  effects; bad-last arms now reject and mutate nothing,
+  shadowed-bad arms execute with the last value.
+  Remaining: envelope duplicate-field fall-through and
+  BTreeMap key order stay registered behind this decision.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1767 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut17-appserver;
+  the update-loop socket check flaked in the frozen run
+  under parallel load, green on re-run).
