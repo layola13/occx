@@ -11623,3 +11623,34 @@ overlap found to register (ococ has no codex
 live-test surface); helper semantics copied 1:1,
 no link to ocaml_opencode_lib.  New-write share:
 100%.
+
+## Unit-test surface expansion: doctor/output executable pinning (2026-12-26)
+
+Denominator independently recounted at upstream 52baeae:
+447 unit tests (cli/src 357, exec/src 76, arg0/src 14;
+359 sync + 88 tokio, 49 files), assertion semantics for
+all 447 already transcribed in the unit assertion
+registry.  Executably pinned before this round: 34
+(fix round 16).  A parallel cli cluster (exec cli_tests
+14, exec main_tests 2, exec_args 1, exec_server_args 1,
+config_override_args 6 with the config-track half
+blocked) was in flight and is registered separately,
+not double-counted here.  This round pins 11 more
+doctor/output.rs cases executably in
+codex_cli_unit_doctor_output_probes (redact_detail
+database-path/URL/secret-segment/env-name/missing-env/
+boolean-presence semantics, missing-env diagnostics in
+JSON and text, detail-value inline-status colour,
+update-note styling, colour emission on/off, copyable
+no-colour identity), each with a resident negative
+probe (neighbouring preserved form).  Cumulative
+pinned or in flight: 69 of 447.  Remaining 378 stay
+assertion-transcribed only: platform-gated cases
+(cfg target_os 8, unix 3, windows 3 gates), 1 ignore,
+and the async/network/filesystem-heavy remainder;
+snapshot-only render cases stay with the insta
+registries.  Long tail registered, not fake-pinned.
+Oracle 0.164.0-alpha.9 vs source 52baeae drift remains
+registered drift, not a true difference.  ococ
+overlap: none found (no codex doctor surface in
+ococ), registration only.  New-write share: 100%.
