@@ -4089,6 +4089,16 @@ let () =
     Codex_protocol.Codex_mcp_policy_negative_probes.checks;
   check "mcp policy negative probe count"
     (Codex_protocol.Codex_mcp_policy_negative_probes.check_count = 26);
+  List.iter
+    (fun (name, ok) -> check ("unit transcription: " ^ name) ok)
+    Codex_protocol.Codex_protocol_unit_transcription_probes.checks;
+  check "unit transcription transcribed case count"
+    (Codex_protocol.Codex_protocol_unit_transcription_probes
+     .transcribed_case_count
+     = 29);
+  check "unit transcription check count"
+    (Codex_protocol.Codex_protocol_unit_transcription_probes.check_count
+     = 36);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry

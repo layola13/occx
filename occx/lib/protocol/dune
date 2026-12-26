@@ -147,6 +147,7 @@
   codex_turn_item_negative_probes
   codex_compaction_resume_negative_probes
   codex_mcp_policy_negative_probes
+  codex_protocol_unit_transcription_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry
