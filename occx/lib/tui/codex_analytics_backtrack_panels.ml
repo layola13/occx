@@ -925,7 +925,9 @@ let portal_open_uri = "org.freedesktop.portal.OpenURI"
 (* ================= status_indicator_widget ================= *)
 (* Reasoning header: bold lead-in extracted from first line. *)
 let status_header_of_reasoning line =
-  let t = String.trim line in
+  let t =
+    Codex_markdown_table_render.trim_whitespace line
+  in
   if String.length t >= 4 && String.sub t 0 2 = "**" then
     match String.index_from_opt t 2 '*' with
     | Some i when i + 1 < String.length t && t.[i + 1] = '*' ->

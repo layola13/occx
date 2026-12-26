@@ -26,9 +26,13 @@
    codex_time_occurrence_sparkle_to_ide_context_
    surface (src/bottom_pane/chat_composer/
    sparkle_tests.rs:639 .. src/ide_context/ipc.rs:
-   1137).
-   Embodied 1,400, residual 760 of 2,160; next
-   occurrence src/ide_context/ipc.rs:1137
+   1137); round eighty-five embodied 1,401..2,100
+   in codex_time_occurrence_ide_context_to_startup_
+   color_surface (src/ide_context/ipc.rs:1137 ..
+   tests/suite/startup_color_replay_tests.rs:171).
+   Embodied 2,100, residual 60 of 2,160; next
+   occurrence tests/suite/
+   startup_color_replay_tests.rs:191
    Duration::from_millis.
    No cross-track sums; this ledger counts time
    branch occurrences only and says nothing about
@@ -42,22 +46,25 @@ module S =
 module T =
   Codex_time_occurrence_sparkle_to_ide_context_surface
 
+module U =
+  Codex_time_occurrence_ide_context_to_startup_color_surface
+
 (* (kind::head, upstream total, embodied, residual),
    ordered by total descending, then name. *)
 let head_ledger =
   [
-    ("Instant::now", 836, 565, 271);
-    ("Duration::from_secs", 715, 552, 163);
-    ("Duration::from_millis", 447, 189, 258);
-    ("Duration::ZERO", 103, 70, 33);
+    ("Instant::now", 836, 809, 27);
+    ("Duration::from_secs", 715, 710, 5);
+    ("Duration::from_millis", 447, 419, 28);
+    ("Duration::ZERO", 103, 103, 0);
     ("Duration::days", 13, 13, 0);
-    ("Duration::hours", 12, 3, 9);
-    ("SystemTime::now", 11, 1, 10);
-    ("Duration::seconds", 6, 2, 4);
-    ("Duration::from_nanos", 5, 0, 5);
-    ("Duration::minutes", 5, 0, 5);
-    ("Duration::from_secs_f", 4, 3, 1);
-    ("Instant::from_std", 2, 1, 1);
+    ("Duration::hours", 12, 12, 0);
+    ("SystemTime::now", 11, 11, 0);
+    ("Duration::seconds", 6, 6, 0);
+    ("Duration::from_nanos", 5, 5, 0);
+    ("Duration::minutes", 5, 5, 0);
+    ("Duration::from_secs_f", 4, 4, 0);
+    ("Instant::from_std", 2, 2, 0);
     ("Duration::weeks", 1, 1, 0);
   ]
 
@@ -68,14 +75,16 @@ let census_pins_hold =
      = 2160
   && List.fold_left (fun acc (_, _, e, _) -> acc + e) 0
        head_ledger
-     = 1400
+     = 2100
   && List.fold_left (fun acc (_, _, _, r) -> acc + r) 0
        head_ledger
-      = 760
+      = 60
   && List.for_all
        (fun (_, t, e, r) -> e + r = t)
        head_ledger
   && List.length S.embodied_entries = 700
   && List.length T.embodied_entries = 700
+  && List.length U.embodied_entries = 700
   && S.time_activation_key_guard_sparkle_pin
   && T.time_sparkle_ide_context_pin
+  && U.time_ide_context_startup_color_pin

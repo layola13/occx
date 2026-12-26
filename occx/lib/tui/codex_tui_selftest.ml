@@ -5188,6 +5188,9 @@ let () =
   check "time occurrence sparkle ide context surface"
     Codex_time_occurrence_sparkle_to_ide_context_surface
     .time_sparkle_ide_context_pin;
+  check "time occurrence ide context startup color surface"
+    Codex_time_occurrence_ide_context_to_startup_color_surface
+    .time_ide_context_startup_color_pin;
   check "time occurrence census registry pins"
     Codex_time_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

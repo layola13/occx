@@ -9246,3 +9246,55 @@ untouched.  selftest +1 check (time occurrence
 sparkle ide context surface; 650 checks ok).  ococ
 overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Time occurrence round three (tui line, 2026-12-26)
+
+Completeness deepening round eighty-five.  Third
+chunk of the time occurrence census opened round
+eighty-three (denominator 2,160 occurrences in 426
+files across 13 kind::head pairs, regex
+(?<![A-Za-z0-9_])(Duration|Instant|SystemTime)::
+([A-Za-z_]+) in .rs files under upstream
+codex-rs/tui at 52baeae, path-component order):
+occurrences 1,401..2,100 embodied
+(src/ide_context/ipc.rs:1137 Duration::from_millis
+.. tests/suite/startup_color_replay_tests.rs:171
+Instant::now; Duration 445, Instant 245,
+SystemTime 10; Instant::now 244,
+Duration::from_millis 230, Duration::from_secs
+158, Duration::ZERO 33) across 126 files in
+codex_time_occurrence_ide_context_to_startup_color_
+surface (828 lines), each entry carrying source,
+line, kind, head and trimmed source line.  Census
+registry pins updated: embodied 2,100, residual 60
+of 2,160 (Instant::now 27, Duration::from_millis
+28, Duration::from_secs 5, all other heads 0);
+next occurrence tests/suite/
+startup_color_replay_tests.rs:191
+Duration::from_millis.  Kept separate from the
+closed inline-test, attribute, key-code, AppEvent,
+render-style, widget-layout and buffer-text
+sequences; no cross-track sums.
+
+Production deviations fixed, both Rust str::trim
+(Unicode White_Space) where the replica used OCaml
+String.trim (ASCII whitespace only), now
+Codex_markdown_table_render.trim_whitespace:
+(1) Codex_dots_images_account_links_sending_
+surface.dot_caption against app/dots/images.rs
+line 232 -- NBSP/ideographic-space padding survived
+in the caption instead of being trimmed (including
+after placeholder stripping).  (2)
+Codex_analytics_backtrack_panels.
+status_header_of_reasoning against
+status_indicator_widget/header.rs line 63 -- a
+Unicode-whitespace-padded bold heading was not
+recognised instead of being trimmed before the
+bold strip.  Negative probes pin each, including
+ASCII-padded caption/heading still working and a
+padded non-bold line staying None.  Working
+spinner, approval overlay and bottom-pane semantics
+untouched.  selftest +1 check (time occurrence
+ide context startup color surface; 651 checks ok).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

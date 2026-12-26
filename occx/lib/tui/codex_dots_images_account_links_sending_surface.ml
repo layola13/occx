@@ -196,7 +196,7 @@ let dot_caption ~text ~placeholders =
         if n = 0 then acc else strip acc)
       text placeholders
   in
-  String.trim text
+  Codex_markdown_table_render.trim_whitespace text
 
 (* upload_images: progress 0 first when images exist, each
    upload numbered from 1 in errors, progress after each;
