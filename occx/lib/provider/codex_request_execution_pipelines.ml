@@ -2083,7 +2083,20 @@ let statsig_decode ~status body =
   else
     match decode_body body with
     | Ok json -> (
-        match req_string json "statsigPayload" with
+        (* StatsigBootstrapResponse derive: a duplicated
+           statsigPayload field is a decode failure, not
+           last-wins (round 86). *)
+        let duplicated =
+          match json with
+          | J.Obj fields ->
+              List.length
+                (List.filter (fun (k, _) -> k = "statsigPayload") fields)
+              > 1
+          | _ -> false
+        in
+        match
+          if duplicated then Error "duplicate field" else req_string json "statsigPayload"
+        with
         | Ok payload -> Ok payload
         | Error _ ->
             Error

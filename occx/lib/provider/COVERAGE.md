@@ -9883,3 +9883,61 @@ error text (registered, not silently claimed). Overlap
 registered only: the census proxy/secrets copy of the
 SecretsFile decode, now delegating; nothing replaced.
 ococ overlap unchanged.
+
+## Completeness deepening round 86: statsig wire strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_statsig_wire_strictness_execution_semantics
+491) executes the statsig wire serde strictness surface
+earlier rounds left fail-open — backend-client
+StatsigBootstrapResponse (required camelCase
+statsigPayload), evaluations.rs Bootstrap { user:
+BootstrapUser } flattening the SDK StatsigUser beside
+Option statsigEnvironment (tier defaults production),
+and the SDK feature_gates/dynamic_configs evaluation
+tables gate/config reads consume. 144 registry entries.
+Production deviations fixed in
+Codex_statsig_wire_payloads: duplicated known fields
+resolved last-wins through J.get, so a duplicated
+statsigPayload picked the later payload and a duplicated
+userID/statsigEnvironment/feature_gates table hid the
+first spelling (now any duplicated known field, escaped
+spelling included, fails the decode, including the
+statsig_decode copy in Codex_request_execution_pipelines);
+wrong-typed Option user fields and maps were masked as
+absent and unrepresentable map entries silently dropped
+(now a decode failure; absent/null still default, custom
+scalar coercion kept, customIDs strings only); a null
+statsigEnvironment failed instead of defaulting the tier
+to production (now absent/null default, a present
+environment is a string map so non-string values fail,
+duplicate tier collapses last-wins); corrupt gate/config
+tables, entries and values were masked as empty/false/""
+(now the whole parse fails; absent tables default empty,
+rule_id/reason absent/null default). Upstream leniency
+preserved: unknown fields duplicated or not are ignored,
+duplicate map keys collapse last-wins, empty strings and
+empty gate names decode. DEMO web_search/default tool
+supply and the permissions bridge untouched. Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/r86-provider
+dune build -j2 --build-dir
+~/workspace/.tmp-cache/build-provider-r86 (provider
+selftest target) passes; codex_provider_selftest 728 ok
+lines, all self-checks passed (1 new: statsig wire
+strictness unwrap/user/payload/evaluations/journey/copy).
+Remaining shallow surface: 0 registered functions run
+through the generic engine; struct/enum field types
+remain Codex_json.t at the JSON boundary; the SDK-internal
+StatsigUser/StatsigEnvironment/evaluations derive details
+beyond the in-repo shapes (flatten duplicate handling,
+custom value coercion, absent-table defaults) are
+registered fail-closed choices, not silently claimed as
+exact SDK behavior, and decode failure wording stays the
+local None instead of the upstream serde error text.
+Overlap registered only: the backend-types usage-wire
+copy of the bootstrap response decode (already strict,
+probed for agreement) and the request-pipelines
+statsig_decode copy; nothing replaced. ococ overlap
+unchanged.

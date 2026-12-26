@@ -89,35 +89,93 @@ let user_to_json user =
      @ map_field "custom" user.custom
      @ map_field "privateAttributes" user.private_attributes)
 
-let string_map_of_json json =
+(* Serde strictness (round 86): StatsigUser is a typed
+   derive in the SDK boundary.  A duplicated known field
+   (escaped spelling included) fails the decode instead of
+   resolving last-wins through J.get; a wrong-typed Option
+   field or map is a decode failure instead of being masked
+   as absent/empty; map entries with unrepresentable values
+   fail instead of being silently dropped.  Unknown fields
+   (duplicated or not) stay ignored, Option fields may be
+   absent or null, and duplicate map keys collapse
+   last-wins like the upstream HashMap.  custom and
+   privateAttributes values keep the string/number/bool
+   coercion the local record shape carries; customIDs
+   values are strings only. *)
+let field_occurrences fields name =
+  List.filter (fun (key, _) -> key = name) fields
+
+let has_duplicate_known fields names =
+  List.exists
+    (fun name -> List.length (field_occurrences fields name) > 1)
+    names
+
+let collapse_map pairs =
+  List.fold_left
+    (fun acc (key, value) ->
+      if List.mem_assoc key acc then
+        List.map
+          (fun (k, v) -> if k = key then (k, value) else (k, v))
+          acc
+      else acc @ [ (key, value) ])
+    [] pairs
+
+let string_map_of_json_strict ~coerce_scalar json =
   match json with
+  | None | Some J.Null -> Some []
   | Some (J.Obj fields) ->
-      List.filter_map
-        (fun (key, value) ->
-          match value with
-          | J.Str text -> Some (key, text)
-          | J.Num text -> Some (key, text)
-          | J.Bool flag -> Some (key, string_of_bool flag)
-          | _ -> None)
-        fields
-  | _ -> []
+      let rec go acc = function
+        | [] -> Some (collapse_map (List.rev acc))
+        | (key, J.Str text) :: rest -> go ((key, text) :: acc) rest
+        | (key, J.Num text) :: rest when coerce_scalar ->
+            go ((key, text) :: acc) rest
+        | (key, J.Bool flag) :: rest when coerce_scalar ->
+            go ((key, string_of_bool flag) :: acc) rest
+        | _ :: _ -> None
+      in
+      go [] fields
+  | Some _ -> None
+
+let string_map_of_json json =
+  match string_map_of_json_strict ~coerce_scalar:true json with
+  | Some pairs -> pairs
+  | None -> []
+
+let user_known_fields =
+  [ "userID"; "customIDs"; "email"; "ip"; "userAgent"; "country";
+    "locale"; "appVersion"; "custom"; "privateAttributes" ]
 
 let user_of_json json =
-  match J.get_string "userID" json with
-  | None -> None
-  | Some user_id ->
-      Some
-        { user_id;
-          custom_ids = string_map_of_json (J.get "customIDs" json);
-          email = J.get_string "email" json;
-          ip = J.get_string "ip" json;
-          user_agent = J.get_string "userAgent" json;
-          country = J.get_string "country" json;
-          locale = J.get_string "locale" json;
-          app_version = J.get_string "appVersion" json;
-          custom = string_map_of_json (J.get "custom" json);
-          private_attributes =
-            string_map_of_json (J.get "privateAttributes" json) }
+  match json with
+  | J.Obj fields when not (has_duplicate_known fields user_known_fields) ->
+      let opt_string name =
+        match field_occurrences fields name with
+        | [] | [ (_, J.Null) ] -> Some None
+        | [ (_, J.Str value) ] -> Some (Some value)
+        | _ -> None
+      in
+      let map_field name coerce_scalar =
+        match field_occurrences fields name with
+        | [] -> Some []
+        | [ (_, value) ] ->
+            string_map_of_json_strict ~coerce_scalar (Some value)
+        | _ -> None
+      in
+      (match
+         ( field_occurrences fields "userID", map_field "customIDs" false,
+           opt_string "email", opt_string "ip", opt_string "userAgent",
+           opt_string "country", opt_string "locale",
+           opt_string "appVersion", map_field "custom" true,
+           map_field "privateAttributes" true )
+       with
+       | ( [ (_, J.Str user_id) ], Some custom_ids, Some email, Some ip,
+           Some user_agent, Some country, Some locale, Some app_version,
+           Some custom, Some private_attributes ) ->
+           Some
+             { user_id; custom_ids; email; ip; user_agent; country;
+               locale; app_version; custom; private_attributes }
+       | _ -> None)
+  | _ -> None
 
 (* StatsigBootstrapContext (backend-client): the JSON body of
    the bootstrap POST, snake_case field names in declaration
@@ -185,10 +243,18 @@ let bootstrap_path = function
 
 let bootstrap_timeout_s = 10
 
+(* StatsigBootstrapResponse { statsig_payload: String }
+   with rename_all camelCase: the payload field is
+   required, a duplicated known field (escaped spelling
+   included) fails the decode instead of resolving
+   last-wins, and unknown fields are ignored. *)
 let bootstrap_unwrap body =
   match J.of_string body with
-  | Ok json -> J.get_string "statsigPayload" json
-  | Error _ -> None
+  | Ok (J.Obj fields) -> (
+      match field_occurrences fields "statsigPayload" with
+      | [ (_, J.Str payload) ] -> Some payload
+      | _ -> None)
+  | Ok _ | Error _ -> None
 
 (* Bootstrap payload parse (evaluations.rs Bootstrap /
    BootstrapUser): { user: { ...StatsigUser flattened,
@@ -204,31 +270,58 @@ type bootstrap_payload = {
 let bootstrap_payload_parse payload =
   match J.of_string payload with
   | Error _ -> None
-  | Ok json -> (
-      match J.get "user" json with
-      | Some user_json -> (
+  | Ok (J.Obj fields) -> (
+      (* Bootstrap { user: BootstrapUser }: user is required
+         and a duplicated user field fails the derive;
+         unknown top-level members (feature_gates and the
+         rest of the SDK payload) are ignored. *)
+      match field_occurrences fields "user" with
+      | [ (_, (J.Obj user_fields as user_json)) ] -> (
           match user_of_json user_json with
           | None -> None
           | Some user ->
-              (* statsigEnvironment is a typed Option: a
-                 non-object environment or non-string tier
-                 fails the whole Bootstrap deserialize. *)
+              (* statsigEnvironment is Option<StatsigEnvironment>:
+                 absent or null defaults the tier to
+                 "production"; a present environment is a
+                 string map, so a non-string value (tier
+                 included) fails the whole Bootstrap
+                 deserialize, while duplicate map keys
+                 collapse last-wins.  A duplicated
+                 statsigEnvironment field itself is rejected
+                 fail-closed (flatten duplicate handling is
+                 registered, not silently claimed). *)
               let tier =
-                match J.get "statsigEnvironment" user_json with
-                | Some (J.Obj _ as environment) -> (
-                    match J.get "tier" environment with
-                    | None -> Some "production"
-                    | Some (J.Str tier) -> Some tier
-                    | Some _ -> None)
-                | Some _ -> None
-                | None -> Some "production"
+                match field_occurrences user_fields "statsigEnvironment" with
+                | [] | [ (_, J.Null) ] -> Some "production"
+                | [ (_, J.Obj environment) ] ->
+                    if
+                      List.for_all
+                        (fun (_, value) ->
+                          match value with J.Str _ -> true | _ -> false)
+                        environment
+                    then
+                      match
+                        List.fold_left
+                          (fun acc (key, value) ->
+                            if key = "tier" then
+                              match value with
+                              | J.Str tier -> Some tier
+                              | _ -> acc
+                            else acc)
+                          None environment
+                      with
+                      | Some tier -> Some tier
+                      | None -> Some "production"
+                    else None
+                | _ -> None
               in
               (match tier with
                | None -> None
                | Some tier ->
                    Some
                      { bootstrap_user = user; bootstrap_tier = tier }))
-      | None -> None)
+      | _ -> None)
+  | Ok _ -> None
 
 (* ================================================================== *)
 (* 3. Initialize / refresh request shape                              *)
@@ -287,63 +380,120 @@ type evaluations = {
 let empty_evaluations =
   { gates = []; configs = []; unknown_members = [] }
 
+(* Serde strictness (round 86): the evaluations tables are
+   typed maps in the SDK boundary.  A wrong-typed table,
+   entry or known field fails the whole parse instead of
+   being masked as empty/false/"" (a masked gate read as
+   disabled and a masked config as empty, hiding a corrupt
+   payload); duplicated known fields fail instead of
+   resolving last-wins.  Absent tables default empty,
+   unknown members and unknown entry fields are ignored,
+   duplicate map keys (gate/config names, config value
+   keys) collapse last-wins, and rule_id/reason may be
+   absent or null. *)
 let evaluations_parse payload =
+  let entry_string fields name =
+    match field_occurrences fields name with
+    | [] | [ (_, J.Null) ] -> Some ""
+    | [ (_, J.Str value) ] -> Some value
+    | _ -> None
+  in
+  let parse_table fields name parse_entry =
+    match field_occurrences fields name with
+    | [] -> Some []
+    | [ (_, J.Obj entries) ] ->
+        let rec go acc = function
+          | [] -> Some (collapse_map (List.rev acc))
+          | (entry_name, entry) :: rest -> (
+              match parse_entry entry_name entry with
+              | Some parsed -> go ((entry_name, parsed) :: acc) rest
+              | None -> None)
+        in
+        go [] entries
+    | _ -> None
+  in
+  let parse_gate name entry =
+    match entry with
+    | J.Obj fields
+      when not
+             (has_duplicate_known fields [ "value"; "rule_id"; "reason" ]) -> (
+        match
+          ( field_occurrences fields "value",
+            entry_string fields "rule_id", entry_string fields "reason" )
+        with
+        | [ (_, J.Bool value) ], Some rule_id, Some reason ->
+            Some
+              { gate_name = name; gate_value = value;
+                gate_rule_id = rule_id; gate_reason = reason }
+        | _ -> None)
+    | _ -> None
+  in
+  let parse_config name entry =
+    match entry with
+    | J.Obj fields
+      when not
+             (has_duplicate_known fields [ "value"; "rule_id"; "reason" ]) -> (
+        match
+          ( field_occurrences fields "value",
+            entry_string fields "rule_id", entry_string fields "reason" )
+        with
+        | [ (_, J.Obj value_fields) ], Some rule_id, Some reason ->
+            Some
+              { config_name = name;
+                config_value = collapse_map value_fields;
+                config_rule_id = rule_id; config_reason = reason }
+        | _ -> None)
+    | _ -> None
+  in
   match J.of_string payload with
   | Error _ -> None
-  | Ok json ->
-      let gates =
-        match J.get "feature_gates" json with
-        | Some (J.Obj entries) ->
-            List.map
-              (fun (name, entry) ->
-                { gate_name = name;
-                  gate_value =
-                    Option.value (J.get_bool "value" entry)
-                      ~default:false;
-                  gate_rule_id =
-                    Option.value (J.get_string "rule_id" entry)
-                      ~default:"";
-                  gate_reason =
-                    Option.value (J.get_string "reason" entry)
-                      ~default:"" })
-              entries
-        | _ -> []
+  | Ok (J.Obj fields) ->
+      let known =
+        [ "has_updates"; "hash_used"; "user"; "feature_gates";
+          "dynamic_configs"; "layer_configs" ]
       in
-      let configs =
-        match J.get "dynamic_configs" json with
-        | Some (J.Obj entries) ->
-            List.map
-              (fun (name, entry) ->
-                let value =
-                  match J.get "value" entry with
-                  | Some (J.Obj fields) -> fields
-                  | _ -> []
-                in
-                { config_name = name;
-                  config_value = value;
-                  config_rule_id =
-                    Option.value (J.get_string "rule_id" entry)
-                      ~default:"";
-                  config_reason =
-                    Option.value (J.get_string "reason" entry)
-                      ~default:"" })
-              entries
-        | _ -> []
+      let scalar_ok name pred =
+        match field_occurrences fields name with
+        | [] -> true
+        | [ (_, value) ] -> pred value
+        | _ -> false
       in
-      let unknown_members =
-        match json with
-        | J.Obj fields ->
-            List.filter_map
-              (fun (name, _) ->
-                if
-                  List.mem name
-                    [ "feature_gates"; "dynamic_configs"; "user" ]
-                then None
-                else Some name)
-              fields
-        | _ -> []
-      in
-      Some { gates; configs; unknown_members }
+      if
+        has_duplicate_known fields known
+        || not
+             (scalar_ok "has_updates" (function
+               | J.Bool _ -> true
+               | _ -> false))
+        || not
+             (scalar_ok "hash_used" (function
+               | J.Str _ -> true
+               | _ -> false))
+        || not
+             (scalar_ok "layer_configs" (function
+               | J.Obj _ -> true
+               | _ -> false))
+        || not
+             (scalar_ok "user" (fun user ->
+                  user_of_json user <> None))
+      then None
+      else (
+        match
+          ( parse_table fields "feature_gates" parse_gate,
+            parse_table fields "dynamic_configs" parse_config )
+        with
+        | Some gates, Some configs ->
+            let unknown_members =
+              List.fold_left
+                (fun acc (name, _) ->
+                  if List.mem name known || List.mem name acc then acc
+                  else acc @ [ name ])
+                [] fields
+            in
+            Some
+              { gates = List.map snd gates;
+                configs = List.map snd configs; unknown_members }
+        | _ -> None)
+  | Ok _ -> None
 
 (* sdk_reason (evaluations.rs): a reason ending in
    :Unrecognized reads "unrecognized", NoValues/Uninitialized

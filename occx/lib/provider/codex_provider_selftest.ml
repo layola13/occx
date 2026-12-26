@@ -19028,6 +19028,22 @@ let () =
       | Error _ -> false)
      && X.production_agrees () && X.registry_count = 124);
 
+  check "r86 statsig wire strictness execution"
+    (let module X =
+       P.Codex_provider_statsig_wire_strictness_execution_semantics
+     in
+     let module W = P.Codex_statsig_wire_payloads in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     W.bootstrap_unwrap
+       "{\"statsigPayload\":\"a\",\"statsigPayload\":\"b\"}"
+     = None
+     && W.evaluations_parse
+          "{\"feature_gates\":{\"probe\":{\"value\":\"true\" }}}"
+        = None
+     && X.production_agrees () && X.registry_count = 144);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
