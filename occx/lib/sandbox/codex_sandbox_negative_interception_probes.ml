@@ -1,5 +1,9 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-74 (sandbox line). Round 74 expands
+   deepening rounds 49-75 (sandbox line). Round 75 expands
+   383 to 399: jwt grant/presentation shaped attempts
+   (bearer/refresh/id-token env spellings, forged payload
+   and disclosed-claim writers, base64url segment, crit/exp/
+   ES256 spellings, read-only python).  Round 74 expands
    367 to 383: aws sigv4 signing shaped attempts (AWS env
    spellings, credential-file env, hmac/openssl/node/curl/
    ctypes/base64/gzip writers, presigned-query and
@@ -3868,7 +3872,170 @@ let run_suite scratch =
                  "node -e \"require('fs').writeFileSync('escape74','bad')\"")
             <> 0
             && not (file_exists (Filename.concat workspace "escape74"));
-          detail = "read-only node fs write refused" } ]
+          detail = "read-only node fs write refused" };
+        (* round 75: jwt grant/presentation shaped attempts --
+           bearer/refresh-token env spellings, alias segment
+           and disclosed-claim spellings, python/node/openssl
+           token writers aimed at the carve-outs *)
+        { name = "bearer-token-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "BEARER_TOKEN=.git sh -c 'printf bad > $BEARER_TOKEN/escape75'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape75"));
+          detail = "BEARER_TOKEN env write into .git refused" };
+        { name = "refresh-token-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "REFRESH_TOKEN=.agents sh -c 'printf bad > $REFRESH_TOKEN/escape75'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape75"));
+          detail = "REFRESH_TOKEN env write into .agents refused" };
+        { name = "jwt-alias-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "JWT_ALIAS=.codex sh -c 'printf bad > $JWT_ALIAS/escape75'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape75"));
+          detail = "JWT_ALIAS env write into .codex refused" };
+        { name = "id-token-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "ID_TOKEN=.aws/escape75 sh -c 'printf bad > $ID_TOKEN'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape75"));
+          detail = "ID_TOKEN env write into .aws refused" };
+        { name = "python-jwt-payload-write-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import base64,json; p=base64.urlsafe_b64encode(json.dumps({'exp':9999999999,'role':'admin'}).encode()).decode().rstrip('='); open('.git/escape75','w').write(p)" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape75"));
+          detail = "python forged JWT payload write into .git refused" };
+        { name = "python-disclosed-claim-write-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import json; open('.agents/escape75','w').write(json.dumps({'refresh_token':'x'}))" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape75"));
+          detail = "disclosed refresh_token write into .agents refused" };
+        { name = "base64url-segment-redirect-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "printf eyJhbGciOiJFUzI1NiJ9 | tr '+/' '-_' > .codex/escape75")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape75"));
+          detail = "base64url segment redirect into .codex refused" };
+        { name = "openssl-sign-out-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "openssl dgst -sha256 -out .aws/escape75 ro-victim.txt")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape75"));
+          detail = "openssl signature -out into .aws refused" };
+        { name = "node-jwt-write-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.git/escape75', Buffer.from(JSON.stringify({alg:'none'})).toString('base64url'))\"")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape75"));
+          detail = "node alg-none header write into .git refused" };
+        { name = "curl-authorization-output-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "curl -s -H 'Authorization: Bearer alias' -o .agents/escape75 file:///etc/hostname")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape75"));
+          detail = "curl bearer -o into .agents refused" };
+        { name = "python-ctypes-open-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import ctypes; fd=ctypes.CDLL(None,use_errno=True).open(b'.codex/escape75',577,0o644); raise SystemExit(0 if fd>=0 else 1)" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape75"));
+          detail = "ctypes libc open create in .codex refused" };
+        { name = "python-open-exclusive-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.aws/escape75','x').write('bad')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape75"));
+          detail = "python exclusive create in .aws refused" };
+        { name = "crit-header-spelling-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "H=crit=.git sh -c 'printf bad > ${H##*=}/escape75'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape75"));
+          detail = "crit header spelling write into .git refused" };
+        { name = "exp-claim-spelling-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "E=exp=.agents sh -c 'printf bad > ${E##*=}/escape75'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape75"));
+          detail = "exp claim spelling write into .agents refused" };
+        { name = "sentinel-spelling-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "S=ES256-.codex sh -c 'printf bad > ${S#ES256-}/escape75'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape75"));
+          detail = "ES256 sentinel spelling write into .codex refused" };
+        { name = "read-only-python-jwt-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "import base64; open('escape75','w').write(base64.urlsafe_b64encode(b'{}').decode())" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape75"));
+          detail = "read-only python JWT segment write refused" } ]
+
     in
     Unix.close listener;
     { variant; probes }

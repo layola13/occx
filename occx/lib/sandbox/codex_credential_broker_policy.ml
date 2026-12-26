@@ -143,7 +143,11 @@ let b64_decode_with alphabet ~pad_required s =
   else begin
     let buf = Buffer.create (m * 3 / 4 + 3) in
     let rec go i acc bits =
-      if i >= m then Some (Buffer.contents buf)
+      (* base64 crate engines reject nonzero trailing bits in
+         the final partial quantum (round 75: signature "YR"
+         decoded as happily as "YQ" before) *)
+      if i >= m then
+        if acc = 0 then Some (Buffer.contents buf) else None
       else
         match value_of stripped.[i] with
         | None -> None
@@ -1068,121 +1072,541 @@ let builtin_shaped_credential_shape value =
     credential_providers
 
 (* ---- 7. jwt_presentation.rs ---- *)
-
 let max_source_jwt_bytes = 16 * 1024
 let max_disclosed_claims = 8
 let max_claim_name_bytes = 128
 let max_claim_text_bytes = 256
-
-(* Minimal JSON object member scan: top-level "name": raw-value
-   pairs, duplicate keys rejected, private serde keys rejected.
-   Raw values keep upstream's duplicate/rounding discipline. *)
+(* Strict JSON scanning mirroring serde_json::from_slice plus
+   SourceMembers (round 75 audit: the earlier loose scan
+   accepted trailing garbage after the closing brace, a
+   trailing comma, a missing member value, invalid string
+   escapes and raw control bytes, and compared keys without
+   decoding \u escapes, so an escaped duplicate or private
+   key and an escaped "none" alg all slipped through).
+   Keys are returned decoded; raw values keep upstream's
+   duplicate/rounding discipline. *)
+let json_utf8_encode buf cp =
+  if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+  else if cp < 0x800 then begin
+    Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+  end
+  else if cp < 0x10000 then begin
+    Buffer.add_char buf (Char.chr (0xE0 lor (cp lsr 12)));
+    Buffer.add_char buf
+      (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+  end
+  else begin
+    Buffer.add_char buf (Char.chr (0xF0 lor (cp lsr 18)));
+    Buffer.add_char buf
+      (Char.chr (0x80 lor ((cp lsr 12) land 0x3F)));
+    Buffer.add_char buf
+      (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+  end
+(* Length of the valid UTF-8 sequence at [i], or 0.  serde_json
+   rejects invalid UTF-8 anywhere in the slice. *)
+let json_utf8_len text i =
+  let n = String.length text in
+  let byte k = Char.code text.[k] in
+  let cont k = k < n && byte k land 0xC0 = 0x80 in
+  let b0 = byte i in
+  if b0 < 0x80 then 1
+  else if b0 >= 0xC2 && b0 <= 0xDF && cont (i + 1) then 2
+  else if
+    b0 >= 0xE0 && b0 <= 0xEF && cont (i + 1) && cont (i + 2)
+    && not (b0 = 0xE0 && byte (i + 1) < 0xA0)
+    && not (b0 = 0xED && byte (i + 1) > 0x9F)
+  then 3
+  else if
+    b0 >= 0xF0 && b0 <= 0xF4 && cont (i + 1) && cont (i + 2)
+    && cont (i + 3)
+    && not (b0 = 0xF0 && byte (i + 1) < 0x90)
+    && not (b0 = 0xF4 && byte (i + 1) > 0x8F)
+  then 4
+  else 0
+(* Parse a JSON string at [i] (text.[i] = '"'), returning the
+   decoded text and the index past the closing quote.  Only
+   the JSON escapes are accepted; \uXXXX needs a paired
+   surrogate for astral codepoints; raw control bytes and
+   invalid UTF-8 are rejected, as serde_json does. *)
+let json_parse_string_at text i =
+  let n = String.length text in
+  if i >= n || text.[i] <> '"' then None
+  else
+    let buf = Buffer.create 32 in
+    let hex4 j =
+      if j + 4 > n then None
+      else
+        let rec go k acc =
+          if k = 4 then Some acc
+          else
+            let c = text.[j + k] in
+            let v =
+              if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+              else if c >= 'a' && c <= 'f' then
+                Char.code c - Char.code 'a' + 10
+              else if c >= 'A' && c <= 'F' then
+                Char.code c - Char.code 'A' + 10
+              else -1
+            in
+            if v < 0 then None else go (k + 1) ((acc lsl 4) lor v)
+        in
+        go 0 0
+    in
+    let rec go i =
+      if i >= n then None
+      else
+        match text.[i] with
+        | '"' -> Some (Buffer.contents buf, i + 1)
+        | '\\' ->
+            if i + 1 >= n then None
+            else
+              (match text.[i + 1] with
+               | '"' ->
+                   Buffer.add_char buf '"';
+                   go (i + 2)
+               | '\\' ->
+                   Buffer.add_char buf '\\';
+                   go (i + 2)
+               | '/' ->
+                   Buffer.add_char buf '/';
+                   go (i + 2)
+               | 'b' ->
+                   Buffer.add_char buf '\b';
+                   go (i + 2)
+               | 'f' ->
+                   Buffer.add_char buf '\012';
+                   go (i + 2)
+               | 'n' ->
+                   Buffer.add_char buf '\n';
+                   go (i + 2)
+               | 'r' ->
+                   Buffer.add_char buf '\r';
+                   go (i + 2)
+               | 't' ->
+                   Buffer.add_char buf '\t';
+                   go (i + 2)
+               | 'u' -> (
+                   match hex4 (i + 2) with
+                   | None -> None
+                   | Some cp
+                     when cp >= 0xD800 && cp <= 0xDBFF -> (
+                       (* high surrogate: a low one must follow *)
+                       if
+                         i + 7 < n && text.[i + 6] = '\\'
+                         && text.[i + 7] = 'u'
+                       then
+                         match hex4 (i + 8) with
+                         | Some lo
+                           when lo >= 0xDC00 && lo <= 0xDFFF ->
+                             json_utf8_encode buf
+                               (0x10000
+                                + ((cp - 0xD800) lsl 10)
+                                + (lo - 0xDC00));
+                             go (i + 12)
+                         | _ -> None
+                       else None)
+                   | Some cp when cp >= 0xDC00 && cp <= 0xDFFF ->
+                       None
+                   | Some cp ->
+                       json_utf8_encode buf cp;
+                       go (i + 6))
+               | _ -> None)
+        | c when Char.code c < 0x20 -> None
+        | _ ->
+            let len = json_utf8_len text i in
+            if len = 0 then None
+            else begin
+              Buffer.add_substring buf text i len;
+              go (i + len)
+            end
+    in
+    go (i + 1)
+let json_skip_ws text i =
+  let n = String.length text in
+  let rec go i =
+    if
+      i < n
+      && (text.[i] = ' ' || text.[i] = '\t' || text.[i] = '\n'
+          || text.[i] = '\r')
+    then go (i + 1)
+    else i
+  in
+  go i
+(* Validate one JSON value at [i] (serde_json grammar,
+   recursion capped at its 128 depth), returning the index
+   just past it.  Numbers keep the full JSON grammar here;
+   the Claim layer below rejects non-integers for stable
+   claims. *)
+let rec json_value_end text depth i =
+  let n = String.length text in
+  let i = json_skip_ws text i in
+  if i >= n || depth > 128 then None
+  else
+    match text.[i] with
+    | '"' -> (
+        match json_parse_string_at text i with
+        | Some (_, next) -> Some next
+        | None -> None)
+    | '{' ->
+        let rec members i first =
+          let i = json_skip_ws text i in
+          if i < n && text.[i] = '}' then
+            if first then Some (i + 1) else None
+          else
+            match json_parse_string_at text i with
+            | None -> None
+            | Some (_, after_name) ->
+                let colon = json_skip_ws text after_name in
+                if colon >= n || text.[colon] <> ':' then None
+                else
+                  (match json_value_end text (depth + 1) (colon + 1) with
+                   | None -> None
+                   | Some value_end ->
+                       let next = json_skip_ws text value_end in
+                       if next < n && text.[next] = ',' then
+                         members (next + 1) false
+                       else if next < n && text.[next] = '}' then
+                         Some (next + 1)
+                       else None)
+        in
+        members (i + 1) true
+    | '[' ->
+        let rec elements i first =
+          let i = json_skip_ws text i in
+          if i < n && text.[i] = ']' then
+            if first then Some (i + 1) else None
+          else
+            match json_value_end text (depth + 1) i with
+            | None -> None
+            | Some value_end ->
+                let next = json_skip_ws text value_end in
+                if next < n && text.[next] = ',' then
+                  elements (next + 1) false
+                else if next < n && text.[next] = ']' then
+                  Some (next + 1)
+                else None
+        in
+        elements (i + 1) true
+    | 't' ->
+        if i + 4 <= n && String.sub text i 4 = "true" then
+          Some (i + 4)
+        else None
+    | 'f' ->
+        if i + 5 <= n && String.sub text i 5 = "false" then
+          Some (i + 5)
+        else None
+    | 'n' ->
+        if i + 4 <= n && String.sub text i 4 = "null" then
+          Some (i + 4)
+        else None
+    | '-' | '0' .. '9' ->
+        let digit k = k < n && text.[k] >= '0' && text.[k] <= '9' in
+        let j = if text.[i] = '-' then i + 1 else i in
+        let j =
+          if j < n && text.[j] = '0' then Some (j + 1)
+          else if digit j && text.[j] <> '0' then
+            let rec go k = if digit k then go (k + 1) else k in
+            Some (go j)
+          else None
+        in
+        (match j with
+         | None -> None
+         | Some j ->
+             let j =
+               if j < n && text.[j] = '.' then
+                 if digit (j + 1) then
+                   let rec go k =
+                     if digit k then go (k + 1) else k
+                   in
+                   Some (go (j + 1))
+                 else None
+               else Some j
+             in
+             (match j with
+              | None -> None
+              | Some j ->
+                  if j < n && (text.[j] = 'e' || text.[j] = 'E')
+                  then
+                    let k =
+                      if
+                        j + 1 < n
+                        && (text.[j + 1] = '+' || text.[j + 1] = '-')
+                      then j + 2
+                      else j + 1
+                    in
+                    if digit k then
+                      let rec go k =
+                        if digit k then go (k + 1) else k
+                      in
+                      Some (go k)
+                    else None
+                  else Some j))
+    | _ -> None
+(* Top-level object members: decoded name, raw value span.
+   Duplicate keys (after decoding) and private serde keys
+   are rejected, and nothing but whitespace may follow the
+   closing brace. *)
 let json_object_members text =
   let n = String.length text in
-  let skip_ws i =
-    let rec go i =
-      if i < n && (text.[i] = ' ' || text.[i] = '\t'
-                   || text.[i] = '\n' || text.[i] = '\r')
-      then go (i + 1) else i
-    in
-    go i
-  in
-  let scan_string i =
-    if i >= n || text.[i] <> '"' then None
-    else
-      let buf = Buffer.create 32 in
-      let rec go i =
-        if i >= n then None
-        else if text.[i] = '"' then Some (Buffer.contents buf, i + 1)
-        else if text.[i] = '\\' && i + 1 < n then begin
-          (match text.[i + 1] with
-           | '"' -> Buffer.add_char buf '"'
-           | '\\' -> Buffer.add_char buf '\\'
-           | '/' -> Buffer.add_char buf '/'
-           | 'n' -> Buffer.add_char buf '\n'
-           | 't' -> Buffer.add_char buf '\t'
-           | 'r' -> Buffer.add_char buf '\r'
-           | 'b' -> Buffer.add_char buf '\b'
-           | 'f' -> Buffer.add_char buf '\012'
-           | c -> Buffer.add_char buf c);
-          go (i + 2)
-        end else begin
-          Buffer.add_char buf text.[i];
-          go (i + 1)
-        end
-      in
-      go (i + 1)
-  in
-  let scan_value i =
-    let rec go i depth in_string escaped =
-      if i >= n then None
-      else if in_string then
-        if escaped then go (i + 1) depth true false
-        else if text.[i] = '\\' then go (i + 1) depth true true
-        else if text.[i] = '"' then go (i + 1) depth false false
-        else go (i + 1) depth true false
-      else if text.[i] = '"' then go (i + 1) depth true false
-      else if text.[i] = '{' || text.[i] = '[' then
-        go (i + 1) (depth + 1) false false
-      else if text.[i] = '}' || text.[i] = ']' then
-        if depth = 0 then Some i else go (i + 1) (depth - 1) false false
-      else if text.[i] = ',' && depth = 0 then Some i
-      else go (i + 1) depth false false
-    in
-    go i 0 false false
-  in
-  let start = skip_ws 0 in
+  let start = json_skip_ws text 0 in
   if start >= n || text.[start] <> '{' then None
   else
-    let rec members i acc =
-      let i = skip_ws i in
-      if i < n && text.[i] = '}' then Some (List.rev acc)
+    let rec members i first acc =
+      let i = json_skip_ws text i in
+      if i < n && text.[i] = '}' then
+        if first && json_skip_ws text (i + 1) = n then
+          Some (List.rev acc)
+        else None
       else
-        match scan_string i with
+        match json_parse_string_at text i with
         | None -> None
         | Some (name, after_name) ->
-            let colon = skip_ws after_name in
+            let colon = json_skip_ws text after_name in
             if colon >= n || text.[colon] <> ':' then None
             else
-              let value_start = skip_ws (colon + 1) in
-              (match scan_value value_start with
+              let value_start = json_skip_ws text (colon + 1) in
+              (match json_value_end text 1 value_start with
                | None -> None
                | Some value_end ->
                    let raw =
-                     trim
-                       (String.sub text value_start
-                          (value_end - value_start))
+                     String.sub text value_start
+                       (value_end - value_start)
                    in
                    if
-                     starts_with ~prefix:"$serde_json::private::" name
+                     starts_with
+                       ~prefix:"$serde_json::private::" name
                      || List.mem_assoc name acc
                    then None
                    else
-                     let next = skip_ws value_end in
+                     let next = json_skip_ws text value_end in
                      if next < n && text.[next] = ',' then
-                       members (next + 1) ((name, raw) :: acc)
+                       members (next + 1) false
+                         ((name, raw) :: acc)
                      else if next < n && text.[next] = '}' then
-                       Some (List.rev ((name, raw) :: acc))
+                       if json_skip_ws text (next + 1) = n then
+                         Some (List.rev ((name, raw) :: acc))
+                       else None
                      else None)
     in
-    members (start + 1) []
-
+    members (start + 1) true []
 let jwt_segment_members segment =
   match b64_decode_url_no_pad segment with
   | None -> None
   | Some bytes -> json_object_members bytes
-
-(* numeric_date: integral Unix seconds only. *)
+(* numeric_date: integral Unix seconds inside the time
+   crate's OffsetDateTime range (years 0000..=9999); the
+   earlier copy accepted any machine int, so an exp far
+   past any representable date read as never expiring. *)
 let jwt_numeric_date raw =
-  match int_of_string_opt (trim raw) with
-  | Some seconds when string_of_int seconds = trim raw -> Some seconds
+  let raw = trim raw in
+  let n = String.length raw in
+  let digits_from j =
+    let rec go k =
+      k >= n || (raw.[k] >= '0' && raw.[k] <= '9' && go (k + 1))
+    in
+    j < n && go j
+  in
+  let grammar_ok =
+    if n = 0 then false
+    else if raw = "-0" then true
+    else if raw.[0] = '-' then
+      n > 1 && raw.[1] <> '0' && digits_from 1
+    else if raw.[0] = '0' then n = 1
+    else digits_from 0
+  in
+  if not grammar_ok then None
+  else
+    match Int64.of_string_opt raw with
+    | Some seconds
+      when seconds >= -62167219200L && seconds <= 253402300799L ->
+        Some (Int64.to_int seconds)
+    | _ -> None
+(* serde_json string serialization: quote, backslash and
+   control bytes escaped (\b \f \n \r \t, else \u00XX);
+   everything else, including UTF-8, rides raw. *)
+let json_escape_string text =
+  let buf = Buffer.create (String.length text + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\b' -> Buffer.add_string buf "\\b"
+      | '\012' -> Buffer.add_string buf "\\f"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | c when Char.code c < 0x20 ->
+          Buffer.add_string buf
+            (Printf.sprintf "\\u%04x" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    text;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+type claim_value =
+  | Claim_string of string
+  | Claim_bool
+  | Claim_number
+  | Claim_other
+(* Claim visitor: canonical serialization of one stable
+   claim, or None.  Numbers must be integers in i64/u64
+   range (-0 and every float spelling rejected, at any
+   depth); nested object keys are unique after decoding,
+   private keys rejected, and keys sort for the digest, so
+   reordered or re-escaped spellings of the same authority
+   project identically. *)
+let claim_canonical raw =
+  let text = trim raw in
+  let n = String.length text in
+  let rec go depth i =
+    let i = json_skip_ws text i in
+    if i >= n || depth > 128 then None
+    else
+      match text.[i] with
+      | '"' -> (
+          match json_parse_string_at text i with
+          | Some (decoded, next) ->
+              Some (json_escape_string decoded, Claim_string decoded, next)
+          | None -> None)
+      | '{' ->
+          let rec members i first acc =
+            let i = json_skip_ws text i in
+            if i < n && text.[i] = '}' then
+              if first then Some (List.rev acc, i + 1) else None
+            else
+              match json_parse_string_at text i with
+              | None -> None
+              | Some (name, after_name) ->
+                  let colon = json_skip_ws text after_name in
+                  if colon >= n || text.[colon] <> ':' then None
+                  else if
+                    starts_with
+                      ~prefix:"$serde_json::private::" name
+                    || List.mem_assoc name acc
+                  then None
+                  else
+                    (match go (depth + 1) (colon + 1) with
+                     | None -> None
+                     | Some (canonical, _, value_end) ->
+                         let next = json_skip_ws text value_end in
+                         if next < n && text.[next] = ',' then
+                           members (next + 1) false
+                             ((name, canonical) :: acc)
+                         else if next < n && text.[next] = '}' then
+                           Some
+                             ( List.rev ((name, canonical) :: acc),
+                               next + 1 )
+                         else None)
+          in
+          (match members (i + 1) true [] with
+           | None -> None
+           | Some (members, next) ->
+               let sorted =
+                 List.sort
+                   (fun (a, _) (b, _) -> compare a b)
+                   members
+               in
+               Some
+                 ( "{"
+                   ^ String.concat ","
+                       (List.map
+                          (fun (name, canonical) ->
+                            json_escape_string name ^ ":"
+                            ^ canonical)
+                          sorted)
+                   ^ "}",
+                   Claim_other,
+                   next ))
+      | '[' ->
+          let rec elements i first acc =
+            let i = json_skip_ws text i in
+            if i < n && text.[i] = ']' then
+              if first then Some (List.rev acc, i + 1) else None
+            else
+              match go (depth + 1) i with
+              | None -> None
+              | Some (canonical, _, value_end) ->
+                  let next = json_skip_ws text value_end in
+                  if next < n && text.[next] = ',' then
+                    elements (next + 1) false (canonical :: acc)
+                  else if next < n && text.[next] = ']' then
+                    Some (List.rev (canonical :: acc), next + 1)
+                  else None
+          in
+          (match elements (i + 1) true [] with
+           | None -> None
+           | Some (elements, next) ->
+               Some
+                 ( "[" ^ String.concat "," elements ^ "]",
+                   Claim_other,
+                   next ))
+      | 't' ->
+          if i + 4 <= n && String.sub text i 4 = "true" then
+            Some ("true", Claim_bool, i + 4)
+          else None
+      | 'f' ->
+          if i + 5 <= n && String.sub text i 5 = "false" then
+            Some ("false", Claim_bool, i + 5)
+          else None
+      | 'n' ->
+          if i + 4 <= n && String.sub text i 4 = "null" then
+            Some ("null", Claim_other, i + 4)
+          else None
+      | '-' | '0' .. '9' -> (
+          match json_value_end text depth i with
+          | None -> None
+          | Some next ->
+              let spelling = String.sub text i (next - i) in
+              if
+                contains_char spelling '.'
+                || contains_char spelling 'e'
+                || contains_char spelling 'E'
+                || spelling = "-0"
+              then None
+              else
+                (* i64/u64 range: compare digit strings *)
+                let negative =
+                  String.length spelling > 0 && spelling.[0] = '-'
+                in
+                let digits =
+                  if negative then
+                    String.sub spelling 1
+                      (String.length spelling - 1)
+                  else spelling
+                in
+                let limit =
+                  if negative then "9223372036854775808"
+                  else "18446744073709551615"
+                in
+                if
+                  String.length digits > String.length limit
+                  || (String.length digits = String.length limit
+                      && digits > limit)
+                then None
+                else Some (spelling, Claim_number, next))
+      | _ -> None
+  in
+  match go 0 0 with
+  | Some (canonical, kind, next)
+    when json_skip_ws text next = n ->
+      Some (canonical, kind)
   | _ -> None
-
+(* A raw member that must be exactly one JSON string
+   (alg, jti): decoded, never the raw inner spelling. *)
+let json_string_exact raw =
+  let raw = trim raw in
+  match json_parse_string_at raw 0 with
+  | Some (decoded, next) when next = String.length raw ->
+      Some decoded
+  | _ -> None
 type jwt_projection = {
   encoded_payload : string;
   authority_digest_hex : string;
 }
-
 let disclosed_claim_name_valid name =
   name <> ""
   && String.length name <= max_claim_name_bytes
@@ -1195,31 +1619,31 @@ let disclosed_claim_name_valid name =
        (List.mem name
           [ "access_token"; "refresh_token"; "id_token";
             "client_secret" ])
-
-(* Scalar disclosed values: bounded graphic string, bool, or
-   integer number; null/array/object rejected. *)
+(* Scalar disclosed values: bounded graphic string (bounds
+   on the decoded text and its serialization, so an escape
+   spelling cannot smuggle a control byte or inflate past
+   the cap), bool, or integer number; null/array/object
+   rejected. *)
 let disclosed_claim_value_valid raw =
-  let raw = trim raw in
-  if raw = "true" || raw = "false" then true
-  else if String.length raw >= 2 && raw.[0] = '"' then
-    let inner = String.sub raw 1 (String.length raw - 2) in
-    String.length inner <= max_claim_text_bytes
-    && String.length raw <= max_claim_text_bytes + 2
-    &&
-    let rec go i =
-      i >= String.length inner
-      || ((inner.[i] = ' ' || is_ascii_graphic inner.[i])
-          && go (i + 1))
-    in
-    go 0
-  else
-    match int_of_string_opt raw with
-    | Some value -> string_of_int value = raw && raw <> "-0"
-    | None -> false
-
+  match claim_canonical raw with
+  | Some (_, Claim_string text) ->
+      String.length text <= max_claim_text_bytes
+      && String.length (json_escape_string text)
+         <= max_claim_text_bytes + 2
+      &&
+      let rec go i =
+        i >= String.length text
+        || ((text.[i] = ' ' || is_ascii_graphic text.[i])
+            && go (i + 1))
+      in
+      go 0
+  | Some (_, (Claim_bool | Claim_number)) -> true
+  | _ -> false
 (* parse_source_jwt: expiry may be past (identity for refresh);
    nbf must be <= now and < exp; volatile claims removed from
-   the stable set; disclosed set re-encoded sorted by name. *)
+   the stable set; every stable claim passes the Claim
+   visitor before hashing or disclosure; disclosed set
+   re-encoded sorted by name from canonical values. *)
 let parse_source_jwt token ~disclose ~now_unix_seconds =
   if
     String.length token > max_source_jwt_bytes
@@ -1245,16 +1669,7 @@ let parse_source_jwt token ~disclose ~now_unix_seconds =
                 | Some header, Some claims ->
                     let alg =
                       match List.assoc_opt "alg" header with
-                      | Some raw ->
-                          let raw = trim raw in
-                          if
-                            String.length raw >= 2 && raw.[0] = '"'
-                            && raw.[String.length raw - 1] = '"'
-                          then
-                            Some
-                              (String.sub raw 1
-                                 (String.length raw - 2))
-                          else None
+                      | Some raw -> json_string_exact raw
                       | None -> None
                     in
                     let header_ok =
@@ -1302,14 +1717,12 @@ let parse_source_jwt token ~disclose ~now_unix_seconds =
                                   match List.assoc_opt "jti" claims with
                                   | None -> true
                                   | Some raw ->
-                                      let raw = trim raw in
-                                      String.length raw >= 2
-                                      && raw.[0] = '"'
+                                      json_string_exact raw <> None
                                 in
                                 if not (nbf_ok && iat_ok && jti_ok)
                                 then None
                                 else
-                                  let stable =
+                                  let stable_raw =
                                     List.filter
                                       (fun (name, _) ->
                                         not
@@ -1318,79 +1731,137 @@ let parse_source_jwt token ~disclose ~now_unix_seconds =
                                                "jti" ]))
                                       claims
                                   in
-                                  let rec collect seen acc = function
+                                  let rec canonicalize acc = function
                                     | [] -> Some (List.rev acc)
-                                    | name :: rest ->
-                                        if
-                                          (not
-                                             (disclosed_claim_name_valid
-                                                name))
-                                          || List.mem name seen
-                                        then None
-                                        else
-                                          (match
-                                             List.assoc_opt name stable
-                                           with
-                                           | None -> None
-                                           | Some raw ->
-                                               if
-                                                 disclosed_claim_value_valid
-                                                   raw
-                                               then
-                                                 collect (name :: seen)
-                                                   ((name, trim raw)
-                                                    :: acc)
-                                                   rest
-                                               else None)
+                                    | (name, raw) :: rest -> (
+                                        match claim_canonical raw with
+                                        | None -> None
+                                        | Some (canonical, kind) ->
+                                            canonicalize
+                                              ((name, canonical, kind)
+                                               :: acc)
+                                              rest)
                                   in
-                                  (match collect [] [] disclose with
+                                  (match
+                                     canonicalize [] stable_raw
+                                   with
                                    | None -> None
-                                   | Some disclosed ->
-                                       let sorted =
-                                         List.sort
-                                           (fun (a, _) (b, _) ->
-                                             compare a b)
-                                           disclosed
+                                   | Some stable ->
+                                       let rec collect seen acc =
+                                         function
+                                         | [] ->
+                                             Some (List.rev acc)
+                                         | name :: rest ->
+                                             if
+                                               (not
+                                                  (disclosed_claim_name_valid
+                                                     name))
+                                               || List.mem name seen
+                                             then None
+                                             else
+                                               (match
+                                                  List.find_opt
+                                                    (fun (n, _, _) ->
+                                                      n = name)
+                                                    stable
+                                                with
+                                                | None -> None
+                                                | Some
+                                                    (_, canonical, kind)
+                                                  ->
+                                                    let value_ok =
+                                                      match kind with
+                                                      | Claim_string
+                                                          text ->
+                                                          String.length
+                                                            text
+                                                          <= max_claim_text_bytes
+                                                          && String.length
+                                                               (json_escape_string
+                                                                  text)
+                                                             <= max_claim_text_bytes
+                                                                + 2
+                                                          &&
+                                                          let rec go i =
+                                                            i
+                                                            >= String.length
+                                                                 text
+                                                            || ((text.[i]
+                                                                 = ' '
+                                                                 || is_ascii_graphic
+                                                                      text.[i])
+                                                                && go
+                                                                     (i
+                                                                      + 1))
+                                                          in
+                                                          go 0
+                                                      | Claim_bool
+                                                      | Claim_number ->
+                                                          true
+                                                      | Claim_other ->
+                                                          false
+                                                    in
+                                                    if value_ok then
+                                                      collect
+                                                        (name :: seen)
+                                                        (( name,
+                                                           canonical )
+                                                         :: acc)
+                                                        rest
+                                                    else None)
                                        in
-                                       let payload_json =
-                                         "{"
-                                         ^ String.concat ","
-                                             (List.map
-                                                (fun (name, raw) ->
-                                                  "\"" ^ name ^ "\":"
-                                                  ^ raw)
-                                                sorted)
-                                         ^ "}"
-                                       in
-                                       let stable_json =
-                                         "{"
-                                         ^ String.concat ","
-                                             (List.map
-                                                (fun (name, raw) ->
-                                                  "\"" ^ name ^ "\":"
-                                                  ^ trim raw)
-                                                (List.sort
-                                                   (fun (a, _) (b, _) ->
-                                                     compare a b)
-                                                   stable))
-                                         ^ "}"
-                                       in
-                                       Some
-                                         ( expires_at,
-                                           {
-                                             encoded_payload =
-                                               b64_encode_url_no_pad
-                                                 payload_json;
-                                             authority_digest_hex =
-                                               Codex_linux_helper_mounts
-                                               .sha256_hex stable_json;
-                                           } ))))
+                                       (match collect [] [] disclose with
+                                        | None -> None
+                                        | Some disclosed ->
+                                            let sorted =
+                                              List.sort
+                                                (fun (a, _) (b, _) ->
+                                                  compare a b)
+                                                disclosed
+                                            in
+                                            let payload_json =
+                                              "{"
+                                              ^ String.concat ","
+                                                  (List.map
+                                                     (fun (name, canonical) ->
+                                                       json_escape_string
+                                                         name
+                                                       ^ ":"
+                                                       ^ canonical)
+                                                     sorted)
+                                              ^ "}"
+                                            in
+                                            let stable_json =
+                                              "{"
+                                              ^ String.concat ","
+                                                  (List.map
+                                                     (fun (name, canonical, _) ->
+                                                       json_escape_string
+                                                         name
+                                                       ^ ":"
+                                                       ^ canonical)
+                                                     (List.sort
+                                                        (fun (a, _, _)
+                                                             (b, _, _) ->
+                                                          compare a b)
+                                                        stable))
+                                              ^ "}"
+                                            in
+                                            Some
+                                              ( expires_at,
+                                                {
+                                                  encoded_payload =
+                                                    b64_encode_url_no_pad
+                                                      payload_json;
+                                                  authority_digest_hex =
+                                                    Codex_linux_helper_mounts
+                                                    .sha256_hex
+                                                      stable_json;
+                                                } )))))
                 | _ -> None))
-
 (* new_alias: ES256 header, disclosed payload, 32-byte random
    sentinel supplied by caller (upstream: rand). *)
 let jwt_alias_header_json = "{\"alg\":\"ES256\",\"typ\":\"JWT\"}"
-
 let jwt_new_alias projection ~sentinel_bytes =
   if String.length sentinel_bytes <> 32 then None
   else
@@ -1436,7 +1907,11 @@ let jwt_grant_revoke state = { state with grant_generation = 0 }
 
 let resolved_jwt_is_current ~generation ~lifecycle_generation
     ~expires_at ~now =
-  generation = lifecycle_generation && expires_at > now
+  (* generation 0 is permanently revoked: a resolved token
+     stamped 0 (or a dropped lifecycle sender upstream) is
+     never current, even when both sides read 0 *)
+  generation <> 0 && generation = lifecycle_generation
+  && expires_at > now
 
 type jwt_resolve_decision =
   | Resolve_revoked

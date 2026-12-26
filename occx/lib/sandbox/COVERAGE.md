@@ -8979,3 +8979,71 @@ selftest 565 checks, all pass (560 + 5 new round-74 checks),
 interception probes 383/383 blocked.  Remaining absent-by-name
 0, guardian absent-by-name 0, plan-only 0.  No push
 (integrator).
+
+## Completeness deepening round 75: jwt grant/presentation boundary (2026-12-26)
+
+Census at e6ffd85c vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the JWT
+grant/presentation boundary algebra under upstream names in
+codex_jwt_grant_presentation_boundary_semantics.ml (semantic
+name): 52 bodies -- compact/base64 6, header 6, validity 6,
+stable claims 8, disclosure 8, alias 4, grant lifecycle 14.
+52 negative/constraint probes, all pass, cross-checking the
+production copy (Codex_credential_broker_policy sections
+7-8); platform_verified = false.  Upstream allowances kept
+exactly, never tightened: an expired initial token still
+establishes identity, a provider-defined alg and b64:true
+are accepted, ordinary string content naming a private key
+is not a member, sibling objects have separate keys, exactly
+16 KiB of source, 8 disclosures and a 256-byte disclosed
+text parse, and -0 as a numeric date reads as 0.
+
+Production fail-open deviations fixed: (1) the JSON member
+scan accepted trailing garbage after the closing brace, a
+trailing comma, a missing member value, invalid string
+escapes and raw control bytes, and compared keys without
+decoding \u escapes, so an escaped duplicate key, an escaped
+private serde key and an escaped "none" alg all slipped
+through; members are now strict serde_json shape with
+decoded keys.  (2) Stable claims were never Claim-parsed
+unless disclosed, so float, -0, exponent and past-u64
+numbers and nested duplicate or private keys rode into the
+authority digest, and the digest hashed raw spellings, so
+reordered nested claims or re-escaped strings projected as
+a different authority on refresh; every stable claim now
+canonicalizes through the Claim visitor (integer-only
+numbers, sorted nested keys, decoded strings).  (3)
+Disclosed string bounds measured the raw escape spelling,
+so an escaped newline read as two graphic bytes and
+disclosed a control byte the graphic-text rule rejects;
+bounds now measure the decoded text and its serialization.
+(4) jti only had to start with a quote; it must be exactly
+one JSON string, and alg is compared decoded.  (5)
+numeric_date accepted any machine int, so an exp past every
+representable date read as never expiring; the time crate
+OffsetDateTime range (years 0000..=9999) applies.  (6)
+Base64 decoding ignored nonzero trailing bits, so a
+signature segment "YR" decoded like "YQ"; the base64 crate
+engines reject those.  (7) resolved_jwt_is_current admitted
+generation 0 on both sides; zero is permanently revoked and
+never current.
+
+Negative interception probes expanded 383 to 399 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): jwt
+grant/presentation shaped attempts -- bearer/refresh/id-token
+env spellings, forged payload and disclosed-claim writers,
+base64url segment, crit/exp/ES256 spellings, read-only
+python -- on top of the round-49..74 three hundred
+eighty-three.  All 399 blocked in this VM;
+environment-unavailable stays an explicit skip, never a pass,
+and platform_verified stays false.  ococ overlap registered
+only: ococ has no credential-broker JWT alias/grant code to
+reuse.  Build: TMPDIR=~/workspace/.tmp-cache/sandbox75/tmp
+dune build -j2 --build-dir ~/workspace/.build-sandbox-r75
+selftest exe green; selftest 570 checks, all pass (565 + 5
+new round-75 checks), interception probes 399/399 blocked.
+Remaining absent-by-name 0, guardian absent-by-name 0,
+plan-only 0.  No push (integrator).
