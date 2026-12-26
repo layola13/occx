@@ -1628,3 +1628,41 @@ real differences).  Live queue persistence/attachment
 staging, goal runtime/max-budget config, hosted-apps
 routing/event forwarding and native windows/macOS arms
 stay behind these decisions.
+Deepening round 79 (blocked-arm re-audit + marketplace /
+plugin-share / app-read / remote-control / external-agent
+migration / sample-cancel production wiring; appserver
+round78 dispatch): re-audited the 14 blocked entries per arm
+against upstream cfg provenance; all stay blocked (13
+windows / 1 macOS), none fake-converted, rescan criteria
+unchanged in the verdict registry (basis
+deepening66+...+79).  Next wiring layer: the marketplace,
+plugin-share, app-read, remote-control, external-agent
+migration and sample-cancel production arms in
+`codex_appserver_marketplace_share_remote_migration_production_wiring_semantics.ml`
+-- marketplace/add strict source/refName/sparsePaths,
+remove validate_plugin_segment with the installed root and
+user-config section actually removed and unknown names
+rejecting "not configured or installed", upgrade named
+non-Git marketplace rejection with configured-Git selection;
+plugin/reconcile reason decode; plugin/share/save required
+absolute pluginPath with discoverability/share-target enum
+decode, updateTargets required discoverability/targets,
+checkout/delete missing-id decode; app/read required
+appIds string array with the raw 100 cap, thread load and
+dedupe; remoteControl ephemeral/manualCode defaulted-bool,
+client/list+revoke required fields with u32 limit and
+asc|desc order, pairing/status code decode, all before the
+requirements/unavailable gates; externalAgentConfig detect
+includeHome/cwds/u32 caps, import required migrationItems
+with itemType/details decode writing no history or
+completion on rejection, recordHistory strict results
+writing nothing on rejection; thread/sample/cancel required
+RequestId with deny-unknown-fields.  Wired fail-closed in
+codex_appserver_account_marketplace_processors.ml with
+resident negative probes.  Generic-note modules stay 0, all
+300 inventory modules stay Partial, census verdicts
+unchanged 3,405 consistent / 14 blocked (0 conversions, 0
+real differences).  Live git marketplace upgrade, remote
+share service, connector metadata, remote-control transport,
+migration execution and native windows/macOS arms stay
+behind these decisions.

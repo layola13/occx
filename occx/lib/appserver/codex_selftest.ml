@@ -34019,6 +34019,264 @@ for line in sys.stdin:
       && any78 "already exists" stream_dup_unknown_thread));
 
 
+
+  (* deepening round 79 (dispatch round 78): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); marketplace /
+     plugin-share / app-read / remote-control / external-agent
+     migration / sample-cancel production arms wired fail-closed
+     with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_marketplace_share_remote_migration_production_wiring_semantics
+   in
+   let contains79 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any79 needle lines = List.exists (contains79 needle) lines in
+   check "deepening79 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 12);
+   check "negative probe catalog decode drops nothing"
+     (M.validate_marketplace_name ".." <> Ok ".."
+      && M.validate_marketplace_name "a/b" <> Ok "a/b"
+      && M.validate_marketplace_name "debug-1_x" = Ok "debug-1_x"
+      && (match
+            M.share_save_of_params
+              (J.Object [ ("discoverability", J.String "LISTED") ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match
+            M.app_read_of_params
+              (J.Object
+                 [ ("appIds", J.Array [ J.String "a"; J.Number "1" ]) ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match
+            M.remote_client_list_of_params
+              (J.Object [ ("environmentId", J.String "e");
+                          ("limit", J.Number "-1") ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match
+            M.external_import_of_params
+              (J.Object
+                 [ ( "migrationItems",
+                     J.Array
+                       [ J.Object
+                           [ ("itemType", J.String "BOGUS");
+                             ("description", J.String "d");
+                             ("cwd", J.Null); ("details", J.Null) ] ] )
+                 ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match M.sample_cancel_of_params (J.Object []) with
+          | Error _ -> true
+          | Ok _ -> false)
+      && M.sample_cancel_of_params
+           (J.Object [ ("requestId", J.Number "7") ])
+         = Ok "7");
+   let home79 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest79-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home79 0o755 with Unix.Unix_error _ -> ());
+   let session79 =
+     S.create_session { S.default_config with codex_home = home79 }
+   in
+   ignore
+     (feed session79
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest79","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session79 {|{"method":"initialized"}|});
+   let rpc79 id method_ params =
+     feed session79
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let upgrade_unknown =
+     rpc79 2 "marketplace/upgrade" {|{"marketplaceName":"nope79"}|}
+   in
+   let upgrade_bad_type =
+     rpc79 3 "marketplace/upgrade" {|{"marketplaceName":42}|}
+   in
+   let remove_traversal =
+     rpc79 4 "marketplace/remove" {|{"marketplaceName":"../etc"}|}
+   in
+   let remove_unknown =
+     rpc79 5 "marketplace/remove" {|{"marketplaceName":"ghost79"}|}
+   in
+   check "negative probe marketplace upgrade/remove gates"
+     (any79 "is not configured as a Git marketplace" upgrade_unknown
+      && any79 "expected a string" upgrade_bad_type
+      && any79 "invalid marketplace name" remove_traversal
+      && any79 "is not configured or installed" remove_unknown);
+   (* a real installed root + config section are both removed *)
+   let root79 =
+     Filename.concat home79 "plugins/marketplaces/debug79"
+   in
+   (try
+      Unix.mkdir (Filename.concat home79 "plugins") 0o755;
+      Unix.mkdir (Filename.concat home79 "plugins/marketplaces") 0o755;
+      Unix.mkdir root79 0o755
+    with Unix.Unix_error _ -> ());
+   let oc79 = open_out (Filename.concat home79 "config.toml") in
+   output_string oc79
+     "[marketplaces.debug79]\nsource_type = \"git\"\nsource = \"x\"\n[other]\nkey = 1\n";
+   close_out oc79;
+   let remove_ok =
+     rpc79 6 "marketplace/remove" {|{"marketplaceName":"debug79"}|}
+   in
+   let remove_again =
+     rpc79 7 "marketplace/remove" {|{"marketplaceName":"debug79"}|}
+   in
+   let config79 =
+     let ic = open_in (Filename.concat home79 "config.toml") in
+     let text = really_input_string ic (in_channel_length ic) in
+     close_in ic;
+     text
+   in
+   check "negative probe marketplace remove actually removes"
+     (any79 "installedRoot" remove_ok
+      && not (Sys.file_exists root79)
+      && not (contains79 "marketplaces.debug79" config79)
+      && contains79 "[other]" config79
+      && any79 "is not configured or installed" remove_again);
+   let add_bad_sparse =
+     rpc79 8 "marketplace/add"
+       {|{"source":"/tmp","sparsePaths":["ok",42]}|}
+   in
+   let reconcile_bad =
+     rpc79 9 "plugin/reconcile" {|{"reason":42}|}
+   in
+   check "negative probe marketplace add / reconcile decode"
+     (any79 "expected a string" add_bad_sparse
+      && any79 "expected a string" reconcile_bad);
+   let share_no_path =
+     rpc79 10 "plugin/share/save" {|{"discoverability":"UNLISTED"}|}
+   in
+   let share_relative =
+     rpc79 11 "plugin/share/save" {|{"pluginPath":"relative/path"}|}
+   in
+   let share_bad_variant =
+     rpc79 12 "plugin/share/save"
+       {|{"pluginPath":"/tmp/demo","discoverability":"PUBLIC"}|}
+   in
+   let share_bad_target =
+     rpc79 13 "plugin/share/save"
+       {|{"pluginPath":"/tmp/demo","shareTargets":[{"principalType":"workspace","principalId":"ws","role":"owner"}]}|}
+   in
+   let update_missing =
+     rpc79 14 "plugin/share/updateTargets"
+       {|{"remotePluginId":"plugin_abc123"}|}
+   in
+   let checkout_missing = rpc79 15 "plugin/share/checkout" {|{}|} in
+   check "negative probe plugin share strict decode"
+     (any79 "missing field `pluginPath`" share_no_path
+      && any79 "AbsolutePathBuf" share_relative
+      && any79 "unknown variant `PUBLIC`" share_bad_variant
+      && any79 "unknown variant `owner`" share_bad_target
+      && any79 "missing field `discoverability`" update_missing
+      && any79 "missing field `remotePluginId`" checkout_missing);
+   let app_missing = rpc79 16 "app/read" {|{}|} in
+   let app_nonstring =
+     rpc79 17 "app/read" {|{"appIds":["a",42]}|}
+   in
+   let app_cap =
+     rpc79 18 "app/read"
+       (Printf.sprintf {|{"appIds":[%s]}|}
+          (String.concat ","
+             (List.init 101 (fun i ->
+                  Printf.sprintf {|"app%d"|} i))))
+   in
+   let app_unknown_thread =
+     rpc79 19 "app/read"
+       {|{"appIds":["a"],"threadId":"no-such-thread79"}|}
+   in
+   let app_dedupe =
+     rpc79 20 "app/read" {|{"appIds":["a","b","a"],"includeTools":true}|}
+   in
+   check "negative probe app/read decode cap thread dedupe"
+     (any79 "missing field `appIds`" app_missing
+      && any79 "expected a string" app_nonstring
+      && any79 "app/read accepts at most 100 appIds" app_cap
+      && any79 "thread not found" app_unknown_thread
+      && any79 {|"missingAppIds":["a","b"]|} app_dedupe);
+   let rc_list_missing = rpc79 21 "remoteControl/client/list" {|{}|} in
+   let rc_list_bad_order =
+     rpc79 22 "remoteControl/client/list"
+       {|{"environmentId":"e","order":"sideways"}|}
+   in
+   let rc_revoke_missing =
+     rpc79 23 "remoteControl/client/revoke" {|{"environmentId":"e"}|}
+   in
+   let rc_enable_bad =
+     rpc79 24 "remoteControl/enable" {|{"ephemeral":"yes"}|}
+   in
+   let rc_pairing_bad =
+     rpc79 25 "remoteControl/pairing/status" {|{"pairingCode":42}|}
+   in
+   check "negative probe remoteControl strict decode"
+     (any79 "missing field `environmentId`" rc_list_missing
+      && any79 "unknown variant `sideways`" rc_list_bad_order
+      && any79 "missing field `clientId`" rc_revoke_missing
+      && any79 "expected a boolean" rc_enable_bad
+      && any79 "expected a string" rc_pairing_bad);
+   let detect_bad =
+     rpc79 26 "externalAgentConfig/detect" {|{"includeHome":"yes"}|}
+   in
+   let import_missing = rpc79 27 "externalAgentConfig/import" {|{}|} in
+   let history79 =
+     Filename.concat home79 "external-agent-import-history.json"
+   in
+   let no_history_after_reject = not (Sys.file_exists history79) in
+   let import_bad_type =
+     rpc79 28 "externalAgentConfig/import"
+       {|{"migrationItems":[{"itemType":"BOGUS","description":"d","cwd":null,"details":null}]}|}
+   in
+   let record_bad =
+     rpc79 29 "externalAgentConfig/import/recordHistory"
+       {|{"providerId":"p","itemTypeResults":[{"itemType":"CONFIG","successes":[],"failures":[{"itemType":"CONFIG"}]}]}|}
+   in
+   let still_no_history = not (Sys.file_exists history79) in
+   let record_ok =
+     rpc79 30 "externalAgentConfig/import/recordHistory"
+       {|{"providerId":"p79","itemTypeResults":[{"itemType":"CONFIG","successes":[{"itemType":"CONFIG","cwd":null,"source":null,"target":null}],"failures":[]}]}|}
+   in
+   check "negative probe external migration decode writes nothing"
+     (any79 "expected a boolean" detect_bad
+      && any79 "missing field `migrationItems`" import_missing
+      && no_history_after_reject
+      && any79 "unknown variant `BOGUS`" import_bad_type
+      && any79 "missing field `failureStage`" record_bad
+      && still_no_history
+      && any79 "importId" record_ok
+      && Sys.file_exists history79);
+   let cancel_missing = rpc79 31 "thread/sample/cancel" {|{}|} in
+   let cancel_wrong =
+     rpc79 32 "thread/sample/cancel" {|{"requestId":true}|}
+   in
+   let cancel_unknown_field =
+     rpc79 33 "thread/sample/cancel"
+       {|{"requestId":"r79","extra":1}|}
+   in
+   let cancel_ok =
+     rpc79 34 "thread/sample/cancel" {|{"requestId":79}|}
+   in
+   check "negative probe thread/sample/cancel requestId decode"
+     (any79 "missing field `requestId`" cancel_missing
+      && any79 "untagged enum RequestId" cancel_wrong
+      && any79 "unknown field `extra`" cancel_unknown_field
+      && any79 {|"result":{}|} cancel_ok));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

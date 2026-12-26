@@ -55,6 +55,8 @@ module J = Codex_json
 module R = Codex_rpc
 module Review_feedback_wiring =
   Codex_appserver_review_feedback_memory_production_wiring_semantics
+module Catalog_wiring =
+  Codex_appserver_marketplace_share_remote_migration_production_wiring_semantics
 
 (* ---------- shared helpers ---------- *)
 
@@ -1281,10 +1283,8 @@ let external_agent_roots ~home ~cwd ~include_home ~cwds =
   in
   home_roots @ cwd_roots
 
-let external_detect_json env params =
+let external_detect_json env ~include_home ~cwds =
   let home = Option.value (Sys.getenv_opt "HOME") ~default:"" in
-  let include_home = bool params "includeHome" = Some true in
-  let cwds = strings_field params "cwds" in
   let items =
     List.filter_map
       (fun (path, source) ->
@@ -1412,6 +1412,106 @@ let marketplace_manifest_name source =
           | _ -> None)
       | None -> None)
     candidates
+
+(* deepening79: configured marketplaces in the user config
+   layer ([marketplaces.<name>] sections); a Git marketplace
+   carries source_type = "git" (core-plugins upgrade selection
+   and marketplace_remove config outcome). *)
+let configured_marketplaces codex_home =
+  match read_file_opt (Filename.concat codex_home "config.toml") with
+  | None -> []
+  | Some text ->
+      let current = ref None in
+      let found = ref [] in
+      List.iter
+        (fun raw_line ->
+          let line = String.trim raw_line in
+          if
+            String.length line >= 2
+            && line.[0] = '['
+            && line.[String.length line - 1] = ']'
+          then begin
+            let header =
+              String.sub line 1 (String.length line - 2) |> String.trim
+            in
+            if starts_with "marketplaces." header then begin
+              let name =
+                String.sub header 13 (String.length header - 13)
+                |> String.trim
+              in
+              let name =
+                if
+                  String.length name >= 2
+                  && name.[0] = '"'
+                  && name.[String.length name - 1] = '"'
+                then String.sub name 1 (String.length name - 2)
+                else name
+              in
+              current := Some name;
+              if not (List.mem_assoc name !found) then
+                found := !found @ [ (name, false) ]
+            end
+            else current := None
+          end
+          else
+            match !current with
+            | Some name
+              when contains_sub line "source_type"
+                   && contains_sub line "\"git\"" ->
+                found :=
+                  List.map
+                    (fun (n, is_git) ->
+                      if n = name then (n, true) else (n, is_git))
+                    !found
+            | _ -> ())
+        (String.split_on_char '\n' text);
+      !found
+
+(* remove_user_marketplace_config (config marketplace_edit.rs):
+   strip the [marketplaces.<name>] section from config.toml;
+   returns whether a section was removed. *)
+let remove_marketplace_config_section codex_home name =
+  let path = Filename.concat codex_home "config.toml" in
+  match read_file_opt path with
+  | None -> false
+  | Some text ->
+      let dropping = ref false in
+      let removed = ref false in
+      let kept =
+        List.filter
+          (fun raw_line ->
+            let line = String.trim raw_line in
+            if
+              String.length line >= 2
+              && line.[0] = '['
+              && line.[String.length line - 1] = ']'
+            then begin
+              let header =
+                String.sub line 1 (String.length line - 2)
+                |> String.trim
+              in
+              dropping :=
+                header = "marketplaces." ^ name
+                || header = "marketplaces.\"" ^ name ^ "\"";
+              if !dropping then removed := true
+            end;
+            not !dropping)
+          (String.split_on_char '\n' text)
+      in
+      if !removed then
+        write_file path (String.concat "\n" kept);
+      !removed
+
+let rec remove_path_recursive path =
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR ->
+      Array.iter
+        (fun entry ->
+          if entry <> "." && entry <> ".." then
+            remove_path_recursive (Filename.concat path entry))
+        (Sys.readdir path);
+      Unix.rmdir path
+  | _ -> Sys.remove path
 
 (* ---------- dispatch ---------- *)
 
@@ -1887,11 +1987,14 @@ let dispatch env state wire params : dispatch_result =
       | Error _ as e -> no_notify e)
   (* ----- marketplace ----- *)
   | "marketplace/add" -> (
-      match str params "source" with
-      | None -> no_notify (missing "source")
-      | Some source when not (nonblank source) ->
+      (* strict decode (deepening79): source required string,
+         refName/sparsePaths entries reject instead of dropping *)
+      match Catalog_wiring.marketplace_add_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (source, _ref_name, _sparse_paths)
+        when not (nonblank source) ->
           no_notify (invalid "marketplace source must not be empty")
-      | Some source ->
+      | Ok (source, _ref_name, _sparse_paths) ->
           if Sys.file_exists source && Sys.is_directory source then
             match marketplace_manifest_name source with
             | Some name ->
@@ -1923,15 +2026,23 @@ let dispatch env state wire params : dispatch_result =
                      local directory"
                     source)))
   | "marketplace/remove" -> (
-      match str params "marketplaceName" with
-      | None -> no_notify (missing "marketplaceName")
-      | Some name ->
+      (* deepening79: validate_plugin_segment before the
+         install-root join, then actually remove the installed
+         root and the user-config section; unknown names reject
+         with the upstream wording instead of empty success *)
+      match Catalog_wiring.marketplace_remove_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok name ->
           let installed_root =
             Filename.concat
               (Filename.concat env.codex_home "plugins/marketplaces")
               name
           in
-          if Sys.file_exists installed_root then
+          let removed_config =
+            remove_marketplace_config_section env.codex_home name
+          in
+          if Sys.file_exists installed_root then begin
+            (try remove_path_recursive installed_root with _ -> ());
             no_notify
               (ok
                  (J.Object
@@ -1939,34 +2050,71 @@ let dispatch env state wire params : dispatch_result =
                       ("marketplaceName", J.String name);
                       ("installedRoot", J.String installed_root);
                     ]))
+          end
+          else if removed_config then
+            no_notify
+              (ok
+                 (J.Object
+                    [
+                      ("marketplaceName", J.String name);
+                      ("installedRoot", J.Null);
+                    ]))
           else
             no_notify
               (invalid
-                 (Printf.sprintf "marketplace `%s` is not installed" name)))
-  | "marketplace/upgrade" ->
-      let selected =
-        match str params "marketplaceName" with
-        | Some name -> [ J.String name ]
-        | None -> []
-      in
-      no_notify
-        (ok
-           (J.Object
-              [
-                ("selectedMarketplaces", J.Array selected);
-                ("upgradedRoots", J.Array []);
-                ("errors", J.Array []);
-              ]))
+                 (Catalog_wiring.marketplace_not_configured_error name)))
+  | "marketplace/upgrade" -> (
+      (* deepening79: a named marketplace that is not a
+         configured Git marketplace rejects instead of an empty
+         success; unnamed selects the configured Git ones *)
+      match Catalog_wiring.marketplace_upgrade_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (Some name) -> (
+          match
+            List.assoc_opt name (configured_marketplaces env.codex_home)
+          with
+          | Some true ->
+              no_notify
+                (ok
+                   (J.Object
+                      [
+                        ( "selectedMarketplaces",
+                          J.Array [ J.String name ] );
+                        ("upgradedRoots", J.Array []);
+                        ("errors", J.Array []);
+                      ]))
+          | _ ->
+              no_notify
+                (invalid
+                   (Catalog_wiring.marketplace_not_git_error name)))
+      | Ok None ->
+          let selected =
+            configured_marketplaces env.codex_home
+            |> List.filter_map (fun (name, is_git) ->
+                   if is_git then Some (J.String name) else None)
+          in
+          no_notify
+            (ok
+               (J.Object
+                  [
+                    ("selectedMarketplaces", J.Array selected);
+                    ("upgradedRoots", J.Array []);
+                    ("errors", J.Array []);
+                  ])))
   (* ----- plugins / apps ----- *)
-  | "plugin/reconcile" ->
-      no_notify
-        (ok
-           (J.Object
-              [
-                ("changedPlugins", J.Array []);
-                ("failedRemotePluginIds", J.Array []);
-                ("failedMaterializationRemotePluginIds", J.Array []);
-              ]))
+  | "plugin/reconcile" -> (
+      match Catalog_wiring.plugin_reconcile_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok _reason ->
+          no_notify
+            (ok
+               (J.Object
+                  [
+                    ("changedPlugins", J.Array []);
+                    ("failedRemotePluginIds", J.Array []);
+                    ( "failedMaterializationRemotePluginIds",
+                      J.Array [] );
+                  ])))
   | "plugin/read" -> (
       match plugin_exactly_one_marketplace params ~method_:"plugin/read" with
       | Error _ as e -> no_notify e
@@ -2018,19 +2166,21 @@ let dispatch env state wire params : dispatch_result =
          pass; then remote-id shape, access-policy-only-on-create,
          LISTED, workspace targets; a valid request reaches the
          remote share service, which needs ChatGPT auth. *)
-      let discoverability = str params "discoverability" in
-      let targets = array_field params "shareTargets" in
+      (* strict decode first (deepening79): required absolute
+         pluginPath, discoverability enum, share target shapes *)
+      match Catalog_wiring.share_save_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok decoded ->
+      let discoverability = decoded.Catalog_wiring.discoverability in
       let has_share_targets =
-        match J.find "shareTargets" params with
-        | Some J.Null | None -> false
-        | Some _ -> true
+        Option.is_some decoded.Catalog_wiring.share_targets
       in
       let has_workspace_principal =
-        List.exists
-          (fun t -> J.string_field "principalType" t = Some "workspace")
-          targets
+        Catalog_wiring.has_workspace_principal
+          (Option.value decoded.Catalog_wiring.share_targets
+             ~default:[])
       in
-      let remote_plugin_id = str params "remotePluginId" in
+      let remote_plugin_id = decoded.Catalog_wiring.remote_plugin_id in
       if
         match remote_plugin_id with
         | Some id ->
@@ -2066,16 +2216,12 @@ let dispatch env state wire params : dispatch_result =
   | "plugin/share/updateTargets" -> (
       (* plugins.rs plugin_share_update_targets_response: remote
          id shape, then workspace targets, then remote service. *)
-      let targets = array_field params "shareTargets" in
-      match str params "remotePluginId" with
-      | Some id
+      match Catalog_wiring.share_update_targets_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (id, _discoverability, targets)
         when Codex_appserver_plugin_app_catalog_sync_semantics
              .valid_remote_plugin_id id ->
-          if
-            List.exists
-              (fun t -> J.string_field "principalType" t = Some "workspace")
-              targets
-          then
+          if Catalog_wiring.has_workspace_principal targets then
             no_notify
               (invalid
                  "shareTargets cannot include workspace principals; use \
@@ -2087,8 +2233,9 @@ let dispatch env state wire params : dispatch_result =
                   authentication required for remote plugin catalog")
       | _ -> no_notify (invalid "invalid remote plugin id"))
   | "plugin/share/checkout" -> (
-      match str params "remotePluginId" with
-      | Some id
+      match Catalog_wiring.share_remote_id_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok id
         when Codex_appserver_plugin_app_catalog_sync_semantics
              .valid_remote_plugin_id id ->
           no_notify
@@ -2099,8 +2246,9 @@ let dispatch env state wire params : dispatch_result =
   | "plugin/share/delete" -> (
       (* delete gates only on Feature::Plugins (default on), not
          PluginSharing. *)
-      match str params "remotePluginId" with
-      | Some id
+      match Catalog_wiring.share_remote_id_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok id
         when Codex_appserver_plugin_app_catalog_sync_semantics
              .valid_remote_plugin_id id ->
           no_notify
@@ -2113,32 +2261,38 @@ let dispatch env state wire params : dispatch_result =
         (invalid
            "list remote plugin shares: chatgpt authentication required \
             for remote plugin catalog")
-  | "app/read" ->
+  | "app/read" -> (
       (* apps.rs AppsReadParams: at most 100 ids, dedupe keeping
-         first-request order; unknown ids land in missingAppIds. *)
-      let app_ids = strings_field params "appIds" in
-      if List.length app_ids > 100 then
-        no_notify (invalid "app/read accepts at most 100 app ids")
-      else
-        let seen = Hashtbl.create 16 in
-        let missing_ids =
-          List.filter
-            (fun id ->
-              if Hashtbl.mem seen id then false
-              else begin
-                Hashtbl.add seen id ();
-                true
-              end)
-            app_ids
-        in
-        no_notify
-          (ok
-             (J.Object
-                [
-                  ("apps", J.Array []);
-                  ( "missingAppIds",
-                    J.Array (List.map (fun id -> J.String id) missing_ids) );
-                ]))
+         first-request order; unknown ids land in missingAppIds.
+         Strict decode (deepening79): appIds required string
+         array (cap counts raw ids), then a named thread loads
+         before the apps gate. *)
+      match Catalog_wiring.app_read_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (app_ids, thread_id, _include_tools) ->
+          if List.length app_ids > Catalog_wiring.app_read_max_ids
+          then no_notify (invalid Catalog_wiring.app_read_cap_error)
+          else
+            match thread_id with
+            | Some thread_id when not (env.thread_exists thread_id) ->
+                no_notify
+                  (invalid
+                     (Printf.sprintf "thread not found: %s" thread_id))
+            | _ ->
+                let missing_ids =
+                  Catalog_wiring.dedupe_preserving_order app_ids
+                in
+                no_notify
+                  (ok
+                     (J.Object
+                        [
+                          ("apps", J.Array []);
+                          ( "missingAppIds",
+                            J.Array
+                              (List.map
+                                 (fun id -> J.String id)
+                                 missing_ids) );
+                        ])))
   | "plugin/install" -> (
       match
         plugin_exactly_one_marketplace params ~method_:"plugin/install"
@@ -2361,24 +2515,54 @@ let dispatch env state wire params : dispatch_result =
       state.gateway_login_active <- false;
       no_notify empty
   (* ----- remote control ----- *)
-  | "remoteControl/pairing/status" ->
-      if remote_control_disabled_by_requirements env.codex_home then
-        no_notify remote_control_requirements_error
-      else (
-        match validate_pairing_status_params params with
-        | Error _ as e -> no_notify e
-        | Ok () -> no_notify remote_control_unavailable)
-  | "remoteControl/disable" ->
-      if remote_control_disabled_by_requirements env.codex_home then
-        no_notify remote_control_requirements_error
-      else
-        no_notify
-          (ok (remote_control_disabled_status_json env.codex_home))
+  | "remoteControl/pairing/status" -> (
+      (* strict decode before the requirements gate (deepening79) *)
+      match Catalog_wiring.remote_pairing_status_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok _codes ->
+          if remote_control_disabled_by_requirements env.codex_home
+          then no_notify remote_control_requirements_error
+          else (
+            match validate_pairing_status_params params with
+            | Error _ as e -> no_notify e
+            | Ok () -> no_notify remote_control_unavailable))
+  | "remoteControl/disable" -> (
+      match Catalog_wiring.remote_ephemeral_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok _ephemeral ->
+          if remote_control_disabled_by_requirements env.codex_home
+          then no_notify remote_control_requirements_error
+          else
+            no_notify
+              (ok (remote_control_disabled_status_json env.codex_home)))
   | "remoteControl/enable" | "remoteControl/pairing/start"
-  | "remoteControl/client/list" | "remoteControl/client/revoke" ->
-      if remote_control_disabled_by_requirements env.codex_home then
-        no_notify remote_control_requirements_error
-      else no_notify remote_control_unavailable
+  | "remoteControl/client/list" | "remoteControl/client/revoke" -> (
+      (* deepening79: each arm decodes its params (ephemeral /
+         manualCode defaulted bools; client/list required
+         environmentId + u32 limit + asc|desc; client/revoke
+         required environmentId/clientId) before the
+         requirements/unavailable gates *)
+      let decoded =
+        match wire with
+        | "remoteControl/enable" ->
+            Result.map ignore
+              (Catalog_wiring.remote_ephemeral_of_params params)
+        | "remoteControl/pairing/start" ->
+            Result.map ignore
+              (Catalog_wiring.remote_pairing_start_of_params params)
+        | "remoteControl/client/list" ->
+            Result.map ignore
+              (Catalog_wiring.remote_client_list_of_params params)
+        | _ ->
+            Result.map ignore
+              (Catalog_wiring.remote_client_revoke_of_params params)
+      in
+      match decoded with
+      | Error message -> no_notify (invalid message)
+      | Ok () ->
+          if remote_control_disabled_by_requirements env.codex_home
+          then no_notify remote_control_requirements_error
+          else no_notify remote_control_unavailable)
   (* ----- MCP OAuth ----- *)
   | "mcpServer/oauth/login" -> (
       match str params "name" with
@@ -2657,24 +2841,21 @@ let dispatch env state wire params : dispatch_result =
           no_notify
             (ok (J.Object [ ("status", J.String "sent") ])))
   (* ----- external agent migration ----- *)
-  | "externalAgentConfig/detect" ->
-      no_notify (ok (external_detect_json env params))
+  | "externalAgentConfig/detect" -> (
+      match Catalog_wiring.external_detect_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (include_home, cwds) ->
+          no_notify
+            (ok (external_detect_json env ~include_home ~cwds)))
   | "externalAgentConfig/import" -> (
-      let items = array_field params "migrationItems" in
-      (* itemType wire is SCREAMING_SNAKE (v2/config.rs); a MEMORY
-         item with no selected memory is rejected verbatim
-         (external_agent_migration/processor.rs import gates) *)
-      let memory_without_selection =
-        List.exists
-          (fun item ->
-            J.string_field "itemType" item = Some "MEMORY"
-            &&
-            match J.find "details" item with
-            | Some details -> array_field details "memory" = []
-            | None -> true)
-          items
-      in
-      if memory_without_selection then
+      (* strict decode (deepening79): migrationItems required,
+         itemType enum + details shapes; a rejected import
+         writes no history and sends no completion.  A MEMORY
+         item with no selected memory is rejected verbatim. *)
+      match Catalog_wiring.external_import_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (items, provider_id) ->
+      if Catalog_wiring.memory_without_selection items then
         no_notify
           (invalid "memory import requires at least one selected memory")
       else
@@ -2683,7 +2864,7 @@ let dispatch env state wire params : dispatch_result =
           J.Object
             [
               ("importId", J.String import_id);
-              ("providerId", J.opt_string (str params "providerId"));
+              ("providerId", J.opt_string provider_id);
               ("completedAtMs", J.Number (Int64.to_string (now_ms ())));
               ("successes", J.Array []);
               ("failures", J.Array []);
@@ -2701,11 +2882,12 @@ let dispatch env state wire params : dispatch_result =
                 ] );
           ])
   | "externalAgentConfig/import/recordHistory" -> (
-      match str params "providerId" with
-      | None -> no_notify (missing "providerId")
-      | Some provider_id ->
+      (* strict decode (deepening79): rejected records write
+         no history *)
+      match Catalog_wiring.record_history_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (provider_id, results) ->
           let import_id = fresh_login_id state in
-          let results = array_field params "itemTypeResults" in
           let flatten key =
             List.concat_map (fun r -> array_field r key) results
           in
@@ -2756,14 +2938,14 @@ let dispatch env state wire params : dispatch_result =
   | "thread/sample/cancel" -> (
       (* ThreadSampleCancelParams { requestId } (deny_unknown_fields);
          RequestId is string or integer.  Cancel is idempotent:
-         unknown/repeated ids still return the empty response. *)
-      (match J.find "requestId" params with
-       | Some (J.String request_id) ->
-           Hashtbl.replace state.sample_cancels request_id ()
-       | Some (J.Number request_id) ->
-           Hashtbl.replace state.sample_cancels request_id ()
-       | _ -> ());
-      no_notify empty)
+         unknown/repeated ids still return the empty response,
+         but a missing/wrong-typed requestId rejects (deepening79)
+         and records nothing. *)
+      match Catalog_wiring.sample_cancel_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok request_id ->
+          Hashtbl.replace state.sample_cancels request_id ();
+          no_notify empty)
   | "thread/prediction/request" -> (
       match str params "threadId" with
       | None -> no_notify (missing "threadId")
