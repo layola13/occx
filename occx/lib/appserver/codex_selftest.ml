@@ -33671,6 +33671,354 @@ for line in sys.stdin:
       && any77 "no active process for process handle" kill_again));
 
 
+
+  (* deepening round 78 (dispatch round 77): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); thread
+     queue/goal/name + mcp resource/event production arms
+     wired fail-closed with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_thread_queue_goal_mcp_production_wiring_semantics
+   in
+   let contains78 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any78 needle lines = List.exists (contains78 needle) lines in
+   check "deepening78 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 9);
+   check "negative probe queue/goal decode drops nothing"
+     ((match
+         M.queue_add_of_params
+           (J.Object
+              [
+                ("threadId", J.String "t");
+                ( "input",
+                  J.Array
+                    [
+                      J.Object
+                        [
+                          ("type", J.String "text");
+                          ("text", J.Number "42");
+                        ];
+                    ] );
+                ("clientUserMessageId", J.String "c");
+              ])
+       with
+       | Error _ -> true
+       | Ok _ -> false)
+      && (match
+            M.queue_add_of_params
+              (J.Object
+                 [
+                   ("threadId", J.String "t");
+                   ( "input",
+                     J.Array
+                       [
+                         J.Object
+                           [
+                             ("type", J.String "image");
+                             ( "url",
+                               J.String "https://example.com/x.png" );
+                           ];
+                       ] );
+                   ("clientUserMessageId", J.String "c");
+                 ])
+          with
+          | Error message -> message = M.remote_image_url_error
+          | Ok _ -> false)
+      && M.validate_queue_content ~item_count:0 ~text_chars:0
+         = Error M.invalid_input_error
+      && (match
+            M.validate_queue_content ~item_count:1
+              ~text_chars:(M.max_user_input_text_chars + 1)
+          with
+          | Error _ -> true
+          | Ok () -> false)
+      && M.validate_queue_reorder ~current_ids:[ "a"; "b" ]
+           ~requested_ids:[ "b" ]
+         <> Ok ()
+      && M.validate_queue_reorder ~current_ids:[ "a"; "b" ]
+           ~requested_ids:[ "b"; "a" ]
+         = Ok ()
+      && M.queue_start_selection ~current_ids:[ "a"; "b" ]
+           (Some "b")
+         = Ok "b"
+      && M.queue_start_selection ~current_ids:[] None
+         = Error "queue is empty"
+      && (match
+            M.goal_set_of_params
+              (J.Object
+                 [
+                   ("threadId", J.String "t");
+                   ("status", J.String "bogus78");
+                 ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match
+            M.goal_set_of_params
+              (J.Object
+                 [
+                   ("threadId", J.String "t");
+                   ("tokenBudget", J.String "lots");
+                 ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && M.validate_goal_budget (Some 0) <> Ok ()
+      && M.validate_goal_budget (Some 5) = Ok ()
+      && M.normalize_thread_name "  " <> Ok "  ");
+   let home78 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest78-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home78 0o755 with Unix.Unix_error _ -> ());
+   let config78 = { S.default_config with codex_home = home78 } in
+   let session = S.create_session config78 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest78","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc78 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let started = rpc78 2 "thread/start" {|{"cwd":"/tmp"}|} in
+   let tid78 =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started
+     |> Option.value ~default:""
+   in
+   let qid_of lines =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "queuedSubmission" result with
+                     | Some submission -> J.string_field "id" submission
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None lines
+     |> Option.value ~default:""
+   in
+   (* goal/name gates before any goal exists *)
+   let goal_no_objective =
+     rpc78 3 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","status":"paused"}|} tid78)
+   in
+   let goal_bad_status =
+     rpc78 4 "thread/goal/set"
+       (Printf.sprintf
+          {|{"threadId":"%s","objective":"x","status":"bogus78"}|}
+          tid78)
+   in
+   let goal_bad_budget =
+     rpc78 5 "thread/goal/set"
+       (Printf.sprintf
+          {|{"threadId":"%s","objective":"x","tokenBudget":0}|} tid78)
+   in
+   let goal_ok =
+     rpc78 6 "thread/goal/set"
+       (Printf.sprintf
+          {|{"threadId":"%s","objective":"ship78","tokenBudget":500}|}
+          tid78)
+   in
+   let name_missing =
+     rpc78 7 "thread/name/set"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid78)
+   in
+   let name_blank_unknown =
+     rpc78 8 "thread/name/set"
+       {|{"threadId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","name":"  "}|}
+   in
+   check "negative probe goal no-goal/status/budget and name decode order"
+     (tid78 <> ""
+      && any78 "no goal exists" goal_no_objective
+      && any78 "unknown variant `bogus78`" goal_bad_status
+      && any78 "goal budgets must be positive" goal_bad_budget
+      && any78 "ship78" goal_ok
+      && any78 "missing field `name`" name_missing
+      && any78 "thread name must not be empty" name_blank_unknown
+      && not (any78 "no rollout found" name_blank_unknown));
+   (* queue: busy thread so adds stay queued *)
+   ignore
+     (rpc78 9 "turn/start"
+        (Printf.sprintf
+           {|{"threadId":"%s","input":[{"type":"text","text":"busy78"}]}|}
+           tid78));
+   let add_empty =
+     rpc78 10 "thread/queue/add"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[],"clientUserMessageId":"c0"}|}
+          tid78)
+   in
+   let add_no_input =
+     rpc78 11 "thread/queue/add"
+       (Printf.sprintf {|{"threadId":"%s","clientUserMessageId":"c0"}|}
+          tid78)
+   in
+   let add_remote =
+     rpc78 12 "thread/queue/add"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"image","url":"https://example.com/x.png"}],"clientUserMessageId":"c0"}|}
+          tid78)
+   in
+   let add_bad_meta =
+     rpc78 13 "thread/queue/add"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"clientUserMessageId":"c0","responsesapiClientMetadata":{"k":42}}|}
+          tid78)
+   in
+   let add1 =
+     rpc78 14 "thread/queue/add"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":"one78"}],"clientUserMessageId":"c1","responsesapiClientMetadata":{"k":"v78"}}|}
+          tid78)
+   in
+   let add2 =
+     rpc78 15 "thread/queue/add"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":"two78"}],"clientUserMessageId":"c2"}|}
+          tid78)
+   in
+   let qid1 = qid_of add1 in
+   let qid2 = qid_of add2 in
+   check "negative probe queue/add empty/missing/remote/meta, metadata echoed"
+     (any78 "only user input can be added" add_empty
+      && any78 "missing field `input`" add_no_input
+      && any78 "remote image URLs are not supported" add_remote
+      && any78 "expected a string" add_bad_meta
+      && qid1 <> "" && qid2 <> "" && qid1 <> qid2
+      && any78 "v78" add1
+      && any78 {|"responsesapiClientMetadata":null|} add2);
+   let reorder_partial =
+     rpc78 16 "thread/queue/reorder"
+       (Printf.sprintf
+          {|{"threadId":"%s","queuedSubmissionIds":["%s"]}|} tid78 qid2)
+   in
+   let reorder_bad_entry =
+     rpc78 17 "thread/queue/reorder"
+       (Printf.sprintf
+          {|{"threadId":"%s","queuedSubmissionIds":["%s",42]}|} tid78
+          qid2)
+   in
+   let reorder_ok =
+     rpc78 18 "thread/queue/reorder"
+       (Printf.sprintf
+          {|{"threadId":"%s","queuedSubmissionIds":["%s","%s"]}|} tid78
+          qid2 qid1)
+   in
+   let list_bad_limit =
+     rpc78 19 "thread/queue/list"
+       (Printf.sprintf {|{"threadId":"%s","limit":-1}|} tid78)
+   in
+   let delete_missing_id =
+     rpc78 20 "thread/queue/delete"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid78)
+   in
+   let update_no_input =
+     rpc78 21 "thread/queue/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","queuedSubmissionId":"%s"}|} tid78 qid1)
+   in
+   check "negative probe queue reorder/list/delete/update strictness"
+     (any78 "exactly once" reorder_partial
+      && any78 "expected a string" reorder_bad_entry
+      && any78 {|"result":{}|} reorder_ok
+      && any78 "expected u32" list_bad_limit
+      && any78 "missing field `queuedSubmissionId`" delete_missing_id
+      && any78 "missing field `input`" update_no_input);
+   let start_unknown =
+     rpc78 22 "thread/queue/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","queuedSubmissionId":"ghost78"}|} tid78)
+   in
+   let list_after_unknown =
+     rpc78 23 "thread/queue/list"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid78)
+   in
+   check "negative probe queue/start unknown selection starts nothing"
+     (any78 "queued submission not found: ghost78" start_unknown
+      && any78 qid1 list_after_unknown
+      && any78 qid2 list_after_unknown);
+   (* mcp resource/event gates *)
+   let resource_target_blank =
+     rpc78 24 "mcpServer/resource/read"
+       {|{"server":"codex_apps","uri":"test://x","target":{"connectorId":"  ","linkId":null}}|}
+   in
+   let resource_origin_env =
+     rpc78 25 "mcpServer/resource/read"
+       {|{"server":"codex_apps","uri":"test://x","originCallId":"c1","environmentId":"e1","threadId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}|}
+   in
+   let resource_bad_thread_type =
+     rpc78 26 "mcpServer/resource/read"
+       {|{"server":"custom","uri":"test://x","threadId":42}|}
+   in
+   let resource_missing_uri =
+     rpc78 27 "mcpServer/resource/read" {|{"server":"custom"}|}
+   in
+   check "negative probe mcp resource target/origin/decode order"
+     (any78 "target requires unscoped codex_apps" resource_target_blank
+      && any78 "originCallId requires the unscoped" resource_origin_env
+      && not (any78 "thread not found" resource_origin_env)
+      && any78 "expected a string" resource_bad_thread_type
+      && any78 "missing field `uri`" resource_missing_uri);
+   let stream_no_name =
+     rpc78 28 "mcpServer/event/stream/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","server":"codex_apps","subscriptionId":"s78","arguments":{}}|}
+          tid78)
+   in
+   let stream_no_server =
+     rpc78 29 "mcpServer/event/stream/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","subscriptionId":"s78","name":"n","arguments":{}}|}
+          tid78)
+   in
+   let stream_ok =
+     rpc78 30 "mcpServer/event/stream/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","server":"codex_apps","subscriptionId":"s78","name":"n","arguments":{}}|}
+          tid78)
+   in
+   let stream_dup_unknown_thread =
+     rpc78 31 "mcpServer/event/stream/start"
+       {|{"threadId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","server":"codex_apps","subscriptionId":"s78","name":"n","arguments":{}}|}
+   in
+   check "negative probe mcp event stream decode/hosted/duplicate order"
+     (any78 "missing field `name`" stream_no_name
+      && any78 "missing field `server`" stream_no_server
+      && any78 {|"result":{}|} stream_ok
+      && any78 "already exists" stream_dup_unknown_thread));
+
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

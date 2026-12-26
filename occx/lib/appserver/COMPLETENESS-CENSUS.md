@@ -1595,3 +1595,36 @@ differences).  Timeout enforcement, PTY allocation,
 sandbox/permission-profile resolution, non-inheritable
 env stripping and native windows/macOS arms stay behind
 these decisions.
+Deepening round 78 (blocked-arm re-audit + thread
+queue/goal/name and mcp resource/event production wiring;
+appserver round77 dispatch): re-audited the 14 blocked
+entries per arm against upstream cfg provenance; all stay
+blocked (13 windows / 1 macOS), none fake-converted, rescan
+criteria unchanged in the verdict registry (basis
+deepening66+...+78).  Next wiring layer: the thread
+queue/goal/name and mcp resource/event production arms in
+`codex_appserver_thread_queue_goal_mcp_production_wiring_semantics.ml`
+-- queue add/update strict UserInput decode (unknown
+variants and wrong-typed fields reject, remote image URLs
+before thread lookup, empty-content and 1<<20 text-cap
+gates after it, responsesapiClientMetadata strict and
+echoed, update metadata merge), list cursor/limit u32
+strict, delete/update/reorder required ids with reorder
+exactly-once, start honoring queuedSubmissionId selection
+with queue-empty/unknown wording; goal/set status/origin
+enums, objective string, tokenBudget double-option i64
+with positivity and no-goal-no-objective rejection,
+goal/clear origin decode; name/set decode + id parse +
+normalize before load; mcpServer/resource/read strict
+optional fields and target shape with upstream gate order
+(origin/environment, reserved _meta, target, thread load);
+mcpServer/event/stream/start required name/arguments with
+hosted/parse/duplicate/limit before load.  Wired
+fail-closed in codex_processors.ml / codex_thread_store.ml
+with resident negative probes.  Generic-note modules stay
+0, all 300 inventory modules stay Partial, census verdicts
+unchanged 3,405 consistent / 14 blocked (0 conversions, 0
+real differences).  Live queue persistence/attachment
+staging, goal runtime/max-budget config, hosted-apps
+routing/event forwarding and native windows/macOS arms
+stay behind these decisions.

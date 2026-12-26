@@ -63,6 +63,7 @@ type queued = {
   queue_id : string;
   input : J.t;
   client_user_message_id : string;
+  responsesapi_client_metadata : (string * string) list option;
   mutable position : int;
 }
 

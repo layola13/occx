@@ -46,6 +46,8 @@ module Review_feedback_wiring =
   Codex_appserver_review_feedback_memory_production_wiring_semantics
 module Command_process_wiring =
   Codex_appserver_command_process_production_wiring_semantics
+module Queue_goal_wiring =
+  Codex_appserver_thread_queue_goal_mcp_production_wiring_semantics
 
 
 type command_session = {
@@ -3674,18 +3676,26 @@ let dispatch ctx id wire raw_params =
                      J.Bool (thread.Store.elicitation_count > 0) );
                  ])
           end)
-  | "thread/name/set" ->
-      with_thread_missing ctx id params
-        (fun thread_id ->
-          Printf.sprintf "no rollout found for thread id %s" thread_id)
-        (fun thread ->
-          (* normalize_thread_name: trim, empty is invalid *)
-          let name =
-            Option.value (str_field params "name") ~default:""
-            |> String.trim
-          in
-          if name = "" then invalid id "thread name must not be empty"
-          else begin
+  | "thread/name/set" -> (
+      (* thread_set_name_response_inner (deepening78): strict
+         decode, id parse, normalize (trim, empty rejects),
+         then load -- a missing/wrong-typed name no longer
+         reads as "" after the lookup. *)
+      match Queue_goal_wiring.name_set_of_params params with
+      | Error message -> invalid id message
+      | Ok (thread_id, raw_name) -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
+              match Queue_goal_wiring.normalize_thread_name raw_name with
+              | Error message -> invalid id message
+              | Ok name -> (
+                  match Store.find ctx.store thread_id with
+                  | None ->
+                      invalid id
+                        (Printf.sprintf
+                           "no rollout found for thread id %s" thread_id)
+                  | Some thread -> begin
             thread.Store.name <- Some name;
             (* naming materializes the rollout (session_meta),
                so a later resume finds it *)
@@ -3705,99 +3715,141 @@ let dispatch ctx id wire raw_params =
                      ("threadId", J.String thread.Store.id);
                      ("threadName", J.String name);
                    ])
-          end)
-  | "thread/goal/set" ->
-      with_thread ctx id params (fun thread ->
-          if thread.Store.ephemeral then
-            invalid id (ephemeral_goal_error thread)
-          else
-          (* thread_goal_set_inner + GoalSetRequest: objective /
-             status / tokenBudget are Keep-or-Set updates against
-             the existing goal (tokenBudget is double-option:
-             absent keeps, explicit null clears); objective is
-             trimmed and validated (validate_thread_goal_objective) *)
-          let objective =
-            Option.map String.trim (str_field params "objective")
-          in
-          (match objective with
-          | Some "" -> invalid id "goal objective must not be empty"
-          | Some value
-            when (let chars = ref 0 in
-                  String.iter
-                    (fun c ->
-                      if Char.code c land 0xC0 <> 0x80 then
-                        incr chars)
-                    value;
-                  !chars)
-                 > 4000 ->
+                  end))))
+  | "thread/goal/set" -> (
+      (* thread_goal_set_inner + GoalSetRequest (deepening78):
+         strict decode first (status/origin enums, objective
+         string, tokenBudget double-option i64); objective /
+         status / tokenBudget are Keep-or-Set updates against
+         the existing goal (absent keeps, explicit null
+         budget clears); objective trimmed and validated,
+         then budget positivity, then the no-goal gate. *)
+      match Queue_goal_wiring.goal_set_of_params params with
+      | Error message -> invalid id message
+      | Ok input -> (
+          match Store.find ctx.store input.Queue_goal_wiring.goal_thread_id with
+          | None ->
               invalid id
-                "goal objective must be at most 4000 characters"
-          | _ ->
-              let now = Store.now_seconds () in
-              let existing = thread.Store.goal in
-              let goal : Store.goal =
-                {
-                  objective =
-                    (match objective with
-                    | Some value -> value
-                    | None -> (
-                        match existing with
-                        | Some goal -> goal.objective
-                        | None -> ""));
-                  status =
-                    (match str_field params "status" with
-                    | Some status -> status
-                    | None -> (
-                        match existing with
-                        | Some goal -> goal.status
-                        | None -> "active"));
-                  token_budget =
-                    (match J.find "tokenBudget" params with
-                    | None -> (
-                        match existing with
-                        | Some goal -> goal.token_budget
-                        | None -> None)
-                    | Some J.Null -> None
-                    | Some _ -> int_field params "tokenBudget");
-                  tokens_used =
-                    (match existing with
-                    | Some goal -> goal.tokens_used
-                    | None -> 0);
-                  time_used_seconds =
-                    (match existing with
-                    | Some goal -> goal.time_used_seconds
-                    | None -> 0);
-                  created_at =
-                    (match existing with
-                    | Some goal -> goal.created_at
-                    | None -> now);
-                  updated_at = now;
-                }
-              in
-              thread.Store.goal <- Some goal;
-              (* goal update sets preview without overriding an
-                 existing preview (thread_metadata_sync) and
-                 materializes the rollout *)
-              if thread.Store.preview = "" then
-                thread.Store.preview <- goal.objective;
-              ignore
-                (Store.persist_thread ~codex_home:ctx.codex_home
-                   ~cli_version:ctx.cli_version
-                   ~originator:
-                     (Option.value ctx.originator
-                        ~default:"codex_cli_rs")
-                   thread);
-              Store.append_goal_rollout thread goal;
-              ok id
-                (J.Object
-                   [ ("goal", Store.goal_json thread.Store.id goal) ])
-              @ ctx.notify "thread/goal/updated"
-                  (J.Object
-                     [
-                       ("threadId", J.String thread.Store.id);
-                       ( "goal",
-                         Store.goal_json thread.Store.id goal );
-                     ])))
+                (Printf.sprintf "thread not found: %s"
+                   input.Queue_goal_wiring.goal_thread_id)
+          | Some thread ->
+              if thread.Store.ephemeral then
+                invalid id (ephemeral_goal_error thread)
+              else
+                let objective =
+                  Option.map String.trim
+                    input.Queue_goal_wiring.goal_objective
+                in
+                let budget_update =
+                  input.Queue_goal_wiring.goal_token_budget
+                in
+                let budget_value =
+                  match budget_update with
+                  | Some value -> value
+                  | None -> None
+                in
+                (match objective with
+                 | Some "" ->
+                     invalid id "goal objective must not be empty"
+                 | Some value
+                   when (let chars = ref 0 in
+                         String.iter
+                           (fun c ->
+                             if Char.code c land 0xC0 <> 0x80 then
+                               incr chars)
+                           value;
+                         !chars)
+                        > 4000 ->
+                     invalid id
+                       "goal objective must be at most 4000 characters"
+                 | _ -> (
+                     match
+                       if objective <> None || budget_update <> None
+                       then
+                         Queue_goal_wiring.validate_goal_budget
+                           budget_value
+                       else Ok ()
+                     with
+                     | Error message -> invalid id message
+                     | Ok () -> (
+                         let existing = thread.Store.goal in
+                         match (objective, existing) with
+                         | None, None ->
+                             invalid id
+                               (Queue_goal_wiring.no_goal_error
+                                  thread.Store.id)
+                         | _ ->
+                             let now = Store.now_seconds () in
+                             let goal : Store.goal =
+                               {
+                                 objective =
+                                   (match objective with
+                                    | Some value -> value
+                                    | None -> (
+                                        match existing with
+                                        | Some goal -> goal.objective
+                                        | None -> ""));
+                                 status =
+                                   (match
+                                      input.Queue_goal_wiring
+                                      .goal_status
+                                    with
+                                    | Some status -> status
+                                    | None -> (
+                                        match existing with
+                                        | Some goal -> goal.status
+                                        | None -> "active"));
+                                 token_budget =
+                                   (match budget_update with
+                                    | None -> (
+                                        match existing with
+                                        | Some goal -> goal.token_budget
+                                        | None -> None)
+                                    | Some value -> value);
+                                 tokens_used =
+                                   (match existing with
+                                    | Some goal -> goal.tokens_used
+                                    | None -> 0);
+                                 time_used_seconds =
+                                   (match existing with
+                                   | Some goal ->
+                                       goal.time_used_seconds
+                                   | None -> 0);
+                                 created_at =
+                                   (match existing with
+                                    | Some goal -> goal.created_at
+                                    | None -> now);
+                                 updated_at = now;
+                               }
+                             in
+                             thread.Store.goal <- Some goal;
+                             if thread.Store.preview = "" then
+                               thread.Store.preview <- goal.objective;
+                             ignore
+                               (Store.persist_thread
+                                  ~codex_home:ctx.codex_home
+                                  ~cli_version:ctx.cli_version
+                                  ~originator:
+                                    (Option.value ctx.originator
+                                       ~default:"codex_cli_rs")
+                                  thread);
+                             Store.append_goal_rollout thread goal;
+                             ok id
+                               (J.Object
+                                  [
+                                    ( "goal",
+                                      Store.goal_json thread.Store.id
+                                        goal );
+                                  ])
+                             @ ctx.notify "thread/goal/updated"
+                                 (J.Object
+                                    [
+                                      ( "threadId",
+                                        J.String thread.Store.id );
+                                      ( "goal",
+                                        Store.goal_json thread.Store.id
+                                          goal );
+                                    ]))))))
   | "thread/goal/get" ->
       with_thread ctx id params (fun thread ->
           if thread.Store.ephemeral then
@@ -3811,26 +3863,37 @@ let dispatch ctx id wire raw_params =
                    | Some goal -> Store.goal_json thread.Store.id goal
                    | None -> J.Null );
                ]))
-  | "thread/goal/clear" ->
-      with_thread ctx id params (fun thread ->
-          if thread.Store.ephemeral then
-            invalid id (ephemeral_goal_error thread)
-          else
-            let cleared = thread.Store.goal <> None in
-            thread.Store.goal <- None;
-            ok id (J.Object [ ("cleared", J.Bool cleared) ])
-            @
-            if cleared then
-              ctx.notify "thread/goal/cleared"
-                (J.Object [ ("threadId", J.String thread.Store.id) ])
-            else [])
+  | "thread/goal/clear" -> (
+      match Queue_goal_wiring.goal_clear_of_params params with
+      | Error message -> invalid id message
+      | Ok thread_id -> (
+          match Store.find ctx.store thread_id with
+          | None ->
+              invalid id
+                (Printf.sprintf "thread not found: %s" thread_id)
+          | Some thread ->
+              if thread.Store.ephemeral then
+                invalid id (ephemeral_goal_error thread)
+              else
+                let cleared = thread.Store.goal <> None in
+                thread.Store.goal <- None;
+                ok id (J.Object [ ("cleared", J.Bool cleared) ])
+                @
+                if cleared then
+                  ctx.notify "thread/goal/cleared"
+                    (J.Object
+                       [ ("threadId", J.String thread.Store.id) ])
+                else []))
   | "thread/queue/add" | "thread/queue/list"
   | "thread/queue/update" | "thread/queue/delete"
   | "thread/queue/reorder" | "thread/queue/start" -> (
-      (* thread_queue_processor require_thread: id parse, then
-         ephemeral gate, archived wording; QueuedSubmission
-         {id, input, clientUserMessageId} wire; queue/changed
-         after mutations (fix round 12 oracle probes) *)
+      (* thread_queue_processor (deepening78): strict decode
+         per wire before require_thread (id parse, ephemeral
+         gate, archived wording); add/update validate image
+         URLs at decode, content gates after the lookup;
+         QueuedSubmission {id, input, clientUserMessageId,
+         responsesapiClientMetadata} wire; queue/changed
+         after mutations. *)
       let queue_changed thread =
         ctx.notify "thread/queue/changed"
           (J.Object [ ("threadId", J.String thread.Store.id) ])
@@ -3859,11 +3922,46 @@ let dispatch ctx id wire raw_params =
             ("input", q.Store.input);
             ( "clientUserMessageId",
               J.String q.Store.client_user_message_id );
+            ( "responsesapiClientMetadata",
+              match q.Store.responsesapi_client_metadata with
+              | None -> J.Null
+              | Some entries ->
+                  J.Object
+                    (List.map
+                       (fun (key, value) -> (key, J.String value))
+                       entries) );
           ]
       in
-      match str_field params "threadId" with
-      | None -> invalid id "missing field `threadId`"
-      | Some thread_id -> (
+      let decoded_thread_id =
+        match wire with
+        | "thread/queue/add" -> (
+            match Queue_goal_wiring.queue_add_of_params params with
+            | Ok input -> Ok input.Queue_goal_wiring.add_thread_id
+            | Error message -> Error message)
+        | "thread/queue/list" -> (
+            match Queue_goal_wiring.queue_list_of_params params with
+            | Ok input -> Ok input.Queue_goal_wiring.list_thread_id
+            | Error message -> Error message)
+        | "thread/queue/update" -> (
+            match Queue_goal_wiring.queue_update_of_params params with
+            | Ok input -> Ok input.Queue_goal_wiring.update_thread_id
+            | Error message -> Error message)
+        | "thread/queue/delete" -> (
+            match Queue_goal_wiring.queue_delete_of_params params with
+            | Ok (thread_id, _) -> Ok thread_id
+            | Error message -> Error message)
+        | "thread/queue/reorder" -> (
+            match Queue_goal_wiring.queue_reorder_of_params params with
+            | Ok (thread_id, _) -> Ok thread_id
+            | Error message -> Error message)
+        | _ -> (
+            match Queue_goal_wiring.queue_start_of_params params with
+            | Ok (thread_id, _) -> Ok thread_id
+            | Error message -> Error message)
+      in
+      match decoded_thread_id with
+      | Error message -> invalid id message
+      | Ok thread_id -> (
           match thread_id_parse_error thread_id with
           | Some message -> invalid id message
           | None -> (
@@ -3880,243 +3978,332 @@ let dispatch ctx id wire raw_params =
                        thread_id thread_id)
               | Some thread -> (
                   match wire with
-                  | "thread/queue/add" ->
-                      let item : Store.queued =
-                        {
-                          queue_id =
-                            Store.fresh_id ctx.store "queue";
-                          input =
-                            normalize_input
-                              (Option.value (J.find "input" params)
-                                 ~default:(J.Array []));
-                          client_user_message_id =
-                            Option.value
-                              (str_field params
-                                 "clientUserMessageId")
-                              ~default:"";
-                          position = List.length thread.Store.queue;
-                        }
-                      in
-                      thread.Store.queue <-
-                        thread.Store.queue @ [ item ];
-                      let response =
-                        ok id
-                          (J.Object
-                             [
-                               ( "queuedSubmission",
-                                 submission_json item );
-                             ])
-                        @ queue_changed thread
-                      in
-                      (* queue/add on an idle thread auto-dequeues
-                         and starts a turn (thread_queue_processor
-                         maybe_start_queued_turn): queue/changed
-                         again for the dequeue, then the turn
-                         fan-out from the server runner *)
-                      if
-                        thread.Store.active_turn_id = None
-                        && ctx.start_queued_turn <> None
-                      then begin
-                        thread.Store.queue <-
-                          List.filter
-                            (fun (q : Store.queued) ->
-                              q.Store.queue_id <> item.Store.queue_id)
-                            thread.Store.queue;
-                        response @ queue_changed thread
-                        @ (match ctx.start_queued_turn with
-                          | Some run ->
-                              snd
-                                (run thread item.Store.input
-                                   item.Store.client_user_message_id)
-                          | None -> [])
-                      end
-                      else response
-                  | "thread/queue/list" -> (
-                      let offset =
-                        match str_field params "cursor" with
-                        | None -> Ok 0
-                        | Some cursor -> (
-                            match int_of_string_opt cursor with
-                            | Some n when n >= 0 -> Ok n
-                            | _ ->
-                                Error
-                                  (Printf.sprintf
-                                     "invalid queue pagination cursor: invalid digit found in string"))
-                      in
-                      match offset with
-                      | Error message -> invalid id message
-                      | Ok offset ->
-                          let limit =
-                            Option.value (int_field params "limit")
-                              ~default:25
-                            |> max 1 |> min 100
-                          in
-                          let items =
-                            List.filteri
-                              (fun i _ -> i >= offset)
-                              thread.Store.queue
-                          in
-                          let page_items, next_cursor =
-                            if List.length items > limit then
-                              ( List.filteri
-                                  (fun i _ -> i < limit)
-                                  items,
-                                Some
-                                  (string_of_int (offset + limit))
-                              )
-                            else (items, None)
-                          in
-                          ok id
-                            (J.Object
-                               [
-                                 ( "data",
-                                   J.Array
-                                     (List.map submission_json
-                                        page_items) );
-                                 ( "nextCursor",
-                                   J.opt_string next_cursor );
-                               ]))
-                  | "thread/queue/update" -> (
-                      let qid =
-                        Option.value
-                          (str_field params "queuedSubmissionId")
-                          ~default:""
-                      in
+                  | "thread/queue/add" -> (
                       match
-                        List.find_opt
-                          (fun (q : Store.queued) ->
-                            q.Store.queue_id = qid)
-                          thread.Store.queue
+                        Queue_goal_wiring.queue_add_of_params params
                       with
-                      | None ->
-                          invalid id
-                            (Printf.sprintf
-                               "queued submission not found: %s"
-                               qid)
-                      | Some item ->
-                          let item =
-                            {
-                              item with
-                              Store.input =
-                                normalize_input
-                                  (Option.value
-                                     (J.find "input" params)
-                                     ~default:item.Store.input);
-                            }
-                          in
-                          thread.Store.queue <-
-                            List.map
-                              (fun (q : Store.queued) ->
-                                if q.Store.queue_id = qid then item
-                                else q)
-                              thread.Store.queue;
-                          ok id
-                            (J.Object
-                               [
-                                 ( "queuedSubmission",
-                                   submission_json item );
-                               ])
-                          @ queue_changed thread)
-                  | "thread/queue/delete" ->
-                      let qid =
-                        str_field params "queuedSubmissionId"
-                      in
-                      let deleted =
-                        List.exists
-                          (fun (q : Store.queued) ->
-                            Some q.Store.queue_id = qid)
-                          thread.Store.queue
-                      in
-                      thread.Store.queue <-
-                        List.filter
-                          (fun (q : Store.queued) ->
-                            Some q.Store.queue_id <> qid)
-                          thread.Store.queue;
-                      ok id
-                        (J.Object [ ("deleted", J.Bool deleted) ])
-                      @ if deleted then queue_changed thread else []
-                  | "thread/queue/reorder" ->
-                      let ids =
-                        match J.find "queuedSubmissionIds" params with
-                        | Some (J.Array items) ->
-                            List.filter_map
-                              (function
-                                | J.String value -> Some value
-                                | _ -> None)
-                              items
-                        | _ -> []
-                      in
-                      let ordered =
-                        List.filter_map
-                          (fun qid ->
-                            List.find_opt
-                              (fun (q : Store.queued) ->
-                                q.Store.queue_id = qid)
-                              thread.Store.queue)
-                          ids
-                      in
-                      let rest =
-                        List.filter
-                          (fun (q : Store.queued) ->
-                            not
-                              (List.mem q.Store.queue_id ids))
-                          thread.Store.queue
-                      in
-                      thread.Store.queue <- ordered @ rest;
-                      List.iteri
-                        (fun i (q : Store.queued) ->
-                          q.Store.position <- i)
-                        thread.Store.queue;
-                      empty id @ queue_changed thread
-                  | _ (* thread/queue/start *) -> (
-                      match thread.Store.queue with
-                      | [] ->
-                          invalid id "no queued input to start"
-                      | item :: rest ->
-                          thread.Store.queue <- rest;
-                          (match ctx.start_queued_turn with
-                          | Some run ->
-                              let turn_json, messages =
-                                run thread item.Store.input
-                                  item.Store.client_user_message_id
+                      | Error message -> invalid id message
+                      | Ok input -> (
+                          match
+                            Queue_goal_wiring.validate_queue_content
+                              ~item_count:
+                                input.Queue_goal_wiring.add_item_count
+                              ~text_chars:
+                                input.Queue_goal_wiring.add_text_chars
+                          with
+                          | Error message -> invalid id message
+                          | Ok () ->
+                              let item : Store.queued =
+                                {
+                                  queue_id =
+                                    Store.fresh_id ctx.store "queue";
+                                  input =
+                                    normalize_input
+                                      input.Queue_goal_wiring.add_input;
+                                  client_user_message_id =
+                                    input.Queue_goal_wiring
+                                    .add_client_user_message_id;
+                                  responsesapi_client_metadata =
+                                    input.Queue_goal_wiring
+                                    .add_metadata;
+                                  position =
+                                    List.length thread.Store.queue;
+                                }
                               in
-                              ok id
-                                (J.Object [ ("turn", turn_json) ])
-                              @ queue_changed thread @ messages
-                          | None ->
-                              let turn =
-                                Store.start_turn ctx.store thread
-                                  item.Store.input
+                              thread.Store.queue <-
+                                thread.Store.queue @ [ item ];
+                              let response =
+                                ok id
+                                  (J.Object
+                                     [
+                                       ( "queuedSubmission",
+                                         submission_json item );
+                                     ])
+                                @ queue_changed thread
+                              in
+                              (* queue/add on an idle thread
+                                 auto-dequeues and starts a turn *)
+                              if
+                                thread.Store.active_turn_id = None
+                                && ctx.start_queued_turn <> None
+                              then begin
+                                thread.Store.queue <-
+                                  List.filter
+                                    (fun (q : Store.queued) ->
+                                      q.Store.queue_id
+                                      <> item.Store.queue_id)
+                                    thread.Store.queue;
+                                response @ queue_changed thread
+                                @ (match ctx.start_queued_turn with
+                                  | Some run ->
+                                      snd
+                                        (run thread item.Store.input
+                                           item.Store
+                                           .client_user_message_id)
+                                  | None -> [])
+                              end
+                              else response))
+                  | "thread/queue/list" -> (
+                      match
+                        Queue_goal_wiring.queue_list_of_params params
+                      with
+                      | Error message -> invalid id message
+                      | Ok input -> (
+                          let offset =
+                            match
+                              input.Queue_goal_wiring.list_cursor
+                            with
+                            | None -> Ok 0
+                            | Some cursor -> (
+                                match int_of_string_opt cursor with
+                                | Some n when n >= 0 -> Ok n
+                                | _ ->
+                                    Error
+                                      "invalid queue pagination \
+                                       cursor: invalid digit found \
+                                       in string")
+                          in
+                          match offset with
+                          | Error message -> invalid id message
+                          | Ok offset ->
+                              let limit =
+                                Option.value
+                                  input.Queue_goal_wiring.list_limit
+                                  ~default:25
+                                |> max 1 |> min 100
+                              in
+                              let items =
+                                List.filteri
+                                  (fun i _ -> i >= offset)
+                                  thread.Store.queue
+                              in
+                              let page_items, next_cursor =
+                                if List.length items > limit then
+                                  ( List.filteri
+                                      (fun i _ -> i < limit)
+                                      items,
+                                    Some
+                                      (string_of_int (offset + limit))
+                                  )
+                                else (items, None)
                               in
                               ok id
                                 (J.Object
                                    [
-                                     ( "turn",
-                                       Store.turn_json
-                                         ~view:Store.Not_loaded
-                                         ~started_at_override:None
-                                         turn );
-                                   ])
-                              @ queue_changed thread
-                              @ ctx.notify "thread/status/changed"
-                                  (J.Object
-                                     [
-                                       ( "threadId",
-                                         J.String thread.Store.id );
-                                       ( "status",
-                                         Store.thread_status_json
-                                           thread );
-                                     ])
-                              @ ctx.notify "turn/started"
-                                  (J.Object
-                                     [
-                                       ( "threadId",
-                                         J.String thread.Store.id );
-                                       ( "turn",
-                                         Store.turn_json
-                                           ~view:Store.Not_loaded
-                                           turn );
-                                     ])))))))
+                                     ( "data",
+                                       J.Array
+                                         (List.map submission_json
+                                            page_items) );
+                                     ( "nextCursor",
+                                       J.opt_string next_cursor );
+                                   ])))
+                  | "thread/queue/update" -> (
+                      match
+                        Queue_goal_wiring.queue_update_of_params
+                          params
+                      with
+                      | Error message -> invalid id message
+                      | Ok input -> (
+                          match
+                            Queue_goal_wiring.validate_queue_content
+                              ~item_count:
+                                input.Queue_goal_wiring
+                                .update_item_count
+                              ~text_chars:
+                                input.Queue_goal_wiring
+                                .update_text_chars
+                          with
+                          | Error message -> invalid id message
+                          | Ok () -> (
+                              let qid =
+                                input.Queue_goal_wiring
+                                .update_queued_submission_id
+                              in
+                              match
+                                List.find_opt
+                                  (fun (q : Store.queued) ->
+                                    q.Store.queue_id = qid)
+                                  thread.Store.queue
+                              with
+                              | None ->
+                                  invalid id
+                                    (Printf.sprintf
+                                       "queued submission not found: %s"
+                                       qid)
+                              | Some previous ->
+                                  let item =
+                                    {
+                                      previous with
+                                      Store.input =
+                                        normalize_input
+                                          input.Queue_goal_wiring
+                                          .update_input;
+                                      responsesapi_client_metadata =
+                                        Queue_goal_wiring
+                                        .merged_queue_metadata
+                                          ~previous:
+                                            previous.Store
+                                            .responsesapi_client_metadata
+                                          input.Queue_goal_wiring
+                                          .update_metadata;
+                                    }
+                                  in
+                                  thread.Store.queue <-
+                                    List.map
+                                      (fun (q : Store.queued) ->
+                                        if q.Store.queue_id = qid then
+                                          item
+                                        else q)
+                                      thread.Store.queue;
+                                  ok id
+                                    (J.Object
+                                       [
+                                         ( "queuedSubmission",
+                                           submission_json item );
+                                       ])
+                                  @ queue_changed thread)))
+                  | "thread/queue/delete" -> (
+                      match
+                        Queue_goal_wiring.queue_delete_of_params
+                          params
+                      with
+                      | Error message -> invalid id message
+                      | Ok (_, qid) ->
+                          let deleted =
+                            List.exists
+                              (fun (q : Store.queued) ->
+                                q.Store.queue_id = qid)
+                              thread.Store.queue
+                          in
+                          thread.Store.queue <-
+                            List.filter
+                              (fun (q : Store.queued) ->
+                                q.Store.queue_id <> qid)
+                              thread.Store.queue;
+                          ok id
+                            (J.Object
+                               [ ("deleted", J.Bool deleted) ])
+                          @ if deleted then queue_changed thread
+                            else [])
+                  | "thread/queue/reorder" -> (
+                      match
+                        Queue_goal_wiring.queue_reorder_of_params
+                          params
+                      with
+                      | Error message -> invalid id message
+                      | Ok (_, ids) -> (
+                          match
+                            Queue_goal_wiring.validate_queue_reorder
+                              ~current_ids:
+                                (List.map
+                                   (fun (q : Store.queued) ->
+                                     q.Store.queue_id)
+                                   thread.Store.queue)
+                              ~requested_ids:ids
+                          with
+                          | Error message -> invalid id message
+                          | Ok () ->
+                              let ordered =
+                                List.filter_map
+                                  (fun qid ->
+                                    List.find_opt
+                                      (fun (q : Store.queued) ->
+                                        q.Store.queue_id = qid)
+                                      thread.Store.queue)
+                                  ids
+                              in
+                              thread.Store.queue <- ordered;
+                              List.iteri
+                                (fun i (q : Store.queued) ->
+                                  q.Store.position <- i)
+                                thread.Store.queue;
+                              empty id @ queue_changed thread))
+                  | _ (* thread/queue/start *) -> (
+                      match
+                        Queue_goal_wiring.queue_start_of_params
+                          params
+                      with
+                      | Error message -> invalid id message
+                      | Ok (_, selected) -> (
+                          match
+                            Queue_goal_wiring.queue_start_selection
+                              ~current_ids:
+                                (List.map
+                                   (fun (q : Store.queued) ->
+                                     q.Store.queue_id)
+                                   thread.Store.queue)
+                              selected
+                          with
+                          | Error message -> invalid id message
+                          | Ok qid -> (
+                              match
+                                List.find_opt
+                                  (fun (q : Store.queued) ->
+                                    q.Store.queue_id = qid)
+                                  thread.Store.queue
+                              with
+                              | None ->
+                                  invalid id
+                                    (Printf.sprintf
+                                       "queued submission not found: %s"
+                                       qid)
+                              | Some item ->
+                                  thread.Store.queue <-
+                                    List.filter
+                                      (fun (q : Store.queued) ->
+                                        q.Store.queue_id <> qid)
+                                      thread.Store.queue;
+                                  (match ctx.start_queued_turn with
+                                   | Some run ->
+                                       let turn_json, messages =
+                                         run thread item.Store.input
+                                           item.Store
+                                           .client_user_message_id
+                                       in
+                                       ok id
+                                         (J.Object
+                                            [ ("turn", turn_json) ])
+                                       @ queue_changed thread
+                                       @ messages
+                                   | None ->
+                                       let turn =
+                                         Store.start_turn ctx.store
+                                           thread item.Store.input
+                                       in
+                                       ok id
+                                         (J.Object
+                                            [
+                                              ( "turn",
+                                                Store.turn_json
+                                                  ~view:Store.Not_loaded
+                                                  ~started_at_override:
+                                                    None turn );
+                                            ])
+                                       @ queue_changed thread
+                                       @ ctx.notify
+                                           "thread/status/changed"
+                                           (J.Object
+                                              [
+                                                ( "threadId",
+                                                  J.String
+                                                    thread.Store.id );
+                                                ( "status",
+                                                  Store
+                                                  .thread_status_json
+                                                    thread );
+                                              ])
+                                       @ ctx.notify "turn/started"
+                                           (J.Object
+                                              [
+                                                ( "threadId",
+                                                  J.String
+                                                    thread.Store.id );
+                                                ( "turn",
+                                                  Store.turn_json
+                                                    ~view:
+                                                      Store.Not_loaded
+                                                    turn );
+                                              ])))))))))
   | "thread/metadata/update" -> (
       (* thread_metadata_update_response_inner order: id parse,
          project existence, at-least-one-field (explicit nulls
@@ -7667,62 +7854,84 @@ let dispatch ctx id wire raw_params =
                                    | None -> J.Null );
                                ])))))
   | "mcpServer/resource/read" -> (
-      (* mcp_processor.rs read_mcp_resource (deepening62):
-         unknown threadId fails thread-not-found before server
-         lookup; reserved _meta keys reject -32600 naming the
-         key: x-codex-turn-metadata/threadId/
-         codex/connectionLease always, connector_id/link_id
-         only for codex_apps, _codex_apps only there with
-         resource_uri; non-object _meta rejects.  Ordinary
-         caller keys (connector_id on stdio servers,
-         traceparent/tracestate) forward. *)
-      let thread_gate =
-        match str_field params "threadId" with
-        | None -> Ok ()
-        | Some thread_id -> (
-            match Store.find ctx.store thread_id with
-            | Some _ -> Ok ()
-            | None ->
-                Error
-                  (Printf.sprintf "thread not found: %s" thread_id))
-      in
-      let meta_error =
-        match J.find "_meta" params with
-        | None | Some J.Null -> None
-        | Some (J.Object fields) ->
-            let codex_apps_has_resource_uri =
-              match List.assoc_opt "_codex_apps" fields with
-              | Some value -> Option.is_some (J.find "resource_uri" value)
-              | None -> false
-            in
-            Option.map Account_mcp_runtime.reserved_meta_error
-              (Account_mcp_runtime.reserved_meta_key
-                 ~server:
-                   (Option.value (str_field params "server") ~default:"")
-                 ~keys:(List.map fst fields)
-                 ~codex_apps_has_resource_uri)
-        | Some _ -> Some Account_mcp_runtime.meta_must_be_map_error
-      in
-      match (thread_gate, meta_error) with
-      | Error message, _ -> invalid id message
-      | Ok (), Some message -> invalid id message
-      | Ok (), None -> (
-          match (str_field params "server", str_field params "uri") with
-          | Some server, Some uri -> (
-              match
-                Hashtbl.find_opt ctx.mcp_registry.Mcp_client.clients
-                  server
-              with
-              | Some client -> (
-                  match Mcp_client.read_resource client ~uri with
-                  | Ok result -> ok id result
-                  | Error e -> invalid id (Mcp_client.error_string e))
-              | None ->
-                  [ respond_error id
-                      (R.internal_error
-                         (Printf.sprintf "unknown MCP server '%s'"
-                            server)) ])
-          | _ -> invalid id "missing field `server`/`uri`"))
+      (* mcp_processor.rs read_mcp_resource (deepening78):
+         strict decode first, then the originCallId/
+         environmentId gate, reserved _meta keys (-32600
+         naming the key), target validation, and only then
+         the thread load; unknown server after that. *)
+      match Queue_goal_wiring.resource_read_of_params params with
+      | Error message -> invalid id message
+      | Ok read -> (
+          let meta_error =
+            match J.find "_meta" params with
+            | None | Some J.Null -> None
+            | Some (J.Object fields) ->
+                let codex_apps_has_resource_uri =
+                  match List.assoc_opt "_codex_apps" fields with
+                  | Some value ->
+                      Option.is_some (J.find "resource_uri" value)
+                  | None -> false
+                in
+                Option.map Account_mcp_runtime.reserved_meta_error
+                  (Account_mcp_runtime.reserved_meta_key
+                     ~server:read.Queue_goal_wiring.resource_server
+                     ~keys:(List.map fst fields)
+                     ~codex_apps_has_resource_uri)
+            | Some _ -> Some Account_mcp_runtime.meta_must_be_map_error
+          in
+          match
+            Queue_goal_wiring.validate_resource_origin_environment
+              read
+          with
+          | Error message -> invalid id message
+          | Ok () -> (
+              match meta_error with
+              | Some message -> invalid id message
+              | None -> (
+                  match
+                    Queue_goal_wiring.validate_resource_target read
+                  with
+                  | Error message -> invalid id message
+                  | Ok () -> (
+                      let thread_gate =
+                        match
+                          read.Queue_goal_wiring.resource_thread_id
+                        with
+                        | None -> Ok ()
+                        | Some thread_id -> (
+                            match Store.find ctx.store thread_id with
+                            | Some _ -> Ok ()
+                            | None ->
+                                Error
+                                  (Printf.sprintf
+                                     "thread not found: %s" thread_id))
+                      in
+                      match thread_gate with
+                      | Error message -> invalid id message
+                      | Ok () -> (
+                          match
+                            Hashtbl.find_opt
+                              ctx.mcp_registry.Mcp_client.clients
+                              read.Queue_goal_wiring.resource_server
+                          with
+                          | Some client -> (
+                              match
+                                Mcp_client.read_resource client
+                                  ~uri:
+                                    read.Queue_goal_wiring
+                                    .resource_uri
+                              with
+                              | Ok result -> ok id result
+                              | Error e ->
+                                  invalid id
+                                    (Mcp_client.error_string e))
+                          | None ->
+                              [ respond_error id
+                                  (R.internal_error
+                                     (Printf.sprintf
+                                        "unknown MCP server '%s'"
+                                        read.Queue_goal_wiring
+                                        .resource_server)) ]))))))
   | "mcpServer/tool/call" -> (
       match Mcp.mcp_server_tool_call_params_of_json raw_params with
       | Error message -> invalid id message
@@ -7790,42 +7999,51 @@ let dispatch ctx id wire raw_params =
               invalid id
                 (Printf.sprintf "mcp server `%s` is not connected" p.Mcp.server))))
   | "mcpServer/event/stream/start" -> (
-      (* mcp_event_stream.rs (deep round): hosted-apps only,
-         duplicate/limit checks with upstream wording + overload
-         code; forwarding/reconnect state machine in codex_appserver_permissions_history_account_semantics. *)
+      (* mcp_event_stream.rs start (deepening78): strict
+         decode (name/arguments required), hosted-apps gate,
+         thread-id parse, duplicate, limit, then the
+         load/subscription check. *)
       let module Sem = Permissions_history.Processors_semantics in
-      let server =
-        Option.value (str_field params "server") ~default:""
-      in
-      if server <> Sem.codex_apps_server_name then
-        invalid id Sem.event_stream_hosted_only_error
-      else
-        match
-          ( str_field params "threadId",
-            str_field params "subscriptionId" )
-        with
-        | None, _ -> invalid id "missing field `threadId`"
-        | _, None -> invalid id "missing field `subscriptionId`"
-        | Some thread_id, Some subscription_id ->
-            if Store.find ctx.store thread_id = None then
-              invalid id
-                (Sem.event_stream_not_subscribed_error thread_id)
-            else if Hashtbl.mem ctx.event_streams subscription_id
-            then
-              invalid id
-                (Sem.event_stream_duplicate_error subscription_id)
-            else if
-              Hashtbl.length ctx.event_streams
-              >= Sem.max_event_streams_per_connection
-            then
-              [ respond_error id
-                  (R.make_error R.overloaded_error_code
-                     Sem.event_stream_limit_error) ]
-            else begin
-              Hashtbl.replace ctx.event_streams subscription_id
-                thread_id;
-              empty id
-            end)
+      match Queue_goal_wiring.event_stream_start_of_params params with
+      | Error message -> invalid id message
+      | Ok input ->
+          if
+            input.Queue_goal_wiring.stream_server
+            <> Sem.codex_apps_server_name
+          then invalid id Sem.event_stream_hosted_only_error
+          else
+            match
+              thread_id_parse_error
+                input.Queue_goal_wiring.stream_thread_id
+            with
+            | Some message -> invalid id message
+            | None ->
+                let subscription_id =
+                  input.Queue_goal_wiring.stream_subscription_id
+                in
+                if Hashtbl.mem ctx.event_streams subscription_id then
+                  invalid id
+                    (Sem.event_stream_duplicate_error subscription_id)
+                else if
+                  Hashtbl.length ctx.event_streams
+                  >= Sem.max_event_streams_per_connection
+                then
+                  [ respond_error id
+                      (R.make_error R.overloaded_error_code
+                         Sem.event_stream_limit_error) ]
+                else if
+                  Store.find ctx.store
+                    input.Queue_goal_wiring.stream_thread_id
+                  = None
+                then
+                  invalid id
+                    (Sem.event_stream_not_subscribed_error
+                       input.Queue_goal_wiring.stream_thread_id)
+                else begin
+                  Hashtbl.replace ctx.event_streams subscription_id
+                    input.Queue_goal_wiring.stream_thread_id;
+                  empty id
+                end)
   | "mcpServer/event/stream/stop" -> (
       (* mcp_event_stream.rs stop (deepening74): subscriptionId
          is required; stopping an unknown id stays a no-op. *)

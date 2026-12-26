@@ -146,6 +146,7 @@
   codex_appserver_provider_catalog_production_wiring_semantics
   codex_appserver_review_feedback_memory_production_wiring_semantics
   codex_appserver_command_process_production_wiring_semantics
+  codex_appserver_thread_queue_goal_mcp_production_wiring_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 
