@@ -9813,3 +9813,28 @@ TMPDIR=~/workspace/.tmp-cache/sandbox87/tmp dune build -j2
 --build-dir ~/workspace/.build-sandbox-r87 selftest exe green;
 round-87 selftest checks 5/5 pass (625-check baseline + 5),
 interception probes 591/591 blocked.  No push (integrator).
+
+Unit-test transcription, residual sandbox surfaces (2026-12-26,
+sandbox line): new
+codex_sandbox_residual_unit_transcription_semantics.ml pins 26
+upstream tests by name, semantic 1:1, complementing the round-87
+execpolicy basic cluster: linux-sandbox proxy_routing pure
+planning 8 (key spelling, loopback parse/ignore, permitted-port
+plan with ungranted-port PermissionDenied wording, attribution
+extraction, rewrite, default ports, spec JSON), seccomp 9
+(request_key per mode, install/mode selection, x32 denied
+spellings incl. unflagged aliases, x32 allowed calls and
+AF_VSOCK socket/socketpair denial), sandbox_integrity contents
+5 (write grants/carveouts, deny-glob, symlink-resolved grants,
+protected .codex metadata, missing target), terminal_queries 2
+(driver chunking and direct cursor query), tcp_net_setup
+resolver denial 1, execpolicy sandbox_migration 1 (banned allow
+removal once, marker v1, rerun no-op).  Negative pins are
+resident in these checks plus the existing bwrap interception
+probe suite.  Blocked platform, platform_verified=false, not
+fake-transcribed: seatbelt suites 65, sandboxing windows 1,
+windows cwd tilde binding 1, mxc 25, windows-sandbox-rs 293,
+windows-sandbox-service 66 (451 total); proxy_routing bridge
+reset/drain 2 live-excluded.  Build -j2,
+TMPDIR=~/workspace/.tmp-cache/utest-sandbox; selftest all green
+(see commit).  No push (integrator).

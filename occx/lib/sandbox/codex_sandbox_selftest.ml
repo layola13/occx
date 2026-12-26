@@ -17782,6 +17782,24 @@ let () =
         = Codex_sandbox_negative_interception_probes
           .Environment_unavailable);
 
+  (* --- unit-test transcription: residual proxy_routing/seccomp/
+     contents/terminal/resolver/migration (26 upstream tests) --- *)
+  List.iter
+    (fun (name, passed) -> check name passed)
+    Codex_sandbox_residual_unit_transcription_semantics.checks;
+  check "unit transcription counts + blocked platform registry"
+    (Codex_sandbox_residual_unit_transcription_semantics.transcribed_count
+     = 26
+     && List.length
+          Codex_sandbox_residual_unit_transcription_semantics.checks
+        = 27
+     && Codex_sandbox_residual_unit_transcription_semantics
+        .blocked_platform_count
+        = 451
+     && not
+          Codex_sandbox_residual_unit_transcription_semantics
+          .platform_verified);
+
   (* --- sandbox core-logic negative probes (full-logic scan) --- *)
   let scratch_core =
     Filename.concat (Filename.get_temp_dir_name ())
