@@ -12763,3 +12763,67 @@ honestly: the rest of login/ (auth manager, OAuth session,
 storage, device code) stays with its owning track and is
 not claimed here; root consumers do not yet call the
 TokenData bodies from this line.
+
+## Unit-test transcription round 19: agent-identity slice (2026-12-27)
+
+Scope note: prior series stay as their own calibers.  This
+round opens the agent-identity crate, whose neighbours already
+live in this partition (auth claims/plan serde, allowed
+ChatGPT hosts, Ed25519 sign/verify, RSA PKCS#1 verify):
+lib.rs tests (16 fns) plus code-derived arms for the untested
+bodies in the same slice, transcribed in
+codex_config_agent_identity_unit_surface_test.ml against new
+production codex_config_agent_identity.ml: 47/47 registered,
+47 checks executed, 0 failures.  Lion four-class: pure
+semantic (environment mapping, URL joining, retry
+classification, JWT claims serde, JWKS verification verdicts,
+signing payload formats, key derivation, ABOM, task-id
+selection); mock IO (injected clock, timestamp, seed material
+and unseal boundary); blocked sub-arms only (live HTTP
+registration/JWKS fetch, OsRng draw, crypto_box
+XSalsa20Poly1305 unseal body -- selection and error taxonomy
+around it pinned, not faked); implementation detail (error
+layout beyond upstream context wording).  Negative probes
+resident, fail-open first: a custom or lookalike ChatGPT host,
+non-443 port, userinfo, query, fragment or custom path never
+maps to a production/staging environment; an untrusted or
+missing kid, alg confusion, tampered payload, wrong
+issuer/audience or expired-beyond-60s-leeway JWT never
+verifies through the JWKS path; the payload-only path's
+non-verification is pinned as the upstream contract, not
+widened; duplicate/ill-typed/missing claim fields error
+instead of defaulting plan/fedramp; non-retryable statuses
+never retry; an omitted task id errors instead of inventing
+one.
+
+Failure cluster frozen before fixing: 46/47 on first run --
+environment_rejects_query_fragment_password.  Root cause in
+production, not the assertion: parse_url_facts drops a
+non-numeric port to None, so
+https://chatgpt.com:443.evil.example/backend-api read as host
+chatgpt.com on the known-default port 443 and mapped to
+Production, while upstream Url::parse rejects it.  Fixed by
+re-checking authority port syntax in validate_endpoint_url
+before the facts are consumed.  No assertion was weakened and
+no other upstream deviation was found in this slice.  The
+slice had no production bodies in this line before (only
+feature/provider vocabulary mentions), so the production
+module was written to the upstream bodies first: environment
+mapping over validate_endpoint_url, claims serde with the
+case-sensitive plan table (hc -> Enterprise, PRO -> Unknown),
+JWKS RS256 verification with jsonwebtoken leeway/iss/aud
+defaults, Ed25519 PKCS#8/SSH/assertion signing, key-material
+and Curve25519 derivation, ABOM and register request shapes,
+retry taxonomy and task-id precedence (Some("") wins, pinned).
+
+ococ overlap registration (registration only, no linking):
+ococ has no agent-identity surface.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune -j 2, separate
+build dir config-ut19-build): config line full runtest rc0,
+agent-identity 47/47.  Remaining in this series: 0
+unregistered; blocked sub-arms above.  Long tail, honestly:
+live registration/JWKS HTTP, the sealed-box unseal body and
+root consumers wiring the assertion header stay with their
+owning tracks and are not claimed here.

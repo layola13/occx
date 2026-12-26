@@ -128,7 +128,8 @@
   codex_config_secrets_local_store
   codex_config_absolute_path
   codex_config_external_agent_migration
-  codex_config_token_data_claims)
+  codex_config_token_data_claims
+  codex_config_agent_identity)
  (libraries unix str threads))
 
 (test
@@ -260,4 +261,9 @@
 (test
  (name codex_config_token_data_unit_surface_test)
  (modules codex_config_token_data_unit_surface_test)
+ (libraries codex_config unix str))
+
+(test
+ (name codex_config_agent_identity_unit_surface_test)
+ (modules codex_config_agent_identity_unit_surface_test)
  (libraries codex_config unix str))
