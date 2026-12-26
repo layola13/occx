@@ -9920,3 +9920,48 @@ Build: TMPDIR=~/workspace/.tmp-cache/sandbox-ut4/tmp dune build
 -j2 --build-dir ~/workspace/.build-sandbox-ut4 selftest exe
 green; selftest 730 checks all pass, probes 623/623 blocked.
 No push (integrator).
+
+Unit-test fifth round (2026-12-26, sandbox line): new production
+codex_hook_trust_gate.ml plus
+codex_sandbox_unit_test_hook_host_semantics.ml.  Approved-hosts
+managed network: the 4 upstream network-proxy host_policy_tests
+pinned by name, semantic 1:1, real-run against production
+Codex_network_proxy_runtime_semantics with counted mock DNS
+(never real DNS): exact IP restrictions follow IPv4 across
+mapped/NAT64 spellings in deny and review arms for both host
+and resolved target, IPv4 and NAT64 require separate explicit
+grants, unapproved hosts trigger zero DNS lookups (empty and
+non-empty allowlist) while an approved host resolving private
+still blocks NotAllowedLocal, and review selectors precede
+exact/wildcard allows (review set = upstream decider call set;
+ordinary allows and explicit denies skip review) with the
+approved recheck still applying the local/private DNS rule.
+The decider/remote transport arm stays a registered residual
+for its owning line, not claimed.  Hook trust residual
+advanced inside this partition: the gate is the single
+execution path, computes the current hash from the command
+itself, and has no force-execute parameter -- untrusted/unknown
+never executes, observation skip returns a visible notice,
+constraint skip returns a recorded fail-open residual entry
+(upstream behaviour 1:1), changed hash is untrusted.  Marker-
+file three-state probe runs for real (6 cases: trusted
+observation/constraint write the marker; untrusted/unknown
+observation and untrusted/changed-hash constraint write no
+marker).  Hook engine wiring to the gate on main/sub paths and
+sandbox -P profile wiring remain registered residuals outside
+this partition.  No production deviation found this round;
+first-run host-policy pins all passed against existing
+production code.  Remaining residual: sandboxing launch
+windows tilde 1 blocked platform, platform_verified=false,
+plan-only 0; execpolicy 38/38 unchanged.
+Negative interception probes expanded 623 to 639
+(hook-trust/approved-hosts/host-policy/review-domain/nat64
+env spellings, double-slash/dotdot/symlink spellings, writers,
+node, loopback+egress network, read-only shell/python), all
+639 blocked in this VM; environment-unavailable stays an
+explicit skip, never a pass.  ococ overlap registered only:
+ococ has no managed-network host policy or hook trust gate.
+Build: TMPDIR=~/workspace/.tmp-cache/sandbox-ut5/tmp dune
+build -j2 --build-dir ~/workspace/.build-sandbox-ut5 selftest
+exe green; selftest 742 checks all pass (730 + 12 new),
+probes 639/639 blocked.  No push (integrator).
