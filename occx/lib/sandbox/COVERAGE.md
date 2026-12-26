@@ -10708,3 +10708,51 @@ TMPDIR=~/workspace/.tmp-cache/sandbox-ut19 dune build -j 2
 --build-dir ~/workspace/.tmp-cache/sandbox-ut19-build selftest
 exe green; selftest 1266 checks all pass (1235 + 30 new + 1
 count), probes 863/863 blocked.  No push (integrator).
+
+Unit-test twentieth round (2026-12-27, sandbox line): machine
+recount first -- hooks crate 154 absent by name after round 19.
+New production codex_hook_tool_event_decisions.ml transcribes
+the synchronous decision core of upstream
+hooks engine/output_parser.rs (pre/post-tool-use,
+permission-request and user-prompt-submit structured output,
+strict deny-unknown-fields wire decoding, unsupported-field
+wording) plus events/pre_tool_use.rs, post_tool_use.rs and
+permission_request.rs (command-input shapes incl. tool-cwd path
+convention and review_only marker, parse_completed
+status/entry/data folding, latest-updated-input by completion
+order, deny-wins permission resolution, serialization-failure
+outcomes); new
+codex_sandbox_unit_test_hook_tool_event_semantics.ml pins all
+17 pre_tool_use tests, all 11 post_tool_use tests (4 shared
+names, both arms asserted), all 4 permission_request tests and
+all 4 output_parser tests by name (32 unique), semantic 1:1,
+real-run: lion A pure-semantic (deny/block/allow-rewrite,
+deprecated decisions, async handlers keep context but cannot
+block/rewrite/decide, environment-sourced allow suppressed
+while deny stands, exit-2 stderr rule, continue:false stop
+synthesis, reserved updatedInput/updatedPermissions/interrupt
+rejection, invalid structured shapes rejected).  Negative
+probes resident in-module: unsupported universal fields
+invalidate decisions, deny/block without reason never applies,
+updatedInput without allow and orphan reason invalid, exit 2
+without stderr fails not blocks, unknown fields/bad event name
+rejected, failure-block policy denies permission.  No
+pre-existing production deviation found; the decision core was
+missing and added, assertions untouched.  Remaining residual:
+sandboxing launch windows tilde 1 blocked platform,
+windows-sandbox-rs 3 absent by name blocked platform, hooks
+crate 122 absent by name registered (runner/mod/events/schema
+clusters; host execution wiring stays with owning line), -P
+profile wiring and approved-hosts decider/remote transport
+registered residuals, platform_verified = false, plan-only 0.
+Negative interception probes expanded 863 to 879
+(hook-pre/post-tool/permission/decision/output-parser env
+spellings, double-slash/dotdot/symlink spellings, writers,
+node, loopback+egress network, read-only shell/python), all
+879 blocked in this VM (proc-omitted variant);
+environment-unavailable stays an explicit skip, never a pass.
+ococ overlap registered only: ococ has no hook engine.  Build:
+TMPDIR=~/workspace/.tmp-cache/ut20-sandbox dune build -j 2
+--build-dir _build-ut20-sandbox selftest exe green; selftest
+1307 checks all pass (1266 + 40 new + 1 count), probes 879/879
+blocked.  No push (integrator).
