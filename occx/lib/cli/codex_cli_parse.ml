@@ -54,6 +54,8 @@ module Exec_thread_resolution = Codex_cli_exec_thread_resolution
 module Debug_sandbox_launch = Codex_cli_debug_sandbox_launch
 module Remote_control_foreground =
   Codex_cli_remote_control_foreground
+module Desktop_platform_security =
+  Codex_cli_desktop_platform_security
 module Scan_registry_probe_bodies =
   Codex_cli_scan_registry_probe_bodies
 module Residual_semantics = Codex_cli_residual_semantics

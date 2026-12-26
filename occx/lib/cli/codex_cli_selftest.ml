@@ -3714,5 +3714,8 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit exit marketplace probe: " ^ name) ok)
     (Codex_cli_unit_exit_marketplace_probes.probes ());
+  List.iter
+    (fun (name, ok) -> check ("unit desktop platform probe: " ^ name) ok)
+    (Codex_cli_unit_desktop_platform_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

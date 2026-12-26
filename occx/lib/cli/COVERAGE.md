@@ -12044,3 +12044,50 @@ loosening upstream assertions.  selftest 3,274 checks, 0
 failures (dune -j 2, isolated build dir + TMPDIR under
 ~/workspace/.tmp-cache/ut8-cli).  ococ overlap: none
 found.  New-write share: 100%.
+
+## Unit-test surface expansion round 9: desktop app + doctor platform security (2026-12-26)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 366; remaining was 81.  This round pins
++21 executably in codex_cli_unit_desktop_platform_probes
+(resident in selftest, negative neighbours + parameter
+differentials pinned): desktop_app/mac.rs 8/8 (ChatGPT.app
+with codex bundle id found, classic com.openai.chat ignored,
+unsigned app rejected, valid ad-hoc signature without the
+OpenAI team rejected, unsigned existing app refused launch
+and never reaches the open runner, hdiutil mount point tab
+form and with spaces, deep-link workspace encoding),
+desktop_app/windows.rs 5/5 (verbatim prefix display,
+UNC preservation, regular path unchanged, windows deep-link
+encoding, verbatim path preserved in the link),
+doctor/desktop/macos_security_tests 3/3 (only matching
+enforced events fail incl. malware/audit/exhaustion table,
+gatekeeper actionable-evidence classification, exhaustion
+and unavailable-history warnings with remedies),
+doctor/desktop/windows_security_tests 5/5 (unavailable
+reader warns not clean, every channel audit vs block,
+defender detection vs remediation, only trusted Codex
+executables reported, evidence bounded/redacted/classified
+with exact rendered detail).  Cumulative pinned: 387 of
+447; remaining 60 stay assertion-transcribed only.  Lion
+classes: A pure classification/parsing semantics, B mock-IO
+at the codesign/open/wevtutil process seams with real
+filesystem app-bundle fixtures; C platform blocked in
+cluster, not fake-pinned: windows_dev_drive 1 (real
+DeviceIoControl volume flags), pid_tracker 3, arg0 windows
+4, main windows-update 1.  Missing production surface
+added: codex_cli_desktop_platform_security (bundle
+discovery + plist identifier, codesign requirement/verify
+and launch gating, form-urlencoding deep link, verbatim
+display path, hdiutil mount parse, gatekeeper/XProtect
+evidence classification + enforcement check, Defender/
+AppLocker/CodeIntegrity channel table, event XML parsing,
+trusted-target classification, bounded redacted classify,
+unavailable-reader collect; default runners spawn the real
+platform tools with bounded capture, spawn failure never
+classifies clean or launches unverified).  No production
+deviation found in existing surface (it was absent, not
+wrong); fail-open sweep clean.  selftest 3,295 checks, 0
+failures (dune -j 2, isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/ut9-cli).  ococ overlap: none
+found.  New-write share: 100%.
