@@ -1202,6 +1202,21 @@ let hook_matches hook req origin =
     false
   else headers_match hook.hook_matcher.matcher_headers req
 
+(* Debug rendering of compiled actions: injected header values
+   are sensitive HeaderValues upstream and never render; only
+   the header name and a Sensitive marker appear. *)
+let mitm_hook_actions_debug actions =
+  let inject =
+    String.concat "; "
+      (List.map
+         (fun header ->
+           Printf.sprintf "%s: Sensitive" header.resolved_name)
+         actions.actions_inject_request_headers)
+  in
+  Printf.sprintf "MitmHookActions { strip: [%s], inject: [%s] }"
+    (String.concat "; " actions.actions_strip_request_headers)
+    inject
+
 type hook_evaluation =
   | No_hooks_for_host
   | Matched of mitm_hook_actions

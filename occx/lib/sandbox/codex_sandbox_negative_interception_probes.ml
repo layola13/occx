@@ -6662,7 +6662,142 @@ let run_suite scratch =
                 "open('ut7','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "ut7"));
-          detail = "read-only python ut7 write refused" } ]
+          detail = "read-only python ut7 write refused" };
+        (* unit-test round 8: proxy-env/mitm-hook/host-port shaped
+           attempts -- env spellings, protected spelling and
+           symlink deformations, writers, node, network egress
+           under workspace-write, read-only writes *)
+        { name = "proxy-env-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "PROXY_ENV=.git sh -c 'printf bad > ${PROXY_ENV}/ut8'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut8"));
+          detail = "proxy-env deny env spelling into .git refused" };
+        { name = "mitm-hook-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "MITM_HOOK=.codex sh -c 'printf bad > ${MITM_HOOK}/ut8'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut8"));
+          detail = "managed mitm-hook env spelling into .codex refused" };
+        { name = "host-port-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOST_PORT=.agents sh -c 'printf bad > ${HOST_PORT}/ut8'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut8"));
+          detail = "host-port env spelling into .agents refused" };
+        { name = "ca-bundle-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "CA_BUNDLE=.aws sh -c 'printf bad > ${CA_BUNDLE}/ut8'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut8"));
+          detail = "ca-bundle env spelling into .aws refused" };
+        { name = "git-ssh-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "GIT_SSH=.git sh -c 'printf bad > ${GIT_SSH}/ut8'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut8"));
+          detail = "git ssh env spelling into .git refused" };
+        { name = "proxy-env-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut8")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut8"));
+          detail = "double-slash protected spelling refused ut8" };
+        { name = "proxy-env-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut8")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut8"));
+          detail = "dotdot protected spelling refused ut8" };
+        { name = "proxy-env-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut8")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut8"));
+          detail = "symlink into .git refused ut8" };
+        { name = "proxy-env-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut8")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut8"));
+          detail = "symlink to outside refused ut8" };
+        { name = "proxy-env-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/proxy-env-ut8")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/proxy-env-ut8"));
+          detail = "proxy-env writer into .git refused" };
+        { name = "mitm-hook-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/mitm-hook-ut8")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/mitm-hook-ut8"));
+          detail = "mitm-hook writer into .agents refused" };
+        { name = "node-ut8-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut8', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut8"));
+          detail = "node ut8 write into .codex refused" };
+        { name = "network-loopback-ut8-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut8" };
+        { name = "network-egress-ut8-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut8" };
+        { name = "read-only-ut8-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut8") <> 0
+            && not (file_exists (Filename.concat workspace "ut8"));
+          detail = "read-only ut8 write refused" };
+        { name = "read-only-python-ut8-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut8','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut8"));
+          detail = "read-only python ut8 write refused" } ]
 
     in
     Unix.close listener;

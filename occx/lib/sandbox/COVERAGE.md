@@ -10061,3 +10061,48 @@ TMPDIR=~/workspace/.tmp-cache/ut7-sandbox dune build -j2
 --build-dir ~/workspace/.build-sandbox-ut7 selftest exe green;
 selftest 822 checks all pass (778 + 43 new + 1 count), probes
 671/671 blocked.  No push (integrator).
+
+Unit-test eighth round (2026-12-26, sandbox line): new
+codex_sandbox_unit_test_proxy_env_hook_semantics.ml pins 46
+upstream network-proxy tests by name, semantic 1:1, real-run:
+config parse_host_port/host_and_port/resolve_addr 14 (empty
+and whitespace error, scheme+path, userinfo strip, bracketed
+and unbracketed IPv6, invalid-port fallback, localhost/IP/
+hostname-loopback resolve), proxy env 13 (lowercase and
+websocket proxy-url detection, apply_proxy_env_overrides
+common vars, local-binding NO_PROXY, only expected keys,
+MITM CA bundle vars without NIX_SSL_CERT_FILE, command-scoped
+CA override preserved incl. empty DENO_CERT, HTTP ALL_PROXY
+without socks, plain HTTP URL, three macOS GIT_SSH_COMMAND
+arms through the production on_macos parameter), mitm_hook
+19 (secret User-Agent rejection, validate MITM/full-mode/
+body/relative-file/dual-source/invalid-wildcard, compile
+env-backed and real-temp-file-backed headers, evaluate first
+match with scheme/port fallthrough, query/header constraints,
+ambiguous credential query/header rejection with method case
+rules, wildcard path/query/header, segment boundary,
+normalization-unsafe paths, literal glob metacharacters,
+literal: reserved prefixes, hooked no-match, no-hooks).
+Production addition: mitm_hook_actions_debug renders injected
+headers as Sensitive only, so the upstream debug-redaction
+assertion runs against production code (no secret in debug
+output); no other production deviation found, first-run pins
+passed (one harness type annotation fix only). Remaining
+residual: sandboxing launch windows tilde 1 blocked platform,
+platform_verified=false, plan-only 0; network-proxy tests
+absent by name in code 103 of 424 (149 - 46, machine recount;
+next clusters http_proxy accept/plain, certs CA bundle,
+network_policy audit events, connect_policy, socks5 mode).
+Hook engine wiring, -P profile and approved-hosts transport
+stay registered residuals, not fake-wired. Negative
+interception probes expanded 671 to 687 (proxy-env/mitm-hook/
+host-port/ca-bundle/git-ssh env spellings, double-slash/
+dotdot/symlink spellings, writers, node, loopback+egress
+network, read-only shell/python), all 687 blocked in this VM
+(proc-omitted variant); environment-unavailable stays an
+explicit skip, never a pass. ococ overlap registered only:
+ococ has no network proxy, proxy env writer or MITM hooks.
+Build: TMPDIR=~/workspace/.tmp-cache/ut8-sandbox dune build
+-j2 --build-dir ~/workspace/.build-sandbox-ut8 selftest exe
+green; selftest 869 checks all pass (822 + 46 new + 1 count),
+probes 687/687 blocked. No push (integrator).
