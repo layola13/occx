@@ -24165,6 +24165,303 @@ let () =
          | Ok _ -> false))
 
 
+module Body82 =
+  Codex_tools.Codex_body_let_computed_initializer_semantics
+module Body82_core =
+  Codex_tools
+  .Codex_core_body_let_computed_initializer_semantics
+module Body82_mcp =
+  Codex_tools
+  .Codex_mcp_body_let_computed_initializer_semantics
+module Body82_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_let_computed_initializer_semantics
+module Body82_tools =
+  Codex_tools
+  .Codex_tools_body_let_computed_initializer_semantics
+
+let body82_all =
+  Body82_core.all_occurrences @ Body82_mcp.all_occurrences
+  @ Body82_rmcp.all_occurrences @ Body82_tools.all_occurrences
+
+let () =
+  check "body82 computed initializer let bodied total 510"
+    (Body82_core.bodied_occurrences + Body82_mcp.bodied_occurrences
+     + Body82_rmcp.bodied_occurrences
+     + Body82_tools.bodied_occurrences = 510
+     && List.length body82_all = 510
+     && List.length Body82_core.all_occurrences = 166
+     && List.length Body82_mcp.all_occurrences = 99
+     && List.length Body82_rmcp.all_occurrences = 108
+     && List.length Body82_tools.all_occurrences = 137
+     && Body82.count_initializer_kind_agree body82_all = 510
+     && Body82.count_head_leaf_agree body82_all = 510
+     && Body82.count_pattern_kind_agree body82_all = 510
+     && Body82.count_computed_initializer_let body82_all = 510);
+  check "body82 initializer kind head leaf totals"
+    (Body82.count_initializer_kind "closure" body82_all = 166
+     && Body82.count_initializer_kind "operator" body82_all = 216
+     && Body82.count_initializer_kind "macro" body82_all = 128
+     && Body82.count_head_leaf "&&" body82_all = 69
+     && Body82.count_head_leaf "==" body82_all = 52
+     && Body82.count_head_leaf "matches" body82_all = 44
+     && Body82.count_head_leaf "select" body82_all = 36
+     && Body82.count_head_leaf "+" body82_all = 29
+     && Body82.count_head_leaf "||" body82_all = 21
+     && Body82.count_head_leaf "join" body82_all = 20
+     && Body82.count_head_leaf "pin" body82_all = 17
+     && Body82.count_head_leaf "/" body82_all = 13
+     && Body82.count_head_leaf "-" body82_all = 12
+     && Body82.count_head_leaf "!=" body82_all = 8
+     && Body82.count_head_leaf "info_span" body82_all = 6);
+  check "body82 pattern and scan totals"
+    (Body82.count_pattern_kind "ident" body82_all = 474
+     && Body82.count_pattern_kind "tuple" body82_all = 21
+     && Body82.count_pattern_kind "mut-ident" body82_all = 15
+     && Body82.count_mutable body82_all = 15
+     && Body82.count_test_source body82_all = 183
+     && Body82.count_single_line body82_all = 176
+     && Body82.count_binding_name "deadline" body82_all = 13
+     && List.fold_left
+          (fun acc o -> acc + Body82.question_count o)
+          0 body82_all
+        = 40
+     && List.fold_left (fun acc o -> acc + Body82.await_count o) 0
+          body82_all
+        = 35
+     && List.fold_left (fun acc o -> acc + Body82.macro_count o) 0
+          body82_all
+        = 226);
+  check "body82 network approval matches semantics"
+    (match
+       Body82.find ~source:"core/src/tools/approvals.rs" ~line:617
+         Body82_core.all_occurrences
+     with
+     | Some occ ->
+         occ.Body82.initializer_kind = "macro"
+         && occ.Body82.head_leaf = "matches"
+         && Body82.binding_name occ = "is_network_approval"
+         && not (Body82.is_test_source occ)
+         && Body82.run ~check:Body82.is_computed_initializer_let occ
+     | None -> false);
+  check "body82 cell accepting phase semantics"
+    (match
+       Body82.find
+         ~source:"code-mode-runtime/src/cell_actor/types.rs"
+         ~line:159 Body82_tools.all_occurrences
+     with
+     | Some occ ->
+         Body82.binding_name occ = "accepting_phase"
+         && Body82.head_leaf occ = "matches"
+         && Body82.macro_count occ = 1
+     | None -> false);
+  check "body82 codex apps server equality semantics"
+    (match
+       Body82.find ~source:"codex-mcp/src/rmcp_client.rs" ~line:382
+         Body82_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.Body82.initializer_kind = "operator"
+         && occ.Body82.head_leaf = "=="
+         && Body82.binding_name occ = "is_codex_apps_mcp_server"
+         && Body82.is_single_line occ
+     | None -> false);
+  check "body82 short circuit gate semantics"
+    (match
+       ( Body82.find
+           ~source:"rmcp-client/src/http_client_adapter.rs"
+           ~line:589 Body82_rmcp.all_occurrences,
+         Body82.find ~source:"rmcp-client/src/rmcp_client.rs"
+           ~line:976 Body82_rmcp.all_occurrences )
+     with
+     | Some reoffer, Some optional ->
+         reoffer.Body82.head_leaf = "&&"
+         && Body82.binding_name reoffer = "is_reoffer"
+         && optional.Body82.head_leaf = "&&"
+         && Body82.binding_name optional = "optional"
+     | _ -> false);
+  check "body82 delegate select cancellation semantics"
+    (match
+       Body82.find ~source:"code-mode-host/src/grpc/delegate.rs"
+         ~line:63 Body82_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.Body82.initializer_kind = "macro"
+         && occ.Body82.head_leaf = "select"
+         && Body82.binding_name occ = "result"
+         && Body82.question_count occ >= 1
+     | None -> false);
+  check "body82 closure and deadline semantics"
+    (match
+       ( Body82.find ~source:"apply-patch/src/invocation.rs"
+           ~line:346 Body82_tools.all_occurrences,
+         Body82.find ~source:"codex-mcp/src/client_tool_catalog.rs"
+           ~line:215 Body82_mcp.all_occurrences )
+     with
+     | Some cd_error, Some deadline ->
+         cd_error.Body82.initializer_kind = "closure"
+         && Body82.binding_name cd_error = "cd_error"
+         && deadline.Body82.initializer_kind = "operator"
+         && deadline.Body82.head_leaf = "+"
+         && Body82.binding_name deadline = "deadline"
+     | _ -> false);
+  check "body82 span totals"
+    (List.fold_left (fun acc o -> acc + Body82.span_lines o) 0 body82_all
+     = 3165
+     && List.fold_left
+          (fun acc o -> max acc (Body82.span_lines o))
+          0 body82_all
+        = 53);
+  (* Negative probes: the computed-initializer shape
+     must actually constrain -- a conditional head, a
+     plain call or place, an async-block, loop,
+     reference, cast-only, parenthesized or [None]
+     initializer, a declaration with no initializer, a
+     form merely mentioned in a string and a registry
+     field disagreeing with the text are not this
+     family; the closure, [move] / [async] closure,
+     operator, macro, negated-macro, tuple-pattern and
+     [mut] shapes are.  A forbidden shape slipping
+     through as a value -- a network-approval gate
+     defaulted [true], a discovery gate widened past
+     its short-circuit, a cancelled delegate binding
+     fabricated output, a closure body firing at
+     binding time -- is the fail-open this probe
+     guards: the initializer evaluates first, in full,
+     and the pattern binds only after it completes. *)
+  check "body82 negative probe shape rejected"
+    (let probe initializer_kind head_leaf pattern_kind text =
+       { Body82.source = "probe.rs"; line = 1; end_line = 1;
+         initializer_kind; head_leaf; pattern_kind; text }
+     in
+     let ident initializer_kind head_leaf text =
+       probe initializer_kind head_leaf "ident" text
+     in
+     not
+       (Body82.is_computed_initializer_let
+          (probe "macro" "matches" "other"
+             "let Some(ok) = matches!(action, \
+              ApprovalAction::NetworkAccess { .. });"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "operator" "&&"
+                "let ok = prompt_is_rejected_by_policy(policy);"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "operator" "&&" "let ok = decision;"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "closure" "closure"
+                "let task = async move { run().await };"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "operator" "&&"
+                "let result = loop { break value; };"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "operator" "&"
+                "let isolate = &mut v8::Isolate::new(options);"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "operator" "&"
+                "let rule_any = rule.as_ref() as &dyn Any;"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "closure" "closure"
+                "let result = (|| compute())();"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "operator" "==" "let mut heredoc = None;"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "operator" "&&" "let owned_spec;"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "operator" "&&"
+                "\"let ok = a && b;\""))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "operator" "||"
+                "let ok = is_discovery_request && \
+                 handshake.modern_version_offered;"))
+     && not
+          (Body82.is_computed_initializer_let
+             (ident "macro" "matches"
+                "let ok = is_discovery_request && \
+                 handshake.modern_version_offered;"))
+     && Body82.is_computed_initializer_let
+          (ident "operator" "&&"
+             "let ok = is_discovery_request && \
+              handshake.modern_version_offered;")
+     && Body82.is_computed_initializer_let
+          (ident "macro" "matches"
+             "let is_network_approval = matches!(action, \
+              ApprovalAction::NetworkAccess { .. });")
+     && Body82.is_computed_initializer_let
+          (ident "macro" "matches"
+             "let accepts = !matches!(schema, \
+              Some(JsonValue::Bool(false)));")
+     && Body82.is_computed_initializer_let
+          (ident "macro" "select"
+             "let result = tokio::select! { biased; \
+              result = receiver => result, \
+              _ = cancellation.cancelled() => \
+              Err(cancelled) };")
+     && Body82.is_computed_initializer_let
+          (ident "closure" "closure"
+             "let cd_error = |source| IoError { source };")
+     && Body82.is_computed_initializer_let
+          (ident "closure" "closure"
+             "let render = move |tool| describe(tool);")
+     && Body82.is_computed_initializer_let
+          (probe "macro" "join" "tuple"
+             "let (slow, fast) = tokio::join!(slow, fast);")
+     && Body82.is_computed_initializer_let
+          (probe "operator" "+" "mut-ident"
+             "let mut deadline = Instant::now() + timeout;")
+     && Body82.head_leaf
+          (ident "operator" "=="
+             "let ok = parse::<u32>() == expected;")
+        = "=="
+     && Body82.question_count
+          (ident "macro" "select"
+             "let result = tokio::select! { \
+              result = receiver => result? };")
+        = 1);
+  check "body82 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body82 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body82-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

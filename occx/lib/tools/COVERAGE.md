@@ -7,7 +7,8 @@ decision): old occurrence series sealed unchanged
 39,623 after round 77, 39,182 after round 78,
 38,707 after round 79,
 38,266 after round 80,
-37,774 after round 81); new
+37,774 after round 81,
+37,264 after round 82); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -15,6 +16,236 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 82 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-81 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens, let families through the conditional
+[Some]-pattern heads of round 80 and the
+explicit-argument [format!] invocations of
+round 81, 37,774 remaining); this round bodies
+the next let family, the remaining statement
+let bindings whose initializer head is computed
+rather than a place, call, literal or struct:
+a closure ([let f = |x| ..;], [move] / [async]
+forms included), a top-level operator
+expression or a macro invocation, 510
+occurrences.  Only the statement is bodied --
+the text runs from [let] to its closing [;],
+never the code that later reads the binding,
+whose inner occurrences stay in their own lens
+remainders in the old caliber.  The initializer
+evaluates first, in full, and the pattern binds
+only after it completes: a closure captures its
+environment without running its body, so no
+approval, grant or error mapping inside it can
+fire at binding time; [&&] / [||] short-circuit,
+so a false network-approval or discovery gate
+never evaluates the right-hand side that would
+widen it; a comparison binds exactly the
+boolean the operands decide, never a defaulted
+[true]; a macro initializer expands to exactly
+its written arms, so a [select!] cancellation
+arm binds the cancellation error, never the
+tool output; and a fallible [?] inside any of
+these propagates its error before any name
+exists.  Masked census as in round 30
+(string/comment/char-literal masked for
+detection, original text kept for verbatim
+excerpts; 636 files, reproducing round 30's
+[let] 21,822, [if let] 1,036, [while let] 56
+and [let mut] 2,851 exactly as census checks).
+Of the 21,822 lets, 20,709 were bodied by the
+earlier let families (22 source lines bodied
+twice in the early rounds, registered since
+round 71); the uncovered heads are 1,084 on
+lines no earlier let registry covers plus 51
+conditional heads sharing a line with an
+earlier statement span, which rounds 79-80
+expressly did not re-body and which stay
+registered, not deducted twice.  The uncovered
+statement heads are 727: this family 510
+(closure 166, operator 216, macro 128), and
+217 left for their own rounds (plain/other
+initializer 66, [None] literal 46, async block
+30, reference 18, unsafe block 15, no-[=] macro
+argument or declaration 13, cast-only 11, loop
+10, parenthesized 8); the uncovered conditional
+heads are 357 ([Err] / [Ok] / nested-[Some] /
+path / tuple / slice patterns), left likewise,
+so the let remainder after this round reconciles
+as 357 + 217 + 51 - 22 = 603.  A conditional
+[if let] / [while let] / let-chain head, a plain
+call or place initializer, an async-block, loop,
+reference, cast-only, parenthesized or [None]
+initializer, a declaration with no initializer
+and a form merely mentioned in a string are not
+this family; head shape wins over what the head
+contains, so a closure body or macro arm holding
+an operator is still a closure / macro
+initializer, and the one [cfg!(..) && matches!(..)]
+head reads as its macro head.  Operator leaves:
+[&&] 69, [==] 52, [+] 29, [||] 21, [/] 13,
+[-] 12, [!=] 8, [>] 4, [*] 3, [<<] 2, [|] 1,
+[%] 1, [<=] 1; macro leaves: [matches] 44
+(2 negated [!matches!]), [select] 36, [join] 20,
+[pin] 17, [info_span] 6, [anyhow] 2, [enabled] 1,
+[trace_span] 1, [cfg] 1; closures: plain 158,
+[async] 4, [move] 3, [async move] 1, parameter
+counts zero 36, one 87, two 28, three 13,
+four 1, five 1.  Patterns: ident 474, tuple 21,
+[mut] ident 15.  Test-file 183, production-file
+327; 16 of 18 crates carry any: core/tools 143,
+rmcp-client 108, codex-mcp 99,
+code-mode-runtime 37, core/unified_exec 23,
+git-utils 17, shell-command 17, code-mode-host
+15, code-mode-protocol 11, code-mode 10,
+ext/goal 10, file-search 10,
+exec-server-protocol 3, file-watcher 3,
+apply-patch 2, tools 2 (execpolicy and
+file-system none).  176 single-line, spans total
+3,165 lines, longest 53.  This round bodies all
+510 semantic 1:1 (source, line, end_line,
+initializer_kind, head_leaf, pattern_kind,
+statement text verbatim with whitespace outside
+string literals collapsed and comments dropped,
+since collapsing would let a line comment
+swallow the following code; shared core
+codex_body_let_computed_initializer_semantics.ml
+derives [initializer_kind] / [head_leaf] /
+[pattern_kind] (agreeing with every registry
+field), [pattern_text] / [initializer_text] /
+[binding_name] / [is_mutable] /
+[is_computed_initializer_let] / [question_count]
+/ [await_count] / [macro_count] on the bodied
+text, with string literals (raw strings
+included) masked before any bracket or operator
+scan so an operator or bracket inside a string
+cannot move a boundary, turbofish [::<..>]
+skipped so its angle brackets are never read as
+comparison operators, and a cast [as &dyn]
+reference never read as a bitwise [&]; host
+effects via run's check callback):
+
+- codex_core_body_let_computed_initializer_
+  semantics.ml: core 166 (core/tools 143,
+  core/unified_exec 23).
+
+- codex_mcp_body_let_computed_initializer_
+  semantics.ml: codex-mcp 99.
+
+- codex_rmcp_client_body_let_computed_
+  initializer_semantics.ml: rmcp-client 108.
+
+- codex_tools_body_let_computed_initializer_
+  semantics.ml: remaining crates 137
+  (code-mode-runtime 37, git-utils 17,
+  shell-command 17, code-mode-host 15,
+  code-mode-protocol 11, code-mode 10,
+  ext/goal 10, file-search 10,
+  exec-server-protocol 3, file-watcher 3,
+  apply-patch 2, tools 2).
+
+Recount after this round: computed-initializer
+statement let heads absent 0 of 510 bodied here
+(the 217 other statement heads and 357
+conditional heads above remain in the let
+remainder); body primary-lens remaining 37,264
+of 64,250 registered by lens (let 603, macro
+10,689, if 4,867, match 1,502, for-loop 1,233,
+while 117, loop 101, return 0, break 0,
+continue 0, [?] 5,795, [.await] 6,995, async
+block 302, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and
+the unpartitioned expression-statement layer
+from round 30.  Equivalent-deduction caliber,
+synced not re-censused: of the 510 heads, 55
+already lay inside an earlier bodied registry
+span and were already deducted there, so the
+true residual falls by at least the other 455
+let heads; the closure / macro heads among
+those not already inside an earlier span are a
+further 266 closure/macro-lens occurrences now
+bodied verbatim; the bodied statement texts
+carry inner occurrences beyond the heads
+(let 128, macro 98, [if] 55, [?] 40, [.await]
+35, [return] 28, async 23, [match] 14, [break]
+2, [for] 1, [while] 1, [continue] 1; nested
+closure occurrences inside the texts are not
+counted, keeping the estimate conservative),
+of which not already inside an earlier bodied
+span are 175 (macro 67, [if] 36, [?] 24, async
+15, [.await] 14, [match] 9, let 7, [for] 1,
+[while] 1, [continue] 1), and 9 of those macro
+occurrences are assert-family, already deducted
+as assertion steps and not deducted again;
+newly deducted therefore 455 + 266 + 175 - 9 =
+887, and the true residual is about 15,792
+(range about 15,762-16,134, the round 81 range
+less the 887 newly deducted), with the assert
+30-60, closure 168 and unclassified-bucket
+about-180 uncertainties still visible, never
+allocated away.  Note the macro remainder still
+contains the assert-family occurrences already
+bodied as test assertion steps in earlier
+rounds, not subtracted in the old caliber;
+likewise the inner occurrences inside these 510
+statement texts stay in their own lens
+remainders there.  Sampled decisions
+(network-approval [matches!(action,
+ApprovalAction::NetworkAccess { .. })] in
+core/src/tools/approvals.rs, binding [true]
+only for a network-access action; cell phase
+gate [matches!( *self.phase.lock()..,
+CellPhase::Running | CellPhase::Completed
+{ .. })] in code-mode-runtime/src/cell_actor/
+types.rs, accepting work only in a running or
+completed phase; Codex-apps server equality
+[server_name == CODEX_APPS_MCP_SERVER_NAME] in
+codex-mcp/src/rmcp_client.rs, exact equality
+never a prefix or default; re-offer gate
+[is_discovery_request &&
+handshake.modern_version_offered] in
+rmcp-client/src/http_client_adapter.rs,
+short-circuiting closed when the request is not
+a discovery request; optional-discovery gate
+[first_page && ..is_some_and(..)] in
+rmcp-client/src/rmcp_client.rs, binding [false]
+on any later page without probing the peer;
+delegate [tokio::select!] in
+code-mode-host/src/grpc/delegate.rs, binding
+the cancellation error when cancellation wins,
+never a fabricated tool output; change-directory
+error closure in apply-patch/src/invocation.rs,
+building its [IoError] only when later called
+with the actual source error) match the bodied
+texts and fail closed; no production deviation
+found this round.  Negative probes added: a
+conditional [Some] head, a plain call, a place,
+an async-block, loop, reference, cast-only
+([as &dyn]), parenthesized and [None]
+initializer, a declaration with no initializer,
+a form merely mentioned in a string and a
+registry field disagreeing with the text are
+rejected by [is_computed_initializer_let], the
+operator, macro, negated-macro, [select!],
+closure, [move] closure, tuple-pattern and
+[mut] shapes are accepted, the production
+[policy_check] binds [Forbidden] for
+[rm -rf /some/important/folder] even under an
+allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error
+before the name is bound (sandbox/approval
+standing probes, resident in selftest).  ococ
+overlap: OCaml [let] / [fun] has no Rust
+capture, [move] / [async] closure or
+macro-expansion ([select!] / [matches!])
+surface to reuse; registered only, no
+replacement.  Selftest +13 checks added
+(2,084 total).
 
 Completeness deepening round 81 (2026-12-26, tools
 line): body-level surface opened in round 30
