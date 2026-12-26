@@ -11651,3 +11651,66 @@ Win32 private-file syscalls stay platform capture behind
 the facts model; ReadNoFollow race window above; root
 consumers do not yet call the new guard/live-open bodies
 from this line.
+
+## Unit-test transcription round 4: utils crates (2026-12-26)
+
+Scope note: the 640-case registry, features series (53),
+home/keyring/secrets series (28) and path-crates series
+(57) stay as their own calibers.  This round expands to
+the nine config-adjacent utils crates whose bodies live in
+this partition: fuzzy-match (8 fns), head-tail-buffer (6),
+json-to-toml (6), json-equality (6), cached-str (2),
+cache (4 incl. initialization), git-discovery (4),
+sandbox-summary (6) and sleep-inhibitor (4), transcribed
+in codex_config_utils_unit_surface_test.ml: 46/46
+registered, 46 checks executed, 0 failures.  Lion
+four-class: consistent 46, version drift 0, true
+difference 0, blocked 0.  Split: pure semantic (fuzzy
+indices/scores incl. sharp-s non-expansion and deduped
+expansion indices, head/tail budgets and omission marker,
+json-to-toml arms, json-equality equivalence with symmetry
+plus repeated-key/signed-zero/huge-exponent declines at
+upstream scale, cached-str wire/inline/physical sharing,
+sandbox summary wording incl. executor native spellings
+and opaque-subpath custom arm, sleep state/effects), mock
+IO (git no-cache over a real temp directory through the
+production root finder), state-machine arms through the
+production models (cache runtime gate and get_or_init
+eviction interleaving with resident order, git probe
+sharing/cancellation/capacity/instance independence,
+blocked-probe retention through waiter cancellation).
+Implementation detail: thread/runtime scheduling pinned by
+observable state outcomes, not timing.
+
+Failure cluster frozen before fixing: first run 44/46,
+both sleep-inhibitor sequence checks.  Root cause was the
+test harness, not production: OCaml list-literal
+evaluation order is unspecified, so the ordered upstream
+calls ran right-to-left and the final state was running.
+Assertions were not weakened; the calls are now sequenced
+with lets and the same effect/state expectations hold.
+No production change was needed this round; every
+fail-open-sensitive arm (json-equality declines, disabled
+cache storing nothing, git capacity retained through
+cancellation, extra-root-only and opaque-subpath writes
+staying custom permissions) already matched upstream.
+
+ococ overlap registration (registration only, no
+linking): ococ has no fuzzy-match / head-tail-buffer /
+json-to-toml / json-equality / cached-str / blocking-LRU /
+git-discovery / sandbox-summary / sleep-inhibitor surface.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir): config_test 382, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements
+160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47, sandbox surface 56, features
+53/53, home/keyring/secrets 28/28, path crates 57/57,
+utils 46/46.  Remaining in this series: 0 unregistered,
+0 blocked.  Long tail, honestly: real Tokio runtime /
+detached-thread shutdown timing, OS sleep-inhibition
+backends and PathUri native-spelling inference stay
+platform/protocol capture behind the facts/state models;
+utils/string, utils/template and utils/output-truncation
+unit surfaces are not yet transcribed as a series.
