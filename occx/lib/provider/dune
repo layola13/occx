@@ -47,6 +47,8 @@
   codex_api_endpoints
   codex_responses_websocket
   codex_backend
+  codex_backend_client
+  codex_backend_analytics
   codex_saved_accounts
   codex_age
   codex_secrets_local
@@ -280,7 +282,8 @@
   codex_provider_login_auth_unit_surface
   codex_provider_http_proxy_cookie_unit_surface
   codex_provider_models_manager_unit_surface
-  codex_provider_model_provider_unit_surface))
+  codex_provider_model_provider_unit_surface
+  codex_provider_backend_client_unit_surface))
 
 (executable
  (name codex_provider_selftest)

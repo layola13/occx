@@ -890,3 +890,84 @@ Selftest: dune build -j 2 green; full provider selftest
 748 ok checks, all self-checks passed, including the new
 unit surface round eight registry check; no previously
 passing check flipped.
+
+## Round nine expansion (2026-12-26, provider unit surface)
+
+Denominator unchanged 1,254. Registered 509 -> 547 (+38 new
+cases pinned in codex_provider_backend_client_unit_surface.ml,
+registry_count 38). Remaining unregistered: 707, same
+exclusion classes as round eight. No cross-track sums.
+
+Cluster: backend-client main path — client.rs (13), types.rs
+workspace messages (1), analytics_tests.rs (4),
+chatgpt_turn_cost_tests.rs (4), plan_history_tests.rs (1),
+profile_tests.rs (1), rate_limit_resets_tests.rs (2),
+task_usage_tests.rs (2), thread_usage_tests.rs (8) and
+turn_usage.rs tests (2). Lion four-class split: pure
+semantic 14 (plan/reached mapping, snapshot preference,
+paths and payloads, visible totals, decimal credit
+ordering, workspace-message and reset payload decoding),
+mock IO 24 (injected transport seam driving the production
+client entries, the wiremock role upstream), blocked 0,
+implementation detail 0. client_request_tests.rs (12) and
+runtime_auth_tests.rs (7) remain for a later round, with the
+bootstrap-fallback and runtime-auth credential-scope arms
+still unregistered there.
+
+First real run: all 38 probes passed, baseline checks
+unchanged, no assertion weakened. True-difference roots
+found and fixed in production before the run (fail-open
+first: credential scope and billing-shape acceptance):
+
+- R30 backend client execution missing: production had URL
+  helpers and mapping fragments but no client entry, so
+  header precedence (client auth and the selected account
+  replace provider-supplied authorization/account headers),
+  provider-scope filtering (only openai-organization/project
+  forwarded to the API-key turn-cost endpoint), analytics
+  host rewrite, user-settings cache revalidation headers,
+  thread/task batch validation before HTTP, response
+  ownership rejection (duplicate or unrequested rows, another
+  thread's totals), ordinary-usage permission from the
+  backend allowed flag rather than the display percent, and
+  plan-history 404-as-undeployed were unwired. Added
+  codex_backend_client.ml and codex_backend_analytics.ml
+  with an injected transport seam.
+- R31 analytics decode accepted any JSON: the semantics
+  verdict returned the report arm for every parseable body,
+  so another report's billing shape would be accepted and
+  could surface in diagnostics. Each report now decodes
+  only its own contract and failures carry the fixed
+  "Invalid analytics response." wording without the body;
+  profile, task and thread decode errors likewise never
+  echo the payload.
+- R32 backend plan mapping passed unknown values through:
+  upstream PlanType serde has an other-arm, so an
+  unrecognized raw plan decodes as Unknown; occx returned
+  the raw string. map_backend_plan_type now maps every
+  unrecognized value to "unknown" (education still maps to
+  "edu", known variants keep their spelling).
+
+Negative probes permanent in the same checks: provider
+authorization/account headers never override client auth,
+non-scope provider headers are not forwarded, another
+report's analytics shape and another thread's usage are
+rejected without body echo, invalid thread/task batches
+fail before any HTTP, duplicate and unrequested response
+rows are rejected even when amounts are absent, a missing
+ordinary-usage decision is not permission, explicit-null
+native USD hides the visible total while omitted native USD
+is legacy zero, and invalid decimal credits are rejected.
+Wiring: every probe drives production entries (make_client,
+headers, get_user_settings, list_workspace_messages,
+rate_limit_snapshots_from_payload, preferred_snapshot,
+get_rate_limits_with_reset_credits, get_account_analytics,
+get_plan_limit_history, get_account_profile,
+query_chatgpt_turn_costs, get_thread(s)_usage, get_task_usage,
+query_api_key_turn_costs{,_at}), not local models. Synthetic
+values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+749 ok checks, all self-checks passed, including the new
+unit surface round nine registry check; no previously
+passing check flipped.

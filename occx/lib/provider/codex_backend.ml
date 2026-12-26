@@ -790,10 +790,19 @@ let map_individual_limit_unit = function
   | Some "usd" -> Some "usd"
   | Some _ -> None
 
+(* Backend PlanType serde has an other-arm: any unrecognized
+   raw value decodes as Unknown, then maps to the account
+   Unknown plan; known variants keep their spelling except
+   education -> edu. *)
 let map_backend_plan_type = function
   | "edu" | "education" -> "edu"
-  | ("guest" | "free_workspace" | "quorum" | "k12" | "unknown") -> "unknown"
-  | other -> other
+  | ("free" | "go" | "plus" | "pro" | "prolite" | "promax" | "team"
+    | "self_serve_business_prolite" | "self_serve_business_usage_based"
+    | "business" | "ent26" | "hc_consumption" | "law" | "finserv"
+    | "enterprise_cbp_automation" | "enterprise_cbp_usage_based"
+    | "enterprise" | "edu_plus" | "edu_pro" | "sci" | "sci_plus") as known ->
+      known
+  | _ -> "unknown"
 
 (* get_rate_limits prefers limit_id codex, else first snapshot *)
 let preferred_rate_limit_snapshot snapshots =
