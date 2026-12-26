@@ -9571,3 +9571,56 @@ full u64 (registered, not silently claimed). Overlap
 registered only: the strict StoredToken / gateway
 TokenResponse decode from the oauth-session round; nothing
 replaced. ococ overlap unchanged.
+
+## Completeness deepening round 80: jwt claims wire strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_jwt_claims_wire_strictness_execution_semantics
+646) executes the JWT-claims serde/wire strictness surface
+earlier rounds left fail-open — login token_data.rs
+IdClaims/ProfileClaims/AuthClaims and StandardJwtClaims exp,
+AccountUserClaims membership (auth and both inner
+Option<String> fields required-present, exactly three
+segments, Rust Unicode trim gates), protocol PlanType
+untagged Known/Unknown serde spellings, agent-identity
+AgentIdentityJwtClaims (email required-present, iat/exp
+usize), RegisterAgentResponse, and the jsonwebtoken JwkSet
+decode behind fetch_agent_identity_jwks (required keys Vec,
+typed common fields, known alg spellings, per-kty parameter
+sets). 150 registry entries. Production deviations fixed:
+duplicated known claim fields kept the last value and a
+non-object payload decoded as empty claims; plan spellings
+were lowercased into Known plans serde keeps Unknown
+("PLUS", "HC", "Education"); exp wrong types, duplicates
+and out-of-chrono-range values were masked or carried raw;
+a missing membership auth/inner field read as no membership
+and the three account-user copies disagreed (all now
+delegate to the canonical Codex_auth decode); agent email
+could be absent and usize values above i64 max were
+rejected (now saturating, above-u64 still errors);
+malformed JWKS entries were silently dropped instead of
+failing the fetch decode; a duplicated agent_runtime_id
+kept the last value. DEMO web_search/default tool supply
+and the permissions bridge untouched. Missing remains 0:
+no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider80 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r80
+(provider selftest target) passes; codex_provider_selftest
+722 ok lines, all self-checks passed (1 new: jwt claims
+wire strictness id/exp/member/agent/jwks/register).
+Remaining shallow surface: 0 registered functions run
+through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; decode failure wording
+stays the local wording instead of the upstream serde error
+text; an agent iat/exp above max_int saturates instead of
+carrying the full u64; kidless/non-RSA JWKS entries are
+validated but not carried, and an RSA entry with
+undecodable n/e is dropped fail-closed so selection reports
+kid-not-trusted instead of the upstream key-build error;
+the census jwks_of_json wrapper still shapes a failed
+decode as an empty key list (registered, not silently
+claimed). Overlap registered only: the strict StoredToken
+decode from the oauth-session round and the oauth-source
+identity decode in Codex_auth_modes; nothing replaced.
+ococ overlap unchanged.

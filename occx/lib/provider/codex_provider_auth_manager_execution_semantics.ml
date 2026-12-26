@@ -230,16 +230,12 @@ let get_chatgpt_user_id auth =
       | Some tokens -> tokens.id_token.chatgpt_user_id
       | None -> None)
 
+(* Upstream manager: parse_chatgpt_account_user_id(...).ok()
+   .flatten() over the canonical strict decode (round 80). *)
 let parse_chatgpt_account_user_id access_token account_id =
-  match A.decode_jwt_payload access_token with
+  match A.parse_chatgpt_account_user_id access_token account_id with
+  | Ok user_id -> user_id
   | Error _ -> None
-  | Ok claims -> (
-      match J.get "https://api.openai.com/auth" claims with
-      | Some auth_claims ->
-          if J.get_string "chatgpt_account_id" auth_claims = Some account_id
-          then J.get_string "chatgpt_account_user_id" auth_claims
-          else None
-      | None -> None)
 
 let get_chatgpt_account_user_id auth =
   match get_current_token_data auth with

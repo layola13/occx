@@ -1301,40 +1301,15 @@ type account_user_id_result =
   | Account_user_id_invalid_format
   | Account_user_id_decode_error
 
-(* parse_chatgpt_account_user_id: an empty or untrimmed account
-   id is Ok(None) before the JWT is even split; a JWT without
-   exactly three segments is InvalidFormat; the payload's
-   https://api.openai.com/auth claims must name the same account,
-   and the returned user id must be non-empty and already
-   trimmed. *)
+(* parse_chatgpt_account_user_id: canonical strict decode
+   lives in Codex_auth (round 80); this copy only maps the
+   result onto its variant shape.  InvalidFormat stays
+   distinct from base64/JSON/serde decode errors. *)
 let parse_chatgpt_account_user_id ~jwt ~account_id =
-  if account_id = "" || trim_ascii account_id <> account_id then
-    Account_user_id None
-  else
-    match String.split_on_char '.' jwt with
-    | [ _header; payload; _signature ] -> (
-        match U.base64url_decode payload with
-        | Error _ -> Account_user_id_decode_error
-        | Ok decoded -> (
-            match J.of_string decoded with
-            | Error _ -> Account_user_id_decode_error
-            | Ok claims -> (
-                match J.get "https://api.openai.com/auth" claims with
-                | None -> Account_user_id None
-                | Some auth ->
-                    if J.get_string "chatgpt_account_id" auth
-                       <> Some account_id
-                    then Account_user_id None
-                    else
-                      Account_user_id
-                        (match
-                           J.get_string "chatgpt_account_user_id" auth
-                         with
-                         | Some id
-                           when id <> "" && trim_ascii id = id ->
-                             Some id
-                         | _ -> None))))
-    | _ -> Account_user_id_invalid_format
+  match Codex_auth.parse_chatgpt_account_user_id jwt account_id with
+  | Ok user_id -> Account_user_id user_id
+  | Error "invalid ID token format" -> Account_user_id_invalid_format
+  | Error _ -> Account_user_id_decode_error
 
 (* ---------- model-provider/src/auth.rs ---------- *)
 

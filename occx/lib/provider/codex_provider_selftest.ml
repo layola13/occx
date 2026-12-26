@@ -18925,6 +18925,15 @@ let () =
         = Error L.Invalid_response
      && X.production_agrees () && X.registry_count = 159);
 
+  check "r80 jwt claims wire strictness execution"
+    (let module X =
+       P.Codex_provider_jwt_claims_wire_strictness_execution_semantics
+     in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     X.production_agrees () && X.registry_count = 150);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

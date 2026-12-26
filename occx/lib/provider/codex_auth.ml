@@ -669,6 +669,38 @@ let plan_type_of_raw raw =
   | "sci_plus" -> Known Sci_plus
   | _ -> Unknown raw
 
+(* PlanType serde decode (protocol/src/auth.rs): untagged
+   Known(KnownPlan) / Unknown(String).  KnownPlan spellings are
+   exact (rename_all lowercase plus the hc / education
+   aliases); unlike PlanType::from_raw_value above, serde does
+   not lowercase first, so "PLUS" is Unknown("PLUS"). *)
+let plan_type_of_serde_raw raw =
+  match raw with
+  | "free" -> Known Free
+  | "go" -> Known Go
+  | "plus" -> Known Plus
+  | "pro" -> Known Pro
+  | "prolite" -> Known Pro_lite
+  | "promax" -> Known Pro_max
+  | "team" -> Known Team
+  | "self_serve_business_prolite" -> Known Self_serve_business_pro_lite
+  | "self_serve_business_usage_based" ->
+      Known Self_serve_business_usage_based
+  | "business" -> Known Business
+  | "ent26" -> Known Ent26
+  | "hc_consumption" -> Known Hc_consumption
+  | "law" -> Known Law
+  | "finserv" -> Known Fin_serv
+  | "enterprise_cbp_automation" -> Known Enterprise_cbp_automation
+  | "enterprise_cbp_usage_based" -> Known Enterprise_cbp_usage_based
+  | "enterprise" | "hc" -> Known Enterprise
+  | "education" | "edu" -> Known Edu
+  | "edu_plus" -> Known Edu_plus
+  | "edu_pro" -> Known Edu_pro
+  | "sci" -> Known Sci
+  | "sci_plus" -> Known Sci_plus
+  | _ -> Unknown raw
+
 let known_plan_display_name = function
   | Free -> "Free"
   | Go -> "Go"
@@ -755,61 +787,209 @@ let decode_jwt_payload jwt =
         | Ok bytes -> J.of_string bytes)
   | _ -> Error "invalid ID token format"
 
+(* Serde derive strictness for the JWT claim structs below
+   (round 80): the payload must be an object, a duplicated
+   known field is a decode error (never last-wins), and a
+   present field with the wrong type is a decode error, not
+   an absent field.  Unknown fields are ignored, duplicated
+   or not, exactly as upstream derive does. *)
+let claims_fields = function J.Obj fields -> Some fields | _ -> None
+
+let claims_duplicate fields names =
+  List.find_opt
+    (fun name ->
+      List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+    names
+
+let claims_opt_string fields name =
+  match List.assoc_opt name fields with
+  | None | Some J.Null -> Ok None
+  | Some (J.Str v) -> Ok (Some v)
+  | Some _ -> Error (Printf.sprintf "invalid type for field `%s`" name)
+
+(* Option<String> without #[serde(default)]: the field must be
+   present, though it may be null. *)
+let claims_req_opt_string fields name =
+  match List.assoc_opt name fields with
+  | None -> Error (Printf.sprintf "missing field `%s`" name)
+  | Some J.Null -> Ok None
+  | Some (J.Str v) -> Ok (Some v)
+  | Some _ -> Error (Printf.sprintf "invalid type for field `%s`" name)
+
 let parse_chatgpt_jwt_claims jwt =
-  (* serde-typed claims: a present field with the wrong type
-     is a decode error, not an absent field *)
-  let opt_string obj name =
-    match J.get name obj with
-    | None | Some J.Null -> Ok None
-    | Some (J.Str v) -> Ok (Some v)
-    | Some _ -> Error (Printf.sprintf "invalid type for field `%s`" name)
-  in
   let ( let* ) = Result.bind in
   match decode_jwt_payload jwt with
   | Error e -> Error e
-  | Ok claims ->
-      let* email_top = opt_string claims "email" in
-      let* profile_email =
-        match J.get "https://api.openai.com/profile" claims with
-        | None | Some J.Null -> Ok None
-        | Some ((J.Obj _) as profile) -> opt_string profile "email"
-        | Some _ -> Error "invalid type for field `profile`"
-      in
-      let email =
-        match email_top with Some _ as e -> e | None -> profile_email
-      in
-      (match J.get "https://api.openai.com/auth" claims with
-      | None | Some J.Null -> Ok { (empty_id_token_info jwt) with email }
-      | Some ((J.Obj _) as auth) ->
-          let* plan = opt_string auth "chatgpt_plan_type" in
-          let* user_id = opt_string auth "chatgpt_user_id" in
-          let* legacy_user_id = opt_string auth "user_id" in
-          let* account_id = opt_string auth "chatgpt_account_id" in
-          let* fedramp =
-            match J.get "chatgpt_account_is_fedramp" auth with
-            | None -> Ok false
-            | Some (J.Bool b) -> Ok b
-            | Some _ ->
-                Error "invalid type for field `chatgpt_account_is_fedramp`"
-          in
-          Ok
-            {
-              email;
-              raw_jwt = jwt;
-              chatgpt_plan_type = Option.map plan_type_of_raw plan;
-              chatgpt_user_id =
-                (match user_id with
-                | Some _ as u -> u
-                | None -> legacy_user_id);
-              chatgpt_account_id = account_id;
-              chatgpt_account_is_fedramp = fedramp;
-            }
-      | Some _ -> Error "invalid type for field `auth`")
+  | Ok claims -> (
+      match claims_fields claims with
+      | None -> Error "invalid type: expected struct IdClaims"
+      | Some fields -> (
+          match
+            claims_duplicate fields
+              [ "email"; "https://api.openai.com/profile";
+                "https://api.openai.com/auth" ]
+          with
+          | Some name -> Error ("duplicate field `" ^ name ^ "`")
+          | None ->
+              let* email_top = claims_opt_string fields "email" in
+              let* profile_email =
+                match
+                  List.assoc_opt "https://api.openai.com/profile" fields
+                with
+                | None | Some J.Null -> Ok None
+                | Some profile -> (
+                    match claims_fields profile with
+                    | None -> Error "invalid type for field `profile`"
+                    | Some pfields -> (
+                        match claims_duplicate pfields [ "email" ] with
+                        | Some name ->
+                            Error ("duplicate field `" ^ name ^ "`")
+                        | None -> claims_opt_string pfields "email"))
+              in
+              let email =
+                match email_top with
+                | Some _ as e -> e
+                | None -> profile_email
+              in
+              match List.assoc_opt "https://api.openai.com/auth" fields with
+              | None | Some J.Null ->
+                  Ok { (empty_id_token_info jwt) with email }
+              | Some auth -> (
+                  match claims_fields auth with
+                  | None -> Error "invalid type for field `auth`"
+                  | Some afields -> (
+                      match
+                        claims_duplicate afields
+                          [ "chatgpt_plan_type"; "chatgpt_user_id";
+                            "user_id"; "chatgpt_account_id";
+                            "chatgpt_account_is_fedramp" ]
+                      with
+                      | Some name -> Error ("duplicate field `" ^ name ^ "`")
+                      | None ->
+                          let* plan =
+                            claims_opt_string afields "chatgpt_plan_type"
+                          in
+                          let* user_id =
+                            claims_opt_string afields "chatgpt_user_id"
+                          in
+                          let* legacy_user_id =
+                            claims_opt_string afields "user_id"
+                          in
+                          let* account_id =
+                            claims_opt_string afields "chatgpt_account_id"
+                          in
+                          let* fedramp =
+                            match
+                              List.assoc_opt
+                                "chatgpt_account_is_fedramp" afields
+                            with
+                            | None -> Ok false
+                            | Some (J.Bool b) -> Ok b
+                            | Some _ ->
+                                Error
+                                  "invalid type for field \
+                                   `chatgpt_account_is_fedramp`"
+                          in
+                          Ok
+                            {
+                              email;
+                              raw_jwt = jwt;
+                              chatgpt_plan_type =
+                                Option.map plan_type_of_serde_raw plan;
+                              chatgpt_user_id =
+                                (match user_id with
+                                | Some _ as u -> u
+                                | None -> legacy_user_id);
+                              chatgpt_account_id = account_id;
+                              chatgpt_account_is_fedramp = fedramp;
+                            }))))
 
+(* StandardJwtClaims { #[serde(default)] exp: Option<i64> },
+   then DateTime::<Utc>::from_timestamp(exp, 0): an exp
+   outside the chrono DateTime range collapses to None, but
+   a present exp that is not an i64 is a decode error. *)
 let parse_jwt_expiration jwt =
   match decode_jwt_payload jwt with
   | Error e -> Error e
-  | Ok claims -> Ok (J.get_int64 "exp" claims)
+  | Ok claims -> (
+      match claims_fields claims with
+      | None -> Error "invalid type: expected struct StandardJwtClaims"
+      | Some fields -> (
+          match claims_duplicate fields [ "exp" ] with
+          | Some name -> Error ("duplicate field `" ^ name ^ "`")
+          | None -> (
+              match List.assoc_opt "exp" fields with
+              | None | Some J.Null -> Ok None
+              | Some (J.Num n) -> (
+                  match Int64.of_string_opt n with
+                  | None ->
+                      Error "invalid type: expected i64 for field `exp`"
+                  | Some exp ->
+                      if exp < -8334601228800L || exp > 8210266876799L
+                      then Ok None
+                      else Ok (Some exp))
+              | Some _ ->
+                  Error "invalid type: expected i64 for field `exp`")))
+
+(* AccountUserClaims: the auth field and both inner
+   Option<String> fields carry no #[serde(default)], so each
+   must be present (null is allowed).  An empty or untrimmed
+   account id is Ok(None) before the JWT is even split; the
+   JWT must have exactly three segments; the returned user
+   id must be non-empty and already trimmed (Rust Unicode
+   White_Space trim). *)
+let parse_chatgpt_account_user_id jwt account_id =
+  if account_id = "" || U.trim account_id <> account_id then Ok None
+  else if List.length (String.split_on_char '.' jwt) <> 3 then
+    Error "invalid ID token format"
+  else
+    let ( let* ) = Result.bind in
+    match decode_jwt_payload jwt with
+    | Error e -> Error e
+    | Ok claims -> (
+        match claims_fields claims with
+        | None -> Error "invalid type: expected struct AccountUserClaims"
+        | Some fields -> (
+            match
+              claims_duplicate fields [ "https://api.openai.com/auth" ]
+            with
+            | Some name -> Error ("duplicate field `" ^ name ^ "`")
+            | None -> (
+                match
+                  List.assoc_opt "https://api.openai.com/auth" fields
+                with
+                | None ->
+                    Error "missing field `https://api.openai.com/auth`"
+                | Some J.Null -> Ok None
+                | Some auth -> (
+                    match claims_fields auth with
+                    | None -> Error "invalid type for field `auth`"
+                    | Some afields -> (
+                        match
+                          claims_duplicate afields
+                            [ "chatgpt_account_user_id";
+                              "chatgpt_account_id" ]
+                        with
+                        | Some name ->
+                            Error ("duplicate field `" ^ name ^ "`")
+                        | None ->
+                            let* claimed_account =
+                              claims_req_opt_string afields
+                                "chatgpt_account_id"
+                            in
+                            let* user_id =
+                              claims_req_opt_string afields
+                                "chatgpt_account_user_id"
+                            in
+                            if claimed_account <> Some account_id then
+                              Ok None
+                            else
+                              Ok
+                                (match user_id with
+                                | Some id
+                                  when id <> "" && U.trim id = id ->
+                                    Some id
+                                | _ -> None))))))
 
 let id_token_plan_display info =
   Option.map

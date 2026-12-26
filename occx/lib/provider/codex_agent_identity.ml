@@ -395,9 +395,17 @@ let register_agent_identity ~send ~authapi_base_url ~access_token
       else
         match J.of_string resp.T.body with
         | Ok j -> (
-            match J.get_string "agent_runtime_id" j with
-            | Some id -> Ok id
-            | None ->
+            (* RegisterAgentResponse serde: one required String;
+               a duplicated known field is a decode error. *)
+            let occurrences =
+              match j with
+              | J.Obj fields ->
+                  List.filter (fun (k, _) -> k = "agent_runtime_id") fields
+              | _ -> []
+            in
+            match occurrences with
+            | [ (_, J.Str id) ] -> Ok id
+            | _ ->
                 Error (Printf.sprintf "failed to parse agent identity response from %s" url))
         | Error _ ->
             Error (Printf.sprintf "failed to parse agent identity response from %s" url)
@@ -418,19 +426,32 @@ type jwt_claims = {
   chatgpt_account_is_fedramp : bool;
 }
 
+(* usize (u64 on this platform): "-0" is zero; fractions,
+   exponents, negatives and above-u64 spellings fail.
+   Values above Int64.max_int saturate instead of failing,
+   since the only comparisons are against the current time
+   (registered, round 80). *)
 let usize_of_json j name =
   match J.get name j with
+  | Some (J.Num "-0") -> Some 0L
   | Some (J.Num raw)
     when raw <> ""
-         && String.for_all (fun c -> c >= '0' && c <= '9') raw ->
-      Int64.of_string_opt raw
+         && String.for_all (fun c -> c >= '0' && c <= '9') raw -> (
+      match J.as_u64 (J.Num raw) with
+      | None -> None
+      | Some bits ->
+          if Int64.unsigned_compare bits Int64.max_int > 0 then
+            Some Int64.max_int
+          else Some bits)
   | _ -> None
 
 let claims_of_json j =
+  (* email: Option<String> without #[serde(default)] must be
+     present, though it may be null. *)
   let email_ok =
     match J.get "email" j with
-    | None | Some J.Null | Some (J.Str _) -> true
-    | Some _ -> false
+    | Some J.Null | Some (J.Str _) -> true
+    | None | Some _ -> false
   in
   let duplicate_known =
     match j with
@@ -485,23 +506,113 @@ let decode_jwt_payload jwt =
 
 type jwk = { kid : string; modulus_be : string; exponent_be : string }
 
+(* JwkSet serde decode (jsonwebtoken): keys is a required
+   Vec<Jwk>; every entry must be an object whose common
+   Option fields are correctly typed when present, whose alg
+   (when present) is a known Algorithm spelling, and whose
+   kty selects a well-formed parameter set (RSA n/e, EC
+   crv/x/y, oct k, OKP crv/x).  A malformed entry fails the
+   whole decode; it is never silently dropped.  Only RSA
+   entries with a kid and base64url-decodable n/e are carried
+   into the local list: kidless or non-RSA entries can never
+   be selected for RS256 verification, and an undecodable
+   n/e fails closed at selection time (registered residual:
+   upstream reports a key-build error there instead of
+   kid-not-trusted). *)
+let jwks_of_json_strict j =
+  let opt_string_ok fields name =
+    match List.assoc_opt name fields with
+    | None | Some J.Null | Some (J.Str _) -> true
+    | Some _ -> false
+  in
+  let opt_string_list_ok fields name =
+    match List.assoc_opt name fields with
+    | None | Some J.Null -> true
+    | Some (J.Arr xs) ->
+        List.for_all (function J.Str _ -> true | _ -> false) xs
+    | Some _ -> false
+  in
+  let req_string fields name =
+    match List.assoc_opt name fields with
+    | Some (J.Str v) -> Some v
+    | _ -> None
+  in
+  let entry key =
+    match key with
+    | J.Obj fields ->
+        let alg_ok =
+          match List.assoc_opt "alg" fields with
+          | None | Some J.Null -> true
+          | Some (J.Str alg) ->
+              List.mem alg
+                [ "HS256"; "HS384"; "HS512"; "ES256"; "ES384";
+                  "RS256"; "RS384"; "RS512"; "PS256"; "PS384";
+                  "PS512"; "EdDSA" ]
+          | Some _ -> false
+        in
+        let common_ok =
+          alg_ok
+          && List.for_all (opt_string_ok fields)
+               [ "kid"; "use"; "x5u"; "x5t"; "x5t#S256" ]
+          && opt_string_list_ok fields "key_ops"
+          && opt_string_list_ok fields "x5c"
+        in
+        if not common_ok then Error "failed to decode agent identity JWKS"
+        else (
+          match req_string fields "kty" with
+          | Some "RSA" -> (
+              match (req_string fields "n", req_string fields "e") with
+              | Some n, Some e -> (
+                  match
+                    ( req_string fields "kid", U.base64url_decode n,
+                      U.base64url_decode e )
+                  with
+                  | Some kid, Ok modulus_be, Ok exponent_be ->
+                      Ok (Some { kid; modulus_be; exponent_be })
+                  | _ -> Ok None)
+              | _ -> Error "failed to decode agent identity JWKS")
+          | Some "EC" ->
+              if
+                req_string fields "crv" <> None
+                && req_string fields "x" <> None
+                && req_string fields "y" <> None
+              then Ok None
+              else Error "failed to decode agent identity JWKS"
+          | Some "oct" ->
+              if req_string fields "k" <> None then Ok None
+              else Error "failed to decode agent identity JWKS"
+          | Some "OKP" ->
+              if
+                req_string fields "crv" <> None
+                && req_string fields "x" <> None
+              then Ok None
+              else Error "failed to decode agent identity JWKS"
+          | _ -> Error "failed to decode agent identity JWKS")
+    | _ -> Error "failed to decode agent identity JWKS"
+  in
+  match j with
+  | J.Obj fields -> (
+      let keys_fields =
+        List.filter (fun (k, _) -> k = "keys") fields
+      in
+      match keys_fields with
+      | [ (_, J.Arr keys) ] ->
+          let rec go acc = function
+            | [] -> Ok (List.rev acc)
+            | key :: rest -> (
+                match entry key with
+                | Error e -> Error e
+                | Ok None -> go acc rest
+                | Ok (Some jwk) -> go (jwk :: acc) rest)
+          in
+          go [] keys
+      | _ -> Error "failed to decode agent identity JWKS")
+  | _ -> Error "failed to decode agent identity JWKS"
+
+(* Shaping wrapper for census callers that only count keys;
+   the fetch path below uses the strict decode. *)
 let jwks_of_json j =
-  match J.get_list "keys" j with
-  | None -> []
-  | Some keys ->
-      List.filter_map
-        (fun key ->
-          match
-            ( J.get_string "kid" key, J.get_string "n" key,
-              J.get_string "e" key )
-          with
-          | Some kid, Some n, Some e -> (
-              match (U.base64url_decode n, U.base64url_decode e) with
-              | Ok modulus_be, Ok exponent_be ->
-                  Some { kid; modulus_be; exponent_be }
-              | _ -> None)
-          | _ -> None)
-        keys
+  match jwks_of_json_strict j with Ok keys -> keys | Error _ -> []
 
 let fetch_jwks ~send ~jwt_base_url =
   let url = agent_identity_jwks_url jwt_base_url in
@@ -512,7 +623,7 @@ let fetch_jwks ~send ~jwt_base_url =
         Error "agent identity JWKS endpoint returned an error"
       else
         match J.of_string resp.T.body with
-        | Ok j -> Ok (jwks_of_json j)
+        | Ok j -> jwks_of_json_strict j
         | Error _ -> Error "failed to decode agent identity JWKS"
 
 let decode_agent_identity_jwt ?(now = Int64.of_float (Unix.gettimeofday ())) jwt jwks =

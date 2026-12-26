@@ -441,51 +441,12 @@ let token_data_to_json = A.token_data_to_json
 let token_data_of_json = A.token_data_of_json
 let parse_chatgpt_jwt_claims = A.parse_chatgpt_jwt_claims
 
-(* parse_jwt_expiration: exp must be an i64 when present;
-   out-of-range timestamps collapse to None. *)
-let parse_jwt_expiration jwt =
-  match A.decode_jwt_payload jwt with
-  | Error e -> Error e
-  | Ok claims -> (
-      match J.get "exp" claims with
-      | None | Some J.Null -> Ok None
-      | Some (J.Num n) -> (
-          match Int64.of_string_opt n with
-          | None -> Error "invalid type: expected i64 for field `exp`"
-          | Some exp ->
-              (* DateTime::from_timestamp range *)
-              if exp < -62167219200L || exp > 253402300799L then Ok None
-              else Ok (Some exp))
-      | Some _ -> Error "invalid type: expected i64 for field `exp`")
+(* parse_jwt_expiration / parse_chatgpt_account_user_id:
+   canonical strict decode lives in Codex_auth (round 80);
+   this copy delegates so the two cannot drift fail-open. *)
+let parse_jwt_expiration = A.parse_jwt_expiration
 
-let parse_chatgpt_account_user_id jwt account_id =
-  if account_id = "" || U.trim account_id <> account_id then Ok None
-  else if List.length (String.split_on_char '.' jwt) <> 3 then
-    Error "invalid ID token format"
-  else
-    match A.decode_jwt_payload jwt with
-    | Error e -> Error e
-    | Ok claims -> (
-        match J.get "https://api.openai.com/auth" claims with
-        | None | Some J.Null -> Ok None
-        | Some auth ->
-            let strict_string name =
-              match J.get name auth with
-              | None | Some J.Null -> Ok None
-              | Some (J.Str s) -> Ok (Some s)
-              | Some _ ->
-                  Error
-                    (Printf.sprintf "invalid type for field `%s`" name)
-            in
-            let ( let* ) = Result.bind in
-            let* claimed_account = strict_string "chatgpt_account_id" in
-            if claimed_account <> Some account_id then Ok None
-            else
-              let* user_id = strict_string "chatgpt_account_user_id" in
-              Ok
-                (match user_id with
-                | Some id when id <> "" && U.trim id = id -> Some id
-                | _ -> None))
+let parse_chatgpt_account_user_id = A.parse_chatgpt_account_user_id
 
 (* ---------- revoke ---------- *)
 
