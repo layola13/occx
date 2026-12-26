@@ -35023,6 +35023,256 @@ for line in sys.stdin:
       && any82 "unknown field `bogus82`" verify_enroll_unknown
       && any82 "unknown field `bogus82`" verify_unknown_field));
 
+  (* deepening round 83 (dispatch round 82): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS);
+     thread/search(+stream) / getAuthStatus / account/read /
+     getConversationSummary / environment production arms
+     wired fail-closed with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_search_auth_environment_production_wiring_semantics
+   in
+   let contains83 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any83 needle lines = List.exists (contains83 needle) lines in
+   check "deepening83 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 9);
+   check "negative probe search/auth decode drops nothing"
+     ((match
+         M.search_of_params
+           (J.Object [ ("searchTerm", J.String "needle") ])
+       with
+       | Ok search ->
+           search.M.sort_key = "created_at"
+           && search.M.sort_direction = "desc"
+           && not search.M.archived
+           && not search.M.include_attached_threads
+       | Error _ -> false)
+      && M.search_page_size None = 25
+      && M.search_page_size (Some 0) = 1
+      && M.search_page_size (Some 500) = 100
+      && M.search_source_allowed None "vscode"
+      && not (M.search_source_allowed None "exec")
+      && M.search_source_allowed (Some []) "cli"
+      && M.search_source_allowed (Some [ "exec" ]) "exec"
+      && not (M.search_source_allowed (Some [ "exec" ]) "vscode")
+      && (match
+            M.parse_cursor
+              "2026-12-26T00:00:00.000Z|019b0000-0000-7000-8000-000000000001"
+          with
+          | Some anchor ->
+              M.after_cursor ~direction:"desc" anchor
+                (Int64.sub anchor.M.ts_ms 1000L, "x")
+              && not
+                   (M.after_cursor ~direction:"desc" anchor
+                      (anchor.M.ts_ms,
+                       "019b0000-0000-7000-8000-000000000001"))
+          | None -> false)
+      && M.parse_cursor "not-a-cursor" = None
+      && M.parse_cursor "2026-12-26T00:00:00.000Z|bogus" = None
+      && (match
+            M.conversation_summary_of_params
+              (J.Object
+                 [
+                   ("rolloutPath", J.String "/tmp/x.jsonl");
+                   ( "conversationId",
+                     J.String
+                       "019b0000-0000-7000-8000-000000000001" );
+                 ])
+          with
+          | Ok (M.Rollout_path "/tmp/x.jsonl") -> true
+          | _ -> false)
+      && (match
+            M.conversation_summary_of_params
+              (J.Object [ ("conversationId", J.String "bogus83") ])
+          with
+          | Error _ -> true
+          | Ok _ -> false));
+   let home83 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest83-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home83 0o755 with Unix.Unix_error _ -> ());
+   let session83 =
+     S.create_session { S.default_config with codex_home = home83 }
+   in
+   ignore
+     (feed session83
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest83","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session83 {|{"method":"initialized"}|});
+   let rpc83 id method_ params =
+     feed session83
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let start_named83 id name =
+     let started = rpc83 id "thread/start" {|{"cwd":"/tmp"}|} in
+     let tid =
+       List.fold_left
+         (fun found line ->
+           match J.find "result" (parse_exn line) with
+           | Some result -> (
+               match J.find "thread" result with
+               | Some thread ->
+                   Option.value (J.string_field "id" thread)
+                     ~default:found
+               | None -> found)
+           | None -> found)
+         "" started
+     in
+     ignore
+       (rpc83 (id + 100) "thread/name/set"
+          (Printf.sprintf {|{"threadId":"%s","name":"%s"}|} tid name));
+     tid
+   in
+   let tid83a = start_named83 2 "needle83 alpha" in
+   let tid83b = start_named83 3 "needle83 beta" in
+   check "deepening83 threads started" (tid83a <> "" && tid83b <> "");
+   let search_bad_archived =
+     rpc83 4 "thread/search"
+       {|{"searchTerm":"needle83","archived":"yes"}|}
+   in
+   let search_bad_direction =
+     rpc83 5 "thread/search"
+       {|{"searchTerm":"needle83","sortDirection":"bogus83"}|}
+   in
+   let search_bad_key =
+     rpc83 6 "thread/search"
+       {|{"searchTerm":"needle83","sortKey":"bogus83"}|}
+   in
+   let search_bad_limit =
+     rpc83 7 "thread/search" {|{"searchTerm":"needle83","limit":-1}|}
+   in
+   let search_frac_limit =
+     rpc83 8 "thread/search" {|{"searchTerm":"needle83","limit":1.5}|}
+   in
+   let search_bad_kinds =
+     rpc83 9 "thread/search"
+       {|{"searchTerm":"needle83","sourceKinds":["bogus83"]}|}
+   in
+   let search_null_attached =
+     rpc83 10 "thread/search"
+       {|{"searchTerm":"needle83","includeAttachedThreads":null}|}
+   in
+   check "negative probe thread/search strict decode"
+     (any83 "expected a boolean" search_bad_archived
+      && any83 "unknown variant `bogus83`" search_bad_direction
+      && any83 "unknown variant `bogus83`" search_bad_key
+      && any83 "expected u32" search_bad_limit
+      && any83 "expected u32" search_frac_limit
+      && any83 "unknown variant `bogus83`" search_bad_kinds
+      && any83 "expected a boolean" search_null_attached);
+   let search_bad_cursor =
+     rpc83 11 "thread/search"
+       {|{"searchTerm":"needle83","cursor":"bogus83"}|}
+   in
+   let stream_bad_cursor =
+     rpc83 12 "thread/search/stream"
+       {|{"searchTerm":"needle83","cursor":"bogus83"}|}
+   in
+   check "negative probe thread/search cursor validation"
+     (any83 "invalid cursor: bogus83" search_bad_cursor
+      && any83 "invalid cursor: bogus83" stream_bad_cursor
+      && any83 "-32602" stream_bad_cursor
+      && not (any83 "-32602" search_bad_cursor));
+   let search_exec_only =
+     rpc83 13 "thread/search"
+       {|{"searchTerm":"needle83","sourceKinds":["exec"]}|}
+   in
+   let search_page1 =
+     rpc83 14 "thread/search"
+       {|{"searchTerm":"needle83","limit":1,"sortDirection":"asc"}|}
+   in
+   let next_cursor83 =
+     List.fold_left
+       (fun found line ->
+         match J.find "result" (parse_exn line) with
+         | Some result ->
+             Option.value (J.string_field "nextCursor" result)
+               ~default:found
+         | None -> found)
+       "" search_page1
+   in
+   let search_page2 =
+     rpc83 15 "thread/search"
+       (Printf.sprintf
+          {|{"searchTerm":"needle83","limit":1,"sortDirection":"asc","cursor":"%s"}|}
+          next_cursor83)
+   in
+   check "thread/search sourceKinds filter and cursor paging"
+     (not (any83 tid83a search_exec_only)
+      && not (any83 tid83b search_exec_only)
+      && contains83 "|" next_cursor83
+      && (any83 tid83a search_page1 <> any83 tid83a search_page2)
+      && (any83 tid83b search_page1 <> any83 tid83b search_page2));
+   let auth_bad_include =
+     rpc83 16 "getAuthStatus" {|{"includeToken":"yes"}|}
+   in
+   let auth_bad_refresh =
+     rpc83 17 "getAuthStatus" {|{"refreshToken":"yes"}|}
+   in
+   let account_null_refresh =
+     rpc83 18 "account/read" {|{"refreshToken":null}|}
+   in
+   let account_bad_refresh =
+     rpc83 19 "account/read" {|{"refreshToken":"yes"}|}
+   in
+   let account_ok_refresh =
+     rpc83 20 "account/read" {|{"refreshToken":true}|}
+   in
+   check "negative probe auth refresh flags strict decode"
+     (any83 "expected a boolean" auth_bad_include
+      && any83 "expected a boolean" auth_bad_refresh
+      && any83 "expected a boolean" account_null_refresh
+      && any83 "expected a boolean" account_bad_refresh
+      && any83 "requiresOpenaiAuth" account_ok_refresh);
+   let summary_both =
+     rpc83 21 "getConversationSummary"
+       (Printf.sprintf
+          {|{"conversationId":"%s","rolloutPath":"/nonexistent83/x.jsonl"}|}
+          tid83a)
+   in
+   let summary_bad_id =
+     rpc83 22 "getConversationSummary"
+       {|{"conversationId":"bogus83"}|}
+   in
+   let summary_bad_path =
+     rpc83 23 "getConversationSummary" {|{"rolloutPath":42}|}
+   in
+   check "negative probe getConversationSummary untagged decode"
+     (any83 "thread not found" summary_both
+      && any83 "untagged enum GetConversationSummaryParams"
+           summary_bad_id
+      && any83 "untagged enum GetConversationSummaryParams"
+           summary_bad_path);
+   let env_bad_info =
+     rpc83 24 "environment/info" {|{"environmentId":42}|}
+   in
+   let env_bad_status =
+     rpc83 25 "environment/status" {|{"environmentId":42}|}
+   in
+   let env_bad_add =
+     rpc83 26 "environment/add"
+       {|{"environmentId":"env83","execServerUrl":42}|}
+   in
+   let env_status_after =
+     rpc83 27 "environment/status" {|{"environmentId":"env83"}|}
+   in
+   check "negative probe environment strict decode, no registration"
+     (any83 "expected a string" env_bad_info
+      && not (any83 "missing field" env_bad_info)
+      && any83 "expected a string" env_bad_status
+      && any83 "expected a string" env_bad_add
+      && any83 "unknown" env_status_after));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

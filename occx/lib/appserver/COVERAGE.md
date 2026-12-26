@@ -8460,3 +8460,59 @@ one unrelated sigterm check flaked once and passed on rerun);
   realtime list, userVerification closed params); full
   appserver selftest 1607 checks, 0 failures (dune -j 2,
   TMPDIR under ~/workspace/.tmp-cache/appserver82).
+
+## Deepening round 83 (appserver round82 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+...+83): re-scan
+  each arm on a native windows/macOS host, convert only
+  then.
+- Production wiring layer in
+  `codex_appserver_search_auth_environment_production_wiring_semantics.ml`:
+  the thread/search(+stream) / getAuthStatus / account/read /
+  getConversationSummary / environment arms answered
+  fail-open at decode.  Fixed in codex_processors.ml:
+  thread/search strict searchTerm/includeAttachedThreads/
+  currentAccountOnly (defaulted bools, null rejects)/cursor/
+  limit (u32, page clamp 1..=100 default 25)/sortKey
+  (created_at|updated_at|recency_at)/sortDirection/
+  sourceKinds (unknown variants reject; absent/empty means
+  interactive cli+vscode sources, explicit list filters
+  exactly)/archived, attached parent-owned threads hidden
+  unless includeAttachedThreads, cursor anchor validated
+  ("invalid cursor: {cursor}", -32602 only on stream) and
+  honored, nextCursor now the upstream "timestamp|threadId"
+  anchor and backwardsCursor follows sortKey/sortDirection
+  (+-1ms); getAuthStatus includeToken/refreshToken strict
+  Option<bool> (refreshToken no longer dropped);
+  account/read refreshToken defaulted-bool strict;
+  getConversationSummary untagged decode with RolloutPath
+  variant first and ThreadId validation (no-variant error
+  instead of missing-field); environment/add|info|status
+  required strings strict (wrong type is not missing, a
+  rejected add registers nothing).  Live ripgrep search,
+  account-scoped history, token refresh and executor
+  probing stay behind these decisions.  ococ overlap (no
+  app-server search/auth surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 9 new deepening83 checks incl. production and
+  negative probes (blocked registry, decode drops nothing,
+  search strict decode, cursor validation, sourceKinds +
+  cursor paging, auth refresh flags, conversation-summary
+  untagged, environment strict + no registration); full
+  appserver selftest 1616 checks, 0 failures (dune -j 2,
+  TMPDIR under ~/workspace/.tmp-cache/appserver83).

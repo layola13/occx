@@ -52,6 +52,8 @@ module Lifecycle_wiring =
   Codex_appserver_thread_lifecycle_list_settings_production_wiring_semantics
 module Turn_realtime_wiring =
   Codex_appserver_turn_realtime_verification_production_wiring_semantics
+module Search_auth_wiring =
+  Codex_appserver_search_auth_environment_production_wiring_semantics
 
 
 type command_session = {
@@ -5944,96 +5946,179 @@ let dispatch ctx id wire raw_params =
                         (J.Object [ ("result", J.String result) ])
                   | None -> invalid id "image is unavailable"))))
   | "thread/search" | "thread/search/stream" -> (
-      (* thread_search_response_inner (deepening63): required
-         searchTerm, trimmed and non-empty; streaming caps it
-         at 65_536 UTF-8 bytes (invalid_params); archived
-         defaults false, limit clamps to the page, sort
-         direction defaults desc.  Partial delivery and the
-         ripgrep child stay behind the decision core. *)
+      (* thread_search_response_inner (deepening63+83): strict
+         decode of every ThreadSearchParams field first, then
+         trimmed non-empty searchTerm, streaming 65_536-byte
+         cap (invalid_params), cursor anchor parse, page size
+         clamp 1..=100 default 25, sortKey/sortDirection,
+         sourceKinds filter (absent/empty = interactive
+         sources), attached threads hidden unless
+         includeAttachedThreads.  Partial delivery, ripgrep
+         and account-scoped history stay behind the decision
+         core. *)
       let streaming = wire = "thread/search/stream" in
-      let raw_term = Option.value (str_field params "searchTerm") ~default:"" in
-      match Live_runtime.search_term_error ~streaming raw_term with
-      | Some (-32602, message) -> invalid_params id message
-      | Some (_, message) -> invalid id message
-      | None ->
-          let query =
-            String.lowercase_ascii (String.trim raw_term)
-          in
-          let archived =
-            Option.value (bool_field params "archived") ~default:false
-          in
-          let sorted : Store.thread list =
-            Store.list_threads ctx.store ~archived
-            |> List.filter (fun thread ->
-                   let hay =
-                     String.lowercase_ascii
-                       (thread.Store.preview
-                       ^ " "
-                       ^ Option.value thread.Store.name ~default:"")
-                   in
-                   let rec contains i =
-                     i + String.length query <= String.length hay
-                     && (String.sub hay i (String.length query) = query
-                        || contains (i + 1))
-                   in
-                   contains 0)
-            |> List.sort (fun (a : Store.thread) (b : Store.thread) ->
-                   let by_created =
-                     compare a.Store.created_at b.Store.created_at
-                   in
-                   if str_field params "sortDirection" = Some "asc"
-                   then by_created
-                   else -by_created)
-          in
-          let limit =
-            match int_field params "limit" with
-            | Some value -> max 1 value
-            | None -> List.length sorted
-          in
-          let rec take n = function
-            | [] -> []
-            | _ when n <= 0 -> []
-            | x :: xs -> x :: take (n - 1) xs
-          in
-          let matches = take limit sorted in
-          let next_cursor =
-            if List.length sorted > List.length matches then
-              match List.rev matches with
-              | last :: _ -> J.String last.Store.id
-              | [] -> J.Null
-            else J.Null
-          in
-          (* ThreadSearchResult { thread, snippet } rows *)
-          ok id
-            (J.Object
-               [
-                 ( "data",
-                   J.Array
-                     (List.map
-                        (fun thread ->
-                          J.Object
-                            [
-                              ( "thread",
-                                Store.thread_json
-                                  ~cli_version:ctx.cli_version
-                                  ~include_turns:false thread );
-                              ("snippet", J.String thread.Store.preview);
-                            ])
-                        matches) );
-                 ("nextCursor", next_cursor);
-                 ( "backwardsCursor",
-                   match matches with
-                   | [] -> J.Null
-                   | first :: _ ->
-                       let ms = (first.Store.recency_at * 1000) - 1 in
-                       let y, mo, d, hh, mm, ss =
-                         Store.civil_of_epoch (ms / 1000)
-                       in
-                       J.String
-                         (Printf.sprintf
-                            "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ" y mo d
-                            hh mm ss (ms mod 1000)) );
-               ]))
+      match Search_auth_wiring.search_of_params params with
+      | Error message -> invalid id message
+      | Ok search -> (
+          match
+            Live_runtime.search_term_error ~streaming
+              search.Search_auth_wiring.search_term
+          with
+          | Some (-32602, message) -> invalid_params id message
+          | Some (_, message) -> invalid id message
+          | None -> (
+              let anchor =
+                match search.Search_auth_wiring.cursor with
+                | None -> Ok None
+                | Some token -> (
+                    match Search_auth_wiring.parse_cursor token with
+                    | Some anchor -> Ok (Some anchor)
+                    | None ->
+                        Error
+                          (Search_auth_wiring.cursor_error token))
+              in
+              match anchor with
+              | Error message ->
+                  (* store InvalidRequest maps to invalid_params
+                     only on the streaming delivery upstream *)
+                  if streaming then invalid_params id message
+                  else invalid id message
+              | Ok anchor ->
+                  let query =
+                    String.lowercase_ascii
+                      (String.trim
+                         search.Search_auth_wiring.search_term)
+                  in
+                  let sort_ts (thread : Store.thread) =
+                    match search.Search_auth_wiring.sort_key with
+                    | "updated_at" -> thread.Store.updated_at
+                    | "recency_at" -> thread.Store.recency_at
+                    | _ -> thread.Store.created_at
+                  in
+                  let sorted : Store.thread list =
+                    Store.list_threads ctx.store
+                      ~archived:search.Search_auth_wiring.archived
+                    |> List.filter (fun thread ->
+                           (search
+                              .Search_auth_wiring
+                               .include_attached_threads
+                           || thread.Store.parent_thread_id = None)
+                           && Search_auth_wiring
+                              .search_source_allowed
+                                search.Search_auth_wiring
+                                  .source_kinds
+                                (Store.source_kind_of thread)
+                           &&
+                           let hay =
+                             String.lowercase_ascii
+                               (thread.Store.preview
+                               ^ " "
+                               ^ Option.value thread.Store.name
+                                   ~default:"")
+                           in
+                           let rec contains i =
+                             i + String.length query
+                             <= String.length hay
+                             && (String.sub hay i
+                                   (String.length query)
+                                 = query
+                                || contains (i + 1))
+                           in
+                           contains 0)
+                    |> List.filter (fun thread ->
+                           match anchor with
+                           | None -> true
+                           | Some anchor ->
+                               Search_auth_wiring.after_cursor
+                                 ~direction:
+                                   search.Search_auth_wiring
+                                     .sort_direction
+                                 anchor
+                                 ( Int64.mul
+                                     (Int64.of_int (sort_ts thread))
+                                     1000L,
+                                   thread.Store.id ))
+                    |> List.sort
+                         (fun (a : Store.thread) (b : Store.thread) ->
+                           let by_ts =
+                             compare (sort_ts a) (sort_ts b)
+                           in
+                           let by_row =
+                             if by_ts <> 0 then by_ts
+                             else
+                               String.compare a.Store.id b.Store.id
+                           in
+                           if
+                             search.Search_auth_wiring
+                               .sort_direction
+                             = "asc"
+                           then by_row
+                           else -by_row)
+                  in
+                  let limit =
+                    Search_auth_wiring.search_page_size
+                      search.Search_auth_wiring.limit
+                  in
+                  let rec take n = function
+                    | [] -> []
+                    | _ when n <= 0 -> []
+                    | x :: xs -> x :: take (n - 1) xs
+                  in
+                  let matches = take limit sorted in
+                  let rfc3339_ms ms =
+                    let seconds = ms / 1000 in
+                    let y, mo, d, hh, mm, ss =
+                      Store.civil_of_epoch seconds
+                    in
+                    Printf.sprintf
+                      "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ" y mo d hh
+                      mm ss (ms mod 1000)
+                  in
+                  let next_cursor =
+                    if List.length sorted > List.length matches then
+                      match List.rev matches with
+                      | last :: _ ->
+                          J.String
+                            (rfc3339_ms (sort_ts last * 1000)
+                            ^ "|" ^ last.Store.id)
+                      | [] -> J.Null
+                    else J.Null
+                  in
+                  (* ThreadSearchResult { thread, snippet } rows *)
+                  ok id
+                    (J.Object
+                       [
+                         ( "data",
+                           J.Array
+                             (List.map
+                                (fun thread ->
+                                  J.Object
+                                    [
+                                      ( "thread",
+                                        Store.thread_json
+                                          ~cli_version:
+                                            ctx.cli_version
+                                          ~include_turns:false thread );
+                                      ( "snippet",
+                                        J.String thread.Store.preview );
+                                    ])
+                                matches) );
+                         ("nextCursor", next_cursor);
+                         ( "backwardsCursor",
+                           match matches with
+                           | [] -> J.Null
+                           | first :: _ ->
+                               let ms =
+                                 (sort_ts first * 1000)
+                                 + if
+                                     search.Search_auth_wiring
+                                       .sort_direction
+                                     = "asc"
+                                   then 1
+                                   else -1
+                               in
+                               J.String (rfc3339_ms ms) );
+                       ]))))
   | "thread/search/cancel" | "thread/search/stream/cancel" -> (
       (* ThreadSearchCancelParams (deepening73): requestId is
          a required RequestId (string or i64); cancelling an
@@ -8147,13 +8232,14 @@ let dispatch ctx id wire raw_params =
         | Some _ ->
             Some "invalid type for `skills`: expected an object"
       in
+      (* strict decode (deepening83): wrong-typed required
+         strings are not missing fields. *)
       match
-        ( str_field params "environmentId",
-          str_field params "execServerUrl" )
+        ( Search_auth_wiring.required_string params "environmentId",
+          Search_auth_wiring.required_string params "execServerUrl" )
       with
-      | None, _ -> invalid id "missing field `environmentId`"
-      | _, None -> invalid id "missing field `execServerUrl`"
-      | Some environment_id, Some exec_server_url -> (
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok environment_id, Ok exec_server_url -> (
           match
             ( optional_string "authBearerToken",
               optional_string "websocketRequestId" )
@@ -8199,13 +8285,15 @@ let dispatch ctx id wire raw_params =
          behind this decision; a remote cwd is executor-
          reported, so locally it answers null instead of a
          fabricated path). *)
-      match str_field params "environmentId" with
-      | None -> invalid id "missing field `environmentId`"
-      | Some env_id
+      match
+        Search_auth_wiring.required_string params "environmentId"
+      with
+      | Error message -> invalid id message
+      | Ok env_id
         when env_id <> "local"
              && not (Hashtbl.mem ctx.environments env_id) ->
           invalid id (Env_wiring.unknown_environment_error env_id)
-      | Some env_id ->
+      | Ok env_id ->
           ok id
             (J.Object
                [
@@ -8231,9 +8319,11 @@ let dispatch ctx id wire raw_params =
          unknown ids answer {status: unknown, error}, a
          registered remote that has not answered is pending,
          local is ready, error omitted unless unknown. *)
-      match str_field params "environmentId" with
-      | None -> invalid id "missing field `environmentId`"
-      | Some env_id ->
+      match
+        Search_auth_wiring.required_string params "environmentId"
+      with
+      | Error message -> invalid id message
+      | Ok env_id ->
           let status, error =
             Env_wiring.status_of
               ~known:(Hashtbl.mem ctx.environments env_id)
@@ -8305,59 +8395,76 @@ let dispatch ctx id wire raw_params =
                      ];
                  ] );
            ])
-  | "account/read" ->
-      (* requires_openai_auth comes from the active provider:
-         built-in openai true, custom providers default false
-         (model-provider-info).  The stored credential decides
-         the account (deepening62): apiKey login reports the
-         apiKey account, chatgpt/PAT reports a chatgpt account
-         with null email until whoami/claims are fetched. *)
-      let mode, _token = stored_auth ctx in
-      let account =
-        match mode with
-        | Some Account_mcp_runtime.Api_key ->
-            J.Object [ ("type", J.String "apiKey") ]
-        | Some
-            ( Account_mcp_runtime.Chatgpt
-            | Account_mcp_runtime.Personal_access_token ) ->
-            J.Object
-              [
-                ("type", J.String "chatgpt");
-                ("email", J.Null);
-                ("planType", J.String "free");
-                ("workspaceName", J.Null);
-              ]
-        | _ -> J.Null
-      in
-      ok id
-        (J.Object
-           [
-             ("account", account);
-             ("userId", J.Null);
-             ( "requiresOpenaiAuth",
-               J.Bool (ctx.default_model_provider = "openai") );
-             ("workspaceRouting", J.Null);
-           ])
+  | "account/read" -> (
+      (* strict decode (deepening83): refreshToken is a
+         defaulted bool; null/wrong type rejects instead of
+         silently skipping the requested refresh.  The live
+         refresh stays behind the auth backend. *)
+      match Search_auth_wiring.account_read_of_params params with
+      | Error message -> invalid id message
+      | Ok _refresh_token -> (
+          (* requires_openai_auth comes from the active provider:
+             built-in openai true, custom providers default false
+             (model-provider-info).  The stored credential decides
+             the account (deepening62): apiKey login reports the
+             apiKey account, chatgpt/PAT reports a chatgpt account
+             with null email until whoami/claims are fetched. *)
+          let mode, _token = stored_auth ctx in
+          let account =
+            match mode with
+            | Some Account_mcp_runtime.Api_key ->
+                J.Object [ ("type", J.String "apiKey") ]
+            | Some
+                ( Account_mcp_runtime.Chatgpt
+                | Account_mcp_runtime.Personal_access_token ) ->
+                J.Object
+                  [
+                    ("type", J.String "chatgpt");
+                    ("email", J.Null);
+                    ("planType", J.String "free");
+                    ("workspaceName", J.Null);
+                  ]
+            | _ -> J.Null
+          in
+          ok id
+            (J.Object
+               [
+                 ("account", account);
+                 ("userId", J.Null);
+                 ( "requiresOpenaiAuth",
+                   J.Bool (ctx.default_model_provider = "openai") );
+                 ("workspaceRouting", J.Null);
+               ])
+      ))
   | "account/logout" -> account_logout ctx id
-  | "getAuthStatus" ->
-      (* account_processor.rs get_auth_status_response
-         (deepening62): stored mode/token, includeToken gate,
-         host-owned modes never export. *)
-      let mode, token = stored_auth ctx in
-      let status =
-        Account_mcp_runtime.auth_status
-          ~requires_openai_auth:(ctx.default_model_provider = "openai")
-          ~mode ~token
-          ~include_token:(bool_field params "includeToken" = Some true)
-          ~permanent_refresh_failure:false
-      in
-      ok id
-        (J.Object
-           [
-             ("authMethod", J.opt_string status.method_wire);
-             ("authToken", J.opt_string status.token);
-             ("requiresOpenaiAuth", J.Bool status.requires_openai_auth);
-           ])
+  | "getAuthStatus" -> (
+      (* strict decode (deepening83): includeToken and
+         refreshToken are Option<bool>; a wrong-typed
+         includeToken no longer reads as false and
+         refreshToken is no longer dropped.  The live
+         refresh stays behind the auth backend. *)
+      match Search_auth_wiring.auth_status_of_params params with
+      | Error message -> invalid id message
+      | Ok (include_token, _refresh_token) -> (
+          (* account_processor.rs get_auth_status_response
+             (deepening62): stored mode/token, includeToken gate,
+             host-owned modes never export. *)
+          let mode, token = stored_auth ctx in
+          let status =
+            Account_mcp_runtime.auth_status
+              ~requires_openai_auth:(ctx.default_model_provider = "openai")
+              ~mode ~token
+              ~include_token:(include_token)
+              ~permanent_refresh_failure:false
+          in
+          ok id
+            (J.Object
+               [
+                 ("authMethod", J.opt_string status.method_wire);
+                 ("authToken", J.opt_string status.token);
+                 ("requiresOpenaiAuth", J.Bool status.requires_openai_auth);
+               ])
+      ))
   | "getConversationSummary" -> (
       (* GetConversationSummaryParams (protocol v1,
          deepening63): untagged conversationId | rolloutPath;
@@ -8396,16 +8503,19 @@ let dispatch ctx id wire raw_params =
                    ] );
              ])
       in
-      match
-        (str_field params "conversationId", str_field params "rolloutPath")
-      with
-      | Some conversation_id, _ -> (
+      (* strict untagged decode (deepening83): RolloutPath
+         variant first, conversationId must be a ThreadId;
+         wrong-typed fields match no variant instead of
+         reading as missing. *)
+      match Search_auth_wiring.conversation_summary_of_params params with
+      | Error message -> invalid id message
+      | Ok (Search_auth_wiring.Conversation_id conversation_id) -> (
           match Store.find ctx.store conversation_id with
           | Some thread ->
               summary_json thread
                 (Option.value thread.Store.rollout_path ~default:"")
           | None -> invalid id "thread not found")
-      | None, Some rollout_path ->
+      | Ok (Search_auth_wiring.Rollout_path rollout_path) ->
           let resolved =
             Live_runtime.resolve_rollout_path ~codex_home:ctx.codex_home
               ~rollout_path
@@ -8430,8 +8540,7 @@ let dispatch ctx id wire raw_params =
                candidates
            with
           | Some thread -> summary_json thread resolved
-          | None -> invalid id "thread not found")
-      | None, None -> invalid id "missing field `conversationId`")
+          | None -> invalid id "thread not found"))
   | "gitDiffToRemote" -> (
       (* git_processor.rs + git-utils git_diff_to_remote
          (deepening74): cwd is required; the closest sha on a

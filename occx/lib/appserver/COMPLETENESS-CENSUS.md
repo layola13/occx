@@ -1767,3 +1767,29 @@ unchanged 3,405 consistent / 14 blocked (0 conversions, 0
 real differences).  Live turn publication, compaction,
 realtime transport, native verification and native
 windows/macOS arms stay behind these decisions.
+Deepening round 83 (blocked-arm re-audit + thread/search /
+getAuthStatus / account/read / getConversationSummary /
+environment production wiring; appserver round82 dispatch):
+re-audited the 14 blocked entries per arm against upstream
+cfg provenance; all stay blocked (13 windows / 1 macOS),
+none fake-converted, rescan criteria unchanged in the
+verdict registry (basis deepening66+...+83).  Next wiring
+layer: the search/auth/environment arms in
+`codex_appserver_search_auth_environment_production_wiring_semantics.ml`
+-- thread/search(+stream) strict defaulted bools, u32 limit
+with 25/100 page clamp, sortKey/sortDirection/sourceKinds
+enums with interactive-source default and exact explicit
+filtering, attached threads hidden unless requested, cursor
+anchor validated and honored with timestamp|threadId
+nextCursor and sort-aware backwardsCursor; getAuthStatus
+includeToken/refreshToken and account/read refreshToken
+strict; getConversationSummary untagged RolloutPath-first
+with ThreadId validation; environment/add|info|status
+required strings strict with no registration on rejection.
+Wired fail-closed in codex_processors.ml with resident
+negative probes.  Generic-note modules stay 0, all 300
+inventory modules stay Partial, census verdicts unchanged
+3,405 consistent / 14 blocked (0 conversions, 0 real
+differences).  Live ripgrep search, account-scoped history,
+token refresh, executor probing and native windows/macOS
+arms stay behind these decisions.
