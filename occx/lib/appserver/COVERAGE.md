@@ -9233,3 +9233,59 @@ one unrelated sigterm check flaked once and passed on rerun);
   (13 windows / 1 macOS native arms, 0 conversions).
 - Selftest: 1704 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut8-appserver).
+
+## Unit-test transcription round 9 (feature-disabled gates)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms).  All 14 stay blocked,
+  none fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  request_processors/thread_goal_processor.rs (goals gate on
+  set/get/clear), request_processors/plugins.rs
+  (load_plugin_share_config_and_auth Plugins gate on every
+  plugin/share/* arm, PluginSharing gate on
+  save/updateTargets/checkout only),
+  external_agent_migration/processor.rs (memory import
+  disabled gate before empty-selection, config load failure
+  resolves include_memory false), features/src/lib.rs
+  (goals/plugins/plugin_sharing/
+  external_agent_memory_import Stable, default on) and
+  error_code.rs (invalid_request -32600) into
+  `codex_appserver_unit_feature_disabled_gate_semantics.ml`.
+  Lion four-class: pure semantic = gate tables, wording,
+  guard order, resolution precedence (requirement > explicit
+  config > runtime enablement > default); mock IO =
+  in-process session probes; blocked = live remote share
+  service / goal runtime / migration execution behind an
+  enabled gate and the 14 native census arms;
+  implementation detail = config load error wording on the
+  goal/plugin-share arms.
+- Frozen first: 8 new checks, 2 passed pre-fix (blocked
+  registry + pure gate tables), 6 production failures
+  clustered fail-open: every gate assumed its Stable
+  default, so [features] goals/plugin_sharing/plugins/
+  external_agent_memory_import = false changed nothing --
+  goal set/get/clear executed, share save/update/checkout
+  reached id-shape/auth errors, share list/delete ignored
+  plugins=false, and a selected MEMORY import succeeded
+  (also under a malformed config.toml).  Fixed fail-closed
+  with upstream guard order: strict decode, feature gate,
+  then thread-id parse / remote-id shape / memory
+  selection; list/delete stop at the Plugins gate
+  ("plugin sharing is not enabled"), save/update/checkout
+  then hit PluginSharing ("plugin sharing is disabled");
+  feature resolution is supplied by codex_processors
+  (requirement > explicit config > runtime enablement >
+  default, the experimentalFeature/list precedence) into
+  the account/marketplace env, and a malformed config.toml
+  disables memory import while non-memory items still
+  import.  Remaining: goal gate reads the fresh user config
+  like the memories arm (upstream startup-config snapshot
+  supply), plugin-share config load error wording stays
+  behind the config supply; ococ overlap registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1712 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut9-appserver).

@@ -72,6 +72,8 @@ module Unit_mcp_wiring =
   Codex_appserver_unit_mcp_tool_call_decode_semantics
 module Settings_value_wiring =
   Codex_appserver_unit_settings_value_semantics
+module Feature_gate_wiring =
+  Codex_appserver_unit_feature_disabled_gate_semantics
 
 
 type command_session = {
@@ -319,6 +321,23 @@ let requirement_feature_fields ctx =
       match Config_origins.parse_toml text with
       | Ok value -> explicit_feature_fields value
       | Error _ -> [])
+
+(* Feature gate resolution (unit round 9): managed
+   requirement, else explicit user config, else runtime
+   enablement, else the spec default -- the precedence
+   experimentalFeature/list already reports, now also
+   enforced fail-closed by the goal / plugin-share /
+   memory-import arms instead of assuming defaults. *)
+let feature_enabled ctx key =
+  Feature_gate_wiring.effective_feature_enabled
+    ~requirement:
+      (explicit_feature_value (requirement_feature_fields ctx) key)
+    ~explicit_config:
+      (explicit_feature_value
+         (explicit_feature_fields (user_config_json ctx))
+         key)
+    ~runtime_enablement:(Hashtbl.find_opt ctx.experimental key)
+    ~default_enabled:(Feature_gate_wiring.feature_default_enabled key)
 
 (* Managed requirements projection for configRequirements/read
    (config_processor.rs + protocol v2/config.rs): application,
@@ -3807,6 +3826,15 @@ let dispatch ctx id wire raw_params =
       match Queue_goal_wiring.goal_set_of_params params with
       | Error message -> invalid id message
       | Ok input -> (
+          (* thread_goal_set_inner: Feature::Goals gate after
+             decode, before parse_thread_id (unit round 9) *)
+          match
+            Feature_gate_wiring.goal_gate_error
+              ~goals_enabled:(feature_enabled ctx "goals")
+              "thread/goal/set"
+          with
+          | Some message -> invalid id message
+          | None -> (
           match
             thread_id_parse_error
               input.Queue_goal_wiring.goal_thread_id
@@ -3936,14 +3964,27 @@ let dispatch ctx id wire raw_params =
                                       ( "goal",
                                         Store.goal_json thread.Store.id
                                           goal );
-                                    ])))))))
+                                    ]))))))))
   | "thread/goal/get" -> (
       (* strict decode (deepening88): threadId required String
          before load, as goal/clear already decoded; a
-         wrong-typed id is not "missing field". *)
+         wrong-typed id is not "missing field".  Feature::Goals
+         gate after decode, before id parse/load (unit
+         round 9), so the raw id is checked here instead of
+         inside with_thread. *)
       match Queue_goal_wiring.required_string params "threadId" with
       | Error message -> invalid id message
-      | Ok _thread_id ->
+      | Ok thread_id -> (
+          match
+            Feature_gate_wiring.goal_gate_error
+              ~goals_enabled:(feature_enabled ctx "goals")
+              "thread/goal/get"
+          with
+          | Some message -> invalid id message
+          | None -> (
+              match thread_id_parse_error thread_id with
+              | Some message -> invalid id message
+              | None ->
       with_thread ctx id params (fun thread ->
           if thread.Store.ephemeral then
             invalid id (ephemeral_goal_error thread)
@@ -3955,11 +3996,20 @@ let dispatch ctx id wire raw_params =
                    match thread.Store.goal with
                    | Some goal -> Store.goal_json thread.Store.id goal
                    | None -> J.Null );
-               ])))
+               ])))))
   | "thread/goal/clear" -> (
       match Queue_goal_wiring.goal_clear_of_params params with
       | Error message -> invalid id message
       | Ok thread_id -> (
+          (* thread_goal_clear_inner: Feature::Goals gate after
+             decode, before parse_thread_id (unit round 9) *)
+          match
+            Feature_gate_wiring.goal_gate_error
+              ~goals_enabled:(feature_enabled ctx "goals")
+              "thread/goal/clear"
+          with
+          | Some message -> invalid id message
+          | None -> (
           match thread_id_parse_error thread_id with
           | Some message -> invalid id message
           | None -> (
@@ -3980,7 +4030,7 @@ let dispatch ctx id wire raw_params =
                   ctx.notify "thread/goal/cleared"
                     (J.Object
                        [ ("threadId", J.String thread.Store.id) ])
-                else [])))
+                else []))))
   | "thread/queue/add" | "thread/queue/list"
   | "thread/queue/update" | "thread/queue/delete"
   | "thread/queue/reorder" | "thread/queue/start" -> (
@@ -9336,6 +9386,7 @@ let dispatch ctx id wire raw_params =
           cli_version = ctx.cli_version;
           thread_exists =
             (fun thread_id -> Option.is_some (Store.find ctx.store thread_id));
+          feature_enabled = feature_enabled ctx;
           mcp_servers =
             List.map
               (fun (name, (config : Mcp.mcp_server_config)) ->

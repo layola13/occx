@@ -63,6 +63,8 @@ module Turn_realtime_wiring =
   Codex_appserver_turn_realtime_verification_production_wiring_semantics
 module Login_decode_wiring =
   Codex_appserver_account_login_decode_production_wiring_semantics
+module Feature_gate_wiring =
+  Codex_appserver_unit_feature_disabled_gate_semantics
 
 (* ---------- shared helpers ---------- *)
 
@@ -1074,6 +1076,11 @@ type env = {
   cwd : string;
   cli_version : string;
   thread_exists : string -> bool;
+  (* Effective feature resolution supplied by codex_processors
+     (requirement > explicit config > runtime enablement >
+     spec default); unit round 9 gates read it instead of
+     assuming the Stable defaults. *)
+  feature_enabled : string -> bool;
   (* (name, is_http, enabled) for configured MCP servers *)
   mcp_servers : (string * bool * bool) list;
 }
@@ -1949,6 +1956,31 @@ let feedback_upload env state params =
         end
 
 
+(* Feature-disabled gates (unit round 9): plugin/share/* arms
+   stop at Feature::Plugins ("is not enabled", every arm)
+   then Feature::PluginSharing ("is disabled", save /
+   updateTargets / checkout only), after strict decode and
+   before the remote-id shape check; external memory import
+   stops at Feature::ExternalAgentMemoryImport before the
+   empty-selection check, and a malformed config.toml
+   resolves include_memory to false (upstream config load
+   failure in memory_import_settings). *)
+let share_gate_error env method_ =
+  Feature_gate_wiring.share_gate_error
+    ~plugins_enabled:(env.feature_enabled "plugins")
+    ~plugin_sharing_enabled:(env.feature_enabled "plugin_sharing")
+    method_
+
+let memory_import_enabled env =
+  match read_file_opt (Filename.concat env.codex_home "config.toml") with
+  | Some text -> (
+      match
+        Codex_appserver_config_origins.parse_toml text
+      with
+      | Error _ -> false
+      | Ok _ -> env.feature_enabled "external_agent_memory_import")
+  | None -> env.feature_enabled "external_agent_memory_import"
+
 let handled_wires =
   [
     "userVerification/status"; "userVerification/enroll";
@@ -2198,15 +2230,23 @@ let dispatch env state wire params : dispatch_result =
                      marketplace %s"
                     remote_marketplace_name)))
   | "plugin/share/save" -> (
-      (* plugins.rs plugin_share_save_response order: Plugins and
-         PluginSharing features both default on, so the gates
-         pass; then remote-id shape, access-policy-only-on-create,
+      (* plugins.rs plugin_share_save_response order: strict
+         decode, Plugins gate ("is not enabled"),
+         PluginSharing gate ("is disabled", unit round 9),
+         then remote-id shape, access-policy-only-on-create,
          LISTED, workspace targets; a valid request reaches the
          remote share service, which needs ChatGPT auth. *)
       (* strict decode first (deepening79): required absolute
          pluginPath, discoverability enum, share target shapes *)
       match Catalog_wiring.share_save_of_params params with
       | Error message -> no_notify (invalid message)
+      | Ok _decoded when share_gate_error env "plugin/share/save" <> None
+        ->
+          no_notify
+            (invalid
+               (Option.value
+                  (share_gate_error env "plugin/share/save")
+                  ~default:""))
       | Ok decoded ->
       let discoverability = decoded.Catalog_wiring.discoverability in
       let has_share_targets =
@@ -2251,10 +2291,18 @@ let dispatch env state wire params : dispatch_result =
              "save remote plugin share: chatgpt authentication required \
               for remote plugin catalog"))
   | "plugin/share/updateTargets" -> (
-      (* plugins.rs plugin_share_update_targets_response: remote
+      (* plugins.rs plugin_share_update_targets_response:
+         Plugins + PluginSharing gates (unit round 9), remote
          id shape, then workspace targets, then remote service. *)
       match Catalog_wiring.share_update_targets_of_params params with
       | Error message -> no_notify (invalid message)
+      | Ok _
+        when share_gate_error env "plugin/share/updateTargets" <> None ->
+          no_notify
+            (invalid
+               (Option.value
+                  (share_gate_error env "plugin/share/updateTargets")
+                  ~default:""))
       | Ok (id, _discoverability, targets)
         when Codex_appserver_plugin_app_catalog_sync_semantics
              .valid_remote_plugin_id id ->
@@ -2270,8 +2318,17 @@ let dispatch env state wire params : dispatch_result =
                   authentication required for remote plugin catalog")
       | _ -> no_notify (invalid "invalid remote plugin id"))
   | "plugin/share/checkout" -> (
+      (* Plugins + PluginSharing gates before id shape
+         (unit round 9) *)
       match Catalog_wiring.share_remote_id_of_params params with
       | Error message -> no_notify (invalid message)
+      | Ok _
+        when share_gate_error env "plugin/share/checkout" <> None ->
+          no_notify
+            (invalid
+               (Option.value
+                  (share_gate_error env "plugin/share/checkout")
+                  ~default:""))
       | Ok id
         when Codex_appserver_plugin_app_catalog_sync_semantics
              .valid_remote_plugin_id id ->
@@ -2281,10 +2338,17 @@ let dispatch env state wire params : dispatch_result =
                 for remote plugin catalog")
       | _ -> no_notify (invalid "invalid remote plugin id"))
   | "plugin/share/delete" -> (
-      (* delete gates only on Feature::Plugins (default on), not
-         PluginSharing. *)
+      (* delete gates only on Feature::Plugins, not
+         PluginSharing (unit round 9). *)
       match Catalog_wiring.share_remote_id_of_params params with
       | Error message -> no_notify (invalid message)
+      | Ok _
+        when share_gate_error env "plugin/share/delete" <> None ->
+          no_notify
+            (invalid
+               (Option.value
+                  (share_gate_error env "plugin/share/delete")
+                  ~default:""))
       | Ok id
         when Codex_appserver_plugin_app_catalog_sync_semantics
              .valid_remote_plugin_id id ->
@@ -2293,11 +2357,16 @@ let dispatch env state wire params : dispatch_result =
                "delete remote plugin share: chatgpt authentication \
                 required for remote plugin catalog")
       | _ -> no_notify (invalid "invalid remote plugin id"))
-  | "plugin/share/list" ->
-      no_notify
-        (invalid
-           "list remote plugin shares: chatgpt authentication required \
-            for remote plugin catalog")
+  | "plugin/share/list" -> (
+      (* list gates only on Feature::Plugins, not
+         PluginSharing (unit round 9) *)
+      match share_gate_error env "plugin/share/list" with
+      | Some message -> no_notify (invalid message)
+      | None ->
+          no_notify
+            (invalid
+               "list remote plugin shares: chatgpt authentication \
+                required for remote plugin catalog"))
   | "app/read" -> (
       (* apps.rs AppsReadParams: at most 100 ids, dedupe keeping
          first-request order; unknown ids land in missingAppIds.
@@ -2933,13 +3002,37 @@ let dispatch env state wire params : dispatch_result =
       (* strict decode (deepening79): migrationItems required,
          itemType enum + details shapes; a rejected import
          writes no history and sends no completion.  A MEMORY
-         item with no selected memory is rejected verbatim. *)
+         item while external_agent_memory_import is disabled
+         rejects verbatim before the empty-selection check
+         (unit round 9). *)
       match Catalog_wiring.external_import_of_params params with
       | Error message -> no_notify (invalid message)
       | Ok (items, provider_id) ->
-      if Catalog_wiring.memory_without_selection items then
+      if
+        Feature_gate_wiring.memory_import_gate_error
+          ~memory_import_enabled:(memory_import_enabled env)
+          ~has_memory_item:
+            (List.exists
+               (fun item ->
+                 J.string_field "itemType" item = Some "MEMORY")
+               items)
+          ~has_unselected_memory:
+            (Catalog_wiring.memory_without_selection items)
+        <> None
+      then
         no_notify
-          (invalid "memory import requires at least one selected memory")
+          (invalid
+             (Option.value
+                (Feature_gate_wiring.memory_import_gate_error
+                   ~memory_import_enabled:(memory_import_enabled env)
+                   ~has_memory_item:
+                     (List.exists
+                        (fun item ->
+                          J.string_field "itemType" item = Some "MEMORY")
+                        items)
+                   ~has_unselected_memory:
+                     (Catalog_wiring.memory_without_selection items))
+                ~default:""))
       else
         let import_id = fresh_login_id state in
         let record =

@@ -37885,6 +37885,274 @@ for line in sys.stdin:
       && any_ri {|"result":{}|} inject_file_ri
       && any_ri {|"result":{"turn"|} tool_data_ri));
 
+  (* unit-test round 9 (appserver): feature-disabled gates --
+     goals / plugin sharing / external memory import reject
+     fail-closed when [features] disables them, in upstream
+     guard order (decode, feature, id/selection); list/delete
+     share arms stop at the Plugins gate; enabled arms are
+     not over-blocked *)
+  (let module M =
+     Codex_appserver.Codex_appserver_unit_feature_disabled_gate_semantics
+   in
+   let contains_fg needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_fg needle lines = List.exists (contains_fg needle) lines in
+   check "unit feature-gate blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 5);
+   check
+     "unit feature-gate tables defaults precedence and guard order"
+     (M.invalid_request_error_code = -32600
+      && M.feature_default_enabled "goals"
+      && M.feature_default_enabled "plugins"
+      && M.feature_default_enabled "plugin_sharing"
+      && M.feature_default_enabled "external_agent_memory_import"
+      && M.goal_gate_error ~goals_enabled:false "thread/goal/set"
+         = Some M.goals_disabled_error
+      && M.goal_gate_error ~goals_enabled:true "thread/goal/set" = None
+      && M.goal_gate_error ~goals_enabled:false "thread/name/set" = None
+      && M.share_gate_error ~plugins_enabled:false
+           ~plugin_sharing_enabled:false "plugin/share/list"
+         = Some M.plugin_sharing_not_enabled_error
+      && M.share_gate_error ~plugins_enabled:true
+           ~plugin_sharing_enabled:false "plugin/share/save"
+         = Some M.plugin_sharing_disabled_error
+      && M.share_gate_error ~plugins_enabled:true
+           ~plugin_sharing_enabled:false "plugin/share/delete" = None
+      && M.memory_import_gate_error ~memory_import_enabled:false
+           ~has_memory_item:true ~has_unselected_memory:true
+         = Some M.memory_import_disabled_error
+      && M.memory_import_gate_error ~memory_import_enabled:true
+           ~has_memory_item:true ~has_unselected_memory:true
+         = Some M.memory_import_selection_error
+      && M.memory_import_gate_error ~memory_import_enabled:false
+           ~has_memory_item:false ~has_unselected_memory:false = None
+      && M.effective_feature_enabled ~requirement:(Some true)
+           ~explicit_config:(Some false) ~runtime_enablement:(Some false)
+           ~default_enabled:false
+      && not
+           (M.effective_feature_enabled ~requirement:None
+              ~explicit_config:(Some false)
+              ~runtime_enablement:(Some true) ~default_enabled:true)
+      && M.effective_feature_enabled ~requirement:None
+           ~explicit_config:None ~runtime_enablement:(Some true)
+           ~default_enabled:false);
+   let home_fg =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-fg-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_fg 0o755 with Unix.Unix_error _ -> ());
+   let write_fg name text =
+     let oc = open_out (Filename.concat home_fg name) in
+     output_string oc text;
+     close_out oc
+   in
+   let remove_fg name =
+     try Sys.remove (Filename.concat home_fg name) with _ -> ()
+   in
+   write_fg "config.toml"
+     "[features]\ngoals = false\nplugin_sharing = false\n\
+      external_agent_memory_import = false\n";
+   let session_fg =
+     S.create_session { S.default_config with codex_home = home_fg }
+   in
+   ignore
+     (feed session_fg
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-fg","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session_fg {|{"method":"initialized"}|});
+   let rpc_fg id method_ params =
+     feed session_fg
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let thread_id_fg lines =
+     let text = String.concat "\n" lines in
+     let marker = {|"thread":{"id":"|} in
+     let rec find i =
+       if i + String.length marker > String.length text then ""
+       else if String.sub text i (String.length marker) = marker then
+         let start = i + String.length marker in
+         let rec stop j =
+           if j >= String.length text || text.[j] = '"' then j
+           else stop (j + 1)
+         in
+         String.sub text start (stop start - start)
+       else find (i + 1)
+     in
+     find 0
+   in
+   let tid_fg =
+     thread_id_fg
+       (rpc_fg 10 "thread/start"
+          {|{"cwd":"/tmp","approvalPolicy":"untrusted","sandbox":"read-only"}|})
+   in
+   let goal_set_fg =
+     rpc_fg 11 "thread/goal/set"
+       (Printf.sprintf
+          {|{"threadId":"%s","objective":"should-not-land-fg"}|} tid_fg)
+   in
+   let goal_get_fg =
+     rpc_fg 12 "thread/goal/get"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_fg)
+   in
+   let goal_clear_fg =
+     rpc_fg 13 "thread/goal/clear"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_fg)
+   in
+   let goal_bad_id_fg =
+     rpc_fg 14 "thread/goal/get" {|{"threadId":"not-a-thread-id"}|}
+   in
+   let goal_bad_params_fg =
+     rpc_fg 15 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","objective":42}|} tid_fg)
+   in
+   check
+     "negative probe goals disabled set/get/clear, decode then gate then id"
+     (tid_fg <> ""
+      && any_fg {|"code":-32600|} goal_set_fg
+      && any_fg M.goals_disabled_error goal_set_fg
+      && any_fg M.goals_disabled_error goal_get_fg
+      && any_fg M.goals_disabled_error goal_clear_fg
+      && any_fg M.goals_disabled_error goal_bad_id_fg
+      && not (any_fg M.goals_disabled_error goal_bad_params_fg)
+      && not (any_fg {|"result"|} goal_set_fg));
+   let share_save_fg =
+     rpc_fg 20 "plugin/share/save"
+       {|{"pluginPath":"/tmp/demo","remotePluginId":"!!bad!!","discoverability":"LISTED"}|}
+   in
+   let share_update_fg =
+     rpc_fg 21 "plugin/share/updateTargets"
+       {|{"remotePluginId":"!!bad!!","discoverability":"UNLISTED","shareTargets":[]}|}
+   in
+   let share_checkout_fg =
+     rpc_fg 22 "plugin/share/checkout" {|{"remotePluginId":"!!bad!!"}|}
+   in
+   let share_list_fg = rpc_fg 23 "plugin/share/list" {|{}|} in
+   let share_delete_fg =
+     rpc_fg 24 "plugin/share/delete"
+       {|{"remotePluginId":"plugin_abc123"}|}
+   in
+   check
+     "negative probe plugin_sharing disabled save/update/checkout, list/delete pass gate"
+     (any_fg {|"code":-32600|} share_save_fg
+      && any_fg M.plugin_sharing_disabled_error share_save_fg
+      && any_fg M.plugin_sharing_disabled_error share_update_fg
+      && any_fg M.plugin_sharing_disabled_error share_checkout_fg
+      && not (any_fg "invalid remote plugin id" share_save_fg)
+      && any_fg "list remote plugin shares" share_list_fg
+      && not (any_fg M.plugin_sharing_disabled_error share_list_fg)
+      && any_fg "delete remote plugin share" share_delete_fg
+      && not (any_fg M.plugin_sharing_disabled_error share_delete_fg));
+   let import_memory_fg =
+     rpc_fg 30 "externalAgentConfig/import"
+       {|{"migrationItems":[{"itemType":"MEMORY","description":"Import memory","cwd":null,"details":{"memory":["note-fg"]}}]}|}
+   in
+   let import_empty_fg =
+     rpc_fg 31 "externalAgentConfig/import"
+       {|{"migrationItems":[{"itemType":"MEMORY","description":"Import memory","cwd":null,"details":{"memory":[]}}]}|}
+   in
+   let import_config_fg =
+     rpc_fg 32 "externalAgentConfig/import"
+       {|{"migrationItems":[{"itemType":"CONFIG","description":"Import config","cwd":null,"details":null}]}|}
+   in
+   check
+     "negative probe memory import disabled beats selection, config item passes"
+     (any_fg {|"code":-32600|} import_memory_fg
+      && any_fg M.memory_import_disabled_error import_memory_fg
+      && any_fg M.memory_import_disabled_error import_empty_fg
+      && not (any_fg M.memory_import_selection_error import_empty_fg)
+      && any_fg {|"importId"|} import_config_fg);
+   (* Plugins feature off: every share arm stops at the
+      load_plugin_share_config_and_auth wording, list/delete
+      included, before the remote-id shape check *)
+   write_fg "config.toml" "[features]\nplugins = false\n";
+   let share_save_plugins_fg =
+     rpc_fg 40 "plugin/share/save"
+       {|{"pluginPath":"/tmp/demo","discoverability":"UNLISTED"}|}
+   in
+   let share_list_plugins_fg = rpc_fg 41 "plugin/share/list" {|{}|} in
+   let share_delete_plugins_fg =
+     rpc_fg 42 "plugin/share/delete" {|{"remotePluginId":"!!bad!!"}|}
+   in
+   let share_checkout_plugins_fg =
+     rpc_fg 43 "plugin/share/checkout"
+       {|{"remotePluginId":"plugin_abc123"}|}
+   in
+   check
+     "negative probe plugins disabled gates every share arm not-enabled"
+     (any_fg M.plugin_sharing_not_enabled_error share_save_plugins_fg
+      && any_fg M.plugin_sharing_not_enabled_error share_list_plugins_fg
+      && any_fg M.plugin_sharing_not_enabled_error
+           share_delete_plugins_fg
+      && any_fg M.plugin_sharing_not_enabled_error
+           share_checkout_plugins_fg
+      && not
+           (any_fg "invalid remote plugin id" share_delete_plugins_fg));
+   (* managed requirement re-enables goals over explicit
+      config; runtime enablement does not *)
+   write_fg "config.toml" "[features]\ngoals = false\n";
+   write_fg "requirements.toml" "[features]\ngoals = true\n";
+   let goal_set_req_fg =
+     rpc_fg 50 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","objective":"real-fg"}|}
+          tid_fg)
+   in
+   remove_fg "requirements.toml";
+   ignore
+     (rpc_fg 51 "experimentalFeature/enablement/set"
+        {|{"enablement":{"goals":true}}|});
+   let goal_get_runtime_fg =
+     rpc_fg 52 "thread/goal/get"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_fg)
+   in
+   remove_fg "config.toml";
+   let goal_get_enabled_fg =
+     rpc_fg 53 "thread/goal/get"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_fg)
+   in
+   check
+     "unit feature-gate requirement wins, runtime loses to explicit, goal intact"
+     (any_fg {|"objective":"real-fg"|} goal_set_req_fg
+      && any_fg M.goals_disabled_error goal_get_runtime_fg
+      && any_fg {|"objective":"real-fg"|} goal_get_enabled_fg
+      && not (any_fg "should-not-land-fg" goal_get_enabled_fg));
+   (* malformed config resolves memory import to disabled
+      (upstream load failure), non-memory still imports *)
+   write_fg "config.toml" "[[[not toml\n";
+   let import_malformed_fg =
+     rpc_fg 60 "externalAgentConfig/import"
+       {|{"migrationItems":[{"itemType":"MEMORY","description":"Import memory","cwd":null,"details":{"memory":["note-fg"]}}]}|}
+   in
+   let import_config_malformed_fg =
+     rpc_fg 61 "externalAgentConfig/import"
+       {|{"migrationItems":[{"itemType":"CONFIG","description":"Import config","cwd":null,"details":null}]}|}
+   in
+   remove_fg "config.toml";
+   let import_enabled_fg =
+     rpc_fg 62 "externalAgentConfig/import"
+       {|{"migrationItems":[{"itemType":"MEMORY","description":"Import memory","cwd":null,"details":{"memory":["note-fg"]}}]}|}
+   in
+   let share_enabled_fg =
+     rpc_fg 63 "plugin/share/save"
+       {|{"pluginPath":"/tmp/demo","discoverability":"UNLISTED"}|}
+   in
+   check
+     "negative probe malformed config disables memory import, enabled arms pass"
+     (any_fg M.memory_import_disabled_error import_malformed_fg
+      && any_fg {|"importId"|} import_config_malformed_fg
+      && any_fg {|"importId"|} import_enabled_fg
+      && any_fg "save remote plugin share" share_enabled_fg
+      && not (any_fg M.plugin_sharing_disabled_error share_enabled_fg)
+      && not
+           (any_fg M.plugin_sharing_not_enabled_error share_enabled_fg)));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
