@@ -616,7 +616,8 @@
   codex_transcription_residual_streaming_markdown
   codex_transcription_residual_terminal_render
   codex_transcription_residual_transcript_history
-  codex_transcription_residual_registry))
+  codex_transcription_residual_registry
+  codex_clock_thread_link_hint_checks))
 
 (executable
  (name codex_tui_selftest)

@@ -5201,4 +5201,9 @@ let () =
     .path_additional_dirs_job_control_pin;
   check "path occurrence census registry pins"
     Codex_path_occurrence_census_registry.census_pins_hold;
+  List.iter
+    (fun (name, ok) -> check ("unit-test transcription " ^ name) ok)
+    Codex_clock_thread_link_hint_checks.all_checks;
+  check "unit-test transcription blocked registry"
+    (List.length Codex_clock_thread_link_hint_checks.blocked = 3);
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

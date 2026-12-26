@@ -132,3 +132,25 @@ let is_plain_text_key_event ev =
 
 (* has_ctrl_or_alt (non-Windows: AltGr never applies). *)
 let has_ctrl_or_alt (m : Codex_key.modifiers) = m.ctrl || m.alt
+
+(* key_hint.rs MODIFIER_LABELS under cfg(test)/macOS:
+   compact symbols, glued without '+', order ctrl shift
+   alt super.  The Linux labels above stay the runtime
+   surface; this is the transcribed test-cfg surface. *)
+let display_label_compact ev =
+  let ev =
+    if ev.code = Back_tab then
+      { code = Tab; modifiers = { ev.modifiers with shift = true } }
+    else ev
+  in
+  let m = ev.modifiers in
+  (if m.ctrl then "\xe2\x8c\x83" else "")
+  ^ (if m.shift then "\xe2\x87\xa7" else "")
+  ^ (if m.alt then "\xe2\x8c\xa5" else "")
+  ^ (if m.super_ then "\xe2\x8c\x98" else "")
+  ^ key_label ev.code
+
+let hint_label_compact = function
+  | Single ev -> display_label_compact ev
+  | Chord (a, b) ->
+      display_label_compact a ^ " " ^ display_label_compact b

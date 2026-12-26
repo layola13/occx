@@ -1380,6 +1380,35 @@ let thread_label_prefix = function
 
 let thread_link thread_id = "codex://threads/" ^ thread_id
 
+(* thread_links.rs thread_id: exact codex://threads/<id>
+   only; ThreadId::from_string (Uuid::parse_str) must
+   round-trip to the same string, so only the canonical
+   lowercase hyphenated UUID form is navigable -- extra
+   path/query/fragment, control bytes, braced/urn/uppercase
+   forms all reject. *)
+let thread_id_of_destination destination =
+  let prefix = "codex://threads/" in
+  let plen = String.length prefix in
+  if String.length destination <= plen
+     || String.sub destination 0 plen <> prefix
+  then None
+  else
+    let id =
+      String.sub destination plen (String.length destination - plen)
+    in
+    let is_hex c =
+      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+    in
+    let canonical =
+      String.length id = 36
+      && List.for_all
+           (fun i ->
+             if i = 8 || i = 13 || i = 18 || i = 23 then id.[i] = '-'
+             else is_hex id.[i])
+           (List.init 36 Fun.id)
+    in
+    if canonical then Some id else None
+
 (* ---- tool_output.rs ---- *)
 let tool_preview_lines = 3
 let max_preview_line_bytes = 16 * 1024
@@ -1415,22 +1444,33 @@ type turn_tip = { tip_line : string }
 (* ---- user_prompt.rs ---- *)
 let request_heading = "## My request for Codex:"
 
-(* Extract the request part after the IDE-context heading. *)
+(* user_prompt.rs extract_prompt_request_with_offset:
+   rsplit on the heading (last occurrence wins), request
+   trimmed, offset at first non-whitespace byte; no
+   heading returns the message untrimmed at 0. *)
 let extract_prompt_request message =
   let hl = String.length request_heading in
-  let rec find i =
-    if i + hl > String.length message then None
-    else if String.sub message i hl = request_heading then Some i
-    else find (i + 1)
+  let mlen = String.length message in
+  let rec find_last i acc =
+    if i + hl > mlen then acc
+    else if String.sub message i hl = request_heading then
+      find_last (i + 1) (Some i)
+    else find_last (i + 1) acc
   in
-  match find 0 with
+  match find_last 0 None with
   | None -> (message, 0)
   | Some i ->
       let start = i + hl in
-      let rest =
-        String.sub message start (String.length message - start)
+      let rest = String.sub message start (mlen - start) in
+      let rec leading j =
+        if j < String.length rest
+           && (match rest.[j] with
+               | ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c' -> true
+               | _ -> false)
+        then leading (j + 1)
+        else j
       in
-      (String.trim rest, start)
+      (String.trim rest, start + leading 0)
 
 (* ---- vim_search.rs ---- *)
 type search_direction = Direction_forward | Direction_backward
