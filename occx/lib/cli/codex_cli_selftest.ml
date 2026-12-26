@@ -3751,5 +3751,9 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit websocket auth probe: " ^ name) ok)
     (Codex_cli_unit_websocket_auth_probes.probes ());
+  List.iter
+    (fun (name, ok) ->
+      check ("unit execpolicy amend migration probe: " ^ name) ok)
+    (Codex_cli_unit_execpolicy_amend_migration_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

@@ -12615,3 +12615,84 @@ addresses no longer count as loopback.  selftest 3,453
 checks, 0 failures (dune -j 2, isolated build dir + TMPDIR
 under ~/workspace/.tmp-cache/ut18-cli).  ococ overlap: none
 found.  New-write share: 100%.
+
+## Unit-test surface expansion round 19: execpolicy adjacent series, amend + migration (2026-12-27)
+
+Cli denominator 447 re-verified closed (447/447, remaining 0,
+round 14), adjacent utils/cli 28/28 (round 15) and
+websocket-auth 14/14 (round 18), separate calibers, never
+mixed, no cross-track sum.  This round opens the next
+adjacent series the 447 never counted: execpolicy unit
+tests (flattened into the cli spec, previously only
+assertion-transcribed).  Adjacent denominator 38 (amend.rs
+6, sandbox_migration_tests.rs 1, tests/basic.rs 31).
+Pinned before: 0 executable.  This round pins +8
+executably in codex_cli_unit_execpolicy_amend_migration_
+probes (resident in selftest, 19 cases, negative
+neighbours pinned): the six amend cases (creates
+directories, no duplicate newline, inserts missing
+newline, network rule host lowercased, prefix+network,
+wildcard host rejected with the exact error and no
+directory created), the migration case (banned allow
+rules removed once, marker v1, post-migration rule kept),
+and basic.rs append_allow_prefix_rule_dedupes_existing_
+rule.  Neighbours: empty prefix rejected before any
+filesystem touch, serde_json token escaping (quote,
+backslash, newline, backspace, formfeed, other control,
+non-ASCII readable), CRLF dedupe, non-UTF8 policy fails
+closed unchanged, parent shapes (root MissingParent, bare
+filename parent "" create_dir failure, missing grandparent
+single-level create_dir failure, parent-as-file open
+ENOTDIR), advisory lock held by a child process delays
+append until release, normalize host differential table
+(bracketed IPv6 with/without port, numeric port dropped,
+non-numeric port and empty candidate kept verbatim,
+trailing dots, Unicode trim/whitespace, scheme/path/query/
+fragment, bad bracket/suffix, empty, wildcard), network
+guard order host then justification then decision
+(forbidden serialises deny, prompt-user rejected, protocol
+strings), strip strictness (JSON unicode escapes and
+in-pattern spacing count; trailing space, spaced decision,
+trailing comma, single quotes, missing comma, lone
+surrogate and extra justification argument all kept; CRLF
+and final-line banned removed; banned list case-folded),
+migration missing policy/home creates marker, unchanged
+policy not rewritten (mtime preserved), non-UTF8 policy
+errors with no marker, pre-existing marker directory
+gates everything, home-as-file ENOTDIR from try_exists
+before touching the policy.  Cumulative adjacent pinned:
+8 of 38; remaining 30 (basic.rs parser/engine cases).
+Lion classes: A pure host/line semantics; B real
+filesystem append/lock/migration; C/D none.  Skip count:
+0.  Registered seam difference: advisory locking uses
+Unix.lockf (POSIX fcntl) where upstream File::lock is
+flock; cross-process exclusion is pinned, same-process
+second-fd exclusion is not.
+Deviations found and fixed (fail-open first):
+(1) normalize_network_rule_host was a simplified
+lowercase/trim/trailing-dot stub that accepted wildcard,
+scheme, path and whitespace hosts -- a wildcard network
+allow rule would have been written verbatim.  It now
+implements upstream rule.rs 1:1 with the invalid-rule
+error prefix amend wraps.  (2) No real filesystem bodies
+existed: append and migration were plans/decisions only.
+Production now carries blocking_append_allow_prefix_rule,
+blocking_append_network_rule (parent required, single-
+level create_dir tolerating AlreadyExists, locked
+read/dedupe/newline-separation/append, non-UTF8 read
+fails closed) and prefix_rule_migration (marker gate,
+missing/unchanged policy untouched, re-read strip with
+truncate, create_dir_all home, temp-file + hard-link
+persist_noclobber marker).  (3) parse_json_string_list
+split on commas without unescaping, so a banned rule
+spelled with JSON escapes survived migration and invalid
+JSON shapes could match; it is now a strict serde
+Vec<String> parser (escapes, surrogate pairs, control
+and trailing-comma rejection).  (4) append dedupe split
+on newline keeping CR, missing CRLF duplicates; it now
+uses Rust lines semantics.  (5) json_escape rendered
+backspace/formfeed as unicode escapes instead of serde
+\b/\f.  selftest 3,472 checks, 0 failures (dune
+-j 2, isolated build dir + TMPDIR=~/workspace/.tmp-cache/
+cli-ut19).  ococ overlap: none found.  New-write share:
+100%.
