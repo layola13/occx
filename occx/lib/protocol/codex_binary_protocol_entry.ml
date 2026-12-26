@@ -2218,3 +2218,7 @@ let mcp_policy_gate_entry =
 let network_policy_absent_wire_gate_entry =
   Codex_network_policy_absent_wire_negative_probes
   .network_policy_absent_wire_gate
+
+(* Protocol-event unit-depth gate (unit-test round 3 wiring). *)
+let protocol_event_depth_gate_entry =
+  Codex_protocol_event_unit_depth_probes.protocol_event_depth_gate

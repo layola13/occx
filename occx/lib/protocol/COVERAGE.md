@@ -11916,3 +11916,59 @@ cases + 3 count pins; runs CPU-starved by concurrent
 tracks, /tmp filled by other tracks mid-round so
 scratch follows TMPDIR).  Remaining primary body
 occurrences 0 (unchanged).
+
+Unit-test surface round 3 (protocol line, denominator 399
+unchanged): assertion-depth re-verification of the largest
+remaining named cluster, protocol/src/protocol.rs (64
+cases).  Every upstream assertion was re-read against the
+Dec-24 byte-surface pins; the sub-assertions and adversarial
+variants they did not cover are transcribed in
+codex_protocol_event_unit_depth_probes.ml (20 checks, lion
+four-way: pure semantics 20, mock IO 0, blocked 0 in this
+cluster, implementation detail 1 -- misalignment Debug
+redaction pinned through its observable serialized form).
+Fail-open probes: forged granular approval flags
+(duplicate/wrong-typed/missing-required never widen
+approvals), forged review decisions (unknown variant,
+multi-key object, wrong-typed rejection), session-source
+restriction guessing (trim+case-fold then exact match only;
+suffixed names guess no product), sandbox-policy wire
+downgrades (unknown type/network spelling, relative
+writable root), misalignment details smuggled on the wire
+(dropped, never re-serialized), duplicate known fields on
+task_started/session-meta/turn-context/item_started wires,
+canonical+legacy dynamic_tools mixing, invalid base64
+chunk and unknown stream, unknown mcp-startup state/reason,
+unknown realtime voice/version (None, never a guessed
+default), preview precedence text>image>audio with empty
+lists previewing nothing, token-usage append accumulation.
+First run: 3,805 ok / 2 FAIL, both pins mis-stated against
+upstream production semantics, frozen and corrected to
+upstream (not weakened): restriction product trims before
+exact match, and unknown codex_error_info decodes as Other
+via serde(other) in codex_error_info.rs and still affects
+turn status.  One real production gap found and fixed:
+typed TokenUsageInfo::fill_to_context_window /
+full_context_window were registered Present_exact but only
+the residual JSON form existed; both now live in
+Codex_protocol_types with the upstream state transitions
+(total reset to window, last = clamped delta, reasoning
+flag cleared) and are pinned.  Wiring registry 16 points,
+every registered point has a caller, plus the
+protocol_event_depth_gate sub-path re-exported from the
+binary protocol entry.  ococ overlap registered only;
+nothing reused.  Remaining depth tail: 284 named cases
+(348 - 64), plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.
+
+Selftest (unit-test round 3): TMPDIR=
+~/workspace/.tmp-cache/protocol-unit3 dune build -j 2
+--build-dir ~/workspace/.tmp-cache/protocol-unit3/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then the
+exe under the same TMPDIR; full protocol selfcheck: 3,807
+ok, 0 FAIL, "all self-checks passed" (+24 over the 3,783
+pre-round total: 20 depth probes + 3 count pins + 1
+binary-entry gate; first run 3,805 ok / 2 FAIL as above,
+runs CPU-starved by concurrent tracks).  Remaining primary
+body occurrences 0 (unchanged).

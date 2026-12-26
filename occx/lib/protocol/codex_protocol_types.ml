@@ -386,6 +386,31 @@ let token_usage_info_new_or_append info last includes_reasoning model_context_wi
        | None -> base.model_context_window);
   }
 
+(* upstream TokenUsageInfo::fill_to_context_window: total is
+   reset to the window, last carries only the (clamped)
+   delta from the previous total, reasoning flag cleared. *)
+let token_usage_info_fill_to_context_window info context_window =
+  let previous_total = info.total_token_usage.total_tokens in
+  let delta = Int64.max 0L (Int64.sub context_window previous_total) in
+  {
+    total_token_usage =
+      { token_usage_default with total_tokens = context_window };
+    last_token_usage = { token_usage_default with total_tokens = delta };
+    last_usage_includes_reasoning = None;
+    model_context_window = Some context_window;
+  }
+
+(* upstream TokenUsageInfo::full_context_window *)
+let token_usage_info_full_context_window context_window =
+  token_usage_info_fill_to_context_window
+    {
+      total_token_usage = token_usage_default;
+      last_token_usage = token_usage_default;
+      last_usage_includes_reasoning = None;
+      model_context_window = Some context_window;
+    }
+    context_window
+
 type token_usage_record = {
   thread_id : Ids.Thread_id.t;
   turn_id : string;

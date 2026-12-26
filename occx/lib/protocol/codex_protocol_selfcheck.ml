@@ -4116,6 +4116,31 @@ let () =
     (Codex_protocol.Codex_error_intersection_unit_transcription_probes
      .check_count
      = 50);
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcription round3 protocol event depth: " ^ name) ok)
+    Codex_protocol.Codex_protocol_event_unit_depth_probes.checks;
+  check "unit transcription round3 transcribed case count"
+    (Codex_protocol.Codex_protocol_event_unit_depth_probes
+     .transcribed_case_count
+     = 64);
+  check "unit transcription round3 blocked case count"
+    (Codex_protocol.Codex_protocol_event_unit_depth_probes
+     .blocked_case_count
+     = 0);
+  check "unit transcription round3 check count"
+    (Codex_protocol.Codex_protocol_event_unit_depth_probes.check_count = 20);
+  check "binary entry protocol event depth gate intercepts duplicate turn_id"
+    (match
+       Entry.protocol_event_depth_gate_entry
+         (J.Object
+            [ ("type", J.String "task_started");
+              ("turn_id", J.String "t1");
+              ("turn_id", J.String "t2");
+              ("model_context_window", J.Null) ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry
