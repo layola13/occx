@@ -24462,6 +24462,293 @@ let () =
 
 
 
+
+module Body83 =
+  Codex_tools.Codex_body_captured_format_semantics
+module Body83_core =
+  Codex_tools.Codex_core_body_captured_format_semantics
+module Body83_mcp =
+  Codex_tools.Codex_mcp_body_captured_format_semantics
+module Body83_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_captured_format_semantics
+module Body83_tools =
+  Codex_tools.Codex_tools_body_captured_format_semantics
+
+let body83_all =
+  Body83_core.all_occurrences @ Body83_mcp.all_occurrences
+  @ Body83_rmcp.all_occurrences @ Body83_tools.all_occurrences
+
+let () =
+  check "body83 captured format bodied total 540"
+    (Body83_core.bodied_occurrences + Body83_mcp.bodied_occurrences
+     + Body83_rmcp.bodied_occurrences
+     + Body83_tools.bodied_occurrences = 540
+     && List.length body83_all = 540
+     && List.length Body83_core.all_occurrences = 195
+     && List.length Body83_mcp.all_occurrences = 52
+     && List.length Body83_rmcp.all_occurrences = 79
+     && List.length Body83_tools.all_occurrences = 214
+     && Body83.count_placeholder_count_agree body83_all = 540
+     && Body83.count_capture_kind_agree body83_all = 540
+     && Body83.count_captured_format body83_all = 540);
+  check "body83 capture kind context totals"
+    (Body83.count_capture_kind "single" body83_all = 401
+     && Body83.count_capture_kind "multiple" body83_all = 139
+     && Body83.count_placeholder_count 1 body83_all = 401
+     && Body83.count_placeholder_count 2 body83_all = 105
+     && Body83.count_placeholder_count 3 body83_all = 20
+     && Body83.count_placeholder_count 4 body83_all = 9
+     && Body83.count_context "call-argument" body83_all = 268
+     && Body83.count_context "statement" body83_all = 90
+     && Body83.count_context "binding-or-assignment" body83_all
+        = 53
+     && Body83.count_context "closure-body" body83_all = 52
+     && Body83.count_context "field" body83_all = 35
+     && Body83.count_context "array-element" body83_all = 15
+     && Body83.count_context "macro-argument" body83_all = 13
+     && Body83.count_context "match-arm" body83_all = 10
+     && Body83.count_context "return" body83_all = 3
+     && Body83.count_context "comparison" body83_all = 1
+     && Body83.count_reference body83_all = 37);
+  check "body83 placeholder scan totals"
+    (Body83.count_test_source body83_all = 0
+     && Body83.count_single_line body83_all = 373
+     && Body83.count_raw_literal body83_all = 15
+     && List.fold_left
+          (fun acc o -> acc + Body83.placeholder_count o)
+          0 body83_all
+        = 748
+     && List.fold_left
+          (fun acc o -> acc + Body83.named_placeholder_count o)
+          0 body83_all
+        = 748
+     && List.fold_left
+          (fun acc o -> acc + Body83.empty_placeholder_count o)
+          0 body83_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body83.indexed_placeholder_count o)
+          0 body83_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body83.spec_placeholder_count o)
+          0 body83_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body83.spec_bearing_count o)
+          0 body83_all
+        = 49
+     && List.fold_left
+          (fun acc o -> acc + Body83.argument_count o)
+          0 body83_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body83.question_count o)
+          0 body83_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body83.macro_count o)
+          0 body83_all
+        = 0);
+  check "body83 approval policy rejection semantics"
+    (match
+       Body83.find ~source:"core/src/tools/handlers/mod.rs"
+         ~line:257 Body83_core.all_occurrences
+     with
+     | Some occ ->
+         Body83.captured_names occ = [ "approval_policy" ]
+         && Body83.spec_bearing_count occ = 1
+         && occ.Body83.context = "call-argument"
+         && not (Body83.is_test_source occ)
+         && Body83.run ~check:Body83.is_captured_format occ
+     | None -> false);
+  check "body83 policy blocked target semantics"
+    (match
+       Body83.find ~source:"core/src/tools/network_approval.rs"
+         ~line:811 Body83_core.all_occurrences
+     with
+     | Some occ ->
+         Body83.captured_names occ = [ "target" ]
+         && Body83.format_literal occ
+            = "Network access to \\\"{target}\\\" was blocked by \
+               policy."
+     | None -> false);
+  check "body83 credential masking warning semantics"
+    (match
+       Body83.find
+         ~source:"core/src/tools/runtimes/unified_exec.rs"
+         ~line:686 Body83_core.all_occurrences
+     with
+     | Some occ ->
+         Body83.captured_names occ = [ "environment_id" ]
+         && occ.Body83.context = "statement"
+     | None -> false);
+  check "body83 denied reads escalation semantics"
+    (match
+       Body83.find ~source:"core/src/tools/sandboxing.rs"
+         ~line:303 Body83_core.all_occurrences
+     with
+     | Some occ ->
+         Body83.captured_names occ = [ "err" ]
+         && occ.Body83.context = "call-argument"
+     | None -> false);
+  check "body83 write stdin approval failure semantics"
+    (match
+       Body83.find
+         ~source:
+           "core/src/tools/handlers/unified_exec/write_stdin.rs"
+         ~line:129 Body83_core.all_occurrences
+     with
+     | Some occ ->
+         Body83.captured_names occ = [ "err" ]
+         && occ.Body83.context = "statement"
+     | None -> false);
+  check "body83 trailing comma raw literal semantics"
+    (match
+       Body83.find ~source:"apply-patch/src/lib.rs" ~line:196
+         Body83_tools.all_occurrences
+     with
+     | Some occ ->
+         Body83.argument_count occ = 0
+         && Body83.captured_names occ = [ "filename"; "content" ]
+         && Body83.is_raw_literal occ
+         && occ.Body83.capture_kind = "multiple"
+     | None -> false);
+  check "body83 span totals"
+    (List.fold_left (fun acc o -> acc + Body83.span_lines o) 0
+       body83_all
+     = 990
+     && List.fold_left
+          (fun acc o -> max acc (Body83.span_lines o))
+          0 body83_all
+        = 42);
+  (* Negative probes: the captured-only shape must
+     actually constrain -- an explicit-argument
+     invocation, a test-file invocation, an empty /
+     indexed / spec-only placeholder with no
+     argument to read, a [format_args!] / [write!]
+     form, a path-qualified or brace-delimited form,
+     a non-literal first argument, a form merely
+     mentioned in a string and a registry field
+     disagreeing with the text are not this family;
+     the single, multiple, spec-bearing, raw-literal
+     and trailing-comma shapes are.  A forbidden
+     shape slipping through as a value -- a
+     defaulted approval target, a fabricated policy
+     block, a silently unmasked credential, an
+     unverified escalation -- is the fail-open this
+     probe guards: a placeholder naming nothing in
+     scope never formats at all. *)
+  check "body83 negative probe shape rejected"
+    (let probe placeholder_count capture_kind context source text =
+       { Body83.source; line = 1; end_line = 1;
+         placeholder_count; capture_kind; context;
+         reference = false; text }
+     in
+     let call placeholder_count capture_kind text =
+       probe placeholder_count capture_kind "call-argument"
+         "probe.rs" text
+     in
+     not
+       (Body83.is_captured_format
+          (call 1 "single"
+             "format!(\"Network access to {}\", request.host)"))
+     && not
+          (Body83.is_captured_format
+             (probe 1 "single" "call-argument" "probe_tests.rs"
+                "format!(\"blocked {target}\")"))
+     && not
+          (Body83.is_captured_format
+             (call 1 "single" "format!(\"blocked {}\")"))
+     && not
+          (Body83.is_captured_format
+             (call 1 "single" "format!(\"blocked {0}\")"))
+     && not
+          (Body83.is_captured_format
+             (call 1 "single" "format!(\"blocked {:?}\")"))
+     && not
+          (Body83.is_captured_format
+             (call 0 "single" "format!(\"blocked by policy\")"))
+     && not
+          (Body83.is_captured_format
+             (call 1 "single" "format_args!(\"blocked {target}\")"))
+     && not
+          (Body83.is_captured_format
+             (call 1 "single" "write!(out, \"blocked {target}\")"))
+     && not
+          (Body83.is_captured_format
+             (call 1 "single" "std::format!(\"blocked {target}\")"))
+     && not
+          (Body83.is_captured_format
+             (call 1 "single" "format!{\"blocked {target}\"}"))
+     && not
+          (Body83.is_captured_format
+             (call 1 "single" "format!(template)"))
+     && not
+          (Body83.is_captured_format
+             (call 1 "single"
+                "\"format!(\\\"blocked {target}\\\")\""))
+     && not
+          (Body83.is_captured_format
+             (call 2 "multiple" "format!(\"blocked {target}\")"))
+     && not
+          (Body83.is_captured_format
+             (call 1 "multiple" "format!(\"blocked {target}\")"))
+     && not
+          (Body83.is_captured_format
+             (probe 1 "single" "after-semicolon" "probe.rs"
+                "format!(\"blocked {target}\")"))
+     && Body83.is_captured_format
+          (call 1 "single"
+             "format!(\"Network access to \\\"{target}\\\" was \
+              blocked by policy.\")")
+     && Body83.is_captured_format
+          (call 2 "multiple" "format!(\"{host}:{port}\")")
+     && Body83.is_captured_format
+          (call 1 "single"
+             "format!(\"approval policy is {approval_policy:?}\")")
+     && Body83.is_captured_format
+          (call 2 "multiple"
+             "format!(r#\"{filename} {content}\"#, )")
+     && Body83.captured_names
+          (call 2 "multiple" "format!(\"{host}:{port:.4}\")")
+        = [ "host"; "port" ]
+     && Body83.placeholder_count
+          (call 1 "single" "format!(\"{{literal}} {host}\")")
+        = 1);
+  check "body83 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body83 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body83-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

@@ -8,7 +8,8 @@ decision): old occurrence series sealed unchanged
 38,707 after round 79,
 38,266 after round 80,
 37,774 after round 81,
-37,264 after round 82); new
+37,264 after round 82,
+36,720 after round 83); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -16,6 +17,183 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 83 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-82 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens, let families through the computed-
+initializer heads of round 82 and the explicit-
+argument [format!] invocations of round 81,
+37,264 remaining); this round bodies the next
+[format!] partition, every production-file
+captured-identifier-only invocation, 540
+occurrences.  Only the invocation itself is
+bodied -- the text runs from [format!] to its
+closing parenthesis, never the statement, field
+or call it feeds, whose inner occurrences stay
+in their own lens remainders.  The format
+literal is fixed text; every placeholder names
+an in-scope identifier and reads exactly that
+binding, with its written format spec: a name
+that is not in scope, an empty [{}] or indexed
+[{0}] placeholder with no explicit argument to
+read, or a spec-only [{:?}] is a compile error
+upstream, never a defaulted host, approval
+target, credential warning or policy reason at
+run time, and no argument evaluates at all, so
+nothing fallible can be smuggled past the
+literal.  Masked census as in round 30
+(string/comment/char-literal masked for
+detection, original text kept for verbatim
+excerpts; 636 files).  The unqualified
+parenthesized [format!] recount is 1,537: the
+492 explicit-argument invocations bodied in
+round 81 (reproduced exactly, source and line)
+and 1,045 captured-identifier-only invocations,
+of which 540 are production-file (this round)
+and 505 test-file (basename carries [test], or
+under [tests/] / [benches/], the round 81
+test-source definition; left for their own
+round).  Round 81 registered 1,541 / 1,049
+against its census; the 4-occurrence gap is the
+same few-over registered-figure gap round 42
+registered for the macro total, kept visible,
+not allocated away, and registered figures are
+kept for the lens arithmetic.  One invocation
+round 81's partition boundary turns on is
+corrected here, not silently absorbed:
+apply-patch/src/lib.rs:196 carries only a
+trailing comma after its raw literal, so it is
+captured-only and bodied now.  Placeholder
+counts: one 401, two 105, three 20, four 9,
+five 1, six 2, eleven 1, thirteen 1; 748
+placeholders in all, every one named, 49 of
+them carrying a format spec ([?] 21, [#] 13,
+precision 10, [x]/[X] 3, zero-pad 2) across 45
+invocations; 15 raw-string literals.  Contexts:
+call-argument 268, statement 90,
+binding-or-assignment 53, closure-body 52,
+field 35, array-element 15, macro-argument 13,
+match-arm 10, return 3, comparison 1; a leading
+[&] / [&mut] reference on 37.  17 of 18 crates
+carry any: core/tools 186, rmcp-client 79,
+codex-mcp 52, code-mode 31, code-mode-protocol
+25, shell-command 25, git-utils 24, ext/goal
+23, apply-patch 21, code-mode-runtime 21,
+code-mode-host 17, tools 12, execpolicy 11,
+core/unified_exec 9, exec-server-protocol 2,
+file-search 1, file-system 1 (file-watcher
+none).  373 single-line, spans total 990 lines,
+longest 42.  This round bodies all 540 semantic
+1:1 (source, line, end_line, placeholder_count,
+capture_kind, context, reference, invocation
+text verbatim with whitespace outside string
+literals collapsed and comments dropped, since
+collapsing would let a line comment swallow the
+following code; shared core
+codex_body_captured_format_semantics.ml derives
+[placeholder_count] / [capture_kind] (agreeing
+with every registry field), [captured_names] /
+[format_literal] and the empty / indexed / named
+/ spec-only / spec-bearing placeholder splits,
+[is_captured_format] / [argument_count] /
+[question_count] / [macro_count] on the bodied
+text, with string literals (raw strings
+included) masked before any bracket scan so a
+parenthesis or comma inside the literal cannot
+move a boundary; host effects via run's check
+callback):
+
+- codex_core_body_captured_format_semantics.ml:
+  core 195 (core/tools 186, core/unified_exec 9).
+
+- codex_mcp_body_captured_format_semantics.ml:
+  codex-mcp 52.
+
+- codex_rmcp_client_body_captured_format_
+  semantics.ml: rmcp-client 79.
+
+- codex_tools_body_captured_format_semantics.ml:
+  remaining crates 214 (code-mode 31,
+  code-mode-protocol 25, shell-command 25,
+  git-utils 24, ext/goal 23, apply-patch 21,
+  code-mode-runtime 21, code-mode-host 17,
+  tools 12, execpolicy 11,
+  exec-server-protocol 2, file-search 1,
+  file-system 1).
+
+Recount after this round: production-file
+captured-identifier-only [format!] absent 0 of
+540 bodied here (the 505 test-file captured-only
+invocations remain in the macro remainder);
+body primary-lens remaining 36,720 of 64,250
+registered by lens (let 603, macro 10,145, if
+4,867, match 1,502, for-loop 1,233, while 117,
+loop 101, return 0, break 0, continue 0, [?]
+5,795, [.await] 6,995, async block 302, closure
+approx 5,012, unsafe block 48), plus the
+secondary expression lenses and the
+unpartitioned expression-statement layer from
+round 30.  Equivalent-deduction caliber, synced
+not re-censused: of the 540 heads, 342 already
+lay inside an earlier bodied registry span and
+were already deducted there, so the true
+residual falls by the other 198 heads; the
+bodied invocation texts are literal-only, so
+they carry no inner primary-lens occurrences
+beyond the heads themselves and nothing further
+is deducted; true residual therefore about
+15,594 (range about 15,564-15,936, the round 82
+range less the 198 newly deducted), with the
+assert 30-60, closure 168 and
+unclassified-bucket about-180 uncertainties
+still visible, never allocated away.  Note the
+macro remainder still contains the assert-family
+occurrences already bodied as test assertion
+steps in earlier rounds, not subtracted in the
+old caliber.  Sampled decisions (approval-policy
+rejection naming [{approval_policy:?}] in
+core/src/tools/handlers/mod.rs, rejecting the
+command and granting no additional permissions
+unless the policy is OnRequest; policy block
+naming [{target}] in core/src/tools/
+network_approval.rs, reporting the target
+actually blocked; credential-masking warnings
+naming [{environment_id}] in core/src/tools/
+runtimes/unified_exec.rs, warning instead of
+silently running unmasked; denied-reads
+escalation failure surfacing [{err}] in
+core/src/tools/sandboxing.rs, never escalating
+unverified; write_stdin approval failure
+[{err}] in core/src/tools/handlers/
+unified_exec/write_stdin.rs, never fabricating
+approval) match the bodied texts and fail
+closed; no production deviation found this
+round.  Negative probes added: an
+explicit-argument invocation, a test-file
+invocation, an empty, indexed and spec-only
+placeholder, a placeholder-free literal,
+[format_args!] / [write!], a path-qualified
+[std::format!], a brace-delimited form, a
+non-literal first argument, a form merely
+mentioned in a string, a registry field
+disagreeing with the text and an unknown
+context are rejected by [is_captured_format],
+the single, multiple, spec-bearing, raw-literal
+and trailing-comma shapes are accepted, the
+production [policy_check] binds [Forbidden] for
+[rm -rf /some/important/folder] even under an
+allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error
+before the name is bound (sandbox/approval
+standing probes, resident in selftest).  ococ
+overlap: OCaml [Printf] has no Rust captured-
+identifier or [Display] placeholder surface to
+reuse; registered only, no replacement.
+Selftest +13 checks added (2,097 total).
 
 Completeness deepening round 82 (2026-12-26, tools
 line): body-level surface opened in round 30
