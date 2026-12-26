@@ -2620,3 +2620,89 @@ regression.  ococ overlap: none (opencode has no
 word-only plain-command lowering, dangerous-command
 literal scan or collaboration v2 surface to reuse);
 registered only.
+
+## Unit-test surface sixth round (tools, 2026-12-26)
+
+Denominator expands further into shell-command:
+command_safety/windows_dangerous_commands.rs 40,
+shell_detect.rs 4 and
+command_safety/powershell_tree_sitter_tests.rs 2
+(the compact literal fixture carries 68 cases inside
+one named test), 46 named cases, all truly run in
+codex_shell_command_upstream_unit_test_selftest
+(102/102: 85 named + 9 resident probes + 7 wiring
+probes + 1 comment-coverage probe).  The tools
+unit-test registry rises 435 -> 481 named cases,
+pinned 481/481 in this denominator.  Still
+unregistered in shell-command (117 of 202):
+parse_command 83, shell_snapshot_tests 28,
+powershell_parser 6; plus core/src/tools remainder,
+codex-mcp and other crates.  Occurrence caliber
+unchanged (frozen, equivalent-deduction residual
+about 14,714).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| windows dangerous commands (powershell/cmd/GUI URL, force delete) | 40 | pure semantic, fail-open priority | 一致, no fix needed |
+| shell_detect (detect type, sandbox-compatible filter, ordered fallback) | 3 | pure semantic | 一致 after fix 2 |
+| shell_detect desktop bundle install/removal (cfg(windows)) | 1 | mock IO (loader image validation + canonicalize injected, assertions unchanged) | 一致 after fix 2 |
+| powershell literal lowering fixture + requires directive | 2 | pure semantic (direct text lowering, no host CST) | 一致 after fix 1 |
+
+Fixes (tools partition only):
+1. Fail-open: direct PowerShell lowering split on
+   separators inside comments, dropped an embedded
+   [#] ending a bare token before a separator
+   (git status --short#; Remove-Item victim lowered
+   as two literal commands), and accepted the
+   stop-parsing token [--%] and single-dash attached
+   values [-foo=bar] as literal argv.  The direct
+   splitter now follows source_is_covered_by_commands:
+   [#] comments only at a token boundary (comment
+   text never splits or hides a command), block
+   comments skipped at a boundary, [#requires]
+   rejects, embedded [#] before a separator rejects,
+   [;]/newline empty statements allowed, a chain
+   operator with no command before/after (or [;]
+   while a chain command is owed) rejects;
+   reject_unsupported_bare_word also rejects [--%]
+   and single-dash [=] attached values.
+2. shell_detect Windows arm was missing:
+   is_desktop_powershell_path (Disk/VerbatimDisk
+   prefix only; share, verbatim-UNC, device and
+   drive-relative paths rejected before probing),
+   targets_inaccessible_windows_apps_powershell with
+   canonicalized-path injection, and
+   default_user_shell_from_path_windows (desktop
+   bundle only when disk path, not Store PowerShell
+   directly or via canonicalization, and loader-
+   validated image; else discovery, else cmd.exe).
+   Root/host must still supply the real Windows
+   loader image check, canonicalize and
+   CODEX_POWERSHELL_PATH; registered, not fake-wired.
+
+Wiring rechecked: is_dangerous_command_windows is
+reached from dangerous_powershell_words_match on the
+Windows platform arm; direct lowering is reached
+from parse_powershell_command_into_plain_commands_
+direct.  Standalone CLI stdin dispatch remains
+root/bin-owned, registered in round 5.
+
+Resident negative probes added: alias/case-hidden
+force delete caught, recurse-without-force and
+rd /q-without-/s not flagged; Store PowerShell via
+canonicalized target rejected; desktop bundle
+targeting Store PowerShell refused even with a
+valid image; comments do not split or hide
+commands, double chain / pipe-semicolon / leading
+pipe / inline #requires reject; dynamic PowerShell
+lowering stays opaque.  Prior probes unchanged.
+
+Selftest: codex_shell_command_upstream_unit_test_
+selftest 102/102, codex_tools_upstream_unit_test_
+selftest 113/113, codex_apply_patch_upstream_unit_
+test_selftest 72/72, codex_tools_selftest 2204/2204
+(one watcher-timing flake on first run under
+parallel load, green on rerun), all dune -j 2.  ococ overlap: none
+(opencode has no windows dangerous-command,
+desktop-bundle or PowerShell literal-lowering
+surface to reuse); registered only.

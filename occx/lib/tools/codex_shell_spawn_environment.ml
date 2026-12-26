@@ -217,6 +217,62 @@ let windows_sandbox_compatible_powershell path =
   has_exe_extension path
   && not (is_inaccessible_windows_apps_powershell path)
 
+(* targets_inaccessible_windows_apps_powershell: the direct
+   path, or its canonicalized form when canonicalization
+   succeeds (host injection: [resolved] is the canonical
+   path, or None when it cannot be resolved). *)
+let targets_inaccessible_windows_apps_powershell ~resolved path =
+  is_inaccessible_windows_apps_powershell path
+  ||
+  match resolved with
+  | Some resolved -> is_inaccessible_windows_apps_powershell resolved
+  | None -> false
+
+let windows_sandbox_compatible_powershell_resolved ~resolved path =
+  has_exe_extension path
+  && not (targets_inaccessible_windows_apps_powershell ~resolved path)
+
+(* is_desktop_powershell_path (Windows): the desktop bundle
+   lives on a drive.  Only a Disk / VerbatimDisk prefix
+   ([C:\...] or [\\?\C:\...]) that is absolute and names a
+   PowerShell executable qualifies; share ([\\server\...]),
+   verbatim-UNC ([\\?\UNC\...]), device ([\\.\pipe\...])
+   and drive-relative ([C:pwsh.exe]) paths are rejected
+   before any probing. *)
+let is_desktop_powershell_path path =
+  let n = String.length path in
+  let is_drive_letter c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+  in
+  let disk_prefix =
+    (n >= 3 && is_drive_letter path.[0] && path.[1] = ':'
+     && (path.[2] = '\\' || path.[2] = '/'))
+    || (n >= 7 && String.sub path 0 4 = "\\\\?\\"
+        && is_drive_letter path.[4] && path.[5] = ':'
+        && (path.[6] = '\\' || path.[6] = '/'))
+  in
+  disk_prefix && is_powershell_exe path
+
+(* default_user_shell_from_path, Windows arm: the
+   CODEX_POWERSHELL_PATH desktop bundle is used only when
+   it is a desktop disk path, does not target inaccessible
+   Store PowerShell (directly or via canonicalization),
+   and the Windows loader validates it as an image (host
+   injection, never executed during discovery); otherwise
+   PowerShell discovery, else cmd.exe. *)
+let default_user_shell_from_path_windows ~path ~resolved
+    ~is_windows_image discover =
+  match path with
+  | Some path
+    when is_desktop_powershell_path path
+         && not (targets_inaccessible_windows_apps_powershell ~resolved path)
+         && is_windows_image path ->
+      { shell_type = Shell_powershell; shell_path = path }
+  | _ -> (
+      match discover Shell_powershell with
+      | Some shell -> shell
+      | None -> ultimate_fallback_shell ~windows:true)
+
 (* getpwuid_r buffer: sysconf suggestion or 1024, doubling
    on ERANGE up to 1MiB, then give up. *)
 let passwd_buffer_initial suggested =

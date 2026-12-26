@@ -880,10 +880,14 @@ let decode_backtick_escape cp =
 
 let reject_unsupported_bare_word word =
   let chars = utf8_chars word in
-  if
+  if word = "--%" then
+    (* stop-parsing token: everything after it is literal
+       text for the native command, not PowerShell argv *)
+    Error "stop-parsing token"
+  else if
     String.length word > 0 && word.[0] = '-'
     && not (String.length word > 1 && word.[1] = '-')
-    && contains_char word [ ':' ]
+    && contains_char word [ ':'; '=' ]
   then Error "attached PowerShell parameter value"
   else if
     match chars with
@@ -1089,17 +1093,49 @@ let parse_powershell_script_into_plain_commands parse_powershell script =
 (* Direct text lowering (no host CST): split the script on
    top-level &&/||/;/| chain operators outside quotes and
    lower each segment with lower_command_text, the same
-   per-command rules the tree path applies.  An empty
-   segment, an unterminated quote, a unicode alias or a
-   segment that does not lower rejects the whole script
-   (opaque, never a guessed command list). *)
+   per-command rules the tree path applies, under the
+   source-coverage rules of source_is_covered_by_commands:
+   a [#] comment starts only at a token boundary (an
+   embedded [#] ending a bare token before a separator is
+   rejected, never dropped with the rest of the line),
+   block comments [<# .. #>] at a boundary are skipped,
+   [#requires] directives reject (they execute first),
+   [;]/newline empty statements are allowed, but a chain
+   operator with no command before or after it rejects.
+   An unterminated quote, a unicode alias or a segment
+   that does not lower rejects the whole script (opaque,
+   never a guessed command list). *)
 let parse_powershell_script_into_plain_commands_direct script =
   if has_powershell_unicode_alias script then None
   else
     let n = String.length script in
     let segments = ref [] in
-    let start = ref 0 in
+    let current = Buffer.create 64 in
     let failed = ref false in
+    (* a chain operator (&&/||/|) still needs its command *)
+    let needs_command = ref false in
+    let have_segment = ref false in
+    let flush ~chain ~semicolon =
+      let segment = Buffer.contents current in
+      Buffer.clear current;
+      if String.trim segment = "" then begin
+        if chain && (not !have_segment || !needs_command) then
+          failed := true;
+        if semicolon && !needs_command then failed := true;
+        if chain then needs_command := true
+      end
+      else begin
+        segments := segment :: !segments;
+        have_segment := true;
+        needs_command := chain
+      end
+    in
+    let at_boundary i =
+      i = 0
+      || (let previous = script.[i - 1] in
+          previous = ' ' || previous = '\t' || previous = '\r'
+          || previous = '\n' || previous = ';')
+    in
     let rec go i =
       if i >= n then ()
       else
@@ -1114,7 +1150,9 @@ let parse_powershell_script_into_plain_commands_direct script =
             in
             (match scan (i + 1) with
              | None -> failed := true
-             | Some next -> go next)
+             | Some next ->
+                 Buffer.add_substring current script i (next - i);
+                 go next)
         | '"' ->
             let rec scan j =
               if j >= n then None
@@ -1124,52 +1162,88 @@ let parse_powershell_script_into_plain_commands_direct script =
             in
             (match scan (i + 1) with
              | None -> failed := true
-             | Some next -> go next)
+             | Some next ->
+                 Buffer.add_substring current script i (next - i);
+                 go next)
+        | '<' when i + 1 < n && script.[i + 1] = '#' && at_boundary i ->
+            let rec find_close j =
+              if j + 1 >= n then None
+              else if script.[j] = '#' && script.[j + 1] = '>' then
+                Some (j + 2)
+              else find_close (j + 1)
+            in
+            (match find_close (i + 2) with
+             | None -> failed := true
+             | Some next ->
+                 Buffer.add_char current ' ';
+                 go next)
+        | '#' when at_boundary i ->
+            (* line comment; #requires executes before the body *)
+            let rest =
+              String.lowercase_ascii
+                (String.sub script i (min 9 (n - i)))
+            in
+            if rest = "#requires" then failed := true
+            else begin
+              Buffer.add_char current ' ';
+              let rec skip j =
+                if j >= n || script.[j] = '\n' then j else skip (j + 1)
+              in
+              go (skip i)
+            end
+        | '#' ->
+            (* embedded in a bare token: kept inside the word,
+               but a [#] ending the token right before a
+               separator or end of script is the tree-sitter
+               recovery upstream rejects *)
+            if
+              i + 1 >= n
+              || List.mem script.[i + 1] [ ';'; '|'; '&'; '\n'; '\r' ]
+            then failed := true
+            else begin
+              Buffer.add_char current '#';
+              go (i + 1)
+            end
         | '&' when i + 1 < n && script.[i + 1] = '&' ->
-            segments :=
-              String.sub script !start (i - !start) :: !segments;
-            start := i + 2;
+            flush ~chain:true ~semicolon:false;
             go (i + 2)
         | '|' ->
             let width =
               if i + 1 < n && script.[i + 1] = '|' then 2 else 1
             in
-            segments :=
-              String.sub script !start (i - !start) :: !segments;
-            start := i + width;
+            flush ~chain:true ~semicolon:false;
             go (i + width)
-        | ';' | '\n' ->
-            segments :=
-              String.sub script !start (i - !start) :: !segments;
-            start := i + 1;
+        | ';' ->
+            flush ~chain:false ~semicolon:true;
             go (i + 1)
-        | _ -> go (i + 1)
+        | '\n' ->
+            flush ~chain:false ~semicolon:false;
+            go (i + 1)
+        | c ->
+            Buffer.add_char current c;
+            go (i + 1)
     in
     go 0;
-    if !failed then None
+    flush ~chain:false ~semicolon:false;
+    if !failed || !needs_command || !segments = [] then None
     else
-      let segments =
-        List.rev (String.sub script !start (n - !start) :: !segments)
-      in
       let rec lower_all acc = function
         | [] -> Some (List.rev acc)
-        | segment :: rest ->
-            if String.trim segment = "" then None
-            else
-              match lower_command_text segment with
-              | Error _ -> None
-              | Ok words ->
-                  if
-                    words = []
-                    || List.exists (fun w -> w = "") words
-                    || (match words with
-                        | first :: _ ->
-                            String.lowercase_ascii first = "using"
-                        | [] -> false)
-                  then None
-                  else lower_all (words :: acc) rest
+        | segment :: rest -> (
+            match lower_command_text segment with
+            | Error _ -> None
+            | Ok words ->
+                if
+                  words = []
+                  || List.exists (fun w -> w = "") words
+                  || (match words with
+                      | first :: _ ->
+                          String.lowercase_ascii first = "using"
+                      | [] -> false)
+                then None
+                else lower_all (words :: acc) rest)
       in
-      lower_all [] segments
+      lower_all [] (List.rev !segments)
 
 let parse_powershell_command_into_plain_commands_direct command =
   match extract_powershell_command command with
