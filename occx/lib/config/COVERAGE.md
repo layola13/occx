@@ -11440,3 +11440,66 @@ loader 92/92, misc 135/135, cloud 59/59, model-provider
 blocked.  Long tail, honestly: schemars shapes stay with
 the schema track; HashMap order is insertion order here
 as it is not observable upstream.
+
+## Unit-test transcription: features crate (2026-12-26)
+
+Scope note: the 640-case registry above covers config +
+cloud-config + model-provider-info (config-schema 0) and
+stays as its own caliber.  The features crate
+(features/src/tests.rs, 53 fns) is config-adjacent,
+previously unregistered, and is transcribed here as a
+separate series in
+codex_config_features_unit_surface_test.ml: 53/53
+registered, 53 checks executed, 0 failures, 0 blocked
+(no platform/live/credential cases in the file).
+Semantics run through production paths only: ConfigToml
+decode of the [features] table, FeaturesToml value ->
+entries extraction, Features resolution
+(with_defaults / apply_map / apply_toml / from_sources),
+legacy-alias lookup and deprecation notices, and the
+unstable-features warning decision.  Negative probes
+resident inside the checks: suppressed/absent warning
+table, ill-typed and over-long positional forms,
+positional guardian split summing to 99, unknown
+structured fields, zero NonZero limits, out-of-range
+guardian token bounds.
+
+Production deviations found by the transcription and
+fixed: (1) no FeaturesToml value -> typed-toggle
+extraction existed in the config line (consumers
+hand-rolled boolean/table extraction and missed
+guardian thread_context / shadow_enabled side entries,
+send-message side fields and positional forms);
+features_toml21_of_value now carries it (bool shorthand,
+table by name, seq by declaration-order index;
+tool_registry and removed apps_mcp_path_override never
+enter entries).  (2) unstable_features_warning_event
+had no config-line body; features21_unstable_warning_
+message now carries the decision and exact wording
+(Event envelope stays with the protocol track).
+(3) decode_features rejected the serde struct seq form
+outright (guardianv3 = [512, true, true, false, {},
+{}, 1] failed the untagged arm); structured tables,
+nested structs and tool_registry now accept positional
+seqs in declaration order with trailing-Option
+omission, required-field presence and over-long
+rejection, and the guardian v2/v3 custom bounds run
+on the normalized positional entries (no fail-open).
+
+ococ overlap registration (registration only, no
+linking): ococ has no feature-registry / FeaturesToml
+surface.  Nothing verified to reuse.  No reuse was
+available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2,
+separate build dir): config_test 382, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements
+160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47, sandbox surface 56, features
+53/53.  Remaining in this series: 0 unregistered, 0
+blocked.  Long tail, honestly: typed-table field
+bodies beyond toggle/side-field extraction stay with
+the feature-config census; main/tools-runtime feature
+extraction still hand-rolls its own boolean/table read
+(outside this line's paths) and does not yet call
+features_toml21_of_value.

@@ -1080,12 +1080,155 @@ type runtime_agent_instances_config21 = {
 
 let runtime_agent_instances21_enabled c = c.rai21_enabled
 
+(* ---------- FeaturesToml value extraction ----------
+   The [features] table value (already validated by
+   the ConfigToml decode in Codex_config_toml_types)
+   resolved to the typed toggles above: a boolean
+   shorthand sets only the toggle field, a table reads
+   the toggle/side fields by name, and a positional
+   seq reads them by declaration-order index (serde
+   struct seq form, e.g. guardianv3 = [512, true,
+   true, false, {}, {}, 1] sets enabled).  tool_
+   registry carries no toggle and the removed
+   apps_mcp_path_override is deserialize-only; neither
+   enters entries().  Every other boolean key is a
+   flattened toggle. *)
+
+let features_toml21_of_value value =
+  let entries =
+    match value with Codex_toml.Table entries -> entries | _ -> []
+  in
+  let last key =
+    List.fold_left
+      (fun acc (k, v) -> if k = key then Some v else acc)
+      None entries
+  in
+  let bool_field key field index =
+    match last key with
+    | Some (Codex_toml.Boolean enabled) ->
+        if index = -1 then Some enabled else None
+    | Some (Codex_toml.Table fields) -> (
+        match List.assoc_opt field fields with
+        | Some (Codex_toml.Boolean enabled) -> Some enabled
+        | _ -> None)
+    | Some (Codex_toml.Array items) -> (
+        match List.nth_opt items index with
+        | Some (Codex_toml.Boolean enabled) -> Some enabled
+        | _ -> None)
+    | _ -> None
+  in
+  (* toggle extraction: boolean shorthand or the
+     toggle field; index -1 marks the shorthand arm *)
+  let toggle key field index =
+    match last key with
+    | Some (Codex_toml.Boolean _) -> bool_field key field (-1)
+    | _ -> bool_field key field index
+  in
+  let typed_keys =
+    [ "tool_registry"; "apps_mcp_path_override"; "async_compaction";
+      "code_mode"; "code_mode_host"; "non_prefixed_mcp_tool_names";
+      "guardianv2"; "guardianv3"; "multi_agent_v2"; "token_budget";
+      "context_management"; "rollout_budget"; "current_time_reminder";
+      "network_proxy"; "send_message_to_user_async"; "sleep_tool";
+      "runtime_agent_instances" ]
+  in
+  { ft21_entries =
+      List.filter_map
+        (fun (k, v) ->
+          if List.mem k typed_keys then None
+          else
+            match v with
+            | Codex_toml.Boolean enabled -> Some (k, enabled)
+            | _ -> None)
+        entries;
+    ft21_async_compaction = toggle "async_compaction" "enabled" 0;
+    ft21_code_mode = toggle "code_mode" "enabled" 0;
+    ft21_code_mode_host = toggle "code_mode_host" "enabled" 0;
+    ft21_non_prefixed_mcp_tool_names =
+      toggle "non_prefixed_mcp_tool_names" "enabled" 0;
+    ft21_guardianv2 = toggle "guardianv2" "enabled" 7;
+    ft21_guardianv2_thread_context =
+      bool_field "guardianv2" "thread_context" 9;
+    ft21_guardianv3 = toggle "guardianv3" "enabled" 2;
+    ft21_guardianv3_shadow_enabled =
+      bool_field "guardianv3" "shadow_enabled" 3;
+    ft21_multi_agent_v2 = toggle "multi_agent_v2" "enabled" 0;
+    ft21_token_budget = toggle "token_budget" "enabled" 0;
+    ft21_context_management =
+      toggle "context_management" "experimental_mode" 0;
+    ft21_rollout_budget = toggle "rollout_budget" "enabled" 1;
+    ft21_current_time_reminder =
+      toggle "current_time_reminder" "enabled" 0;
+    ft21_network_proxy = toggle "network_proxy" "enabled" 0;
+    ft21_send_message_to_user_async =
+      toggle "send_message_to_user_async" "root_agent" 0;
+    ft21_send_subagents =
+      bool_field "send_message_to_user_async" "subagents" 1;
+    ft21_send_direct_only =
+      bool_field "send_message_to_user_async" "direct_only" 2;
+    ft21_sleep_tool = toggle "sleep_tool" "enabled" 0;
+    ft21_runtime_agent_instances =
+      toggle "runtime_agent_instances" "enabled" 0 }
+
+(* ---------- unstable-features warning ----------
+   unstable_features_warning_event (features/src/
+   lib.rs): the warning message, or None when
+   suppressed, when no effective-features table is
+   given, or when no configured-and-enabled feature
+   is under development.  A configured key counts as
+   enabled as a boolean true or as a table whose
+   toggle field is true; unknown keys and features
+   not enabled in the resolved state are skipped.
+   Keys are sorted and joined.  The Event envelope
+   (empty id, Warning msg) belongs to the protocol
+   track; the message decision is here. *)
+let features21_unstable_warning_message effective_features suppress st
+    config_path =
+  if suppress then None
+  else
+    match effective_features with
+    | None -> None
+    | Some table ->
+        let keys =
+          List.filter_map
+            (fun (key, value) ->
+              let is_enabled =
+                value = Codex_toml.Boolean true
+                ||
+                match value with
+                | Codex_toml.Table fields ->
+                    List.assoc_opt (feature21_toggle_field key) fields
+                    = Some (Codex_toml.Boolean true)
+                | _ -> false
+              in
+              if not is_enabled then None
+              else
+                match spec21_of_key key with
+                | Some spec
+                  when spec.fs21_stage = Under_development21
+                       && features21_enabled st spec.fs21_id ->
+                    Some spec.fs21_key
+                | _ -> None)
+            table
+        in
+        (match List.sort_uniq compare keys with
+        | [] -> None
+        | keys ->
+            Some
+              (Printf.sprintf
+                 "Under-development features enabled: %s. \
+                  Under-development features are incomplete and may \
+                  behave unpredictably. To suppress this warning, set \
+                  `suppress_unstable_features_warning = true` in %s."
+                 (String.concat ", " keys) config_path))
+
 let live21_remaining_long_tail =
   [ "Feature enum Debug/Ord derive surface beyond \
      declaration order (protocol/TUI tracks)";
-    "FeaturesToml serde decode of typed tables \
-     (census + validation in r21_precision; TOML \
-     value decode in Codex_config_toml_types)";
+    "FeaturesToml typed-table field bodies beyond the \
+     toggle/side-field extraction above (census + \
+     validation in r21_precision; TOML value decode \
+     in Codex_config_toml_types)";
     "experimental menu rendering + announcement \
      display (TUI track)";
     "statsig gate evaluation behind StatsigGates \

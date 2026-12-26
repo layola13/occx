@@ -2742,6 +2742,7 @@ let decode_features root =
     | `Enum variants, T.String s -> List.mem s variants
     | `List inner, T.Array xs -> List.for_all (kind_ok inner) xs
     | `Struct fields, T.Table entries -> struct_ok fields entries
+    | `Struct fields, T.Array items -> struct_seq_ok fields items
     | `Map inner, T.Table entries ->
         List.for_all (fun (_, v) -> kind_ok inner v) entries
     | `Batch_limit, T.Table entries ->
@@ -2781,6 +2782,29 @@ let decode_features root =
          (fun (name, _, required) ->
            (not required) || List.mem_assoc name entries)
          fields
+  (* serde struct seq form: fields in declaration
+     order (the field tables above are declaration
+     order), trailing Option fields may be omitted, a
+     required field must be present positionally, and
+     an over-long seq does not match.  Previously a
+     positional form (guardianv3 = [512, true, true,
+     false, {}, {}, 1]) was rejected outright. *)
+  and struct_seq_ok fields items =
+    List.length items <= List.length fields
+    && List.for_all2
+         (fun (_, kind, _) value -> kind_ok kind value)
+         (List.filteri (fun i _ -> i < List.length items) fields)
+         items
+    && List.for_all
+         (fun (i, (_, _, required)) ->
+           (not required) || i < List.length items)
+         (List.mapi (fun i field -> (i, field)) fields)
+  in
+  let seq_entries fields items =
+    List.map2
+      (fun (name, _, _) value -> (name, value))
+      (List.filteri (fun i _ -> i < List.length items) fields)
+      (List.filteri (fun i _ -> i < List.length fields) items)
   in
   let int_field entries name =
     match List.assoc_opt name entries with
@@ -2798,6 +2822,7 @@ let decode_features root =
     let transcript =
       match List.assoc_opt "transcript" entries with
       | Some (T.Table t) -> t
+      | Some (T.Array items) -> seq_entries guardian_transcript items
       | _ -> []
     in
     let threshold = float_field entries "review_threshold" in
@@ -2878,6 +2903,24 @@ let decode_features root =
   (* deserialize_guardian_v3_feature split sum (u8 checked_add) *)
   let guardian_v3_custom entries =
     match List.assoc_opt "shadow_variant_split" entries with
+    | Some (T.Array items) ->
+        let split =
+          seq_entries
+            [ ("dedicated_turn", u8_f, true); ("persistent", u8_f, true) ]
+            items
+        in
+        (match
+           ( int_field split "dedicated_turn",
+             int_field split "persistent" )
+         with
+        | Some d, Some p ->
+            let sum = Int64.add d p in
+            if sum > 255L || sum <> 100L then
+              Some
+                "features.guardianv3.shadow_variant_split percentages \
+                 must sum to 100"
+            else None
+        | _ -> None)
     | Some (T.Table split) -> (
         match
           ( int_field split "dedicated_turn",
@@ -2902,6 +2945,19 @@ let decode_features root =
             let* () =
               if k = "tool_registry" then
                 match v with
+                | T.Array items ->
+                    (* positional seq form of the two
+                       Option<bool> fields *)
+                    if
+                      List.length items <= 2
+                      && List.for_all
+                           (function T.Boolean _ -> true | _ -> false)
+                           items
+                    then Ok ()
+                    else
+                      invalid_type
+                        [ "features"; "tool_registry" ]
+                        v "struct ToolRegistryConfigToml"
                 | T.Table entries ->
                     let fields =
                       [
@@ -2947,8 +3003,21 @@ let decode_features root =
                 | Some fields -> (
                     match v with
                     | T.Boolean _ -> Ok ()
-                    | T.Table entries ->
-                        if not (struct_ok fields entries) then
+                    | (T.Table _ | T.Array _) as value ->
+                        (* table form, or positional seq form
+                           normalized to declaration-order
+                           entries so the guardian custom
+                           bounds run on both (no fail-open) *)
+                        let entries, shape_ok =
+                          match value with
+                          | T.Table entries ->
+                              (entries, struct_ok fields entries)
+                          | T.Array items ->
+                              ( seq_entries fields items,
+                                struct_seq_ok fields items )
+                          | _ -> ([], false)
+                        in
+                        if not shape_ok then
                           err [ "features"; k ]
                             "data did not match any variant of \
                              untagged enum FeatureToml"
