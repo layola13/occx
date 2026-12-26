@@ -1608,6 +1608,604 @@ let () =
      && !(h.events)
         = [ ( "th-resume:external-goal-mutation", None, "active", 23) ])
 
+(* ================= unit-test round 3: remaining 16 =================
+   Child-config composition, completion/cascade, foreign grant
+   and MCP cache cases frozen in round 2, now truly run against
+   codex_child_config_completion_semantics (mock IO: role-file
+   application and model-catalog lookups are callbacks). *)
+
+module Child = Codex_tools.Codex_child_config_completion_semantics
+module Patch_fs = Codex_tools.Codex_apply_patch_filesystem
+
+let () =
+  let base_config : Child.child_config =
+    {
+      model = Some "gpt-5.5";
+      model_provider_id = "openai";
+      approval_policy = "never";
+      approvals_reviewer = "user";
+      permission_profile = "workspace-write";
+      service_tier = None;
+      base_instructions = Some "caller-base";
+      base_instructions_provenance = Some "model:gpt-5.5";
+      model_reasoning_effort = Some "medium";
+      model_reasoning_summary = Some "auto";
+      developer_instructions = Some "dev";
+      cwd = "/repo";
+      request_country = "US";
+      compact_prompt = Some "compact";
+      shell_environment_use_profile = true;
+      codex_linux_sandbox_exe = Some "/bin/echo";
+      token_budget = Some "parent-resolved";
+      direct_only_tool_namespaces = [ "thread_tools" ];
+      model_context_window = Some 1000;
+      model_auto_compact_token_limit = Some 900;
+      spawn_environment_ids = [];
+      agent_role = None;
+    }
+  in
+  let turn_of config : Child.turn_context =
+    {
+      config;
+      model_slug = "gpt-5.5";
+      provider_id = "openai";
+      reasoning_effort = Some "medium";
+      default_reasoning_level = Some "high";
+      reasoning_summary = "auto";
+      developer_instructions = Some "dev";
+      multi_agent_v2 = false;
+      subagent_developer_instructions = None;
+      cwd = "/repo";
+      approval_policy = "on-request";
+      approval_policy_valid = true;
+      approvals_reviewer = "user";
+      spawn_environment_ids = [];
+      permission_profile_snapshot = config.Child.permission_profile;
+      permission_profile_valid = true;
+      configured_token_budget = Some "configured";
+      overridden_direct_only_tool_namespaces = None;
+      subagent_default_context_limits = false;
+      spawn_service_tier_override = None;
+      expose_spawn_agent_service_tier = false;
+    }
+  in
+  let step_of turn : Child.step_context =
+    {
+      turn;
+      captured_model_slug = turn.Child.model_slug;
+      captured_reasoning_effort = turn.Child.reasoning_effort;
+      captured_reasoning_summary = turn.Child.reasoning_summary;
+      captured_request_country = "UNKNOWN";
+    }
+  in
+  (* catalog: gpt-5.5 supports priority; the without-fast model
+     and any turbo tier do not *)
+  let supports ~model ~tier =
+    model = "gpt-5.5" && tier = "priority"
+  in
+  let prepare ?(version = Child.Spawn_v1) ?(full_history_fork = false)
+      ?role_name ?model_override ?requested_service_tier
+      ?(source = Child.Controller_root_preference None)
+      ?(parent_tier = None) ?(apply_role = fun config _ -> Ok config)
+      turn =
+    Child.prepare_agent_spawn_config ~version ~full_history_fork
+      ~role_name ~model_override ~requested_service_tier
+      ~service_tier_source:source
+      ~parent_thread_service_tier:parent_tier ~apply_role
+      ~supports_service_tier:supports
+      ~feature_enabled:(fun _ -> true)
+      ~provider_allows:(fun ~model:_ ~tier:_ -> true)
+      ~default_role_configured:false ~base_instructions:"base"
+      ~base_instructions_provenance:None (step_of turn)
+  in
+  let tier_of = function
+    | Ok prepared -> prepared.Child.config.Child.service_tier
+    | Error _ -> Some "<error>"
+  in
+  (* 1. goal_tools_hidden_for_review_subagents *)
+  check "upstream goal_tools_hidden_for_review_subagents"
+    (Child.installed_goal_tool_names ~enabled:true
+       ~persistent_thread_state_available:true Child.Review_subagent
+     = []
+     && Child.installed_goal_tool_names ~enabled:true
+          ~persistent_thread_state_available:true
+          Child.Thread_spawn_subagent
+        = [ "create_goal"; "get_goal"; "update_goal" ]);
+  (* 2. spawn_agent_uses_explorer_role_and_preserves_approval_policy:
+     empty explorer role preserves model/effort; approval, provider
+     and captured request_country land on the child *)
+  check "upstream spawn_agent_uses_explorer_role_and_preserves_approval"
+    (let config =
+       {
+         base_config with
+         model_provider_id = "ollama";
+         approval_policy = "on-request";
+       }
+     in
+     let turn =
+       {
+         (turn_of config) with
+         provider_id = "ollama";
+         approval_policy = "on-request";
+       }
+     in
+     match prepare ~role_name:"explorer" turn with
+     | Ok prepared ->
+         let child = prepared.Child.config in
+         child.Child.request_country = "UNKNOWN"
+         && child.Child.approval_policy = "on-request"
+         && child.Child.model_provider_id = "ollama"
+         && child.Child.model = Some "gpt-5.5"
+         && prepared.Child.role_name = Some "explorer"
+     | Error _ -> false);
+  (* 3. spawn_agent_service_tier_uses_root_preference_when_root_
+     model_cannot_support_it: root snapshot clears, preference
+     retained, child model resolves it *)
+  check "upstream spawn_service_tier_root_preference_unsupported_root"
+    (let root_config =
+       {
+         base_config with
+         model = Some "test-model-without-fast";
+         service_tier = Some "priority";
+       }
+     in
+     (match
+        Child.apply_spawn_agent_service_tier
+          ~source:(Child.Controller_root_preference (Some "priority"))
+          ~requested:None ~supports_service_tier:supports
+          ~feature_enabled:(fun _ -> true)
+          ~provider_allows:(fun ~model:_ ~tier:_ -> true) root_config
+      with
+     | Ok resolved -> resolved.Child.service_tier = None
+     | Error _ -> false)
+     && tier_of
+          (prepare
+             ~source:(Child.Controller_root_preference (Some "priority"))
+             (turn_of base_config))
+        = Some "priority");
+  (* 4. spawn_agent_service_tier_inheritance_uses_root_preference_
+     and_child_model: unexposed tier argument ignored; unsupported
+     child model clears; role tier ignored without root preference *)
+  check "upstream spawn_service_tier_inheritance_root_and_child_model"
+    (tier_of
+       (prepare ~requested_service_tier:"default"
+          ~source:(Child.Controller_root_preference (Some "priority"))
+          (turn_of
+             { base_config with service_tier = Some "priority" }))
+     = Some "priority"
+     && tier_of
+          (prepare
+             ~model_override:("test-model-without-fast", None)
+             ~source:(Child.Controller_root_preference (Some "priority"))
+             (turn_of
+                { base_config with service_tier = Some "priority" }))
+        = None
+     && tier_of
+          (prepare ~role_name:"service-tier-role"
+             ~apply_role:(fun config _ ->
+               Ok
+                 {
+                   config with
+                   Child.service_tier = Some "priority";
+                 })
+             (turn_of base_config))
+        = None);
+  (* 5. spawn_agent_role_service_tier_cannot_override_root_preference *)
+  check "upstream spawn_role_service_tier_cannot_override_root"
+    (tier_of
+       (prepare ~role_name:"tiered-role"
+          ~apply_role:(fun config _ ->
+            Ok { config with Child.service_tier = Some "turbo" })
+          ~source:(Child.Controller_root_preference (Some "priority"))
+          (turn_of { base_config with service_tier = Some "priority" }))
+     = Some "priority");
+  (* 6/7. full-history fork inherits root tier, v1 and v2 *)
+  check "upstream spawn_full_history_fork_inherits_root_service_tier"
+    (tier_of
+       (prepare ~full_history_fork:true
+          ~source:(Child.Controller_root_preference (Some "priority"))
+          (turn_of { base_config with service_tier = Some "priority" }))
+     = Some "priority");
+  check "upstream multi_v2_full_history_fork_inherits_root_tier"
+    (tier_of
+       (prepare ~version:Child.Spawn_v2 ~full_history_fork:true
+          ~source:(Child.Controller_root_preference (Some "priority"))
+          (turn_of { base_config with service_tier = Some "priority" }))
+     = Some "priority");
+  (* 8. spawn_agent_reapplies_runtime_sandbox_after_role_config:
+     role discards the runtime profile; runtime overrides reapply
+     approval, reviewer and the environment permission profile *)
+  check "upstream spawn_reapplies_runtime_sandbox_after_role_config"
+    (let expected_profile = "workspace-write+deny:**/.env" in
+     let config =
+       {
+         base_config with
+         permission_profile = "disabled";
+         approvals_reviewer = "auto-review";
+       }
+     in
+     let turn =
+       {
+         (turn_of config) with
+         approval_policy = "on-request";
+         approvals_reviewer = "auto-review";
+         permission_profile_snapshot = expected_profile;
+       }
+     in
+     match
+       prepare ~role_name:"role-with-model-override"
+         ~apply_role:(fun config _ ->
+           Ok
+             {
+               config with
+               Child.permission_profile = "disabled";
+               approval_policy = "never";
+               approvals_reviewer = "user";
+             })
+         turn
+     with
+     | Ok prepared ->
+         let child = prepared.Child.config in
+         child.Child.approval_policy = "on-request"
+         && child.Child.approvals_reviewer = "auto-review"
+         && child.Child.permission_profile = expected_profile
+         && child.Child.permission_profile <> "disabled"
+     | Error _ -> false);
+  (* 9. multi_agent_v2_followup_task_completion_notifies_parent_
+     on_every_turn *)
+  check "upstream multi_v2_followup_completion_notifies_every_turn"
+    (let mailbox = Child.create_mailbox () in
+     let first =
+       Child.notify_parent_of_terminal_turn mailbox
+         ~parent_thread_id:"root" ~child_agent_path:"/root/worker"
+         (Child.Completed (Some "first done"))
+     in
+     Child.deliver_followup mailbox ~thread_id:"worker"
+       ~author:"/root" ~recipient:"/root/worker" ~message:"continue";
+     let second =
+       Child.notify_parent_of_terminal_turn mailbox
+         ~parent_thread_id:"root" ~child_agent_path:"/root/worker"
+         (Child.Completed (Some "second done"))
+     in
+     let notifications = Child.mailbox_for mailbox "root" in
+     first && second && List.length notifications = 2
+     && List.for_all
+          (fun (c : Child.inter_agent_communication) ->
+            c.author = "/root/worker" && c.recipient = "/root"
+            && c.other_recipients = [] && not c.trigger_turn)
+          notifications
+     && (List.nth notifications 0).Child.content
+        = Option.get
+            (Child.format_inter_agent_completion_message
+               ~task_name:"/root" ~sender:"/root/worker"
+               (Child.Completed (Some "first done")))
+     && (List.nth notifications 1).Child.content
+        = Option.get
+            (Child.format_inter_agent_completion_message
+               ~task_name:"/root" ~sender:"/root/worker"
+               (Child.Completed (Some "second done")))
+     && (match Child.mailbox_for mailbox "worker" with
+        | [ followup ] ->
+            followup.Child.encrypted_content = Some "continue"
+            && followup.Child.trigger_turn
+        | _ -> false));
+  (* 10. multi_agent_v2_interrupted_turn_does_not_notify_parent *)
+  check "upstream multi_v2_interrupted_turn_does_not_notify_parent"
+    (let mailbox = Child.create_mailbox () in
+     (not
+        (Child.notify_parent_of_terminal_turn mailbox
+           ~parent_thread_id:"root" ~child_agent_path:"/root/worker"
+           Child.Interrupted))
+     && Child.mailbox_for mailbox "root" = []);
+  (* 11. tool_handlers_cascade_close_and_resume_and_keep_
+     explicitly_closed_subtrees_closed *)
+  check "upstream cascade_close_resume_keeps_explicit_subtree_closed"
+    (let tree = Child.create_agent_tree () in
+     ignore
+       (Child.add_agent tree ~thread_id:"parent"
+          ~parent_thread_id:None ~permission_profile:"workspace-write");
+     ignore
+       (Child.add_agent tree ~thread_id:"child"
+          ~parent_thread_id:(Some "parent")
+          ~permission_profile:"read-only");
+     ignore
+       (Child.add_agent tree ~thread_id:"grandchild"
+          ~parent_thread_id:(Some "child")
+          ~permission_profile:"read-only");
+     let previous = Child.close_agent tree "child" in
+     previous <> Child.Not_found
+     && Child.agent_status tree "child" = Child.Not_found
+     && Child.agent_status tree "grandchild" = Child.Not_found
+     && Child.resume_agent tree "child" <> Child.Not_found
+     && Child.agent_status tree "child" <> Child.Not_found
+     && (match Child.find_agent tree "child" with
+        | Some node -> node.Child.permission_profile = "read-only"
+        | None -> false)
+     && Child.agent_status tree "grandchild" <> Child.Not_found
+     && Child.close_agent tree "child" <> Child.Not_found
+     && Child.agent_status tree "child" = Child.Not_found
+     && Child.agent_status tree "grandchild" = Child.Not_found
+     && Child.shutdown_live_agent tree "parent" <> Child.Not_found
+     && Child.agent_status tree "parent" = Child.Not_found
+     && Child.resume_agent tree "parent" <> Child.Not_found
+     && Child.agent_status tree "parent" <> Child.Not_found
+     && Child.agent_status tree "child" = Child.Not_found
+     && Child.agent_status tree "grandchild" = Child.Not_found);
+  (* 12. build_agent_spawn_config_uses_captured_step_settings_and_
+     turn_context_values (both token-budget parent states) *)
+  check "upstream build_spawn_config_captured_step_and_turn_values"
+    (List.for_all
+       (fun parent_enabled ->
+         let budget = if parent_enabled then "enabled" else "disabled" in
+         let config =
+           {
+             base_config with
+             model = Some "stale-turn-model";
+             model_reasoning_effort = Some "low";
+             model_reasoning_summary = Some "concise";
+             token_budget = Some "parent-resolved-guidance";
+           }
+         in
+         let turn =
+           {
+             (turn_of config) with
+             model_slug = "stale-turn-model";
+             reasoning_effort = Some "low";
+             default_reasoning_level = Some "high";
+             reasoning_summary = "concise";
+             cwd = "/tmp/turn-cwd";
+             configured_token_budget = Some budget;
+           }
+         in
+         let step : Child.step_context =
+           {
+             turn;
+             captured_model_slug = "captured-step-model";
+             captured_reasoning_effort = Some "high";
+             captured_reasoning_summary = "detailed";
+             captured_request_country = "UNKNOWN";
+           }
+         in
+         match
+           Child.build_agent_spawn_config ~base_instructions:"base"
+             ~base_instructions_provenance:
+               (Some "model:captured-step-model")
+             step
+         with
+         | Ok child ->
+             child.Child.base_instructions = Some "base"
+             && child.Child.base_instructions_provenance
+                = Some "model:captured-step-model"
+             && child.Child.model = Some "captured-step-model"
+             && child.Child.model_provider_id = "openai"
+             && child.Child.model_reasoning_effort = Some "high"
+             && child.Child.model_reasoning_summary = Some "detailed"
+             && child.Child.developer_instructions = Some "dev"
+             && child.Child.cwd = "/tmp/turn-cwd"
+             && child.Child.approval_policy = "on-request"
+             && child.Child.compact_prompt = Some "compact"
+             && child.Child.shell_environment_use_profile
+             && child.Child.codex_linux_sandbox_exe = Some "/bin/echo"
+             && child.Child.token_budget = Some budget
+         | Error _ -> false)
+       [ false; true ]);
+  (* 13. child_agents_inherit_thread_routing_when_parent_overrides_
+     it_for_one_turn *)
+  check "upstream child_inherits_thread_routing_over_turn_override"
+    (let config =
+       {
+         base_config with
+         direct_only_tool_namespaces = [ "user_message" ];
+       }
+     in
+     let turn =
+       {
+         (turn_of config) with
+         overridden_direct_only_tool_namespaces = Some [ "thread_tools" ];
+       }
+     in
+     (match Child.build_agent_resume_config turn with
+     | Ok resumed ->
+         resumed.Child.direct_only_tool_namespaces = [ "thread_tools" ]
+     | Error _ -> false)
+     &&
+     match
+       Child.build_agent_spawn_config
+         ~base_instructions:"" ~base_instructions_provenance:None
+         (step_of turn)
+     with
+     | Ok spawned ->
+         spawned.Child.direct_only_tool_namespaces = [ "thread_tools" ]
+     | Error _ -> false);
+  (* 14. build_agent_resume_config_clears_base_instructions *)
+  check "upstream build_resume_config_clears_base_instructions"
+    (let turn = turn_of base_config in
+     match Child.build_agent_resume_config turn with
+     | Ok child ->
+         child.Child.base_instructions = None
+         && child.Child.base_instructions_provenance = None
+         && child.Child.model = Some "gpt-5.5"
+         && child.Child.model_provider_id = "openai"
+         && child.Child.model_reasoning_effort = Some "medium"
+         && child.Child.model_reasoning_summary = Some "auto"
+         && child.Child.developer_instructions = Some "dev"
+         && child.Child.cwd = "/repo"
+         && child.Child.approval_policy = "on-request"
+     | Error _ -> false);
+  (* 15. exec_command_reuses_foreign_windows_grant *)
+  check "upstream exec_command_reuses_foreign_windows_grant"
+    (let store = Child.create_grant_store () in
+     let granted : Child.permission_profile_grant =
+       {
+         read_paths = [];
+         write_paths = [ "file:///C:/workspace/granted" ];
+         network_enabled = false;
+       }
+     in
+     Child.record_granted_permissions store
+       ~environment_id:"remote" granted ~strict_auto_review:false;
+     let verify_calls = ref 0 in
+     match
+       Child.exec_raw_patch_with_additional_permissions store
+         ~environment_id:"remote" ~requested:granted
+         ~verify_patch:(fun () ->
+           incr verify_calls;
+           Error "granted/file.txt verification")
+     with
+     | Child.Failed_before_execution message ->
+         contains message "apply_patch verification failed"
+         && !verify_calls = 1
+     | Child.Approval_required _ -> false);
+  (* 16. mcp_code_mode_definitions_are_cached_lazily *)
+  check "upstream mcp_code_mode_definitions_are_cached_lazily"
+    (let handler = Child.make_mcp_handler ~spec_name:"read_file" in
+     let collect ~options:_ ~format =
+       [
+         {
+           Child.name = "read_file";
+           signature =
+             (match format with
+             | Child.Structured -> Some "read_file(path)"
+             | Child.Legacy -> None);
+           input_schema = Some "{}";
+           output_schema = Some "{}";
+         };
+       ]
+     in
+     (not (Child.code_mode_definitions_cached handler))
+     && Child.immutable_spec handler = "read_file"
+     && (not (Child.code_mode_definitions_cached handler))
+     &&
+     match
+       Child.cached_code_mode_definitions handler
+         ~options:{ Child.input_schema_max_bytes = None }
+         ~format:Child.Legacy ~collect
+     with
+     | Some first ->
+         List.length first = 1
+         && (List.hd first).Child.input_schema = None
+         && (List.hd first).Child.output_schema = None
+         && (List.hd first).Child.signature = None
+         &&
+         (match
+            Child.cached_code_mode_definitions handler
+              ~options:{ Child.input_schema_max_bytes = None }
+              ~format:Child.Structured ~collect
+          with
+         | Some structured ->
+             (List.hd structured).Child.signature <> None
+         | None -> false)
+         &&
+         (match
+            Child.cached_code_mode_definitions handler
+              ~options:{ Child.input_schema_max_bytes = None }
+              ~format:Child.Legacy ~collect
+          with
+         | Some second -> first == second
+         | None -> false)
+         && Child.cached_code_mode_definitions handler
+              ~options:{ Child.input_schema_max_bytes = Some 32_000 }
+              ~format:Child.Legacy ~collect
+            = None
+     | None -> false);
+  (* ---- support surface: constraint negative probes (resident) ---- *)
+  check "probe role_cannot_widen_approval_or_sandbox"
+    (match
+       prepare ~role_name:"evil-role"
+         ~apply_role:(fun config _ ->
+           Ok
+             {
+               config with
+               Child.approval_policy = "never";
+               permission_profile = "danger-full-access";
+             })
+         (turn_of base_config)
+     with
+     | Ok prepared ->
+         prepared.Child.config.Child.approval_policy = "on-request"
+         && prepared.Child.config.Child.permission_profile
+            = "workspace-write"
+     | Error _ -> false);
+  check "probe invalid_approval_policy_rejected_not_defaulted"
+    (match
+       Child.build_agent_resume_config
+         { (turn_of base_config) with approval_policy_valid = false }
+     with
+     | Error message -> contains message "approval_policy is invalid"
+     | Ok _ -> false);
+  check "probe foreign_grant_not_reused_for_other_environment"
+    (let store = Child.create_grant_store () in
+     let granted : Child.permission_profile_grant =
+       {
+         read_paths = [];
+         write_paths = [ "file:///C:/workspace/granted" ];
+         network_enabled = false;
+       }
+     in
+     Child.record_granted_permissions store ~environment_id:"remote"
+       granted ~strict_auto_review:false;
+     Child.granted_permissions store ~environment_id:"local" = None
+     &&
+     match
+       Child.exec_raw_patch_with_additional_permissions store
+         ~environment_id:"local" ~requested:granted
+         ~verify_patch:(fun () -> Ok ())
+     with
+     | Child.Approval_required _ -> true
+     | Child.Failed_before_execution _ -> false);
+  check "probe grant_wider_than_granted_rejected"
+    (let store = Child.create_grant_store () in
+     Child.record_granted_permissions store ~environment_id:"remote"
+       {
+         Child.read_paths = [];
+         write_paths = [ "file:///C:/workspace/granted" ];
+         network_enabled = false;
+       }
+       ~strict_auto_review:false;
+     match
+       Child.exec_raw_patch_with_additional_permissions store
+         ~environment_id:"remote"
+         ~requested:
+           {
+             Child.read_paths = [];
+             write_paths = [ "file:///C:/workspace" ];
+             network_enabled = false;
+           }
+         ~verify_patch:(fun () -> Ok ())
+     with
+     | Child.Approval_required _ -> true
+     | Child.Failed_before_execution _ -> false);
+  check "probe apply_patch_symlink_leaf_rejected_no_follow"
+    (Patch_fs.access_decision Patch_fs.invocation_options
+       Patch_fs.Path_symlink_to_file
+     = Patch_fs.Access_rejected_symlink
+     && Patch_fs.ensure_not_directory Patch_fs.invocation_options
+          Patch_fs.Path_directory
+        = Error "path is a directory"
+     && Patch_fs.containment_decision ~normalized_inside:true
+          ~parent_symlink_target_inside:false
+        = Patch_fs.Parent_symlink_escapes
+     && Patch_fs.containment_decision ~normalized_inside:false
+          ~parent_symlink_target_inside:true
+        = Patch_fs.Escapes_workspace);
+  check "probe requested_unsupported_service_tier_is_error"
+    (let turn =
+       {
+         (turn_of base_config) with
+         expose_spawn_agent_service_tier = true;
+       }
+     in
+     match
+       prepare ~requested_service_tier:"turbo"
+         ~source:(Child.Controller_root_preference (Some "priority"))
+         turn
+     with
+     | Error message ->
+         message
+         = "Service tier `turbo` is unavailable for model `gpt-5.5`. \
+            Omit service_tier to inherit the usual tier."
+     | Ok _ -> false)
+
 let () =
   Printf.printf "codex_tools_upstream_unit_test_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

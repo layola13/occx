@@ -2392,3 +2392,55 @@ dune -j 2, no regression.  ococ overlap: none in the new
 surface (opencode has no goal accounting, execpolicy
 amend, agent-path or shell PATH-prepend surface to
 reuse); registered only.
+
+## Unit-test surface third round (tools, 2026-12-26)
+
+Denominator unchanged at 327 registered cases.  This round
+truly runs the 16 named cases frozen at the end of round 2,
+clearing the named-case residual: pinned 327/327, remaining
+0.  The composition bodies they exercise were missing from
+this partition and are transcribed in the new
+codex_child_config_completion_semantics.ml (child-config
+precedence, service-tier resolution, completion mailbox,
+cascade close/resume, environment-keyed grant store, MCP
+code-mode definition cache, goal tool visibility); config/
+thread/session objects are host injection and role-file /
+model-catalog lookups are mock-IO callbacks.  Assertions are
+upstream-verbatim in semantics; no assertion was weakened.
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| goal tools hidden for review subagents | 1 | pure semantic | 一致 |
+| explorer role / approval preservation | 1 | mock IO | 一致 |
+| service-tier inheritance (root preference, role cannot override, v1/v2 full fork) | 5 | mock IO | 一致 |
+| runtime sandbox reapplied after role config | 1 | mock IO, fail-open priority | 一致 |
+| followup completion notify / interrupted no-notify | 2 | mock IO (mailbox) | 一致 |
+| cascade close/resume, explicit subtree stays closed | 1 | mock IO (agent tree) | 一致 |
+| build_agent_spawn_config / thread routing / build_agent_resume_config | 3 | pure semantic | 一致 |
+| exec reuses foreign Windows grant | 1 | mock IO, fail-open priority | 一致 |
+| MCP code-mode definitions cached lazily | 1 | implementation detail, now observable-pinned | 一致 |
+
+Support surface after clearing (resident negative probes,
+constraint class): a role file cannot widen approval policy
+or permission profile (runtime overrides reapply last); an
+invalid approval policy is rejected, never defaulted; a
+grant recorded for a foreign environment is not reused for
+another environment and a request wider than the grant is
+rejected before patch interception; apply_patch no-follow
+symlink leaf, directory target and parent-symlink workspace
+escape are rejected; an explicitly requested unsupported
+service tier errors with the upstream message.  Prior
+round-87/round-2 probes unchanged and green.
+
+Wiring gaps registered, not fake-wired: the new child-config
+/ completion / grant / cache bodies have no registry caller
+yet (root must supply Config/TurnContext/thread composition
+and version selection, as with the v2 handlers registered in
+round 2); the semantics and their precedence are pinned.
+
+Selftest: codex_tools_selftest 2204/2204 and
+codex_tools_upstream_unit_test_selftest 113/113 (91 prior +
+16 named + 6 support probes), both dune -j 2, no
+regression.  ococ overlap: none (opencode has no
+child-config service-tier, agent completion mailbox or
+environment-grant surface); registered only.
