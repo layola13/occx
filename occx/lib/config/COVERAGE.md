@@ -10297,3 +10297,75 @@ derive no Default upstream and none is invented here; the
 remaining FEnum / opt_enum / decode_enum fields keep their
 unit-variant wording pending their own pins; schemars
 shapes stay with the schema track.
+
+## Completeness deepening round 74 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(342 total).  One new semantic file
+(codex_config_protocol_enums_toml.ml, 286 lines).
+
+Cluster: protocol/src/config_types.rs
+AutoCompactTokenLimitScope / ReasoningSummary / Verbosity /
+SandboxMode / ApprovalsReviewer / Personality / WebSearchMode /
+ForcedLoginMethod typed serde surface (previously only field-check
+table arms, opt_enum extraction and the profile module's
+decode_enum; ApprovalsReviewer was already derive-worded in the
+field tables from round 67 but its extraction still used
+opt_enum).  Exact pins in three new checks (~200 assertion arms:
+every variant of all eight enums decodes, round-trips through
+to_string / of_string / encode / Display and prints derived
+Debug; bogus, empty, Rust-name/case/underscore and datetime
+spellings are unknown variants listing canonical spellings in
+declaration order; integer/boolean/float/sequence/map shapes
+carry the derive "expected enum <Name>" wording for all eight;
+ApprovalsReviewer guardian_subagent alias decoding, canonical
+encode/Display and absence from unknown-variant wording; derived
+Defaults Total / Auto / Medium / ReadOnly / User / Cached and
+their encodings; Personality EnumIter declaration order and
+derived Ord; WebSearchMode::restrict_to full 16-arm matrix;
+ConfigToml wiring path+wording for all eight top-level fields
+incl. datetime arms, profiles.* sandbox_mode /
+model_reasoning_summary / model_verbosity / personality /
+web_search, and the typed ConfigProfile decoder incl. valid
+decode of all six profile fields).
+
+Production fixes from the deepened pins: all eight are derive
+enums, but the wiring sites used the custom string-only
+"unit variant" wording (FEnum in the profile and remaining
+field-check tables and the top-level validate_field arms,
+opt_enum in the typed extraction, decode_enum in
+Codex_config_profile_toml), so a non-string value reported the
+wrong error and a datetime spelling was not an unknown variant;
+all now report "expected enum <Name>" (FDeriveEnum in the
+tables, opt_derive_enum extraction for its last seven callers,
+decode_derive_enum in the profile module).  The typed
+decode/encode/Debug/Default/Display/EnumIter/Ord bodies had no
+bodies; all added in the new file with upstream semantics,
+reusing the Codex_config_toml_types variant types.
+
+ococ overlap registration (registration only, no linking):
+ococ has no protocol config-enum TOML surface.  Nothing verified
+to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 342, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: TrustLevel and AskForApproval are
+deliberately excluded from this cluster because their loader /
+approval wording is oracle-probed ("wanted string or table" vs
+the merged unit-variant cause) and stays as is; Personality and
+ForcedLoginMethod derive no Default upstream and none is
+invented here; AutoCompactTokenLimitScope / ForcedLoginMethod
+have no ConfigProfile field upstream, so only top-level wiring
+is pinned; the remaining FEnum / decode_enum fields (tui
+notification/copy/paste/alt-screen/pet-anchor, tools
+image-generation storage and notes recent, browser-use /
+auto-review / realtime and other nested tables) keep their
+unit-variant wording pending their own pins; schemars shapes
+stay with the schema track.

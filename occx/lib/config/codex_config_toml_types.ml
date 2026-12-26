@@ -607,7 +607,9 @@ let opt_enum root key of_string expected =
 (* Derive-enum extraction (round 73): a non-string is the
    "expected enum <Name>" wording and a datetime deserializes
    as its string spelling, unlike the unit-variant opt_enum
-   above (kept for the enums pending their own pins). *)
+   above (kept for the enums pending their own pins; round 74
+   moved its last seven callers here). *)
+let _ = opt_enum
 let opt_derive_enum root key name of_string expected =
   match T.get key root with
   | None -> Ok None
@@ -4388,13 +4390,17 @@ let profile_fields =
     ("model_provider", FString);
     ("approval_policy", FApproval);
     ("approvals_reviewer", approvals_reviewer_check);
-    ("sandbox_mode", FEnum [ "read-only"; "workspace-write"; "danger-full-access" ]);
+    ("sandbox_mode",
+     FDeriveEnum
+       ("SandboxMode", [ "read-only"; "workspace-write"; "danger-full-access" ]));
     ("model_reasoning_effort", FReasoningEffort);
     ("plan_mode_reasoning_effort", FReasoningEffort);
-    ("model_reasoning_summary", FEnum [ "auto"; "concise"; "detailed"; "none" ]);
-    ("model_verbosity", FEnum [ "low"; "medium"; "high" ]);
+    ("model_reasoning_summary",
+     FDeriveEnum ("ReasoningSummary", [ "auto"; "concise"; "detailed"; "none" ]));
+    ("model_verbosity", FDeriveEnum ("Verbosity", [ "low"; "medium"; "high" ]));
     ("model_catalog_json", FPath);
-    ("personality", FEnum [ "none"; "friendly"; "pragmatic" ]);
+    ("personality",
+     FDeriveEnum ("Personality", [ "none"; "friendly"; "pragmatic" ]));
     ("chatgpt_base_url", FString);
     ("model_instructions_file", FPath);
     ("js_repl_node_path", FPath);
@@ -4407,7 +4413,8 @@ let profile_fields =
     ("include_environment_context_time", FBool);
     ("experimental_use_unified_exec_tool", FBool);
     ("tools", tools_toml_check);
-    ("web_search", FEnum [ "disabled"; "cached"; "indexed"; "live" ]);
+    ("web_search",
+     FDeriveEnum ("WebSearchMode", [ "disabled"; "cached"; "indexed"; "live" ]));
     ("analytics", FTable ("AnalyticsConfigToml", [ ("enabled", FBool) ]));
     ( "tui",
       FTable
@@ -4435,7 +4442,8 @@ let remaining_field_checks : (string * field_check) list =
   [
     ("daybreak", FBool);
     ( "model_auto_compact_token_limit_scope",
-      FEnum [ "total"; "body_after_prefix" ] );
+      FDeriveEnum
+        ("AutoCompactTokenLimitScope", [ "total"; "body_after_prefix" ]) );
     ("model_post_turn_compact_threshold_percent", FInt "u8");
     ( "auto_review",
       FTable
@@ -4859,12 +4867,15 @@ let validate_field root (key, value) =
         approvals_reviewer_check value
   | "sandbox_mode" ->
       check_value [ key ]
-        (FEnum [ "read-only"; "workspace-write"; "danger-full-access" ])
+        (FDeriveEnum
+           ( "SandboxMode",
+             [ "read-only"; "workspace-write"; "danger-full-access" ] ))
         value
   | "sandbox_workspace_write" ->
       ignore_result (decode_sandbox_workspace_write root)
   | "forced_login_method" ->
-      check_value [ key ] (FEnum [ "chatgpt"; "api" ]) value
+      check_value [ key ]
+        (FDeriveEnum ("ForcedLoginMethod", [ "chatgpt"; "api" ])) value
   | "cli_auth_credentials_store" ->
       check_value [ key ]
         (FDeriveEnum
@@ -4893,16 +4904,22 @@ let validate_field root (key, value) =
       | T.String _ -> Ok ()
       | v -> invalid_type [ key ] v "a string")
   | "model_reasoning_summary" ->
-      check_value [ key ] (FEnum [ "auto"; "concise"; "detailed"; "none" ])
+      check_value [ key ]
+        (FDeriveEnum
+           ("ReasoningSummary", [ "auto"; "concise"; "detailed"; "none" ]))
         value
   | "model_verbosity" ->
-      check_value [ key ] (FEnum [ "low"; "medium"; "high" ]) value
+      check_value [ key ] (FDeriveEnum ("Verbosity", [ "low"; "medium"; "high" ]))
+        value
   | "personality" ->
-      check_value [ key ] (FEnum [ "none"; "friendly"; "pragmatic" ]) value
+      check_value [ key ]
+        (FDeriveEnum ("Personality", [ "none"; "friendly"; "pragmatic" ])) value
   | "projects" -> ignore_result (decode_projects root)
   | "web_search" ->
       check_value [ key ]
-        (FEnum [ "disabled"; "cached"; "indexed"; "live" ]) value
+        (FDeriveEnum
+           ("WebSearchMode", [ "disabled"; "cached"; "indexed"; "live" ]))
+        value
   | "features" -> ignore_result (decode_features root)
   | "shell_environment_policy" ->
       ignore_result (decode_shell_environment_policy root)
@@ -4929,11 +4946,11 @@ let decode root =
       in
       let* approval_policy = decode_approval_policy root in
       let* approvals_reviewer =
-        opt_enum root "approvals_reviewer" approvals_reviewer_of_string
+        opt_derive_enum root "approvals_reviewer" "ApprovalsReviewer" approvals_reviewer_of_string
           [ "user"; "auto_review" ]
       in
       let* sandbox_mode =
-        opt_enum root "sandbox_mode" sandbox_mode_of_string
+        opt_derive_enum root "sandbox_mode" "SandboxMode" sandbox_mode_of_string
           [ "read-only"; "workspace-write"; "danger-full-access" ]
       in
       let* sandbox_workspace_write = decode_sandbox_workspace_write root in
@@ -4961,7 +4978,7 @@ let decode root =
         opt_bool root "include_environment_context_time"
       in
       let* forced_login_method =
-        opt_enum root "forced_login_method" forced_login_method_of_string
+        opt_derive_enum root "forced_login_method" "ForcedLoginMethod" forced_login_method_of_string
           [ "chatgpt"; "api" ]
       in
       let* cli_auth_credentials_store =
@@ -5015,15 +5032,15 @@ let decode root =
       let* model_reasoning_effort = effort "model_reasoning_effort" in
       let* plan_mode_reasoning_effort = effort "plan_mode_reasoning_effort" in
       let* model_reasoning_summary =
-        opt_enum root "model_reasoning_summary" reasoning_summary_of_string
+        opt_derive_enum root "model_reasoning_summary" "ReasoningSummary" reasoning_summary_of_string
           [ "auto"; "concise"; "detailed"; "none" ]
       in
       let* model_verbosity =
-        opt_enum root "model_verbosity" verbosity_of_string
+        opt_derive_enum root "model_verbosity" "Verbosity" verbosity_of_string
           [ "low"; "medium"; "high" ]
       in
       let* personality =
-        opt_enum root "personality" personality_of_string
+        opt_derive_enum root "personality" "Personality" personality_of_string
           [ "none"; "friendly"; "pragmatic" ]
       in
       let* service_tier = opt_string root "service_tier" in
@@ -5033,7 +5050,7 @@ let decode root =
 
 
       let* web_search =
-        opt_enum root "web_search" web_search_mode_of_string
+        opt_derive_enum root "web_search" "WebSearchMode" web_search_mode_of_string
           [ "disabled"; "cached"; "indexed"; "live" ]
       in
       let* features = decode_features root in

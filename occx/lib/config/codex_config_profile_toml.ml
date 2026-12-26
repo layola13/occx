@@ -87,8 +87,11 @@ let decode_string_list = function
    listed); a non-string is the unit-variant wording.
    ApprovalsReviewer is a derive enum and carries the derive
    "expected enum ApprovalsReviewer" wording instead
-   (round 67); the other enums here keep their wording
-   pending their own pins. *)
+   (round 67); round 74 moved SandboxMode / ReasoningSummary /
+   Verbosity / Personality / WebSearchMode to decode_derive_enum
+   below, the remaining decode_enum callers (web-search context
+   size, notes recent, image-generation storage) keep their
+   wording pending their own pins. *)
 let decode_enum variants of_string = function
   | T.String s -> (
       match of_string s with
@@ -736,7 +739,7 @@ let decode_config_profile ~base ~home value =
         fun acc v ->
           let* decoded =
             opt
-              (decode_enum
+              (decode_derive_enum "SandboxMode"
                  [ "read-only"; "workspace-write"; "danger-full-access" ]
                  Ty.sandbox_mode_of_string)
               v
@@ -754,7 +757,8 @@ let decode_config_profile ~base ~home value =
         fun acc v ->
           let* decoded =
             opt
-              (decode_enum [ "auto"; "concise"; "detailed"; "none" ]
+              (decode_derive_enum "ReasoningSummary"
+                 [ "auto"; "concise"; "detailed"; "none" ]
                  Ty.reasoning_summary_of_string)
               v
           in
@@ -763,7 +767,7 @@ let decode_config_profile ~base ~home value =
         fun acc v ->
           let* decoded =
             opt
-              (decode_enum [ "low"; "medium"; "high" ]
+              (decode_derive_enum "Verbosity" [ "low"; "medium"; "high" ]
                  Ty.verbosity_of_string)
               v
           in
@@ -774,7 +778,8 @@ let decode_config_profile ~base ~home value =
         fun acc v ->
           let* decoded =
             opt
-              (decode_enum [ "none"; "friendly"; "pragmatic" ]
+              (decode_derive_enum "Personality"
+                 [ "none"; "friendly"; "pragmatic" ]
                  Ty.personality_of_string)
               v
           in
@@ -816,7 +821,8 @@ let decode_config_profile ~base ~home value =
         fun acc v ->
           let* decoded =
             opt
-              (decode_enum [ "disabled"; "cached"; "indexed"; "live" ]
+              (decode_derive_enum "WebSearchMode"
+                 [ "disabled"; "cached"; "indexed"; "live" ]
                  Ty.web_search_mode_of_string)
               v
           in

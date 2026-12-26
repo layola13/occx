@@ -14646,7 +14646,7 @@ all "inv" (fun src -> err src = gateway_err)
           "unknown variant `bogus`, expected one of `disabled`, `cached`, \
            `indexed`, `live`"
      && err "sandbox_mode = true\n"
-          "invalid type: unit variant, expected string only"
+          "invalid type: boolean `true`, expected enum SandboxMode"
      (* reasoning effort is open-ended, empty rejected *)
      && field "model_reasoning_effort = 'xhigh'\n" (fun p ->
             p.Prof.model_reasoning_effort = Some Ty.X_high)
@@ -20366,6 +20366,321 @@ all "inv" (fun src -> err src = gateway_err)
         = Error
             "unknown variant `2026-01-02`, expected one of `elevated`, \
              `unelevated`, `mxc`");
+
+
+  check "round74 protocol enums decode wording"
+    (let module M = Codex_config.Codex_config_protocol_enums_toml in
+     let unknown variants v =
+       "unknown variant `" ^ v ^ "`, expected "
+       ^ (match variants with
+          | [ one ] -> "`" ^ one ^ "`"
+          | [ first; second ] -> "`" ^ first ^ "` or `" ^ second ^ "`"
+          | many ->
+              "one of "
+              ^ String.concat ", " (List.map (fun x -> "`" ^ x ^ "`") many))
+     in
+     (* per enum: every variant decodes / round-trips through
+        to_string, of_string, encode, Display and Debug; bogus,
+        empty and datetime spellings are unknown variants;
+        integer/boolean/float/sequence/map shapes carry the
+        derive "expected enum <Name>" wording *)
+     let enum_arms name variants decode to_string of_string encode display
+         debug debugs =
+       List.for_all2
+         (fun v d ->
+           (match decode (T.String v) with
+            | Ok decoded ->
+                to_string decoded = v && display decoded = v
+                && debug decoded = d && encode decoded = T.String v
+                && decode (encode decoded) = Ok decoded
+            | Error _ -> false)
+           && (match of_string v with
+               | Some decoded -> to_string decoded = v
+               | None -> false))
+         variants debugs
+       && decode (T.String "bogus") = Error (unknown variants "bogus")
+       && decode (T.String "") = Error (unknown variants "")
+       && decode (T.Datetime ("2026-01-02", T.Local_date))
+          = Error (unknown variants "2026-01-02")
+       && decode (T.Integer 2L)
+          = Error ("invalid type: integer `2`, expected enum " ^ name)
+       && decode (T.Boolean true)
+          = Error ("invalid type: boolean `true`, expected enum " ^ name)
+       && decode (T.Float 1.5)
+          = Error
+              ("invalid type: floating point `1.5`, expected enum " ^ name)
+       && decode (T.Array [])
+          = Error ("invalid type: sequence, expected enum " ^ name)
+       && decode (T.Table [])
+          = Error ("invalid type: map, expected enum " ^ name)
+     in
+     enum_arms "AutoCompactTokenLimitScope" [ "total"; "body_after_prefix" ]
+       M.decode_auto_compact_token_limit_scope
+       M.auto_compact_token_limit_scope_to_string
+       M.auto_compact_token_limit_scope_of_string
+       M.encode_auto_compact_token_limit_scope
+       M.auto_compact_token_limit_scope_display
+       M.auto_compact_token_limit_scope_debug [ "Total"; "BodyAfterPrefix" ]
+     && enum_arms "ReasoningSummary" [ "auto"; "concise"; "detailed"; "none" ]
+          M.decode_reasoning_summary M.reasoning_summary_to_string
+          M.reasoning_summary_of_string M.encode_reasoning_summary
+          M.reasoning_summary_display M.reasoning_summary_debug
+          [ "Auto"; "Concise"; "Detailed"; "None" ]
+     && enum_arms "Verbosity" [ "low"; "medium"; "high" ]
+          M.decode_verbosity M.verbosity_to_string M.verbosity_of_string
+          M.encode_verbosity M.verbosity_display M.verbosity_debug
+          [ "Low"; "Medium"; "High" ]
+     && enum_arms "SandboxMode"
+          [ "read-only"; "workspace-write"; "danger-full-access" ]
+          M.decode_sandbox_mode M.sandbox_mode_to_string
+          M.sandbox_mode_of_string M.encode_sandbox_mode
+          M.sandbox_mode_display M.sandbox_mode_debug
+          [ "ReadOnly"; "WorkspaceWrite"; "DangerFullAccess" ]
+     && enum_arms "ApprovalsReviewer" [ "user"; "auto_review" ]
+          M.decode_approvals_reviewer M.approvals_reviewer_to_string
+          M.approvals_reviewer_of_string M.encode_approvals_reviewer
+          M.approvals_reviewer_display M.approvals_reviewer_debug
+          [ "User"; "AutoReview" ]
+     && enum_arms "Personality" [ "none"; "friendly"; "pragmatic" ]
+          M.decode_personality M.personality_to_string
+          M.personality_of_string M.encode_personality
+          M.personality_display M.personality_debug
+          [ "None"; "Friendly"; "Pragmatic" ]
+     && enum_arms "WebSearchMode" [ "disabled"; "cached"; "indexed"; "live" ]
+          M.decode_web_search_mode M.web_search_mode_to_string
+          M.web_search_mode_of_string M.encode_web_search_mode
+          M.web_search_mode_display M.web_search_mode_debug
+          [ "Disabled"; "Cached"; "Indexed"; "Live" ]
+     && enum_arms "ForcedLoginMethod" [ "chatgpt"; "api" ]
+          M.decode_forced_login_method M.forced_login_method_to_string
+          M.forced_login_method_of_string M.encode_forced_login_method
+          M.forced_login_method_display M.forced_login_method_debug
+          [ "Chatgpt"; "Api" ]
+     (* case / Rust-name / underscore spellings are not aliases *)
+     && M.decode_auto_compact_token_limit_scope (T.String "BodyAfterPrefix")
+        = Error
+            "unknown variant `BodyAfterPrefix`, expected `total` or \
+             `body_after_prefix`"
+     && M.decode_reasoning_summary (T.String "Auto")
+        = Error
+            "unknown variant `Auto`, expected one of `auto`, `concise`, \
+             `detailed`, `none`"
+     && M.decode_verbosity (T.String "Medium")
+        = Error
+            "unknown variant `Medium`, expected one of `low`, `medium`, \
+             `high`"
+     && M.decode_sandbox_mode (T.String "read_only")
+        = Error
+            "unknown variant `read_only`, expected one of `read-only`, \
+             `workspace-write`, `danger-full-access`"
+     && M.decode_sandbox_mode (T.String "ReadOnly")
+        = Error
+            "unknown variant `ReadOnly`, expected one of `read-only`, \
+             `workspace-write`, `danger-full-access`"
+     && M.decode_personality (T.String "Friendly")
+        = Error
+            "unknown variant `Friendly`, expected one of `none`, \
+             `friendly`, `pragmatic`"
+     && M.decode_web_search_mode (T.String "Cached")
+        = Error
+            "unknown variant `Cached`, expected one of `disabled`, \
+             `cached`, `indexed`, `live`"
+     && M.decode_forced_login_method (T.String "ChatGPT")
+        = Error
+            "unknown variant `ChatGPT`, expected `chatgpt` or `api`"
+     (* ApprovalsReviewer alias decodes, encodes canonical, and is
+        never listed in unknown-variant wording *)
+     && M.decode_approvals_reviewer (T.String "guardian_subagent")
+        = Ok M.Auto_review
+     && M.encode_approvals_reviewer M.Auto_review = T.String "auto_review"
+     && M.approvals_reviewer_display M.Auto_review = "auto_review"
+     && M.decode_approvals_reviewer (T.String "guardian")
+        = Error
+            "unknown variant `guardian`, expected `user` or `auto_review`");
+
+  check "round74 protocol enums defaults iter ord restrict"
+    (let module M = Codex_config.Codex_config_protocol_enums_toml in
+     M.default_auto_compact_token_limit_scope = M.Total
+     && M.default_reasoning_summary = M.Summary_auto
+     && M.default_verbosity = M.Verbosity_medium
+     && M.default_sandbox_mode = M.Read_only
+     && M.default_approvals_reviewer = M.User
+     && M.default_web_search_mode = M.Cached
+     (* defaults encode to their variant strings *)
+     && M.encode_auto_compact_token_limit_scope
+          M.default_auto_compact_token_limit_scope
+        = T.String "total"
+     && M.encode_reasoning_summary M.default_reasoning_summary
+        = T.String "auto"
+     && M.encode_verbosity M.default_verbosity = T.String "medium"
+     && M.encode_sandbox_mode M.default_sandbox_mode = T.String "read-only"
+     && M.encode_approvals_reviewer M.default_approvals_reviewer
+        = T.String "user"
+     && M.encode_web_search_mode M.default_web_search_mode
+        = T.String "cached"
+     (* Personality EnumIter declaration order + derived Ord *)
+     && M.personality_iter
+        = [ M.Personality_none; M.Friendly; M.Pragmatic ]
+     && M.personality_compare M.Personality_none M.Friendly < 0
+     && M.personality_compare M.Friendly M.Pragmatic < 0
+     && M.personality_compare M.Pragmatic M.Personality_none > 0
+     && M.personality_compare M.Friendly M.Friendly = 0
+     && List.sort M.personality_compare
+          [ M.Pragmatic; M.Personality_none; M.Friendly ]
+        = M.personality_iter
+     (* WebSearchMode::restrict_to full matrix: never expands *)
+     && List.for_all
+          (fun (a, b, want) -> M.web_search_mode_restrict_to a b = want)
+          [
+            (M.Disabled, M.Disabled, M.Disabled);
+            (M.Disabled, M.Cached, M.Disabled);
+            (M.Disabled, M.Indexed, M.Disabled);
+            (M.Disabled, M.Live, M.Disabled);
+            (M.Cached, M.Disabled, M.Disabled);
+            (M.Cached, M.Cached, M.Cached);
+            (M.Cached, M.Indexed, M.Cached);
+            (M.Cached, M.Live, M.Cached);
+            (M.Indexed, M.Disabled, M.Disabled);
+            (M.Indexed, M.Cached, M.Cached);
+            (M.Indexed, M.Indexed, M.Indexed);
+            (M.Indexed, M.Live, M.Indexed);
+            (M.Live, M.Disabled, M.Disabled);
+            (M.Live, M.Cached, M.Cached);
+            (M.Live, M.Indexed, M.Indexed);
+            (M.Live, M.Live, M.Live);
+          ]);
+
+  check "round74 protocol enums config wiring"
+    (let err_path src =
+       match T.parse src with
+       | Error _ -> Some ([ "parse" ], "parse error")
+       | Ok root -> (
+           match Ty.decode root with
+           | Ok _ -> None
+           | Error e -> Some (e.Ty.path, e.Ty.message))
+     in
+     let module Prof = Codex_config.Codex_config_profile_toml in
+     (* top-level Option fields: derive wording, datetime arm *)
+     err_path "model_auto_compact_token_limit_scope=2\n"
+     = Some
+         ( [ "model_auto_compact_token_limit_scope" ],
+           "invalid type: integer `2`, expected enum \
+            AutoCompactTokenLimitScope" )
+     && err_path "model_auto_compact_token_limit_scope=2026-01-02\n"
+        = Some
+            ( [ "model_auto_compact_token_limit_scope" ],
+              "unknown variant `2026-01-02`, expected `total` or \
+               `body_after_prefix`" )
+     && err_path "model_auto_compact_token_limit_scope='body_after_prefix'\n"
+        = None
+     && err_path "sandbox_mode=true\n"
+        = Some
+            ( [ "sandbox_mode" ],
+              "invalid type: boolean `true`, expected enum SandboxMode" )
+     && err_path "sandbox_mode=2026-01-02\n"
+        = Some
+            ( [ "sandbox_mode" ],
+              "unknown variant `2026-01-02`, expected one of `read-only`, \
+               `workspace-write`, `danger-full-access`" )
+     && err_path "sandbox_mode='workspace-write'\n" = None
+     && err_path "approvals_reviewer=7\n"
+        = Some
+            ( [ "approvals_reviewer" ],
+              "invalid type: integer `7`, expected enum ApprovalsReviewer" )
+     && err_path "approvals_reviewer='guardian_subagent'\n" = None
+     && err_path "forced_login_method=[]\n"
+        = Some
+            ( [ "forced_login_method" ],
+              "invalid type: sequence, expected enum ForcedLoginMethod" )
+     && err_path "forced_login_method='api'\n" = None
+     && err_path "model_reasoning_summary=1.5\n"
+        = Some
+            ( [ "model_reasoning_summary" ],
+              "invalid type: floating point `1.5`, expected enum \
+               ReasoningSummary" )
+     && err_path "model_verbosity={}\n"
+        = Some
+            ( [ "model_verbosity" ],
+              "invalid type: map, expected enum Verbosity" )
+     && err_path "personality=2\n"
+        = Some
+            ( [ "personality" ],
+              "invalid type: integer `2`, expected enum Personality" )
+     && err_path "web_search=true\n"
+        = Some
+            ( [ "web_search" ],
+              "invalid type: boolean `true`, expected enum WebSearchMode" )
+     && err_path
+          "model_reasoning_summary='detailed'\nmodel_verbosity='high'\n\
+           personality='friendly'\nweb_search='live'\n"
+        = None
+     (* profiles.* field table carries the same wording *)
+     && err_path "[profiles.p]\nsandbox_mode=2\n"
+        = Some
+            ( [ "profiles"; "p"; "sandbox_mode" ],
+              "invalid type: integer `2`, expected enum SandboxMode" )
+     && err_path "[profiles.p]\nmodel_reasoning_summary=2026-01-02\n"
+        = Some
+            ( [ "profiles"; "p"; "model_reasoning_summary" ],
+              "unknown variant `2026-01-02`, expected one of `auto`, \
+               `concise`, `detailed`, `none`" )
+     && err_path "[profiles.p]\nmodel_verbosity=true\n"
+        = Some
+            ( [ "profiles"; "p"; "model_verbosity" ],
+              "invalid type: boolean `true`, expected enum Verbosity" )
+     && err_path "[profiles.p]\npersonality=[]\n"
+        = Some
+            ( [ "profiles"; "p"; "personality" ],
+              "invalid type: sequence, expected enum Personality" )
+     && err_path "[profiles.p]\nweb_search=2\n"
+        = Some
+            ( [ "profiles"; "p"; "web_search" ],
+              "invalid type: integer `2`, expected enum WebSearchMode" )
+     && err_path
+          "[profiles.p]\nsandbox_mode='read-only'\nweb_search='cached'\n"
+        = None
+     (* typed ConfigProfile decoder carries the same wording,
+        incl. the datetime arm, and still decodes valid values *)
+     && (match
+           Prof.decode_config_profile ~base:"/cfg" ~home:(Some "/home/u")
+             (T.Table [ ("sandbox_mode", T.Boolean true) ])
+         with
+         | Error msg ->
+             msg = "invalid type: boolean `true`, expected enum SandboxMode"
+         | Ok _ -> false)
+     && (match
+           Prof.decode_config_profile ~base:"/cfg" ~home:(Some "/home/u")
+             (T.Table
+                [
+                  ( "web_search",
+                    T.Datetime ("2026-01-02", T.Local_date) );
+                ])
+         with
+         | Error msg ->
+             msg
+             = "unknown variant `2026-01-02`, expected one of `disabled`, \
+                `cached`, `indexed`, `live`"
+         | Ok _ -> false)
+     && (match
+           Prof.decode_config_profile ~base:"/cfg" ~home:(Some "/home/u")
+             (T.Table
+                [
+                  ("sandbox_mode", T.String "danger-full-access");
+                  ("model_reasoning_summary", T.String "none");
+                  ("model_verbosity", T.String "low");
+                  ("personality", T.String "pragmatic");
+                  ("web_search", T.String "indexed");
+                  ("approvals_reviewer", T.String "guardian_subagent");
+                ])
+         with
+         | Ok profile ->
+             profile.Prof.sandbox_mode = Some Ty.Danger_full_access
+             && profile.Prof.model_reasoning_summary = Some Ty.Summary_none
+             && profile.Prof.model_verbosity = Some Ty.Verbosity_low
+             && profile.Prof.personality = Some Ty.Pragmatic
+             && profile.Prof.web_search = Some Ty.Indexed
+             && profile.Prof.approvals_reviewer = Some Ty.Auto_review
+         | Error _ -> false));
 
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
