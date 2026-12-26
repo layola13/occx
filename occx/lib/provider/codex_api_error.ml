@@ -495,6 +495,16 @@ let retry_delay_ms err ~retry_count ~server_retry_after_ms =
 
 type t =
   | Transport of string
+  (* TransportError::Http (wrapped websocket error frames):
+     status, response headers and Retry-After advice ride
+     through to the bridge ladder instead of being dropped
+     (unit-test round 19). *)
+  | Transport_http of {
+      status : int;
+      headers : (string * string) list option;
+      body : string option;
+      retry_after_seconds : float option;
+    }
   | Api of { status : int; message : string }
   | Stream of string
   | Websocket_message_too_large
@@ -553,6 +563,9 @@ type t =
 (* Display wording verbatim from the #[error(...)] attributes. *)
 let to_string = function
   | Transport msg -> msg
+  | Transport_http { status; body; _ } ->
+      Printf.sprintf "api error %d: %s" status
+        (Option.value body ~default:"")
   | Api { status; message } -> Printf.sprintf "api error %d: %s" status message
   | Stream msg -> "stream error: " ^ msg
   | Websocket_message_too_large ->
@@ -1188,58 +1201,13 @@ let api_error_user_message ~status ~body =
   else None
 
 let retry_after_of = function
+  | Transport_http { retry_after_seconds; _ } -> retry_after_seconds
   | Retryable { retry_after_seconds; _ }
   | Rate_limit_exceeded { retry_after_seconds; _ }
   | Server_overloaded { retry_after_seconds }
   | Policy_capacity_unavailable { retry_after_seconds } ->
       retry_after_seconds
   | _ -> None
-
-let map_api_error_details = function
-  | Context_window_exceeded -> Err_context_window_exceeded
-  | Spend_limit_exceeded scope -> Err_spend_limit_exceeded scope
-  | Quota_exceeded -> Err_quota_exceeded
-  | Usage_not_included -> Err_usage_not_included
-  | Session_budget_exceeded -> Err_session_budget_exceeded
-  | Retryable { message; _ } -> Err_stream message
-  | Rate_limit_exceeded { message; _ } -> Err_rate_limit_exceeded message
-  | Stream msg -> Err_stream msg
-  | Websocket_message_too_large -> Err_websocket_message_too_large
-  | Content_filter -> Err_content_filter
-  | Response_incomplete { reason; _ } -> Err_response_incomplete { reason }
-  | Server_overloaded _ -> Err_server_overloaded
-  | Policy_capacity_unavailable _ -> Err_policy_capacity_unavailable
-  | Flex_unavailable -> Err_flex_unavailable
-  | Api { status; message } ->
-      Err_unexpected_status
-        (unexpected_response ~status ~body:message
-           ?user_message:(api_error_user_message ~status ~body:message)
-           ())
-  | Invalid_request { message } -> Err_invalid_request message
-  | Access_program_not_enabled { message } ->
-      Err_access_program_not_enabled (Rejection_stream message)
-  | Strong_session_required { message } ->
-      Err_strong_session_required (Rejection_stream message)
-  | Invalid_audio_input { message; kind } ->
-      Err_invalid_audio_input { message; kind }
-  | Model_not_found { message; status; subreason } ->
-      Err_model_not_found { message; status; subreason }
-  | Invalid_prompt { message } -> Err_invalid_prompt message
-  | Inference_hook_denied { message } -> Err_inference_hook_denied message
-  | Content_policy_violation { message; status } ->
-      Err_content_policy_violation { message; status }
-  | Cyber_policy { message; context } ->
-      Err_cyber_policy { message; context }
-  | Bio_policy { message } -> Err_bio_policy message
-  | Misalignment_policy_violation { message; misalignment } ->
-      Err_misalignment_policy_violation { message; misalignment }
-  | Rate_limit msg -> Err_stream msg
-  | Transport msg -> Err_stream msg
-  | Refresh_token_failed msg -> Err_refresh_token_failed msg
-  | Fatal msg -> Err_fatal msg
-  | Protocol err -> err
-
-let map_api_error err = (map_api_error_details err, retry_after_of err)
 
 (* TransportError::Http arm: terminal provider errors win first,
    then 503 capacity codes, 400/403 misalignment, 400
@@ -1625,6 +1593,58 @@ and map_transport_http_fallback ?url ~status ~headers ~body ~parsed_body
     | 403, Some "request_authorization_denied" when body_code <> None ->
         (Err_unexpected_status response, Some Request_authorization_denied)
     | _ -> (Err_unexpected_status response, None)
+
+and map_api_error_details = function
+  | Context_window_exceeded -> Err_context_window_exceeded
+  | Spend_limit_exceeded scope -> Err_spend_limit_exceeded scope
+  | Quota_exceeded -> Err_quota_exceeded
+  | Usage_not_included -> Err_usage_not_included
+  | Session_budget_exceeded -> Err_session_budget_exceeded
+  | Retryable { message; _ } -> Err_stream message
+  | Rate_limit_exceeded { message; _ } -> Err_rate_limit_exceeded message
+  | Stream msg -> Err_stream msg
+  | Websocket_message_too_large -> Err_websocket_message_too_large
+  | Content_filter -> Err_content_filter
+  | Response_incomplete { reason; _ } -> Err_response_incomplete { reason }
+  | Server_overloaded _ -> Err_server_overloaded
+  | Policy_capacity_unavailable _ -> Err_policy_capacity_unavailable
+  | Flex_unavailable -> Err_flex_unavailable
+  | Api { status; message } ->
+      Err_unexpected_status
+        (unexpected_response ~status ~body:message
+           ?user_message:(api_error_user_message ~status ~body:message)
+           ())
+  | Transport_http { status; headers; body; _ } ->
+      fst
+        (map_transport_http ~status
+           ~headers:(Option.value headers ~default:[])
+           ~body:(Option.value body ~default:"") ())
+  | Invalid_request { message } -> Err_invalid_request message
+  | Access_program_not_enabled { message } ->
+      Err_access_program_not_enabled (Rejection_stream message)
+  | Strong_session_required { message } ->
+      Err_strong_session_required (Rejection_stream message)
+  | Invalid_audio_input { message; kind } ->
+      Err_invalid_audio_input { message; kind }
+  | Model_not_found { message; status; subreason } ->
+      Err_model_not_found { message; status; subreason }
+  | Invalid_prompt { message } -> Err_invalid_prompt message
+  | Inference_hook_denied { message } -> Err_inference_hook_denied message
+  | Content_policy_violation { message; status } ->
+      Err_content_policy_violation { message; status }
+  | Cyber_policy { message; context } ->
+      Err_cyber_policy { message; context }
+  | Bio_policy { message } -> Err_bio_policy message
+  | Misalignment_policy_violation { message; misalignment } ->
+      Err_misalignment_policy_violation { message; misalignment }
+  | Rate_limit msg -> Err_stream msg
+  | Transport msg -> Err_stream msg
+  | Refresh_token_failed msg -> Err_refresh_token_failed msg
+  | Fatal msg -> Err_fatal msg
+  | Protocol err -> err
+
+
+let map_api_error err = (map_api_error_details err, retry_after_of err)
 
 (* Non-HTTP transport arms. *)
 let map_transport_error = function

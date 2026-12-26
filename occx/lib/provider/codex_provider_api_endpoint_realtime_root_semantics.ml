@@ -1008,7 +1008,11 @@ let bind_cyber_failure context id ambiguous = let fallback, _ = context in let r
 let cyber_context_json (fallback, response_id) = J.obj [ ("fallback", opt_string_json fallback);
       ("response_id", opt_string_json response_id); ("resolved_program", J.Null); ("token_usage", J.Null) ]
 let api_error_t_json error = let open Codex_api_error in match error with
-  | Transport message -> transport_error_json "Network" message | Api { status; message } -> variant_with "Api"
+  | Transport message -> transport_error_json "Network" message
+  | Transport_http { status; body; _ } -> variant_with "Api"
+        [ ("status", J.int status);
+          ("message", J.str (Option.value body ~default:"")) ]
+  | Api { status; message } -> variant_with "Api"
         [ ("status", J.int status); ("message", J.str message) ] | Stream message -> stream_error message
   | Websocket_message_too_large -> variant "WebsocketMessageTooLarge" | Content_filter -> variant "ContentFilter"
   | Response_incomplete { reason; response_id; _ } -> variant_with "ResponseIncomplete" [ ("reason", J.str reason);

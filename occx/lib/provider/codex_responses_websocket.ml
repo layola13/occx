@@ -259,9 +259,77 @@ let map_wrapped_websocket_error_event ~now_epoch_ms payload =
               if status >= 200 && status < 300 then None
               else
                 Some
-                  (Codex_api_error.Api
-                     { status; message = payload })
+                  (Codex_api_error.Transport_http
+                     {
+                       status;
+                       headers =
+                         Option.map
+                           Codex_sse.json_headers_to_http_headers
+                           event.wrapped_headers;
+                       body = Some payload;
+                       retry_after_seconds;
+                     })
           | _ -> None))
+
+(* bind_websocket_error: a 400 wrapped frame whose body is a
+   cyber-policy terminal error becomes that error; on a reused
+   socket only an id bound by this create can authorize
+   recovery, so a stale or anonymous refusal keeps the refusal
+   but loses fallback/program/usage (unit-test round 19,
+   fail-open fix: the ws loop previously surfaced the raw
+   payload as a generic API error and never bound or cleared
+   the fallback). *)
+let bind_websocket_error error ~active ~reused =
+  let error =
+    match error with
+    | Codex_api_error.Transport_http
+        { status = 400; body = Some body; _ } -> (
+        match J.of_string body with
+        | Ok json -> (
+            match Codex_api_error.parse_http_provider_error json 400 with
+            | Some (Codex_api_error.Cyber_policy _ as cyber) -> cyber
+            | _ -> error)
+        | Error _ -> error)
+    | _ -> error
+  in
+  match error with
+  | Codex_api_error.Cyber_policy ({ context; _ } as cyber)
+    when reused
+         && (active = None || context.Codex_api_error.response_id <> active)
+    ->
+      Codex_api_error.Cyber_policy
+        {
+          cyber with
+          context =
+            {
+              context with
+              Codex_api_error.fallback = None;
+              resolved_program = None;
+              token_usage = None;
+            };
+        }
+  | _ -> error
+
+(* merge_request_headers: provider first, extra replaces,
+   default fills only vacant names (case-insensitive). *)
+let merge_request_headers provider_headers extra_headers default_headers =
+  let replace headers (name, value) =
+    List.filter
+      (fun (k, _) -> String.lowercase_ascii k <> String.lowercase_ascii name)
+      headers
+    @ [ (name, value) ]
+  in
+  let headers = List.fold_left replace provider_headers extra_headers in
+  List.fold_left
+    (fun acc ((name, _) as pair) ->
+      if
+        List.exists
+          (fun (k, _) ->
+            String.lowercase_ascii k = String.lowercase_ascii name)
+          acc
+      then acc
+      else acc @ [ pair ])
+    headers default_headers
 
 (* InterruptAcknowledgement derive: response_id is a required
    String (missing, null, wrong-typed or duplicated fails);
@@ -582,7 +650,8 @@ let stream_response ?turn_state conn ~request_json ~on_event =
                   map_wrapped_websocket_error_event
                     ~now_epoch_ms:(now_epoch_ms ()) payload
                 with
-                | Some e -> Error e
+                | Some e ->
+                    Error (bind_websocket_error e ~active:None ~reused:false)
                 | None -> loop ())
             | Ok event_json -> (
                 let kind = J.get_string "type" event_json in
@@ -592,7 +661,8 @@ let stream_response ?turn_state conn ~request_json ~on_event =
                       ~now_epoch_ms:(now_epoch_ms ()) payload
                   else None
                 with
-                | Some e -> Error e
+                | Some e ->
+                    Error (bind_websocket_error e ~active:None ~reused:false)
                 | None -> (
                     match Codex_sse.stream_event_of_json event_json with
                     | None -> loop ()

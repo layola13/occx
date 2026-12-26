@@ -54,7 +54,7 @@ let retryable_ra payload = Option.bind (retryable payload) snd
 
 let api_status payload =
   match map payload with
-  | Some (E.Api { status; _ }) -> Some status
+  | Some (E.Transport_http { status; _ }) -> Some status
   | _ -> None
 
 let limit_code = W.websocket_connection_limit_reached_code
@@ -331,7 +331,8 @@ let mapping_probes =
       let payload = "{\"type\":\"error\",\"status\":429,\"error\":{\"code\":\"x\"}}"
       in
       match map payload with
-      | Some (E.Api { status = 429; message }) -> message = payload
+      | Some (E.Transport_http { status = 429; body; _ }) ->
+          body = Some payload
       | _ -> false );
     ( "no status no code unmapped",
       map "{\"type\":\"error\",\"error\":{\"message\":\"boom\"}}" = None );

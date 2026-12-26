@@ -259,6 +259,26 @@ let prompt_cache_ttl_to_string = function
   | Thirty_minutes -> "30m"
   | Twelve_hours -> "12h"
 
+(* RequestCountry (protocol/src/request_country.rs): omitted
+   leaves provenance to the server, unknown (XX) serializes as
+   null and forbids server fallback, known is the uppercase
+   two-letter code or the Cloudflare Tor marker T1. *)
+type request_country = Country_omitted | Country_unknown | Country_known of string
+
+let request_country_of_iso_code code =
+  let code = U.trim code in
+  if String.lowercase_ascii code = "t1" then Ok (Country_known "T1")
+  else if
+    String.length code <> 2
+    || not
+         (String.for_all
+            (fun c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+            code)
+  then Error "request country must be two ASCII letters or T1"
+  else
+    let code = String.uppercase_ascii code in
+    if code = "XX" then Ok Country_unknown else Ok (Country_known code)
+
 type access_programs = { cyber : string }
 
 let access_programs_of_cyber = function
@@ -286,6 +306,7 @@ type request = {
   text : text_controls option;
   client_metadata : (string * string) list option;
   access_programs : access_programs option;
+  request_country : request_country;
 }
 
 let request_to_json r =
@@ -360,6 +381,12 @@ let request_to_json r =
         @ [ ("access_programs", J.obj [ ("cyber", J.str ap.cyber) ]) ]
     | None -> fields
   in
+  let fields =
+    match r.request_country with
+    | Country_omitted -> fields
+    | Country_unknown -> fields @ [ ("request_country", J.null) ]
+    | Country_known code -> fields @ [ ("request_country", J.str code) ]
+  in
   J.obj fields
 
 (* Defaults from core/src/client.rs build_responses_request.
@@ -389,6 +416,7 @@ let default_request ~model ~input =
     text = None;
     client_metadata = None;
     access_programs = None;
+    request_country = Country_omitted;
   }
 
 (* ResponseCreateWsRequest: same body plus type/response.create
@@ -416,7 +444,21 @@ let ws_request_to_json ?previous_response_id ?generate r =
       in
       let fields =
         match generate with
-        | Some g -> fields @ [ ("generate", J.bool g) ]
+        | Some g ->
+            (* ResponseCreateWsRequest field order: generate
+               sits after text, before client_metadata. *)
+            if List.mem_assoc "text" fields then
+              insert_after "text" [ ("generate", J.bool g) ] fields
+            else
+              let rec before = function
+                | [] -> [ ("generate", J.bool g) ]
+                | ((k, _) as kv) :: rest
+                  when k = "client_metadata" || k = "access_programs"
+                       || k = "request_country" ->
+                    ("generate", J.bool g) :: kv :: rest
+                | kv :: rest -> kv :: before rest
+              in
+              before fields
         | None -> fields
       in
       J.obj (("type", J.str "response.create") :: fields)

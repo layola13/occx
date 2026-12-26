@@ -484,11 +484,11 @@ let parse_number p =
   | _ -> ());
   Num (String.sub p.s start (p.pos - start))
 
-let rec parse_value ?(depth = 0) p =
+let rec parse_value ?(depth = 0) ?(recursion_limit = 128) p =
   skip_ws p;
   match peek p with
   | Some '{' ->
-      if depth >= 128 then
+      if depth >= recursion_limit then
         raise (Parse_error "recursion limit exceeded");
       p.pos <- p.pos + 1;
       skip_ws p;
@@ -501,7 +501,7 @@ let rec parse_value ?(depth = 0) p =
           skip_ws p;
           let k = parse_string p in
           expect p ':';
-          let v = parse_value ~depth:(depth + 1) p in
+          let v = parse_value ~depth:(depth + 1) ~recursion_limit p in
           skip_ws p;
           match peek p with
           | Some ',' ->
@@ -515,7 +515,7 @@ let rec parse_value ?(depth = 0) p =
         fields []
       end
   | Some '[' ->
-      if depth >= 128 then
+      if depth >= recursion_limit then
         raise (Parse_error "recursion limit exceeded");
       p.pos <- p.pos + 1;
       skip_ws p;
@@ -525,7 +525,7 @@ let rec parse_value ?(depth = 0) p =
       end
       else begin
         let rec items acc =
-          let v = parse_value ~depth:(depth + 1) p in
+          let v = parse_value ~depth:(depth + 1) ~recursion_limit p in
           skip_ws p;
           match peek p with
           | Some ',' ->
@@ -545,15 +545,17 @@ let rec parse_value ?(depth = 0) p =
   | Some _ -> parse_number p
   | None -> raise (Parse_error "unexpected end of input")
 
-let of_string s =
+let of_string_with_recursion_limit recursion_limit s =
   let p = { s; pos = 0 } in
   try
-    let v = parse_value p in
+    let v = parse_value ~recursion_limit p in
     skip_ws p;
     if p.pos <> String.length s then
       Error (Printf.sprintf "trailing characters at byte %d" p.pos)
     else Ok v
   with Parse_error msg -> Error msg
+
+let of_string s = of_string_with_recursion_limit 128 s
 
 (* ---------- ASCII JSON (utils/string/src/json.rs) ----------
    to_ascii_json_string: serde_json with a formatter escaping

@@ -19195,6 +19195,14 @@ let () =
        (X.probes @ X.extra_probes);
      X.production_agrees () && X.registry_count = 34);
 
+  check "unit surface round nineteen api endpoint registry"
+    (let module X = P.Codex_provider_api_endpoint_unit_surface in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       (X.probes @ X.extra_probes);
+     X.production_agrees () && X.registry_count = 47
+     && X.blocked_count = 1);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -1322,7 +1322,8 @@ let images_post_image_request client path request extra_headers operation =
   | Error err -> Error (image_request_error_from_api_error err)
   | Ok resp ->
       let imagegen_request_id = H.imagegen_request_id resp.headers in
-      (match J.of_string resp.body with
+      (match AE.image_response_of_body resp.body with
+       | Ok response -> Ok (response, imagegen_request_id)
        | Error err ->
            Error
              {
@@ -1331,20 +1332,7 @@ let images_post_image_request client path request extra_headers operation =
                    (Printf.sprintf "failed to decode %s response: %s"
                       operation err);
                imagegen_request_id;
-             }
-       | Ok json -> (
-           match AE.image_response_of_json json with
-           | Ok response -> Ok (response, imagegen_request_id)
-           | Error err ->
-               Error
-                 {
-                   image_error =
-                     Stream
-                       (Printf.sprintf "failed to decode %s response: %s"
-                          operation err);
-                   imagegen_request_id;
-                 }))
-
+             })
 let images_generate client request extra_headers =
   images_post_image_request client "images/generations"
     (AE.image_request_to_json request) extra_headers "image generation"

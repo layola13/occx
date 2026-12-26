@@ -802,6 +802,7 @@ let build_responses_request_base (inputs : turn_request_inputs)
               Option.map
                 (fun cyber -> { R.cyber })
                 prompt.cyber_access_program;
+            request_country = R.Country_omitted;
           };
         warnings = List.rev !warnings;
       }

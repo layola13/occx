@@ -366,10 +366,10 @@ let image_response_of_json j =
     go [] items
   in
   match fields_of j with
-  | None -> Error "image response missing created/data"
+  | None -> Error "missing field `data`"
   | Some fields -> (
       if dup fields [ "created"; "data"; "background"; "size" ] then
-        Error "image response missing created/data"
+        Error "missing field `data`"
       else
         let created =
           match List.assoc_opt "created" fields with
@@ -403,46 +403,67 @@ let image_response_of_json j =
         | Some created, Some (J.Arr items), Ok background, Ok size -> (
             match data_of items with
             | Ok data -> Ok { created; data; background; size }
-            | Error () -> Error "image response missing created/data")
-        | _ -> Error "image response missing created/data")
+            | Error () -> Error "missing field `data`")
+        | _, None, _, _ -> Error "missing field `data`"
+        | None, _, _, _ -> Error "missing field `created`"
+        | _ -> Error "missing field `data`")
+
+(* ImageResponse body decode: image_metadata is a RawValue
+   upstream, so metadata nested past the serde_json recursion
+   limit must not drop the images; parse with a raised limit
+   and let the metadata depth/byte gates collapse it.  Depth
+   past the raised limit still fails (registered residual). *)
+let image_response_of_body body =
+  match J.of_string_with_recursion_limit 4096 body with
+  | Ok json -> image_response_of_json json
+  | Error err -> Error err
 
 let images_generate session request ~extra_headers =
   match
-    execute_json session ~meth:"POST" ~path:"images/generations"
-      ~extra_headers ~body:(Some (image_request_to_json request))
-      ~operation:"image generation"
+    execute session ~meth:"POST" ~path:"images/generations" ~extra_headers
+      ~body:(Some (image_request_to_json request))
   with
   | Error e -> Error e
-  | Ok (j, headers) -> (
-      match image_response_of_json j with
-      | Ok resp ->
-          Ok (resp, Codex_http_client.imagegen_request_id headers)
+  | Ok resp -> (
+      match image_response_of_body resp.T.body with
+      | Ok image ->
+          Ok (image, Codex_http_client.imagegen_request_id resp.T.headers)
       | Error err ->
           Error
             (Codex_api_error.Stream
                (Printf.sprintf "failed to decode image generation response: %s"
                   err)))
 
-let images_edit session ~images ~request ~extra_headers =
-  let body =
-    match image_request_to_json request with
-    | J.Obj fields ->
-        J.obj
-          (("images", J.arr (List.map J.str images)) :: fields)
-    | other -> other
-  in
+(* ImageEditRequest typed entry: images are untagged
+   references ({image_url} / {file_id}), not bare strings. *)
+let images_edit_typed session (request : image_edit_request) ~extra_headers =
   match
-    execute_json session ~meth:"POST" ~path:"images/edits" ~extra_headers
-      ~body:(Some body) ~operation:"image edit"
+    execute session ~meth:"POST" ~path:"images/edits" ~extra_headers
+      ~body:(Some (image_edit_request_to_json request))
   with
   | Error e -> Error e
-  | Ok (j, headers) -> (
-      match image_response_of_json j with
-      | Ok resp -> Ok (resp, Codex_http_client.imagegen_request_id headers)
+  | Ok resp -> (
+      match image_response_of_body resp.T.body with
+      | Ok image ->
+          Ok (image, Codex_http_client.imagegen_request_id resp.T.headers)
       | Error err ->
           Error
             (Codex_api_error.Stream
                (Printf.sprintf "failed to decode image edit response: %s" err)))
+
+let images_edit session ~images ~request ~extra_headers =
+  images_edit_typed session
+    {
+      edit_images = List.map (fun url -> Image_inline url) images;
+      edit_prompt = request.prompt;
+      edit_output_gif = request.output_gif;
+      edit_background = request.background;
+      edit_model = request.model;
+      edit_n = request.n;
+      edit_quality = request.quality;
+      edit_size = request.size;
+    }
+    ~extra_headers
 
 (* ---------- search.rs + endpoint/search.rs ---------- *)
 

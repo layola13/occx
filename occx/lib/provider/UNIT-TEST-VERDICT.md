@@ -1782,3 +1782,87 @@ values only.
 Selftest: dune build -j 2 green; full provider selftest
 761 ok checks, all self-checks passed, including the new
 unit surface round eighteen registry check.
+
+## Round nineteen expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 832 -> 879 (+47 new
+cases pinned in codex_provider_api_endpoint_unit_surface.ml,
+registry_count 47, plus 2 extra permanent negative probes
+not counted in the registry). Remaining unregistered: 375,
+same exclusion classes as round eighteen, including the 1
+blocked case below. No cross-track sums.
+
+Cluster: the codex-api endpoint surface
+(endpoint/responses_websocket.rs tests 13 of 14,
+endpoint/realtime_call.rs tests 15, engine_timing_tests.rs
+8, endpoint/models.rs tests 6, endpoint/images.rs tests 5).
+Lion four-class split: pure semantic 29 (wrapped-error
+mapping and cyber binding, direct request serialization,
+safety buffering, engine timing parse/correlation, catalog
+URL shaping, local-voice answer and location decoding, image
+metadata gates), mock IO 18 (capturing transport driving the
+production endpoint-session clients for realtime call,
+models and images, auth-retry body-limit sequence), blocked
+1 (websocket_config_enables_permessage_deflate: the native
+websocket client does not offer the permessage-deflate
+extension, a backend capability gap registered here and left
+in the remaining count, not fake-green), implementation
+detail 3 arms (tracing log capture pinned at the
+without-request-logging seam, local-voice deadline pinned at
+the timeout seam with one POST and no replay, image metadata
+past the raised 4096 recursion limit still fails where
+upstream RawValue would accept).
+
+True-difference roots found and fixed in production
+(fail-open first: cyber fallback binding, credential-adjacent
+request shaping):
+
+- R71 wrapped websocket errors dropped headers, Retry-After
+  and cyber binding: map_wrapped_websocket_error_event
+  collapsed the frame to a generic Api error, so rate-limit
+  headers and retry advice never reached the bridge ladder
+  and a cyber-policy refusal on the websocket path never
+  bound its response id or cleared a stale fallback on a
+  reused socket. A Transport_http variant now carries
+  status/headers/body/retry-after through map_api_error into
+  the transport ladder, bind_websocket_error converts a 400
+  cyber frame and clears fallback/program/usage when reused
+  and unbound, and the stream loop binds every wrapped
+  error. merge_request_headers is canonical in
+  codex_responses_websocket (provider, extra replaces,
+  default fills vacant).
+- R72 request_country missing from Responses requests: the
+  trusted-host country (omitted vs explicit-unknown null vs
+  known code/T1) was not modelled, so an explicit unknown
+  could fall back to server provenance. RequestCountry now
+  rides the request record and serializes last on both HTTP
+  and websocket shapes; websocket generate moved to its
+  upstream field position (after text, before
+  client_metadata).
+- R73 image metadata depth dropped whole responses: the
+  JSON parser recursion limit rejected image responses whose
+  metadata nested past 128, where upstream RawValue keeps
+  the images and collapses only the metadata. Image body
+  decode now parses with a raised limit and the existing
+  depth/byte gates collapse the metadata; missing-data
+  wording matches upstream, and a typed image-edit entry
+  sends untagged references instead of bare strings.
+
+Negative probes permanent in the same checks: a stale or
+anonymous cyber fallback on a reused socket never authorizes
+recovery (fresh socket keeps it, extra), malformed request
+country rejects while the Tor marker normalizes (extra), a
+v2 session call is rejected before sending, and the SDP
+offer is omitted from log shape without changing the wire
+body. Wiring: every probe drives production entries
+(map/bind wrapped error, ws_request_to_json, safety
+treatment, realtime call client over capturing transport,
+engine timing tracker, models/images clients), not local
+models. Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+762 ok checks, all self-checks passed, including the new
+unit surface round nineteen registry check; the only
+previously passing check that flipped was the r78 strictness
+pin encoding the old generic Api shape, corrected to the
+Transport_http shape.
