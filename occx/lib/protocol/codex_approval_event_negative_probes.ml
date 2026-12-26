@@ -417,7 +417,7 @@ let checks =
       | Ok (Proto.RequestUserInput_event e) ->
           e.Proto.is_blocking && List.length e.Proto.questions = 1
       | _ -> false );
-    ( "user input requires questions and blocking flag",
+    ( "user input requires questions, blocking defaults true",
       is_error_safe (fun () ->
           Proto.event_msg_of_json
             (drop_field
@@ -430,12 +430,15 @@ let checks =
                   (("type", J.String "request_user_input")
                   :: valid_user_input_fields)
                   "isBlocking" (J.String "true")))
-      && is_error_safe (fun () ->
-             Proto.event_msg_of_json
-               (drop_field
-                  (("type", J.String "request_user_input")
-                  :: valid_user_input_fields)
-                  "isBlocking"))
+      && (match
+            Proto.event_msg_of_json
+              (drop_field
+                 (("type", J.String "request_user_input")
+                 :: valid_user_input_fields)
+                 "isBlocking")
+          with
+          | Ok (Proto.RequestUserInput_event e) -> e.Proto.is_blocking
+          | _ -> false)
       && is_error_safe (fun () ->
              Proto.event_msg_of_json
                (replace_field

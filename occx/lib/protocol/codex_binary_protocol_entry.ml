@@ -2146,3 +2146,7 @@ let request_permissions_gate_entry =
 (* Plan-tool constraint gate (round 70 wiring). *)
 let update_plan_gate_entry =
   Codex_plan_tool_negative_probes.update_plan_gate
+
+(* Request-user-input constraint gate (round 71 wiring). *)
+let request_user_input_gate_entry =
+  Codex_request_user_input_negative_probes.request_user_input_gate

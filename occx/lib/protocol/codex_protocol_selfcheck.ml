@@ -3796,6 +3796,20 @@ let () =
     Codex_protocol.Codex_plan_tool_negative_probes.checks;
   check "plan tool negative probe count"
     (Codex_protocol.Codex_plan_tool_negative_probes.check_count = 26);
+  List.iter
+    (fun (name, ok) ->
+      check ("request user input negative probe: " ^ name) ok)
+    Codex_protocol.Codex_request_user_input_negative_probes.checks;
+  check "request user input negative probe count"
+    (Codex_protocol.Codex_request_user_input_negative_probes.check_count
+     = 26);
+  check "binary entry request user input gate intercepts missing isBlocking"
+    (match
+       Entry.request_user_input_gate_entry
+         (J.Object [ ("questions", J.Array []) ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry plan tool gate intercepts forged status"
     (match
        Entry.update_plan_gate_entry

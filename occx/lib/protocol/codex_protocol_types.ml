@@ -3659,11 +3659,29 @@ let request_user_input_event_of_json j : request_user_input_event =
   }
 
 
-(* Round 53 strict form (request_user_input.rs): questions
-   and isBlocking required, autoResolutionMs required-but-
-   nullable u64. *)
+(* Strict form (request_user_input.rs custom Deserialize;
+   round 71 correction of the round 53 overshoot): call_id
+   and questions required, turn_id serde(default) string,
+   isBlocking read as Option<bool> unwrap_or(true) so a
+   missing or null flag is legacy-true while a wrong type
+   errors, autoResolutionMs Option<u64> (missing or null
+   is None), duplicate known fields error, a forged
+   reply_id is ignored and never re-emitted. *)
 let request_user_input_event_of_json_result j =
   let ctx = "request_user_input" in
+  let* () =
+    match j with
+    | J.Object fields ->
+        let rec go = function
+          | [] -> Ok ()
+          | key :: rest ->
+              if List.length (List.filter (fun (k, _) -> k = key) fields) > 1
+              then Error (Printf.sprintf "%s: duplicate field `%s`" ctx key)
+              else go rest
+        in
+        go [ "call_id"; "turn_id"; "questions"; "isBlocking"; "autoResolutionMs" ]
+    | _ -> Error (ctx ^ ": expected object")
+  in
   let* _ = req_string_field_r ctx j "call_id" in
   let* _ = default_string_field_r ctx j "turn_id" in
   let* questions =
@@ -3682,15 +3700,18 @@ let request_user_input_event_of_json_result j =
     in
     go questions
   in
-  let* _ = req_bool_field_r ctx j "isBlocking" in
+  let* () =
+    match J.find "isBlocking" j with
+    | None | Some J.Null | Some (J.Bool _) -> Ok ()
+    | Some _ -> Error (ctx ^ ".isBlocking: expected bool")
+  in
   let* () =
     match J.find "autoResolutionMs" j with
-    | Some J.Null -> Ok ()
+    | None | Some J.Null -> Ok ()
     | Some v -> (
         match J.as_int64 v with
         | Some i when i >= 0L -> Ok ()
         | _ -> Error (ctx ^ ".autoResolutionMs: expected u64"))
-    | None -> Error (ctx ^ ": missing field `autoResolutionMs`")
   in
   Ok (request_user_input_event_of_json j)
 

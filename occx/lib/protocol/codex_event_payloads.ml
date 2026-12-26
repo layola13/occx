@@ -2578,12 +2578,20 @@ let request_user_input_question_of_json j =
                   xs));
     }
 
-(* Round 53 strict form (request_user_input.rs): id/header/
-   question required strings, isOther/isSecret defaulted
-   bools, options required-but-nullable list of required
-   label/description pairs. *)
+(* Strict form (request_user_input.rs; round 71 correction
+   of the round 53 overshoot): id/header/question required
+   strings, isOther/isSecret serde(default) bools (missing
+   is false, null / wrong type errors), options is a plain
+   Option (missing or null is None, upstream serde Option
+   semantics) of required label/description pairs, and
+   duplicate known fields error like the serde derive.
+   Unknown fields are ignored (no deny_unknown_fields). *)
 let request_user_input_question_of_json_result j =
   let ctx = "request_user_input_question" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "id"; "header"; "question"; "isOther"; "isSecret"; "options" ]
+  in
   let* _ = req_string_r ctx j "id" in
   let* _ = req_string_r ctx j "header" in
   let* _ = req_string_r ctx j "question" in
@@ -2595,20 +2603,22 @@ let request_user_input_question_of_json_result j =
   in
   let* () = bool_default "isOther" in
   let* () = bool_default "isSecret" in
-  let* options = req_field_r ctx j "options" in
   let* () =
-    match options with
-    | J.Null -> Ok ()
-    | J.Array xs ->
+    match J.find "options" j with
+    | None | Some J.Null -> Ok ()
+    | Some (J.Array xs) ->
         let* _ =
           map_result
             (fun o ->
+              let* () =
+                no_duplicate_fields_early_r ctx o [ "label"; "description" ]
+              in
               let* _ = req_string_r ctx o "label" in
               req_string_r ctx o "description")
             xs
         in
         Ok ()
-    | _ -> Error (ctx ^ ".options: expected array")
+    | Some _ -> Error (ctx ^ ".options: expected array")
   in
   request_user_input_question_of_json j
 
@@ -2623,6 +2633,105 @@ type request_user_input_answer = { ruia_answers : string list }
 type request_user_input_response = {
   ruir_answers : (string * request_user_input_answer) list;
 }
+
+let request_user_input_args_to_json a =
+  J.obj
+    [
+      ( "questions",
+        J.some
+          (J.Array (List.map request_user_input_question_to_json a.ruia_questions)) );
+      ("isBlocking", J.some (J.Bool a.ruia_is_blocking));
+      ("autoResolutionMs", J.opt J.int64 a.ruia_auto_resolution_ms);
+    ]
+
+(* Strict serde form (round 71): questions required array,
+   isBlocking is a plain bool here (missing / null / wrong
+   type errors, unlike the event legacy default),
+   autoResolutionMs is Option<u64> (missing or null is
+   None), duplicate known fields error, unknown ignored. *)
+let request_user_input_args_of_json j =
+  let ctx = "RequestUserInputArgs" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "questions"; "isBlocking"; "autoResolutionMs" ]
+  in
+  let* questions = req_field_r ctx j "questions" in
+  let* ruia_questions =
+    match questions with
+    | J.Array xs -> map_result request_user_input_question_of_json_result xs
+    | _ -> Error (ctx ^ ".questions: expected array")
+  in
+  let* ruia_is_blocking =
+    match J.find "isBlocking" j with
+    | None -> Error (ctx ^ ": missing field `isBlocking`")
+    | Some (J.Bool b) -> Ok b
+    | Some _ -> Error (ctx ^ ".isBlocking: expected bool")
+  in
+  let* ruia_auto_resolution_ms =
+    match J.find "autoResolutionMs" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match J.as_int64 v with
+        | Some i when i >= 0L -> Ok (Some i)
+        | _ -> Error (ctx ^ ".autoResolutionMs: expected u64"))
+  in
+  Ok { ruia_questions; ruia_is_blocking; ruia_auto_resolution_ms }
+
+let request_user_input_response_to_json r =
+  J.obj
+    [
+      ( "answers",
+        J.some
+          (J.Object
+             (List.map
+                (fun (k, a) ->
+                  ( k,
+                    J.obj
+                      [
+                        ( "answers",
+                          J.some
+                            (J.Array
+                               (List.map (fun s -> J.String s) a.ruia_answers)) );
+                      ] ))
+                r.ruir_answers)) );
+    ]
+
+(* Strict serde form (round 71): answers required map of
+   {answers: Vec<String>}; a duplicate top-level answers
+   field errors (derive), a duplicate map key is last-wins
+   (HashMap insert), unknown fields ignored. *)
+let request_user_input_response_of_json j =
+  let ctx = "RequestUserInputResponse" in
+  let* () = no_duplicate_fields_early_r ctx j [ "answers" ] in
+  let* answers = req_field_r ctx j "answers" in
+  match answers with
+  | J.Object fields ->
+      let* entries =
+        map_result
+          (fun (k, v) ->
+            let* () = no_duplicate_fields_early_r ctx v [ "answers" ] in
+            let* inner = req_field_r ctx v "answers" in
+            match inner with
+            | J.Array xs ->
+                let* ruia_answers =
+                  map_result
+                    (function
+                      | J.String s -> Ok s
+                      | _ -> Error (ctx ^ ".answers: expected string"))
+                    xs
+                in
+                Ok (k, { ruia_answers })
+            | _ -> Error (ctx ^ ".answers: expected array"))
+          fields
+      in
+      let ruir_answers =
+        List.fold_left
+          (fun acc (k, a) ->
+            List.filter (fun (k', _) -> k' <> k) acc @ [ (k, a) ])
+          [] entries
+      in
+      Ok { ruir_answers }
+  | _ -> Error (ctx ^ ".answers: expected object")
 
 (* ---------- Dynamic tools (dynamic_tools.rs) -------------------------- *)
 

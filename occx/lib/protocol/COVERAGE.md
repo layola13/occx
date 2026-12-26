@@ -10574,3 +10574,67 @@ gate; first pre-fix run 3,196 ok / 20 FAIL, exactly the
 deviations above plus the binary-entry gate; runs
 CPU-starved by concurrent tracks and one VM restart).
 Remaining primary body occurrences 0 (unchanged).
+
+Round 71 (request-user-input negative probes; primary
+occurrence already 0, unchanged): 26 new adversarial probes
+in the new sibling file
+codex_request_user_input_negative_probes.ml over the
+request-user-input wire (protocol/src/request_user_input.rs
+Args / Question / Option / Answer / Response / Event), each
+triggered valid and adversarial through the main path
+(Payloads.request_user_input_args_of_json,
+Payloads.request_user_input_response_of_json,
+Proto.event_msg_of_json) plus the request_user_input_gate
+sub-path re-exported from the binary protocol entry; wiring
+registry 6 points, every registered point has a caller.
+Round 53 closed the event envelope, but its strict form
+overshot the upstream custom Deserialize, and the
+model-emitted Args / client Response had types with no
+decoder. First run: 3,225 ok / 19 FAIL (18 probes +
+binary-entry gate; the count pin and 8 probes passed), all
+real deviations verified against upstream
+request_user_input.rs and its tests: a missing / null event
+isBlocking was rejected where the wire struct reads
+Option<bool> unwrap_or(true) (legacy default pinned by
+upstream request_user_input_tests.rs), a missing
+autoResolutionMs / question options was rejected where a
+plain Option reads None, duplicate known fields first-won
+on the event / question / option structs, and the new
+Args / Response codecs (added in the lib fallback style)
+never returned Error -- missing / wrong-typed isBlocking
+defaulted false, missing questions / answers degraded to
+empty, negative / float autoResolutionMs passed or
+cleared, malformed questions and answers were silently
+dropped or emptied. All now strict serde-form semantics in
+codex_event_payloads.ml (args / response decoders added,
+question strict form corrected) and
+codex_protocol_types.ml (event strict form corrected); the
+round 53 approval probe that pinned missing-isBlocking
+rejection now pins the upstream legacy-true default.
+Controls pin upstream semantics: Args isBlocking is a plain
+bool (missing / null / snake_case spelling errors, unlike
+the event), autoResolutionMs is Option<u64> on both Args
+and Event, isOther / isSecret are serde(default) bools
+(snake_case spelling ignored, null errors), unknown fields
+are ignored everywhere on this wire (no
+deny_unknown_fields), a duplicate response map key is
+last-wins (HashMap) while a duplicate derive field errors,
+a forged reply_id is ignored and never re-emitted, and
+serialization skips None autoResolutionMs / options with
+wire roundtrip. Registered divergence, not probed as
+upstream-accept: event unknown fields are preserved in the
+occx extra list and re-emitted (upstream drops them);
+autoResolutionMs above i64 max errors (int64 storage).
+ococ overlap registered only; nothing reused.
+
+Selftest round 71: TMPDIR=~/workspace/.tmp-cache/protocol71
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol71/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,244 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,216 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,225 ok / 19 FAIL, exactly the
+deviations above plus the binary-entry gate; one run died
+on a full /tmp tmpfs before TMPDIR was set for the exe,
+runs CPU-starved by concurrent tracks). Remaining primary
+body occurrences 0 (unchanged).
