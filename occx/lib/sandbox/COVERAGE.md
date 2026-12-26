@@ -9122,3 +9122,76 @@ selftest 575 checks, all pass (570 + 5 new round-76
 checks), interception probes 415/415 blocked.
 Remaining absent-by-name 0, guardian absent-by-name 0,
 plan-only 0.  No push (integrator).
+
+## Completeness deepening round 77: proxy transaction/body-budget/socket-path boundary (2026-12-26)
+
+New codex_proxy_transaction_boundary_semantics.ml plus one
+canonical parser codex_proxy_authority_parse_semantics.ml
+(semantic class names): transaction.rs (181) +
+body_budget.rs (195) + socket_path.rs (36) re-embodied
+under upstream names, cross-checking both production
+copies (Codex_network_proxy_request_policy and
+Codex_network_policy_audit_transaction_semantics) and the
+two MITM authority copies, which now all delegate to the
+one rama Authority parser: 52 bodies -- authority/origin
+12, capture supported/framing/fingerprint 10, gate/validity
+6, body-budget framing predicates 8, collect_body 6,
+buffer lease 4, socket path 6.  52 negative/constraint
+probes, all pass; platform_verified = false.  Upstream
+allowances kept exactly, never tightened: underscore and
+percent hosts, trailing-dot and uppercase hosts, port 0,
+long leading-zero ports, an empty MITM port defaulting to
+80, Unix-style socket paths on Windows, and either socket
+syntax for a legacy executor.  Registered subset: header
+names and the uri scheme enter already normalized by rama.
+
+Production fail-open deviations fixed: (1) all four
+hand-rolled authority parses admitted spellings rama
+rejects and read them as the target -- junk ports
+(example.com:443x) and bracket junk ([::1]junk) fell back
+to the scheme default port, spaces/tabs were trimmed away
+by normalize_host, and int_of_string admitted hex (0x50),
+signed (+80) and underscored (8_0) ports; one canonical
+parser now serves all four copies, an empty port still
+defaults to 80 in the MITM arm exactly as
+port_u16().unwrap_or(80) and never default-matches in the
+transaction arm.  (2) The request-policy capture never
+enforced MAX_BODY, so an over-limit body became a
+grantable transaction; it fails with collect_body's limit
+wording before the framing ensure.  (3) is_valid admitted
+a negative body_bytes in both copies.  (4) The audit
+capture always injected an acquired lease, so buffer
+exhaustion never failed capture, and a newly acquired
+lease was reported unretained; the acquire outcome is an
+input and a successful reserve always retains.  (5)
+content_length_matches overflowed on long leading-zero
+runs Rust parse::<usize> accepts.  (6) The request-policy
+collect_body had no frame-error or other-frame arm and
+checked trailers before the read error; precedence now
+matches upstream.  (7) The handle-lifecycle socket
+allowlist validation only knew drive-letter Windows
+paths, rejecting UNC/device/verbatim spellings and the
+either-syntax legacy executor, and rendered the raw
+executor string instead of the Platform Debug name; it
+delegates to socket_path.rs semantics.
+
+Negative interception probes expanded 415 to 431 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+proxy transaction/body-budget/socket-path shaped attempts
+-- authority/host-header/content-length/transfer-encoding/
+buffer-lease/socket-path env spellings, fingerprint and
+chunked writers, event-stream, UNC, junk-port and trailers
+spellings, read-only python -- on top of the round-49..76
+four hundred fifteen.  All 431 blocked in this VM;
+environment-unavailable stays an explicit skip, never a
+pass, and platform_verified stays false.  ococ overlap
+registered only: ococ has no network-proxy transaction or
+body-budget code to reuse.  Build: TMPDIR=~/workspace/
+.tmp-cache/sandbox77/tmp dune build -j2 --build-dir
+~/workspace/.build-sandbox-r77 selftest exe green;
+selftest 580 checks, all pass (575 + 5 new round-77
+checks), interception probes 431/431 blocked.
+Remaining absent-by-name 0, guardian absent-by-name 0,
+plan-only 0.  No push (integrator).

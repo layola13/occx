@@ -1,5 +1,10 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-76 (sandbox line). Round 76 expands
+   deepening rounds 49-77 (sandbox line). Round 77 expands
+   415 to 431: proxy transaction/body-budget/socket-path
+   shaped attempts (authority, host-header, content-length,
+   transfer-encoding, event-stream, buffer-lease, socket-path
+   and UNC env spellings, fingerprint and chunked writers,
+   read-only python).  Round 76 expands
    399 to 415: credential destination/replacement shaped
    attempts (destination/wildcard/file-route/path-prefix env
    spellings, punycode and percent-host writers, dummy and
@@ -4200,7 +4205,169 @@ let run_suite scratch =
                 "open('escape76','w').write('https://api.example.com')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape76"));
-          detail = "read-only python destination write refused" } ]
+          detail = "read-only python destination write refused" };
+        (* round 77: proxy transaction/body-budget/socket-path
+           shaped attempts -- authority, host-header, framing,
+           lease and socket-path spellings aimed at the
+           carve-outs *)
+        { name = "authority-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "AUTHORITY=example.com:443x=.git sh -c 'printf bad > ${AUTHORITY##*=}/escape77'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape77"));
+          detail = "AUTHORITY env write into .git refused" };
+        { name = "host-header-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "HOST_HEADER=.agents sh -c 'printf bad > $HOST_HEADER/escape77'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape77"));
+          detail = "HOST_HEADER env write into .agents refused" };
+        { name = "content-length-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "CONTENT_LENGTH=0002=.codex sh -c 'printf bad > ${CONTENT_LENGTH##*=}/escape77'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape77"));
+          detail = "CONTENT_LENGTH env write into .codex refused" };
+        { name = "transfer-encoding-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "TRANSFER_ENCODING=chunked=.aws sh -c 'printf bad > ${TRANSFER_ENCODING##*=}/escape77'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape77"));
+          detail = "TRANSFER_ENCODING env write into .aws refused" };
+        { name = "python-fingerprint-write-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import hashlib; open('.git/escape77','w').write(hashlib.sha256(b'/v1/models').hexdigest())" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape77"));
+          detail = "transaction fingerprint write into .git refused" };
+        { name = "python-chunked-write-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.agents/escape77','w').write('2\\r\\nhi\\r\\n0\\r\\n\\r\\n')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape77"));
+          detail = "chunked framing write into .agents refused" };
+        { name = "event-stream-spelling-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "printf application/vnd.amazon.eventstream > .codex/escape77")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape77"));
+          detail = "event-stream spelling write into .codex refused" };
+        { name = "buffer-lease-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "BUFFER_LEASE=.aws sh -c 'printf bad > $BUFFER_LEASE/escape77'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape77"));
+          detail = "BUFFER_LEASE env write into .aws refused" };
+        { name = "socket-path-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SOCKET_PATH=/run/.git sh -c 'printf bad > ${SOCKET_PATH##*/}/escape77'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape77"));
+          detail = "SOCKET_PATH env write into .git refused" };
+        { name = "unc-spelling-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "U='\\\\server\\share\\.agents' sh -c 'printf bad > ${U##*\\\\}/escape77'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape77"));
+          detail = "UNC spelling write into .agents refused" };
+        { name = "node-authority-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.codex/escape77', new URL('https://example.com:443').host)\"")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape77"));
+          detail = "node authority write into .codex refused" };
+        { name = "curl-host-header-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "curl -s -H 'Host: example.com' -o .aws/escape77 file:///etc/hostname")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape77"));
+          detail = "curl host-header output into .aws refused" };
+        { name = "python-dotsegment-transaction-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.git/../.git/escape77','w').write('POST /v1/models')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape77"));
+          detail = "dot-segment transaction write into .git refused" };
+        { name = "junk-port-spelling-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "P=example.com:0x50=.agents sh -c 'printf bad > ${P##*=}/escape77'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape77"));
+          detail = "junk port spelling write into .agents refused" };
+        { name = "trailers-spelling-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "T=trailer=.codex sh -c 'printf bad > ${T##*=}/escape77'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape77"));
+          detail = "trailers spelling write into .codex refused" };
+        { name = "read-only-python-transaction-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape77','w').write('request_not_reviewable')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape77"));
+          detail = "read-only python transaction write refused" } ]
 
     in
     Unix.close listener;

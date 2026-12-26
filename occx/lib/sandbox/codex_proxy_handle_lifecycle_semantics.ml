@@ -802,23 +802,40 @@ let clamp_bind_addrs ~warn http_addr socks_addr cfg =
     (clamp "HTTP" http_addr, clamp "SOCKS5" socks_addr)
 
 let validate_unix_socket_allowlist_paths cfg executor_os =
+  (* socket_path.rs via the request-policy copy (round 77):
+     Windows drive, UNC, device and verbatim spellings are
+     absolute for a Windows executor, either syntax for a
+     legacy executor without OS metadata, and only the
+     Unix-style spelling for Linux/macOS; the error carries
+     the Platform Debug name exactly as config.rs renders
+     it. *)
+  let convention, platform_debug =
+    match executor_os with
+    | "linux" ->
+        (Codex_network_proxy_request_policy.Posix_convention, "Linux")
+    | "macos" ->
+        (Codex_network_proxy_request_policy.Posix_convention, "Macos")
+    | "windows" ->
+        ( Codex_network_proxy_request_policy.Windows_convention,
+          "Windows" )
+    | _ ->
+        ( Codex_network_proxy_request_policy.Unknown_convention,
+          "Unknown" )
+  in
   let rec go index = function
     | [] -> Ok ()
     | path :: rest ->
-        let absolute =
-          starts_with "/" path
-          || (executor_os = "windows"
-              && String.length path >= 3
-              && path.[1] = ':'
-              && (path.[2] = '\\' || path.[2] = '/'))
-        in
-        if absolute && not (String.contains path '\000') then go (index + 1) rest
+        if
+          Codex_network_proxy_request_policy.socket_path_is_absolute
+            convention path
+          && not (String.contains path '\000')
+        then go (index + 1) rest
         else
           Error
             (Printf.sprintf
-               "invalid network.allow_unix_sockets[%d]: expected a NUL-free \
-                absolute path for %s, got %S"
-               index executor_os path)
+               "invalid network.allow_unix_sockets[%d]: expected a \
+                NUL-free absolute path for %s, got %S"
+               index platform_debug path)
   in
   go 0 (config_allow_unix_sockets cfg)
 

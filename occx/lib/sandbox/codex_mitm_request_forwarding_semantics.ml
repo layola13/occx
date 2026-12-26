@@ -278,53 +278,27 @@ type authority = {
 }
 
 let parse_authority raw =
-  if raw = "" then None
-  else
-    let host_port =
-      match String.rindex_opt raw '@' with
-      | Some at -> String.sub raw (at + 1) (String.length raw - at - 1)
-      | None -> raw
-    in
-    if host_port = "" then None
-    else if host_port.[0] = '[' then
-      match String.index_opt host_port ']' with
-      | None -> None
-      | Some close ->
-          let host = String.sub host_port 1 (close - 1) in
-          let rest =
-            String.sub host_port (close + 1)
-              (String.length host_port - close - 1)
-          in
-          if host = "" then None
-          else if rest = "" then
-            Some { authority_raw = raw; authority_host = host;
-                   authority_port = None }
-          else if rest.[0] = ':' then
-            let port_s = String.sub rest 1 (String.length rest - 1) in
-            match int_of_string_opt port_s with
-            | Some port when port >= 0 && port <= 65535 ->
-                Some { authority_raw = raw; authority_host = host;
-                       authority_port = Some port }
-            | _ -> None
-          else None
-    else
-      match String.rindex_opt host_port ':' with
-      | None ->
-          Some { authority_raw = raw; authority_host = host_port;
-                 authority_port = None }
-      | Some colon ->
-          let host = String.sub host_port 0 colon in
-          let port_s =
-            String.sub host_port (colon + 1)
-              (String.length host_port - colon - 1)
-          in
-          if host = "" || contains_char host ':' then None
-          else
-            match int_of_string_opt port_s with
-            | Some port when port >= 0 && port <= 65535 ->
-                Some { authority_raw = raw; authority_host = host;
-                       authority_port = Some port }
-            | _ -> None
+  (* One canonical rama Authority parser (round 77): ports
+     are digit-only (int_of_string admitted 0x50, +80 and
+     8_0 as 80), host characters are the reg-name set, and
+     bracketed hosts must be IPv6 literals.  The record
+     keeps this module's shape: host without brackets. *)
+  match
+    Codex_proxy_authority_parse_semantics.parse_authority raw
+  with
+  | None -> None
+  | Some authority ->
+      let host = authority.Codex_proxy_authority_parse_semantics.authority_host in
+      let host =
+        if String.length host >= 2 && host.[0] = '[' then
+          String.sub host 1 (String.length host - 2)
+        else host
+      in
+      Some
+        { authority_raw = raw;
+          authority_host = host;
+          authority_port =
+            authority.Codex_proxy_authority_parse_semantics.authority_port }
 
 (* ---- MitmPolicyContext ---- *)
 

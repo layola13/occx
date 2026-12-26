@@ -217,19 +217,15 @@ type hook_evaluation =
 type policy_decision =
   | Allow of hook_actions option
   | Block of mitm_response
-let authority_matches_target ctx authority = (not (String.contains authority '@'))
-  &&
-  let host, port = match String.rindex_opt authority ':' with
-    | Some at
-      when not (String.contains (String.sub authority 0 at) ':') ->
-        ( String.sub authority 0 at,
-          int_of_string_opt
-            (String.sub authority (at + 1)
-               (String.length authority - at - 1)) )
-    | _ -> (authority, None)
-  in
-  Dm.normalize_host host = ctx.ctx_target_host
-  && Option.value port ~default:80 = ctx.ctx_target_port
+let authority_matches_target ctx authority =
+  (* One canonical rama Authority parser (round 77): a junk
+     port no longer reads as the default 80, spaces are not
+     trimmed into a match, bracket junk rejects; an empty
+     port still defaults to 80 exactly as mitm.rs
+     port_u16().unwrap_or(80). *)
+  Codex_proxy_authority_parse_semantics.mitm_http_authority_matches
+    ~target_host:ctx.ctx_target_host
+    ~target_port:ctx.ctx_target_port authority
 (* Order: http tunnel-destination shape, CONNECT refusal, host
    mismatch, host-blocked recheck (allowlist at CONNECT is not
    an approval), hook evaluation + placeholder gate, method

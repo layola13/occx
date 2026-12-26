@@ -701,9 +701,15 @@ let content_length_matches headers size =
             || (value.[i] >= '0' && value.[i] <= '9' && digits (i + 1))
           in
           digits 0)
-      && (match int_of_string_opt value with
-          | Some n -> n = size
-          | None -> false)
+      &&
+      (* Rust parse::<usize>: leading zeros never overflow. *)
+      (let rec go i acc =
+         if i = String.length value then acc = size
+         else if acc > size then false
+         else
+           go (i + 1) ((acc * 10) + (Char.code value.[i] - Char.code '0'))
+       in
+       go 0 0)
   | _ -> false
 
 (* reserve_in: a live lease already in extensions is reused
@@ -754,7 +760,10 @@ let collect_body frames max_bytes =
           let len = String.length bytes in
           let capacity =
             if len > capacity then
-              min max_bytes (max (capacity * 2) len)
+              min max_bytes
+                (max len
+                   (if capacity > max_int / 2 then max_int
+                    else capacity * 2))
             else capacity
           in
           go bytes capacity trailers rest
@@ -795,6 +804,7 @@ let http_transaction_is_valid tx =
     go 0
   in
   supported_method tx.tx_method
+  && tx.tx_body_bytes >= 0L
   && tx.tx_body_bytes <= Int64.of_int max_body
   && hash_ok tx.tx_target_sha256
   && hash_ok tx.tx_headers_sha256
@@ -819,6 +829,10 @@ type capture_request = {
   cap_headers : header_map;
   cap_body_frames : body_frame list;
   cap_has_live_lease : bool;
+  (* body_budget::reserve acquire outcome when no live lease
+     is held: exhaustion (5s timeout) or a closed budget
+     fails capture, it never proceeds unleased. *)
+  cap_acquire : [ `Acquired | `Timed_out | `Closed ];
 }
 
 (* Authority parsing at the capture boundary: "[v6][:port]" or
@@ -827,48 +841,7 @@ type capture_request = {
    `parse()?` propagates, which evaluate folds into
    request_not_reviewable. *)
 let parse_authority raw =
-  let parse_port s =
-    if s = "" then None
-    else
-      let rec digits i =
-        i = String.length s
-        || (s.[i] >= '0' && s.[i] <= '9' && digits (i + 1))
-      in
-      if digits 0 then
-        match int_of_string_opt s with
-        | Some p when p <= 65535 -> Some p
-        | _ -> None
-      else None
-  in
-  if raw = "" then None
-  else if raw.[0] = '[' then
-    match String.index_opt raw ']' with
-    | None -> None
-    | Some close ->
-        let host = String.sub raw 1 (close - 1) in
-        let rest =
-          String.sub raw (close + 1) (String.length raw - close - 1)
-        in
-        if rest = "" then Some (host, None)
-        else if String.length rest > 1 && rest.[0] = ':' then
-          match parse_port (String.sub rest 1 (String.length rest - 1)) with
-          | Some p -> Some (host, Some p)
-          | None -> None
-        else None
-  else
-    match String.rindex_opt raw ':' with
-    | None -> Some (raw, None)
-    | Some i ->
-        let host = String.sub raw 0 i in
-        (* a second ':' means unbracketed IPv6: Authority parse
-           rejects it as host:port *)
-        if String.contains host ':' then None
-        else
-          match
-            parse_port (String.sub raw (i + 1) (String.length raw - i - 1))
-          with
-          | Some p -> Some (host, Some p)
-          | None -> None
+  Codex_proxy_authority_parse_semantics.parse_authority raw
 
 (* capture: fingerprint the guest input before any host-owned
    transformation.  Failure wording is part of the semantics:
@@ -891,14 +864,9 @@ let capture ~protocol ~request_host ~request_port req =
         match protocol with Http -> ("http", 80) | _ -> ("https", 443)
       in
       let authority_matches raw =
-        (not (String.contains raw '@'))
-        &&
-        match parse_authority raw with
-        | None -> false
-        | Some (host, port) ->
-            Codex_domain_matcher.normalize_host host = request_host
-            && (port = Some request_port
-                || (port = None && default_port = request_port))
+        Codex_proxy_authority_parse_semantics
+        .transaction_authority_matches ~request_host ~request_port
+          ~default_port raw
       in
       let host_headers = headers_get_all req.cap_headers "host" in
       let origin_ok =
@@ -984,7 +952,7 @@ let capture ~protocol ~request_host ~request_port req =
           in
           (match
              reserve_in ~has_live_lease:req.cap_has_live_lease
-               ~acquire:(fun _ -> `Acquired)
+               ~acquire:(fun _ -> req.cap_acquire)
            with
            | Error _ as e -> e
            | Ok _ -> (
@@ -1008,8 +976,12 @@ let capture ~protocol ~request_host ~request_port req =
                              tx_body_bytes =
                                Int64.of_int (String.length body) };
                          captured_restored_body = body;
+                         (* reserve left a live lease in the
+                            extensions either way (reused or
+                            newly acquired), so retain() pins
+                            it into the restored body. *)
                          captured_lease_retained =
-                           retain ~has_live_lease:req.cap_has_live_lease }))
+                           retain ~has_live_lease:true }))
 
 (* transaction::evaluate: the held-request gate.  Capture runs
    only when the method is allowed, no upstream proxy bypass is

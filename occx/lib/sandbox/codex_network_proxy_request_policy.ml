@@ -205,10 +205,24 @@ let content_length_matches headers size =
             || (length.[i] >= '0' && length.[i] <= '9' && digits (i + 1))
           in
           digits 0)
-      && int_of_string_opt length = Some size
+      &&
+      (* Rust parse::<usize>: leading zeros never overflow, so
+         accumulate with a cap above [size] instead of
+         int_of_string, which overflows on long zero runs. *)
+      (let rec go i acc =
+         if i = String.length length then acc = size
+         else if acc > size then false
+         else
+           go (i + 1) ((acc * 10) + (Char.code length.[i] - Char.code '0'))
+       in
+       go 0 0)
   | _ -> false
 
-type body_frame = Data_frame of string | Trailers_frame of headers
+type body_frame =
+  | Data_frame of string
+  | Trailers_frame of headers
+  | Other_frame
+  | Frame_error
 
 (* collect_body: copy frames as they arrive; any frame after
    trailers, an over-limit data frame, or a read error rejects
@@ -218,23 +232,34 @@ let collect_body frames ~max_bytes =
   let rec go bytes_len capacity trailers = function
     | [] -> Ok (bytes_len, capacity, trailers)
     | frame :: rest ->
-        if trailers <> None then
-          Error "unexpected request frame after trailers"
-        else
-          (match frame with
-           | Data_frame data ->
-               if String.length data > max_bytes - bytes_len then
+        (* Upstream maps the frame result first, so a read
+           error after trailers still reads "cannot read
+           request body"; any other frame after trailers is
+           the unexpected-frame error.  A non-data non-trailers
+           frame yields trailers = None and collection
+           continues. *)
+        (match frame with
+         | Frame_error -> Error "cannot read request body"
+         | _ when trailers <> None ->
+             Error "unexpected request frame after trailers"
+         | Data_frame data ->
+             if String.length data > max_bytes - bytes_len then
                  Error "request body exceeds configured limit"
                else
                  let len = bytes_len + String.length data in
                  let capacity =
                    if len > capacity then
-                     min max_bytes (max len (capacity * 2))
+                     (* saturating_mul(2), capped at the limit *)
+                     min max_bytes
+                       (max len
+                          (if capacity > max_int / 2 then max_int
+                           else capacity * 2))
                    else capacity
                  in
                  go len capacity trailers rest
-           | Trailers_frame trailers' ->
-               go bytes_len capacity (Some trailers') rest)
+         | Trailers_frame trailers' ->
+             go bytes_len capacity (Some trailers') rest
+         | Other_frame -> go bytes_len capacity trailers rest)
   in
   go 0 0 None frames
 
@@ -761,6 +786,7 @@ let is_lower_hex_digest hash =
 
 let http_transaction_is_valid transaction =
   supported_method transaction.method_
+  && transaction.body_bytes >= 0
   && transaction.body_bytes <= transaction_max_body
   && List.for_all is_lower_hex_digest
        [
@@ -797,28 +823,13 @@ let capture_transaction ~protocol ~request_host ~request_port ~scheme
   match scheme_port with
   | Error _ as e -> e
   | Ok (expected_scheme, default_port) ->
+      (* One canonical rama Authority parser (round 77):
+         junk/empty ports, spaces and bracket junk reject
+         instead of reading as the default port. *)
       let authority_matches authority =
-        (not (contains_sub authority "@"))
-        &&
-        let host_part, port_part =
-          match String.rindex_opt authority ':' with
-          | Some i
-            when i + 1 < String.length authority
-                 && (let rec digits j =
-                       j = String.length authority
-                       || (authority.[j] >= '0' && authority.[j] <= '9'
-                           && digits (j + 1))
-                     in
-                     digits (i + 1)) ->
-              ( String.sub authority 0 i,
-                int_of_string_opt
-                  (String.sub authority (i + 1)
-                     (String.length authority - i - 1)) )
-          | _ -> (authority, None)
-        in
-        Codex_domain_matcher.normalize_host host_part = request_host
-        && (port_part = Some request_port
-           || (authority = host_part && default_port = request_port))
+        Codex_proxy_authority_parse_semantics
+        .transaction_authority_matches ~request_host ~request_port
+          ~default_port authority
       in
       let origin_ok =
         (match scheme with
@@ -854,6 +865,11 @@ let capture_transaction ~protocol ~request_host ~request_port ~scheme
              && supported_transfer_framing headers
              && not (is_amazon_event_stream headers))
         then Error "unsupported request"
+        else if String.length body > transaction_max_body then
+          (* collect_body's limit error, before the framing
+             ensure: an over-limit body never becomes a
+             transaction a reviewer could grant. *)
+          Error "request body exceeds configured limit"
         else if
           trailers_present
           || not (content_length_matches headers (String.length body))
