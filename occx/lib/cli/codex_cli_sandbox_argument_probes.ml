@@ -2908,4 +2908,117 @@ let probes () =
     ( "login with api key flag binds parse",
       flag [ "login"; "--with-api-key" ] "with_api_key" );
 
+    (* round 80 parameter differential probes, oracle
+       0.164.0-alpha.9 parse errors/help only *)
+    ( "logout bogus and extra wording",
+      is_error_with [ "logout"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "logout"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "update bogus and extra wording",
+      is_error_with [ "update"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "update"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "doctor bogus and summary duplicate wording",
+      is_error_with [ "doctor"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with
+           [ "doctor"; "--summary"; "--summary" ]
+           "error: the argument '--summary' cannot be \
+            used multiple times" );
+    ( "mcp bogus and get missing wording",
+      is_error_with [ "mcp"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "mcp"; "get" ] "<NAME>" );
+    ( "plugin bogus and marketplace bogus wording",
+      is_error_with [ "plugin"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with
+           [ "plugin"; "marketplace"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "login bogus and device auth duplicate wording",
+      is_error_with [ "login"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with
+           [ "login"; "--device-auth"; "--device-auth" ]
+           "error: the argument '--device-auth' cannot \
+            be used multiple times" );
+    ( "resume bogus and last duplicate wording",
+      is_error_with [ "resume"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "resume"; "--last"; "--last" ]
+           "error: the argument '--last' cannot be used \
+            multiple times" );
+    ( "fork bogus and last duplicate wording",
+      is_error_with [ "fork"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "fork"; "--last"; "--last" ]
+           "error: the argument '--last' cannot be used \
+            multiple times" );
+    ( "review bogus wording",
+      is_error_with [ "review"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "help mcp and plugin wording",
+      help_contains [ "help"; "mcp" ]
+        "Usage: codex mcp [OPTIONS] <COMMAND>"
+      && help_contains [ "help"; "plugin" ]
+           "Usage: codex plugin [OPTIONS] <COMMAND>" );
+    ( "exec review bogus wording",
+      is_error_with [ "exec"; "review"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "sandbox bogus wording",
+      is_error_with [ "sandbox"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "app server bogus wording",
+      is_error_with [ "app-server"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "features list extra wording",
+      is_error_with [ "features"; "list"; "extra" ]
+        "error: unexpected argument 'extra' found" );
+    ( "debug prompt input bogus wording",
+      is_error_with [ "debug"; "prompt-input"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "queue extra positional wording",
+      is_error_with
+        [
+          "queue";
+          "--thread";
+          "a";
+          "--message";
+          "hi";
+          "extra";
+        ]
+        "error: unexpected argument 'extra' found" );
+    ( "archive and delete missing session wording",
+      is_error_with [ "archive" ] "<SESSION>"
+      && is_error_with [ "delete" ] "<SESSION>" );
+    ( "remote missing value wording",
+      is_error_with [ "--remote" ]
+        "error: a value is required for '--remote \
+         <ADDR>' but none was supplied" );
+    ( "remote auth token env duplicate wording",
+      is_error_with
+        [
+          "--remote-auth-token-env";
+          "X";
+          "--remote-auth-token-env";
+          "Y";
+          "hi";
+        ]
+        "error: the argument '--remote-auth-token-env \
+         <ENV_VAR>' cannot be used multiple times" );
+    ( "completion invalid shell wording",
+      is_error_with [ "completion"; "bogus-shell" ]
+        "error: invalid value 'bogus-shell' for \
+         '[SHELL]'" );
+    ( "plugin remove extra wording",
+      is_error_with [ "plugin"; "remove"; "a"; "extra" ]
+        "error: unexpected argument 'extra' found" );
+    ( "help logout and doctor wording",
+      help_contains [ "help"; "logout" ]
+        "Usage: codex logout [OPTIONS]"
+      && help_contains [ "help"; "doctor" ]
+           "Usage: codex doctor [OPTIONS]" );
+
   ]

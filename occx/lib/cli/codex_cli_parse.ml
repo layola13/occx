@@ -219,6 +219,8 @@ module Live_test_helper_punctuation_surface =
   Codex_cli_live_test_helper_punctuation_surface
 module Live_test_helper_usage_surface =
   Codex_cli_live_test_helper_usage_surface
+module Live_test_helper_signature_surface =
+  Codex_cli_live_test_helper_signature_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

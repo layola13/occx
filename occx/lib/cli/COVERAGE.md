@@ -11089,3 +11089,97 @@ live-test surface); helper usage data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.  Caller
 names, files and counts only, no fixture values.
+
+## Completeness deepening round 80: live-test helper signature spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; rounds
+20/22/24/26-79 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment,
+trailing-comma, semicolon, colon, equals, pipe,
+ampersand, exclamation, angle-bracket, sigil,
+underscore, self/Self, mut, path-separator, dot,
+comma, paren-group, brace-group, keyword,
+arithmetic/residual-glyph, string-literal,
+format-placeholder, identifier-vocabulary,
+punctuation-vocabulary and usage/reachability
+surfaces, but the signature each helper itself
+spells was only ever an aggregate (round 20 kept a
+params:<n> count and a return-type string, never
+parameter names/types in order, receiver form,
+visibility, generics or where bounds as one spine).
+Deepened in
+codex_cli_live_test_helper_signature_surface (1,191
+lines, typed slot/domain variants, wired into
+codex_cli_parse and the cli selftest goldens;
+selftest 2,763 checks, 0 failures, dune build -j 2,
+isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/cli80).  Row set and order
+equal the round-79 usage rows exactly (141 helpers,
+55 async).  The registered spine: 382 entries --
+Param 199 in 105 helpers, Param_mut 2 in 1,
+Receiver_ref 16, Receiver_mut_ref 4,
+Receiver_mut_value 1 (finish), Return_value 128,
+Return_unit 13, Visibility_pub 3,
+Visibility_pub_super 8, Generic_param 5 in 4
+helpers, Where_bound 3 in 2.  Async 185 entries,
+sync 197; domains integration 239/95, exec 102/32,
+support 33/9, doctor 8/5.  201 named parameters,
+98 distinct names (codex_home 23, args 11), 62
+distinct types (&Path 44, &str 36, &[&str] and
+&AbsolutePathBuf 15); 149 by reference (7 &mut), 52
+owned, impl-trait 5, no dyn/pattern/underscore
+parameter; 25 helpers take no parameter, 10 only a
+receiver.  Returns 51 distinct types, Result-family
+102 of 141 (Result<()> 24,
+Result<assert_cmd::Command> 16, Result<Value> 7),
+unit 13.  Generics only in
+respond_to_queue_request<S>, next_event<R: AsyncRead
++ Unpin>, stop_launcher<T>,
+run_code_under_sandbox<F, Fut>; where bounds only
+in the first and last.  Entries per helper 23 one,
+54 two, 37 three, 10 four, 10 five, 3 six, 1 seven,
+2 eight, 1 nine.  Registered discrepancy, not
+fake-aligned: round 20's aggregate encoding (free
+123, &self 13, params 0 x31/1 x57/2 x31, unit
+returns 14) does not reproduce under direct
+signature extraction at the same upstream 52baeae
+-- impl methods were encoded free with the receiver
+counted as a parameter there; this spine pins the
+directly extracted forms and the round-20 rows stay
+registered for the differential loop to judge.
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes (22 probes),
+oracle-probed against 0.164.0-alpha.9 (parse errors
+and help only, no inference): logout/update bogus
+and extra, doctor bogus and --summary duplicate,
+mcp bogus and get missing, plugin and plugin
+marketplace bogus, login bogus and --device-auth
+duplicate, resume/fork bogus and --last duplicate,
+review bogus, help mcp/plugin/logout/doctor, exec
+review bogus, sandbox bogus, app-server bogus,
+features list extra, debug prompt-input bogus,
+queue extra positional, archive/delete missing
+session, --remote missing value,
+--remote-auth-token-env duplicate, completion
+invalid shell, plugin remove extra.  No true
+production deviation found and no new version drift
+observed; the already-masked apply/cloud oracle-only
+subcommands were not re-probed.  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper signature data is
+upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Names, types and counts only, no fixture values.
