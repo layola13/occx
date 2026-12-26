@@ -1281,7 +1281,41 @@ let remove_failure_was_side_effect_free path expected_content =
       try read_file_text path = expected with _ -> false)
   | None -> false
 
-let apply_hunks_with_delta hunks cwd =
+(* no_follow (exec-server/src/no_follow/unix.rs): with
+   follow_symlinks=false every component of the absolute,
+   normalized target path is opened NOFOLLOW from the root, so
+   a symlink leaf or ancestor is never traversed.  This is the
+   lstat equivalent at apply time (rechecked per hunk, so a
+   path swapped after verification is still rejected); the
+   residual TOCTOU window between check and write, which
+   upstream closes with openat, is registered in
+   DIFFERENTIAL_SCAN_VERDICTS.md, not hidden.  A missing
+   component ends the walk: deeper components cannot exist
+   yet and are created as regular directories. *)
+let no_follow_check full =
+  if Filename.is_relative full then
+    Error "no-follow filesystem operations require an absolute path"
+  else
+    let parts =
+      String.split_on_char '/' full |> List.filter (fun p -> p <> "")
+    in
+    if List.exists (fun p -> p = "." || p = "..") parts then
+      Error "no-follow filesystem operations require a normalized path"
+    else
+      let rec walk prefix = function
+        | [] -> Ok ()
+        | part :: rest -> (
+            let path = prefix ^ "/" ^ part in
+            match lstat_opt path with
+            | None -> Ok ()
+            | Some st ->
+                if st.Unix.st_kind = Unix.S_LNK then
+                  Error "Too many levels of symbolic links (os error 40)"
+                else walk path rest)
+      in
+      walk "" parts
+
+let apply_hunks_with_delta_options options hunks cwd =
   if hunks = [] then
     Error
       {
@@ -1320,6 +1354,49 @@ let apply_hunks_with_delta hunks cwd =
               { changes = List.rev !changes; exact = !exact } )
       | hunk :: rest -> (
           let affected_path = hunk_path hunk in
+          (* follow_symlinks=false: reject before any read or
+             write of this hunk, for source and move
+             destination alike, so the delta stays empty for
+             a first-hunk rejection *)
+          let no_follow_gate =
+            if options.follow_symlinks then Ok ()
+            else
+              let targets =
+                match hunk with
+                | Add_file { path; _ } ->
+                    [ (path, "Failed to write file %s") ]
+                | Delete_file { path } ->
+                    [ (path, "Failed to delete file %s") ]
+                | Update_file { path; move_path; _ } ->
+                    (path, "Failed to read file to update %s")
+                    :: (match move_path with
+                        | Some dest ->
+                            [ (dest, "Failed to write file %s") ]
+                        | None -> [])
+              in
+              let rec check_targets = function
+                | [] -> Ok ()
+                | (path, context_fmt) :: more -> (
+                    let full = resolve_path cwd path in
+                    match no_follow_check full with
+                    | Ok () -> check_targets more
+                    | Error message ->
+                        Error
+                          (Io_error
+                             {
+                               context =
+                                 Printf.sprintf
+                                   (Scanf.format_from_string context_fmt
+                                      "%s")
+                                   full;
+                               message;
+                             }))
+              in
+              check_targets targets
+          in
+          match no_follow_gate with
+          | Error e -> failure e
+          | Ok () -> (
           match hunk with
           | Add_file { path; contents } -> (
               let full = resolve_path cwd path in
@@ -1513,10 +1590,13 @@ let apply_hunks_with_delta hunks cwd =
                                 }
                                 :: !changes;
                               modified := affected_path :: !modified;
-                              go rest)))))
+                              go rest))))))
     in
     go hunks
   end
+
+let apply_hunks_with_delta hunks cwd =
+  apply_hunks_with_delta_options default_apply_patch_options hunks cwd
 
 let apply_hunks hunks cwd =
   match apply_hunks_with_delta hunks cwd with
@@ -1539,7 +1619,7 @@ let summary affected =
   Buffer.contents buf
 
 (* apply_patch entry: (stdout, stderr, result) with delta *)
-let apply_patch_text_with_delta patch cwd =
+let apply_patch_text_with_options patch options cwd =
   match parse_patch patch with
   | Error e ->
       let stderr =
@@ -1552,10 +1632,13 @@ let apply_patch_text_with_delta patch cwd =
       in
       ("", stderr, Error { error = Parse_error e; delta = empty_delta })
   | Ok args -> (
-      match apply_hunks_with_delta args.hunks cwd with
+      match apply_hunks_with_delta_options options args.hunks cwd with
       | Ok (affected, delta) -> (summary affected, "", Ok (affected, delta))
       | Error failure ->
           ("", apply_error_to_string failure.error ^ "\n", Error failure))
+
+let apply_patch_text_with_delta patch cwd =
+  apply_patch_text_with_options patch default_apply_patch_options cwd
 
 let apply_patch_text patch cwd =
   let stdout, stderr, result = apply_patch_text_with_delta patch cwd in
@@ -1970,7 +2053,20 @@ let parse_literal_shell_word word =
             else
               match word.[j] with
               | '"' -> Some j
-              | '$' | '`' | '\\' -> None
+              (* a trailing $ inside double quotes is literal
+                 (cd "src$"); $ starting an expansion is not *)
+              | '$'
+                when j + 1 < len
+                     &&
+                     let c = word.[j + 1] in
+                     (c >= 'A' && c <= 'Z')
+                     || (c >= 'a' && c <= 'z')
+                     || (c >= '0' && c <= '9')
+                     || c = '_' || c = '{' || c = '(' || c = '@'
+                     || c = '*' || c = '#' || c = '?' || c = '-'
+                     || c = '$' || c = '!' ->
+                  None
+              | '`' | '\\' -> None
               | _ -> scan (j + 1)
           in
           match scan (i + 1) with
@@ -1978,8 +2074,11 @@ let parse_literal_shell_word word =
               Buffer.add_substring buf word (i + 1) (j - i - 1);
               go (j + 1)
           | None -> None)
-      | '$' | '`' | '~' when i = 0 -> None
-      | '$' | '`' | '*' | '?' | '[' | ']' | '{' | '}' | '(' | ')' | '<'
+      (* unquoted $ anywhere is non-literal upstream
+         (cd src$ is a parse error, never a guessed cwd) *)
+      | '$' | '`' -> None
+      | '~' when i = 0 -> None
+      | '*' | '?' | '[' | ']' | '{' | '}' | '(' | ')' | '<'
       | '>' | '|' | '&' | ';' | ' ' | '\t' | '\n' | '\\' ->
           None
       | c ->
@@ -2265,7 +2364,18 @@ let parent_steps cwd path =
   let parts = String.split_on_char '/' path in
   let rec go prefix acc = function
     | [] -> List.rev acc
-    | ".." :: rest -> go (prefix ^ "../") (resolve_path cwd prefix :: acc) rest
+    | ".." :: rest ->
+        (* the directory a lexical join would erase, without a
+           trailing slash: check_patch_parents compares it
+           against the effective cwd verbatim, and a slash
+           there silently disabled the Ambiguous rejection *)
+        let erased =
+          if prefix = "" then cwd
+          else
+            resolve_path cwd
+              (String.sub prefix 0 (String.length prefix - 1))
+        in
+        go (prefix ^ "../") (erased :: acc) rest
     | part :: rest -> go (prefix ^ part ^ "/") acc rest
   in
   go "" [] parts

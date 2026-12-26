@@ -2444,3 +2444,73 @@ codex_tools_upstream_unit_test_selftest 113/113 (91 prior +
 regression.  ococ overlap: none (opencode has no
 child-config service-tier, agent completion mailbox or
 environment-grant surface); registered only.
+
+## Unit-test surface fourth round (tools, 2026-12-26)
+
+Denominator expands: the apply-patch remainder frozen as
+unregistered in round 87 (69 of 95; parser/streaming/
+seek/file_update 26 were already registered) is now
+registered and truly run, so the apply-patch crate is
+95/95 and the tools unit-test registry rises 327 -> 396
+named cases, pinned 396/396, remaining 0 in this
+denominator.  Still unregistered, not in this
+denominator: core/src/tools, codex-mcp, shell-command
+and other crates' test surfaces.  New selftest
+codex_apply_patch_upstream_unit_test_selftest 72/72
+(69 named + 3 resident probes); assertions
+upstream-verbatim in semantics, none weakened.
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| invocation interception (invocation.rs) | 28 | pure semantic + mock IO (verified action over temp FS) | 一致 after fix 1, 2 |
+| apply hunks / delta (lib.rs) | 13 | mock IO (real temp FS; permission cases in a nobody child, selftest runs as root) | 一致 |
+| CLI tool surface (suite/tool.rs) | 22 | mock IO (stdout/stderr/exit semantics at the tools layer) | 一致 |
+| CLI arg/stdin (suite/cli.rs) | 2 | mock IO (stdin content injected, standalone shape composed) | 一致, wiring gap below |
+| no_follow (suite/no_follow.rs) | 3 | mock IO, fail-open priority | 一致 after fix 3 |
+| fixture scenarios (suite/scenarios.rs) | 1 (25 fixtures embedded verbatim, final-state snapshot) | mock IO | 一致 |
+
+Fixes (tools partition only):
+1. parse_literal_shell_word: a trailing $ inside double
+   quotes is literal (cd "src$" accepted upstream), while
+   an unquoted $ anywhere is non-literal (cd src$ is a
+   parse error, never a guessed cwd); both were inverted.
+2. Fail-open: parent_steps returned the erased directory
+   with a trailing slash, so check_patch_parents never
+   matched the effective cwd and the Ambiguous rejection
+   for a move through a symlinked cd (cd link && move to
+   ../renamed.txt) silently never fired; the verified
+   action was produced instead.  Fixed and pinned by
+   test_apply_patch_resolves_move_path_with_effective_cwd.
+3. Fail-open: apply_patch_options existed but no apply
+   entry honored follow_symlinks=false; every hunk
+   followed symlink leaves/ancestors.  Added
+   apply_hunks_with_delta_options /
+   apply_patch_text_with_options with a per-hunk
+   no-follow gate (source and move destination, before
+   any read/write, delta empty on first-hunk rejection,
+   normalized-path requirement with upstream wording).
+   Residual registered, not hidden: the gate is an lstat
+   walk at apply time, so a TOCTOU swap between check
+   and write remains where upstream openat NOFOLLOW
+   closes it; recheck-after-verification is pinned.
+
+Resident negative probes: no-follow .. path rejected
+with empty delta; second-hunk no-follow rejection keeps
+the first hunk's committed delta and leaves the symlink
+target untouched; implicit invocation never writes.
+Prior round-87/2/3 probes unchanged.
+
+Wiring gaps registered, not fake-wired: the standalone
+CLI stdin/extra-args shape is pinned at the tools layer
+but bin dispatch still does not read stdin (root-owned,
+outside this partition); the no-follow apply entry has
+no registry caller yet (root must pass
+follow_symlinks=false on the verified-action path, as
+upstream invocation.rs does).
+
+Selftest: codex_apply_patch_upstream_unit_test_selftest
+72/72, codex_tools_upstream_unit_test_selftest 113/113,
+codex_tools_selftest 2204/2204, all dune -j 2, no
+regression.  ococ overlap: none (opencode has no
+apply_patch invocation interception, no-follow or
+committed-delta surface); registered only.
