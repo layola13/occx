@@ -2704,6 +2704,16 @@ let builtin_collaboration_mode_presets ~plan_instructions
     };
   ]
 
+(* Bundled supply: ResolvedModelMessages::bundled()
+   collaboration_modes() texts (collaboration-mode-templates
+   PLAN / DEFAULT), not the catalog collaboration_modes rows
+   (shorter default, null plan). *)
+let bundled_collaboration_mode_presets () =
+  builtin_collaboration_mode_presets
+    ~plan_instructions:Codex_collaboration_mode_templates.plan_template
+    ~default_instructions:
+      Codex_collaboration_mode_templates.default_template
+
 (* needs_initialization (OpenAiModelsManager): auth resolution
    first, discovery-disabled never, else not initialized
    under the current identity (lock contention counts as

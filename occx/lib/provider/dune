@@ -9,6 +9,7 @@
   codex_auth
   codex_models_data
   codex_base_instructions_data
+  codex_collaboration_mode_templates
   codex_models
   codex_api_error
   codex_user_config_defaults
@@ -272,7 +273,8 @@
   codex_provider_secrets_file_wire_strictness_execution_semantics
   codex_provider_statsig_wire_strictness_execution_semantics
   codex_provider_utest_api_bridge
-  codex_provider_unit_surface_expansion))
+  codex_provider_unit_surface_expansion
+  codex_provider_unit_surface_round_two))
 
 (executable
  (name codex_provider_selftest)

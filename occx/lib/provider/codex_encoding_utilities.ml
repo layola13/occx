@@ -1337,10 +1337,27 @@ let sanitize_url_for_logging url =
                   if pairs = [] then ""
                   else
                     "?"
-                    ^ encode_query
+                    ^ String.concat "&"
                         (List.map
                            (fun (k, v) ->
-                             (k, redact_sensitive_query_value k v))
+                             (* An already-redacted sensitive value
+                                stays literal (upstream diagnostics
+                                test row TOKEN=<redacted>); a freshly
+                                redacted value form-encodes to
+                                %3Credacted%3E.  Either way no secret
+                                survives. *)
+                             if
+                               v = redacted_url_value
+                               && List.exists
+                                    (fun candidate ->
+                                      String.lowercase_ascii candidate
+                                      = String.lowercase_ascii k)
+                                    sensitive_url_query_keys
+                             then percent_encode k ^ "=" ^ redacted_url_value
+                             else
+                               percent_encode k ^ "="
+                               ^ percent_encode
+                                   (redact_sensitive_query_value k v))
                            pairs)
             in
             scheme ^ ":"

@@ -367,3 +367,69 @@ and elapsed-advice semantics; occx map_transport_http /
 map_api_error expose retry_after as remaining seconds only,
 no deadline surface at this boundary, so they cannot be
 decided by a unit probe here without inventing semantics.
+
+## Round two expansion (2026-12-26, provider unit surface)
+
+Denominator unchanged 1,254. Registered 222 -> 257 (+35 new
+cases pinned in codex_provider_unit_surface_round_two.ml,
+registry_count 35, plus 2 safety-buffering re-pins already
+counted in the first 118 and not re-counted). Remaining
+unregistered: 997, same exclusion classes as the expansion
+round (async/live/concurrency, platform-native, config-line
+TOML overlap, protocol-line overlap, differential/completeness
+long tail registered only). No cross-track sums.
+
+Lion four-class split this round: pure semantic 25
+(models-manager model_info 7, collaboration_mode_presets 2,
+chatgpt_hosts 1, openai_endpoints 2, header_map 2,
+retry_after 2 with explicit epoch-ms clock instead of the
+paused tokio clock, rate_limits 5, azure provider detection
+1, oauth error 2 + diagnostics 1); mock IO 10 (offline
+model_info overrides 2 via construct_model_info seams,
+responses-api-proxy read_api_key 8 via chunk reader);
+blocked 0 new; implementation detail 2 arms only (header_map
+sensitive-bit omission and Debug-format summary have no occx
+header representation; unreadable-value, unrelated-header,
+empty-primary fallback arms pin in production).
+
+First real run: 34/37 probes passed; failure cluster frozen
+at 3 (collaboration presets 2, sanitize_url 1), fail-open
+checked first (no credential leak in either cluster; the
+sanitize deviation was encoding-only). Assertions were not
+changed; production was fixed:
+
+- R7 collaboration bundled supply missing:
+  builtin_collaboration_mode_presets required caller-supplied
+  texts and provider had no bundled template supply; feeding
+  it from catalog collaboration_modes rows fails (plan is
+  null, default is a shorter variant missing the plain-text
+  question instruction). Added
+  codex_collaboration_mode_templates.ml (verbatim upstream
+  collaboration-mode-templates plan/default) and
+  bundled_collaboration_mode_presets in
+  codex_gateway_discovery, matching
+  ResolvedModelMessages::bundled() fallback semantics.
+- R8 sanitize_url already-redacted value: upstream
+  diagnostics assertion preserves TOKEN=<redacted> literally
+  while a freshly redacted code=abc encodes to
+  code=%3Credacted%3E; occx encoded both. Production now
+  keeps an already-redacted sensitive value literal and
+  still form-encodes fresh redactions; non-sensitive keys
+  keep encoding. No secret survives either form.
+
+Negative probes permanent in the same checks: host suffix
+tricks, unsupported-vs-other origins, userinfo/port/http
+credential origins, invalid retry-after advice (negative,
+signed, fractional, overflow), invalid API key bytes and
+UTF-8, buffer-filled key, oauth secret redaction in plain
+and JSON-escaped forms. Wiring: every probe drives
+production entries (with_config_overrides,
+bundled_collaboration_mode_presets, construct_model_info,
+classify_openai_api_url, parse_rate_limit_for_limit,
+parse_token_error_detail, read_auth_header_with), not local
+models. Synthetic credentials only.
+
+Selftest: dune build -j 2 green; full provider selftest
+742 ok checks, all self-checks passed, including the new
+unit surface round two registry check; no previously passing
+check flipped.
