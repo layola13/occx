@@ -2158,3 +2158,7 @@ let extension_item_gate_entry =
 (* Message-item constraint gate (round 73 wiring). *)
 let message_item_gate_entry =
   Codex_message_item_negative_probes.message_item_gate
+
+(* Retained-context evidence constraint gate (round 74 wiring). *)
+let retained_context_gate_entry =
+  Codex_retained_context_negative_probes.retained_context_gate

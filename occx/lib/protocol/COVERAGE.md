@@ -10783,3 +10783,77 @@ deviations above plus the binary-entry gate; one run
 died on a service restart, runs CPU-starved by
 concurrent tracks). Remaining primary body occurrences
 0 (unchanged).
+
+Round 74 (retained-context evidence negative probes; primary
+occurrence already 0, unchanged): 26 new adversarial probes in
+the new sibling file codex_retained_context_negative_probes.ml
+over the retained-context evidence wire (history
+retained_context.rs RetainedContext checkpoint +
+RetainedContextEvent, retained_source.rs RetainedSource,
+sender_user_messages.rs, heartbeat.rs UserInputOrigin,
+GuardianRetentionPolicy / MessagePhase), each triggered valid
+and adversarial through the main path
+(Codex_rollout.rollout_item_of_json compacted /
+retained_context arms) and the typed strict layer
+(retained_context_strict_of_json /
+retained_context_event_strict_of_json) plus the
+retained_context_gate sub-path re-exported from the binary
+protocol entry; wiring registry 8 points, every registered
+point has a caller. Round 62 probed the rollout envelope tag
+and accepted_file_audio evidence, but the compacted
+checkpoint's retained_context was only checked to be an
+object and the verified_answer / delivered_assistant_message
+arms only had acceptance_order validated, so forged host
+evidence was honoured. First run: 3,308 ok / 20 FAIL (19
+probes + binary-entry gate; 7 controls passed), all real
+deviations verified against upstream retained_context.rs /
+retained_source.rs / sender_user_messages.rs / heartbeat.rs:
+a checkpoint with missing verified_answers / incomplete, a
+wrong-typed incomplete cleared toward complete evidence,
+verified-answer and user-message identity fabricated,
+heartbeat origin and phase near-misses degraded, ordered
+provenance (order / inherited / revision) unchecked, accepted
+audio / sender deliveries / family shapes unchecked,
+message_retention thread_id unvalidated as a ThreadId UUID,
+duplicate known fields first-spelling-won at both layers, the
+verified / delivered event arms accepted missing identity /
+text / complete, retained_source complete fabricated false
+and its role / revision unchecked, and the typed layer
+rejected an absent message_id that upstream Option reads as
+None (over-strict). All now strict serde-form semantics:
+validate-only validators in codex_rollout.ml wired into the
+compacted and retained_context arms (raw payload preserved),
+duplicate checks + message_id-absent + ThreadId validation in
+codex_rollout_typed_payloads.ml, and required complete in
+codex_history.ml retained_source_typed_of_json (valid fixtures
+unchanged). Controls pin upstream defaults and degradations:
+no deny_unknown_fields anywhere on this wire (unknown and
+duplicate-unknown fields ignored), Option fields absent or
+null are None, legacy checkpoints default
+user_messages_incomplete to true and the other families to
+empty / false / 0, origin / phase default and skip on
+serialize while message_id emits null, file_ids is a
+BTreeSet (duplicates deduped, sorted), acceptance_order is
+optional on verified answers but required on delivered
+messages, and wire roundtrip holds at both layers.
+Registered divergences, not probed as upstream-accept:
+MessagePhase skill / mention struct variants are valid
+upstream but the occx phase type carries only the three unit
+variants (round 56), and u64 orders above i64 max error in
+the typed layer (int64 storage). Fail-open cluster closed:
+forged verified answers, cleared incomplete flags and
+heartbeat provenance on the main rollout path; fail-closed
+over-strictness fixed: absent message_id. ococ overlap
+registered only; nothing reused.
+
+Selftest round 74: TMPDIR=~/workspace/.tmp-cache/protocol74
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol74/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,328 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,300 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,308 ok / 20 FAIL, exactly the
+deviations above plus the binary-entry gate; one run died on
+a full /tmp tmpfs and was rerun with TMPDIR under the cache,
+runs CPU-starved by concurrent tracks). Remaining primary
+body occurrences 0 (unchanged).

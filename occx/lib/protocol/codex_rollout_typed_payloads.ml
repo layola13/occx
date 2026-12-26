@@ -567,6 +567,14 @@ let retained_source_full_to_json s =
     }
 
 let retained_source_full_of_json j =
+  let* fields = fields_of j in
+  let* () = check_duplicates [ "id"; "revision"; "complete" ] fields in
+  let* () =
+    match List.assoc_opt "id" fields with
+    | Some (J.Object id_fields) ->
+        check_duplicates [ "message_id"; "turn_id"; "role" ] id_fields
+    | _ -> Ok ()
+  in
   match H.retained_source_typed_of_json j with
   | Some s -> Ok (H.retained_source_full_of_typed s)
   | None -> Error "invalid type: map, expected struct RetainedSource"
@@ -971,17 +979,23 @@ let harness_mark_retained_sources_incomplete m =
 
 let retained_user_message_strict_of_json j =
   let* fields = fields_of j in
+  let* () =
+    check_duplicates
+      [ "turn_id"; "message_id"; "text"; "complete"; "origin"; "phase" ]
+      fields
+  in
   let req name =
     let* v = req_field fields name in
     as_string_strict v
   in
   let* rum_turn_id = req "turn_id" in
-  let* message_id_json = req_field fields "message_id" in
+  (* message_id is Option without serde(default): absent is
+     still None upstream (round 74) *)
   let* rum_message_id =
-    match message_id_json with
-    | J.Null -> Ok None
-    | J.String s -> Ok (Some s)
-    | other -> invalid_type "an option" other
+    match List.assoc_opt "message_id" fields with
+    | None | Some J.Null -> Ok None
+    | Some (J.String s) -> Ok (Some s)
+    | Some other -> invalid_type "an option" other
   in
   let* rum_text = req "text" in
   let* complete_json = req_field fields "complete" in
@@ -1018,6 +1032,9 @@ let retained_user_message_strict_of_json j =
 
 let verified_answer_strict_of_json j =
   let* fields = fields_of j in
+  let* () =
+    check_duplicates [ "turn_id"; "call_id"; "questions" ] fields
+  in
   let req name =
     let* v = req_field fields name in
     as_string_strict v
@@ -1030,6 +1047,7 @@ let verified_answer_strict_of_json j =
     map_result
       (fun q ->
         let* qfields = fields_of q in
+        let* () = check_duplicates [ "question"; "answer" ] qfields in
         let* question_json = req_field qfields "question" in
         let* question = as_string_strict question_json in
         let* answer_json = req_field qfields "answer" in
@@ -1041,6 +1059,9 @@ let verified_answer_strict_of_json j =
 
 let accepted_file_audio_strict_of_json j =
   let* fields = fields_of j in
+  let* () =
+    check_duplicates [ "turn_id"; "model"; "provider"; "file_ids" ] fields
+  in
   let req name =
     let* v = req_field fields name in
     as_string_strict v
@@ -1054,6 +1075,9 @@ let accepted_file_audio_strict_of_json j =
 
 let ordered_strict_of_json value_of_json j =
   let* fields = fields_of j in
+  let* () =
+    check_duplicates [ "revision"; "inherited"; "order" ] fields
+  in
   let* ord_revision =
     match List.assoc_opt "revision" fields with
     | None | Some J.Null -> Ok None
@@ -1073,6 +1097,16 @@ let ordered_strict_of_json value_of_json j =
 
 let retained_context_strict_of_json j =
   let* fields = fields_of j in
+  let* () =
+    check_duplicates
+      [
+        "accepted_file_audio"; "verified_answers"; "incomplete";
+        "user_messages"; "user_messages_incomplete"; "assistant_messages";
+        "message_retention"; "assistant_messages_incomplete"; "next_order";
+        "sender_deliveries";
+      ]
+      fields
+  in
   let* rc_accepted_file_audio =
     opt_field fields "accepted_file_audio" accepted_file_audio_strict_of_json
   in
@@ -1103,8 +1137,18 @@ let retained_context_strict_of_json j =
   let* rc_message_retention =
     opt_field fields "message_retention" (fun v ->
         let* retention_fields = fields_of v in
+        let* () =
+          check_duplicates
+            [ "thread_id"; "assistant_record_bytes"; "user_record_bytes" ]
+            retention_fields
+        in
         let* thread_json = req_field retention_fields "thread_id" in
         let* retention_thread_id = as_string_strict thread_json in
+        let* retention_thread_id =
+          match Codex_ids.Thread_id.from_string retention_thread_id with
+          | Ok normalized -> Ok normalized
+          | Error e -> Error ("message_retention.thread_id: " ^ e)
+        in
         (* GuardianRetentionPolicy is flattened beside thread_id *)
         let opt_usize name =
           match List.assoc_opt name retention_fields with
@@ -1138,6 +1182,11 @@ let retained_context_strict_of_json j =
         map_result
           (ordered_strict_of_json (fun sender ->
                let* sender_fields = fields_of sender in
+               let* () =
+                 check_duplicates
+                   [ "receiver_turn_id"; "receiver_message_id"; "text" ]
+                   sender_fields
+               in
                let req name =
                  let* x = req_field sender_fields name in
                  as_string_strict x
@@ -1169,14 +1218,20 @@ let retained_context_event_strict_of_json j =
   let* tag = as_string_strict type_json in
   match tag with
   | "accepted_file_audio" ->
+      let* () = check_duplicates [ "type"; "evidence" ] fields in
       let* evidence_json = req_field fields "evidence" in
       let* evidence = accepted_file_audio_strict_of_json evidence_json in
       Ok (H.Event_accepted_file_audio evidence)
   | "verified_answer" ->
+      let* () = check_duplicates [ "type"; "acceptance_order" ] fields in
       let* answer = verified_answer_strict_of_json j in
       let* acceptance_order = opt_u64_field fields "acceptance_order" in
       Ok (H.Event_verified_answer { answer; acceptance_order })
   | "delivered_assistant_message" ->
+      let* () =
+        check_duplicates
+          [ "type"; "acceptance_order"; "retained_source" ] fields
+      in
       let* message = retained_user_message_strict_of_json j in
       let* order_json = req_field fields "acceptance_order" in
       let* acceptance_order = as_u64_strict order_json in

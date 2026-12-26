@@ -138,6 +138,249 @@ let u64_of_json_r ctx = function
              0L text))
   | _ -> Error (Printf.sprintf "%s: expected u64" ctx)
 
+
+(* Round 74 strict validators for the retained-context evidence
+   wire (retained_context.rs RetainedContext checkpoint +
+   RetainedContextEvent, retained_source.rs, sender_user_messages.rs,
+   heartbeat.rs UserInputOrigin, GuardianRetentionPolicy): the
+   compacted checkpoint's retained_context was only checked to be
+   an object and the verified / delivered event arms only had
+   acceptance_order validated, so forged host evidence was
+   honoured on the main rollout path. Validate-only: the raw
+   payload is preserved verbatim for replay. Unknown fields stay
+   ignored (no deny_unknown_fields upstream); duplicate known
+   fields are serde errors; Option fields absent-or-null are
+   None; legacy defaults (user_messages_incomplete true, other
+   families empty/false/0, origin user, phase none) stay. *)
+let req_bool_field_r ctx j key =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some (J.Bool b) -> Ok b
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let default_bool_field_r ctx j key default =
+  match J.find key j with
+  | None -> Ok default
+  | Some (J.Bool b) -> Ok b
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let req_array_field_r ctx j key =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some (J.Array xs) -> Ok xs
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let default_array_field_r ctx j key =
+  match J.find key j with
+  | None -> Ok []
+  | Some (J.Array xs) -> Ok xs
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let each_r validate xs =
+  let rec go = function
+    | [] -> Ok ()
+    | x :: rest -> (
+        match validate x with Ok () -> go rest | Error e -> Error e)
+  in
+  go xs
+
+let retained_question_r j =
+  let ctx = "verified_question_answer" in
+  let* () = no_duplicate_fields_r ctx j [ "question"; "answer" ] in
+  let* _ = req_string_field_r ctx j "question" in
+  let* _ = req_string_field_r ctx j "answer" in
+  Ok ()
+
+let retained_answer_r j =
+  let ctx = "verified_answer" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "turn_id"; "call_id"; "questions" ]
+  in
+  let* _ = req_string_field_r ctx j "turn_id" in
+  let* _ = req_string_field_r ctx j "call_id" in
+  let* questions = req_array_field_r ctx j "questions" in
+  each_r retained_question_r questions
+
+let retained_message_r j =
+  let ctx = "retained_user_message" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "turn_id"; "message_id"; "text"; "complete"; "origin"; "phase" ]
+  in
+  let* _ = req_string_field_r ctx j "turn_id" in
+  let* _ = default_opt_string_field_r ctx j "message_id" in
+  let* _ = req_string_field_r ctx j "text" in
+  let* _ = req_bool_field_r ctx j "complete" in
+  let* () =
+    match J.find "origin" j with
+    | None | Some (J.String ("user" | "heartbeat")) -> Ok ()
+    | Some (J.String other) ->
+        Error
+          (Printf.sprintf
+             "retained_user_message.origin: unknown variant `%s`, expected               `user` or `heartbeat`"
+             other)
+    | Some _ -> Error "retained_user_message.origin: expected string"
+  in
+  match J.find "phase" j with
+  | None | Some J.Null -> Ok ()
+  | Some (J.String phase) -> (
+      match Models.message_phase_of_string phase with
+      | Some _ -> Ok ()
+      | None ->
+          Error
+            (Printf.sprintf
+               "retained_user_message.phase: unknown variant `%s`" phase))
+  | Some _ -> Error "retained_user_message.phase: expected string"
+
+let retained_ordered_r validate j =
+  let ctx = "retained_context.ordered" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "revision"; "inherited"; "order" ]
+  in
+  let* () =
+    match J.find "revision" j with
+    | None | Some J.Null -> Ok ()
+    | Some v -> (
+        match P.response_item_id_of_json v with
+        | Some _ -> Ok ()
+        | None -> Error "retained_context.ordered.revision: expected ResponseItemId")
+  in
+  let* _ = default_bool_field_r ctx j "inherited" false in
+  let* () =
+    match J.find "order" j with
+    | None -> Ok ()
+    | Some v ->
+        let* _ = u64_of_json_r "retained_context.ordered.order" v in
+        Ok ()
+  in
+  validate j
+
+let retained_audio_r j =
+  let ctx = "accepted_file_audio" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "turn_id"; "model"; "provider"; "file_ids" ]
+  in
+  let* _ = req_string_field_r ctx j "turn_id" in
+  let* _ = req_string_field_r ctx j "model" in
+  let* _ = req_string_field_r ctx j "provider" in
+  let* file_ids = req_array_field_r ctx j "file_ids" in
+  if List.for_all (function J.String _ -> true | _ -> false) file_ids then
+    Ok ()
+  else Error "accepted_file_audio.file_ids: expected string array"
+
+let retained_retention_r j =
+  let ctx = "message_retention" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "thread_id"; "assistant_record_bytes"; "user_record_bytes" ]
+  in
+  let* thread_id = req_string_field_r ctx j "thread_id" in
+  let* () =
+    match Ids.Thread_id.from_string thread_id with
+    | Ok _ -> Ok ()
+    | Error e -> Error (Printf.sprintf "message_retention.thread_id: %s" e)
+  in
+  let opt_usize key =
+    match J.find key j with
+    | None | Some J.Null -> Ok ()
+    | Some v ->
+        let* _ = u64_of_json_r (ctx ^ "." ^ key) v in
+        Ok ()
+  in
+  let* () = opt_usize "assistant_record_bytes" in
+  opt_usize "user_record_bytes"
+
+let retained_sender_r j =
+  let ctx = "sender_user_messages" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "receiver_turn_id"; "receiver_message_id"; "text" ]
+  in
+  let* _ = req_string_field_r ctx j "receiver_turn_id" in
+  let* _ = req_string_field_r ctx j "receiver_message_id" in
+  let* _ = req_string_field_r ctx j "text" in
+  Ok ()
+
+let retained_checkpoint_r j =
+  let ctx = "retained_context" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [
+        "accepted_file_audio"; "verified_answers"; "incomplete";
+        "user_messages"; "user_messages_incomplete"; "assistant_messages";
+        "message_retention"; "assistant_messages_incomplete"; "next_order";
+        "sender_deliveries";
+      ]
+  in
+  let* () =
+    match J.find "accepted_file_audio" j with
+    | None | Some J.Null -> Ok ()
+    | Some v -> retained_audio_r v
+  in
+  let* verified = req_array_field_r ctx j "verified_answers" in
+  let* () = each_r (retained_ordered_r retained_answer_r) verified in
+  let* _ = req_bool_field_r ctx j "incomplete" in
+  let* user_messages = default_array_field_r ctx j "user_messages" in
+  let* () = each_r (retained_ordered_r retained_message_r) user_messages in
+  let* _ = default_bool_field_r ctx j "user_messages_incomplete" true in
+  let* assistant_messages = default_array_field_r ctx j "assistant_messages" in
+  let* () =
+    each_r (retained_ordered_r retained_message_r) assistant_messages
+  in
+  let* () =
+    match J.find "message_retention" j with
+    | None | Some J.Null -> Ok ()
+    | Some v -> retained_retention_r v
+  in
+  let* _ = default_bool_field_r ctx j "assistant_messages_incomplete" false in
+  let* () =
+    match J.find "next_order" j with
+    | None -> Ok ()
+    | Some v ->
+        let* _ = u64_of_json_r "retained_context.next_order" v in
+        Ok ()
+  in
+  let* sender_deliveries = default_array_field_r ctx j "sender_deliveries" in
+  each_r (retained_ordered_r retained_sender_r) sender_deliveries
+
+let retained_source_r j =
+  let ctx = "retained_source" in
+  let* () = no_duplicate_fields_r ctx j [ "id"; "revision"; "complete" ] in
+  let* id =
+    match J.find "id" j with
+    | None -> Error "retained_source: missing field `id`"
+    | Some (J.Object _ as v) -> Ok v
+    | Some _ -> Error "retained_source.id: expected object"
+  in
+  let* () =
+    no_duplicate_fields_r "retained_source.id" id
+      [ "message_id"; "turn_id"; "role" ]
+  in
+  let* _ = req_string_field_r "retained_source.id" id "message_id" in
+  let* _ = req_string_field_r "retained_source.id" id "turn_id" in
+  let* () =
+    match J.find "role" id with
+    | Some (J.String ("user" | "assistant")) -> Ok ()
+    | Some (J.String other) ->
+        Error
+          (Printf.sprintf
+             "retained_source.id.role: unknown variant `%s`, expected `user`               or `assistant`"
+             other)
+    | None -> Error "retained_source.id: missing field `role`"
+    | Some _ -> Error "retained_source.id.role: expected string"
+  in
+  let* () =
+    match J.find "revision" j with
+    | None -> Error "retained_source: missing field `revision`"
+    | Some v -> (
+        match P.response_item_id_of_json v with
+        | Some _ -> Ok ()
+        | None -> Error "retained_source.revision: expected ResponseItemId")
+  in
+  let* _ = req_bool_field_r ctx j "complete" in
+  Ok ()
+
 let compacted_item_of_json j =
   let ctx = "compacted" in
   let* () =
@@ -179,7 +422,14 @@ let compacted_item_of_json j =
     | _ -> Ok ()
   in
   let* guardian_history = default_opt_object_field_r ctx j "guardian_history" in
-  let* retained_context = default_opt_object_field_r ctx j "retained_context" in
+  let* retained_context =
+    match J.find "retained_context" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Object _ as v) ->
+        let* () = retained_checkpoint_r v in
+        Ok (Some v)
+    | Some _ -> Error "compacted.retained_context: expected object"
+  in
   let* mcp_resource_origins =
     default_opt_object_field_r ctx j "mcp_resource_origins"
   in
@@ -414,9 +664,9 @@ let security_risk_score_payload_r p =
              "invalid value: string \"%s\", expected RFC 3339 date-time" ts)
 
 (* RetainedContextEvent (retained_context.rs): internally
-   tagged; accepted_file_audio evidence is fully typed here,
-   the flattened verified / delivered arms validate their
-   acceptance_order (deep shape in the typed layer). *)
+   tagged; round 74 validates every arm in full on the main
+   path (the verified / delivered arms previously only checked
+   acceptance_order, so forged host evidence was honoured). *)
 let retained_context_payload_r p =
   let ctx = "retained_context" in
   match J.find "type" p with
@@ -428,32 +678,33 @@ let retained_context_payload_r p =
         | Some (J.Object _ as v) -> Ok v
         | Some _ -> Error "retained_context.evidence: expected object"
       in
+      retained_audio_r evidence
+  | Some (J.String "verified_answer") ->
       let* () =
-        no_duplicate_fields_r "accepted_file_audio" evidence
-          [ "turn_id"; "model"; "provider"; "file_ids" ]
+        no_duplicate_fields_r ctx p [ "type"; "acceptance_order" ]
       in
-      let* _ = req_string_field_r "accepted_file_audio" evidence "turn_id" in
-      let* _ = req_string_field_r "accepted_file_audio" evidence "model" in
-      let* _ = req_string_field_r "accepted_file_audio" evidence "provider" in
-      (match J.find "file_ids" evidence with
-       | None -> Error "accepted_file_audio: missing field `file_ids`"
-       | Some (J.Array xs) ->
-           if List.for_all (function J.String _ -> true | _ -> false) xs then
-             Ok ()
-           else Error "accepted_file_audio.file_ids: expected string array"
-       | Some _ -> Error "accepted_file_audio.file_ids: expected array")
-  | Some (J.String "verified_answer") -> (
-      match J.find "acceptance_order" p with
-      | None | Some J.Null -> Ok ()
-      | Some v ->
-          let* _ = u64_of_json_r "retained_context.acceptance_order" v in
-          Ok ())
-  | Some (J.String "delivered_assistant_message") -> (
-      match J.find "acceptance_order" p with
-      | None -> Error "retained_context: missing field `acceptance_order`"
-      | Some v ->
-          let* _ = u64_of_json_r "retained_context.acceptance_order" v in
-          Ok ())
+      let* () = retained_answer_r p in
+      (match J.find "acceptance_order" p with
+       | None | Some J.Null -> Ok ()
+       | Some v ->
+           let* _ = u64_of_json_r "retained_context.acceptance_order" v in
+           Ok ())
+  | Some (J.String "delivered_assistant_message") ->
+      let* () =
+        no_duplicate_fields_r ctx p
+          [ "type"; "acceptance_order"; "retained_source" ]
+      in
+      let* () = retained_message_r p in
+      let* () =
+        match J.find "acceptance_order" p with
+        | None -> Error "retained_context: missing field `acceptance_order`"
+        | Some v ->
+            let* _ = u64_of_json_r "retained_context.acceptance_order" v in
+            Ok ()
+      in
+      (match J.find "retained_source" p with
+       | None | Some J.Null -> Ok ()
+       | Some v -> retained_source_r v)
   | Some (J.String other) ->
       Error
         (Printf.sprintf

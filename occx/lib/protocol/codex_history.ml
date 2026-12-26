@@ -1789,13 +1789,18 @@ let retained_source_typed_of_json j =
           Option.bind (J.opt_string id "role") retained_source_role_of_string,
           Option.bind (J.find "revision" j) response_item_id_of_json )
       with
-      | Some message_id, Some turn_id, Some role, Some revision ->
-          Some
-            { rst_message_id = message_id;
-              rst_turn_id = turn_id;
-              rst_role = role;
-              rst_revision = revision;
-              rst_complete = J.bool_or j "complete" false }
+      | Some message_id, Some turn_id, Some role, Some revision -> (
+          (* complete is a required bool upstream; a missing or
+             wrong-typed value is not fabricated false (round 74) *)
+          match J.find "complete" j with
+          | Some (J.Bool rst_complete) ->
+              Some
+                { rst_message_id = message_id;
+                  rst_turn_id = turn_id;
+                  rst_role = role;
+                  rst_revision = revision;
+                  rst_complete }
+          | _ -> None)
       | _ -> None)
   | _ -> None
 

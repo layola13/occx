@@ -134,6 +134,7 @@
   codex_request_user_input_negative_probes
   codex_extension_item_negative_probes
   codex_message_item_negative_probes
+  codex_retained_context_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

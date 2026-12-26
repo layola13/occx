@@ -3817,6 +3817,29 @@ let () =
   check "message item negative probe count"
     (Codex_protocol.Codex_message_item_negative_probes.check_count
      = 26);
+  List.iter
+    (fun (name, ok) ->
+      check ("retained context negative probe: " ^ name) ok)
+    Codex_protocol.Codex_retained_context_negative_probes.checks;
+  check "retained context negative probe count"
+    (Codex_protocol.Codex_retained_context_negative_probes.check_count
+     = 26);
+  check "binary entry retained context gate intercepts forged answer"
+    (match
+       Entry.retained_context_gate_entry
+         (J.Object
+            [
+              ("type", J.String "retained_context");
+              ( "payload",
+                J.Object
+                  [
+                    ("type", J.String "verified_answer");
+                    ("turn_id", J.String "turn-1");
+                  ] );
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry message item gate intercepts missing id"
     (match
        Entry.message_item_gate_entry
