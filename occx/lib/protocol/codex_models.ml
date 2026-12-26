@@ -1462,15 +1462,41 @@ let executed_tool_call_to_json c =
        J.opt (fun xs -> J.Array xs) c.tool_result_sources);
       ("tool_result_metadata", c.tool_result_metadata) ]
 
+(* Strict serde form (unit-test round 8): name is a required
+   string and arguments a required value; duplicate known
+   fields error instead of first-wins, a non-object errors,
+   and unknown plus skip_deserializing host-only fields are
+   ignored however forged.  The total wrapper below keeps
+   the legacy caller behaviour of degrading to an empty
+   call on a malformed wire. *)
+let executed_tool_call_of_json_result j =
+  match j with
+  | J.Object _ -> (
+      match check_no_duplicate_fields j [ "name"; "arguments" ] with
+      | Error e -> Error e
+      | Ok () -> (
+          match (J.find "name" j, J.find "arguments" j) with
+          | Some (J.String call_name), Some arguments ->
+              Ok
+                { call_name;
+                  call_arguments = Args_raw arguments;
+                  (* skip_deserializing upstream: never trust
+                     recorded host evidence *)
+                  tool_result_sources = None;
+                  tool_result_metadata = None }
+          | None, _ -> Error "missing field `name`"
+          | Some _, None -> Error "missing field `arguments`"
+          | Some _, Some _ -> type_error "name" "a string"))
+  | _ -> Error "invalid type for `ExecutedToolCall`, expected a struct"
+
 let executed_tool_call_of_json j =
-  { call_name = Option.value (J.opt_string j "name") ~default:"";
-    call_arguments =
-      (match J.find "arguments" j with
-       | Some v -> Args_raw v
-       | None -> Args_raw J.Null);
-    (* skip_deserializing upstream: never trust recorded host evidence *)
-    tool_result_sources = None;
-    tool_result_metadata = None }
+  match executed_tool_call_of_json_result j with
+  | Ok call -> call
+  | Error _ ->
+      { call_name = "";
+        call_arguments = Args_raw J.Null;
+        tool_result_sources = None;
+        tool_result_metadata = None }
 
 (* has_complete_inventory: argument truncation alone keeps the
    inventory; omitted calls or a truncated name lose it. *)

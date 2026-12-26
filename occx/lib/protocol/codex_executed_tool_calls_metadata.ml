@@ -403,13 +403,47 @@ let set_truncation call original_bytes max_bytes omitted_calls =
    carry the truncation key (the Truncated variant is
    skip_deserializing, and only ExecutedToolCall::new wraps
    model arguments). *)
+(* Strict serde form (unit-test round 8): name is a required
+   string and arguments a required value; duplicate known
+   fields error instead of first-wins, a non-object errors,
+   and unknown plus skip_deserializing host-only fields are
+   ignored however forged.  The total wrapper below keeps
+   the legacy caller behaviour of degrading to an empty
+   call on a malformed wire. *)
+let executed_tool_call_of_json_result j =
+  let duplicate key =
+    match j with
+    | J.Object fields ->
+        List.length (List.filter (fun (k, _) -> k = key) fields) > 1
+    | _ -> false
+  in
+  match j with
+  | J.Object _ when duplicate "name" ->
+      Error "duplicate field `name`"
+  | J.Object _ when duplicate "arguments" ->
+      Error "duplicate field `arguments`"
+  | J.Object _ -> (
+      match (J.find "name" j, J.find "arguments" j) with
+      | Some (J.String etc_name), Some arguments ->
+          Ok
+            { etc_name;
+              etc_arguments = Arguments_raw arguments;
+              etc_tool_result_sources = None;
+              etc_tool_result_metadata = tool_result_metadata_default }
+      | None, _ -> Error "missing field `name`"
+      | Some _, None -> Error "missing field `arguments`"
+      | Some _, Some _ ->
+          Error "invalid type for `name`, expected a string")
+  | _ -> Error "invalid type for `ExecutedToolCall`, expected a struct"
+
 let executed_tool_call_of_json j =
-  { etc_name = Option.value (J.opt_string j "name") ~default:"";
-    etc_arguments =
-      Arguments_raw
-        (match J.find "arguments" j with Some v -> v | None -> J.Null);
-    etc_tool_result_sources = None;
-    etc_tool_result_metadata = tool_result_metadata_default }
+  match executed_tool_call_of_json_result j with
+  | Ok call -> call
+  | Error _ ->
+      { etc_name = "";
+        etc_arguments = Arguments_raw J.Null;
+        etc_tool_result_sources = None;
+        etc_tool_result_metadata = tool_result_metadata_default }
 
 (* Derived Debug shape with the redacted metadata/body
    renderings verbatim; raw metadata never reaches logs. *)
@@ -633,10 +667,24 @@ let clear_executed_tool_calls passthrough =
    ignoring other internal metadata: (index, name, arguments,
    metadata) for calls carrying an observation, in order.
    JSON values compare as serde_json::Value equality. *)
-let json_value_equal left right =
-  left = right
-  || Codex_output_truncation_utils.json_equivalent (J.to_string left)
-       (J.to_string right)
+(* serde_json::Value equality: object key order is not a
+   difference, but number spellings are (1 and 1.0 are
+   distinct Values), so compare canonically with exact
+   number text. *)
+let rec json_value_equal left right =
+  match (left, right) with
+  | J.Object a, J.Object b ->
+      let sort fields =
+        List.sort (fun (x, _) (y, _) -> String.compare x y) fields
+      in
+      let a = sort a and b = sort b in
+      List.length a = List.length b
+      && List.for_all2
+           (fun (ka, va) (kb, vb) -> ka = kb && json_value_equal va vb)
+           a b
+  | J.Array a, J.Array b ->
+      List.length a = List.length b && List.for_all2 json_value_equal a b
+  | _ -> left = right
 
 let arguments_equal left right =
   match (left, right) with

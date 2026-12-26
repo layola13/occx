@@ -2101,45 +2101,95 @@ let xml_escape_attr s =
     s;
   Buffer.contents buf
 
-let xml_unescape s =
+(* Strict XML text/attribute unescape (unit-test round 8):
+   only the five predefined entities and numeric character
+   references to valid XML characters decode (as UTF-8);
+   a bare &, an unknown entity or an invalid character
+   reference is malformed XML and fails the parse instead
+   of passing through as literal hook text. *)
+let xml_unescape_opt s =
   let n = String.length s in
   let buf = Buffer.create n in
-  let rec go i =
-    if i < n then
-      if s.[i] = '&' then
-        match String.index_from_opt s i ';' with
-        | Some j when j - i <= 10 ->
-            let entity = String.sub s (i + 1) (j - i - 1) in
-            (match entity with
-             | "amp" -> Buffer.add_char buf '&'
-             | "lt" -> Buffer.add_char buf '<'
-             | "gt" -> Buffer.add_char buf '>'
-             | "quot" -> Buffer.add_char buf '"'
-             | "apos" -> Buffer.add_char buf '\''
-             | _ when String.length entity > 1 && entity.[0] = '#' -> (
-                 let code =
-                   if String.length entity > 2 && entity.[1] = 'x' then
-                     int_of_string_opt
-                       ("0x" ^ String.sub entity 2 (String.length entity - 2))
-                   else
-                     int_of_string_opt
-                       (String.sub entity 1 (String.length entity - 1))
-                 in
-                 match code with
-                 | Some cp when cp >= 0 && cp < 128 -> Buffer.add_char buf (Char.chr cp)
-                 | _ -> Buffer.add_string buf (String.sub s i (j - i + 1)))
-             | _ -> Buffer.add_string buf (String.sub s i (j - i + 1)));
-            go (j + 1)
-        | _ ->
-            Buffer.add_char buf s.[i];
-            go (i + 1)
-      else begin
-        Buffer.add_char buf s.[i];
-        go (i + 1)
-      end
+  let add_utf8 cp =
+    if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+    else if cp < 0x800 then begin
+      Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+    end
+    else if cp < 0x10000 then begin
+      Buffer.add_char buf (Char.chr (0xE0 lor (cp lsr 12)));
+      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+    end
+    else begin
+      Buffer.add_char buf (Char.chr (0xF0 lor (cp lsr 18)));
+      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 12) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+    end
   in
-  go 0;
-  Buffer.contents buf
+  let valid_xml_char cp =
+    cp = 0x9 || cp = 0xA || cp = 0xD
+    || (cp >= 0x20 && cp <= 0xD7FF)
+    || (cp >= 0xE000 && cp <= 0xFFFD)
+    || (cp >= 0x10000 && cp <= 0x10FFFF)
+  in
+  let rec go i =
+    if i >= n then Some (Buffer.contents buf)
+    else if s.[i] = '&' then
+      match String.index_from_opt s i ';' with
+      | Some j when j - i <= 12 ->
+          let entity = String.sub s (i + 1) (j - i - 1) in
+          let decoded =
+            match entity with
+            | "amp" -> Some "&"
+            | "lt" -> Some "<"
+            | "gt" -> Some ">"
+            | "quot" -> Some "\""
+            | "apos" -> Some "'"
+            | _ when String.length entity > 1 && entity.[0] = '#' -> (
+                let digits, base =
+                  if String.length entity > 2 && entity.[1] = 'x' then
+                    (String.sub entity 2 (String.length entity - 2), 16)
+                  else
+                    (String.sub entity 1 (String.length entity - 1), 10)
+                in
+                let value =
+                  if digits = "" then None
+                  else
+                    try
+                      Some
+                        (int_of_string
+                           (if base = 16 then "0x" ^ digits else digits))
+                    with _ -> None
+                in
+                match value with
+                | Some cp when valid_xml_char cp ->
+                    let before = Buffer.length buf in
+                    add_utf8 cp;
+                    Some
+                      (String.sub (Buffer.contents buf) before
+                         (Buffer.length buf - before))
+                | _ -> None)
+            | _ -> None
+          in
+          (match decoded with
+           | Some text ->
+               (* numeric refs already appended by add_utf8 *)
+               if String.length entity > 1 && entity.[0] = '#' then ()
+               else Buffer.add_string buf text;
+               go (j + 1)
+           | None -> None)
+      | _ -> None
+    else begin
+      Buffer.add_char buf s.[i];
+      go (i + 1)
+    end
+  in
+  go 0
+
+let xml_unescape s =
+  match xml_unescape_opt s with Some text -> text | None -> s
 
 let hook_prompt_item_from_fragments id fragments =
   {
@@ -2212,22 +2262,35 @@ let parse_hook_prompt_fragment text =
     match String.index_from_opt trimmed (String.length prefix) '"' with
     | None -> None
     | Some quote_end ->
-        let hook_run_id =
-          xml_unescape
-            (String.sub trimmed (String.length prefix)
-               (quote_end - String.length prefix))
+        let raw_hook_run_id =
+          String.sub trimmed (String.length prefix)
+            (quote_end - String.length prefix)
         in
-        if J.rust_trim hook_run_id = "" then None
-        else
-          let body_start = quote_end + 1 in
-          if body_start >= n || trimmed.[body_start] <> '>' then None
-          else
-            let body =
-              String.sub trimmed (body_start + 1)
-                (n - String.length suffix - body_start - 1)
-            in
-            Some
-              (hook_prompt_fragment_from_single_hook (xml_unescape body) hook_run_id)
+        match xml_unescape_opt raw_hook_run_id with
+        | None -> None
+        | Some hook_run_id ->
+            if
+              J.rust_trim hook_run_id = ""
+              || String.contains raw_hook_run_id '<'
+            then None
+            else
+              let body_start = quote_end + 1 in
+              if body_start >= n || trimmed.[body_start] <> '>' then None
+              else
+                let body =
+                  String.sub trimmed (body_start + 1)
+                    (n - String.length suffix - body_start - 1)
+                in
+                (* Raw markup in the body is a nested element,
+                   not hook text; malformed entities fail too. *)
+                if String.contains body '<' then None
+                else
+                  match xml_unescape_opt body with
+                  | None -> None
+                  | Some text ->
+                      Some
+                        (hook_prompt_fragment_from_single_hook text
+                           hook_run_id)
 
 let parse_hook_prompt_message id content =
   let rec go acc = function

@@ -2238,3 +2238,7 @@ let openai_model_depth_gate_entry =
 (* Credential/config unit-depth gate (unit-test round 7 wiring). *)
 let credential_config_depth_gate_entry =
   Codex_credential_config_unit_depth_probes.credential_config_depth_gate
+
+(* Executed/target unit-depth gate (unit-test round 8 wiring). *)
+let executed_target_depth_gate_entry =
+  Codex_executed_target_unit_depth_probes.executed_target_depth_gate

@@ -12208,3 +12208,78 @@ the exe under the same TMPDIR; full protocol selfcheck:
 second run 3,900 ok / 1 FAIL as above, runs CPU-starved
 by concurrent tracks).  Remaining primary body
 occurrences 0 (unchanged).
+
+Unit-test surface round 8 (protocol line, denominator 399
+unchanged): assertion-depth re-verification of the next
+named clusters, models/executed_tool_calls_tests.rs (16),
+permissions/target_tests.rs (10),
+permissions/target_approved_materialization_tests.rs (4),
+models/item_metadata_tests.rs (4), items.rs tests (5),
+permissions/local_aliases_tests.rs (3),
+openai_models/guardian_tests.rs (3) and mcp.rs tests (3):
+48 cases transcribed in
+codex_executed_target_unit_depth_probes.ml (26 checks,
+lion four-way: pure semantics 24, mock IO 2 -- local-alias
+symlink/case arms against real temp dirs, blocked 0 in
+these clusters, implementation detail 0).  Fail-open
+probes: forged executed-tool-call wires (duplicate,
+missing and wrong-typed name/arguments, host-only
+evidence smuggled back in, truncation-marker variants),
+result-metadata comparison by raw value and call binding,
+source-snapshot bounds, projected-result eligibility,
+zero-budget completeness clearing, deny-matcher escapes
+(encoded separators, dot segments, literal brackets),
+managed-deny carveouts, malformed-denial and tmpdir
+metadata fail-closed arms, full-disk-read conventions,
+home-relative materialization, approved-command denial
+preservation and decline arms, other-volume grants,
+malformed content kinds/token counts that degrade without
+replaying, sleep-extension wire strictness, audio order,
+plugin-path drive components, hook-prompt XML forgery,
+guardian scope confusion, node-repl namespace spoofing,
+client-only MCP extension leakage and MCP resource wire
+strictness.  First run: 3,924 ok / 7 FAIL, frozen as
+seven clusters.  Four pins were mis-stated against
+upstream production semantics and corrected to upstream
+(not weakened): annotated text blocks project with the
+annotation dropped; the managed-deny validator checks
+raw concrete grants only and does not expand symbolic
+entries; an unclosed glob class is a literal bracket
+(allow_unclosed_class) and a tmpdir denial with reported
+empty temporary directories builds an inert matcher; a
+drive-like path component is unsafe anywhere.  The rest
+were real production gaps fixed in production bodies
+only: new strict executed_tool_call_of_json_result codecs
+in Codex_executed_tool_calls_metadata and Codex_models
+(required name/arguments, duplicate known fields error,
+host-only fields ignored however forged); result-metadata
+JSON equality is serde_json::Value equality (key order
+insensitive, number spelling exact, so 1 and 1.0 differ);
+hook-prompt XML parsing rejects raw markup, bare
+ampersands and unknown entities and decodes numeric
+character references as UTF-8; mcp_resource_from_mcp_value
+is strict serde (duplicate known fields and the
+mimeType/mime_type alias pair error, wrong-typed
+optionals error, a non-number size errors while an
+out-of-i64 number degrades to None).  Wiring registry 23
+points, every registered point has a caller, plus the
+executed_target_depth_gate sub-path re-exported from the
+binary protocol entry.  ococ overlap registered only;
+nothing reused.  Remaining depth tail: 21 named cases
+(69 - 48: session_id 2, reasoning_effort 2,
+catalog_selection 2, access_programs 2,
+configuration_update 2, exec_output depth 2, and nine
+single-case files), plus the 1 macOS-blocked case from
+round 2 awaiting a native host; no denominator change,
+no cross-track sum.
+
+Selftest (unit-test round 8): TMPDIR=
+~/workspace/.tmp-cache/ut8-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut8-protocol/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+3,931 ok, 0 FAIL, "all self-checks passed" (+30 over the
+3,901 pre-round total: 26 depth probes + 3 count pins +
+1 binary-entry gate; first run 3,924 ok / 7 FAIL as
+above, runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

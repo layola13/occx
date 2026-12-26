@@ -678,30 +678,101 @@ let deserialize_lossy_opt_i64 = function
       with _ -> None)
   | _ -> None
 
+(* Strict serde form (unit-test round 8): name and uri are
+   required strings; duplicate known fields (the mimeType /
+   mime_type alias pair counts as one field) error instead
+   of first-wins; wrong-typed optionals error; size is the
+   lossy i64 decode over a JSON number or null -- a
+   non-number size is a deserialize error, an out-of-i64
+   number degrades to None.  Unknown fields are ignored. *)
 let mcp_resource_from_mcp_value j =
-  match (J.opt_string j "name", J.opt_string j "uri") with
-  | Some mr_name, Some mr_uri ->
-      let opt_value key =
-        match J.find key j with Some J.Null | None -> None | Some v -> Some v
-      in
-      Ok
-        { mr_annotations = opt_value "annotations";
-          mr_description = J.opt_string j "description";
-          mr_mime_type =
-            (match J.opt_string j "mimeType" with
-             | Some _ as v -> v
-             | None -> J.opt_string j "mime_type");
-          mr_name;
-          mr_size =
-            (match J.find "size" j with
-             | Some v -> deserialize_lossy_opt_i64 v
-             | None -> None);
-          mr_title = J.opt_string j "title";
-          mr_uri;
-          mr_icons = J.opt_array j "icons";
-          mr_meta = opt_value "_meta" }
-  | None, _ -> Error "missing field `name`"
-  | _, None -> Error "missing field `uri`"
+  let fields = match j with J.Object fields -> fields | _ -> [] in
+  let occurrences names =
+    List.filter (fun (k, _) -> List.mem k names) fields
+  in
+  let duplicate =
+    List.find_opt
+      (fun names -> List.length (occurrences names) > 1)
+      [
+        [ "annotations" ];
+        [ "description" ];
+        [ "mimeType"; "mime_type" ];
+        [ "name" ];
+        [ "size" ];
+        [ "title" ];
+        [ "uri" ];
+        [ "icons" ];
+        [ "_meta" ];
+      ]
+  in
+  let opt_string_r key =
+    match J.find key j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String v) -> Ok (Some v)
+    | Some _ ->
+        Error
+          (Printf.sprintf "invalid type for `%s`, expected a string" key)
+  in
+  match duplicate with
+  | Some (name :: _) -> Error (Printf.sprintf "duplicate field `%s`" name)
+  | _ -> (
+      match (J.find "name" j, J.find "uri" j) with
+      | None, _ -> Error "missing field `name`"
+      | _, None -> Error "missing field `uri`"
+      | Some (J.String mr_name), Some (J.String mr_uri) -> (
+          let mime =
+            match J.find "mimeType" j with
+            | Some _ -> opt_string_r "mimeType"
+            | None -> opt_string_r "mime_type"
+          in
+          let size =
+            match J.find "size" j with
+            | None | Some J.Null -> Ok None
+            | Some (J.Number _ as v) ->
+                Ok (deserialize_lossy_opt_i64 v)
+            | Some _ ->
+                Error "invalid type for `size`, expected a number"
+          in
+          let icons =
+            match J.find "icons" j with
+            | None | Some J.Null -> Ok None
+            | Some (J.Array xs) -> Ok (Some xs)
+            | Some _ ->
+                Error "invalid type for `icons`, expected an array"
+          in
+          match
+            ( opt_string_r "description",
+              mime,
+              opt_string_r "title",
+              size,
+              icons )
+          with
+          | Ok mr_description, Ok mr_mime_type, Ok mr_title, Ok mr_size,
+            Ok mr_icons ->
+              let opt_value key =
+                match J.find key j with
+                | Some J.Null | None -> None
+                | Some v -> Some v
+              in
+              Ok
+                { mr_annotations = opt_value "annotations";
+                  mr_description;
+                  mr_mime_type;
+                  mr_name;
+                  mr_size;
+                  mr_title;
+                  mr_uri;
+                  mr_icons;
+                  mr_meta = opt_value "_meta" }
+          | Error e, _, _, _, _ -> Error e
+          | _, Error e, _, _, _ -> Error e
+          | _, _, Error e, _, _ -> Error e
+          | _, _, _, Error e, _ -> Error e
+          | _, _, _, _, Error e -> Error e)
+      | Some (J.String _), Some _ ->
+          Error "invalid type for `uri`, expected a string"
+      | Some _, _ ->
+          Error "invalid type for `name`, expected a string")
 
 type mcp_server_connection_status =
   | Mcp_connecting | Mcp_connected | Mcp_failed | Mcp_disabled
