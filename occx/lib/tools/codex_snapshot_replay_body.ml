@@ -521,6 +521,26 @@ let prepare_snapshot_credentials ~parse_shell captured environment
                 else None
         end
 
+(* Direct entries (unit-test round 8): capture parsing and
+   credential preparation with the direct CST lowering
+   bound, matching upstream CapturedSnapshot::parse /
+   prepare_snapshot_credentials where try_parse_shell is
+   the tree-sitter grammar.  Tied-array element decoding
+   uses Quoting::Posix, as upstream capture does. *)
+let parse_captured_snapshot_direct shell_type captured =
+  parse_captured_snapshot
+    ~parse_shell:Codex_shell_snapshot_cst_direct.parse_shell_direct
+    ~literal_word_bytes:(fun node source ->
+      Literals.literal_word_bytes node source shell_type
+        Literals.Quoting_posix)
+    shell_type captured
+
+let prepare_snapshot_credentials_direct captured environment
+    virtualize_text =
+  prepare_snapshot_credentials
+    ~parse_shell:Codex_shell_snapshot_cst_direct.parse_shell_direct
+    captured environment virtualize_text
+
 (* ============================================================ *)
 (* 2. exec-server shell_snapshot bodies                         *)
 (* ============================================================ *)

@@ -781,12 +781,7 @@ let rec literal_words_with_quoting ~parse_shell script shell_type parsing
                               | Some ((_, re), _) -> re
                               | None -> argument.Ts.end_byte
                             in
-                            let siblings =
-                              match ctx.parent with
-                              | Some (parent, _) ->
-                                  Ts.named_children parent
-                              | None -> [ argument ]
-                            in
+                            let siblings = Ts.named_children node in
                             let rec from_arg = function
                               | x :: rest when x == argument ->
                                   x :: rest
@@ -798,7 +793,7 @@ let rec literal_words_with_quoting ~parse_shell script shell_type parsing
                                 (fun p -> p.Ts.end_byte <= end_byte)
                                 (from_arg siblings)
                             in
-                            let stack = ref (List.rev pieces) in
+                            let stack = ref pieces in
                             let word = Buffer.create 32 in
                             let ok = ref true in
                             while !ok && !stack <> [] do
@@ -811,10 +806,7 @@ let rec literal_words_with_quoting ~parse_shell script shell_type parsing
                               in
                               match
                                 literal_word_bytes_ctx piece
-                                  (match ctx.parent with
-                                  | Some (parent, pctx) ->
-                                      ctx_of_child parent pctx piece
-                                  | None -> root_ctx)
+                                  (ctx_of_child node ctx piece)
                                   script shell_type quoting
                               with
                               | Some lit -> Buffer.add_string word lit
@@ -829,8 +821,7 @@ let rec literal_words_with_quoting ~parse_shell script shell_type parsing
                                       | None -> ok := false)
                                   | "concatenation" | "string" ->
                                       stack :=
-                                        List.rev (Ts.named_children piece)
-                                        @ !stack
+                                        Ts.named_children piece @ !stack
                                   | "string_content" -> (
                                       match Ts.node_text script piece with
                                       | None -> ok := false
@@ -964,7 +955,7 @@ let rec literal_words_with_quoting ~parse_shell script shell_type parsing
                 then begin
                   (* Join adjacent static pieces, never
                      across an expansion. *)
-                  let stack = ref (List.rev !pieces) in
+                  let stack = ref !pieces in
                   let literal = Buffer.create 32 in
                   let raw_string_end = ref None in
                   let flush () =
@@ -1027,8 +1018,7 @@ let rec literal_words_with_quoting ~parse_shell script shell_type parsing
                                  | None -> false)
                             then Buffer.add_char literal '$';
                             stack :=
-                              List.rev (children_ctx piece piece_ctx)
-                              @ !stack
+                              children_ctx piece piece_ctx @ !stack
                         | _ -> flush ())
                   done;
                   flush ()
@@ -1075,3 +1065,12 @@ let literal_words ~parse_shell script shell_type =
         | None -> None
         | Some extra -> Some (words @ extra)
       else Some words
+
+(* Direct entry: the CST comes from the direct lowering in
+   Codex_shell_snapshot_cst_direct instead of a host grammar
+   binding, so the literal sweep truly runs in this
+   partition (unit-test round 8). *)
+let literal_words_direct script shell_type =
+  literal_words
+    ~parse_shell:Codex_shell_snapshot_cst_direct.parse_shell_direct
+    script shell_type

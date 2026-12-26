@@ -2776,3 +2776,91 @@ none (opencode has no exploration classification or
 PowerShell parser-process surface to reuse); the
 shlex split/quote pair is a candidate only if ococ
 grows a POSIX quoting consumer.  Registered only.
+
+
+## Unit-test surface eighth round (tools, 2026-12-26)
+
+Denominator closes shell-command: shell_snapshot_tests.rs
+28 named cases, all truly run in the new
+codex_shell_snapshot_upstream_unit_test_selftest (38/38:
+28 named + 10 resident probes).  Capture scripts run in
+the real /bin/bash, /bin/sh (dash here), /bin/dash and
+/bin/zsh, captured bytes go through the production
+parse/prepare bodies, and rendered snapshots replay in
+the real shells; the upstream cfg(macos) tied-PATH case
+also runs here because zsh is present.  The tools
+unit-test registry rises 570 -> 598 named cases, pinned
+598/598 in this denominator; shell-command unregistered
+is now 0 of 202.  Still unregistered: core/src/tools
+remainder, codex-mcp and other crates.  Occurrence
+caliber unchanged (frozen, equivalent-deduction residual
+about 14,714; long tail registered, not cleared per
+family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| capture/parse/render/replay (marker completeness, declaration/environment selection, invalid and multiline exports, PATH/SHLVL metadata, sh PATH export state, POSIX ENV expansion incl. injection, streamed alias/option order, tied PATH) | 9 | pure semantic + real shell process | 一致 |
+| brokered credential filtering (multiline export filtering, tied credential aliases, crossing array elements, alias literals, prefixed declarations, array initializers/binary literals, sh dialect inspection, native quoting, rcquotes/deferred modes, static fragments, function syntax, policy overrides, short/captured-dummy aliases, shell-escaped credentials) | 18 | pure semantic, fail-open priority (credential reconstructed by quoting must reject) | 一致 after fixes 1-3 |
+| zsh literal bytes vs native modifiers | 1 | pure semantic | 一致 |
+
+Fixture note: several upstream credential literals are
+redacted in the reference tree handed to this line; those
+cases use equivalent fake credentials of the same shape
+and length class with every asserted outcome unchanged.
+Registered here, not fake-pinned as verbatim text.
+
+Fixes (tools partition only):
+1. No CST was bound anywhere in this partition, so the
+   literal sweep inside prepare_snapshot_credentials
+   could only reject.  New
+   codex_shell_snapshot_cst_direct.ml is the direct
+   lowering of try_parse_shell: a fail-closed bash CST
+   producer (command/declaration/assignment/array/
+   concatenation/string/raw/ansi-c/expansion/heredoc/
+   function/case/if/for/while/test shapes) that never
+   drops a literal fragment and marks unterminated
+   quotes/heredocs has_error.  Direct entries
+   parse_captured_snapshot_direct,
+   prepare_snapshot_credentials_direct and
+   literal_words_direct bind it, matching upstream where
+   the grammar is tree-sitter-bash.
+2. codex_shell_snapshot_literals joining and
+   static-fragment stacks popped children in reverse
+   source order, so a credential split across adjacent
+   fragments joined backwards and slipped the sweep
+   (fail-open).  Both stacks now pop in source order,
+   as upstream pieces.reverse()+pop does.  The
+   alias/array reparse also took argument siblings from
+   the command's parent instead of the command, so
+   alias bodies and array initializers were never
+   rechecked; siblings now come from the command node.
+3. Dollar-quoted strings range as an anonymous dollar
+   sibling plus the string (zsh keeps the dollar, bash
+   drops it), and a line continuation between word parts
+   is a gap, not a literal part.
+
+Wiring rechecked: capture script -> real shell ->
+parse_captured_snapshot_direct -> render/prepare ->
+real-shell replay is exercised end to end by every
+case; the direct entries are the production seam root
+must bind in place of an injected parser (root binding
+itself is outside this partition, registered, not
+fake-wired here).
+
+Resident negative probes added: credential in case
+pattern, test command, arithmetic expansion, process
+substitution, redirect destination, for list, expansion
+default and unterminated quote all reject with the
+snapshot unchanged; ordinary snapshot accepted; heredoc
+segment visible to the sweep.  Prior probes unchanged.
+
+Selftest: codex_shell_snapshot_upstream_unit_test_
+selftest 38/38, codex_shell_command_parse_upstream_
+unit_test_selftest 93/93, codex_shell_command_upstream_
+unit_test_selftest 102/102, codex_tools_upstream_unit_
+test_selftest 113/113, codex_apply_patch_upstream_unit_
+test_selftest 72/72, codex_tools_selftest 2204/2204, all
+dune -j 2.  ococ overlap: ococ shell_analysis is the
+opencode-shaped scanner already registered as semantic
+reference for the grammar round; it has no snapshot
+credential literal sweep to reuse.  Registered only.
