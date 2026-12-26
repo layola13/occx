@@ -21,6 +21,7 @@
   codex_settings_environment_handlers
   codex_request_user_input
   codex_request_permissions
+  codex_mcp_resource_payload
   codex_mcp_dispatch
   codex_tool_output_context
   codex_multi_agent_handlers
@@ -645,4 +646,9 @@
 (test
  (name codex_tool_output_context_upstream_unit_test_selftest)
  (modules codex_tool_output_context_upstream_unit_test_selftest)
+ (libraries codex_tools unix))
+
+(test
+ (name codex_mcp_resource_upstream_unit_test_selftest)
+ (modules codex_mcp_resource_upstream_unit_test_selftest)
  (libraries codex_tools unix))

@@ -21,6 +21,38 @@ inner occurrences inside bodied verbatim spans
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
 
+Unit-test surface round 18 (2026-12-27, tools line):
+handlers/mcp_resource_tests.rs all 10 named cases plus
+mcp_resource_spec_tests.rs all 3 named cases truly run in
+codex_mcp_resource_upstream_unit_test_selftest 20/20
+(upstream assertions + resident probes); tools unit-test
+registry 758 -> 771 named, pinned 771/771 in this
+denominator.  New production module
+codex_mcp_resource_payload.ml (McpServerKey ordering,
+exposure, ResourceWithServer/list/deferred/read payload
+constructors with from_all_servers sorting,
+parse_arguments, List/ReadResourceArgs normalization with
+serde field typing).  Fail-open fixes: the assembly
+resource host truncate seam was the identity, so oversized
+resource payloads reached the model unbounded -- replaced
+by a required truncation_policy (host mcp_truncation_policy)
+and serialize_function_output bounding at
+with_serialization_allowance(policy), with the completed
+event carrying the bounded text, not the full payload;
+aggregate list now filters codex_apps unless
+orchestrator.mcp.enabled (named access already did) and
+sorts by McpServerKey; single-server templates payload
+used the resources field name; a non-string server/cursor
+argument was silently dropped to None (numeric server
+widened into an aggregate list) and is now a serde type
+error.  Wiring gaps registered: deferred (not-yet-started)
+servers have no assembly catalog, orchestrator.mcp.enabled
+has no host supply (false, fail-closed), catalog
+ToolMessage overrides (messages) not supplied to the spec
+constructors.  Occurrence long tail frozen
+(equivalent-deduction residual about 14,714).
+Detail in DIFFERENTIAL_SCAN_VERDICTS.md round 18.
+
 Unit-test surface round 17 (2026-12-27, tools line):
 core/src/tools/context_tests.rs all 16 named cases
 (17 expansions) truly run in

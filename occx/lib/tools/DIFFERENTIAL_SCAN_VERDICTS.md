@@ -3765,3 +3765,99 @@ codex_tools_selftest 2204/2204, all dune -j 2 (own
 build dir under .tmp-cache/ut17-tools-build).  ococ
 overlap: none (opencode tool-result shapes differ);
 registered only.
+
+## Unit-test surface eighteenth round (tools, 2026-12-27)
+
+Denominator expands into
+core/src/tools/handlers/mcp_resource_tests.rs (all 10
+named cases) and mcp_resource_spec_tests.rs (all 3 named
+cases): truly run in the new
+codex_mcp_resource_upstream_unit_test_selftest (20/20:
+upstream assertions verbatim plus resident probes).  The
+tools unit-test registry rises 758 -> 771 named cases,
+pinned 771/771 in this denominator.  Still unregistered:
+spec_plan (84), multi_agents and other handler files,
+codex-mcp remainder and other crates.  Occurrence caliber
+unchanged (frozen, equivalent-deduction residual about
+14,714; long tail registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| ResourceWithServer/template serialization, Legacy hides scoped env | 2 | pure semantic | 一致 after fix 2 |
+| list payload single-server cursor, all-servers sort, templates sort + deferred env-qualified | 3 | pure semantic | 一致 after fix 2/3 |
+| call_tool_result_from_content, parse_arguments, list args normalization | 3 | pure semantic, fail-open priority (argument widening) | 一致 after fix 4 |
+| serialize_function_output small preserved + read payload capped, full kept for post/code-mode | 2 | pure semantic, fail-open priority (unbounded model output) | 一致 after fix 1 |
+| list/templates/read spec exact shape (mcp_utils namespace) | 3 | pure semantic | 一致 |
+
+Blocked this round: none.  Wiring gaps registered, not
+fake-connected (root/host): deferred (not-yet-started)
+servers have no assembly catalog, so aggregate payloads
+carry no deferredServers from the assembly path;
+orchestrator.mcp.enabled has no host supply (false,
+fail-closed, codex_apps excluded from named and now
+aggregate access); catalog ToolMessage overrides
+(messages) are not supplied to the spec constructors
+(messages=None is the identity upstream).
+
+Fixes (tools partition only):
+1. FAIL-OPEN: the assembly resource host truncate seam
+   was the identity function, so oversized MCP resource
+   payloads reached the model unbounded, and the
+   completed event carried the full payload.  The seam is
+   replaced by a required truncation_policy wired from
+   host.mcp_truncation_policy; run_resource_operation now
+   goes through serialize_function_output
+   (truncate_text at with_serialization_allowance(policy),
+   bounded success Some true), the event content is the
+   bounded text, and the full text survives only in the
+   code-mode/post-tool-use return.
+2. ResourceWithServer / ListResourcesPayload /
+   ListResourceTemplatesPayload / ReadResourcePayload /
+   DeferredResourceServer had no production constructors
+   (assembly hand-built JSON, aggregate order was
+   connection order); transcribed mcp_resource.rs +
+   McpServerKey Ord + exposure into
+   codex_mcp_resource_payload.ml, assembly list paths now
+   use from_single_server / from_all_servers.
+3. Single-server resource-templates payload serialized
+   under the resources field name; now resourceTemplates.
+   Aggregate list included codex_apps resources even with
+   orchestrator.mcp.enabled off (named access was gated,
+   aggregate was not); now filtered by
+   model_can_access_mcp_server as upstream
+   list_all_resources does.
+4. Argument parsing silently dropped non-string
+   server/cursor/uri fields to None, so a numeric server
+   widened into an aggregate list and a numeric uri read
+   as missing; now serde field typing with invalid-type
+   wording, non-object arguments rejected, null Option
+   fields accepted as None.
+
+Resident negative probes added: numeric server rejected
+with serde wording; non-object list args rejected; blank
+server normalizes to aggregate; missing uri wording;
+invalid JSON rejected; same-name unscoped-before-scoped
+sorting with environment_id carried; run_resource_operation
+bounds both model text and completed-event text while the
+full payload stays in the second return.  Prior probes
+unchanged.
+
+Selftest: codex_mcp_resource_upstream_unit_test_selftest
+20/20, codex_tool_output_context_upstream_unit_test_
+selftest 28/28, codex_mcp_pagination_upstream_unit_test_
+selftest 27/27, codex_tool_registry_upstream_unit_test_
+selftest 86/86, codex_tool_router_upstream_unit_test_
+selftest 71/71, codex_tools_upstream_unit_test_selftest
+113/113, codex_apply_patch_upstream_unit_test_selftest
+72/72, codex_shell_command_upstream_unit_test_selftest
+102/102, codex_shell_command_parse_upstream_unit_test_
+selftest 93/93, codex_exec_sandbox_upstream_unit_test_
+selftest 25/25, codex_network_approval_upstream_unit_
+test_selftest 33/33, codex_shell_snapshot_upstream_unit_
+test_selftest 38/38, codex_stdin_approval_upstream_unit_
+test_selftest 57/57, codex_approvals_upstream_unit_test_
+selftest 33/33, codex_runtime_snapshot_upstream_unit_
+test_selftest 77/77, codex_tools_selftest 2204/2204, all
+dune -j 2 (own build dir under .tmp-cache/ut18-tools-build).
+ococ overlap: none (opencode has no MCP resource listing
+payload); registered only.

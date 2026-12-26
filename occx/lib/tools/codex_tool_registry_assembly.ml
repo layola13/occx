@@ -37,6 +37,7 @@ module Patch = Codex_apply_patch
 module Extra = Codex_plan_view_image_context_tools
 module Mcp = Codex_mcp_tools
 module Dispatch = Codex_mcp_dispatch
+module Resource_payload = Codex_mcp_resource_payload
 module Multi_agents = Codex_multi_agents
 module Multi_agent_handlers = Codex_multi_agent_handlers
 module Stdio = Codex_mcp_stdio_client
@@ -1396,7 +1397,8 @@ let mcp_dispatch_host host connected annotations approval_mode
 
 (* Resource tools over the connected stdio clients
    (handlers/mcp_resource.rs via Codex_mcp_dispatch). *)
-let resource_host connected_servers : Dispatch.resource_host =
+let resource_host ~truncation_policy ~orchestrator_mcp_enabled
+    connected_servers : Dispatch.resource_host =
   let client_for registration =
     List.find_opt
       (fun connected -> connected.input.name = registration.Dispatch.server_name)
@@ -1412,7 +1414,13 @@ let resource_host connected_servers : Dispatch.resource_host =
     | None -> Json.Object []
     | Some cursor -> Json.Object [ ("cursor", Json.String cursor) ]
   in
-  let list_all ~method_ ~field ~cursor =
+  (* list_all_resources / list_all_resource_templates: only
+     servers the model may access (codex_apps is excluded
+     unless orchestrator.mcp.enabled), payload sorted by
+     McpServerKey via from_all_servers.  Deferred (not yet
+     started) servers have no assembly catalog yet, so
+     deferred_servers stays empty here -- registered gap. *)
+  let list_all ~method_ ~field ~cursor:_ =
     let rec collect connected cursor acc =
       match request connected ~method_ ~params:(cursor_params cursor) with
       | Error _ -> List.rev acc
@@ -1422,31 +1430,31 @@ let resource_host connected_servers : Dispatch.resource_host =
             | Some (Json.Array items) -> items
             | _ -> []
           in
-          let registration =
-            {
-              Dispatch.server_name = connected.input.name;
-              environment_id = None;
-            }
-          in
-          let acc =
-            List.fold_left
-              (fun acc item ->
-                Dispatch.resource_with_server_json ~exposure:Dispatch.Unscoped
-                  registration item
-                :: acc)
-              acc items
-          in
+          let acc = List.rev_append items acc in
           (match Json.member "nextCursor" result with
            | Some (Json.String next) when next <> "" ->
                collect connected (Some next) acc
            | _ -> List.rev acc)
     in
-    let items =
-      List.concat_map
-        (fun connected -> collect connected cursor [])
-        connected_servers
+    let by_server =
+      connected_servers
+      |> List.filter (fun connected ->
+             Dispatch.model_can_access_mcp_server ~orchestrator_mcp_enabled
+               connected.input.name)
+      |> List.map (fun connected ->
+             ( Resource_payload.unscoped connected.input.name,
+               collect connected None [] ))
     in
-    Ok (Json.Object [ (field, Json.Array items) ])
+    let listing =
+      { Resource_payload.by_server; deferred_servers = [] }
+    in
+    Ok
+      (if field = "resources" then
+         Resource_payload.list_resources_payload_from_all_servers listing
+           Resource_payload.Legacy
+       else
+         Resource_payload.list_resource_templates_payload_from_all_servers
+           listing Resource_payload.Legacy)
   in
   let list_one ~method_ ~field registration ~cursor =
     match client_for registration with
@@ -1463,21 +1471,20 @@ let resource_host connected_servers : Dispatch.resource_host =
               | Some (Json.Array items) -> items
               | _ -> []
             in
-            let items =
-              List.map
-                (Dispatch.resource_with_server_json ~exposure:Dispatch.Unscoped
-                   registration)
-                items
-            in
             let next_cursor =
               match Json.member "nextCursor" result with
               | Some (Json.String next) -> Some next
               | _ -> None
             in
+            let key = Dispatch.payload_key registration in
             Ok
-              (Dispatch.list_resources_payload_json ~exposure:Dispatch.Unscoped
-                 ~server:(Some registration) ~resources:items ~next_cursor
-                 ~deferred_servers:[]))
+              (if field = "resources" then
+                 Resource_payload.list_resources_payload_from_single_server
+                   key ~resources:items ~next_cursor Resource_payload.Legacy
+               else
+                 Resource_payload
+                 .list_resource_templates_payload_from_single_server key
+                   ~templates:items ~next_cursor Resource_payload.Legacy))
   in
   {
     Dispatch.list_resources =
@@ -1509,11 +1516,16 @@ let resource_host connected_servers : Dispatch.resource_host =
               ~params:(Json.Object [ ("uri", Json.String uri) ]));
     notify_started = (fun _ -> ());
     notify_completed = (fun _ _ -> ());
-    truncate = (fun text -> text);
+    truncation_policy;
   }
 
-let register_mcp_resource_tools registry connected_servers =
-  let host = resource_host connected_servers in
+let register_mcp_resource_tools registry ~truncation_policy connected_servers =
+  (* orchestrator.mcp.enabled has no host supply yet; false
+     is the fail-closed default (codex_apps excluded) *)
+  let host =
+    resource_host ~truncation_policy ~orchestrator_mcp_enabled:false
+      connected_servers
+  in
   let registrations =
     List.map
       (fun connected ->
@@ -1818,7 +1830,9 @@ let build host =
   (* spec_plan.rs registration order: shell, MCP resources,
      core utility, collaboration, then MCP tools, then
      extension tools (goals), tool_search last *)
-  if connected <> [] then register_mcp_resource_tools registry connected;
+  if connected <> [] then
+    register_mcp_resource_tools registry
+      ~truncation_policy:host.mcp_truncation_policy connected;
   if host.update_plan_enabled then
     Registry.register_trusted registry (update_plan_handler host);
   if host.request_user_input_enabled then

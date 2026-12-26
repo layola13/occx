@@ -31,6 +31,7 @@ module Registry = Codex_registry
 module Mcp = Codex_mcp_tools
 module Trunc = Codex_truncation
 module Text_body = Codex_utils_text_body
+module Resource_payload = Codex_mcp_resource_payload
 
 let legacy_mcp_tool_name_prefix = "mcp__"
 let mcp_tool_name_delimiter = "__"
@@ -966,17 +967,9 @@ let registry_runtime host definition ~call_id =
 
 (* ---- resource tools (handlers/mcp_resource.rs) ---- *)
 
-let normalize_optional_string = function
-  | None -> None
-  | Some value ->
-      let trimmed = String.trim value in
-      if trimmed = "" then None else Some trimmed
+let normalize_optional_string = Resource_payload.normalize_optional_string
 
-let normalize_required_string field value =
-  match normalize_optional_string (Some value) with
-  | Some normalized -> Ok normalized
-  | None ->
-      Error (Registry.Respond_to_model (Printf.sprintf "%s must be provided" field))
+let normalize_required_string = Resource_payload.normalize_required_string
 
 let model_can_access_mcp_server ~orchestrator_mcp_enabled server =
   orchestrator_mcp_enabled || server <> codex_apps_mcp_server_name
@@ -1052,95 +1045,18 @@ let resolve_resource_server ~exposure ~registrations ~selected_environments
 let resource_arguments payload =
   match payload with
   | Registry.Function_payload { arguments } ->
-      if String.trim arguments = "" then Ok None
-      else
-        (match Json.of_string arguments with
-         | Ok Json.Null -> Ok None
-         | Ok value -> Ok (Some value)
-         | Error err ->
-             Error
-               (Registry.Respond_to_model
-                  ("failed to parse function arguments: " ^ err)))
+      Resource_payload.parse_arguments arguments
   | _ ->
       Error
         (Registry.Fatal "expected function arguments for MCP resource operation")
 
-type list_resource_args = {
-  server : string option;
-  cursor : string option;
-  environment_id : string option;
-}
+type list_resource_args = Resource_payload.list_resource_args
 
-let parse_list_resource_args arguments =
-  match arguments with
-  | None -> Ok { server = None; cursor = None; environment_id = None }
-  | Some json ->
-      let field name =
-        match Json.member name json with
-        | Some (Json.String value) -> Some value
-        | _ -> None
-      in
-      Ok
-        {
-          server = normalize_optional_string (field "server");
-          cursor = normalize_optional_string (field "cursor");
-          environment_id = normalize_optional_string (field "environment_id");
-        }
+let parse_list_resource_args = Resource_payload.parse_list_resource_args
 
-type read_resource_args = {
-  server : string;
-  uri : string;
-  origin_call_id : string option;
-  environment_id : string option;
-}
+type read_resource_args = Resource_payload.read_resource_args
 
-let parse_read_resource_args arguments =
-  match arguments with
-  | None ->
-      Error
-        (Registry.Respond_to_model
-           "failed to parse function arguments: expected value")
-  | Some json -> (
-      let field name =
-        match Json.member name json with
-        | Some (Json.String value) -> Some value
-        | _ -> None
-      in
-      match (field "server", field "uri") with
-      | Some server, Some uri -> (
-          match
-            ( normalize_required_string "server" server,
-              normalize_required_string "uri" uri )
-          with
-          | Ok server, Ok uri ->
-              let origin_call_id =
-                match field "origin_call_id" with
-                | None -> Ok None
-                | Some id -> (
-                    match normalize_required_string "origin_call_id" id with
-                    | Ok id -> Ok (Some id)
-                    | Error _ as e -> e)
-              in
-              (match origin_call_id with
-               | Error _ as e -> e
-               | Ok origin_call_id ->
-                   Ok
-                     {
-                       server;
-                       uri;
-                       origin_call_id;
-                       environment_id =
-                         normalize_optional_string (field "environment_id");
-                     })
-          | Error e, _ | _, Error e -> Error e)
-      | None, _ ->
-          Error
-            (Registry.Respond_to_model
-               "failed to parse function arguments: missing field `server`")
-      | _, None ->
-          Error
-            (Registry.Respond_to_model
-               "failed to parse function arguments: missing field `uri`"))
+let parse_read_resource_args = Resource_payload.parse_read_resource_args
 
 (* ListResourceArgs::target validation *)
 let list_resource_target ~exposure (args : list_resource_args) =
@@ -1157,29 +1073,31 @@ let list_resource_target ~exposure (args : list_resource_args) =
            "environment_id can only be used when a server is specified")
   | None -> Ok None
 
-let resource_with_server_json ~exposure (registration : server_registration) resource =
-  match resource with
-  | Json.Object fields ->
-      Json.Object
-        (( "server", Json.String registration.server_name )
-        :: (match (exposure, registration.environment_id) with
-            | Environment_qualified, Some id -> [ ("environment_id", Json.String id) ]
-            | _ -> [])
-        @ fields)
-  | other -> other
+let payload_exposure = function
+  | Environment_qualified -> Resource_payload.Environment_qualified
+  | Unscoped -> Resource_payload.Legacy
+
+let payload_key (registration : server_registration) =
+  match registration.environment_id with
+  | Some environment_id ->
+      Resource_payload.in_environment environment_id registration.server_name
+  | None -> Resource_payload.unscoped registration.server_name
+
+let resource_with_server_json ~exposure (registration : server_registration)
+    resource =
+  Resource_payload.resource_with_server_to_json
+    (Resource_payload.resource_with_server_new (payload_key registration)
+       resource (payload_exposure exposure))
 
 let deferred_server_json ~exposure (registration : server_registration) =
-  match (exposure, registration.environment_id) with
-  | Environment_qualified, Some environment_id ->
-      Json.Object
-        [
-          ("server", Json.String registration.server_name);
-          ("environment_id", Json.String environment_id);
-        ]
-  | _ -> Json.String registration.server_name
+  Resource_payload.deferred_server_to_json (payload_key registration)
+    (payload_exposure exposure)
 
 let list_resources_payload_json ~exposure ~server ~resources ~next_cursor
     ~deferred_servers =
+  (* resources arrive already wrapped by resource_with_server_json
+     at this seam; the from_single/from_all constructors in
+     Codex_mcp_resource_payload wrap raw resources *)
   Json.Object
     ((match server with
       | None -> []
@@ -1202,16 +1120,53 @@ let list_resources_payload_json ~exposure ~server ~resources ~next_cursor
         );
       ])
 
-let read_resource_payload_json ~exposure (registration : server_registration) ~uri result =
-  match result with
-  | Json.Object fields ->
-      Json.Object
-        (( "server", Json.String registration.server_name )
-        :: (match (exposure, registration.environment_id) with
-            | Environment_qualified, Some id -> [ ("environment_id", Json.String id) ]
-            | _ -> [])
-        @ ("uri", Json.String uri) :: fields)
-  | other -> other
+let read_resource_payload_json ~exposure (registration : server_registration)
+    ~uri result =
+  Resource_payload.read_resource_payload_json (payload_key registration) ~uri
+    ~result (payload_exposure exposure)
+
+(* call_tool_result_from_content (mcp_resource.rs) *)
+let call_tool_result_from_content content success =
+  {
+    content =
+      [
+        Json.Object
+          [ ("type", Json.String "text"); ("text", Json.String content) ];
+      ];
+    structured_content = None;
+    is_error = Option.map (fun value -> not value) success;
+    meta = None;
+  }
+
+(* ResourceToolOutput + serialize_function_output
+   (mcp_resource.rs): full text kept for code mode / post
+   tool use, bounded text (truncate_text at
+   with_serialization_allowance(policy)) for the model.
+   bounded is FunctionToolOutput::from_text(bounded,
+   Some true) in upstream; here its text/success pair. *)
+type resource_tool_output = {
+  full : string;
+  bounded_text : string;
+  bounded_success : bool option;
+}
+
+let serialize_function_output payload truncation_policy =
+  let content = Json.to_string payload in
+  let bounded =
+    Trunc.truncate_text content
+      (Trunc.with_serialization_allowance truncation_policy)
+  in
+  { full = content; bounded_text = bounded; bounded_success = Some true }
+
+let resource_output_log_output output = output.bounded_text
+
+let resource_output_success_for_logging output =
+  match output.bounded_success with Some success -> success | None -> true
+
+let resource_output_post_tool_use_response output =
+  Some (Json.String output.full)
+
+let resource_output_code_mode_result output = Json.String output.full
 
 (* run_resource_operation: started/completed events around the
    operation, full text kept for code mode, bounded for model *)
@@ -1230,39 +1185,37 @@ type resource_host = {
   notify_started : invocation_record -> unit;
   notify_completed :
     invocation_record -> (call_tool_result, string) result -> unit;
-  truncate : string -> string;
+  truncation_policy : Trunc.policy;
 }
 
 let run_resource_operation host invocation operation =
   host.notify_started invocation;
   let result =
     match operation () with
-    | Ok payload -> Ok (Json.to_string payload)
+    | Ok payload ->
+        Ok (serialize_function_output payload host.truncation_policy)
     | Error _ as e -> e
   in
   let event_result =
     match result with
-    | Ok content ->
+    | Ok output ->
+        (* upstream event content is the bounded body text,
+           never the full payload *)
         Ok
-          {
-            content =
-              [
-                Json.Object
-                  [ ("type", Json.String "text"); ("text", Json.String content) ];
-              ];
-            structured_content = None;
-            is_error = Some false;
-            meta = None;
-          }
-    | Error error ->
-        Error (Registry.function_call_error_to_string error)
+          (call_tool_result_from_content output.bounded_text
+             output.bounded_success)
+    | Error error -> Error (Registry.function_call_error_to_string error)
   in
   host.notify_completed invocation event_result;
   match result with
-  | Ok full ->
+  | Ok output ->
       Ok
-        ( { Registry.text = host.truncate full; success = Some true; content_items = None },
-          full )
+        ( {
+            Registry.text = output.bounded_text;
+            success = output.bounded_success;
+            content_items = None;
+          },
+          output.full )
   | Error _ as e -> e
 
 let list_resources_handle host ~exposure ~registrations ~selected_environments
