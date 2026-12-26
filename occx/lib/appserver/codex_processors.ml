@@ -50,6 +50,8 @@ module Queue_goal_wiring =
   Codex_appserver_thread_queue_goal_mcp_production_wiring_semantics
 module Lifecycle_wiring =
   Codex_appserver_thread_lifecycle_list_settings_production_wiring_semantics
+module Turn_realtime_wiring =
+  Codex_appserver_turn_realtime_verification_production_wiring_semantics
 
 
 type command_session = {
@@ -4923,6 +4925,13 @@ let dispatch ctx id wire raw_params =
       match S.turn_settings_unknown_field fields with
       | Some field -> invalid id (S.unknown_field_message field)
       | None -> (
+          (* strict decode (deepening82) before the thread load:
+             wrong-typed fields reject instead of preserving,
+             malformed environments entries reject instead of
+             dropping, [] clears instead of preserving *)
+          match Turn_realtime_wiring.turn_settings_of_params params with
+          | Error message -> invalid id message
+          | Ok environments_opt -> (
           match str_field params "threadId" with
           | None -> invalid id "missing field `threadId`"
           | Some thread_id -> (
@@ -4934,11 +4943,6 @@ let dispatch ctx id wire raw_params =
                   match str_field params "turnId" with
                   | None -> invalid id "missing field `turnId`"
                   | Some turn_id ->
-                      let present name =
-                        match J.find name params with
-                        | Some J.Null | None -> None
-                        | some -> some
-                      in
                       let patch_of name =
                         match J.find name params with
                         | None -> S.Absent
@@ -4947,24 +4951,18 @@ let dispatch ctx id wire raw_params =
                         | Some _ -> S.Absent
                       in
                       let environments =
-                        match present "environments" with
-                        | Some (J.Array items) ->
-                            List.filter_map
-                              (fun item ->
-                                Option.map
-                                  (fun environment_id ->
-                                    {
-                                      S.environment_id;
-                                      cwd =
-                                        Option.value
-                                          (J.string_field "cwd" item)
-                                          ~default:"";
-                                      runtime_workspace_roots = [];
-                                    })
-                                  (J.string_field "environmentId"
-                                     item))
-                              items
-                        | _ -> []
+                        List.map
+                          (fun
+                            (env :
+                              Turn_realtime_wiring.turn_environment)
+                          ->
+                            {
+                              S.environment_id = env.environment_id;
+                              cwd = env.cwd;
+                              runtime_workspace_roots =
+                                env.runtime_workspace_roots;
+                            })
+                          (Option.value environments_opt ~default:[])
                       in
                       let known_ids =
                         Hashtbl.fold
@@ -4982,8 +4980,9 @@ let dispatch ctx id wire raw_params =
                               S.p_approvals_reviewer =
                                 patch_of "approvalsReviewer";
                               p_environments =
-                                (if environments = [] then S.Absent
-                                 else S.Value environments);
+                                (match environments_opt with
+                                | None -> S.Absent
+                                | Some _ -> S.Value environments);
                               p_model = patch_of "model";
                               p_effort = patch_of "effort";
                               p_summary = patch_of "summary";
@@ -5035,7 +5034,7 @@ let dispatch ctx id wire raw_params =
                                   ok id
                                     (J.Object
                                        [ ("status", J.String status) ])
-                              | Error message -> invalid id message)))))
+                              | Error message -> invalid id message))))))
   | "thread/memoryMode/set" -> (
       (* thread_memory_mode_set_response_inner: id parses first,
          then update_thread_metadata reports a missing rollout *)
@@ -6202,7 +6201,12 @@ let dispatch ctx id wire raw_params =
          ...") before the store lookup ("thread not found: {id}").
          Compaction state machine (deep round): concurrent starts
          join the in-flight compaction; core summarization is the
-         integrator hook, completion surfaces thread/compacted. *)
+         integrator hook, completion surfaces thread/compacted.
+         Strict decode (deepening82): a wrong-typed threadId is
+         not a missing one. *)
+      match Turn_realtime_wiring.compact_of_params params with
+      | Error message -> invalid id message
+      | Ok () -> (
       match str_field params "threadId" with
       | Some thread_id -> (
           match thread_id_parse_error thread_id with
@@ -6228,7 +6232,7 @@ let dispatch ctx id wire raw_params =
                     Sem.compacted_notification ~thread_id:thread.Store.id
                   in
                   ctx.notify method_ payload @ empty id))
-      | None -> invalid id "missing field `threadId`")
+      | None -> invalid id "missing field `threadId`"))
   | "thread/shellCommand" -> (
       (* thread_shell_command (deepening73): required
          threadId/command, trim + empty rejection before
@@ -6267,7 +6271,12 @@ let dispatch ctx id wire raw_params =
   | "thread/approveGuardianDeniedAction" -> (
       (* thread_approve_guardian_denied_action_inner: decode the
          GuardianAssessmentEvent first, then load the thread,
-         then the direct-input gate (deepening66 wiring). *)
+         then the direct-input gate (deepening66 wiring).
+         Strict decode (deepening82): threadId and event are
+         required fields before the event body decode. *)
+      match Turn_realtime_wiring.approve_guardian_of_params params with
+      | Error message -> invalid id message
+      | Ok () -> (
       let event =
         Option.value (J.find "event" params) ~default:J.Null
       in
@@ -6290,7 +6299,7 @@ let dispatch ctx id wire raw_params =
               in
               if subagent_spawn then
                 invalid id Native_wiring.direct_input_subagent_error
-              else empty id))
+              else empty id)))
   | "thread/backgroundTerminals/list" -> (
       (* thread_background_terminals_list (deepening73):
          load_thread first (missing -> "thread not found:
@@ -6324,10 +6333,14 @@ let dispatch ctx id wire raw_params =
           with_thread ctx id params (fun _ -> empty id))
   | "thread/backgroundTerminals/terminate" -> (
       (* thread_background_terminals_terminate_inner: processId
-         parses as i32 before load_thread; response {terminated} *)
-      let process_id =
-        Option.value (str_field params "processId") ~default:""
-      in
+         parses as i32 before load_thread; response {terminated}.
+         Strict decode (deepening82): threadId/processId are
+         required strings before the i32 parse. *)
+      match
+        Turn_realtime_wiring.background_terminate_of_params params
+      with
+      | Error message -> invalid id message
+      | Ok process_id -> (
       let parse_i32 text =
         let digits =
           if
@@ -6357,7 +6370,7 @@ let dispatch ctx id wire raw_params =
                "invalid background terminal process id: %s" message)
       | Ok _ ->
           with_thread ctx id params (fun _ ->
-              ok id (J.Object [ ("terminated", J.Bool false) ])))
+              ok id (J.Object [ ("terminated", J.Bool false) ]))))
   | "thread/revert" -> (
       (* strict decode (deepening76): threadId + beforeTurnId
          required Strings decode before load and before the

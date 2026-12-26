@@ -34787,6 +34787,242 @@ for line in sys.stdin:
      (any81 "unknown variant `bogus81`" memory_bad_mode
       && any81 "missing field `mode`" memory_no_mode));
 
+  (* deepening round 82 (dispatch round 81): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); turn-settings /
+     compact / guardian-approve / background-terminate /
+     realtime / user-verification production arms wired
+     fail-closed with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_turn_realtime_verification_production_wiring_semantics
+   in
+   let contains82 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any82 needle lines = List.exists (contains82 needle) lines in
+   check "deepening82 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 8);
+   check "negative probe turn/realtime decode drops nothing"
+     ((match
+         M.turn_settings_of_params
+           (J.Object
+              [
+                ("threadId", J.String "t");
+                ("turnId", J.String "u");
+                ("environments", J.Array []);
+              ])
+       with
+       | Ok (Some []) -> true
+       | _ -> false)
+      && M.turn_settings_of_params
+           (J.Object
+              [ ("threadId", J.String "t"); ("turnId", J.String "u") ])
+         = Ok None
+      && (match
+            M.realtime_start_of_params
+              (J.Object [ ("threadId", J.String "t") ])
+          with
+          | Error _ -> true
+          | Ok () -> false)
+      && (match
+            M.user_verification_empty_of_params
+              (J.Object [ ("bogus82", J.Bool true) ])
+          with
+          | Error _ -> true
+          | Ok () -> false));
+   let home82 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest82-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home82 0o755 with Unix.Unix_error _ -> ());
+   let session82 =
+     S.create_session { S.default_config with codex_home = home82 }
+   in
+   ignore
+     (feed session82
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest82","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session82 {|{"method":"initialized"}|});
+   let rpc82 id method_ params =
+     feed session82
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let started82 = rpc82 2 "thread/start" {|{"cwd":"/tmp"}|} in
+   let tid82 =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started82
+     |> Option.value ~default:""
+   in
+   let turn_bad_model =
+     rpc82 3 "turn/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","turnId":"u","model":42}|}
+          tid82)
+   in
+   let turn_bad_summary =
+     rpc82 4 "turn/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"u","summary":"bogus82"}|} tid82)
+   in
+   let turn_empty_effort =
+     rpc82 5 "turn/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","turnId":"u","effort":""}|}
+          tid82)
+   in
+   let turn_bad_env =
+     rpc82 6 "turn/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"u","environments":[{"environmentId":"local"}]}|}
+          tid82)
+   in
+   let turn_clear_env =
+     rpc82 7 "turn/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"u","environments":[]}|} tid82)
+   in
+   check "negative probe turn/settings/update strict decode"
+     (any82 "expected a string" turn_bad_model
+      && any82 "unknown variant `bogus82`" turn_bad_summary
+      && any82 "reasoning_effort must not be empty" turn_empty_effort
+      && any82 "missing field `cwd`" turn_bad_env);
+   check "negative probe turn/settings environments [] clears, not preserves"
+     (any82 "step_model_switching" turn_clear_env);
+   let compact_bad_id = rpc82 8 "thread/compact/start" {|{"threadId":42}|} in
+   let approve_no_event =
+     rpc82 9 "thread/approveGuardianDeniedAction"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid82)
+   in
+   let approve_bad_id =
+     rpc82 10 "thread/approveGuardianDeniedAction"
+       {|{"threadId":42,"event":{}}|}
+   in
+   check "negative probe compact/guardian-approve strict decode"
+     (any82 "expected a string" compact_bad_id
+      && any82 "missing field `event`" approve_no_event
+      && any82 "expected a string" approve_bad_id);
+   let terminate_no_pid =
+     rpc82 11 "thread/backgroundTerminals/terminate"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid82)
+   in
+   let terminate_bad_pid =
+     rpc82 12 "thread/backgroundTerminals/terminate"
+       (Printf.sprintf {|{"threadId":"%s","processId":42}|} tid82)
+   in
+   let terminate_no_thread =
+     rpc82 13 "thread/backgroundTerminals/terminate"
+       {|{"processId":"4242"}|}
+   in
+   check "negative probe backgroundTerminals/terminate strict decode"
+     (any82 "missing field `processId`" terminate_no_pid
+      && any82 "expected a string" terminate_bad_pid
+      && any82 "missing field `threadId`" terminate_no_thread);
+   let realtime_no_modality =
+     rpc82 14 "thread/realtime/start"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid82)
+   in
+   let realtime_bad_modality =
+     rpc82 15 "thread/realtime/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","outputModality":"bogus82"}|} tid82)
+   in
+   let realtime_bad_guard =
+     rpc82 16 "thread/realtime/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","outputModality":"audio","includeStartupContext":"yes"}|}
+          tid82)
+   in
+   let realtime_bad_transport =
+     rpc82 17 "thread/realtime/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","outputModality":"audio","transport":{"type":"existingCall"}}|}
+          tid82)
+   in
+   let realtime_bad_items =
+     rpc82 18 "thread/realtime/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","outputModality":"audio","initialItems":[{"role":"bogus82","text":"hi"}]}|}
+          tid82)
+   in
+   check "negative probe thread/realtime/start strict decode"
+     (any82 "missing field `outputModality`" realtime_no_modality
+      && any82 "unknown variant `bogus82`" realtime_bad_modality
+      && any82 "expected a boolean" realtime_bad_guard
+      && any82 "missing field `callId`" realtime_bad_transport
+      && any82 "unknown variant `bogus82`" realtime_bad_items);
+   let append_bad_audio =
+     rpc82 19 "thread/realtime/appendAudio"
+       (Printf.sprintf
+          {|{"threadId":"%s","audio":{"data":"AQ","sampleRate":-1,"numChannels":1}}|}
+          tid82)
+   in
+   let append_bad_role =
+     rpc82 20 "thread/realtime/appendText"
+       (Printf.sprintf
+          {|{"threadId":"%s","text":"hi","role":"bogus82"}|} tid82)
+   in
+   let append_no_text =
+     rpc82 21 "thread/realtime/appendSpeech"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid82)
+   in
+   let stop_bad_id =
+     rpc82 22 "thread/realtime/stop" {|{"threadId":42}|}
+   in
+   check "negative probe realtime append/stop decode before session check"
+     (any82 "expected u32" append_bad_audio
+      && any82 "unknown variant `bogus82`" append_bad_role
+      && any82 "missing field `text`" append_no_text
+      && any82 "expected a string" stop_bad_id
+      && not (any82 "no active realtime session" append_bad_audio));
+   let list_bad_order =
+     rpc82 23 "thread/realtime/list"
+       (Printf.sprintf {|{"threadId":"%s","order":"bogus82"}|} tid82)
+   in
+   let list_bad_limit =
+     rpc82 24 "thread/realtime/list"
+       (Printf.sprintf {|{"threadId":"%s","limit":-1}|} tid82)
+   in
+   let list_bad_bound =
+     rpc82 25 "thread/realtime/list"
+       (Printf.sprintf {|{"threadId":"%s","afterPosition":-1}|} tid82)
+   in
+   check "negative probe thread/realtime/list strict decode"
+     (any82 "unknown variant `bogus82`" list_bad_order
+      && any82 "expected u32" list_bad_limit
+      && any82 "expected u64" list_bad_bound);
+   let verify_status_unknown =
+     rpc82 26 "userVerification/status" {|{"bogus82":true}|}
+   in
+   let verify_enroll_unknown =
+     rpc82 27 "userVerification/enroll" {|{"bogus82":true}|}
+   in
+   let verify_unknown_field =
+     rpc82 28 "userVerification/verify"
+       {|{"challenge":"AQ","title":"Approve","description":"","bogus82":true}|}
+   in
+   check "negative probe userVerification closed params"
+     (any82 "unknown field `bogus82`" verify_status_unknown
+      && any82 "unknown field `bogus82`" verify_enroll_unknown
+      && any82 "unknown field `bogus82`" verify_unknown_field));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

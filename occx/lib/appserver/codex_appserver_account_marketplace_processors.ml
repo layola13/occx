@@ -59,6 +59,8 @@ module Catalog_wiring =
   Codex_appserver_marketplace_share_remote_migration_production_wiring_semantics
 module Account_wiring =
   Codex_appserver_account_plugin_thread_production_wiring_semantics
+module Turn_realtime_wiring =
+  Codex_appserver_turn_realtime_verification_production_wiring_semantics
 
 (* ---------- shared helpers ---------- *)
 
@@ -1976,13 +1978,37 @@ let handles wire = List.mem wire handled_wires
 let dispatch env state wire params : dispatch_result =
   match wire with
   (* ----- user verification ----- *)
-  | "userVerification/status" -> no_notify (ok (user_verification_status_json ()))
-  | "userVerification/enroll" | "userVerification/delete" ->
-      no_notify (user_verification_unavailable_error ())
-  | "userVerification/verify" -> (
-      match validate_user_verification_verify params with
-      | Error _ as e -> no_notify e
+  (* strict decode (deepening82): status/enroll/delete params
+     are closed empty structs, verify is a closed struct;
+     unknown fields reject before the unavailable gate *)
+  | "userVerification/status" -> (
+      match
+        Turn_realtime_wiring.user_verification_empty_of_params params
+      with
+      | Error message -> no_notify (invalid message)
+      | Ok () -> no_notify (ok (user_verification_status_json ())))
+  | "userVerification/enroll" | "userVerification/delete" -> (
+      match
+        Turn_realtime_wiring.user_verification_empty_of_params params
+      with
+      | Error message -> no_notify (invalid message)
       | Ok () -> no_notify (user_verification_unavailable_error ()))
+  | "userVerification/verify" -> (
+      match
+        Turn_realtime_wiring.user_verification_verify_fields_of_params
+          params
+      with
+      | Error _ ->
+          no_notify
+            (Error
+               (user_verification_error ~category:"invalidRequest"
+                  ~reason:"invalidParams"
+                  ~message:
+                    user_verification_invalid_challenge_message))
+      | Ok () -> (
+          match validate_user_verification_verify params with
+          | Error _ as e -> no_notify e
+          | Ok () -> no_notify (user_verification_unavailable_error ())))
   | "userVerification/cancel" -> (
       match validate_user_verification_cancel params with
       | Ok () -> no_notify empty
@@ -2334,7 +2360,13 @@ let dispatch env state wire params : dispatch_result =
               Hashtbl.remove state.installed_plugins plugin_id;
               no_notify empty))
   (* ----- realtime ----- *)
+  (* strict decode first (deepening82) for every realtime arm:
+     malformed payloads reject before thread loads, observer /
+     existingCall guards and the no-active-session check *)
   | "thread/realtime/list" -> (
+      match Turn_realtime_wiring.realtime_list_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok () -> (
       match str params "threadId" with
       | None -> no_notify (missing "threadId")
       | Some thread_id ->
@@ -2350,8 +2382,11 @@ let dispatch env state wire params : dispatch_result =
                       ("snapshotEnd", J.int 0);
                       ("projectedThroughItemIndex", J.int 0);
                       ("coverage", J.String "unsupported");
-                    ])))
+                    ]))))
   | "thread/realtime/start" -> (
+      match Turn_realtime_wiring.realtime_start_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok () -> (
       (* turn_processor.rs thread_realtime_start_inner: an
          existingCall attach rejects client-owned session
          configuration before the thread is loaded, in this
@@ -2441,9 +2476,21 @@ let dispatch env state wire params : dispatch_result =
             no_notify
               (invalid
                  "failed to start realtime conversation: realtime \
-                  backend requires ChatGPT authentication")))
+                  backend requires ChatGPT authentication"))))
   | "thread/realtime/appendAudio" | "thread/realtime/appendText"
   | "thread/realtime/appendSpeech" | "thread/realtime/stop" -> (
+      match
+        (match wire with
+        | "thread/realtime/appendAudio" ->
+            Turn_realtime_wiring.realtime_append_audio_of_params params
+        | "thread/realtime/appendText" ->
+            Turn_realtime_wiring.realtime_append_text_of_params params
+        | "thread/realtime/appendSpeech" ->
+            Turn_realtime_wiring.realtime_append_speech_of_params params
+        | _ -> Turn_realtime_wiring.realtime_stop_of_params params)
+      with
+      | Error message -> no_notify (invalid message)
+      | Ok () -> (
       match str params "threadId" with
       | None -> no_notify (missing "threadId")
       | Some thread_id ->
@@ -2460,7 +2507,7 @@ let dispatch env state wire params : dispatch_result =
               (invalid
                  (Printf.sprintf "failed to %s: no active realtime session"
                     action))
-          else no_notify empty)
+          else no_notify empty))
   (* ----- gateway OAuth ----- *)
   | "account/gatewayOAuth/read" -> (
       (* strict decode first (deepening80) *)

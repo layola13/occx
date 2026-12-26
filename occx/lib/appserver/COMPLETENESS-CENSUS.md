@@ -1737,3 +1737,33 @@ inventory modules stay Partial, census verdicts unchanged
 differences).  Live fork inheritance, list store scans,
 read-state persistence and native windows/macOS arms stay
 behind these decisions.
+Deepening round 82 (blocked-arm re-audit + turn-settings /
+compact / guardian-approve / background-terminate /
+realtime / user-verification production wiring; appserver
+round81 dispatch): re-audited the 14 blocked entries per
+arm against upstream cfg provenance; all stay blocked (13
+windows / 1 macOS), none fake-converted, rescan criteria
+unchanged in the verdict registry (basis
+deepening66+...+82).  Next wiring layer: the
+turn/realtime/verification arms in
+`codex_appserver_turn_realtime_verification_production_wiring_semantics.ml`
+-- turn/settings/update strict ids/model/effort (empty
+rejects)/summary/reviewer/serviceTier/environments with
+explicit [] clearing instead of preserving; compact/start
+wrong-typed threadId; approveGuardianDeniedAction required
+threadId+event; backgroundTerminals/terminate required ids
+before the i32 parse; realtime/start required
+outputModality with strict guard bools, handoff
+mode/prefixes, initialItems, transport shapes and version;
+appendAudio/appendText/appendSpeech/stop decode before the
+no-active-session check; realtime/list strict
+order/limit/i64/u64 bounds; userVerification closed params
+rejecting unknown fields before the unavailable gate.
+Wired fail-closed in codex_processors.ml and
+codex_appserver_account_marketplace_processors.ml with
+resident negative probes.  Generic-note modules stay 0,
+all 300 inventory modules stay Partial, census verdicts
+unchanged 3,405 consistent / 14 blocked (0 conversions, 0
+real differences).  Live turn publication, compaction,
+realtime transport, native verification and native
+windows/macOS arms stay behind these decisions.

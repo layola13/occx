@@ -8401,3 +8401,62 @@ one unrelated sigterm check flaked once and passed on rerun);
   selectors, read/readState, turns/items list, memoryMode);
   full appserver selftest 1597 checks, 0 failures
   (dune -j 2, TMPDIR under ~/workspace/.tmp-cache/appserver81).
+
+## Deepening round 82 (appserver round81 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+...+82): re-scan
+  each arm on a native windows/macOS host, convert only
+  then.
+- Production wiring layer in
+  `codex_appserver_turn_realtime_verification_production_wiring_semantics.ml`:
+  the turn-settings/compact/guardian-approve/background-
+  terminate/realtime/user-verification arms answered
+  fail-open at decode.  Fixed in codex_processors.ml and
+  codex_appserver_account_marketplace_processors.ml:
+  turn/settings/update strict threadId/turnId/model/effort
+  (empty rejects)/summary/reviewer/serviceTier and
+  environments entries (environmentId/cwd required,
+  runtimeWorkspaceRoots string array), with explicit []
+  now clearing the selection instead of preserving;
+  thread/compact/start wrong-typed threadId no longer
+  reads as missing; approveGuardianDeniedAction requires
+  threadId and event before the event decode;
+  backgroundTerminals/terminate requires both ids before
+  the i32 parse; thread/realtime/start requires
+  outputModality and strict optional bools/strings,
+  handoff mode, channel prefixes, initialItems roles,
+  transport tag shapes (webrtc sdp, existingCall callId /
+  observer bool) and version; appendAudio audio chunk
+  (data/sampleRate u32/numChannels u16), appendText
+  text/role, appendSpeech text and stop threadId decode
+  before the no-active-session check; realtime/list
+  strict sessionId/order/cursor/limit and i64/u64 bounds;
+  userVerification status/enroll/delete closed empty
+  params and verify closed fields reject unknown fields
+  before the unavailable gate.  Live turn step
+  publication, compaction, realtime transport and native
+  verification stay behind these decisions.  ococ overlap
+  (no app-server turn/realtime surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 10 new deepening82 checks incl. production and
+  negative probes (blocked registry, decode drops nothing,
+  turn/settings strict + [] clear, compact/guardian,
+  terminate, realtime start, append/stop before session,
+  realtime list, userVerification closed params); full
+  appserver selftest 1607 checks, 0 failures (dune -j 2,
+  TMPDIR under ~/workspace/.tmp-cache/appserver82).
