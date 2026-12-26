@@ -2057,7 +2057,14 @@ let resolve_tool_name registry ~namespace ~name =
         | _ -> None
     in
     match alternate with
-    | Some alternate when registered alternate -> Some alternate
+    | Some alternate
+      when (match
+              Registry.registered_tool registry
+                (Spec.with_default_namespace alternate)
+            with
+            | Some runtime -> runtime.Registry.is_trusted
+            | None -> false) ->
+        Some alternate
     | _ -> None
 
 type model_call = {

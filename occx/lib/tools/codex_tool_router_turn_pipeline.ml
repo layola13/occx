@@ -255,6 +255,199 @@ let build_tool_call_outcome = function
   | Item_tool_search_call _ -> Built_none
   | Item_other -> Built_none
 
+(* build_tool_call entity (router.rs): the outcome table
+   above made concrete over the registry.  A function call
+   always builds (registration is a dispatch concern): the
+   name is default-namespace normalized, then the alternate
+   namespace wins only when the primary is unregistered and
+   the alternate is registered trusted; the native item is
+   retained only for a registered tool whose native review
+   is required or an MCP tool with encrypted arguments
+   (the schema predicate enters through the seam, the
+   registry carries no MCP input schema).  A custom call
+   builds with the normalized name and no alternate retry,
+   no encrypted args and no native retention.  A client
+   tool-search call with a call id builds the plain
+   tool_search name, argument parse failure is
+   RespondToModel; every other item is None. *)
+type response_item =
+  | Function_call_item of {
+      name : string;
+      namespace : string option;
+      arguments : string;
+      call_id : string;
+      encrypted_function_args : string list option;
+    }
+  | Custom_tool_call_item of {
+      name : string;
+      namespace : string option;
+      input : string;
+      call_id : string;
+    }
+  | Tool_search_call_item of {
+      call_id : string option;
+      execution : string;
+      arguments : string;
+    }
+  | Other_item
+
+let build_tool_call registry ~mcp_has_encrypted_arguments item =
+  match item with
+  | Function_call_item
+      { name; namespace; arguments; call_id; encrypted_function_args } ->
+      let primary =
+        Spec.with_default_namespace
+          (match namespace with
+           | Some namespace -> Spec.namespaced namespace name
+           | None -> Spec.plain name)
+      in
+      let registered = Registry.registered_tool registry primary <> None in
+      let alternate_registered_trusted =
+        match alternate_tool_name primary with
+        | Some alternate -> (
+            match Registry.registered_tool registry alternate with
+            | Some runtime -> runtime.Registry.is_trusted
+            | None -> false)
+        | None -> false
+      in
+      let tool_name =
+        resolve_tool_name ~registered ~alternate_registered_trusted primary
+      in
+      let native_review_required =
+        match Registry.registered_tool registry tool_name with
+        | Some runtime ->
+            runtime.Registry.native_review = Registry.Review_required
+        | None -> false
+      in
+      Ok
+        (Some
+           {
+             tool_name;
+             call_id;
+             payload = Registry.Function_payload { arguments };
+             encrypted_function_args;
+             native_call_retained =
+               Registry.registered_tool registry tool_name <> None
+               && retain_native_call ~native_review_required
+                    ~mcp_has_encrypted_arguments:
+                      (mcp_has_encrypted_arguments tool_name);
+           })
+  | Custom_tool_call_item { name; namespace; input; call_id } ->
+      Ok
+        (Some
+           {
+             tool_name =
+               Spec.with_default_namespace
+                 (match namespace with
+                  | Some namespace -> Spec.namespaced namespace name
+                  | None -> Spec.plain name);
+             call_id;
+             payload = Registry.Custom_payload { input };
+             encrypted_function_args = None;
+             native_call_retained = false;
+           })
+  | Tool_search_call_item
+      { call_id = Some call_id; execution = "client"; arguments } -> (
+      match Codex_tool_search.parse_tool_search_args arguments with
+      | Ok _ ->
+          Ok
+            (Some
+               {
+                 tool_name = Spec.plain "tool_search";
+                 call_id;
+                 payload = Registry.Tool_search_payload { arguments };
+                 encrypted_function_args = None;
+                 native_call_retained = false;
+               })
+      | Error err -> Error (tool_search_parse_error err))
+  | Tool_search_call_item _ | Other_item -> Ok None
+
+(* Multi-agent V2 native review assignment (spec_plan.rs):
+   spawn/send/followup/interrupt (stop in V3) register with
+   the guardian native-history review when enabled, wait
+   and list register plain trusted and never retain. *)
+let multi_agent_v2_native_review ~guardian_native_history_enabled name =
+  match name with
+  | "spawn_agent" | "send_message" | "followup_task" | "interrupt_agent"
+  | "stop_agent" ->
+      if guardian_native_history_enabled then Registry.Review_required
+      else Registry.Review_disabled
+  | _ -> Registry.Review_disabled
+
+(* Dynamic tool runtime (handlers/dynamic.rs +
+   append_dynamic_tool_runtimes): defer_loading becomes
+   Deferred exposure and is cleared from the advertised
+   spec (exposure controls deferral; tool search restores
+   the marker), a blank namespace description falls back
+   to the default wording, dynamic tools support parallel
+   calls, and registration is external (first wins). *)
+type dynamic_function_tool = {
+  dynamic_name : string;
+  dynamic_description : string;
+  dynamic_defer_loading : bool;
+  dynamic_parameters : Spec.json_schema;
+}
+
+let dynamic_tool_runtime ?namespace_name ?namespace_description tool handle =
+  let output_tool : Spec.responses_api_tool =
+    {
+      Spec.name = tool.dynamic_name;
+      description = tool.dynamic_description;
+      strict = false;
+      defer_loading = None;
+      parameters = tool.dynamic_parameters;
+      output_schema = None;
+    }
+  in
+  let tool_name, spec =
+    match namespace_name with
+    | Some namespace ->
+        ( Spec.namespaced namespace tool.dynamic_name,
+          Spec.Namespace
+            {
+              Spec.name = namespace;
+              description =
+                (match namespace_description with
+                 | Some description when String.trim description <> "" ->
+                     description
+                 | _ -> Spec.default_namespace_description namespace);
+              tools = [ Spec.Namespace_function output_tool ];
+            } )
+    | None -> (Spec.plain tool.dynamic_name, Spec.Function output_tool)
+  in
+  Registry.make_runtime
+    ~exposure:
+      (if tool.dynamic_defer_loading then Registry.Deferred
+       else Registry.Direct)
+    {
+      Registry.tool_name;
+      spec;
+      supports_parallel_tool_calls = true;
+      handle;
+    }
+
+let append_dynamic_tool_runtimes registry runtimes =
+  List.iter
+    (fun runtime -> ignore (Registry.register_runtime_external registry runtime))
+    runtimes
+
+(* Extension executor registration (append_extension_tool_
+   executors): the adapter forwards name/spec/exposure/
+   parallel from the executor and registers external, so
+   the executor is model-visible at its own exposure and
+   dispatchable by its exact namespaced name.  The web/run
+   and imagegen gates stay with the spec-plan caller. *)
+let append_extension_tool_runtime registry runtime =
+  Registry.register_runtime_external registry runtime
+
+(* tool_supports_parallel over the registry (router.rs):
+   exact registered name only, Hidden forces false,
+   unregistered is false. *)
+let router_tool_supports_parallel registry (call : tool_call) =
+  tool_supports_parallel
+    ~registered_supports:
+      (Registry.supports_parallel_tool_calls registry call.tool_name)
+
 (* ============================================================ *)
 (* Dispatch inner gate (router.rs)                              *)
 (* ============================================================ *)

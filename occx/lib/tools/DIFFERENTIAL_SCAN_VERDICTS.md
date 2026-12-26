@@ -3273,3 +3273,101 @@ known flake as round 15), all dune -j 2 (own build dir
 under .tmp-cache/ut12-tools).  ococ overlap: none
 (opencode has no MCP catalog pagination bounds or hosted
 web-search spec surface to reuse); registered only.
+
+## Unit-test surface thirteenth round (tools, 2026-12-27)
+
+Denominator expands into core/src/tools/router_tests.rs
+(all 11 named cases): truly run in the new
+codex_tool_router_upstream_unit_test_selftest (71/71:
+upstream assertions verbatim, plus resident probes).
+The tools unit-test registry rises 666 -> 677 named
+cases, pinned 677/677 in this denominator.  Still
+unregistered: core/src/tools remainder (spec_plan,
+multi_agents, runtimes, registry, context and other
+handler files), core/src/unified_exec remainder
+(process, process_manager, mod, handlers/unified_exec),
+codex-mcp remainder and other crates; async_watcher/
+oneshot blocked clusters unchanged.  Occurrence caliber
+unchanged (frozen, equivalent-deduction residual about
+14,714; long tail registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| native evidence only for reviewed mav2 mutating tools | 1 | pure semantic (guardian flag + namespace matrix) | 一致 after fix 1 |
+| plaintext log payload redaction | 1 | pure semantic, fail-open priority (secret in log) | 一致 |
+| parallel exact-name, namespaced lookalike, handler data, no-handler | 3 | pure semantic, fail-open priority (parallel admission) | 一致 after fix 1 |
+| build namespace / custom namespace / default normalization / mcp-resource switch | 4 | pure semantic, fail-open priority (name resolution) | 一致 after fix 1+2 |
+| deferred dynamic specs filtered, deferred namespaces | 1 | pure semantic | 一致 after fix 3 |
+| extension executor visible and dispatchable | 1 | mock IO (history seam) | 一致 after fix 3 |
+
+Blocked this round: none (skip count 0).  Session/turn
+construction is a seam: each case builds exactly the
+registry the upstream test router holds for the tools
+under test; the MCP encrypted-argument schema predicate
+and extension conversation history are supplied values.
+Arc pointer identity of model_visible_specs is not
+observable in OCaml; value stability across calls is
+pinned instead, registered here.
+
+Fixes (tools partition only):
+1. FAIL-OPEN: build_tool_call existed only as an outcome
+   kind table plus unconnected resolve/retain helpers in
+   codex_tool_router_turn_pipeline; no production body
+   built the call, so alternate-namespace resolution,
+   trusted gating and native-evidence retention were
+   unpinned dead code.  New build_tool_call entity
+   transcribes router.rs semantic 1:1 (function always
+   builds, alternate wins only unregistered-primary +
+   trusted-alternate, native retained only registered
+   review-required or MCP-encrypted, custom never
+   alternate-retries, client tool-search parse failure
+   wording), plus multi_agent_v2_native_review
+   (spawn/send/followup/interrupt/stop reviewed when
+   guardian native history enabled; wait/list never)
+   and router_tool_supports_parallel over the registry.
+2. FAIL-OPEN: assembly resolve_tool_name (the actual
+   dispatch caller) accepted an alternate-namespace
+   registration without the upstream is_trusted gate, so
+   an external tool registered as
+   message_user.request_user_input could capture a
+   default-namespace call.  Alternate now requires a
+   trusted registration, matching router.rs.
+3. Dynamic and extension registration had no production
+   bodies: defer_loading never became Deferred exposure
+   (deferred dynamic tools would advertise immediately)
+   and extension executors had no external-registration
+   path.  dynamic_tool_runtime transcribes
+   handlers/dynamic.rs (Deferred/Direct, marker cleared
+   from spec, blank namespace description defaulted,
+   parallel true), append_dynamic_tool_runtimes and
+   append_extension_tool_runtime register external
+   (first wins, duplicate refused).
+
+Resident negative probes added: untrusted alternate not
+resolved in both build and assembly paths; trusted
+alternate resolves and registered primary wins; custom
+call never alternate-retries; tool-search non-client /
+missing call-id / other item build nothing and parse
+failure wording; MCP-encrypted native retention requires
+registration; plaintext direct source needs collaboration
+namespace plus empty encrypted args (non-empty, absent
+and other-namespace are Direct); dynamic deferred marker
+cleared with default namespace description; duplicate
+extension registration refused.  Prior probes unchanged.
+
+Selftest: codex_tool_router_upstream_unit_test_selftest
+71/71, codex_mcp_pagination_upstream_unit_test_selftest
+27/27, codex_stdin_approval_upstream_unit_test_selftest
+57/57, codex_network_approval_upstream_unit_test_selftest
+33/33, codex_exec_sandbox_upstream_unit_test_selftest
+25/25, codex_shell_snapshot_upstream_unit_test_selftest
+38/38, codex_shell_command_parse_upstream_unit_test_
+selftest 93/93, codex_shell_command_upstream_unit_test_
+selftest 102/102, codex_tools_upstream_unit_test_selftest
+113/113, codex_apply_patch_upstream_unit_test_selftest
+72/72, codex_tools_selftest 2204/2204, all dune -j 2
+(own build dir under .tmp-cache/ut13-tools-build).
+ococ overlap: none (opencode has no tool-router
+namespace resolution, native-review retention or
+deferred dynamic-tool surface to reuse); registered
+only.
