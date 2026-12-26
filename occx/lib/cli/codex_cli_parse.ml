@@ -290,7 +290,53 @@ let top_level_review_marker = "top_level_review"
      (workspace-write + on-request + auto_review) as-is.
    Same-level combinations never reach here: clap conflicts
    reject auto_review with sandbox_mode / bypass. *)
-let normalize_exec_sandbox_trio (m : Codex_clap.matches) =
+let trio_ids =
+  [ "sandbox_mode"; "auto_review";
+    "dangerously_bypass_approvals_and_sandbox" ]
+
+(* Root-side trio occurrences: prefix-parse argv up to the exec
+   token (distinguishing option values and prompts exactly as
+   the retired-name check does), so an exec-side selection can
+   discard the root trio per inherit_exec_root_options: when
+   the exec side selects any of sandbox/auto/bypass, the whole
+   root trio is discarded -- in particular a root bypass must
+   not survive an explicit exec -s read-only (fail-open), and
+   a root sandbox must not survive exec --yolo/--approve-for-me.
+   Two oracle-pinned exceptions keep their existing shape:
+   root auto + exec sandbox expands to the approval preset,
+   and bypass + auto discards auto. *)
+let root_trio_ids argv =
+  let rec take n = function
+    | [] -> []
+    | _ :: _ when n = 0 -> []
+    | x :: rest -> x :: take (n - 1) rest
+  in
+  let rec go index = function
+    | [] -> []
+    | "--" :: _ -> []
+    | name :: rest ->
+        if name = "exec" || name = "e" then
+          match
+            Codex_clap.parse Codex_cli_spec.root (take (index + 1) argv)
+          with
+          | Parsed m when m.Codex_clap.command_path = [ "codex"; "exec" ] -> (
+              match
+                Codex_clap.parse Codex_cli_spec.root (take index argv)
+              with
+              | Parsed root ->
+                  List.filter_map
+                    (fun o ->
+                      if List.mem o.Codex_clap.arg_id trio_ids then
+                        Some o.Codex_clap.arg_id
+                      else None)
+                    root.Codex_clap.occurrences
+              | _ -> [])
+          | _ -> go (index + 1) rest
+        else go (index + 1) rest
+  in
+  go 0 argv
+
+let normalize_exec_sandbox_trio argv (m : Codex_clap.matches) =
   match m.Codex_clap.command_path with
   | "codex" :: "exec" :: _ ->
       let occ = m.Codex_clap.occurrences in
@@ -305,6 +351,16 @@ let normalize_exec_sandbox_trio (m : Codex_clap.matches) =
       let bypass = index_of "dangerously_bypass_approvals_and_sandbox" in
       let auto = index_of "auto_review" in
       let sandbox = index_of "sandbox_mode" in
+      let root_trio = root_trio_ids argv in
+      let count id =
+        List.length (List.filter (fun o -> o.Codex_clap.arg_id = id) occ)
+      in
+      let root_count id =
+        List.length (List.filter (fun x -> x = id) root_trio)
+      in
+      let exec_selected =
+        List.exists (fun id -> count id > root_count id) trio_ids
+      in
       (match (bypass, auto, sandbox) with
        | Some _, Some _, _ ->
            {
@@ -333,6 +389,24 @@ let normalize_exec_sandbox_trio (m : Codex_clap.matches) =
                        };
                      ]
                    else [ o ])
+                 occ;
+           }
+       | _ when exec_selected && root_trio <> [] ->
+           (* drop the first (root-side) occurrence of each root
+              trio id; exec-side occurrences follow in argv order *)
+           let dropped = ref [] in
+           {
+             m with
+             Codex_clap.occurrences =
+               List.filter
+                 (fun o ->
+                   if
+                     List.mem o.Codex_clap.arg_id root_trio
+                     && not (List.mem o.Codex_clap.arg_id !dropped)
+                   then (
+                     dropped := o.Codex_clap.arg_id :: !dropped;
+                     false)
+                   else true)
                  occ;
            }
        | _ -> m)
@@ -373,8 +447,19 @@ let parse argv =
   | Some outcome -> outcome
   | None -> (
       match Codex_clap.parse Codex_cli_spec.root argv with
+  | Parsed m
+    when Codex_clap.present m "approvals_reviewer"
+         && Codex_clap.present m "auto_review" ->
+      (* config_override_args.rs try_parse_from: supplied()
+         recurses root and child scopes, so root or exec
+         --approve-for-me both conflict with an exec
+         --approvals-reviewer (clap ArgumentConflict, exit 2) *)
+      Error
+        ("error: --approvals-reviewer cannot be combined with "
+         ^ "--approve-for-me"
+        ^ Codex_clap.error_footer Codex_cli_spec.root)
   | Parsed m when m.Codex_clap.command_path <> [ "codex"; "review" ] ->
-      Parsed (normalize_exec_sandbox_trio m)
+      Parsed (normalize_exec_sandbox_trio argv m)
   | Parsed m when m.Codex_clap.command_path = [ "codex"; "review" ] ->
       Parsed
         {

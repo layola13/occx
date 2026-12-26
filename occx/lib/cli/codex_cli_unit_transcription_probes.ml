@@ -249,7 +249,11 @@ let probes () =
              "disabled"; "hello" ] );
     (* reviewer_option_rejects_the_auto_review_preset *)
     ( "utest reviewer rejects auto-review preset on fork",
-      exits_with
+      (* root entry: config_override_args try_parse_from supplied()
+         check fires first (ArgumentConflict, exit 2); the
+         apply_launch_flags anyhow arm is the standalone
+         codex-exec entry, same wording *)
+      error_contains
         [
           "exec"; "--approve-for-me"; "fork"; "session-id";
           "--approvals-reviewer"; "user";
@@ -424,8 +428,8 @@ let probes () =
           "--approve-for-me"; "exec"; "resume"; "--last";
           "--approvals-reviewer"; "user";
         ]
-        "cannot be used with"
-      || exits_with
+        "--approvals-reviewer cannot be combined with --approve-for-me"
+      && error_contains
            [
              "exec"; "--approve-for-me"; "resume"; "--last";
              "--approvals-reviewer"; "user";

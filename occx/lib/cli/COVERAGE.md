@@ -12445,3 +12445,59 @@ under ~/workspace/.tmp-cache/ut15-cli; first run had one
 pre-existing pid_tracker bash-subshell race failure under
 8-track load, rerun green, unrelated to this change).
 ococ overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 16: flag differential / negative probes (2026-12-27)
+
+Cli denominator 447 re-verified closed (447/447, remaining 0,
+round 14) and adjacent utils/cli 28/28 closed (round 15),
+separate calibers, never mixed, no cross-track sum.  This
+round is a parameter-differential / negative-probe cluster
+over the typed flag surface, +29 cases resident in
+codex_cli_unit_flag_differential_probes (selftest): -s forms
+(short/long/attached/equals agree, value decides), invalid
+sandbox/approval values fail closed exit 2 (read_only,
+Read-Only, untrusted, always, NEVER; empty separate value is
+the oracle-probed missing-value error), missing values,
+same-level repeats cannot-be-used-multiple-times vs
+cross-boundary later-level-wins, -a forms and conflicts with
+--yolo/--approve-for-me both orders (-a + -s parses), -a
+absent on exec / present on resume+fork / root -a bridges
+into exec typed view, root/exec sandbox trio bridging matrix,
+-c forms, repeat order root and root-before-child across
+exec (collect_config_overrides), verbatim =/empty values,
+-c vs -s occurrence order preserved, malformed override
+rejected by the override parser, unknown long/short/bundled
+flags exit 2 with usage, did-you-mean near-miss only (far
+miss gets the pass-as-value tip, no similar-argument tip),
+-- separator prompts, retired cloud/cloud-tasks/apply/a
+each unrecognized-subcommand exit 2 (after root flags and
+before --help too; as option value / exec prompt / after --
+they parse), unknown word is root prompt vs unknown mcp
+subcommand errors, help/version exit 0 vs error exit 2 vs
+parsed exit 0, help/version precedence follows argv order
+against an unknown flag, anyhow presentation stderr-only
+exit 1 vs payload stdout exit 0, doctor fail report stdout
+exit 1 / warning exit 0.  Lion classes: A pure
+parse/classification semantics; B/C/D none in cluster.
+Skip count: 0, zero silent skips.  Deviations found and
+fixed (fail-open first): (1) root --yolo survived an
+explicit exec -s read-only in the typed view, so the bypass
+would silently widen a read-only exec -- normalize now
+prefix-parses argv to the exec token and discards the whole
+root trio when the exec side selects any trio member
+(inherit_exec_root_options), keeping the two oracle-pinned
+exceptions (root auto + exec sandbox expands to the
+approval preset; bypass + auto discards auto); root sandbox
+likewise no longer survives exec --yolo/--approve-for-me.
+(2) --approvals-reviewer combined with --approve-for-me
+(root or exec scope) parsed cleanly; config_override_args
+try_parse_from supplied() check now fires in parse as clap
+ArgumentConflict exit 2 with the upstream wording (the two
+transcription probes that modelled it as startup exit 1 now
+pin the root-entry exit 2; apply_launch_flags anyhow arm
+remains the standalone codex-exec entry).  selftest 3,413
+checks, 0 failures (dune -j 2, isolated build dir + TMPDIR
+under ~/workspace/.tmp-cache/ut16-cli; OCaml toolchain
+disappeared once mid-round and was restored from cache by a
+sibling track).  ococ overlap: none found.  New-write
+share: 100%.
