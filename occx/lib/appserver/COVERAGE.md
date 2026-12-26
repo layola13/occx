@@ -8576,3 +8576,58 @@ one unrelated sigterm check flaked once and passed on rerun);
   gates); full appserver selftest 1621 checks, 0 failures
   (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver84).
+
+## Deepening round 85 (config-write production wiring)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+...+85): re-scan
+  each arm on a native windows/macOS host, convert only
+  then.
+- Production wiring layer in
+  `codex_appserver_config_write_production_wiring_semantics.ml`:
+  the config-write arms answered fail-open at decode.
+  Fixed in codex_processors.ml: skills/config/write
+  enabled is a required bool (missing/null/wrong-typed no
+  longer persists a skill-disable) and path/name are strict
+  Option<String> selectors; modelProvider/default/set
+  providerId required String (decode error, not the
+  not-configured validation error); modelProvider/config/
+  write settings is the required internally-tagged
+  ProviderSettingsPatch with deny_unknown_fields on the
+  enum and every variant -- wrong-typed double-option
+  patch fields reject instead of preserving with success,
+  wrong-typed customGateway providerId no longer allocates
+  a new provider, null/wrong-typed name rejects
+  (deserialize_patch_name), bedrock providerId is the
+  required enum (no amazon-bedrock default), gcp
+  providerId must be the "gcp" enum; config/batchWrite
+  reloadUserConfig is a strict serde-default bool (null
+  rejects, no write); thread/environment/attach required
+  strings + deny_unknown_fields; backgroundTerminals/list
+  threadId required String.  Hot-reload behind
+  reloadUserConfig stays behind these decisions.  ococ
+  overlap (no app-server config-write surface) registered
+  only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 5 new deepening85 checks incl. production and
+  negative probes (blocked registry, config-write decode
+  drops nothing, skills missing-enabled writes nothing,
+  modelProvider decode rejects leave config unchanged,
+  batchWrite reload / attach unknown field / bg threadId);
+  full appserver selftest 1626 checks, 0 failures
+  (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver85).

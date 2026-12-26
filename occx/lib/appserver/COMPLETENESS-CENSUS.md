@@ -1793,3 +1793,27 @@ inventory modules stay Partial, census verdicts unchanged
 differences).  Live ripgrep search, account-scoped history,
 token refresh, executor probing and native windows/macOS
 arms stay behind these decisions.
+Deepening round 85 (blocked-arm re-audit + config-write
+production wiring): re-audited the 14 blocked entries per
+arm against upstream cfg provenance; all stay blocked (13
+windows / 1 macOS), none fake-converted, rescan criteria
+unchanged in the verdict registry (basis
+deepening66+...+85).  Next wiring layer: the config-write
+arms in
+`codex_appserver_config_write_production_wiring_semantics.ml`
+-- skills/config/write required enabled bool and strict
+path/name selectors (no persisted disable on malformed
+params), modelProvider/default/set required providerId,
+modelProvider/config/write required tagged
+ProviderSettingsPatch with deny_unknown_fields, strict
+double-option patch fields, patch-name, required bedrock
+and gcp providerId enums, config/batchWrite strict
+reloadUserConfig, thread/environment/attach required
+strings with deny_unknown_fields, backgroundTerminals/list
+required threadId.  Wired fail-closed in
+codex_processors.ml with resident negative probes.
+Generic-note modules stay 0, all 300 inventory modules
+stay Partial, census verdicts unchanged 3,405 consistent /
+14 blocked (0 conversions, 0 real differences).  Hot-reload
+behind reloadUserConfig and native windows/macOS arms stay
+behind these decisions.

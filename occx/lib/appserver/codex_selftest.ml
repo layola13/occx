@@ -35424,6 +35424,252 @@ for line in sys.stdin:
       && any84 "summary84 body" read_enabled
       && any84 "\"summary\":null" read_disabled_use));
 
+
+  (* deepening round 85: 14 blocked arms re-audited unchanged
+     (13 windows / 1 macOS); config-write production arms
+     (skills/config/write, modelProvider/{default/set,
+     config/write}, config/batchWrite reloadUserConfig,
+     thread/environment/attach, backgroundTerminals/list)
+     wired fail-closed with resident negative probes. *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_config_write_production_wiring_semantics
+   in
+   let contains85 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any85 needle lines = List.exists (contains85 needle) lines in
+   let err85 = function Error message -> message | Ok _ -> "" in
+   check "deepening85 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 4);
+   check "negative probe config-write decode drops nothing"
+     (contains85 "missing field `enabled`"
+        (err85
+           (M.skills_config_write_of_params
+              (J.Object [ ("name", J.String "demo85") ])))
+      && contains85 "expected a boolean"
+           (err85
+              (M.skills_config_write_of_params
+                 (J.Object
+                    [
+                      ("name", J.String "demo85");
+                      ("enabled", J.String "yes");
+                    ])))
+      && contains85 "expected a string"
+           (err85
+              (M.skills_config_write_of_params
+                 (J.Object
+                    [
+                      ("path", J.Number "42");
+                      ("enabled", J.Bool false);
+                    ])))
+      && contains85 "missing field `providerId`"
+           (err85 (M.provider_default_set_of_params (J.Object [])))
+      && contains85 "missing field `settings`"
+           (err85 (M.provider_settings_of_params (J.Object [])))
+      && contains85 "missing field `providerId`"
+           (err85
+              (M.provider_settings_of_params
+                 (J.Object
+                    [
+                      ( "settings",
+                        J.Object [ ("type", J.String "bedrock") ] );
+                    ])))
+      && contains85 "unknown variant `other`"
+           (err85
+              (M.provider_settings_of_params
+                 (J.Object
+                    [
+                      ( "settings",
+                        J.Object
+                          [
+                            ("type", J.String "gcp");
+                            ("providerId", J.String "other");
+                          ] );
+                    ])))
+      && contains85 "unknown field `bogus85`"
+           (err85
+              (M.provider_settings_of_params
+                 (J.Object
+                    [
+                      ( "settings",
+                        J.Object
+                          [
+                            ("type", J.String "gcp");
+                            ("providerId", J.String "gcp");
+                            ("bogus85", J.Bool true);
+                          ] );
+                    ])))
+      && contains85 "expected a string"
+           (err85
+              (M.provider_settings_of_params
+                 (J.Object
+                    [
+                      ( "settings",
+                        J.Object
+                          [
+                            ("type", J.String "customGateway");
+                            ("name", J.Null);
+                            ("baseUrl", J.String "https://example.com");
+                          ] );
+                    ])))
+      && contains85 "expected a string"
+           (err85
+              (M.provider_settings_of_params
+                 (J.Object
+                    [
+                      ( "settings",
+                        J.Object
+                          [
+                            ("type", J.String "customGateway");
+                            ("providerId", J.Number "42");
+                            ("name", J.String "Demo85");
+                          ] );
+                    ])))
+      && contains85 "expected a boolean"
+           (err85
+              (M.reload_user_config_of_params
+                 (J.Object [ ("reloadUserConfig", J.Null) ])))
+      && M.reload_user_config_of_params (J.Object []) = Ok false
+      && contains85 "unknown field `bogus85`"
+           (err85
+              (M.environment_attach_of_params
+                 (J.Object
+                    [
+                      ("threadId", J.String "t85");
+                      ("turnId", J.String "u85");
+                      ("environmentId", J.String "e85");
+                      ("cwd", J.String "/tmp");
+                      ("bogus85", J.Bool true);
+                    ])))
+      && contains85 "expected a string"
+           (err85
+              (M.background_terminals_thread_of_params
+                 (J.Object [ ("threadId", J.Number "42") ]))));
+   let home85 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest85-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home85 0o755 with Unix.Unix_error _ -> ());
+   let config85 = Filename.concat home85 "config.toml" in
+   let read85 () =
+     match open_in_bin config85 with
+     | exception Sys_error _ -> ""
+     | ic ->
+         let text =
+           really_input_string ic (in_channel_length ic)
+         in
+         close_in ic;
+         text
+   in
+   let store85 = Store.create () in
+   let ctx85 =
+     Proc.create_context ~store:store85 ~codex_home:home85
+       ~cwd:"/tmp" ~cli_version:"0.0"
+       ~default_model_provider:"openai" ~notify:(fun _ _ -> [])
+       ~mcp_registry:(Mcp_client.create_registry []) ()
+   in
+   let dispatch85 wire params =
+     Proc.dispatch ctx85 (R.Integer_id 85L) wire (Some params)
+     |> List.map (fun m -> J.to_string (R.message_to_json m))
+   in
+   let skill_no_enabled =
+     dispatch85 "skills/config/write"
+       (J.Object [ ("name", J.String "demo85") ])
+   in
+   check "negative probe skills/config/write missing enabled writes nothing"
+     (any85 "missing field `enabled`" skill_no_enabled
+      && not (contains85 "demo85" (read85 ()))
+      && any85 "effectiveEnabled"
+           (dispatch85 "skills/config/write"
+              (J.Object
+                 [
+                   ("name", J.String "demo85");
+                   ("enabled", J.Bool false);
+                 ]))
+      && contains85 "demo85" (read85 ()));
+   let before85 = read85 () in
+   let bedrock_no_id =
+     dispatch85 "modelProvider/config/write"
+       (J.Object
+          [
+            ( "settings",
+              J.Object
+                [
+                  ("type", J.String "bedrock");
+                  ("profile", J.String "dev85");
+                ] );
+          ])
+   in
+   let gateway_bad_id =
+     dispatch85 "modelProvider/config/write"
+       (J.Object
+          [
+            ( "settings",
+              J.Object
+                [
+                  ("type", J.String "customGateway");
+                  ("providerId", J.Number "42");
+                  ("name", J.String "Demo85");
+                  ("baseUrl", J.String "https://example.com/v1");
+                ] );
+          ])
+   in
+   let default_no_id =
+     dispatch85 "modelProvider/default/set" (J.Object [])
+   in
+   check "negative probe modelProvider writes reject at decode, config unchanged"
+     (any85 "missing field `providerId`" bedrock_no_id
+      && any85 "expected a string" gateway_bad_id
+      && any85 "missing field `providerId`" default_no_id
+      && not (any85 "is not configured" default_no_id)
+      && read85 () = before85);
+   let batch_bad_reload =
+     dispatch85 "config/batchWrite"
+       (J.Object
+          [
+            ( "edits",
+              J.Array
+                [
+                  J.Object
+                    [
+                      ("keyPath", J.String "model");
+                      ("value", J.String "m85");
+                      ("mergeStrategy", J.String "replace");
+                    ];
+                ] );
+            ("reloadUserConfig", J.String "yes");
+          ])
+   in
+   let attach_unknown =
+     dispatch85 "thread/environment/attach"
+       (J.Object
+          [
+            ("threadId", J.String "t85");
+            ("turnId", J.String "u85");
+            ("environmentId", J.String "e85");
+            ("cwd", J.String "/tmp");
+            ("bogus85", J.Bool true);
+          ])
+   in
+   let bg_bad_thread =
+     dispatch85 "thread/backgroundTerminals/list"
+       (J.Object [ ("threadId", J.Number "42") ])
+   in
+   check "negative probe batchWrite reload, attach unknown field, bg threadId"
+     (any85 "expected a boolean" batch_bad_reload
+      && read85 () = before85
+      && any85 "unknown field `bogus85`" attach_unknown
+      && any85 "expected a string" bg_bad_thread
+      && not (any85 "missing field" bg_bad_thread)));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

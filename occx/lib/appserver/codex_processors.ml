@@ -56,6 +56,8 @@ module Search_auth_wiring =
   Codex_appserver_search_auth_environment_production_wiring_semantics
 module Unit_params_wiring =
   Codex_appserver_unit_empty_params_memory_read_production_wiring_semantics
+module Config_write_wiring =
+  Codex_appserver_config_write_production_wiring_semantics
 
 
 type command_session = {
@@ -2613,10 +2615,18 @@ let provider_summary_json ctx provider_id =
     ]
 
 let skills_config_write ctx id params =
-  let enabled = bool_field params "enabled" = Some true in
+  (* strict decode first (deepening85): enabled is a required
+     bool -- a missing/wrong-typed value must not become a
+     persisted skill-disable -- and path/name are
+     Option<String>, never silently dropped selectors *)
+  match Config_write_wiring.skills_config_write_of_params params with
+  | Error message -> invalid id message
+  | Ok decoded ->
+  let enabled = decoded.Config_write_wiring.skill_enabled in
   match
-    Native_wiring.skill_selector ~path:(str_field params "path")
-      ~name:(str_field params "name")
+    Native_wiring.skill_selector
+      ~path:decoded.Config_write_wiring.skill_path
+      ~name:decoded.Config_write_wiring.skill_name
   with
   | Error (-32602, message) -> invalid_params id message
   | Error (_, message) -> invalid id message
@@ -2679,9 +2689,11 @@ let skills_config_write ctx id params =
           ])
 
 let model_provider_default_set ctx id params =
-  let provider_id =
-    Option.value (str_field params "providerId") ~default:""
-  in
+  (* strict decode first (deepening85): providerId is a
+     required String, not "" when missing/wrong-typed *)
+  match Config_write_wiring.provider_default_set_of_params params with
+  | Error message -> invalid id message
+  | Ok provider_id ->
   match requirements_provider_refusal ctx provider_id with
   | Some message ->
       config_write_error id "configRequirementReadonly" message
@@ -2705,6 +2717,15 @@ let model_provider_default_set ctx id params =
               err.Config_origins.message)
 
 let model_provider_config_write ctx id params =
+  (* strict decode first (deepening85): settings is the
+     required internally-tagged ProviderSettingsPatch with
+     deny_unknown_fields; wrong-typed patch fields, a
+     wrong-typed providerId/name and a missing bedrock/gcp
+     providerId reject here instead of being dropped,
+     defaulted or allocating a new provider *)
+  match Config_write_wiring.provider_settings_of_params params with
+  | Error message -> invalid id message
+  | Ok () ->
   let settings =
     match J.find "settings" params with
     | Some (J.Object _ as value) -> value
@@ -5207,18 +5228,16 @@ let dispatch ctx id wire raw_params =
          params fields decode first, then load_thread, then
          cwd syntax / 8 KiB cap / registered-id resolution,
          then the named turn must still be active. *)
-      match
-        ( str_field params "threadId",
-          str_field params "turnId",
-          str_field params "environmentId",
-          str_field params "cwd" )
-      with
-      | None, _, _, _ -> invalid id "missing field `threadId`"
-      | _, None, _, _ -> invalid id "missing field `turnId`"
-      | _, _, None, _ ->
-          invalid id "missing field `environmentId`"
-      | _, _, _, None -> invalid id "missing field `cwd`"
-      | Some _, Some turn_id, Some environment_id, Some cwd ->
+      (* strict decode (deepening85): required strings +
+         deny_unknown_fields, wrong type is not missing *)
+      match Config_write_wiring.environment_attach_of_params params with
+      | Error message -> invalid id message
+      | Ok attach ->
+          let turn_id = attach.Config_write_wiring.attach_turn_id in
+          let environment_id =
+            attach.Config_write_wiring.attach_environment_id
+          in
+          let cwd = attach.Config_write_wiring.attach_cwd in
           with_thread ctx id params (fun thread ->
               let known =
                 Hashtbl.mem ctx.environments environment_id
@@ -6479,11 +6498,14 @@ let dispatch ctx id wire raw_params =
          {err}") and limit Option<u32> clamped at least 1
          over the paginated {data, nextCursor}. *)
       match
-        ( Content_wiring.optional_u32 params "limit",
+        ( Config_write_wiring.background_terminals_thread_of_params
+            params,
+          Content_wiring.optional_u32 params "limit",
           Content_wiring.optional_string params "cursor" )
       with
-      | Error message, _ | _, Error message -> invalid id message
-      | Ok _limit, Ok _cursor ->
+      | Error message, _, _ | _, Error message, _
+      | _, _, Error message -> invalid id message
+      | Ok _thread_id, Ok _limit, Ok _cursor ->
           with_thread ctx id params (fun _ ->
               match Content_wiring.background_cursor params with
               | Error message -> invalid id message
@@ -7829,11 +7851,15 @@ let dispatch ctx id wire raw_params =
       match
         ( edits_result,
           Search_git_wiring.optional_string params "filePath",
-          Search_git_wiring.optional_string params "expectedVersion" )
+          Search_git_wiring.optional_string params "expectedVersion",
+          if wire = "config/batchWrite" then
+            Config_write_wiring.reload_user_config_of_params params
+          else Ok false )
       with
-      | Error message, _, _ | _, Error message, _ | _, _, Error message ->
+      | Error message, _, _, _ | _, Error message, _, _
+      | _, _, Error message, _ | _, _, _, Error message ->
           invalid id message
-      | Ok edits, Ok file_path, Ok expected_version -> (
+      | Ok edits, Ok file_path, Ok expected_version, Ok _reload -> (
           match
             Origins.apply_edits ~codex_home:ctx.codex_home ~file_path
               ~expected_version edits
