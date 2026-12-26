@@ -71,6 +71,97 @@ let validate_fields json checks =
     (fun acc check -> Result.bind acc (fun () -> check json))
     (Ok ()) checks
 
+(* Round 78 negative probes: serde derived structs and
+   internally tagged variants error on duplicate known
+   fields; the hand-written decoders below must not let a
+   first spelling win over a forged second one. *)
+let check_no_duplicates json names =
+  match json with
+  | J.Object fields -> (
+      match
+        List.find_opt
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields)
+            > 1)
+          names
+      with
+      | Some name -> Error ("duplicate field `" ^ name ^ "`")
+      | None -> Ok ())
+  | _ -> Ok ()
+
+let check_no_duplicate_fields json =
+  match json with
+  | J.Object fields ->
+      check_no_duplicates json (List.map fst fields)
+  | _ -> Ok ()
+
+let req_string_shape json name =
+  match J.find name json with
+  | Some (J.String _) -> Ok ()
+  | Some _ ->
+      Error ("invalid type for `" ^ name ^ "`, expected a string")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let opt_string_shape json name =
+  match J.find name json with
+  | None | Some J.Null | Some (J.String _) -> Ok ()
+  | Some _ ->
+      Error ("invalid type for `" ^ name ^ "`, expected a string")
+
+let req_bool_shape json name =
+  match J.find name json with
+  | Some (J.Bool _) -> Ok ()
+  | Some _ ->
+      Error ("invalid type for `" ^ name ^ "`, expected a boolean")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let opt_bool_shape json name =
+  match J.find name json with
+  | None | Some J.Null | Some (J.Bool _) -> Ok ()
+  | Some _ ->
+      Error ("invalid type for `" ^ name ^ "`, expected a boolean")
+
+let int_shape json name ~min ~max =
+  match J.find name json with
+  | Some (J.Number text) -> (
+      match Int64.of_string_opt text with
+      | Some value when value >= min && value <= max -> Ok ()
+      | _ -> Error ("invalid value for `" ^ name ^ "`"))
+  | Some _ -> Error ("invalid type for `" ^ name ^ "`, expected an integer")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let opt_int_shape json name ~min ~max =
+  match J.find name json with
+  | None | Some J.Null -> Ok ()
+  | Some _ -> int_shape json name ~min ~max
+
+let req_string_list_shape json name =
+  match J.find name json with
+  | Some (J.Array items)
+    when List.for_all (function J.String _ -> true | _ -> false) items ->
+      Ok ()
+  | Some _ ->
+      Error ("invalid type for `" ^ name ^ "`, expected a sequence")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let opt_string_list_shape json name =
+  match J.find name json with
+  | None | Some J.Null -> Ok ()
+  | Some _ -> req_string_list_shape json name
+
+let req_object_shape json name =
+  match J.find name json with
+  | Some (J.Object _) -> Ok ()
+  | Some _ -> Error ("invalid type for `" ^ name ^ "`, expected a map")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let req_array_shape json name =
+  match J.find name json with
+  | Some (J.Array _) -> Ok ()
+  | Some _ ->
+      Error ("invalid type for `" ^ name ^ "`, expected a sequence")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
 (* ---- command/exec + process control ---- *)
 
 let terminal_size_specs = [ W.req "rows"; W.req "cols" ]
@@ -97,14 +188,23 @@ let command_exec_write_params_specs =
   [ W.req "processId"; W.opt "deltaBase64"; W.bool_skip "closeStdin" ]
 
 let command_exec_write_params_of_json json =
-  W.normalize_specs command_exec_write_params_specs json
+  let* normalized =
+    W.normalize_specs command_exec_write_params_specs json
+  in
+  let* () = req_string_shape normalized "processId" in
+  let* () = opt_string_shape normalized "deltaBase64" in
+  Ok normalized
 
 let command_exec_write_params_to_json = command_exec_write_params_of_json
 
 let command_exec_terminate_params_specs = [ W.req "processId" ]
 
 let command_exec_terminate_params_of_json json =
-  W.normalize_specs command_exec_terminate_params_specs json
+  let* normalized =
+    W.normalize_specs command_exec_terminate_params_specs json
+  in
+  let* () = req_string_shape normalized "processId" in
+  Ok normalized
 
 let command_exec_terminate_params_to_json =
   command_exec_terminate_params_of_json
@@ -116,6 +216,7 @@ let command_exec_resize_params_of_json json =
   let* normalized =
     W.normalize_specs command_exec_resize_params_specs json
   in
+  let* () = req_string_shape normalized "processId" in
   let* () = validate_terminal_size normalized "size" in
   Ok normalized
 
@@ -131,9 +232,12 @@ let command_exec_output_delta_notification_of_json json =
   let* normalized =
     W.normalize_specs command_exec_output_delta_notification_specs json
   in
+  let* () = req_string_shape normalized "processId" in
   let* () =
     W.validate_enum_field normalized "stream" output_stream_variants
   in
+  let* () = req_string_shape normalized "deltaBase64" in
+  let* () = req_bool_shape normalized "capReached" in
   Ok normalized
 
 let command_exec_output_delta_notification_to_json =
@@ -143,7 +247,12 @@ let process_write_stdin_params_specs =
   [ W.req "processHandle"; W.opt "deltaBase64"; W.bool_skip "closeStdin" ]
 
 let process_write_stdin_params_of_json json =
-  W.normalize_specs process_write_stdin_params_specs json
+  let* normalized =
+    W.normalize_specs process_write_stdin_params_specs json
+  in
+  let* () = req_string_shape normalized "processHandle" in
+  let* () = opt_string_shape normalized "deltaBase64" in
+  Ok normalized
 
 let process_write_stdin_params_to_json = process_write_stdin_params_of_json
 
@@ -152,6 +261,7 @@ let process_resize_pty_params_specs =
 
 let process_resize_pty_params_of_json json =
   let* normalized = W.normalize_specs process_resize_pty_params_specs json in
+  let* () = req_string_shape normalized "processHandle" in
   let* () = validate_terminal_size normalized "size" in
   Ok normalized
 
@@ -160,7 +270,9 @@ let process_resize_pty_params_to_json = process_resize_pty_params_of_json
 let process_kill_params_specs = [ W.req "processHandle" ]
 
 let process_kill_params_of_json json =
-  W.normalize_specs process_kill_params_specs json
+  let* normalized = W.normalize_specs process_kill_params_specs json in
+  let* () = req_string_shape normalized "processHandle" in
+  Ok normalized
 
 let process_kill_params_to_json = process_kill_params_of_json
 
@@ -172,9 +284,12 @@ let process_output_delta_notification_of_json json =
   let* normalized =
     W.normalize_specs process_output_delta_notification_specs json
   in
+  let* () = req_string_shape normalized "processHandle" in
   let* () =
     W.validate_enum_field normalized "stream" output_stream_variants
   in
+  let* () = req_string_shape normalized "deltaBase64" in
+  let* () = req_bool_shape normalized "capReached" in
   Ok normalized
 
 let process_output_delta_notification_to_json =
@@ -188,7 +303,20 @@ let process_exited_notification_specs =
     W.req "stderrCapReached" ]
 
 let process_exited_notification_of_json json =
-  W.normalize_specs process_exited_notification_specs json
+  let* normalized =
+    W.normalize_specs process_exited_notification_specs json
+  in
+  let* () = req_string_shape normalized "processHandle" in
+  let* () =
+    int_shape normalized "exitCode" ~min:(-2147483648L)
+      ~max:2147483647L
+  in
+  let* () = opt_bool_shape normalized "outputDrainTimedOut" in
+  let* () = req_string_shape normalized "stdout" in
+  let* () = req_bool_shape normalized "stdoutCapReached" in
+  let* () = req_string_shape normalized "stderr" in
+  let* () = req_bool_shape normalized "stderrCapReached" in
+  Ok normalized
 
 let process_exited_notification_to_json = process_exited_notification_of_json
 
@@ -196,7 +324,17 @@ let command_execution_output_delta_notification_specs =
   [ W.req "threadId"; W.req "turnId"; W.req "itemId"; W.req "delta" ]
 
 let command_execution_output_delta_notification_of_json json =
-  W.normalize_specs command_execution_output_delta_notification_specs json
+  let* normalized =
+    W.normalize_specs command_execution_output_delta_notification_specs
+      json
+  in
+  let* () =
+    validate_fields normalized
+      (List.map
+         (fun name json -> req_string_shape json name)
+         [ "threadId"; "turnId"; "itemId"; "delta" ])
+  in
+  Ok normalized
 
 let command_execution_output_delta_notification_to_json =
   command_execution_output_delta_notification_of_json
@@ -235,6 +373,9 @@ let check_legacy_access json field label =
   match J.find field json with
   | None | Some J.Null -> Ok ()
   | Some access -> (
+      match check_no_duplicates access [ "type" ] with
+      | Error e -> Error e
+      | Ok () -> (
       match J.find "type" access with
       | Some (J.String "fullAccess") -> Ok ()
       | Some (J.String "restricted") ->
@@ -246,7 +387,7 @@ let check_legacy_access json field label =
           Error
             ("unknown variant `" ^ other
            ^ "`, expected `fullAccess` or `restricted`")
-      | _ -> Error "missing field `type`")
+      | _ -> Error "missing field `type`"))
 
 let sandbox_policy_of_json json =
   (* serde duplicate known field is an error, not
@@ -590,6 +731,8 @@ let validate_path_uri_field json name =
 
 let config_requirements_of_json json =
   let* normalized = W.normalize_specs config_requirements_specs json in
+  let* () = req_bool_shape normalized "allowLocal" in
+  let* () = opt_bool_shape normalized "allowManagedHooksOnly" in
   let* () =
     validate_fields normalized
       (List.map
@@ -636,19 +779,19 @@ let deny_unknown_fields json allowed =
 
 let opt_string_field json name =
   match J.find name json with
-  | None -> Ok None
+  | None | Some J.Null -> Ok None
   | Some (J.String value) -> Ok (Some value)
   | Some _ -> Error ("invalid type for `" ^ name ^ "`, expected a string")
 
 let opt_bool_field json name =
   match J.find name json with
-  | None -> Ok None
+  | None | Some J.Null -> Ok None
   | Some (J.Bool value) -> Ok (Some value)
   | Some _ -> Error ("invalid type for `" ^ name ^ "`, expected a boolean")
 
 let opt_u64_field json name =
   match J.find name json with
-  | None -> Ok None
+  | None | Some J.Null -> Ok None
   | Some (J.Number text) -> (
       match int_of_string_opt text with
       | Some value when value >= 0 -> Ok (Some value)
@@ -657,7 +800,7 @@ let opt_u64_field json name =
 
 let opt_string_list_field json name =
   match J.find name json with
-  | None -> Ok None
+  | None | Some J.Null -> Ok None
   | Some _ ->
       Result.map (fun values -> Some values)
         (string_list_field_default json name)
@@ -665,6 +808,16 @@ let opt_string_list_field json name =
 let emit_opt acc name = function
   | None -> acc
   | Some value -> acc @ [ (name, value) ]
+
+let opt_u32_field json name =
+  match J.find name json with
+  | None | Some J.Null -> Ok None
+  | Some (J.Number text) -> (
+      match Int64.of_string_opt text with
+      | Some value when value >= 0L && value <= 4294967295L ->
+          Ok (Some (Int64.to_int value))
+      | _ -> Error ("invalid value for `" ^ name ^ "`, expected u32"))
+  | Some _ -> Error ("invalid type for `" ^ name ^ "`, expected u32")
 
 let title_description_fields json =
   let* title = opt_string_field json "title" in
@@ -681,6 +834,7 @@ let const_options_field json name =
       let rec go acc = function
         | [] -> Ok (List.rev acc)
         | item :: rest ->
+            let* () = check_no_duplicate_fields item in
             let* () = deny_unknown_fields item [ "const"; "title" ] in
             let* const_ = string_field item "const" in
             let* title = string_field item "title" in
@@ -705,8 +859,8 @@ let elicitation_string_schema json =
   match J.find "type" json with
   | Some (J.String "string") ->
       let* head = title_description_fields json in
-      let* min_length = opt_u64_field json "minLength" in
-      let* max_length = opt_u64_field json "maxLength" in
+      let* min_length = opt_u32_field json "minLength" in
+      let* max_length = opt_u32_field json "maxLength" in
       let* format = opt_string_field json "format" in
       let* () =
         match format with
@@ -764,7 +918,7 @@ let elicitation_number_schema json =
       let* head = title_description_fields json in
       let bound name =
         match J.find name json with
-        | None -> Ok None
+        | None | Some J.Null -> Ok None
         | Some (J.Number _ as value) ->
             Ok (Some (elicitation_number_value type_ value))
         | Some _ ->
@@ -855,6 +1009,7 @@ let elicitation_enum_schema json =
         let* max_items = opt_u64_field json "maxItems" in
         let* items_json =
           if items_kind = "untitled" then
+            let* () = check_no_duplicate_fields items in
             let* () = deny_unknown_fields items [ "type"; "enum" ] in
             match J.find "type" items with
             | Some (J.String "string") ->
@@ -870,8 +1025,16 @@ let elicitation_enum_schema json =
                              (List.map (fun v -> J.String v) values) ) ])
             | _ -> Error "expected `string` items type"
           else
+            let* () = check_no_duplicate_fields items in
             let* () =
               deny_unknown_fields items [ "anyOf"; "oneOf" ]
+            in
+            let* () =
+              if
+                J.find "anyOf" items <> None
+                && J.find "oneOf" items <> None
+              then Error "duplicate field `anyOf`"
+              else Ok ()
             in
             (* anyOf is canonical; oneOf is its deserialize alias. *)
             let name =
@@ -942,7 +1105,10 @@ let elicitation_enum_schema json =
               | Error _ -> legacy ())))
 
 let elicitation_primitive_schema_of_json json =
-  match elicitation_enum_schema json with
+  match check_no_duplicate_fields json with
+  | Error e -> Error e
+  | Ok () -> (
+      match elicitation_enum_schema json with
   | Ok _ as ok -> ok
   | Error _ -> (
       match elicitation_string_schema json with
@@ -956,12 +1122,13 @@ let elicitation_primitive_schema_of_json json =
               | Error _ ->
                   Error
                     "data did not match any variant of untagged enum \
-                     McpElicitationPrimitiveSchema")))
+                     McpElicitationPrimitiveSchema"))))
 
 let elicitation_primitive_schema_to_json json =
   Result.map snd (elicitation_primitive_schema_of_json json)
 
 let elicitation_schema_of_json json =
+  let* () = check_no_duplicate_fields json in
   let* () =
     deny_unknown_fields json [ "$schema"; "type"; "properties"; "required" ]
   in
@@ -1041,6 +1208,11 @@ let rmcp_result_of_elicitation_response json =
    rendered. Form requestedSchema is the typed schema;
    openai/form and openaiForm keep it an opaque Value. *)
 let elicitation_request_of_json json =
+  let* () =
+    check_no_duplicates json
+      [ "mode"; "_meta"; "title"; "description"; "challenge"; "message";
+        "requestedSchema"; "url"; "elicitationId" ]
+  in
   let meta =
     match J.find "_meta" json with Some value -> value | None -> J.Null
   in
@@ -1099,6 +1271,11 @@ let elicitation_request_to_json = elicitation_request_of_json
    parses the form schema into the typed form (null or
    invalid schemas are conversion errors). *)
 let elicitation_request_of_core_json json =
+  let* () =
+    check_no_duplicates json
+      [ "mode"; "_meta"; "title"; "description"; "challenge"; "message";
+        "requested_schema"; "url"; "elicitation_id" ]
+  in
   let meta =
     match J.find "_meta" json with Some value -> value | None -> J.Null
   in
@@ -1175,6 +1352,10 @@ let mcp_server_status_specs =
 
 let mcp_server_status_of_json json =
   let* normalized = W.normalize_specs mcp_server_status_specs json in
+  let* () = req_string_shape normalized "name" in
+  let* () = req_object_shape normalized "tools" in
+  let* () = req_array_shape normalized "resources" in
+  let* () = req_array_shape normalized "resourceTemplates" in
   let* () =
     W.validate_enum_field normalized "authStatus" mcp_auth_status_variants
   in
@@ -1225,6 +1406,13 @@ let mcp_server_status_updated_notification_of_json json =
   let* normalized =
     W.normalize_specs mcp_server_status_updated_notification_specs json
   in
+  let* () = opt_string_shape normalized "threadId" in
+  let* () = req_string_shape normalized "name" in
+  let* () = opt_string_shape normalized "environmentId" in
+  let* () =
+    opt_int_shape normalized "durationMs" ~min:0L ~max:Int64.max_int
+  in
+  let* () = opt_string_shape normalized "error" in
   let* () =
     W.validate_enum_field normalized "status"
       mcp_server_startup_state_variants
@@ -1285,33 +1473,86 @@ let guardian_approval_review_action_of_json json =
         W.validate_enum_field normalized "source"
           [ "shell"; "unifiedExec" ]
       in
+      let* () = req_string_shape normalized "command" in
+      let* () = req_string_shape normalized "cwd" in
       Ok normalized
   | Some (J.String "execve") ->
-      W.normalize_specs
-        [ W.req "type"; W.req "source"; W.req "program"; W.req "argv";
-          W.req "cwd" ]
-        json
+      let* normalized =
+        W.normalize_specs
+          [ W.req "type"; W.req "source"; W.req "program"; W.req "argv";
+            W.req "cwd" ]
+          json
+      in
+      let* () =
+        W.validate_enum_field normalized "source"
+          [ "shell"; "unifiedExec" ]
+      in
+      let* () = req_string_shape normalized "program" in
+      let* () = req_string_list_shape normalized "argv" in
+      let* () = req_string_shape normalized "cwd" in
+      Ok normalized
   | Some (J.String "writeStdin") ->
-      W.normalize_specs
-        [ W.req "type"; W.req "approvalId"; W.req "processId";
-          W.req "stdin"; W.req "cwd" ]
-        json
+      let* normalized =
+        W.normalize_specs
+          [ W.req "type"; W.req "approvalId"; W.req "processId";
+            W.req "stdin"; W.req "cwd" ]
+          json
+      in
+      let* () =
+        validate_fields normalized
+          (List.map
+             (fun name json -> req_string_shape json name)
+             [ "approvalId"; "processId"; "stdin"; "cwd" ])
+      in
+      Ok normalized
   | Some (J.String "applyPatch") ->
-      W.normalize_specs [ W.req "type"; W.req "cwd"; W.req "files" ] json
+      let* normalized =
+        W.normalize_specs [ W.req "type"; W.req "cwd"; W.req "files" ]
+          json
+      in
+      let* () = req_string_shape normalized "cwd" in
+      let* () = req_string_list_shape normalized "files" in
+      Ok normalized
   | Some (J.String "networkAccess") ->
-      W.normalize_specs
-        [ W.req "type"; W.req "target"; W.req "host"; W.req "protocol";
-          W.req "port" ]
-        json
+      let* normalized =
+        W.normalize_specs
+          [ W.req "type"; W.req "target"; W.req "host"; W.req "protocol";
+            W.req "port" ]
+          json
+      in
+      let* () = req_string_shape normalized "target" in
+      let* () = req_string_shape normalized "host" in
+      let* () =
+        W.validate_enum_field normalized "protocol"
+          [ "http"; "https"; "socks5Tcp"; "socks5Udp" ]
+      in
+      let* () = int_shape normalized "port" ~min:0L ~max:65535L in
+      Ok normalized
   | Some (J.String "mcpToolCall") ->
-      W.normalize_specs
-        [ W.req "type"; W.req "server"; W.req "toolName";
-          W.opt "connectorId"; W.opt "connectorName"; W.opt "toolTitle" ]
-        json
+      let* normalized =
+        W.normalize_specs
+          [ W.req "type"; W.req "server"; W.req "toolName";
+            W.opt "connectorId"; W.opt "connectorName"; W.opt "toolTitle" ]
+          json
+      in
+      let* () = req_string_shape normalized "server" in
+      let* () = req_string_shape normalized "toolName" in
+      let* () =
+        validate_fields normalized
+          (List.map
+             (fun name json -> opt_string_shape json name)
+             [ "connectorId"; "connectorName"; "toolTitle" ])
+      in
+      Ok normalized
   | Some (J.String "requestPermissions") ->
-      W.normalize_specs
-        [ W.req "type"; W.opt "reason"; W.req "permissions" ]
-        json
+      let* normalized =
+        W.normalize_specs
+          [ W.req "type"; W.opt "reason"; W.req "permissions" ]
+          json
+      in
+      let* () = opt_string_shape normalized "reason" in
+      let* () = req_object_shape normalized "permissions" in
+      Ok normalized
   | Some (J.String other) ->
       Error ("unknown variant `" ^ other ^ "` for `type`")
   | _ -> Error "missing field `type`"
@@ -1370,6 +1611,14 @@ let validate_permission_map json name =
 let sort_permission_map json name =
   match J.find name json with
   | Some (J.Object entries) ->
+      (* BTreeMap deserialize: a duplicate key keeps the
+         last spelling, rendered once. *)
+      let deduped =
+        List.fold_left
+          (fun acc (key, value) ->
+            (key, value) :: List.remove_assoc key acc)
+          [] entries
+      in
       J.Object
         (List.map
            (fun (key, value) ->
@@ -1378,7 +1627,7 @@ let sort_permission_map json name =
                  J.Object
                    (List.sort
                       (fun (a, _) (b, _) -> String.compare a b)
-                      entries) )
+                      deduped) )
              else (key, value))
            (fields_of json))
   | _ -> json
@@ -1388,6 +1637,29 @@ let sort_permission_map json name =
    field is an Option rendering null when absent. *)
 let network_requirements_of_json json =
   let* normalized = W.normalize_specs network_requirements_specs json in
+  let* () =
+    validate_fields normalized
+      (List.map
+         (fun name json -> opt_bool_shape json name)
+         [ "enabled"; "allowUpstreamProxy";
+           "dangerouslyAllowNonLoopbackProxy";
+           "dangerouslyAllowAllUnixSockets"; "managedAllowedDomainsOnly";
+           "allowLocalBinding" ])
+  in
+  let* () =
+    validate_fields normalized
+      (List.map
+         (fun name json ->
+           opt_int_shape json name ~min:0L ~max:65535L)
+         [ "httpPort"; "socksPort" ])
+  in
+  let* () =
+    validate_fields normalized
+      (List.map
+         (fun name json -> opt_string_list_shape json name)
+         [ "reviewDomains"; "allowedDomains"; "deniedDomains";
+           "allowUnixSockets" ])
+  in
   let* () = validate_permission_map normalized "domains" in
   let* () = validate_permission_map normalized "unixSockets" in
   Ok
@@ -1403,7 +1675,10 @@ let network_requirements_to_json = network_requirements_of_json
    first, then {fileId}); unknown fields such as a legacy
    durationMs are ignored on decode and never re-rendered. *)
 let user_input_audio_of_json json =
-  match J.find "type" json with
+  match check_no_duplicates json [ "type"; "url"; "fileId" ] with
+  | Error e -> Error e
+  | Ok () -> (
+      match J.find "type" json with
   | Some (J.String "audio") -> (
       match (J.find "url" json, J.find "fileId" json) with
       | Some (J.String url), _ ->
@@ -1419,9 +1694,9 @@ let user_input_audio_of_json json =
           Error
             "data did not match any variant of untagged enum \
              AudioReference")
-  | Some (J.String other) ->
-      Error ("unknown variant `" ^ other ^ "`, expected `audio`")
-  | _ -> Error "missing field `type`"
+      | Some (J.String other) ->
+          Error ("unknown variant `" ^ other ^ "`, expected `audio`")
+      | _ -> Error "missing field `type`")
 
 let user_input_audio_to_json = user_input_audio_of_json
 
@@ -1438,11 +1713,14 @@ let user_input_audio_into_core json =
   | _ -> Error "missing audio reference"
 
 let user_input_audio_of_core json =
-  match (J.find "url" json, J.find "file_id" json) with
+  match check_no_duplicates json [ "type"; "url"; "file_id" ] with
+  | Error e -> Error e
+  | Ok () -> (
+      match (J.find "url" json, J.find "file_id" json) with
   | Some (J.String url), _ ->
       Ok (J.Object [ ("type", J.String "audio"); ("url", J.String url) ])
   | _, Some (J.String file_id) ->
       Ok
         (J.Object
            [ ("type", J.String "audio"); ("fileId", J.String file_id) ])
-  | _ -> Error "missing audio reference"
+  | _ -> Error "missing audio reference")

@@ -3881,6 +3881,30 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("exec policy mcp negative probe: " ^ name) ok)
+    Codex_protocol.Codex_app_server_exec_policy_mcp_negative_probes.checks;
+  check "exec policy mcp negative probe count"
+    (Codex_protocol.Codex_app_server_exec_policy_mcp_negative_probes
+     .check_count
+     = 26);
+  check "binary entry exec policy mcp gate intercepts duplicate access"
+    (match
+       Entry.exec_policy_mcp_gate_entry
+         (J.Object
+            [
+              ("type", J.String "readOnly");
+              ( "access",
+                J.Object
+                  [
+                    ("type", J.String "fullAccess");
+                    ("type", J.String "restricted");
+                  ] );
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry

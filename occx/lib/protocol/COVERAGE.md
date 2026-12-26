@@ -11063,3 +11063,79 @@ codex_protocol_selfcheck.exe; full protocol selfcheck:
 gate; first pre-fix run 3,396 ok / 16 FAIL, exactly the
 deviations above, runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Round 78 (app-server exec/policy/MCP wire negative probes;
+primary occurrence already 0, unchanged): 26 new
+adversarial probes in the new sibling file
+codex_app_server_exec_policy_mcp_negative_probes.ml over
+the v2 exec/policy/MCP wire codecs (protocol/v2
+command_exec.rs / process.rs / permissions.rs sandbox
+policy / config.rs config-requirements + network
+requirements / mcp.rs elicitation schema, request,
+response and server status / item.rs guardian approval
+review action / turn.rs audio reference), each triggered
+valid and adversarial through the main decode path of
+each codec, plus the exec_policy_mcp_gate sub-path
+re-exported from the binary protocol entry; wiring
+registry 17 points, every registered point has a caller.
+Rounds 75-77 closed the envelope, v2 payload and
+app-server wire, but these hand-written round-16 decoders
+were only exercised by positive surface semantics, so a
+forged wire was honoured. First run: 3,423 ok / 17 FAIL
+(16 probes + the binary-entry gate; 7 controls and 3
+already-strict adversarial probes passed), all real
+deviations verified against upstream protocol/v2:
+duplicate known fields first-spelling-won in the
+elicitation primitive/schema/request, audio and legacy
+sandbox-access decoders (provenance forgery -- a second
+challenge/url/access type spelling was silently
+dropped), guardian execve source and networkAccess
+protocol/port were never validated, applyPatch files /
+execve argv / requestPermissions permissions accepted
+non-string/non-object shapes, network requirements kept
+wrong-typed Option<bool> / Option<u16> /
+Option<Vec<String>> spellings and duplicate BTreeMap
+domain keys verbatim, MCP status tools/resources,
+startup durationMs, process-exited and command-exec
+scalar fields kept wrong types, elicitation minLength
+accepted values past u32, config-requirements allowLocal
+accepted null/wrong types, and elicitation Option fields
+forged to null were rejected although upstream Option
+reads null as None (the one fail-closed deviation; the
+other 15 are fail-open). All now strict serde-form
+semantics in codex_app_server_v2_exec_policy_mcp_codecs.ml:
+check_no_duplicates / check_no_duplicate_fields in the
+hand-written decoders (anyOf+oneOf alias collision
+included), scalar/vec/map shape validators on the
+exec/process/guardian/network/status fields, BTreeMap
+last-wins dedupe for domains/unixSockets, u32 length
+bounds, and Option null-as-None in the elicitation
+schema family. Controls pin upstream defaults and
+degradations: no deny_unknown_fields outside the
+elicitation schema family (unknown and duplicate-unknown
+fields ignored, variant-foreign fields dropped), Option
+fields absent or null are None, bool-default false
+omitted (closeStdin), allowLocal defaults true, sandbox
+defaults and the legacy fullAccess drop, the untagged
+audio reference falls through a null url to fileId and
+inline wins over fileId, the anyOf/oneOf alias, and
+terminal-size u16 bounds. Registered divergences, not
+probed as upstream-accept: inner record types beyond the
+validated scalar/vec/map shapes (McpTool rows,
+RequestPermissionProfile, ConfigRequirements vec element
+types) are carried verbatim, and duplicate BTreeMap
+property names in the elicitation schema keep serde map
+last-wins. Fail-open cluster closed: forged duplicate
+elicitation/audio/sandbox-access wires and unvalidated
+guardian/network approval shapes on the main decode
+path. ococ overlap registered only; nothing reused.
+
+Selftest round 78: TMPDIR=~/workspace/.tmp-cache/protocol78
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol78/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,440 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,412 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,423 ok / 17 FAIL, exactly the
+deviations above, runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

@@ -138,6 +138,7 @@
   codex_app_server_envelope_negative_probes
   codex_app_server_v2_wire_negative_probes
   codex_app_server_wire_negative_probes
+  codex_app_server_exec_policy_mcp_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry
