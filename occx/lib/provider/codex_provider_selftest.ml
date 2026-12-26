@@ -495,7 +495,7 @@ let () =
     | Ok _ -> true
     | Error _ -> false);
   check "usage nanos parse/format"
-    (match P.Codex_api_endpoints.parse_usd_nanos "12.5" with
+    (match P.Codex_api_endpoints.parse_usd_nanos "12.50" with
     | Some n -> P.Codex_api_endpoints.format_usd_nanos n = "12.5"
     | None -> false);
   check "realtime path v1"
@@ -18851,6 +18851,15 @@ let () =
           (B.gif_options_of_json
              (J.obj [ ("frame_count", J.Num "4294967296") ]))
      && X.production_agrees () && X.registry_count = 146);
+
+  check "r75 api usage common strictness execution"
+    (let module X =
+       P.Codex_provider_api_usage_common_strictness_execution_semantics
+     in
+     let module AE = P.Codex_api_endpoints in
+     AE.parse_usd_nanos "12.5" = None
+     && AE.parse_usd_nanos "12.50" = Some 12_500_000_000L
+     && X.production_agrees () && X.registry_count = 168);
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

@@ -871,26 +871,123 @@ let used_percent used limit = if compare_nat used limit >= 0 then 100 else
       let trimmed = trim_start_matches '0' result in if trimmed = "" then "0" else trimmed in
     let percent_int = int_of_string percent in let round_up = compare_nat twice_remainder limit > 0
       || (twice_remainder = limit && percent_int mod 2 = 1) in percent_int + if round_up then 1 else 0
-let decode_usage body = match J.of_string body with | Error _ -> None | Ok parsed -> ( match ( field "reached" parsed,
-          field "usage_periods" parsed ) with | Some (J.Bool reached), Some (J.Arr [ period ]) -> ( match
-            ( field_string "period" period, field "period_start" period, field "period_end" period,
-              field "current_usage_amount" period, field "effective_usage_limit" period ) with
-          | Some "month", Some start_j, Some end_j, Some amount, Some limit_field ->
-              let period_start = int64_of_json 0L start_j in let period_end = int64_of_json 0L end_j in
-              if period_end <= period_start then None else (match ( field_string "amount" amount,
-                     field_string "unit" amount ) with | Some used_usd, Some "usd" -> (
-                    match parse_usd_nanos used_usd with | None -> None | Some used -> ( let limit_usd =
-                          match limit_field with | J.Null -> Some None | J.Obj _ as limit -> ( match
-                                ( field_string "amount" limit, field_string "unit" limit ) with
-                              | Some amount, Some "usd" -> Some (Some amount) | _ -> None) | _ -> None in
-                        match limit_usd with | None -> None | Some limit_usd -> let percent = match limit_usd with
-                              | None -> Some None | Some amount -> ( match parse_usd_nanos amount with | None -> None
-                                  | Some limit -> Some (Some (used_percent used limit))) in (match percent with
-                            | None -> None | Some percent -> Some (J.obj [ ("used_usd", J.str used_usd);
-                                       ("limit_usd", opt_string_json limit_usd); ( "used_percent", match percent with
-                                         | Some p -> J.int p | None -> J.Null ); ("reached", J.bool reached);
-                                       ("period_start", J.int64 period_start); ("resets_at", J.int64 period_end) ]))))
-                | _ -> None) | _ -> None) | _ -> None)
+(* decode_usage strict (round 75): from_slice duplicate known
+   fields fail at every level (was last-wins via J.get), period
+   bounds are plain-decimal i64 with no default masking of a
+   wrong-typed/malformed value (was int64_of_json 0L), and the
+   period span must survive checked_sub.  Only an explicit
+   null effective_usage_limit means uncapped; the key itself
+   is required. *)
+let decode_usage body =
+  let fields_of = function J.Obj fields -> Some fields | _ -> None in
+  let strict_field fields name =
+    match List.filter (fun (k, _) -> k = name) fields with
+    | [ (_, value) ] -> Some value
+    | _ -> None
+  in
+  let i64_of_json = function
+    | J.Num text ->
+        let digits =
+          if String.length text > 0 && text.[0] = '-' then
+            String.sub text 1 (String.length text - 1)
+          else text
+        in
+        if
+          digits = ""
+          || (String.length digits > 1 && digits.[0] = '0')
+          || not (String.for_all (fun c -> c >= '0' && c <= '9') digits)
+        then None
+        else Int64.of_string_opt text
+    | _ -> None
+  in
+  let amount_of value =
+    match fields_of value with
+    | Some af -> (
+        match (strict_field af "amount", strict_field af "unit") with
+        | Some (J.Str amount), Some (J.Str "usd") -> Some amount
+        | _ -> None)
+    | None -> None
+  in
+  match J.of_string body with
+  | Error _ -> None
+  | Ok parsed -> (
+      match fields_of parsed with
+      | None -> None
+      | Some fields -> (
+          match
+            ( strict_field fields "reached",
+              strict_field fields "usage_periods" )
+          with
+          | Some (J.Bool reached), Some (J.Arr [ period ]) -> (
+              match fields_of period with
+              | None -> None
+              | Some pf -> (
+                  match
+                    ( strict_field pf "period",
+                      strict_field pf "period_start",
+                      strict_field pf "period_end",
+                      strict_field pf "current_usage_amount",
+                      strict_field pf "effective_usage_limit" )
+                  with
+                  | ( Some (J.Str "month"),
+                      Some start_json,
+                      Some end_json,
+                      Some amount,
+                      Some limit_field ) -> (
+                      match
+                        ( i64_of_json start_json,
+                          i64_of_json end_json,
+                          amount_of amount )
+                      with
+                      | Some period_start, Some period_end, Some used_usd
+                        when period_end > period_start
+                             && Int64.sub period_end period_start > 0L -> (
+                          match parse_usd_nanos used_usd with
+                          | None -> None
+                          | Some used -> (
+                              let limit_usd =
+                                match limit_field with
+                                | J.Null -> Some None
+                                | other ->
+                                    Option.map
+                                      (fun a -> Some a)
+                                      (amount_of other)
+                              in
+                              match limit_usd with
+                              | None -> None
+                              | Some limit_usd -> (
+                                  let percent =
+                                    match limit_usd with
+                                    | None -> Some None
+                                    | Some amount -> (
+                                        match parse_usd_nanos amount with
+                                        | None -> None
+                                        | Some limit ->
+                                            Some
+                                              (Some
+                                                 (used_percent used limit)))
+                                  in
+                                  match percent with
+                                  | None -> None
+                                  | Some percent ->
+                                      Some
+                                        (J.obj
+                                           [
+                                             ("used_usd", J.str used_usd);
+                                             ( "limit_usd",
+                                               opt_string_json limit_usd );
+                                             ( "used_percent",
+                                               match percent with
+                                               | Some p -> J.int p
+                                               | None -> J.Null );
+                                             ("reached", J.bool reached);
+                                             ( "period_start",
+                                               J.int64 period_start );
+                                             ("resets_at", J.int64 period_end);
+                                           ]))))
+                      | _ -> None)
+                  | _ -> None))
+          | _ -> None))
 let get_current_user_usage_json ~transport ~provider ~auth ~request_url =
   let params = [ transport; provider; auth; request_url ] in let configure = J.obj
       [ ("url", J.str (string_param "request_url" request_url));

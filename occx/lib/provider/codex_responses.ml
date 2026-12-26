@@ -146,12 +146,33 @@ type reasoning = {
 }
 
 (* serialize_reasoning_effort: a Custom effort that parses as u64
-   is sent as a JSON number. *)
+   is sent as a JSON number.  Round 75: Rust u64 parsing accepts
+   a leading plus and leading zeros (both normalize away) and
+   the full u64 range; a negative or otherwise non-u64 spelling
+   stays a string (was: "-1" went out as a number, "007"/"+7"
+   and above-i64 values stayed strings). *)
 let reasoning_effort_json = function
   | M.Custom s -> (
-      match Int64.of_string_opt s with
-      | Some n when Int64.to_string n = s -> J.int64 n
-      | _ -> J.str s)
+      let digits =
+        if s <> "" && s.[0] = '+' then String.sub s 1 (String.length s - 1)
+        else s
+      in
+      if
+        digits <> ""
+        && String.for_all (fun c -> c >= '0' && c <= '9') digits
+      then
+        let i = ref 0 in
+        while !i + 1 < String.length digits && digits.[!i] = '0' do
+          incr i
+        done;
+        let normalized = String.sub digits !i (String.length digits - !i) in
+        if
+          String.length normalized > 20
+          || (String.length normalized = 20
+             && normalized > "18446744073709551615")
+        then J.str s
+        else J.Num normalized
+      else J.str s)
   | e -> J.str (M.reasoning_effort_to_string e)
 
 let reasoning_to_json r =

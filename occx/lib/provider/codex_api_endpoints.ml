@@ -614,6 +614,26 @@ let memory_summarize_output_of_json json =
       | Error e, _ | _, Error e -> Error e)
   | _ -> Error "output item"
 
+(* SummarizeResponse wrapper (endpoint/memories.rs, round 75):
+   output required Vec<MemorySummarizeOutput>, duplicate output
+   fails, unknown fields ignored; one bad item fails all. *)
+let memory_summarize_response_of_json json =
+  match json with
+  | J.Obj fields
+    when List.length (List.filter (fun (n, _) -> n = "output") fields) = 1 -> (
+      match List.assoc_opt "output" fields with
+      | Some (J.Arr items) ->
+          let rec go acc = function
+            | [] -> Ok (List.rev acc)
+            | item :: rest -> (
+                match memory_summarize_output_of_json item with
+                | Ok output -> go (output :: acc) rest
+                | Error e -> Error e)
+          in
+          go [] items
+      | _ -> Error "output")
+  | _ -> Error "output"
+
 (* ---------- usage.rs ---------- *)
 
 let usage_response_limit = 64 * 1024
@@ -628,20 +648,250 @@ type current_user_spend = {
   resets_at : int64;
 }
 
-(* Parse decimal USD string to nanos (usage.rs parse_usd_nanos). *)
+(* Parse decimal USD string to nanos (usage.rs parse_usd_nanos,
+   round 75 strict): exactly one dot, whole all digits (leading
+   zeros allowed, must fit u64 upstream), fraction 2..=9 digits;
+   no trim/sign/hex/underscore/exponent forms.  The int64
+   representation rejects nanos above i64 max (registered;
+   upstream carries u128). *)
 let parse_usd_nanos value =
-  match String.split_on_char '.' (String.trim value) with
-  | [ whole ] -> (
-      match Int64.of_string_opt whole with
-      | Some w -> Some (Int64.mul w nanos_per_usd)
-      | None -> None)
-  | [ whole; frac ] -> (
-      let frac = frac ^ String.make (max 0 (9 - String.length frac)) '0' in
-      let frac = String.sub frac 0 (min 9 (String.length frac)) in
-      match (Int64.of_string_opt whole, Int64.of_string_opt frac) with
-      | Some w, Some f -> Some (Int64.add (Int64.mul w nanos_per_usd) f)
+  let all_digits s =
+    s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s
+  in
+  match String.index_opt value '.' with
+  | None -> None
+  | Some dot ->
+      let whole = String.sub value 0 dot in
+      let fraction =
+        String.sub value (dot + 1) (String.length value - dot - 1)
+      in
+      if
+        (not (all_digits whole))
+        || String.length fraction < 2
+        || String.length fraction > 9
+        || not (all_digits fraction)
+      then None
+      else
+        (* whole must fit u64 upstream; nanos must fit i64 here *)
+        let strip_zeros s =
+          let i = ref 0 in
+          while !i < String.length s - 1 && s.[!i] = '0' do
+            incr i
+          done;
+          String.sub s !i (String.length s - !i)
+        in
+        let whole_norm = strip_zeros whole in
+        if
+          String.length whole_norm > 20
+          || (String.length whole_norm = 20
+             && whole_norm > "18446744073709551615")
+        then None
+        else
+          let fraction_nanos =
+            fraction ^ String.make (9 - String.length fraction) '0'
+          in
+          let nanos = strip_zeros (whole_norm ^ fraction_nanos) in
+          if
+            String.length nanos > 19
+            || (String.length nanos = 19 && nanos > "9223372036854775807")
+          then None
+          else Int64.of_string_opt nanos
+
+(* decode_usage (endpoint/usage.rs, round 75): from_slice
+   strictness — duplicate known fields fail at every level,
+   usage_periods is exactly [UsagePeriod; 1], period/unit are
+   the lowercase month/usd arms only, period_start/period_end
+   are plain-decimal i64 with period_end > period_start and a
+   checked subtraction, and effective_usage_limit is a required
+   key (deserialize_with Option::deserialize) where only an
+   explicit null means uncapped.  Unknown fields are ignored.
+   Percent rounds ties-to-even like the backend. *)
+let decode_usage json =
+  let fields_of = function J.Obj fields -> Some fields | _ -> None in
+  let strict_field fields name =
+    match List.filter (fun (k, _) -> k = name) fields with
+    | [ (_, value) ] -> Some value
+    | _ -> None
+  in
+  let i64_of_json = function
+    | J.Num text ->
+        let digits =
+          if String.length text > 0 && text.[0] = '-' then
+            String.sub text 1 (String.length text - 1)
+          else text
+        in
+        if
+          digits = ""
+          || (String.length digits > 1 && digits.[0] = '0')
+          || not (String.for_all (fun c -> c >= '0' && c <= '9') digits)
+        then None
+        else Int64.of_string_opt text
+    | _ -> None
+  in
+  let amount_of value =
+    match fields_of value with
+    | Some af -> (
+        match (strict_field af "amount", strict_field af "unit") with
+        | Some (J.Str amount), Some (J.Str "usd") -> Some amount
+        | _ -> None)
+    | None -> None
+  in
+  (* ties-to-even percent on int64 nanos without overflow:
+     compare used*100 against q*limit by splitting into
+     quotient/remainder over limit *)
+  let used_percent_of used limit =
+    if used >= limit then 100
+    else
+      (* percent = floor(used*100/limit), remainder for rounding;
+         used < limit so percent < 100.  Long division on the
+         decimal spelling keeps every step exact. *)
+      let scaled = Int64.to_string used ^ "00" in
+      let divisor = Int64.to_string limit in
+      let cmp_nat a b =
+        if String.length a <> String.length b then
+          compare (String.length a) (String.length b)
+        else String.compare a b
+      in
+      let sub_nat a b =
+        let la = String.length a in
+        let digits =
+          Array.init la (fun i -> Char.code a.[i] - Char.code '0')
+        in
+        let borrow = ref 0 in
+        for i = 0 to la - 1 do
+          let idx = la - 1 - i in
+          let b_digit =
+            if i < String.length b then
+              Char.code b.[String.length b - 1 - i] - Char.code '0'
+            else 0
+          in
+          let sub = b_digit + !borrow in
+          if digits.(idx) < sub then begin
+            digits.(idx) <- digits.(idx) + 10 - sub;
+            borrow := 1
+          end
+          else begin
+            digits.(idx) <- digits.(idx) - sub;
+            borrow := 0
+          end
+        done;
+        let result =
+          String.init la (fun i -> Char.chr (digits.(i) + Char.code '0'))
+        in
+        let i = ref 0 in
+        while !i < String.length result - 1 && result.[!i] = '0' do
+          incr i
+        done;
+        String.sub result !i (String.length result - !i)
+      in
+      let quotient = Buffer.create 4 in
+      let remainder = ref "0" in
+      String.iter
+        (fun c ->
+          remainder :=
+            (if !remainder = "0" then String.make 1 c
+             else !remainder ^ String.make 1 c);
+          let digit = ref 0 in
+          while cmp_nat !remainder divisor >= 0 do
+            remainder := sub_nat !remainder divisor;
+            incr digit
+          done;
+          Buffer.add_char quotient (Char.chr (Char.code '0' + !digit)))
+        scaled;
+      let percent = int_of_string (Buffer.contents quotient) in
+      (* twice remainder vs limit, remainder < limit <= i64 max *)
+      let twice =
+        let r = !remainder in
+        let carry = ref 0 in
+        let chars =
+          Array.init (String.length r) (fun i ->
+              let d =
+                ((Char.code r.[String.length r - 1 - i] - Char.code '0') * 2)
+                + !carry
+              in
+              carry := d / 10;
+              Char.chr ((d mod 10) + Char.code '0'))
+        in
+        let reversed =
+          String.init (Array.length chars) (fun i ->
+              chars.(Array.length chars - 1 - i))
+        in
+        if !carry > 0 then string_of_int !carry ^ reversed else reversed
+      in
+      let cmp = cmp_nat twice divisor in
+      if cmp > 0 || (cmp = 0 && percent mod 2 = 1) then percent + 1
+      else percent
+  in
+  match fields_of json with
+  | None -> None
+  | Some fields -> (
+      match
+        (strict_field fields "reached", strict_field fields "usage_periods")
+      with
+      | Some (J.Bool reached), Some (J.Arr [ period ]) -> (
+          match fields_of period with
+          | None -> None
+          | Some pf -> (
+              match
+                ( strict_field pf "period",
+                  strict_field pf "period_start",
+                  strict_field pf "period_end",
+                  strict_field pf "current_usage_amount",
+                  strict_field pf "effective_usage_limit" )
+              with
+              | ( Some (J.Str "month"),
+                  Some start_json,
+                  Some end_json,
+                  Some current,
+                  Some limit_json ) -> (
+                  match
+                    ( i64_of_json start_json,
+                      i64_of_json end_json,
+                      amount_of current )
+                  with
+                  | Some period_start, Some period_end, Some used_usd
+                    when period_end > period_start
+                         && Int64.sub period_end period_start > 0L -> (
+                      match parse_usd_nanos used_usd with
+                      | None -> None
+                      | Some used -> (
+                          let limit_usd =
+                            match limit_json with
+                            | J.Null -> Some None
+                            | other ->
+                                Option.map (fun a -> Some a) (amount_of other)
+                          in
+                          match limit_usd with
+                          | None -> None
+                          | Some limit_usd -> (
+                              match limit_usd with
+                              | None ->
+                                  Some
+                                    {
+                                      used_usd;
+                                      limit_usd;
+                                      used_percent = None;
+                                      reached;
+                                      period_start;
+                                      resets_at = period_end;
+                                    }
+                              | Some amount -> (
+                                  match parse_usd_nanos amount with
+                                  | None -> None
+                                  | Some limit ->
+                                      Some
+                                        {
+                                          used_usd;
+                                          limit_usd;
+                                          used_percent =
+                                            Some (used_percent_of used limit);
+                                          reached;
+                                          period_start;
+                                          resets_at = period_end;
+                                        }))))
+                  | _ -> None)
+              | _ -> None))
       | _ -> None)
-  | _ -> None
 
 let format_usd_nanos nanos =
   let whole = Int64.div nanos nanos_per_usd in

@@ -790,8 +790,28 @@ let decode_usage body =
                       Some period_end_json,
                       Some current,
                       Some limit_json ) -> (
+                      (* serde_json i64 spelling (round 75): plain
+                         decimal only, no hex/underscore/plus/
+                         leading-zero forms Int64.of_string_opt
+                         accepts; "-0" is the JSON spelling of 0 *)
                       let int64_of = function
-                        | J.Num text -> Int64.of_string_opt text
+                        | J.Num text ->
+                            let digits =
+                              if String.length text > 0 && text.[0] = '-'
+                              then
+                                String.sub text 1 (String.length text - 1)
+                              else text
+                            in
+                            if
+                              digits = ""
+                              || (String.length digits > 1
+                                 && digits.[0] = '0')
+                              || not
+                                   (String.for_all
+                                      (fun c -> c >= '0' && c <= '9')
+                                      digits)
+                            then None
+                            else Int64.of_string_opt text
                         | _ -> None
                       in
                       match
@@ -800,7 +820,10 @@ let decode_usage body =
                           amount_of current )
                       with
                       | Some period_start, Some period_end, Some used_usd
-                        when period_end > period_start -> (
+                        when period_end > period_start
+                             (* checked_sub (round 75): an overflowing
+                                span is malformed upstream *)
+                             && Int64.sub period_end period_start > 0L -> (
                           match parse_usd_nanos used_usd with
                           | None -> None
                           | Some used -> (
@@ -907,9 +930,49 @@ let with_tool_results json results =
     match J.of_string json with
     | Error _ -> None
     | Ok parsed -> (
-        match J.get_list "input" parsed with
-        | None -> None
-        | Some input ->
+        (* Round 75: upstream typed-decodes Input/Item/Metadata
+           via serde_json::from_str first, so a duplicate input
+           key, a non-object item, or a wrong-typed metadata /
+           executed_tool_calls anywhere in the input fails the
+           whole splice (was: last-wins input read and only the
+           targeted row inspected). *)
+        let typed_shape_ok =
+          let dup fields name =
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1
+          in
+          match parsed with
+          | J.Obj fields when not (dup fields "input") -> (
+              match List.assoc_opt "input" fields with
+              | Some (J.Arr items) ->
+                  List.for_all
+                    (function
+                      | J.Obj item
+                        when not
+                               (dup item
+                                  "internal_chat_message_metadata_passthrough") -> (
+                          match
+                            List.assoc_opt
+                              "internal_chat_message_metadata_passthrough" item
+                          with
+                          | None | Some J.Null -> true
+                          | Some (J.Obj metadata)
+                            when not (dup metadata "executed_tool_calls") -> (
+                              match
+                                List.assoc_opt "executed_tool_calls" metadata
+                              with
+                              | None | Some J.Null | Some (J.Arr _) -> true
+                              | Some _ -> false)
+                          | Some _ -> false)
+                      | _ -> false)
+                    items
+              | _ -> false)
+          | _ -> false
+        in
+        if not typed_shape_ok then None
+        else
+          match J.get_list "input" parsed with
+          | None -> None
+          | Some input ->
             let remaining =
               ref (max_response_message_bytes - String.length json)
             in

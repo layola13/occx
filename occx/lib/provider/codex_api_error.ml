@@ -598,11 +598,50 @@ let audio_input_error_kind code message =
     | "The audio input is too large." -> Recording
     | _ ->
         (* Round 35: upstream recognizes only complete formats
-           with positive finite numbers, and duration > limit. *)
+           with positive finite numbers, and duration > limit.
+           Round 75: the number grammar is Rust f64 parsing
+           (optional sign, digits with optional fraction or a
+           leading-dot fraction, optional exponent); OCaml
+           float_of_string_opt also accepted hex floats and
+           underscore separators Rust rejects.  inf/NaN spellings
+           parse upstream but the finite filter drops them. *)
         let positive text =
-          match float_of_string_opt text with
-          | Some n when n > 0.0 && n < infinity -> Some n
-          | _ -> None
+          let n = String.length text in
+          let is_digit c = c >= '0' && c <= '9' in
+          let i = ref 0 in
+          if !i < n && (text.[!i] = '+' || text.[!i] = '-') then incr i;
+          let int_digits = ref 0 in
+          while !i < n && is_digit text.[!i] do
+            incr i;
+            incr int_digits
+          done;
+          let frac_digits = ref 0 in
+          if !i < n && text.[!i] = '.' then begin
+            incr i;
+            while !i < n && is_digit text.[!i] do
+              incr i;
+              incr frac_digits
+            done
+          end;
+          let mantissa_ok = !int_digits > 0 || !frac_digits > 0 in
+          let exponent_ok =
+            if !i < n && (text.[!i] = 'e' || text.[!i] = 'E') then begin
+              incr i;
+              if !i < n && (text.[!i] = '+' || text.[!i] = '-') then incr i;
+              let exp_digits = ref 0 in
+              while !i < n && is_digit text.[!i] do
+                incr i;
+                incr exp_digits
+              done;
+              !exp_digits > 0
+            end
+            else true
+          in
+          if not (mantissa_ok && exponent_ok && !i = n) then None
+          else
+            match float_of_string_opt text with
+            | Some v when v > 0.0 && v < infinity -> Some v
+            | _ -> None
         in
         let strip_affixes ~prefix ~suffix text =
           if
@@ -662,53 +701,43 @@ let audio_input_error_kind code message =
 (* parse_terminal_provider_error (error.rs). [status] is None for
    stream events, Some for HTTP errors. *)
 (* MisalignmentErrorDetails strict serde: Option<String> fields,
-   steer Option<{message: String}>, duplicate known fields fail,
-   unknown fields ignored; any failure is None (from_value.ok). *)
+   steer Option<{message: String}>, unknown fields ignored; any
+   failure is None (from_value.ok).  Round 75: upstream decodes
+   from an already-parsed Value, whose Map collapsed duplicate
+   keys last-wins, so duplicates read last-wins here too rather
+   than failing as a from_slice decode would. *)
 let misalignment_details_of_json = function
   | J.Obj fields ->
-      let known =
-        [ "error_type"; "detailed_explanation"; "steer"; "review_target" ]
-      in
-      let dup =
-        List.exists
-          (fun k ->
-            List.length (List.filter (fun (n, _) -> n = k) fields) > 1)
-          known
+      let last fields name =
+        List.fold_left
+          (fun acc (k, v) -> if k = name then Some v else acc)
+          None fields
       in
       let opt_string name =
-        match List.assoc_opt name fields with
+        match last fields name with
         | None | Some J.Null -> Ok None
         | Some (J.Str v) -> Ok (Some v)
         | Some _ -> Error ()
       in
       let steer =
-        match List.assoc_opt "steer" fields with
+        match last fields "steer" with
         | None | Some J.Null -> Ok None
         | Some (J.Obj steer_fields) -> (
-            if
-              List.length
-                (List.filter (fun (n, _) -> n = "message") steer_fields)
-              <> 1
-            then Error ()
-            else
-              match List.assoc_opt "message" steer_fields with
-              | Some (J.Str v) -> Ok (Some v)
-              | _ -> Error ())
+            match last steer_fields "message" with
+            | Some (J.Str v) -> Ok (Some v)
+            | _ -> Error ())
         | Some _ -> Error ()
       in
-      if dup then None
-      else
-        (match
-           ( opt_string "error_type",
-             opt_string "detailed_explanation",
-             steer,
-             opt_string "review_target" )
-         with
-        | Ok error_type, Ok detailed_explanation, Ok steer_message,
-          Ok review_target ->
-            Some
-              { error_type; detailed_explanation; steer_message; review_target }
-        | _ -> None)
+      (match
+         ( opt_string "error_type",
+           opt_string "detailed_explanation",
+           steer,
+           opt_string "review_target" )
+       with
+      | Ok error_type, Ok detailed_explanation, Ok steer_message, Ok review_target
+        ->
+          Some { error_type; detailed_explanation; steer_message; review_target }
+      | _ -> None)
   | _ -> None
 
 let parse_terminal_provider_error error status =

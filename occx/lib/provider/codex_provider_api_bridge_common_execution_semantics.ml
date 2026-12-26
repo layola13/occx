@@ -530,7 +530,10 @@ let reasoning_effort_as_str = function
   | Effort_custom v -> v
 
 (* serialize_reasoning_effort: a Custom value that parses as
-   u64 serializes as a JSON number. *)
+   u64 serializes as a JSON number.  Round 75: the full u64
+   range serializes as a number (was capped at i64 max by
+   Int64.of_string_opt), with leading plus/zeros normalized
+   away exactly as the parsed value renders. *)
 let reasoning_effort_to_json = function
   | Effort_custom v -> (
       let digits =
@@ -541,9 +544,17 @@ let reasoning_effort_to_json = function
         digits <> ""
         && String.for_all (fun c -> c >= '0' && c <= '9') digits
       then
-        match Int64.of_string_opt digits with
-        | Some n when n >= 0L -> J.int64 n
-        | _ -> J.str v
+        let i = ref 0 in
+        while !i + 1 < String.length digits && digits.[!i] = '0' do
+          incr i
+        done;
+        let normalized = String.sub digits !i (String.length digits - !i) in
+        if
+          String.length normalized > 20
+          || (String.length normalized = 20
+             && normalized > "18446744073709551615")
+        then J.str v
+        else J.Num normalized
       else J.str v)
   | effort -> J.str (reasoning_effort_as_str effort)
 
@@ -681,28 +692,35 @@ type safety_buffering = {
 
 (* SafetyBuffering strict serde: use_cases/reasons required
    Vec<String>, retry_model Option<String>, show_buffering_ui
-   skipped (always false on decode), duplicates fail. *)
+   skipped (always false on decode).  Round 75: upstream
+   decodes via serde_json::from_value on an already-parsed
+   Value, whose Map has already collapsed duplicate keys
+   last-wins, so duplicates are last-wins here too (the sse
+   copy already read them that way), not duplicate-field
+   errors as a from_slice decode would give. *)
 let safety_buffering_of_json j =
   match fields_of j with
   | None -> Error ()
   | Some fields ->
-      if dup_known fields [ "use_cases"; "reasons"; "retry_model" ] then
-        Error ()
-      else
-        (match
-           ( Option.map string_list (List.assoc_opt "use_cases" fields),
-             Option.map string_list (List.assoc_opt "reasons" fields),
-             opt_string fields "retry_model" )
-         with
-        | Some (Ok use_cases), Some (Ok reasons), Ok faster_model ->
-            Ok
-              {
-                use_cases;
-                reasons;
-                show_buffering_ui = false;
-                faster_model;
-              }
-        | _ -> Error ())
+      let last name =
+        List.fold_left
+          (fun acc (k, v) -> if k = name then Some v else acc)
+          None fields
+      in
+      let opt_string_last name =
+        match last name with
+        | None | Some J.Null -> Ok None
+        | Some (J.Str v) -> Ok (Some v)
+        | Some _ -> Error ()
+      in
+      (match
+         ( Option.map string_list (last "use_cases"),
+           Option.map string_list (last "reasons"),
+           opt_string_last "retry_model" )
+       with
+      | Some (Ok use_cases), Some (Ok reasons), Ok faster_model ->
+          Ok { use_cases; reasons; show_buffering_ui = false; faster_model }
+      | _ -> Error ())
 
 type safety_buffering_treatment = { treatment_faster_model : string option }
 

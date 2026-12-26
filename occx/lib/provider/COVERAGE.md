@@ -9326,3 +9326,66 @@ SearchRequest/SearchInput stay serialize-only as upstream
 only: the search shaping copies in the memories/search/
 safety and guardian/timing/headers execution semantics
 modules; nothing replaced. ococ overlap unchanged.
+
+## Completeness deepening round 75: api usage/common strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_api_usage_common_strictness_execution_semantics
+1147) executes the codex-api usage/memories/safety/guardian/
+error/common serde strictness surface earlier rounds left
+partly fail-open — endpoint/usage.rs UsageResponse with the
+[UsagePeriod; 1] array, required-key effective_usage_limit
+(only explicit null uncapped), parse_usd_nanos grammar and
+ties-to-even percent across all three decode_usage copies;
+endpoint/memories.rs SummarizeResponse plus the common.rs
+MemorySummarizeInput/Output traces rename and trace_summary/
+raw_memory alias; SafetyBuffering from_value decode and
+treatment headers; GuardianAssessment binding; error.rs
+terminal/http-envelope parsing, cyber fallback binding,
+audio_input_error_kind number grammar and misalignment
+details; common.rs serialize shapes (custom reasoning effort
+u64, AccessPrograms, PromptCacheOptions, TextControls,
+ResponsesApiRequest/ResponseCreateWsRequest field order and
+skips, client-metadata trace overwrite) and with_tool_results
+typed-shape validation plus splice/budget behaviour.
+168 registry entries. Production deviations fixed:
+Codex_api_endpoints.parse_usd_nanos trimmed, accepted
+missing/short fractions, truncated long fractions, and took
+hex/underscore/sign spellings with wrapping overflow, and
+that copy had no decode_usage or SummarizeResponse decoder
+at all (both added strict; the old selftest expectation that
+"12.5" parses was corrected to "12.50"); the realtime-root
+decode_usage copy read duplicate known fields last-wins and
+masked wrong-typed period bounds to 0; both usage copies
+accepted OCaml i64 spellings for period bounds and an
+overflowing period span checked_sub rejects upstream; the
+bridge SafetyBuffering and misalignment decoders rejected
+duplicate keys upstream from_value collapses last-wins;
+audio duration/size numbers accepted OCaml hex-float and
+underscore forms Rust f64 parsing rejects; custom reasoning
+effort above i64 max or with plus/leading zeros stayed a
+string in both copies and "-1" went out as a number in
+Codex_responses; and the endpoint with_tool_results copy
+read input last-wins without validating non-target items.
+DEMO web_search/default tool supply and the permissions
+bridge untouched. Missing remains 0: no registry entry was
+removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider75 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r75
+(provider selftest target) passes; codex_provider_selftest
+717 ok lines, all self-checks passed (1 new: api usage
+common strictness usd/usage/summarize/safety/guardian/
+terminal/audio/misalignment/reasoning/request/tool-results).
+Remaining shallow surface: 0 registered functions run through
+the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; the endpoints
+parse_usd_nanos int64 representation rejects nanos above
+i64 max where upstream carries u128 (the endpoint/realtime
+digit-string copies keep the full range), and the endpoint
+with_tool_results row lookup still re-serializes the row
+instead of splicing at raw spans like the bridge copy
+(registered, not silently claimed). Overlap registered
+only: the three decode_usage copies and two
+with_tool_results copies above; nothing replaced. ococ
+overlap unchanged.
