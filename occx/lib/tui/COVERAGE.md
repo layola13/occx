@@ -9196,3 +9196,53 @@ untouched.  selftest +2 checks (time occurrence
 surface + census registry; 649 checks ok).  ococ
 overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Time occurrence round two (tui line, 2026-12-26)
+
+Completeness deepening round eighty-four.  Second
+chunk of the time occurrence census opened round
+eighty-three (denominator 2,160 occurrences in 426
+files across 13 kind::head pairs, regex
+(?<![A-Za-z0-9_])(Duration|Instant|SystemTime)::
+([A-Za-z_]+) in .rs files under upstream
+codex-rs/tui at 52baeae, path-component order):
+occurrences 701..1,400 embodied
+(src/bottom_pane/chat_composer/sparkle_tests.rs:639
+Instant::now .. src/ide_context/ipc.rs:1137
+Instant::now; Duration 369, Instant 331;
+Instant::now 331, Duration::from_secs 179,
+Duration::from_millis 133, Duration::ZERO 50)
+across 122 files in
+codex_time_occurrence_sparkle_to_ide_context_surface
+(866 lines), each entry carrying source, line, kind,
+head and trimmed source line.  Census registry pins
+updated: embodied 1,400, residual 760 of 2,160; next
+occurrence src/ide_context/ipc.rs:1137
+Duration::from_millis.  Kept separate from the
+closed inline-test, attribute, key-code, AppEvent,
+render-style, widget-layout and buffer-text
+sequences; no cross-track sums.
+
+Production deviations fixed, both Rust str::trim
+(Unicode White_Space) where the replica used OCaml
+String.trim (ASCII whitespace only), now
+Codex_markdown_table_render.trim_whitespace:
+(1) Codex_composer_reconnect_mentions_surface.
+handle_draft_handoff_key against
+bottom_pane/chat_composer/reconnect.rs line 147 --
+an NBSP/ideographic-space-only draft confirmed a
+handoff submit instead of requiring non-blank text
+or attachments.  (2)
+Codex_realtime_exec_mentions_surface.animate_lines
+against chatwidget/realtime_split_flap.rs lines
+152-166 -- a Unicode-whitespace-only line was
+animated as content and counted as the final line
+instead of being skipped as blank.  Negative probes
+pin each, including padded-but-nonblank draft text
+confirming, attachments confirming a blank draft,
+and a padded content line still animating.  Working
+spinner, approval overlay and bottom-pane semantics
+untouched.  selftest +1 check (time occurrence
+sparkle ide context surface; 650 checks ok).  ococ
+overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

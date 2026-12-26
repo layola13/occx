@@ -81,7 +81,12 @@ let animate_lines cell lines width elapsed_ms =
         | [] -> acc
         | line :: rest ->
             go (i + 1)
-              (if String.trim line <> "" then Some i else acc)
+              (if
+                 Codex_markdown_table_render.trim_whitespace
+                   line
+                 <> ""
+               then Some i
+               else acc)
               rest
       in
       go 0 None lines
@@ -89,7 +94,10 @@ let animate_lines cell lines width elapsed_ms =
     let rendered =
       List.mapi
         (fun line_index line ->
-          if String.trim line = "" then [ { text = line; fg = "gray" } ]
+          if
+            Codex_markdown_table_render.trim_whitespace line
+            = ""
+          then [ { text = line; fg = "gray" } ]
           else
             let spans =
               List.init (String.length line) (fun i ->

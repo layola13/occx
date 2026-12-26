@@ -157,7 +157,10 @@ let handle_draft_handoff_key key ~allow_submit ~append_separator =
             effects := !effects @ [ Show_shell_unavailable_flash ]
           else if not key.pending_image_guarded then
             confirm :=
-              String.trim key.text <> "" || not key.attachments_empty
+              Codex_markdown_table_render.trim_whitespace
+                key.text
+              <> ""
+              || not key.attachments_empty
         end
       end
       else if (not paste_separator) && not key.queue_pressed then
