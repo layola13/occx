@@ -1891,5 +1891,290 @@ let probes () =
       help_contains [ "help"; "exec" ] "Usage: codex exec"
       && is_error_with [ "help"; "bogus" ]
            "error: unrecognized subcommand 'bogus'" );
+    (* round 74: override-consumer neighbours differential
+       -- exec resume/fork/review, features, doctor, debug,
+       sandbox profile, queue, login, mcp/plugin/app-server
+       daemon/remote-control global -c positions and
+       archive/delete consumers; changing each value must
+       change the binding; oracle-probed 0.164.0-alpha.9
+       with --help tail (required-argument wording probed
+       bare, parse error before any execution), no
+       inference.  Version drift registered, not defects:
+       oracle rejects doctor --network-only and queue
+       --resume, both present in upstream source 52baeae
+       and therefore occx; no probe pins the oracle
+       rejection.  Sandbox -P/-p/-C parse acceptance was
+       oracle-probed to the downstream permissions error,
+       past clap. *)
+    ( "exec resume config enable model image last bind",
+      all
+        [ "exec"; "resume"; "-c"; "a=b"; "--enable"; "foo";
+          "-m"; "mod1"; "-i"; "img.png"; "--last" ]
+        "raw_overrides"
+      = [ "a=b" ]
+      && all [ "exec"; "resume"; "-c"; "a=c" ] "raw_overrides"
+         <> all [ "exec"; "resume"; "-c"; "a=b" ] "raw_overrides"
+      && all [ "exec"; "resume"; "--enable"; "foo" ] "enable"
+         = [ "foo" ]
+      && one [ "exec"; "resume"; "-m"; "mod2" ] "model"
+         <> one [ "exec"; "resume"; "-m"; "mod1" ] "model"
+      && all [ "exec"; "resume"; "-i"; "img.png" ] "images"
+         = [ "img.png" ]
+      && flag [ "exec"; "resume"; "--last" ] "last"
+      && not (flag [ "exec"; "resume" ] "last") );
+    ( "exec resume sandbox approval reject wording",
+      is_error_with [ "exec"; "resume"; "-s"; "read-only" ]
+        "error: unexpected argument '-s' found"
+      && is_error_with [ "exec"; "resume"; "-a"; "never" ]
+           "error: unexpected argument '-a' found" );
+    ( "exec resume session flags toggle, color rejects",
+      flag [ "exec"; "resume"; "--ephemeral" ] "ephemeral"
+      && flag [ "exec"; "resume"; "--ignore-user-config" ]
+           "ignore_user_config"
+      && flag [ "exec"; "resume"; "--json" ] "json"
+      && not (flag [ "exec"; "resume" ] "ephemeral")
+      && is_error_with [ "exec"; "resume"; "--color"; "never" ]
+           "error: unexpected argument '--color' found" );
+    ( "exec fork session config disable model bind, missing \
+       wording",
+      pos [ "exec"; "fork"; "sess1"; "hi"; "-c"; "a=b";
+            "--disable"; "bar"; "-m"; "mod1" ]
+        "session_id"
+      = Some "sess1"
+      && all [ "exec"; "fork"; "sess1"; "-c"; "a=c" ]
+           "raw_overrides"
+         <> all [ "exec"; "fork"; "sess1"; "-c"; "a=b" ]
+              "raw_overrides"
+      && all [ "exec"; "fork"; "sess1"; "--disable"; "bar" ]
+           "disable"
+         = [ "bar" ]
+      && one [ "exec"; "fork"; "sess1"; "-m"; "mod2" ] "model"
+         <> one [ "exec"; "fork"; "sess1"; "-m"; "mod1" ] "model"
+      && is_error_with [ "exec"; "fork" ]
+           "error: the following required arguments were not \
+            provided:\n  <SESSION_ID>" );
+    ( "exec review config model uncommitted bind, sandbox \
+       approval reject",
+      all
+        [ "exec"; "review"; "-c"; "a=b"; "--uncommitted";
+          "-m"; "mod1" ]
+        "raw_overrides"
+      = [ "a=b" ]
+      && one [ "exec"; "review"; "-m"; "mod2" ] "model"
+         <> one [ "exec"; "review"; "-m"; "mod1" ] "model"
+      && flag [ "exec"; "review"; "--uncommitted" ] "uncommitted"
+      && is_error_with [ "exec"; "review"; "-s"; "read-only" ]
+           "error: unexpected argument '-s' found"
+      && is_error_with [ "exec"; "review"; "-a"; "never" ]
+           "error: unexpected argument '-a' found" );
+    ( "features global config positions bind, extra wording",
+      all [ "features"; "-c"; "a=b"; "list" ] "raw_overrides"
+      = [ "a=b" ]
+      && all [ "features"; "list"; "-c"; "a=c" ] "raw_overrides"
+         <> all [ "features"; "list"; "-c"; "a=b" ]
+              "raw_overrides"
+      && all [ "features"; "list"; "--enable"; "foo" ] "enable"
+         = [ "foo" ]
+      && is_error_with [ "features"; "list"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "features disable feature config bind, missing wording",
+      pos [ "features"; "disable"; "foo"; "-c"; "a=b" ] "feature"
+      = Some "foo"
+      && pos [ "features"; "disable"; "bar" ] "feature"
+         <> pos [ "features"; "disable"; "foo" ] "feature"
+      && all [ "features"; "disable"; "foo"; "-c"; "a=c" ]
+           "raw_overrides"
+         <> all [ "features"; "disable"; "foo"; "-c"; "a=b" ]
+              "raw_overrides"
+      && is_error_with [ "features"; "disable" ]
+           "error: the following required arguments were not \
+            provided:\n  <FEATURE>" );
+    ( "doctor config display flags bind, bogus wording",
+      all
+        [ "doctor"; "-c"; "a=b"; "--all"; "--no-color";
+          "--ascii"; "--json" ]
+        "raw_overrides"
+      = [ "a=b" ]
+      && flag [ "doctor"; "--all" ] "all"
+      && flag [ "doctor"; "--no-color" ] "no_color"
+      && flag [ "doctor"; "--ascii" ] "ascii"
+      && not (flag [ "doctor" ] "all")
+      && is_error_with [ "doctor"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "doctor hidden feedback probe path bind and change",
+      flag [ "doctor"; "--feedback" ] "feedback"
+      && one [ "doctor"; "--probe-filesystem-path"; "/tmp/a" ]
+           "probe_filesystem_path"
+         = Some "/tmp/a"
+      && one [ "doctor"; "--probe-filesystem-path"; "/tmp/b" ]
+           "probe_filesystem_path"
+         <> one [ "doctor"; "--probe-filesystem-path"; "/tmp/a" ]
+              "probe_filesystem_path" );
+    ( "debug global config models bundled, bogus wording",
+      all [ "debug"; "-c"; "a=b"; "models"; "--bundled" ]
+        "raw_overrides"
+      = [ "a=b" ]
+      && flag [ "debug"; "models"; "--bundled" ] "bundled"
+      && is_error_with [ "debug"; "bogus" ]
+           "error: unrecognized subcommand 'bogus'" );
+    ( "debug app server send message config bind, bogus \
+       wording",
+      pos
+        [ "debug"; "app-server"; "send-message-v2"; "hello";
+          "-c"; "a=b" ]
+        "user_message"
+      = Some "hello"
+      && pos [ "debug"; "app-server"; "send-message-v2"; "bye" ]
+           "user_message"
+         <> pos
+              [ "debug"; "app-server"; "send-message-v2";
+                "hello" ]
+              "user_message"
+      && is_error_with [ "debug"; "app-server"; "bogus" ]
+           "error: unrecognized subcommand 'bogus'" );
+    ( "sandbox permission config profile cd managed bind",
+      one
+        [ "sandbox"; "-P"; "prof"; "-p"; "cfg"; "-C"; "/tmp";
+          "--include-managed-config"; "-c"; "a=b"; "--"; "true" ]
+        "permissions_profile"
+      = Some "prof"
+      && one [ "sandbox"; "-P"; "other"; "--"; "true" ]
+           "permissions_profile"
+         <> one [ "sandbox"; "-P"; "prof"; "--"; "true" ]
+              "permissions_profile"
+      && one
+           [ "sandbox"; "-P"; "prof"; "-p"; "cfg2"; "--";
+             "true" ]
+           "config_profile"
+         <> one
+              [ "sandbox"; "-P"; "prof"; "-p"; "cfg"; "--";
+                "true" ]
+              "config_profile"
+      && flag
+           [ "sandbox"; "-P"; "prof"; "--include-managed-config";
+             "--"; "true" ]
+           "include_managed_config" );
+    ( "queue sandbox model profile config bind, bogus wording",
+      one
+        [ "queue"; "--thread"; "t1"; "--message"; "hi"; "-s";
+          "read-only"; "-m"; "mod1"; "-p"; "prof"; "-c"; "a=b" ]
+        "sandbox_mode"
+      = Some "read-only"
+      && one
+           [ "queue"; "--thread"; "t1"; "--message"; "hi"; "-s";
+             "workspace-write" ]
+           "sandbox_mode"
+         <> one
+              [ "queue"; "--thread"; "t1"; "--message"; "hi";
+                "-s"; "read-only" ]
+              "sandbox_mode"
+      && one
+           [ "queue"; "--thread"; "t1"; "--message"; "hi"; "-p";
+             "prof2" ]
+           "config_profile_v2"
+         <> one
+              [ "queue"; "--thread"; "t1"; "--message"; "hi";
+                "-p"; "prof" ]
+              "config_profile_v2"
+      && is_error_with
+           [ "queue"; "--thread"; "t1"; "--message"; "hi"; "-s";
+             "bogus" ]
+           "error: invalid value 'bogus' for '--sandbox \
+            <SANDBOX_MODE>'" );
+    ( "queue approval rejects, add-dir cd worktree image bind",
+      is_error_with
+        [ "queue"; "--thread"; "t1"; "--message"; "hi"; "-a";
+          "never" ]
+        "error: unexpected argument '-a' found"
+      && all
+           [ "queue"; "--thread"; "t1"; "--message"; "hi";
+             "--add-dir"; "/tmp/a"; "--add-dir"; "/tmp/b" ]
+           "add_dir"
+         = [ "/tmp/a"; "/tmp/b" ]
+      && one
+           [ "queue"; "--thread"; "t1"; "--message"; "hi"; "-C";
+             "/tmp/b" ]
+           "cwd"
+         <> one
+              [ "queue"; "--thread"; "t1"; "--message"; "hi";
+                "-C"; "/tmp/a" ]
+              "cwd"
+      && flag
+           [ "queue"; "--thread"; "t1"; "--message"; "hi";
+             "--worktree" ]
+           "worktree"
+      && all
+           [ "queue"; "--thread"; "t1"; "--message"; "hi"; "-i";
+             "a.png" ]
+           "images"
+         = [ "a.png" ] );
+    ( "login global config status positions, credential \
+       rejects on status",
+      all [ "login"; "-c"; "a=b"; "--enable"; "foo"; "status" ]
+        "raw_overrides"
+      = [ "a=b" ]
+      && all [ "login"; "status"; "-c"; "a=c" ] "raw_overrides"
+         <> all [ "login"; "status"; "-c"; "a=b" ]
+              "raw_overrides"
+      && is_error_with [ "login"; "status"; "--with-api-key" ]
+           "error: unexpected argument '--with-api-key' found" );
+    ( "login credential flags combine and toggle",
+      flag [ "login"; "--with-api-key"; "--device-auth" ]
+        "with_api_key"
+      && flag [ "login"; "--with-api-key"; "--device-auth" ]
+           "use_device_code"
+      && flag [ "login"; "--with-access-token" ]
+           "with_access_token"
+      && not (flag [ "login" ] "with_api_key") );
+    ( "mcp global config positions bind and change",
+      all [ "mcp"; "-c"; "a=b"; "list"; "--json" ]
+        "raw_overrides"
+      = [ "a=b" ]
+      && all [ "mcp"; "list"; "-c"; "a=c" ] "raw_overrides"
+         <> all [ "mcp"; "list"; "-c"; "a=b" ] "raw_overrides" );
+    ( "plugin global config positions bind and change",
+      all [ "plugin"; "-c"; "a=b"; "list" ] "raw_overrides"
+      = [ "a=b" ]
+      && all [ "plugin"; "list"; "-c"; "a=c" ] "raw_overrides"
+         <> all [ "plugin"; "list"; "-c"; "a=b" ]
+              "raw_overrides" );
+    ( "app server daemon global config positions bind",
+      all [ "app-server"; "daemon"; "-c"; "a=b"; "version" ]
+        "raw_overrides"
+      = [ "a=b" ]
+      && all [ "app-server"; "daemon"; "version"; "-c"; "a=c" ]
+           "raw_overrides"
+         <> all [ "app-server"; "daemon"; "version"; "-c"; "a=b" ]
+              "raw_overrides" );
+    ( "remote control global config stop json bind",
+      all [ "remote-control"; "-c"; "a=b"; "stop"; "--json" ]
+        "raw_overrides"
+      = [ "a=b" ]
+      && all [ "remote-control"; "-c"; "a=c"; "stop" ]
+           "raw_overrides"
+         <> all [ "remote-control"; "-c"; "a=b"; "stop" ]
+              "raw_overrides"
+      && flag [ "remote-control"; "stop"; "--json" ] "json" );
+    ( "archive delete config sandbox force bind, approval \
+       rejects",
+      all [ "archive"; "sess1"; "-c"; "a=b" ] "raw_overrides"
+      = [ "a=b" ]
+      && one [ "delete"; "sess1"; "--force"; "-s"; "read-only" ]
+           "sandbox_mode"
+         = Some "read-only"
+      && flag [ "delete"; "sess1"; "--force" ] "force"
+      && not (flag [ "delete"; "sess1" ] "force")
+      && is_error_with [ "archive"; "sess1"; "-a"; "never" ]
+           "error: unexpected argument '-a' found"
+      && is_error_with [ "delete" ]
+           "error: the following required arguments were not \
+            provided:\n  <SESSION>" );
+    ( "exec resume image and fork model missing wording",
+      is_error_with [ "exec"; "resume"; "--image" ]
+        "error: a value is required for '--image <FILE>' but \
+         none was supplied"
+      && is_error_with [ "exec"; "fork"; "sess1"; "--model" ]
+           "error: a value is required for '--model <MODEL>' \
+            but none was supplied" );
 
   ]

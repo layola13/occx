@@ -10374,3 +10374,137 @@ live-test surface); helper keyword data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 74: live-test helper-body arithmetic/residual glyph surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-73 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand,
+exclamation, angle-bracket, sigil, underscore,
+self/Self, mut, path-separator, dot, comma,
+paren-group, brace-group and keyword surfaces, but no
+round registered the arithmetic and residual glyphs
+the 141 helper fns themselves spell as one spine:
+round 40 entered Add/Subtract/Multiply/Deref/
+Unary_minus as value-operator semantics and counted
+the star/plus tokens only outside its taxonomy, and
+the slash, percent, caret, tilde, dollar, backslash,
+backtick, tick, shift, arrow and compound-assignment
+glyphs were never registered at all, present or
+absent.  This round transcribes that surface 1:1 per
+helper, in body order, over all 67 live-test .rs
+files (string/comment/raw-string aware, nested fn
+interior excluded from its parent and counted in its
+own row, closure bodies included, attribute spans and
+signatures excluded; fn census reconciles exactly
+565 = 424 cases + 141 helpers, row set and order
+equal the round-20 Helper_fn set and the round-73
+rows with async agreement; extractor validated
+against known totals let 588, if 196, else 88, await
+191, mut 123, self 57, Self 10, 79 standalone
+underscores, ? 580, == 126 and the round-73 keyword
+depth distribution, all reproduced exactly): 57
+entries in 15 helpers, the other 126 spelling no
+arithmetic/residual glyph in-body.  Async-led: 9 of
+55 async helpers carry 46 entries against 6 of 86
+sync carrying 11.  Domains integration 47/11, exec
+8/3, doctor 0/0, support 2/1; 39 files define
+helpers, 10 carry entries; max 22 in daemon_startup,
+then 12 in worktree_start_and_fork -- the two hold
+34 of the 57.  Deepened in
+codex_cli_live_test_helper_glyph_surface (694 lines,
+typed kind/domain variants, wired into
+codex_cli_parse and the cli selftest goldens).  The
+kind is the glyph itself, the subject the next
+significant token (head name or punctuation class;
+number for a numeric seat), the detail
+prev:<previous significant token class>, the int the
+brace depth of the glyph inside the helper body.  The
+registered spine: Star_glyph 31 in 8 (deref subject
+ready 7, input 4, path 3; multiply subject number 2
+with prev:number 2; pointer-type subject const 2 and
+mut 2, every one prev:word:as -- 25 + 2 + 4 = 31,
+reconciling round 40's star census term for term),
+Shr_glyph 12 in 5 (every one a generic closing,
+never a shift: prev:word:_ 12, subject open-paren 9
+and gt 3; the > glyphs reconcile as 44 single + 5
+>= + 54 fat-arrow + 24 in the 12 >> seats = 127),
+Char_tick 7 in 5 (every one prev:open-paren, a char
+or byte-char argument seat; no lifetime tick and no
+raw identifier anywhere in a helper body),
+Minus_glyph 4 in 2 (subject number always: prev:colon
+3 json! JSON-RPC error codes, one Subtract; no arrow
+seat), Plus_glyph 3 in 2 at depth 0 (two now +
+from_secs deadline constructions and the dyn
+AsyncRead + Unpin trait bound).  Absent in-body,
+registered: slash, percent, caret, tilde, dollar,
+backslash and backtick spell zero times outside
+strings/comments across all 141 helper bodies, as do
+the arrow, the left-shift and every compound
+assignment (+= -= *= /= %= &= |= ^= <<= >>=); no
+division, remainder, bitwise or compound-assignment
+operator anywhere, matching round 40's absence
+census.  22 distinct subjects, 16 distinct details
+(prev:open-paren 14, prev:word:_ 12).  Glyph depth
+0/1/2/3/4/5/8 as 13/12/6/7/7/11/1, none at 6/7.
+Kinds per helper: 126 none, 10 one, 3 two, 2 three.
+With rounds 54-73 every ASCII punctuation glyph now
+has a registered helper-body spine, present or
+absent.  Parameter differential probes added to
+codex_cli_sandbox_argument_probes (22 probes),
+oracle-probed against 0.164.0-alpha.9 (help-tail
+parse checks, required-argument wording probed bare
+where parse fails before execution, no inference):
+exec resume -c/--enable/-m/-i/--last bind and change
+with -s/-a rejection wording, session flags
+--ephemeral/--ignore-user-config/--json toggle with
+--color rejection; exec fork session/-c/--disable/-m
+bind with missing-SESSION_ID wording; exec review
+-c/-m/--uncommitted bind with -s/-a rejection;
+features global -c before and after list, list
+--enable, extra-argument wording, disable
+feature/-c bind with missing-FEATURE wording; doctor
+-c/--all/--no-color/--ascii/--json and hidden
+--feedback/--probe-filesystem-path bind with bogus
+wording; debug global -c before models --bundled and
+bogus wording, debug app-server send-message-v2
+message/-c bind with bogus wording; sandbox
+-P/-p/-C/--include-managed-config/-c bind and change
+(parse acceptance oracle-probed to the downstream
+permissions error, past clap); queue -s/-m/-p/-c bind
+and change with -s bogus possible-values wording,
+-a rejection, --add-dir appends, -C/--worktree/-i
+bind; login global -c/--enable before status and -c
+after status, credential flags combine, status
+rejects --with-api-key; mcp/plugin global -c before
+and after list bind and change; app-server daemon
+-c before and after version; remote-control -c stop
+--json; archive/delete -c/-s/--force bind with -a
+rejection and missing-SESSION wording; exec resume
+--image and exec fork --model missing-value wording.
+No true production deviation found this round.
+Version drift registered, not defects: oracle
+rejects doctor --network-only and queue --resume,
+both present in upstream source 52baeae and
+therefore occx; no probe pins the oracle rejection.
+Remaining untranscribed cli surface: none known;
+live replay of the 424 stays with the differential
+loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper glyph data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.

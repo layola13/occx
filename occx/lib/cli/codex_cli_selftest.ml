@@ -3595,6 +3595,11 @@ let () =
     (Live_test_helper_keyword_surface
      .live_helper_keyword_goldens_check ());
   List.iter
+    (fun (name, ok) ->
+      check ("live test helper glyph surface: " ^ name) ok)
+    (Live_test_helper_glyph_surface
+     .live_helper_glyph_goldens_check ());
+  List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
