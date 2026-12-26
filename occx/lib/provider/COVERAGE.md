@@ -9782,3 +9782,54 @@ text, and u64 values above the OCaml int64 range saturate
 (registered, not silently claimed). Overlap registered only:
 the census workload copies of the exchange field lists;
 nothing replaced. ococ overlap unchanged.
+
+## Completeness deepening round 84: responses proxy token wire strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_responses_proxy_token_wire_strictness_execution_semantics
+614) executes the responses-api-proxy token wire serde
+strictness surface earlier rounds left fail-open —
+github_oidc.rs GithubResponse (required value) and auth.rs
+ExchangeResponse (required access_token/token_type/
+issued_token_type/expires_in u64/expires_at u64) through
+read_response (success status only, 64KiB body bound, error
+body unexposed), plus the exchange journey (token_type
+case-folded bearer, exact issued URN, 3600s lifetime cap,
+RFC6750 bearer alphabet, checked_add expires_at against the
+relative TTL, skew renewal, cached header). 145 registry
+entries. Production deviations fixed in Codex_responses_proxy:
+duplicated known fields resolved last-wins through J.get, so
+a duplicated value/access_token picked the later token, a
+token_type basic-then-bearer flip passed, and a duplicated
+expires_in extended the lifetime (now any duplicated known
+field, escaped spelling included, fails the decode);
+expires_in/expires_at read through OCaml int64 spelling, so
+above-int64 values read as invalid instead of the upstream
+lifetime/expired arms and a huge expires_at float-capped into
+a live deadline (now Value::as_u64, -0 is zero, above-u64
+fails, the lifetime compare is unsigned, and expires_at
+beyond the system-time range is the expired arm). The census
+proxy/secrets copy was strict in the opposite direction (any
+duplicate including unknown was fatal, -0 and above-int64
+u64 spellings failed) and now agrees. Upstream leniency
+preserved: unknown fields duplicated or not are ignored,
+empty GitHub value decodes (the subject bound rejects it
+later), token_type case folds. DEMO web_search/default tool
+supply and the permissions bridge untouched. Missing remains
+0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider84 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r84
+(provider selftest target) passes; codex_provider_selftest
+726 ok lines, all self-checks passed (1 new: responses proxy
+token wire strictness github/exchange/expiry/journey/copy).
+Remaining shallow surface: 0 registered functions run through
+the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; decode failure wording
+stays the local invalid-token-response wording instead of
+the upstream serde error text, and the expires_at
+system-time bound is registered at the int64-seconds edge
+rather than the platform SystemTime edge (registered, not
+silently claimed). Overlap registered only: the census
+proxy/secrets copy of the github/exchange decodes; nothing
+replaced. ococ overlap unchanged.

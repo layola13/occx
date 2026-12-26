@@ -260,6 +260,27 @@ let github_oidc_from_stdin ~request_url ~audience =
       | Ok request_auth -> Ok { request_url = url; request_auth }
       | Error e -> Error e)
 
+(* Serde struct decode strictness (GithubResponse /
+   ExchangeResponse derives): a duplicated known field is a
+   decode failure (escaped spelling included, since the JSON
+   parser already unescaped keys), unknown fields duplicated
+   or not are ignored, and u64 fields read through
+   Number::as_u64 ("-0" is zero, fractions/exponents/negatives
+   and above-u64 fail).  Treating a duplicate as absent is
+   safe here because every known field is required. *)
+let strict_get name = function
+  | J.Obj fields -> (
+      match List.filter (fun (key, _) -> key = name) fields with
+      | [ (_, value) ] -> Some value
+      | _ -> None)
+  | _ -> None
+
+let strict_string name json =
+  match strict_get name json with Some (J.Str value) -> Some value | _ -> None
+
+let strict_u64 name json =
+  match strict_get name json with Some value -> J.as_u64 value | None -> None
+
 (* read_response (auth.rs): bounded, no error body exposure *)
 let read_token_response ~source resp =
   if resp.T.status < 200 || resp.T.status >= 300 then
@@ -287,7 +308,7 @@ let github_subject_token ~send oidc =
       match read_token_response ~source:"GitHub OIDC" resp with
       | Error e -> Error e
       | Ok j -> (
-          match J.get_string "value" j with
+          match strict_string "value" j with
           | Some value -> Ok value
           | None -> Error "GitHub OIDC returned an invalid token response"))
 
@@ -333,7 +354,7 @@ let bearer_header token =
               || (c >= '0' && c <= '9')
               || String.contains "-._~+/=" c)
             token)
-  then Error "invalid workload identity bearer <redacted>"
+  then Error "invalid workload identity bearer token"
   else Ok (auth_header_prefix ^ token)
 
 let federated_exchange ~send ~subject_token state =
@@ -374,11 +395,11 @@ let federated_exchange ~send ~subject_token state =
                | Error e -> Error e
                | Ok exchange -> (
                    match
-                     ( J.get_string "access_token" exchange,
-                       J.get_string "token_type" exchange,
-                       J.get_string "issued_token_type" exchange,
-                       J.get_int64 "expires_in" exchange,
-                       J.get_int64 "expires_at" exchange )
+                     ( strict_string "access_token" exchange,
+                       strict_string "token_type" exchange,
+                       strict_string "issued_token_type" exchange,
+                       strict_u64 "expires_in" exchange,
+                       strict_u64 "expires_at" exchange )
                    with
                    | ( Some access_token, Some token_type, Some issued,
                        Some expires_in, Some expires_at ) ->
@@ -389,12 +410,29 @@ let federated_exchange ~send ~subject_token state =
                        then
                          Error
                            "OpenAI returned an unsupported workload identity token type"
-                       else if expires_in > max_federated_token_lifetime_seconds
+                       else if
+                         Int64.unsigned_compare expires_in
+                           max_federated_token_lifetime_seconds
+                         > 0
                        then Error "OpenAI returned an invalid token lifetime"
                        else
                          (match bearer_header access_token with
                           | Error e -> Error e
                           | Ok header_value ->
+                              (* UNIX_EPOCH.checked_add(Duration):
+                                 an expires_at beyond the system
+                                 time range is the expired arm,
+                                 never a far-future deadline the
+                                 relative TTL then caps. *)
+                              if
+                                Int64.unsigned_compare expires_at
+                                  Int64.max_int
+                                > 0
+                              then
+                                Error
+                                  "OpenAI returned an expired workload \
+                                   identity token"
+                              else
                               let now = Unix.gettimeofday () in
                               let remaining_absolute =
                                 Int64.to_float expires_at -. now

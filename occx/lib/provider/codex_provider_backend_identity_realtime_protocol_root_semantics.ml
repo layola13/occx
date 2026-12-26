@@ -1470,7 +1470,7 @@ let validate_github_request_token token =
       then ok := false)
     token;
   if token = "" || String.length token > max_token_bytes || not !ok then
-    Error "invalid workload identity bearer <redacted>"
+    Error "invalid workload identity bearer token"
   else Ok (String.length token)
 
 (* GithubOidc::from_stdin: URL parse without echoing it, HTTPS

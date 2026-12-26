@@ -18990,6 +18990,28 @@ let () =
       | Error _ -> false)
      && X.production_agrees () && X.registry_count = 186);
 
+  check "r84 responses proxy token wire strictness execution"
+    (let module X =
+       P.Codex_provider_responses_proxy_token_wire_strictness_execution_semantics
+     in
+     let module RP = P.Codex_responses_proxy in
+     let module T = P.Codex_transport in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     (match
+        RP.github_subject_token
+          ~send:(fun _ ->
+            Ok
+              { T.status = 200; headers = [];
+                body = "{\"value\":\"a\",\"value\":\"b\"}" })
+          { RP.request_url = "https://token.actions.example/oidc";
+            request_auth = "Bearer request-token" }
+      with
+      | Error _ -> true
+      | Ok _ -> false)
+     && X.production_agrees () && X.registry_count = 145);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

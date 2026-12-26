@@ -267,7 +267,8 @@
   codex_provider_jwt_claims_wire_strictness_execution_semantics
   codex_provider_guardian_assessment_wire_strictness_execution_semantics
   codex_provider_remote_control_wire_strictness_execution_semantics
-  codex_provider_workload_identity_wire_strictness_execution_semantics))
+  codex_provider_workload_identity_wire_strictness_execution_semantics
+  codex_provider_responses_proxy_token_wire_strictness_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

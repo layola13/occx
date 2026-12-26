@@ -81,15 +81,15 @@ let codex_provider_proxy_secrets_execution_registry_count = registry_count
 
 (* ---------- strict JSON helpers (serde struct decode) ---------- *)
 
-let strict_fields json =
+(* Serde struct decode: duplicated known fields fail, unknown
+   fields duplicated or not are ignored. *)
+let strict_fields known json =
   match json with
   | J.Obj fields ->
-      let rec duplicates seen = function
-        | [] -> false
-        | (name, _) :: rest ->
-            List.mem name seen || duplicates (name :: seen) rest
+      let duplicated name =
+        List.length (List.filter (fun (key, _) -> key = name) fields) > 1
       in
-      if duplicates [] fields then None else Some fields
+      if List.exists duplicated known then None else Some fields
   | _ -> None
 
 let strict_string fields name =
@@ -97,16 +97,13 @@ let strict_string fields name =
   | Some (J.Str value) -> Some value
   | _ -> None
 
-(* serde u64: non-negative integer literal only. *)
+(* serde u64 via Number::as_u64: "-0" is zero, fractions,
+   exponents, negatives and above-u64 fail; the full u64 range
+   rides in int64 bit patterns. *)
 let strict_u64 fields name =
   match List.assoc_opt name fields with
-  | Some (J.Num raw) ->
-      let digits =
-        raw <> ""
-        && String.for_all (fun c -> c >= '0' && c <= '9') raw
-      in
-      if digits then Int64.of_string_opt raw else None
-  | _ -> None
+  | Some value -> J.as_u64 value
+  | None -> None
 
 (* ---------- read_api_key.rs ---------- *)
 
@@ -139,7 +136,7 @@ let bearer_token_alphabet_ok token =
 
 let bearer_header token =
   if bearer_token_alphabet_ok token then Ok (auth_header_prefix ^ token)
-  else Error "invalid workload identity bearer <redacted>"
+  else Error "invalid workload identity bearer token"
 
 (* read_auth_header_with: bounded line reader.  Reads until a
    newline, EOF, or a full buffer; a full buffer without
@@ -236,7 +233,7 @@ let github_subject_token ~send oidc =
       match read_token_response ~source:"GitHub OIDC" resp with
       | Error _ as error -> error
       | Ok json -> (
-          match strict_fields json with
+          match strict_fields [ "value" ] json with
           | Some fields -> (
               match strict_string fields "value" with
               | Some value -> Ok value
@@ -344,7 +341,12 @@ let federated_exchange ~now ~send ~subject_token state =
               | Error _ as error -> error
               | Ok json -> (
                   let decoded =
-                    match strict_fields json with
+                    match
+                      strict_fields
+                        [ "access_token"; "token_type";
+                          "issued_token_type"; "expires_in"; "expires_at" ]
+                        json
+                    with
                     | Some fields -> (
                         match
                           ( strict_string fields "access_token",
@@ -370,12 +372,22 @@ let federated_exchange ~now ~send ~subject_token state =
                       then
                         Error
                           "OpenAI returned an unsupported workload identity token type"
-                      else if expires_in > 3600L then
+                      else if
+                        Int64.unsigned_compare expires_in 3600L > 0
+                      then
                         Error "OpenAI returned an invalid token lifetime"
                       else
                         match bearer_header access_token with
                         | Error _ as error -> error
                         | Ok header_value ->
+                            if
+                              Int64.unsigned_compare expires_at
+                                Int64.max_int
+                              > 0
+                            then
+                              Error
+                                "OpenAI returned an expired workload identity token"
+                            else
                             let current = now () in
                             let remaining_absolute =
                               Int64.to_float expires_at -. current
