@@ -294,7 +294,8 @@ let parse_auth_dot_json j =
       | None ->
           let* openai_api_key =
             match List.assoc_opt "OPENAI_API_KEY" fields with
-            | None -> Error "missing field `OPENAI_API_KEY`"
+            (* Option field: serde treats a missing key as None *)
+            | None -> Ok None
             | Some J.Null -> Ok None
             | Some (J.Str s) -> Ok (Some s)
             | Some _ -> Error "invalid type for field `OPENAI_API_KEY`"
@@ -1125,12 +1126,7 @@ let file_write backend json =
 (* --- DirectKeyringAuthStorage --- *)
 
 let keyring_error context error =
-  let kind =
-    match K.classify error with
-    | K.Would_block -> "WouldBlock"
-    | K.Not_connected -> "NotConnected"
-    | K.Other_kind -> "Other"
-  in
+  let kind = K.credential_store_error_kind_name error in
   {
     kind;
     message = context ^ ": " ^ K.credential_store_error_to_string error;

@@ -132,6 +132,7 @@ let exchange wire =
       W.closed = None;
       W.close_reason = "";
       W.close_sent = false;
+      W.tcp_nodelay = false;
     }
   in
   write_all peer_fd wire;
@@ -330,6 +331,7 @@ let production_agrees () =
           W.closed = None;
           W.close_reason = "";
           W.close_sent = false;
+          W.tcp_nodelay = false;
         }
       in
       W.send_text conn (String.make 126 'y');
@@ -378,6 +380,7 @@ let production_agrees () =
           W.closed = None;
           W.close_reason = "";
           W.close_sent = false;
+          W.tcp_nodelay = false;
         }
       in
       Unix.close peer_fd;

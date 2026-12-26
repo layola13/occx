@@ -1396,3 +1396,97 @@ Selftest: dune build -j 2 green; full provider selftest
 unit surface round fourteen registry check; the only
 previously passing checks that flipped were the r67/r80
 pins encoding R45/R48, corrected to upstream semantics.
+
+## Round fifteen expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 652 -> 698 (+46 new
+cases pinned: 30 in codex_provider_storage_unit_surface.ml,
+registry_count 30, and 16 in
+codex_provider_websocket_unit_surface.ml, registry_count 16,
+plus 2 extra permanent negative probes not counted in the
+registry). Remaining unregistered: 556, same exclusion
+classes as round fourteen. No cross-track sums.
+
+Cluster: the login credential-storage remainder
+(storage_policy_tests 9 of 10, storage_tests keyring/secrets
+remainder 7, storage_error_tests 3, storage_commit_tests 5,
+saved_sessions_tests 6) and the websocket-client crate (16 of
+18). Lion four-class split: pure semantic 8, mock IO 38
+(mock keyring with one-shot typed errors, temp homes, forked
+lock holders, loopback echo websocket server, CONNECT proxy
+tunnel, openssl s_server TLS termination with synthetic
+certificates), blocked 3 (the storage metrics OTel subprocess
+aggregation case and the two websocket subprocess wrapper
+cases; their in-process scenario arms are pinned, exact
+metric aggregation and subprocess env isolation are not
+claimed, and they stay in the remaining count),
+implementation detail 3 arms (serde JSON line/column exact
+spelling, secrets io-kind collapse to Other, TLS-socket
+nodelay inside the openssl helper; credential redaction,
+cause display, plain routed TCP nodelay and the connector
+nodelay flag are pinned).
+
+True-difference roots found and fixed in production
+(fail-open first: credential storage and routing):
+
+- R49 keyring platform-failure kind/cause loss: platform
+  secure-storage failures collapsed to a generic error,
+  losing the typed io kind and cause. A Platform_failure
+  variant now carries both; display is the upstream
+  platform secure storage failure wording with the cause.
+- R50 secrets cause-chain loss: passphrase load errors
+  discarded the underlying keyring cause; the cause is now
+  appended, matching the anyhow context-chain rendering, so
+  secure-storage errors display the cause without ever
+  showing a credential value.
+- R51 missing OPENAI_API_KEY rejected: the auth document
+  decoder required the field, but serde treats a missing
+  Option field as None; saved-session documents carrying
+  only tokens now decode.
+- R52 websocket connector/dialer missing: the connector
+  layer did not exist in production. Added loopback-direct
+  resolution filtering with the upstream refusal wording,
+  proxy endpoint parsing (https default port 443, explicit
+  port preserved, invalid input redacted, socks refused),
+  happy-eyeballs TCP connect with family interleaving,
+  routed TCP nodelay, TLS modes (explicit Codex TLS,
+  rustls CA file, tungstenite default ignoring custom-CA
+  env) with native trust selection threaded through the
+  openssl channel, routing-affinity cookie capture/replay
+  scoped to the same secure ChatGPT origin and endpoint
+  path with unrelated cookies preserved, factory cookie
+  injection only without an explicit Cookie header, cookie
+  storage on HTTP-error handshakes, and network-policy
+  revocation enforced in both directions with reader wake.
+  TransportDefault now resolves the proxy environment with
+  NO_PROXY bypass like the tungstenite default dialer.
+- R53 last_refresh fractional truncation: the RFC 3339
+  serializer dropped fractional seconds, so a refreshed
+  credential document did not round-trip equal. It now
+  emits chrono AutoSi fractional groups; the encoding
+  strictness pin that encoded the truncation was corrected.
+
+Negative probes permanent in the same checks: Auto load
+falls back only on empty/erroring keyring while
+load_account_grant fails closed, compare-and-save never
+promotes a fallback over an unread keyring, a recovered
+keyring newer generation is never overwritten by a fallback
+refresh, an absent fallback never selects a plaintext
+destination, stale and logout commits reject, reauth aborts
+on keyring read failure, malformed credentials recover only
+on explicit sign-in, non-loopback websocket destinations
+reject, loopback-direct bypasses proxy env (extra), and the
+routing-affinity pin never crosses endpoint or scheme
+(extra). Wiring: every probe drives production entries
+(committed storage load/save/delete/compare-and-save/
+edit-sessions/sessions, persist_tokens, the secrets backend
+over a mock keyring, and the websocket connector connect
+paths over real loopback sockets), not local models.
+Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+756 ok checks, all self-checks passed, including the two
+new unit surface round fifteen registry checks; the only
+previously passing check that flipped was the encoding
+strictness pin encoding R53, corrected to upstream
+semantics.

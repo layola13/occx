@@ -20,6 +20,10 @@ type credential_store_error =
   | Too_long
   | Locked
   | Unavailable
+  (* KeyringError::PlatformFailure carrying an io::Error: the
+     typed kind survives classification (error_kind.rs walks
+     the source chain), the cause renders in Display/Debug. *)
+  | Platform_failure of string * string
   | Other of string
 
 let credential_store_error_to_string = function
@@ -29,16 +33,38 @@ let credential_store_error_to_string = function
   | Too_long -> "The credential value is too long for secure storage"
   | Locked -> "The secret service collection is locked"
   | Unavailable -> "Secure storage is unavailable"
+  | Platform_failure (_, cause) ->
+      "Platform secure storage failure: " ^ cause
   | Other msg -> msg
 
 (* error_kind.rs classify: Locked -> WouldBlock,
-   Unavailable -> NotConnected, else Other. *)
-type io_error_kind = Would_block | Not_connected | Other_kind
+   Unavailable -> NotConnected, a platform failure carrying an
+   io::Error keeps that error's kind, else Other. *)
+type io_error_kind =
+  | Would_block
+  | Not_connected
+  | Permission_denied_kind
+  | Other_kind
 
 let classify = function
   | Locked -> Would_block
   | Unavailable -> Not_connected
+  | Platform_failure ("PermissionDenied", _) -> Permission_denied_kind
+  | Platform_failure ("NotConnected", _) -> Not_connected
+  | Platform_failure ("WouldBlock", _) -> Would_block
   | _ -> Other_kind
+
+(* io::ErrorKind spelling of the classified error, for callers
+   building an io error from a credential-store failure. *)
+let credential_store_error_kind_name error =
+  match error with
+  | Platform_failure (kind, _) -> kind
+  | _ -> (
+      match classify error with
+      | Would_block -> "WouldBlock"
+      | Not_connected -> "NotConnected"
+      | Permission_denied_kind -> "PermissionDenied"
+      | Other_kind -> "Other")
 
 (* failure_reason telemetry strings, verbatim. *)
 let failure_reason = function

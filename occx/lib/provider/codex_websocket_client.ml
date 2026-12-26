@@ -26,6 +26,7 @@ module H = Codex_http_client
 module N = Codex_native_http
 module F = Codex_engine_capability_frames
 module U = Codex_encoding_utilities
+module NP = Codex_provider_http_proxy_policy_execution_semantics
 
 type conn = {
   channel : N.channel;
@@ -33,6 +34,7 @@ type conn = {
   mutable closed : int option;
   mutable close_reason : string;
   mutable close_sent : bool;
+  mutable tcp_nodelay : bool;
 }
 
 type message =
@@ -51,35 +53,257 @@ type route =
   | Https_proxy of H.url_parts
   | Unsupported_proxy
 
-let route_of url (u : H.url_parts) =
-  match H.resolve_proxy_route H.Respect_system_proxy url with
-  | H.Direct | H.Transport_default -> Some Direct
-  | H.Proxy { url = proxy_url; no_proxy } -> (
-      let bypassed =
-        match no_proxy with
-        | Some no_proxy ->
-            Codex_platform_proxy.no_proxy_matches_origin no_proxy
-              {
-                Codex_platform_proxy.scheme = u.H.scheme;
-                host = Option.value u.H.host ~default:"";
-                port =
-                  Option.value u.H.port
-                    ~default:(if u.H.scheme = "wss" then 443 else 80);
-              }
-        | None -> false
+let route_of_proxy (u : H.url_parts) proxy_url no_proxy =
+  let bypassed =
+    match no_proxy with
+    | Some no_proxy ->
+        Codex_platform_proxy.no_proxy_matches_origin no_proxy
+          {
+            Codex_platform_proxy.scheme = u.H.scheme;
+            host = Option.value u.H.host ~default:"";
+            port =
+              Option.value u.H.port
+                ~default:(if u.H.scheme = "wss" then 443 else 80);
+          }
+    | None -> false
+  in
+  if bypassed then Some Direct
+  else
+    match H.parse_url proxy_url with
+    | Some ({ H.scheme = "http"; host = Some _; _ } as proxy) ->
+        Some (Http_proxy proxy)
+    | Some ({ H.scheme = "https"; host = Some _; _ } as proxy) ->
+        Some (Https_proxy proxy)
+    | Some { H.scheme = "socks4" | "socks5" | "socks5h"; host = Some _; _ } ->
+        Some Unsupported_proxy
+    | Some { H.scheme = "socks"; host = Some _; _ } -> Some Direct
+    | _ -> None
+
+let route_of_resolved (u : H.url_parts) resolved =
+  match resolved with
+  | H.Direct -> Some Direct
+  | H.Transport_default ->
+      (* tungstenite's default dialer resolves the proxy
+         environment itself (dialer.rs TransportDefault arm) *)
+      let url =
+        Printf.sprintf "%s://%s" u.H.scheme
+          (Option.value u.H.host ~default:"")
       in
-      if bypassed then Some Direct
-      else
-        match H.parse_url proxy_url with
-        | Some ({ H.scheme = "http"; host = Some _; _ } as proxy) ->
-            Some (Http_proxy proxy)
-        | Some ({ H.scheme = "https"; host = Some _; _ } as proxy) ->
-            Some (Https_proxy proxy)
-        | Some
-            { H.scheme = "socks4" | "socks5" | "socks5h"; host = Some _; _ } ->
-            Some Unsupported_proxy
-        | Some { H.scheme = "socks"; host = Some _; _ } -> Some Direct
-        | _ -> None)
+      (match
+         H.resolve_env_proxy_route Sys.getenv_opt
+           (H.env_proxy_kind_of_url url)
+       with
+      | H.Direct | H.Transport_default -> Some Direct
+      | H.Proxy { url = proxy_url; no_proxy } ->
+          route_of_proxy u proxy_url no_proxy)
+  | H.Proxy { url = proxy_url; no_proxy } ->
+      route_of_proxy u proxy_url no_proxy
+
+let route_of url (u : H.url_parts) =
+  route_of_resolved u (H.resolve_proxy_route H.Respect_system_proxy url)
+
+(* ---------- dialer.rs: loopback, proxy endpoint, TCP ---------- *)
+
+(* is_loopback_destination: localhost (ASCII case-insensitive)
+   or a loopback IP literal; a missing host never qualifies. *)
+let is_loopback_destination url =
+  match H.parse_url url with
+  | Some { H.host = Some host; _ } -> H.is_loopback_host host
+  | _ -> false
+
+let sockaddr_is_loopback = function
+  | Unix.ADDR_INET (addr, _) ->
+      let text = Unix.string_of_inet_addr addr in
+      text = "::1"
+      || (String.length text > 4 && String.sub text 0 4 = "127.")
+  | Unix.ADDR_UNIX _ -> false
+
+(* loopback_addresses: drop non-loopback resolutions; none left
+   is PermissionDenied, never a silent remote dial. *)
+let loopback_addresses addresses =
+  match List.filter sockaddr_is_loopback addresses with
+  | [] ->
+      Error
+        ( "PermissionDenied",
+          "direct WebSocket connections must resolve to a loopback address" )
+  | loopback -> Ok loopback
+
+type proxy_endpoint = {
+  proxy_scheme : string;
+  proxy_host : string;
+  proxy_port : int;
+  proxy_tls : bool;
+  proxy_auth : (string * string option) option;
+}
+
+(* ProxyEndpoint::parse: an https proxy keeps its TLS arm and
+   its 443 default (or explicit port) while the CONNECT config
+   is spelled http; invalid input is redacted, socks schemes
+   keep their unsupported classification. *)
+let proxy_endpoint_parse url =
+  match H.parse_url url with
+  | Some ({ H.host = Some host; _ } as u) when host <> "" -> (
+      let auth =
+        if u.H.username = "" then None
+        else Some (u.H.username, u.H.password)
+      in
+      match u.H.scheme with
+      | "https" ->
+          Ok
+            {
+              proxy_scheme = "http";
+              proxy_host = host;
+              proxy_port = Option.value u.H.port ~default:443;
+              proxy_tls = true;
+              proxy_auth = auth;
+            }
+      | "http" ->
+          Ok
+            {
+              proxy_scheme = "http";
+              proxy_host = host;
+              proxy_port = Option.value u.H.port ~default:80;
+              proxy_tls = false;
+              proxy_auth = auth;
+            }
+      | "socks4" | "socks5" | "socks5h" | "socks" ->
+          Error "unsupported proxy scheme"
+      | _ -> Error "invalid proxy config: <redacted>")
+  | _ -> Error "invalid proxy config: <redacted>"
+
+let happy_eyeballs_delay_seconds = 0.25
+
+(* connect_happy_eyeballs: the first address starts at once,
+   alternate-family addresses are interleaved ahead of the
+   preferred family, and each further attempt starts after the
+   stagger delay or immediately on failure.  The first success
+   wins; losing sockets are closed. *)
+let connect_happy_eyeballs ?(delay = happy_eyeballs_delay_seconds)
+    ?(close = fun fd -> try Unix.close fd with Unix.Unix_error _ -> ())
+    addresses connect =
+  match addresses with
+  | [] -> Error "could not resolve to any address"
+  | first :: rest ->
+      let is_ipv4 = function
+        | Unix.ADDR_INET (addr, _) ->
+            not (String.contains (Unix.string_of_inet_addr addr) ':')
+        | Unix.ADDR_UNIX _ -> true
+      in
+      let first_ipv4 = is_ipv4 first in
+      let preferred, alternate =
+        List.partition (fun a -> is_ipv4 a = first_ipv4) rest
+      in
+      let rec interleave alt pref acc =
+        match (alt, pref) with
+        | [], [] -> List.rev acc
+        | a :: alt, [] -> interleave alt [] (a :: acc)
+        | [], p :: pref -> interleave [] pref (p :: acc)
+        | a :: alt, p :: pref -> interleave alt pref (p :: a :: acc)
+      in
+      let queue = ref (interleave alternate preferred []) in
+      let mutex = Mutex.create () in
+      let condition = Condition.create () in
+      let result = ref None in
+      let failures = ref 0 in
+      let launched = ref 0 in
+      let launch address =
+        incr launched;
+        ignore
+          (Thread.create
+             (fun () ->
+               let outcome =
+                 try connect address
+                 with _ -> Error "connection attempt failed"
+               in
+               Mutex.lock mutex;
+               (match outcome with
+               | Ok fd -> (
+                   match !result with
+                   | None -> result := Some (Ok fd)
+                   | Some _ -> close fd)
+               | Error message ->
+                   incr failures;
+                   if
+                     !result = None && !queue = []
+                     && !failures >= !launched
+                   then result := Some (Error message));
+               Condition.broadcast condition;
+               Mutex.unlock mutex)
+             ())
+      in
+      launch first;
+      let deadline = ref (Unix.gettimeofday () +. delay) in
+      let rec wait () =
+        Mutex.lock mutex;
+        match !result with
+        | Some outcome ->
+            Mutex.unlock mutex;
+            outcome
+        | None ->
+            let now = Unix.gettimeofday () in
+            if !queue <> [] && (now >= !deadline || !failures >= !launched)
+            then begin
+              let next = List.hd !queue in
+              queue := List.tl !queue;
+              Mutex.unlock mutex;
+              launch next;
+              deadline := Unix.gettimeofday () +. delay;
+              wait ()
+            end
+            else begin
+              Mutex.unlock mutex;
+              Thread.delay 0.005;
+              wait ()
+            end
+      in
+      wait ()
+
+let resolve_addresses ~host ~port =
+  try
+    Unix.getaddrinfo host (string_of_int port)
+      [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
+    |> List.map (fun info -> info.Unix.ai_addr)
+    |> List.sort_uniq compare
+  with Unix.Unix_error _ -> []
+
+let connect_one address =
+  let fd =
+    Unix.socket (Unix.domain_of_sockaddr address) Unix.SOCK_STREAM 0
+  in
+  try
+    Unix.connect fd address;
+    Ok fd
+  with Unix.Unix_error (err, _, _) ->
+    (try Unix.close fd with Unix.Unix_error _ -> ());
+    Error (Unix.error_message err)
+
+(* connect_tcp / connect_loopback_tcp with the TcpNodelay arm:
+   Nagle is disabled only when requested. *)
+let connect_resolved_tcp ?(nodelay = false) addresses =
+  match connect_happy_eyeballs addresses connect_one with
+  | Error message -> Error message
+  | Ok fd ->
+      if nodelay then
+        (try Unix.setsockopt fd Unix.TCP_NODELAY true
+         with Unix.Unix_error _ -> ());
+      Ok fd
+
+let connect_tcp_host ?(nodelay = false) ?(loopback_direct = false) ~host
+    ~port () =
+  let addresses = resolve_addresses ~host ~port in
+  if addresses = [] then Error "could not resolve to any address"
+  else
+    let addresses =
+      if loopback_direct then
+        match loopback_addresses addresses with
+        | Ok loopback -> loopback
+        | Error (_, message) -> raise (Failure message)
+      else addresses
+    in
+    connect_resolved_tcp ~nodelay addresses
+
+let tcp_nodelay_of_fd fd =
+  try Unix.getsockopt fd Unix.TCP_NODELAY with Unix.Unix_error _ -> false
 
 let applicable url =
   match H.parse_url url with
@@ -268,7 +492,9 @@ let handshake conn (u : H.url_parts) ~headers =
   | Ok headers -> Ok headers
   | Error err -> Error err.handshake_message
 
-let connect_detailed ~url ~headers =
+let connect_detailed_with ~url ~headers ?route_override
+    ?(nodelay = false) ?(trust = `Env) ?proxy_trust
+    ?(loopback_direct = false) () =
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   match H.parse_url url with
   | Some
@@ -280,7 +506,11 @@ let connect_detailed ~url ~headers =
          _;
        } as u)
     when host <> "" -> (
-      match route_of url u with
+      match
+        match route_override with
+        | Some resolved -> route_of_resolved u resolved
+        | None -> route_of url u
+      with
       | None -> None
       | Some route ->
           if scheme = "wss" && Lazy.force N.openssl_path = None
@@ -294,10 +524,13 @@ let connect_detailed ~url ~headers =
               (try
                  let channel, via_proxy =
                    match (scheme, route) with
-                   | "ws", Direct ->
-                       (N.socket_channel
-                          (N.connect_tcp ~host ~port),
-                        None)
+                   | "ws", Direct -> (
+                       match
+                         connect_tcp_host ~nodelay ~loopback_direct
+                           ~host ~port ()
+                       with
+                       | Ok fd -> (N.socket_channel fd, None)
+                       | Error _ -> raise N.Connect_failed)
                    | "ws", Http_proxy proxy ->
                        let proxy_host =
                          Option.value proxy.H.host ~default:""
@@ -305,9 +538,12 @@ let connect_detailed ~url ~headers =
                        let proxy_port =
                          Option.value proxy.H.port ~default:80
                        in
-                       ( N.socket_channel
-                           (N.connect_tcp ~host:proxy_host
-                              ~port:proxy_port),
+                       ( (match
+                            connect_tcp_host ~nodelay ~host:proxy_host
+                              ~port:proxy_port ()
+                          with
+                         | Ok fd -> N.socket_channel fd
+                         | Error _ -> raise N.Connect_failed),
                          Some proxy )
                    | "ws", Https_proxy proxy ->
                        (* TLS to the proxy, CONNECT inside it,
@@ -320,21 +556,24 @@ let connect_detailed ~url ~headers =
                        in
                        ( N.openssl_channel ~host:proxy_host
                            ~port:proxy_port ~route:N.Direct
-                           ~alpn:"http/1.1" (),
+                           ~alpn:"http/1.1"
+                           ~trust:
+                             (Option.value proxy_trust ~default:trust)
+                           (),
                          Some proxy )
                    | "wss", Direct ->
                        ( N.openssl_channel ~host ~port
-                           ~route:N.Direct ~alpn:"http/1.1" (),
+                           ~route:N.Direct ~alpn:"http/1.1" ~trust (),
                          None )
                    | "wss", Http_proxy proxy ->
                        ( N.openssl_channel ~host ~port
                            ~route:(N.Http_proxy proxy)
-                           ~alpn:"http/1.1" (),
+                           ~alpn:"http/1.1" ~trust (),
                          None )
                    | "wss", Https_proxy proxy ->
                        ( N.openssl_channel ~host ~port
                            ~route:(N.Https_proxy proxy)
-                           ~alpn:"http/1.1" (),
+                           ~alpn:"http/1.1" ~trust ?proxy_trust (),
                          None )
                    | ("ws" | "wss"), Unsupported_proxy ->
                        (* tungstenite ProxyConfig rejects socks
@@ -345,7 +584,8 @@ let connect_detailed ~url ~headers =
                  in
                  let conn =
                    { channel; buf = ""; closed = None;
-                     close_reason = ""; close_sent = false }
+                     close_reason = ""; close_sent = false;
+                     tcp_nodelay = nodelay }
                  in
                  let detailed_error message =
                    {
@@ -398,6 +638,9 @@ let connect_detailed ~url ~headers =
                       handshake_headers = [];
                     }))
   | _ -> None
+
+let connect_detailed ~url ~headers =
+  connect_detailed_with ~url ~headers ()
 
 (* ---------- frames ---------- *)
 
@@ -618,3 +861,365 @@ let close_with conn ~code ~reason =
          ^ reason)
    | Some _ -> ());
   conn.channel.N.close ()
+
+(* ---------- lib.rs: WebSocketConnector / WebSocketConnection ---------- *)
+
+type tls_mode =
+  | Explicit_codex_tls
+  | Rustls_ca_file of string
+  | Tungstenite_default
+
+type connector = {
+  connector_factory : H.http_client_factory;
+  connector_tls_mode : tls_mode;
+  connector_tcp_nodelay : bool;
+  connector_network_policy : NP.network_policy;
+}
+
+type connect_error = {
+  connect_message : string;
+  connect_status : int option;
+  connect_headers : (string * string) list;
+  connect_policy_denied : NP.network_policy_denied option;
+}
+
+let policy_connect_error denied =
+  {
+    connect_message =
+      NP.network_policy_denied_to_string denied;
+    connect_status = None;
+    connect_headers = [];
+    connect_policy_denied = Some denied;
+  }
+
+(* network_policy_denial: recover the typed denial from the
+   transport error boundary; callers must not retry it. *)
+let network_policy_denial error = error.connect_policy_denied
+
+let ca_file_valid path =
+  try
+    let ic = open_in_bin path in
+    let buf = Buffer.create 4096 in
+    (try
+       while true do
+         Buffer.add_channel buf ic 8192
+       done
+     with End_of_file -> ());
+    close_in ic;
+    let contents = Buffer.contents buf in
+    let needle = "-----BEGIN CERTIFICATE-----" in
+    let rec search i =
+      i + String.length needle <= String.length contents
+      && (String.sub contents i (String.length needle) = needle
+         || search (i + 1))
+    in
+    search 0
+  with Sys_error _ -> false
+
+(* WebSocketConnector::new / new_with_tls_mode: explicit Codex
+   TLS builds (and validates) the custom-CA configuration up
+   front; tungstenite-default ignores it entirely. *)
+let connector_new ?(policy = NP.network_policy_unmanaged) factory tls_mode =
+  let validate path env_name =
+    if ca_file_valid path then Ok ()
+    else if Sys.file_exists path then
+      Error (H.ca_load_error path env_name "no CERTIFICATE blocks found")
+    else
+      Error
+        (H.ca_read_error path env_name "No such file or directory (os error 2)")
+  in
+  let checked =
+    match tls_mode with
+    | Tungstenite_default -> Ok ()
+    | Rustls_ca_file path -> validate path "CODEX_CA_CERTIFICATE"
+    | Explicit_codex_tls -> (
+        match H.selected_ca_file () with
+        | Some (path, env_name) -> validate path env_name
+        | None -> Ok ())
+  in
+  match checked with
+  | Error message -> Error message
+  | Ok () ->
+      Ok
+        {
+          connector_factory = factory;
+          connector_tls_mode = tls_mode;
+          connector_tcp_nodelay = false;
+          connector_network_policy = policy;
+        }
+
+let connector_with_tcp_nodelay connector =
+  { connector with connector_tcp_nodelay = true }
+
+let connector_with_network_policy connector policy =
+  { connector with connector_network_policy = policy }
+
+(* with_account_binding: merge the captured credential's
+   account policy; incompatible bindings yield None. *)
+let connector_with_account_binding connector policy =
+  match
+    NP.network_policy_with_account_binding
+      connector.connector_network_policy policy
+  with
+  | None -> None
+  | Some merged ->
+      Some { connector with connector_network_policy = merged }
+
+(* ChatGptRoutingAffinity: a connection-owned pin from the
+   handshake's routing cookies, scoped to the same secure
+   ChatGPT origin and endpoint path, expiry retained in its
+   private jar. *)
+type routing_affinity = {
+  affinity_url : string;
+  affinity_store : H.cloudflare_cookie_store;
+}
+
+let routing_affinity_from_response url headers =
+  match H.chatgpt_cookie_url url with
+  | None -> None
+  | Some cookie_url ->
+      let captured = H.capture_routing_cookies headers in
+      if captured = [] then None
+      else
+        let store = H.cloudflare_cookie_store_new () in
+        H.cloudflare_set_cookies store cookie_url captured;
+        (match H.cloudflare_cookies store cookie_url with
+        | None -> None
+        | Some _ -> Some { affinity_url = cookie_url; affinity_store = store })
+
+let routing_affinity_cookie_header affinity url =
+  match H.chatgpt_cookie_url url with
+  | None -> None
+  | Some cookie_url -> (
+      match (H.parse_url affinity.affinity_url, H.parse_url cookie_url) with
+      | Some origin, Some target
+        when origin.H.scheme = target.H.scheme
+             && origin.H.host = target.H.host
+             && origin.H.port = target.H.port
+             && origin.H.path = target.H.path ->
+          Option.map
+            (fun value -> { value with H.header_sensitive = true })
+            (H.cloudflare_cookies affinity.affinity_store cookie_url)
+      | _ -> None)
+
+let routing_affinity_merge_cookie_header affinity url existing =
+  match routing_affinity_cookie_header affinity url with
+  | None -> None
+  | Some pin ->
+      let parts =
+        match existing with
+        | None -> []
+        | Some value ->
+            String.split_on_char ';' value
+            |> List.map String.trim
+            |> List.filter (fun part ->
+                   part <> ""
+                   &&
+                   match String.index_opt part '=' with
+                   | Some i ->
+                       not
+                         (List.mem
+                            (String.trim (String.sub part 0 i))
+                            H.routing_cookie_names)
+                   | None -> true)
+      in
+      Some
+        {
+          H.header_value =
+            String.concat "; " (parts @ [ pin.H.header_value ]);
+          H.header_sensitive = true;
+        }
+
+type connection = {
+  connection_conn : conn;
+  connection_permit : NP.network_permit;
+  mutable connection_read_terminated : bool;
+  connection_routing_affinity : routing_affinity option;
+}
+
+let connection_routing_affinity connection =
+  connection.connection_routing_affinity
+
+let connection_tcp_nodelay connection =
+  connection.connection_conn.tcp_nodelay
+
+let permit_denied permit =
+  match NP.network_permit_check permit with
+  | Ok () -> None
+  | Error denied -> Some denied
+
+(* Stream/Sink policy gate: revocation is observed by both
+   directions independently; a revoked reader reports the
+   denial once and then terminates. *)
+let connection_recv connection =
+  if connection.connection_read_terminated then Ok None
+  else
+    match permit_denied connection.connection_permit with
+    | Some denied ->
+        connection.connection_read_terminated <- true;
+        Error (policy_connect_error denied)
+    | None ->
+        let message = recv_message connection.connection_conn in
+        (match permit_denied connection.connection_permit with
+        | Some denied ->
+            connection.connection_read_terminated <- true;
+            Error (policy_connect_error denied)
+        | None -> Ok (Some message))
+
+let connection_send_text connection text =
+  match permit_denied connection.connection_permit with
+  | Some denied -> Error (policy_connect_error denied)
+  | None -> (
+      try
+        send_text connection.connection_conn text;
+        Ok ()
+      with Unix.Unix_error (err, _, _) ->
+        Error
+          {
+            connect_message = Unix.error_message err;
+            connect_status = None;
+            connect_headers = [];
+            connect_policy_denied = None;
+          })
+
+let connection_flush connection =
+  match permit_denied connection.connection_permit with
+  | Some denied -> Error (policy_connect_error denied)
+  | None -> Ok ()
+
+let connection_close connection =
+  match permit_denied connection.connection_permit with
+  | Some denied -> Error (policy_connect_error denied)
+  | None ->
+      close connection.connection_conn;
+      Ok ()
+
+(* Register a reader wakeup fired when the permit is revoked,
+   independent of any writer observing it first. *)
+let connection_register_read_wake connection wake =
+  ignore
+    (Thread.create
+       (fun () ->
+         let rec poll () =
+           match permit_denied connection.connection_permit with
+           | Some _ -> wake ()
+           | None ->
+               Thread.delay 0.005;
+               poll ()
+         in
+         poll ())
+       ())
+
+let connector_trust connector =
+  match connector.connector_tls_mode with
+  | Explicit_codex_tls -> `Env
+  | Rustls_ca_file path -> `Ca_file path
+  | Tungstenite_default -> `System
+
+(* An https proxy tunnel still builds Codex TLS under
+   tungstenite-default mode (lib.rs new_with_tls_mode). *)
+let connector_proxy_trust connector =
+  match connector.connector_tls_mode with
+  | Tungstenite_default -> `Env
+  | _ -> connector_trust connector
+
+let connector_connect_with_route connector ~url ~headers ~route
+    ~loopback_direct =
+  match H.parse_url url with
+  | Some { H.scheme = "ws" | "wss"; host = Some _; _ } -> (
+      match NP.network_policy_acquire connector.connector_network_policy url with
+      | Error denied -> Error (policy_connect_error denied)
+      | Ok permit ->
+          let has_cookie =
+            List.exists
+              (fun (name, _) -> lower name = "cookie")
+              headers
+          in
+          let headers =
+            if has_cookie then headers
+            else
+              match
+                H.factory_chatgpt_cookie_header connector.connector_factory
+                  url
+              with
+              | Some cookies -> headers @ [ ("cookie", cookies.H.header_value) ]
+              | None -> headers
+          in
+          (match
+             connect_detailed_with ~url ~headers ~route_override:route
+               ~nodelay:connector.connector_tcp_nodelay
+               ~trust:(connector_trust connector)
+               ~proxy_trust:(connector_proxy_trust connector)
+               ~loopback_direct ()
+           with
+          | None ->
+              Error
+                {
+                  connect_message = "invalid WebSocket URL";
+                  connect_status = None;
+                  connect_headers = [];
+                  connect_policy_denied = None;
+                }
+          | Some (Ok (conn, response_headers)) -> (
+              H.factory_store_chatgpt_response_cookies
+                connector.connector_factory url response_headers;
+              match permit_denied permit with
+              | Some denied ->
+                  conn.channel.N.close ();
+                  Error (policy_connect_error denied)
+              | None ->
+                  Ok
+                    ( {
+                        connection_conn = conn;
+                        connection_permit = permit;
+                        connection_read_terminated = false;
+                        connection_routing_affinity =
+                          routing_affinity_from_response url
+                            response_headers;
+                      },
+                      response_headers ))
+          | Some (Error err) ->
+              (* Rejected upgrades can refresh infrastructure
+                 cookies too. *)
+              if err.handshake_status <> None then
+                H.factory_store_chatgpt_response_cookies
+                  connector.connector_factory url err.handshake_headers;
+              Error
+                {
+                  connect_message = err.handshake_message;
+                  connect_status = err.handshake_status;
+                  connect_headers = err.handshake_headers;
+                  connect_policy_denied = None;
+                }))
+  | _ ->
+      Error
+        {
+          connect_message = "invalid WebSocket URL";
+          connect_status = None;
+          connect_headers = [];
+          connect_policy_denied = None;
+        }
+
+let connector_connect connector ~url ~headers =
+  let route =
+    H.resolve_proxy_route
+      connector.connector_factory.H.outbound_proxy_policy url
+  in
+  connector_connect_with_route connector ~url ~headers ~route
+    ~loopback_direct:false
+
+(* connect_loopback_direct: validated loopback only, proxy
+   settings never consulted, destination policy still applies. *)
+let connector_connect_loopback_direct connector ~url ~headers =
+  if not (is_loopback_destination url) then
+    Error
+      {
+        connect_message =
+          "direct WebSocket connections require a loopback destination";
+        connect_status = None;
+        connect_headers = [];
+        connect_policy_denied = None;
+      }
+  else
+    connector_connect_with_route connector ~url ~headers ~route:H.Direct
+      ~loopback_direct:true

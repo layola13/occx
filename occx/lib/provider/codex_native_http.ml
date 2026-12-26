@@ -577,15 +577,25 @@ let proxy_connect channel ~host ~port (proxy : H.url_parts) =
    (the origin directly, or the loopback relay into a proxy
    tunnel); SNI and hostname/IP verification always name the
    origin [host]. *)
+(* Trust selection for the helper: `Env is the Codex custom-CA
+   selection, `Ca_file an explicit bundle (a caller-supplied
+   rustls config), `System the platform roots only, ignoring
+   any custom-CA environment (tungstenite-default TLS). *)
+type tls_trust = [ `Env | `Ca_file of string | `System ]
+
 let openssl_args ~host ~connect_host ~connect_port ~alpn
-    ~client_identity =
+    ~client_identity ~trust =
   let trust =
-    match H.selected_ca_file () with
-    | Some (path, _) -> [ "-CAfile"; path ]
-    | None -> (
-        match Sys.getenv_opt "SSL_CERT_DIR" with
-        | Some dir when dir <> "" -> [ "-CApath"; dir ]
-        | _ -> [])
+    match trust with
+    | `Ca_file path -> [ "-CAfile"; path ]
+    | `System -> []
+    | `Env -> (
+        match H.selected_ca_file () with
+        | Some (path, _) -> [ "-CAfile"; path ]
+        | None -> (
+            match Sys.getenv_opt "SSL_CERT_DIR" with
+            | Some dir when dir <> "" -> [ "-CApath"; dir ]
+            | _ -> []))
   in
   let server_name =
     if is_ip_literal host then [ "-noservername" ]
@@ -635,7 +645,7 @@ let openssl_args ~host ~connect_host ~connect_port ~alpn
      | None -> [])
 
 let spawn_openssl ~host ~connect_host ~connect_port ~alpn
-    ~client_identity =
+    ~client_identity ~trust =
   match Lazy.force openssl_path with
   | None -> raise Connect_failed
   | Some prog ->
@@ -647,7 +657,7 @@ let spawn_openssl ~host ~connect_host ~connect_port ~alpn
         Array.of_list
           (prog
           :: openssl_args ~host ~connect_host ~connect_port ~alpn
-               ~client_identity)
+               ~client_identity ~trust)
       in
       let pid =
         try
@@ -698,7 +708,7 @@ let spawn_openssl ~host ~connect_host ~connect_port ~alpn
    listener it dials) and an established proxy tunnel.
    [leftover] bytes read past the CONNECT head enter the
    origin stream first. *)
-let relay_openssl ~host ~alpn ~client_identity ~upstream ~leftover =
+let relay_openssl ~host ~alpn ~client_identity ~trust ~upstream ~leftover =
   let listener =
     Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0
   in
@@ -713,7 +723,7 @@ let relay_openssl ~host ~alpn ~client_identity ~upstream ~leftover =
   let helper =
     try
       spawn_openssl ~host ~connect_host:"127.0.0.1"
-        ~connect_port:relay_port ~alpn ~client_identity
+        ~connect_port:relay_port ~alpn ~client_identity ~trust
     with e ->
       (try Unix.close listener with Unix.Unix_error _ -> ());
       upstream.close ();
@@ -781,12 +791,12 @@ let relay_openssl ~host ~alpn ~client_identity ~upstream ~leftover =
    a TLS channel to the proxy (ALPN http/1.1, verified
    against the proxy host, custom-CA selection shared). *)
 let rec openssl_channel ~host ~port ~route ~alpn
-    ?(client_identity = None) () =
+    ?(client_identity = None) ?(trust = `Env) ?proxy_trust () =
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   match route with
   | Direct ->
       spawn_openssl ~host ~connect_host:host ~connect_port:port ~alpn
-        ~client_identity
+        ~client_identity ~trust
   | Http_proxy proxy ->
       let proxy_host = Option.value proxy.H.host ~default:"" in
       let proxy_port = Option.value proxy.H.port ~default:80 in
@@ -795,7 +805,7 @@ let rec openssl_channel ~host ~port ~route ~alpn
       in
       (match proxy_connect upstream ~host ~port proxy with
        | Ok leftover ->
-           relay_openssl ~host ~alpn ~client_identity ~upstream
+           relay_openssl ~host ~alpn ~client_identity ~trust ~upstream
              ~leftover
        | Error message ->
            upstream.close ();
@@ -805,11 +815,12 @@ let rec openssl_channel ~host ~port ~route ~alpn
       let proxy_port = Option.value proxy.H.port ~default:443 in
       let upstream =
         openssl_channel ~host:proxy_host ~port:proxy_port
-          ~route:Direct ~alpn:"http/1.1" ()
+          ~route:Direct ~alpn:"http/1.1"
+          ~trust:(Option.value proxy_trust ~default:trust) ()
       in
       (match proxy_connect upstream ~host ~port proxy with
        | Ok leftover ->
-           relay_openssl ~host ~alpn ~client_identity ~upstream
+           relay_openssl ~host ~alpn ~client_identity ~trust ~upstream
              ~leftover
        | Error message ->
            upstream.close ();

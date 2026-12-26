@@ -212,10 +212,14 @@ let load_passphrase b =
   let account = compute_keyring_account ~codex_home:b.codex_home b.namespace in
   match b.load_key ~service:keyring_service ~account with
   | Ok v -> Ok v
-  | Error _ ->
+  | Error cause ->
+      (* anyhow context chain: the underlying keyring cause
+         renders after the context (storage_error tests). *)
       Error
         (at "keyring_load"
-           (Printf.sprintf "failed to load secrets key from keyring for %s" account))
+           (Printf.sprintf
+              "failed to load secrets key from keyring for %s: %s" account
+              cause))
 
 let generate_passphrase () = Codex_age.b64_encode_padded (U.random_bytes 32)
 
@@ -228,8 +232,10 @@ let load_or_create_passphrase b =
       let account = compute_keyring_account ~codex_home:b.codex_home b.namespace in
       (match b.save_key ~service:keyring_service ~account ~value:generated with
        | Ok () -> Ok generated
-       | Error _ ->
-           Error (at "keyring_create" "failed to persist secrets key in keyring"))
+       | Error cause ->
+           Error
+             (at "keyring_create"
+                ("failed to persist secrets key in keyring: " ^ cause)))
 
 let decrypt_file b ~ciphertext ~passphrase =
   let path = secrets_path b in

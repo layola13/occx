@@ -318,8 +318,18 @@ let rfc3339_of_epoch epoch =
     if y >= 0 && y <= 9999 then Printf.sprintf "%04d" y
     else Printf.sprintf "%+05d" y
   in
-  Printf.sprintf "%s-%02d-%02dT%02d:%02d:%02dZ" year m d (rem / 3600)
-    (rem mod 3600 / 60) (rem mod 60)
+  (* chrono serde RFC 3339 (AutoSi): fractional seconds in
+     groups of three digits when present. *)
+  let micros =
+    int_of_float (Float.round ((epoch -. Float.floor epoch) *. 1_000_000.0))
+  in
+  let fraction =
+    if micros = 0 || micros >= 1_000_000 then ""
+    else if micros mod 1000 = 0 then Printf.sprintf ".%03d" (micros / 1000)
+    else Printf.sprintf ".%06d" micros
+  in
+  Printf.sprintf "%s-%02d-%02dT%02d:%02d:%02d%sZ" year m d (rem / 3600)
+    (rem mod 3600 / 60) (rem mod 60) fraction
 
 let epoch_of_rfc3339 s =
   (* chrono DateTime::parse_from_rfc3339 shape:
