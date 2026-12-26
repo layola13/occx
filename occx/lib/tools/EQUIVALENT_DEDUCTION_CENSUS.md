@@ -128,3 +128,44 @@ deduction, until the correctness rescan replaces occurrence
 accounting with differential verdicts.  The assert residual
 30-60 and the closure 168 uncertainty stay visible until
 individually resolved, never allocated away.
+
+## Dual-caliber ledger sync, round 84 (2026-12-26)
+
+Deduction rules above are frozen as registered;
+this section only syncs the two series forward,
+it does not re-census or re-define either
+caliber.  The old occurrence series is the trend
+caliber (sealed definition, unchanged
+arithmetic); the equivalent-deduction true
+residual is the decision caliber.  The two are
+reported side by side and never mixed, summed or
+ratioed against each other, and neither is summed
+with other tracks' calibers.
+
+- Old caliber remaining: 40,974 after round 74,
+  40,521 (75), 40,065 (76), 39,623 (77), 39,182
+  (78), 38,707 (79), 38,266 (80), 37,774 (81),
+  37,264 (82), 36,720 (83), **36,212 / 64,250
+  after round 84**.
+- Round 84 bodied the test-file captured-
+  identifier-only [format!] family, 508 heads
+  (the last [format!] partition; recount 1,541 =
+  492 explicit-argument + 1,049 captured, of
+  which 540 production-file bodied round 83, 508
+  test-file bodied here, and 1 production-file
+  hashless-raw residual at codex-mcp/src/
+  agent_plugin_config.rs:490 registered, missed
+  by round 83's 1,537 recount, not absorbed).
+- Equivalent deduction for round 84: 252 of the
+  508 heads already lay inside an earlier bodied
+  registry span (span extraction reproduces round
+  83's registered 342 exactly) and were already
+  deducted; the literal-only invocation texts
+  carry no inner primary-lens occurrences, so
+  nothing further is deducted.
+- **True residual after round 84: about 15,338**
+  (range about 15,308-15,680; round 83 about
+  15,594 less the 256 newly deducted heads), with
+  the assert 30-60, closure 168 and
+  unclassified-bucket about-180 uncertainties
+  still explicit, never allocated away.

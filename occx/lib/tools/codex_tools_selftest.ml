@@ -24749,6 +24749,309 @@ let () =
          | Error _ -> true
          | Ok _ -> false))
 
+module Body84 =
+  Codex_tools.Codex_body_test_captured_format_semantics
+module Body84_core =
+  Codex_tools
+  .Codex_core_body_test_captured_format_semantics
+module Body84_mcp =
+  Codex_tools
+  .Codex_mcp_body_test_captured_format_semantics
+module Body84_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_test_captured_format_semantics
+module Body84_tools =
+  Codex_tools
+  .Codex_tools_body_test_captured_format_semantics
+
+let body84_all =
+  Body84_core.all_occurrences @ Body84_mcp.all_occurrences
+  @ Body84_rmcp.all_occurrences
+  @ Body84_tools.all_occurrences
+
+let () =
+  check "body84 test captured format bodied total 508"
+    (Body84_core.bodied_occurrences
+     + Body84_mcp.bodied_occurrences
+     + Body84_rmcp.bodied_occurrences
+     + Body84_tools.bodied_occurrences = 508
+     && List.length body84_all = 508
+     && List.length Body84_core.all_occurrences = 91
+     && List.length Body84_mcp.all_occurrences = 29
+     && List.length Body84_rmcp.all_occurrences = 178
+     && List.length Body84_tools.all_occurrences = 210
+     && Body84.count_placeholder_count_agree body84_all = 508
+     && Body84.count_capture_kind_agree body84_all = 508
+     && Body84.count_test_captured_format body84_all = 508);
+  check "body84 capture kind context totals"
+    (Body84.count_capture_kind "single" body84_all = 427
+     && Body84.count_capture_kind "multiple" body84_all = 81
+     && Body84.count_placeholder_count 1 body84_all = 427
+     && Body84.count_placeholder_count 2 body84_all = 59
+     && Body84.count_placeholder_count 3 body84_all = 21
+     && Body84.count_placeholder_count 4 body84_all = 1
+     && Body84.count_context "call-argument" body84_all = 196
+     && Body84.count_context "binding-or-assignment" body84_all
+        = 82
+     && Body84.count_context "macro-argument" body84_all = 79
+     && Body84.count_context "field" body84_all = 67
+     && Body84.count_context "array-element" body84_all = 60
+     && Body84.count_context "statement" body84_all = 11
+     && Body84.count_context "closure-body" body84_all = 9
+     && Body84.count_context "comparison" body84_all = 4
+     && Body84.count_reference body84_all = 81);
+  check "body84 placeholder scan totals"
+    (Body84.count_test_source body84_all = 508
+     && Body84.count_single_line body84_all = 428
+     && Body84.count_raw_literal body84_all = 34
+     && List.fold_left
+          (fun acc o -> acc + Body84.placeholder_count o)
+          0 body84_all
+        = 612
+     && List.fold_left
+          (fun acc o -> acc + Body84.named_placeholder_count o)
+          0 body84_all
+        = 612
+     && List.fold_left
+          (fun acc o -> acc + Body84.empty_placeholder_count o)
+          0 body84_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body84.indexed_placeholder_count o)
+          0 body84_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body84.spec_placeholder_count o)
+          0 body84_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body84.spec_bearing_count o)
+          0 body84_all
+        = 73
+     && List.fold_left
+          (fun acc o -> acc + Body84.argument_count o)
+          0 body84_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body84.question_count o)
+          0 body84_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body84.macro_count o)
+          0 body84_all
+        = 0);
+  check "body84 execpolicy forbidden rule source semantics"
+    (match
+       Body84.find ~source:"execpolicy/tests/basic.rs"
+         ~line:843 Body84_tools.all_occurrences
+     with
+     | Some occ ->
+         Body84.captured_names occ = [ "path"; "insensitive" ]
+         && occ.Body84.context = "call-argument"
+         && occ.Body84.reference
+         && Body84.is_test_source occ
+         && Body84.run ~check:Body84.is_test_captured_format occ
+     | None -> false);
+  check "body84 windows pipe name semantics"
+    (match
+       Body84.find
+         ~source:"rmcp-client/src/parent_socket_windows_tests.rs"
+         ~line:33 Body84_rmcp.all_occurrences
+     with
+     | Some occ ->
+         Body84.captured_names occ = [ "id" ]
+         && Body84.is_raw_literal occ
+         && occ.Body84.context = "array-element"
+     | None -> false);
+  check "body84 www authenticate challenge semantics"
+    (match
+       Body84.find
+         ~source:"rmcp-client/src/www_authenticate_tests.rs"
+         ~line:41 Body84_rmcp.all_occurrences
+     with
+     | Some occ ->
+         Body84.captured_names occ = [ "pointer" ]
+         && Body84.is_raw_literal occ
+         && occ.Body84.context = "binding-or-assignment"
+     | None -> false);
+  check "body84 shell snapshot readonly semantics"
+    (match
+       Body84.find
+         ~source:"shell-command/src/shell_snapshot_tests.rs"
+         ~line:84 Body84_tools.all_occurrences
+     with
+     | Some occ ->
+         Body84.captured_names occ = [ "script" ]
+         && Body84.format_literal occ
+            = "readonly CODEX_THREAD_ID; {script}"
+         && occ.Body84.reference
+     | None -> false);
+  check "body84 apply patch cli patch text semantics"
+    (match
+       Body84.find ~source:"apply-patch/tests/suite/cli.rs"
+         ~line:18 Body84_tools.all_occurrences
+     with
+     | Some occ ->
+         Body84.captured_names occ = [ "file" ]
+         && Body84.is_raw_literal occ
+         && occ.Body84.context = "binding-or-assignment"
+     | None -> false);
+  check "body84 execpolicy four placeholder semantics"
+    (match
+       Body84.find ~source:"execpolicy/tests/basic.rs"
+         ~line:914 Body84_tools.all_occurrences
+     with
+     | Some occ ->
+         Body84.captured_names occ
+         = [ "bash_path"; "long_s_bash_path"; "bash_path";
+             "long_s_bash_path" ]
+         && occ.Body84.capture_kind = "multiple"
+         && Body84.argument_count occ = 0
+     | None -> false);
+  check "body84 span totals"
+    (List.fold_left (fun acc o -> acc + Body84.span_lines o) 0
+       body84_all
+     = 748
+     && List.fold_left
+          (fun acc o -> max acc (Body84.span_lines o))
+          0 body84_all
+        = 12);
+  (* Negative probes: the test-file captured-only
+     shape must actually constrain -- a production-
+     file invocation, an explicit-argument
+     invocation, an empty / indexed / spec-only
+     placeholder with no argument to read, a
+     [format_args!] / [write!] form, a path-
+     qualified or brace-delimited form, a non-
+     literal first argument, a form merely
+     mentioned in a string and a registry field
+     disagreeing with the text are not this family;
+     the single, multiple, spec-bearing, raw-
+     literal (hashless included) and trailing-comma
+     shapes are.  A forbidden shape slipping
+     through as a value -- a defaulted expected
+     value, an allow policy source built from the
+     wrong path, a Bearer header naming the wrong
+     pointer, a pipe name for the wrong id -- is
+     the fail-open this probe guards: a placeholder
+     naming nothing in scope never formats at all,
+     so the expectation fails to compile rather
+     than passing vacuously. *)
+  check "body84 negative probe shape rejected"
+    (let probe placeholder_count capture_kind context source text =
+       { Body84.source; line = 1; end_line = 1;
+         placeholder_count; capture_kind; context;
+         reference = false; text }
+     in
+     let call placeholder_count capture_kind text =
+       probe placeholder_count capture_kind "call-argument"
+         "probe_tests.rs" text
+     in
+     not
+       (Body84.is_test_captured_format
+          (probe 1 "single" "call-argument" "probe.rs"
+             "format!(\"blocked {target}\")"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "single"
+                "format!(\"expected {}\", value)"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "single" "format!(\"expected {}\")"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "single" "format!(\"expected {0}\")"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "single" "format!(\"expected {:?}\")"))
+     && not
+          (Body84.is_test_captured_format
+             (call 0 "single" "format!(\"expected value\")"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "single"
+                "format_args!(\"expected {value}\")"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "single"
+                "write!(out, \"expected {value}\")"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "single"
+                "std::format!(\"expected {value}\")"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "single"
+                "format!{\"expected {value}\"}"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "single" "format!(template)"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "single"
+                "\"format!(\\\"expected {value}\\\")\""))
+     && not
+          (Body84.is_test_captured_format
+             (call 2 "multiple" "format!(\"expected {value}\")"))
+     && not
+          (Body84.is_test_captured_format
+             (call 1 "multiple" "format!(\"expected {value}\")"))
+     && not
+          (Body84.is_test_captured_format
+             (probe 1 "single" "after-semicolon"
+                "probe_tests.rs" "format!(\"expected {value}\")"))
+     && Body84.is_test_captured_format
+          (call 1 "single"
+             "format!(\"readonly CODEX_THREAD_ID; {script}\")")
+     && Body84.is_test_captured_format
+          (call 2 "multiple" "format!(\"{host}:{port}\")")
+     && Body84.is_test_captured_format
+          (call 1 "single"
+             "format!(\"approval policy is {approval_policy:?}\")")
+     && Body84.is_test_captured_format
+          (call 1 "single"
+             "format!(r\"\\\\server\\pipe\\codex-mcp-{id}\")")
+     && Body84.is_test_captured_format
+          (call 2 "multiple"
+             "format!(r#\"{filename} {content}\"#, )")
+     && Body84.captured_names
+          (call 2 "multiple" "format!(\"{host}:{port:.4}\")")
+        = [ "host"; "port" ]
+     && Body84.placeholder_count
+          (call 1 "single" "format!(\"{{literal}} {host}\")")
+        = 1);
+  check "body84 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body84 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body84-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

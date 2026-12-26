@@ -9,7 +9,8 @@ decision): old occurrence series sealed unchanged
 38,266 after round 80,
 37,774 after round 81,
 37,264 after round 82,
-36,720 after round 83); new
+36,720 after round 83,
+36,212 after round 84); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -17,6 +18,186 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 84 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-83 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens, let families through the computed-
+initializer heads of round 82, the explicit-
+argument [format!] invocations of round 81 and
+the production-file captured-identifier-only
+[format!] invocations of round 83, 36,720
+remaining); this round bodies the last [format!]
+partition, every test-file captured-identifier-
+only invocation, 508 occurrences.  Only the
+invocation itself is bodied -- the text runs from
+[format!] to its closing parenthesis, never the
+assertion, binding or call it feeds, whose inner
+occurrences stay in their own lens remainders.
+The format literal is fixed text; every
+placeholder names an in-scope identifier and
+reads exactly that binding, with its written
+format spec: a name that is not in scope, an
+empty [{}] or indexed [{0}] placeholder with no
+explicit argument to read, or a spec-only [{:?}]
+is a compile error upstream, never a defaulted
+expected value, policy source, credential header
+or pipe name at run time, and no argument
+evaluates at all, so nothing fallible can be
+smuggled past the literal.  Masked census as in
+round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim
+excerpts; 636 files).  The unqualified
+parenthesized [format!] recount is 1,541,
+reproducing round 81's registered figure
+exactly: the 492 explicit-argument invocations
+bodied in round 81 (reproduced exactly, source
+and line) and 1,049 captured-identifier-only
+invocations, of which 540 production-file were
+bodied in round 83, 508 are test-file (basename
+carries [test], or under [tests/] / [benches/],
+the round 81 test-source definition; this round)
+and one production-file invocation,
+codex-mcp/src/agent_plugin_config.rs:490
+([format!(r"\\{path}")], a hashless raw literal),
+was missed by round 83's recount (which
+registered 1,537 / 1,045 / 505 test) and stays
+registered as a one-occurrence residual in the
+macro remainder, not silently absorbed into this
+test-file family.  The context / reference
+classifier reproduces round 83's 540 registry
+fields exactly.  Placeholder counts: one 427,
+two 59, three 21, four 1; 612 placeholders in
+all, every one named, 73 of them carrying a
+format spec ([?] 33, [#] 32, [#?] 3, zero-pad 5)
+across 61 invocations; 34 raw-string literals, 4
+of them hashless.  Contexts: call-argument 196,
+binding-or-assignment 82, macro-argument 79,
+field 67, array-element 60, statement 11,
+closure-body 9, comparison 4; a leading [&] /
+[&mut] reference on 81.  16 of 18 crates carry
+any: rmcp-client 178, core/tools 88,
+shell-command 79, codex-mcp 29, code-mode-host
+28, code-mode-runtime 22, apply-patch 16,
+execpolicy 12, tools 12, code-mode-protocol 11,
+git-utils 10, ext/goal 7, file-search 5,
+code-mode 4, exec-server-protocol 4,
+core/unified_exec 3 (file-system and
+file-watcher none).  428 single-line, spans total
+748 lines, longest 12.  This round bodies all
+508 semantic 1:1 (source, line, end_line,
+placeholder_count, capture_kind, context,
+reference, invocation text verbatim with
+whitespace outside string literals collapsed and
+comments dropped, since collapsing would let a
+line comment swallow the following code; shared
+core codex_body_test_captured_format_semantics.ml
+derives [placeholder_count] / [capture_kind]
+(agreeing with every registry field),
+[captured_names] / [format_literal] and the empty
+/ indexed / named / spec-only / spec-bearing
+placeholder splits, [is_test_captured_format] /
+[argument_count] / [question_count] /
+[macro_count] on the bodied text, with string
+literals (raw strings included) masked before
+any bracket scan so a parenthesis or comma
+inside the literal cannot move a boundary; host
+effects via run's check callback):
+
+- codex_core_body_test_captured_format_
+  semantics.ml: core 91 (core/tools 88,
+  core/unified_exec 3).
+
+- codex_mcp_body_test_captured_format_
+  semantics.ml: codex-mcp 29.
+
+- codex_rmcp_client_body_test_captured_format_
+  semantics.ml: rmcp-client 178.
+
+- codex_tools_body_test_captured_format_
+  semantics.ml: remaining crates 210
+  (shell-command 79, code-mode-host 28,
+  code-mode-runtime 22, apply-patch 16,
+  execpolicy 12, tools 12, code-mode-protocol
+  11, git-utils 10, ext/goal 7, file-search 5,
+  code-mode 4, exec-server-protocol 4).
+
+Recount after this round: test-file captured-
+identifier-only [format!] absent 0 of 508 bodied
+here (the one registered production-file hashless
+residual at agent_plugin_config.rs:490 remains in
+the macro remainder); body primary-lens
+remaining 36,212 of 64,250 registered by lens
+(let 603, macro 9,637, if 4,867, match 1,502,
+for-loop 1,233, while 117, loop 101, return 0,
+break 0, continue 0, [?] 5,795, [.await] 6,995,
+async block 302, closure approx 5,012, unsafe
+block 48), plus the secondary expression lenses
+and the unpartitioned expression-statement layer
+from round 30.  Equivalent-deduction caliber,
+synced not re-censused (deduction rules frozen
+as registered in EQUIVALENT_DEDUCTION_CENSUS.md;
+the old occurrence series above is the trend
+caliber and this true-residual series is the
+decision caliber, reported side by side, never
+mixed or ratioed against each other): of the 508
+heads, 252 already lay inside an earlier bodied
+registry span and were already deducted there
+(the span-extraction method reproduces round
+83's registered 342 exactly), so the true
+residual falls by the other 256 heads; the
+bodied invocation texts are literal-only, so
+they carry no inner primary-lens occurrences
+beyond the heads themselves and nothing further
+is deducted; true residual therefore about
+15,338 (range about 15,308-15,680, the round 83
+range less the 256 newly deducted), with the
+assert 30-60, closure 168 and
+unclassified-bucket about-180 uncertainties
+still visible, never allocated away.  Note the
+macro remainder still contains the assert-family
+occurrences already bodied as test assertion
+steps in earlier rounds, not subtracted in the
+old caliber.  Sampled decisions (execpolicy
+forbidden-rule source naming [{path}] /
+[{insensitive}] in execpolicy/tests/basic.rs,
+building the policy under test from the actual
+bindings, never a defaulted allow; Windows
+parent-socket pipe names naming [{id}] in
+rmcp-client/src/parent_socket_windows_tests.rs;
+WWW-Authenticate Bearer challenge naming
+[{pointer}] in rmcp-client/src/
+www_authenticate_tests.rs; shell snapshot
+[readonly CODEX_THREAD_ID] ahead of [{script}]
+in shell-command/src/shell_snapshot_tests.rs;
+apply-patch CLI patch text naming [{file}] in
+apply-patch/tests/suite/cli.rs) match the bodied
+texts and fail closed; no production deviation
+found this round.  Negative probes added: a
+production-file invocation, an explicit-argument
+invocation, an empty, indexed and spec-only
+placeholder, a placeholder-free literal,
+[format_args!] / [write!], a path-qualified
+[std::format!], a brace-delimited form, a
+non-literal first argument, a form merely
+mentioned in a string, a registry field
+disagreeing with the text and an unknown context
+are rejected by [is_test_captured_format], the
+single, multiple, spec-bearing, raw-literal
+(hashless included) and trailing-comma shapes are
+accepted, the production [policy_check] binds
+[Forbidden] for [rm -rf /some/important/folder]
+even under an allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error before
+the name is bound (sandbox/approval standing
+probes, resident in selftest).  ococ overlap:
+OCaml [Printf] has no Rust captured-identifier
+or [Display] placeholder surface to reuse;
+registered only, no replacement.  Selftest +13
+checks added (2,110 total).
 
 Completeness deepening round 83 (2026-12-26, tools
 line): body-level surface opened in round 30
