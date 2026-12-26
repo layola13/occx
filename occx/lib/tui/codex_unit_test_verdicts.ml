@@ -929,3 +929,71 @@ let chatwidget_question_guardian_mcp_registry_pin =
   && List.length chatwidget_question_guardian_mcp_clusters = 5
   && registered_total_after_chatwidget_question_guardian_mcp = 732
   && residual_after_chatwidget_question_guardian_mcp = 6_675
+
+(* ---- ninth expansion: chatwidget app_server + usage +
+   startup_submission (tui line, 2026-12-26) ----
+   Census chunk = app_server 53 + usage 35 +
+   startup_submission 13 = 101, classified in
+   codex_unit_test_chatwidget_appserver_usage_startup_census:
+   pure semantic 85, mock IO 5 (image-prep/voice/cloud/
+   connecting/hidden-member harness), snapshot golden 10,
+   platform blocked 1 (windows path arm in thread
+   settings).  Census alone does not reduce the residual.
+   Executable pins this round: 101 in
+   codex_unit_test_chatwidget_appserver_usage_startup_checks
+   (app_server 53, usage 35, startup 13), fail-open
+   first: invalid install/elicitation URLs declined
+   (file/http/custom/credentialed), safety retry never
+   enables Daybreak, never in side conversation, closes
+   on completion/response/hidden update, reset
+   redemption idempotent (AlreadyRedeemed success,
+   retry reuses key, wrong key never starts),
+   undismissable in flight yet Ctrl-C quits, account
+   change invalidates pending reset/menu refresh, and
+   confirmed startup draft submits exactly once only
+   when session/model/destination/protected-view gates
+   clear, with edit/disconnect/parent-owned/merged
+   cancelling without losing the draft.  Snapshot
+   entries pinned on state/wording only; golden format
+   and the windows path arm stay frozen, not
+   fake-cleared.  Registered 732 -> 833, residual
+   6,675 -> 6,574; no cross-track sums.  New production
+   state machine
+   codex_chatwidget_appserver_usage_startup_state,
+   reusing Codex_safety_buffering_state wording/URL and
+   Codex_app_link_view.validate_external_url.
+   ococ overlap registered only; no replacement. *)
+
+let chatwidget_appserver_usage_startup_clusters =
+  [ { upstream_file = "src/chatwidget/tests/app_server.rs";
+      upstream_tests = 53; verdict = Consistent;
+      occx_check = "unit chatwidget appserver usage startup";
+      note = "url decline; safety retry gates; error notices" };
+    { upstream_file = "src/chatwidget/tests/usage.rs";
+      upstream_tests = 35; verdict = Consistent;
+      occx_check = "unit chatwidget appserver usage startup";
+      note = "reset idempotent; account change invalidates" };
+    { upstream_file =
+        "src/chatwidget/tests/startup_submission_tests.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit chatwidget appserver usage startup";
+      note = "exactly once; cancel keeps draft; recall order" } ]
+
+let chatwidget_appserver_usage_startup_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_appserver_usage_startup_clusters
+
+let registered_total_after_chatwidget_appserver_usage_startup =
+  registered_total_after_chatwidget_question_guardian_mcp
+  + chatwidget_appserver_usage_startup_mapped_tests
+
+let residual_after_chatwidget_appserver_usage_startup =
+  upstream_denominator
+  - registered_total_after_chatwidget_appserver_usage_startup
+
+let chatwidget_appserver_usage_startup_registry_pin =
+  chatwidget_appserver_usage_startup_mapped_tests = 101
+  && List.length chatwidget_appserver_usage_startup_clusters = 3
+  && registered_total_after_chatwidget_appserver_usage_startup
+     = 833
+  && residual_after_chatwidget_appserver_usage_startup = 6_574

@@ -9855,3 +9855,64 @@ pushed.
 selftest 1284 checks ok (1191 baseline + 91 pins + census
 + verdicts registry; dune build -j 2, separate build
 dir).
+
+### Unit-test surface ninth expansion (tui line, 2026-12-26)
+
+Main-path chunk after chatwidget questions + guardian +
+MCP startup: app_server 53 + usage 35 +
+startup_submission 13 = 101 of 7,407, classified in
+codex_unit_test_chatwidget_appserver_usage_startup_census:
+pure semantic 85, mock IO 5 (image-prep/voice/cloud/
+connecting/hidden-member harness), snapshot golden 10,
+platform blocked 1 (windows path arm in thread
+settings, not fake-mapped on Linux).  Census alone does
+not reduce the residual.  Executable semantic pins this
+round: 101 in
+codex_unit_test_chatwidget_appserver_usage_startup_checks
+(app_server 53, usage 35, startup 13), fail-open first:
+invalid install/elicitation URLs declined (file/http/
+custom/credentialed/not-a-URL; only clean https opens),
+safety-buffering retry never enables Daybreak, never
+offered in side conversation, confirmation closes on
+turn completion/response start/hidden update while
+keep-waiting preserves retry, hidden/stale/historical
+updates ignored, reset redemption idempotent
+(AlreadyRedeemed success, retry reuses idempotency key,
+wrong key never starts consumption, only one pending
+confirmation), in-flight redemption undismissable yet
+Ctrl-C quits, no-credit clears stale count, failed
+post-consume refresh drops stale count, account change
+invalidates pending reset requests and usage-menu
+refresh, clearing pending hint preserves in-flight
+redemption, results update popup beneath overlay, and
+confirmed startup draft submits exactly once only when
+session/model/destination/protected-view gates clear,
+with edit/disconnect/parent-owned/merged destination
+cancelling without losing the draft, escape/voice
+cancelling before dispatch, initial-prompt recall
+preceding cross-session history (slash recall
+space-prefixed, rejected initial not recorded).
+Snapshot entries pinned on state/wording only (lion D);
+golden format and the windows path arm stay frozen, not
+fake-cleared.  Registered 732 -> 833, residual
+6,675 -> 6,574; no cross-track sums.  New production
+state machine
+codex_chatwidget_appserver_usage_startup_state, reusing
+Codex_safety_buffering_state wording/learn-more URL and
+Codex_app_link_view.validate_external_url (https-only,
+host required, no embedded credentials) rather than
+duplicating them.  No true difference found in the
+reused production code this round (assertions not
+weakened); the missing executable surface was the
+app-server/usage/startup decision layer itself, now
+transcribed.  Journey criteria: empty/error states via
+known-zero reset, no-credit, invalid URL and rejected
+initial prompt pins; overlay gate via protected-view
+startup wait and beneath-overlay reset pins; PTY
+spinner/overlay frame pins remain the first-expansion
+set, none re-counted.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+selftest 1387 checks ok (1284 baseline + 101 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).

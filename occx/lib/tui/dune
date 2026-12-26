@@ -644,7 +644,10 @@
   codex_unit_test_chatwidget_plan_exec_review_checks
   codex_chatwidget_question_guardian_mcp_state
   codex_unit_test_chatwidget_question_guardian_mcp_census
-  codex_unit_test_chatwidget_question_guardian_mcp_checks))
+  codex_unit_test_chatwidget_question_guardian_mcp_checks
+  codex_chatwidget_appserver_usage_startup_state
+  codex_unit_test_chatwidget_appserver_usage_startup_census
+  codex_unit_test_chatwidget_appserver_usage_startup_checks))
 
 (executable
  (name codex_tui_selftest)
