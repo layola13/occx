@@ -78,6 +78,8 @@ module Goal_budget_wiring =
   Codex_appserver_unit_goal_budget_cap_semantics
 module Review_target_wiring =
   Codex_appserver_unit_review_target_semantics
+module Fork_boundary_wiring =
+  Codex_appserver_unit_thread_fork_boundary_semantics
 
 
 type command_session = {
@@ -3204,6 +3206,16 @@ let dispatch ctx id wire raw_params =
            deferGoalContinuation"
       else if Resume_decode_wiring.sandbox_permissions_conflict params
       then invalid id Resume_decode_wiring.conflict_error
+      else if
+        (* prediction cutoff precedes the source load
+           (thread_fork_inner): prediction forks by thread id
+           only, an empty-string path is absent *)
+        Fork_boundary_wiring.prediction_cutoff_rejection
+          ~prediction ~path:(str_field params "path")
+          ~last_turn_id:(str_field params "lastTurnId")
+          ~before_turn_id:(str_field params "beforeTurnId")
+        <> None
+      then invalid id Fork_boundary_wiring.prediction_cutoff_error
       else
       with_thread_missing ctx id params
         (fun thread_id ->
@@ -3233,11 +3245,17 @@ let dispatch ctx id wire raw_params =
               "attachToSource cannot be combined with ephemeral \
                or deferGoalContinuation"
           else if
+            (* attach paginated-parent precedes boundary
+               exclusivity (thread_fork_inner order) *)
+            bool_field params "attachToSource" = Some true
+            && thread.Store.history_mode <> "paginated"
+          then
+            invalid id "attachToSource requires a paginated parent"
+          else if
             str_field params "lastTurnId" <> None
             && str_field params "beforeTurnId" <> None
           then
-            invalid id
-              "`beforeTurnId` cannot be combined with `lastTurnId`"
+            invalid id Fork_boundary_wiring.boundary_conflict_error
           else if
             fork_ephemeral
             && bool_field params "deferGoalContinuation" = Some true
@@ -3252,11 +3270,6 @@ let dispatch ctx id wire raw_params =
             invalid id
               "ephemeral paginated thread/fork requires \
                `excludeTurns: true`"
-          else if
-            bool_field params "attachToSource" = Some true
-            && thread.Store.history_mode <> "paginated"
-          then
-            invalid id "attachToSource requires a paginated parent"
           else if
             (* fork source must be materialized: a loaded thread
                with no rollout file and no turns has nothing to
@@ -3320,6 +3333,37 @@ let dispatch ctx id wire raw_params =
               (Option.value
                  (Resume_decode_wiring.roots_gate_error params)
                  ~default:"")
+          else if
+            (* turn boundary resolves before the fork is
+               created (truncate_rollout_after/before_turn_id):
+               an unknown or in-progress boundary rejects
+               instead of forking full history *)
+            match
+              Fork_boundary_wiring.resolve_boundary
+                ~last_turn_id:(str_field params "lastTurnId")
+                ~before_turn_id:(str_field params "beforeTurnId")
+                (List.map
+                   (fun (turn : Store.turn) ->
+                     (turn.Store.id,
+                      Store.turn_status_string turn.Store.status))
+                   thread.Store.turns)
+            with
+            | Error _ -> true
+            | Ok _ -> false
+          then
+            invalid id
+              (match
+                 Fork_boundary_wiring.resolve_boundary
+                   ~last_turn_id:(str_field params "lastTurnId")
+                   ~before_turn_id:(str_field params "beforeTurnId")
+                   (List.map
+                      (fun (turn : Store.turn) ->
+                        (turn.Store.id,
+                         Store.turn_status_string turn.Store.status))
+                      thread.Store.turns)
+               with
+               | Error message -> message
+               | Ok _ -> "")
           else
           (* config overrides land on the fork's resolved
              settings (thread_fork_inner override mapping);
@@ -3383,7 +3427,22 @@ let dispatch ctx id wire raw_params =
           fork.Store.turns <-
             List.map
               (fun (turn : Store.turn) -> { turn with items = turn.Store.items })
-              thread.Store.turns;
+              (match
+                 Fork_boundary_wiring.resolve_boundary
+                   ~last_turn_id:(str_field params "lastTurnId")
+                   ~before_turn_id:(str_field params "beforeTurnId")
+                   (List.map
+                      (fun (turn : Store.turn) ->
+                        (turn.Store.id,
+                         Store.turn_status_string turn.Store.status))
+                      thread.Store.turns)
+               with
+               | Ok kept_ids ->
+                   List.filter
+                     (fun (turn : Store.turn) ->
+                       List.mem turn.Store.id kept_ids)
+                     thread.Store.turns
+               | Error _ -> thread.Store.turns);
           fork.Store.inherited_turns <- List.length fork.Store.turns;
           fork.Store.persisted_turns <- List.length fork.Store.turns;
           fork.Store.next_rollout_ordinal <-

@@ -9391,3 +9391,53 @@ one unrelated sigterm check flaked once and passed on rerun);
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut11-appserver;
   one update-loop socket check flaked in the frozen run
   under parallel load, green on re-runs).
+
+## Unit-test transcription round 12 (thread/fork boundary value arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host.  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  request_processors/thread_processor.rs (thread_fork_inner
+  guard order), app-server-protocol v2/thread.rs
+  (ThreadForkParams empty-path-as-absent, optional-nullable
+  lastTurnId/beforeTurnId) and
+  core/src/thread_rollout_truncation.rs +
+  thread_rollout_truncation_tests.rs
+  (truncate after/before turn id, unknown and in-progress
+  rejection wording) into
+  `codex_appserver_unit_thread_fork_boundary_semantics.ml`.
+  Lion four-class: pure semantic = cutoff presence,
+  boundary resolution and wording; mock IO = direct
+  processor dispatch probes; blocked = live prediction
+  inheritance, paginated prepare_fork machinery, synthetic
+  legacy turn ids without a persisted TurnStarted boundary
+  (not represented in the occx turn store) and the 14
+  native census arms; implementation detail = rollout-item
+  cut indices and rollback-marker interplay (occx
+  truncates its turn list at the same turn boundary).
+- Frozen first: 5 new checks, 2 passed pre-fix (blocked
+  registry, pure cutoff/boundary arms), 3 production
+  failures clustered fail-open: (1) prediction mode with a
+  path, lastTurnId or beforeTurnId forked instead of
+  rejecting before the source load; (2) an unknown
+  lastTurnId/beforeTurnId or an in-progress lastTurnId
+  forked full history instead of rejecting; (3) a valid
+  last/before boundary did not truncate the fork turns.
+  Fixed fail-closed with upstream guard order: prediction
+  cutoff after the sandbox/permissions conflict and before
+  load (empty-string path absent), attach paginated-parent
+  before boundary exclusivity, boundary resolution after
+  the roots gate and before fork creation, fork turns
+  filtered to the kept boundary.  Remaining: live
+  prediction inheritance and paginated prepare_fork stay
+  behind these decisions; ococ overlap registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1730 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut12-appserver;
+  the update-loop socket check flaked under parallel load
+  in the frozen and early fix runs, green on re-run).

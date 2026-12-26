@@ -38637,6 +38637,199 @@ for line in sys.stdin:
       && any_rv M.instructions_empty_error empty_direct_rv
       && List.length thread_rv.Store.turns = 1));
 
+  (* unit-test round 12: thread/fork prediction cutoff
+     rejects path/turn-cutoff before load, unknown or
+     in-progress turn boundary rejects, valid last/before
+     boundaries truncate fork turns, no fork lands on
+     rejection *)
+  (let module M =
+     Codex_appserver.Codex_appserver_unit_thread_fork_boundary_semantics
+   in
+   let contains_fk needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_fk needle lines = List.exists (contains_fk needle) lines in
+   check "unit fork-boundary blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 4
+      && M.invalid_request_error_code = -32600
+      && List.length M.guard_order = 14);
+   check "unit fork prediction cutoff and boundary resolution pure arms"
+     (M.prediction_cutoff_rejection ~prediction:true
+        ~path:(Some "/tmp/x-fk") ~last_turn_id:None
+        ~before_turn_id:None
+      = Some M.prediction_cutoff_error
+      && M.prediction_cutoff_rejection ~prediction:true
+           ~path:(Some "") ~last_turn_id:None ~before_turn_id:None
+         = None
+      && M.prediction_cutoff_rejection ~prediction:true ~path:None
+           ~last_turn_id:(Some "t-fk") ~before_turn_id:None
+         = Some M.prediction_cutoff_error
+      && M.prediction_cutoff_rejection ~prediction:false
+           ~path:(Some "/tmp/x-fk") ~last_turn_id:(Some "t-fk")
+           ~before_turn_id:None
+         = None
+      && M.resolve_boundary ~last_turn_id:(Some "b-fk")
+           ~before_turn_id:None
+           [ ("a-fk", "completed"); ("b-fk", "completed");
+             ("c-fk", "completed") ]
+         = Ok [ "a-fk"; "b-fk" ]
+      && M.resolve_boundary ~last_turn_id:None
+           ~before_turn_id:(Some "b-fk")
+           [ ("a-fk", "completed"); ("b-fk", "completed");
+             ("c-fk", "completed") ]
+         = Ok [ "a-fk" ]
+      && M.resolve_boundary ~last_turn_id:(Some "z-fk")
+           ~before_turn_id:None [ ("a-fk", "completed") ]
+         = Error (M.last_turn_not_found_error "z-fk")
+      && M.resolve_boundary ~last_turn_id:(Some "a-fk")
+           ~before_turn_id:None [ ("a-fk", "inProgress") ]
+         = Error (M.last_turn_in_progress_error "a-fk")
+      && M.resolve_boundary ~last_turn_id:None
+           ~before_turn_id:(Some "z-fk") [ ("a-fk", "completed") ]
+         = Error (M.before_turn_not_found_error "z-fk")
+      && M.resolve_boundary ~last_turn_id:(Some "a-fk")
+           ~before_turn_id:(Some "a-fk") [ ("a-fk", "completed") ]
+         = Error M.boundary_conflict_error);
+   let home_fk =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-fk-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_fk 0o755 with Unix.Unix_error _ -> ());
+   let store_fk = Store.create () in
+   let thread_fk =
+     Store.create_thread store_fk ~model:(Some "mock-fk")
+       ~model_provider:"openai" ~cwd:"/tmp" ~ephemeral:false ()
+   in
+   let turn1_fk =
+     Store.start_turn store_fk thread_fk (J.Array [])
+   in
+   Store.finish_turn thread_fk turn1_fk Store.Completed;
+   let turn2_fk =
+     Store.start_turn store_fk thread_fk (J.Array [])
+   in
+   Store.finish_turn thread_fk turn2_fk Store.Completed;
+   let turn3_fk =
+     Store.start_turn store_fk thread_fk (J.Array [])
+   in
+   (* turn3 stays inProgress *)
+   let ctx_fk =
+     Proc.create_context ~store:store_fk ~codex_home:home_fk
+       ~cwd:"/tmp" ~cli_version:"0.0"
+       ~default_model_provider:"openai" ~notify:(fun _ _ -> [])
+       ~mcp_registry:(Mcp_client.create_registry []) ()
+   in
+   let dispatch_fk params =
+     Proc.dispatch ctx_fk (R.Integer_id 99L) "thread/fork"
+       (Some params)
+     |> List.map (fun m -> J.to_string (R.message_to_json m))
+   in
+   let thread_count_fk () =
+     List.length (Store.list_threads store_fk ~archived:false)
+     + List.length (Store.list_threads store_fk ~archived:true)
+   in
+   let base_fk extra =
+     J.Object
+       (("threadId", J.String thread_fk.Store.id) :: extra)
+   in
+   let count0_fk = thread_count_fk () in
+   let pred_last_fk =
+     dispatch_fk
+       (base_fk
+          [
+            ("experimentalPredictionMode", J.Bool true);
+            ("ephemeral", J.Bool true);
+            ("lastTurnId", J.String turn1_fk.Store.id);
+          ])
+   in
+   let pred_path_fk =
+     dispatch_fk
+       (base_fk
+          [
+            ("experimentalPredictionMode", J.Bool true);
+            ("ephemeral", J.Bool true);
+            ("path", J.String "/tmp/rollout-fk.jsonl");
+          ])
+   in
+   let pred_before_fk =
+     dispatch_fk
+       (base_fk
+          [
+            ("experimentalPredictionMode", J.Bool true);
+            ("ephemeral", J.Bool true);
+            ("beforeTurnId", J.String turn2_fk.Store.id);
+          ])
+   in
+   let pred_unknown_fk =
+     dispatch_fk
+       (J.Object
+          [
+            ("threadId",
+             J.String "00000000-0000-4000-8000-0000000000aa");
+            ("experimentalPredictionMode", J.Bool true);
+            ("ephemeral", J.Bool true);
+            ("lastTurnId", J.String turn1_fk.Store.id);
+          ])
+   in
+   check
+     "negative probe fork prediction cutoff rejects path and turn cutoff before load, no fork lands"
+     (any_fk M.prediction_cutoff_error pred_last_fk
+      && any_fk M.prediction_cutoff_error pred_path_fk
+      && any_fk M.prediction_cutoff_error pred_before_fk
+      && any_fk M.prediction_cutoff_error pred_unknown_fk
+      && not (any_fk "no rollout found" pred_unknown_fk)
+      && thread_count_fk () = count0_fk);
+   let unknown_last_fk =
+     dispatch_fk (base_fk [ ("lastTurnId", J.String "nope-fk") ])
+   in
+   let unknown_before_fk =
+     dispatch_fk (base_fk [ ("beforeTurnId", J.String "nope-fk") ])
+   in
+   let inprogress_last_fk =
+     dispatch_fk
+       (base_fk [ ("lastTurnId", J.String turn3_fk.Store.id) ])
+   in
+   check
+     "negative probe fork unknown or in-progress boundary rejects, no fork lands"
+     (any_fk (M.last_turn_not_found_error "nope-fk") unknown_last_fk
+      && any_fk
+           (M.before_turn_not_found_error "nope-fk")
+           unknown_before_fk
+      && any_fk
+           (M.last_turn_in_progress_error turn3_fk.Store.id)
+           inprogress_last_fk
+      && thread_count_fk () = count0_fk);
+   let fork_turn_ids_fk lines =
+     (* count turn id occurrences of source turns in response *)
+     List.map
+       (fun (turn : Store.turn) ->
+         List.exists (contains_fk turn.Store.id) lines)
+       thread_fk.Store.turns
+   in
+   let last_fork_fk =
+     dispatch_fk
+       (base_fk [ ("lastTurnId", J.String turn1_fk.Store.id) ])
+   in
+   let before_fork_fk =
+     dispatch_fk
+       (base_fk [ ("beforeTurnId", J.String turn2_fk.Store.id) ])
+   in
+   let empty_path_fk =
+     dispatch_fk (base_fk [ ("path", J.String "") ])
+   in
+   check
+     "fork last and before boundaries truncate turns, empty path forks by id"
+     (fork_turn_ids_fk last_fork_fk = [ true; false; false ]
+      && fork_turn_ids_fk before_fork_fk = [ true; false; false ]
+      && any_fk "forkedFromId" empty_path_fk
+      && thread_count_fk () = count0_fk + 3));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
