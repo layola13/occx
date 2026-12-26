@@ -142,6 +142,7 @@
   codex_app_server_item_plugin_negative_probes
   codex_app_server_thread_turn_negative_probes
   codex_app_server_absent_wire_negative_probes
+  codex_thread_data_realtime_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

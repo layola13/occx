@@ -22,30 +22,186 @@ module J = Codex_json
 module P = Codex_protocol_types
 module E = Codex_event_payloads
 module T = Codex_turn_metadata_records
+module Item_codec = Codex_app_server_v2_item_plugin_codecs
+module Absent = Codex_app_server_absent_wire_surface
 
 let get = T.get
 let opt_str = T.opt_str
 
+
+(* ---------- strict serde-form decode helpers (round 82) ----------
+   Duplicate known fields are rejected (serde derive), absent
+   Option fields read as None, wrong-typed scalars error
+   instead of degrading to defaults.  Unknown fields are
+   ignored (no deny_unknown_fields on these structs). *)
+
+let ( let* ) = Result.bind
+
+let strict_i64 = function
+  | J.Number text -> (
+      let digits =
+        if String.length text > 0 && text.[0] = '-' then
+          String.sub text 1 (String.length text - 1)
+        else text
+      in
+      let all_digits =
+        String.length digits > 0
+        && (let rec go i =
+              i = String.length digits
+              || (digits.[i] >= '0' && digits.[i] <= '9' && go (i + 1))
+            in
+            go 0)
+        && (String.length digits = 1 || digits.[0] <> '0')
+      in
+      if not all_digits then None
+      else try Some (Int64.of_string text) with _ -> None)
+  | _ -> None
+
+let strict_u64 value =
+  match strict_i64 value with
+  | Some n when n >= 0L -> Some n
+  | _ -> None
+
+let fields_of ctx = function
+  | J.Object fields -> Ok fields
+  | _ -> Error ("invalid type: expected struct " ^ ctx)
+
+let no_duplicate_known ctx fields known =
+  let rec go = function
+    | [] -> Ok ()
+    | key :: rest ->
+        if
+          List.mem key known
+          && List.length (List.filter (fun (k, _) -> k = key) fields)
+             > 1
+        then Error (ctx ^ ": duplicate field `" ^ key ^ "`")
+        else go rest
+  in
+  go known
+
+let field_value fields key = List.assoc_opt key fields
+
+let req_string ctx fields key =
+  match field_value fields key with
+  | Some (J.String value) -> Ok value
+  | Some _ -> Error (ctx ^ "." ^ key ^ ": expected string")
+  | None -> Error ("missing field `" ^ key ^ "`")
+
+let opt_string_strict ctx fields key =
+  match field_value fields key with
+  | None | Some J.Null -> Ok None
+  | Some (J.String value) -> Ok (Some value)
+  | Some _ -> Error (ctx ^ "." ^ key ^ ": expected string or null")
+
+let req_bool ctx fields key =
+  match field_value fields key with
+  | Some (J.Bool value) -> Ok value
+  | Some _ -> Error (ctx ^ "." ^ key ^ ": expected bool")
+  | None -> Error ("missing field `" ^ key ^ "`")
+
+let opt_bool_strict ctx fields key =
+  match field_value fields key with
+  | None | Some J.Null -> Ok None
+  | Some (J.Bool value) -> Ok (Some value)
+  | Some _ -> Error (ctx ^ "." ^ key ^ ": expected bool or null")
+
+let req_i64 ctx fields key =
+  match field_value fields key with
+  | Some value -> (
+      match strict_i64 value with
+      | Some n -> Ok n
+      | None -> Error (ctx ^ "." ^ key ^ ": expected i64"))
+  | None -> Error ("missing field `" ^ key ^ "`")
+
+let opt_i64_strict ctx fields key =
+  match field_value fields key with
+  | None | Some J.Null -> Ok None
+  | Some value -> (
+      match strict_i64 value with
+      | Some n -> Ok (Some n)
+      | None -> Error (ctx ^ "." ^ key ^ ": expected i64 or null"))
+
+let req_u64 ctx fields key =
+  match field_value fields key with
+  | Some value -> (
+      match strict_u64 value with
+      | Some n -> Ok n
+      | None -> Error (ctx ^ "." ^ key ^ ": expected u64"))
+  | None -> Error ("missing field `" ^ key ^ "`")
+
+let opt_u64_strict ctx fields key =
+  match field_value fields key with
+  | None | Some J.Null -> Ok None
+  | Some value -> (
+      match strict_u64 value with
+      | Some n -> Ok (Some n)
+      | None -> Error (ctx ^ "." ^ key ^ ": expected u64 or null"))
+
+let opt_u32_strict ctx fields key =
+  match opt_u64_strict ctx fields key with
+  | Ok (Some n) when n <= 4294967295L -> Ok (Some (Int64.to_int n))
+  | Ok (Some _) -> Error (ctx ^ "." ^ key ^ ": expected u32")
+  | Ok None -> Ok None
+  | Error e -> Error e
+
+let validate_all results =
+  List.fold_right
+    (fun result acc ->
+      match (result, acc) with
+      | Ok (), Ok () -> Ok ()
+      | Error e, _ -> Error e
+      | _, Error e -> Error e)
+    results (Ok ())
+
+let map_result_list f items =
+  List.fold_right
+    (fun item acc ->
+      match (f item, acc) with
+      | Ok value, Ok values -> Ok (value :: values)
+      | Error e, _ -> Error e
+      | _, Error e -> Error e)
+    items (Ok [])
+
 (* ---------- serde_helpers.rs ---------- *)
 
 (* deserialize_empty_path_as_none: "" (empty OsStr)
-   decodes to None; missing/null likewise. *)
+   decodes to None; missing/null likewise.  A non-string,
+   non-null wire is a serde type error (round 82). *)
+let deserialize_empty_path_as_none_result = function
+  | J.Null -> Ok None
+  | J.String "" -> Ok None
+  | J.String s -> Ok (Some s)
+  | _ -> Error "deserialize_empty_path_as_none: expected string or null"
+
 let deserialize_empty_path_as_none j =
-  match j with
-  | J.String "" -> None
-  | J.String s -> Some s
-  | _ -> None
+  match deserialize_empty_path_as_none_result j with
+  | Ok value -> value
+  | Error _ -> None
 
 (* serde_with double_option: absent field -> None
    (outer), explicit null -> Some None, value ->
    Some (Some v). Serialization mirrors it, with the
-   outer None normally skipped by skip_serializing_none. *)
-let deserialize_double_option fields key dec =
+   outer None normally skipped by skip_serializing_none.
+   A value the inner decoder rejects is an error, not the
+   absent state (round 82). *)
+let deserialize_double_option_result fields key dec =
   match List.assoc_opt key fields with
-  | None -> Some None
-  | Some J.Null -> Some (Some None)
+  | None -> Ok None
+  | Some J.Null -> Ok (Some None)
   | Some v -> (
-      match dec v with Some x -> Some (Some (Some x)) | None -> None)
+      match dec v with
+      | Ok x -> Ok (Some (Some x))
+      | Error e -> Error e)
+
+let deserialize_double_option fields key dec =
+  match
+    deserialize_double_option_result fields key (fun v ->
+        match dec v with
+        | Some x -> Ok x
+        | None -> Error "double_option: inner decode failed")
+  with
+  | Ok value -> value
+  | Error _ -> None
 
 let serialize_double_option enc = function
   | None -> None (* skipped *)
@@ -192,23 +348,32 @@ let session_source_to_json = function
       J.Object [ ("subAgent", P.sub_agent_source_to_json sub) ]
   | Ss_unknown -> J.String "unknown"
 
-let session_source_of_json = function
-  | J.String "cli" -> Ss_cli
-  | J.String "vscode" -> Ss_vscode
-  | J.String "exec" -> Ss_exec
-  | J.String "appServer" -> Ss_app_server
-  | J.String _ -> Ss_unknown
-  | J.Object _ as j -> (
-      match J.opt_string j "custom" with
-      | Some s -> Ss_custom s
-      | None -> (
-          match J.find "subAgent" j with
-          | Some sub -> (
-              match P.sub_agent_source_of_json sub with
-              | Ok s -> Ss_sub_agent s
-              | Error _ -> Ss_unknown)
-          | None -> Ss_unknown))
-  | _ -> Ss_unknown
+(* Externally tagged with serde(other) Unknown: unknown
+   strings and unknown single-key objects read Unknown, but
+   a recognised variant with a forged payload, a multi-key
+   object, or a non-string/non-object wire is a serde error
+   (round 82). *)
+let session_source_of_json_result = function
+  | J.String "cli" -> Ok Ss_cli
+  | J.String "vscode" -> Ok Ss_vscode
+  | J.String "exec" -> Ok Ss_exec
+  | J.String "appServer" -> Ok Ss_app_server
+  | J.String _ -> Ok Ss_unknown
+  | J.Object [ ("custom", J.String s) ] -> Ok (Ss_custom s)
+  | J.Object [ ("custom", _) ] ->
+      Error "session_source.custom: expected string"
+  | J.Object [ ("subAgent", sub) ] -> (
+      match P.sub_agent_source_of_json sub with
+      | Ok s -> Ok (Ss_sub_agent s)
+      | Error e -> Error e)
+  | J.Object [ _ ] -> Ok Ss_unknown
+  | J.Object _ -> Error "session_source: expected single variant"
+  | _ -> Error "session_source: expected string or object"
+
+let session_source_of_json j =
+  match session_source_of_json_result j with
+  | Ok source -> source
+  | Error _ -> Ss_unknown
 
 (* ThreadHistoryMode: lowercase, default legacy. *)
 let thread_history_mode_to_json m =
@@ -483,265 +648,504 @@ let thread_to_json t =
         Some (T.opt_bool t.th_daybreak_program_propagation_enrolled) );
       ("turns", Some (J.Array (List.map turn_to_json t.th_turns))) ]
 
-(* TurnError decoder: message + codexErrorInfo required
-   (nullable), additionalDetails/misalignment serde default. *)
-let misalignment_of_json j =
+(* MisalignmentErrorDetails decoder: every field is an
+   Option (absent/null is None); steer.message is required
+   when steer is present (round 82 strict). *)
+let misalignment_of_json_result j =
   match j with
+  | J.Null -> Ok None
   | J.Object _ ->
-      Some
-        { med_error_type = J.opt_string j "errorType";
-          med_detailed_explanation =
-            J.opt_string j "detailedExplanation";
-          med_steer =
-            (match get "steer" j with
-             | J.Object _ as s ->
-                 Some
-                   { ms_message =
-                       (match J.opt_string s "message" with
-                        | Some m -> m
-                        | None -> "") }
-             | _ -> None);
-          med_review_target = J.opt_string j "reviewTarget" }
-  | _ -> None
+      let ctx = "misalignment" in
+      let* fields = fields_of "MisalignmentErrorDetails" j in
+      let* () =
+        no_duplicate_known ctx fields
+          [ "errorType"; "detailedExplanation"; "steer";
+            "reviewTarget" ]
+      in
+      let* error_type = opt_string_strict ctx fields "errorType" in
+      let* detailed =
+        opt_string_strict ctx fields "detailedExplanation"
+      in
+      let* review_target =
+        opt_string_strict ctx fields "reviewTarget"
+      in
+      let* steer =
+        match field_value fields "steer" with
+        | None | Some J.Null -> Ok None
+        | Some (J.Object _ as steer_json) ->
+            let* steer_fields =
+              fields_of "MisalignmentSteer" steer_json
+            in
+            let* () =
+              no_duplicate_known "misalignment.steer" steer_fields
+                [ "message" ]
+            in
+            let* message =
+              req_string "misalignment.steer" steer_fields "message"
+            in
+            Ok (Some { ms_message = message })
+        | Some _ ->
+            Error "misalignment.steer: expected object or null"
+      in
+      Ok
+        (Some
+           { med_error_type = error_type;
+             med_detailed_explanation = detailed;
+             med_steer = steer;
+             med_review_target = review_target })
+  | _ -> Error "invalid type: expected struct MisalignmentErrorDetails"
 
+let misalignment_of_json j =
+  match misalignment_of_json_result j with
+  | Ok value -> value
+  | Error _ -> None
+
+(* CodexErrorInfo: externally tagged variants plus an
+   untagged Other fallback accepting any string or object;
+   numbers/bools/arrays are rejected by the Other
+   deserializer.  Known-variant object contents are carried
+   verbatim (registered divergence). *)
+let codex_error_info_validate = function
+  | J.String _ | J.Object _ -> Ok ()
+  | _ -> Error "codexErrorInfo: expected an error string or object"
+
+(* TurnError decoder: message required; codexErrorInfo,
+   additionalDetails and misalignment are Options
+   (absent/null is None, additionalDetails/misalignment also
+   serde default). *)
 let turn_error_of_json j : (turn_error option, string) result =
   match j with
   | J.Null -> Ok None
-  | J.Object _ -> (
-      match (J.opt_string j "message", J.find "codexErrorInfo" j) with
-      | None, _ -> Error "missing field `message`"
-      | _, None -> Error "missing field `codexErrorInfo`"
-      | Some message, Some codex_error_info ->
-          Ok
-            (Some
-               { te_message = message;
-                 te_codex_error_info =
-                   (if T.is_null codex_error_info then None
-                    else Some codex_error_info);
-                 te_additional_details =
-                   J.opt_string j "additionalDetails";
-                 te_misalignment =
-                   misalignment_of_json (get "misalignment" j) }))
+  | J.Object _ ->
+      let ctx = "turn_error" in
+      let* fields = fields_of "TurnError" j in
+      let* () =
+        no_duplicate_known ctx fields
+          [ "message"; "codexErrorInfo"; "additionalDetails";
+            "misalignment" ]
+      in
+      let* message = req_string ctx fields "message" in
+      let* codex_error_info =
+        match field_value fields "codexErrorInfo" with
+        | None | Some J.Null -> Ok None
+        | Some value ->
+            let* () = codex_error_info_validate value in
+            Ok (Some value)
+      in
+      let* additional_details =
+        opt_string_strict ctx fields "additionalDetails"
+      in
+      let* misalignment =
+        match field_value fields "misalignment" with
+        | None -> Ok None
+        | Some value -> misalignment_of_json_result value
+      in
+      Ok
+        (Some
+           { te_message = message;
+             te_codex_error_info = codex_error_info;
+             te_additional_details = additional_details;
+             te_misalignment = misalignment })
   | _ -> Error "invalid type: expected struct TurnError"
 
-(* Turn decoder (fix round 13, #92): id/items/status and the
-   nullable clientTurnId/rootTurnId/error/startedAt/
-   completedAt/durationMs are required; itemsView defaults
-   to Full. Items stay verbatim ThreadItem envelopes. *)
+(* ThreadItem envelope: flattened payload with a known type
+   tag plus defaulted startedAtMs/completedAtMs; the four
+   payload shapes the round-79 codec covers are validated
+   through it, other payload interiors are carried verbatim
+   (registered divergence). *)
+let thread_item_validate j =
+  match j with
+  | J.Object _ ->
+      let ctx = "thread_item" in
+      let* fields = fields_of "ThreadItem" j in
+      let* () =
+        no_duplicate_known ctx fields
+          [ "type"; "startedAtMs"; "completedAtMs" ]
+      in
+      let* item_type = req_string ctx fields "type" in
+      let known_types =
+        [ "userMessage"; "hookPrompt"; "agentMessage";
+          "functionCallOutput"; "plan"; "reasoning";
+          "commandExecution"; "fileChange"; "mcpToolCall";
+          "dynamicToolCall"; "collabAgentToolCall";
+          "subAgentActivity"; "webSearch"; "imageView"; "sleep";
+          "imageGeneration"; "enteredReviewMode";
+          "exitedReviewMode"; "contextCompaction" ]
+      in
+      if not (List.mem item_type known_types) then
+        Error ("thread_item: unknown variant `" ^ item_type ^ "`")
+      else
+        let* _ = opt_i64_strict ctx fields "startedAtMs" in
+        let* _ = opt_i64_strict ctx fields "completedAtMs" in
+        (match
+           Item_codec.thread_item_payload_of_json j
+         with
+         | Ok _ -> Ok ()
+         | Error e -> Error e)
+  | _ -> Error "invalid type: expected struct ThreadItem"
+
+(* Turn decoder: id/items/status required, the Option
+   fields absent-or-null is None, itemsView serde-defaults
+   to Full and otherwise must be a TurnItemsView spelling,
+   status must be a TurnStatus spelling (round 82 strict). *)
 let turn_of_json j : (turn, string) result =
   match j with
-  | J.Object _ -> (
-      let required key =
-        match J.find key j with
-        | Some v -> Ok v
-        | None -> Error ("missing field `" ^ key ^ "`")
+  | J.Object _ ->
+      let ctx = "turn" in
+      let* fields = fields_of "Turn" j in
+      let* () =
+        no_duplicate_known ctx fields
+          [ "id"; "clientTurnId"; "rootTurnId"; "items";
+            "itemsView"; "status"; "error"; "startedAt";
+            "completedAt"; "durationMs" ]
       in
-      match
-        ( J.opt_string j "id", required "items",
-          J.opt_string j "status", required "clientTurnId",
-          required "rootTurnId", required "error",
-          required "startedAt", required "completedAt",
-          required "durationMs" )
-      with
-      | None, _, _, _, _, _, _, _, _ -> Error "missing field `id`"
-      | _, Error e, _, _, _, _, _, _, _ -> Error e
-      | _, _, None, _, _, _, _, _, _ ->
-          Error "missing field `status`"
-      | _, _, _, Error e, _, _, _, _, _ -> Error e
-      | _, _, _, _, Error e, _, _, _, _ -> Error e
-      | _, _, _, _, _, Error e, _, _, _ -> Error e
-      | _, _, _, _, _, _, Error e, _, _ -> Error e
-      | _, _, _, _, _, _, _, Error e, _ -> Error e
-      | _, _, _, _, _, _, _, _, Error e -> Error e
-      | Some id, Ok items, Some status, Ok _, Ok _, Ok error,
-        Ok _, Ok _, Ok _ -> (
-          match turn_error_of_json error with
-          | Error e -> Error e
-          | Ok turn_error ->
-              Ok
-                { tu_id = id;
-                  tu_client_turn_id = J.opt_string j "clientTurnId";
-                  tu_root_turn_id = J.opt_string j "rootTurnId";
-                  tu_items =
-                    (match items with
-                     | J.Array items -> items
-                     | _ -> []);
-                  tu_items_view =
-                    (match
-                       turn_items_view_of_string
-                         (match J.opt_string j "itemsView" with
-                          | Some s -> s
-                          | None -> "full")
-                     with
-                     | Some view -> view
-                     | None -> Full);
-                  tu_status = status;
-                  tu_error = turn_error;
-                  tu_started_at = J.opt_int64 j "startedAt";
-                  tu_completed_at = J.opt_int64 j "completedAt";
-                  tu_duration_ms = J.opt_int64 j "durationMs" }))
+      let* id = req_string ctx fields "id" in
+      let* client_turn_id =
+        opt_string_strict ctx fields "clientTurnId"
+      in
+      let* root_turn_id = opt_string_strict ctx fields "rootTurnId" in
+      let* items =
+        match field_value fields "items" with
+        | Some (J.Array items) ->
+            let* () =
+              validate_all (List.map thread_item_validate items)
+            in
+            Ok items
+        | Some _ -> Error "turn.items: expected a sequence"
+        | None -> Error "missing field `items`"
+      in
+      let* items_view =
+        match field_value fields "itemsView" with
+        | None -> Ok Full
+        | Some (J.String value) -> (
+            match turn_items_view_of_string value with
+            | Some view -> Ok view
+            | None ->
+                Error ("turn.itemsView: unknown variant `" ^ value ^ "`"))
+        | Some _ -> Error "turn.itemsView: expected string"
+      in
+      let* status = req_string ctx fields "status" in
+      let* () =
+        if
+          List.mem status
+            [ "completed"; "interrupted"; "failed"; "inProgress" ]
+        then Ok ()
+        else Error ("turn.status: unknown variant `" ^ status ^ "`")
+      in
+      let* error =
+        match field_value fields "error" with
+        | None -> Ok None
+        | Some value -> turn_error_of_json value
+      in
+      let* started_at = opt_i64_strict ctx fields "startedAt" in
+      let* completed_at = opt_i64_strict ctx fields "completedAt" in
+      let* duration_ms = opt_i64_strict ctx fields "durationMs" in
+      Ok
+        { tu_id = id;
+          tu_client_turn_id = client_turn_id;
+          tu_root_turn_id = root_turn_id;
+          tu_items = items;
+          tu_items_view = items_view;
+          tu_status = status;
+          tu_error = error;
+          tu_started_at = started_at;
+          tu_completed_at = completed_at;
+          tu_duration_ms = duration_ms }
   | _ -> Error "invalid type: expected struct Turn"
+
+let git_info_of_json_result j =
+  match j with
+  | J.Null -> Ok None
+  | J.Object _ ->
+      let ctx = "git_info" in
+      let* fields = fields_of "GitInfo" j in
+      let* () =
+        no_duplicate_known ctx fields [ "sha"; "branch"; "originUrl" ]
+      in
+      let* sha = opt_string_strict ctx fields "sha" in
+      let* branch = opt_string_strict ctx fields "branch" in
+      let* origin_url = opt_string_strict ctx fields "originUrl" in
+      Ok
+        (Some
+           { gi_sha = sha; gi_branch = branch;
+             gi_origin_url = origin_url })
+  | _ -> Error "invalid type: expected struct GitInfo"
+
+let thread_section_of_json_result j =
+  match j with
+  | J.Null -> Ok None
+  | J.Object _ ->
+      let ctx = "thread_section" in
+      let* fields = fields_of "ThreadSection" j in
+      let* () =
+        no_duplicate_known ctx fields [ "id"; "name"; "appearance" ]
+      in
+      let* id = req_string ctx fields "id" in
+      let* name = req_string ctx fields "name" in
+      let* appearance =
+        match field_value fields "appearance" with
+        | None | Some J.Null -> Ok None
+        | Some (J.Object _ as appearance_json) ->
+            let* appearance_fields =
+              fields_of "ThreadSectionAppearance" appearance_json
+            in
+            let* () =
+              no_duplicate_known "thread_section.appearance"
+                appearance_fields [ "icon"; "color" ]
+            in
+            let* icon =
+              opt_string_strict "thread_section.appearance"
+                appearance_fields "icon"
+            in
+            let* color =
+              opt_string_strict "thread_section.appearance"
+                appearance_fields "color"
+            in
+            Ok (Some { tsa_icon = icon; tsa_color = color })
+        | Some _ ->
+            Error "thread_section.appearance: expected object or null"
+      in
+      Ok (Some { ts_id = id; ts_name = name; ts_appearance = appearance })
+  | _ -> Error "invalid type: expected struct ThreadSection"
+
+(* ThreadStatus: internally tagged on type; active requires
+   activeFlags of ThreadActiveFlag spellings. *)
+let thread_status_validate j =
+  match j with
+  | J.Object _ ->
+      let ctx = "thread_status" in
+      let* fields = fields_of "ThreadStatus" j in
+      let* () =
+        no_duplicate_known ctx fields [ "type"; "activeFlags" ]
+      in
+      let* status_type = req_string ctx fields "type" in
+      (match status_type with
+       | "notLoaded" | "idle" | "systemError" -> Ok ()
+       | "active" -> (
+           match field_value fields "activeFlags" with
+           | Some (J.Array flags) ->
+               validate_all
+                 (List.map
+                    (function
+                      | J.String
+                          ("waitingOnApproval" | "waitingOnUserInput") ->
+                          Ok ()
+                      | J.String other ->
+                          Error
+                            ("thread_status.activeFlags: unknown \
+                              variant `" ^ other ^ "`")
+                      | _ ->
+                          Error
+                            "thread_status.activeFlags: expected string")
+                    flags)
+           | Some _ ->
+               Error "thread_status.activeFlags: expected a sequence"
+           | None -> Error "missing field `activeFlags`")
+       | other ->
+           Error ("thread_status: unknown variant `" ^ other ^ "`"))
+  | _ -> Error "invalid type: expected enum ThreadStatus"
+
+let thread_environment_validate j =
+  match j with
+  | J.Object _ ->
+      let ctx = "thread_environment" in
+      let* fields = fields_of "ThreadEnvironment" j in
+      let* () =
+        no_duplicate_known ctx fields
+          [ "environmentId"; "cwd"; "runtimeWorkspaceRoots" ]
+      in
+      let* _ = req_string ctx fields "environmentId" in
+      let* _ = req_string ctx fields "cwd" in
+      (match field_value fields "runtimeWorkspaceRoots" with
+       | Some (J.Array roots) ->
+           validate_all
+             (List.map
+                (function
+                  | J.String _ -> Ok ()
+                  | _ ->
+                      Error
+                        "thread_environment.runtimeWorkspaceRoots: \
+                         expected string")
+                roots)
+       | Some _ ->
+           Error
+             "thread_environment.runtimeWorkspaceRoots: expected a \
+              sequence"
+       | None -> Error "missing field `runtimeWorkspaceRoots`")
+  | _ -> Error "invalid type: expected struct ThreadEnvironment"
 
 (* ThreadCompatibility decoder: fields newer servers may
    omit (environments/section/sectionEnteredAt/projectId/
-   historyMode) default; everything else is required,
-   including required-but-nullable Option fields and turns
-   (fix round 13, #92: turns decode here, no longer
-   delegated/dropped). projectId omission is the
-   version-skew compat shim. *)
+   historyMode) serde-default; every Option field
+   absent-or-null is None; required scalars, status, source
+   and turns are validated strictly (round 82).  projectId
+   omission is the version-skew compat shim. *)
 let thread_of_json_compat j : (thread, string) result =
-  let required key =
-    match J.find key j with
-    | Some v -> Ok v
-    | None -> Error ("missing field `" ^ key ^ "`")
-  in
-  let req_str key =
-    match J.opt_string j key with
-    | Some s -> Ok s
-    | None -> Error ("missing field `" ^ key ^ "`")
-  in
-  let opt_str_field key = J.opt_string j key in
-  let opt_i64 key = J.opt_int64 j key in
-  let required_keys =
-    [ "extra"; "forkedFromId"; "attachedToThreadId";
-      "parentThreadId"; "ephemeral"; "model"; "reasoningEffort";
-      "createdAt"; "updatedAt"; "recencyAt"; "status"; "path";
-      "originator"; "source"; "canAcceptDirectInput";
-      "threadSource"; "agentNickname"; "agentRole"; "gitInfo";
-      "name"; "daybreakEnabled";
-      "daybreakProgramPropagationEnrolled"; "turns" ]
-  in
-  let missing =
-    List.find_opt (fun key -> J.find key j = None) required_keys
-  in
-  match missing with
-  | Some key -> Error ("missing field `" ^ key ^ "`")
-  | None -> (
-      match
-        ( req_str "id", req_str "sessionId", req_str "preview",
-          req_str "modelProvider", req_str "cwd",
-          req_str "cliVersion", required "turns" )
-      with
-      | Ok id, Ok session_id, Ok preview, Ok model_provider, Ok cwd,
-        Ok cli_version, Ok turns_json -> (
-          let turns_result =
-            match turns_json with
-            | J.Array items ->
-                List.fold_right
-                  (fun item acc ->
-                    match (turn_of_json item, acc) with
-                    | Ok turn, Ok turns -> Ok (turn :: turns)
-                    | Error e, _ -> Error e
-                    | _, Error e -> Error e)
-                  items (Ok [])
-            | _ -> Error "invalid type: expected a sequence"
-          in
-          match turns_result with
-          | Error e -> Error e
-          | Ok turns ->
-              let ephemeral =
-                match J.as_bool (get "ephemeral" j) with
-                | Some b -> b
-                | None -> false
-              in
-              let history_mode =
-                match
-                  thread_history_mode_of_json (get "historyMode" j)
-                with
-                | Some m -> m
-                | None -> P.History_legacy
-              in
-              let section =
-                match get "section" j with
-                | J.Object _ as s ->
-                    Some
-                      { ts_id =
-                          (match J.opt_string s "id" with
-                           | Some v -> v
-                           | None -> "");
-                        ts_name =
-                          (match J.opt_string s "name" with
-                           | Some v -> v
-                           | None -> "");
-                        ts_appearance =
-                          (match get "appearance" s with
-                           | J.Object _ as a ->
-                               Some
-                                 { tsa_icon =
-                                     J.opt_string a "icon";
-                                   tsa_color =
-                                     J.opt_string a "color" }
-                           | _ -> None) }
-                | _ -> None
-              in
-              let git_info =
-                match get "gitInfo" j with
-                | J.Object _ as g ->
-                    Some
-                      { gi_sha = J.opt_string g "sha";
-                        gi_branch = J.opt_string g "branch";
-                        gi_origin_url = J.opt_string g "originUrl" }
-                | _ -> None
-              in
-              Ok
-                { th_id = id;
-                  th_environments =
-                    (match J.find "environments" j with
-                     | Some v when not (T.is_null v) -> Some v
-                     | _ -> None);
-                  th_extra =
-                    (match J.find "extra" j with
-                     | Some v when not (T.is_null v) -> Some v
-                     | _ -> None);
-                  th_session_id = session_id;
-                  th_forked_from_id = opt_str_field "forkedFromId";
-                  th_attached_to_thread_id =
-                    opt_str_field "attachedToThreadId";
-                  th_parent_thread_id =
-                    opt_str_field "parentThreadId";
-                  th_preview = preview;
-                  th_ephemeral = ephemeral;
-                  th_section = section;
-                  th_section_entered_at = opt_i64 "sectionEnteredAt";
-                  th_project_id = opt_str_field "projectId";
-                  th_history_mode = history_mode;
-                  th_model_provider = model_provider;
-                  th_model = opt_str_field "model";
-                  th_reasoning_effort =
-                    (match J.find "reasoningEffort" j with
-                     | Some v when not (T.is_null v) -> Some v
-                     | _ -> None);
-                  th_created_at = J.int64_or j "createdAt" 0L;
-                  th_updated_at = J.int64_or j "updatedAt" 0L;
-                  th_recency_at = opt_i64 "recencyAt";
-                  th_status = get "status" j;
-                  th_path = opt_str_field "path";
-                  th_cwd = cwd;
-                  th_cli_version = cli_version;
-                  th_originator = opt_str_field "originator";
-                  th_source =
-                    session_source_of_json (get "source" j);
-                  th_can_accept_direct_input =
-                    J.as_bool (get "canAcceptDirectInput" j);
-                  th_thread_source =
-                    thread_source_of_json (get "threadSource" j);
-                  th_agent_nickname = opt_str_field "agentNickname";
-                  th_agent_role = opt_str_field "agentRole";
-                  th_git_info = git_info;
-                  th_name = opt_str_field "name";
-                  th_daybreak_enabled =
-                    J.as_bool (get "daybreakEnabled" j);
-                  th_daybreak_program_propagation_enrolled =
-                    J.as_bool
-                      (get "daybreakProgramPropagationEnrolled" j);
-                  th_turns = turns })
-      | Error e, _, _, _, _, _, _ -> Error e
-      | _, Error e, _, _, _, _, _ -> Error e
-      | _, _, Error e, _, _, _, _ -> Error e
-      | _, _, _, Error e, _, _, _ -> Error e
-      | _, _, _, _, Error e, _, _ -> Error e
-      | _, _, _, _, _, Error e, _ -> Error e
-      | _, _, _, _, _, _, Error e -> Error e)
+  match j with
+  | J.Object _ ->
+      let ctx = "thread" in
+      let* fields = fields_of "Thread" j in
+      let* () =
+        no_duplicate_known ctx fields
+          [ "id"; "environments"; "extra"; "sessionId";
+            "forkedFromId"; "attachedToThreadId"; "parentThreadId";
+            "preview"; "ephemeral"; "section"; "sectionEnteredAt";
+            "projectId"; "historyMode"; "modelProvider"; "model";
+            "reasoningEffort"; "createdAt"; "updatedAt";
+            "recencyAt"; "status"; "path"; "cwd"; "cliVersion";
+            "originator"; "source"; "canAcceptDirectInput";
+            "threadSource"; "agentNickname"; "agentRole";
+            "gitInfo"; "name"; "daybreakEnabled";
+            "daybreakProgramPropagationEnrolled"; "turns" ]
+      in
+      let* id = req_string ctx fields "id" in
+      let* environments =
+        match field_value fields "environments" with
+        | None | Some J.Null -> Ok None
+        | Some (J.Array entries as value) ->
+            let* () =
+              validate_all
+                (List.map thread_environment_validate entries)
+            in
+            Ok (Some value)
+        | Some _ -> Error "thread.environments: expected a sequence"
+      in
+      let* extra =
+        match field_value fields "extra" with
+        | None | Some J.Null -> Ok None
+        | Some (J.Object _ as value) -> Ok (Some value)
+        | Some _ -> Error "thread.extra: expected object or null"
+      in
+      let* session_id = req_string ctx fields "sessionId" in
+      let* forked_from_id =
+        opt_string_strict ctx fields "forkedFromId"
+      in
+      let* attached_to_thread_id =
+        opt_string_strict ctx fields "attachedToThreadId"
+      in
+      let* parent_thread_id =
+        opt_string_strict ctx fields "parentThreadId"
+      in
+      let* preview = req_string ctx fields "preview" in
+      let* ephemeral = req_bool ctx fields "ephemeral" in
+      let* section =
+        match field_value fields "section" with
+        | None -> Ok None
+        | Some value -> thread_section_of_json_result value
+      in
+      let* section_entered_at =
+        opt_i64_strict ctx fields "sectionEnteredAt"
+      in
+      let* project_id = opt_string_strict ctx fields "projectId" in
+      let* history_mode =
+        match field_value fields "historyMode" with
+        | None -> Ok P.History_legacy
+        | Some value -> (
+            match thread_history_mode_of_json value with
+            | Some mode -> Ok mode
+            | None ->
+                Error "thread.historyMode: expected legacy or paginated")
+      in
+      let* model_provider = req_string ctx fields "modelProvider" in
+      let* model = opt_string_strict ctx fields "model" in
+      let* reasoning_effort =
+        match field_value fields "reasoningEffort" with
+        | None | Some J.Null -> Ok None
+        | Some (J.String "") ->
+            Error "reasoning_effort must not be empty"
+        | Some (J.String _ as value) -> Ok (Some value)
+        | Some _ -> Error "thread.reasoningEffort: expected string"
+      in
+      let* created_at = req_i64 ctx fields "createdAt" in
+      let* updated_at = req_i64 ctx fields "updatedAt" in
+      let* recency_at = opt_i64_strict ctx fields "recencyAt" in
+      let* status =
+        match field_value fields "status" with
+        | Some value ->
+            let* () = thread_status_validate value in
+            Ok value
+        | None -> Error "missing field `status`"
+      in
+      let* path = opt_string_strict ctx fields "path" in
+      let* cwd = req_string ctx fields "cwd" in
+      let* cli_version = req_string ctx fields "cliVersion" in
+      let* originator = opt_string_strict ctx fields "originator" in
+      let* source =
+        match field_value fields "source" with
+        | Some value -> session_source_of_json_result value
+        | None -> Error "missing field `source`"
+      in
+      let* can_accept_direct_input =
+        opt_bool_strict ctx fields "canAcceptDirectInput"
+      in
+      let* thread_source =
+        match field_value fields "threadSource" with
+        | None | Some J.Null -> Ok None
+        | Some value -> (
+            match thread_source_of_json value with
+            | Some source -> Ok (Some source)
+            | None -> Error "thread.threadSource: expected string")
+      in
+      let* agent_nickname =
+        opt_string_strict ctx fields "agentNickname"
+      in
+      let* agent_role = opt_string_strict ctx fields "agentRole" in
+      let* git_info =
+        match field_value fields "gitInfo" with
+        | None -> Ok None
+        | Some value -> git_info_of_json_result value
+      in
+      let* name = opt_string_strict ctx fields "name" in
+      let* daybreak_enabled =
+        opt_bool_strict ctx fields "daybreakEnabled"
+      in
+      let* daybreak_program_propagation_enrolled =
+        opt_bool_strict ctx fields
+          "daybreakProgramPropagationEnrolled"
+      in
+      let* turns =
+        match field_value fields "turns" with
+        | Some (J.Array items) -> map_result_list turn_of_json items
+        | Some _ -> Error "thread.turns: expected a sequence"
+        | None -> Error "missing field `turns`"
+      in
+      Ok
+        { th_id = id;
+          th_environments = environments;
+          th_extra = extra;
+          th_session_id = session_id;
+          th_forked_from_id = forked_from_id;
+          th_attached_to_thread_id = attached_to_thread_id;
+          th_parent_thread_id = parent_thread_id;
+          th_preview = preview;
+          th_ephemeral = ephemeral;
+          th_section = section;
+          th_section_entered_at = section_entered_at;
+          th_project_id = project_id;
+          th_history_mode = history_mode;
+          th_model_provider = model_provider;
+          th_model = model;
+          th_reasoning_effort = reasoning_effort;
+          th_created_at = created_at;
+          th_updated_at = updated_at;
+          th_recency_at = recency_at;
+          th_status = status;
+          th_path = path;
+          th_cwd = cwd;
+          th_cli_version = cli_version;
+          th_originator = originator;
+          th_source = source;
+          th_can_accept_direct_input = can_accept_direct_input;
+          th_thread_source = thread_source;
+          th_agent_nickname = agent_nickname;
+          th_agent_role = agent_role;
+          th_git_info = git_info;
+          th_name = name;
+          th_daybreak_enabled = daybreak_enabled;
+          th_daybreak_program_propagation_enrolled =
+            daybreak_program_propagation_enrolled;
+          th_turns = turns }
+  | _ -> Error "invalid type: expected struct Thread"
 
 (* ---------- realtime_history.rs ---------- *)
 
@@ -893,3 +1297,161 @@ let realtime_list_response_to_json r =
       ( "projectedThroughItemIndex",
         J.int64 r.rr_projected_through_item_index );
       ("coverage", J.String (realtime_coverage_to_string r.rr_coverage)) ]
+
+(* ---------- realtime_history.rs decoders (round 82) ----------
+   The params/entry/response wire shapes previously had no
+   decode path; a forged wire was honoured verbatim. *)
+
+let realtime_coverage_of_string = function
+  | "unsupported" -> Some Unsupported
+  | "pending" -> Some Pending
+  | "ready" -> Some Ready
+  | _ -> None
+
+let realtime_list_params_of_json j =
+  match j with
+  | J.Object _ ->
+      let ctx = "realtime_list_params" in
+      let* fields = fields_of "ThreadRealtimeListParams" j in
+      let* () =
+        no_duplicate_known ctx fields
+          [ "threadId"; "sessionId"; "fromObservedAtMs";
+            "toObservedAtMs"; "order"; "afterPosition"; "eventId";
+            "cursor"; "limit"; "snapshotEnd";
+            "requiredThroughPosition" ]
+      in
+      let* thread_id = req_string ctx fields "threadId" in
+      let* session_id = opt_string_strict ctx fields "sessionId" in
+      let* from_observed_at_ms =
+        opt_i64_strict ctx fields "fromObservedAtMs"
+      in
+      let* to_observed_at_ms =
+        opt_i64_strict ctx fields "toObservedAtMs"
+      in
+      let* order =
+        match field_value fields "order" with
+        | None | Some J.Null -> Ok None
+        | Some (J.String value) -> (
+            match realtime_order_of_string value with
+            | Some order -> Ok (Some order)
+            | None ->
+                Error
+                  ("realtime_list_params.order: unknown variant `"
+                   ^ value ^ "`"))
+        | Some _ -> Error "realtime_list_params.order: expected string"
+      in
+      let* after_position =
+        opt_u64_strict ctx fields "afterPosition"
+      in
+      let* event_id = opt_string_strict ctx fields "eventId" in
+      let* cursor = opt_string_strict ctx fields "cursor" in
+      let* limit = opt_u32_strict ctx fields "limit" in
+      let* snapshot_end = opt_u64_strict ctx fields "snapshotEnd" in
+      let* required_through_position =
+        opt_u64_strict ctx fields "requiredThroughPosition"
+      in
+      Ok
+        { rp_thread_id = thread_id;
+          rp_session_id = session_id;
+          rp_from_observed_at_ms = from_observed_at_ms;
+          rp_to_observed_at_ms = to_observed_at_ms;
+          rp_order = order;
+          rp_after_position = after_position;
+          rp_event_id = event_id;
+          rp_cursor = cursor;
+          rp_limit = limit;
+          rp_snapshot_end = snapshot_end;
+          rp_required_through_position = required_through_position }
+  | _ -> Error "invalid type: expected struct ThreadRealtimeListParams"
+
+(* ThreadRealtimeItem envelope: id/realtimeSessionId
+   required, observedAtMs defaulted Option, flattened
+   content validated through the round-81 content codec. *)
+let realtime_item_validate j =
+  match j with
+  | J.Object _ ->
+      let ctx = "realtime_item" in
+      let* fields = fields_of "ThreadRealtimeItem" j in
+      let* () =
+        no_duplicate_known ctx fields
+          [ "id"; "realtimeSessionId"; "observedAtMs"; "type" ]
+      in
+      let* _ = req_string ctx fields "id" in
+      let* _ = req_string ctx fields "realtimeSessionId" in
+      let* observed_at_ms =
+        opt_i64_strict ctx fields "observedAtMs"
+      in
+      (match Absent.thread_realtime_item_content_of_json j with
+       | Ok _ -> Ok observed_at_ms
+       | Error e -> Error e)
+  | _ -> Error "invalid type: expected struct ThreadRealtimeItem"
+
+let realtime_entry_of_json j =
+  match j with
+  | J.Object _ ->
+      let ctx = "realtime_entry" in
+      let* fields = fields_of "ThreadRealtimeEntry" j in
+      let* () =
+        no_duplicate_known ctx fields [ "position"; "item" ]
+      in
+      let* position = req_u64 ctx fields "position" in
+      let* item =
+        match field_value fields "item" with
+        | Some value -> Ok value
+        | None -> Error "missing field `item`"
+      in
+      let* observed_at_ms = realtime_item_validate item in
+      Ok
+        { re_position = position;
+          re_observed_at_ms =
+            (match observed_at_ms with Some n -> n | None -> 0L);
+          re_event_id = None;
+          re_session_id = None;
+          re_item = item }
+  | _ -> Error "invalid type: expected struct ThreadRealtimeEntry"
+
+let realtime_list_response_of_json j =
+  match j with
+  | J.Object _ ->
+      let ctx = "realtime_list_response" in
+      let* fields = fields_of "ThreadRealtimeListResponse" j in
+      let* () =
+        no_duplicate_known ctx fields
+          [ "data"; "nextCursor"; "snapshotEnd";
+            "projectedThroughItemIndex"; "coverage" ]
+      in
+      let* data =
+        match field_value fields "data" with
+        | Some (J.Array entries) ->
+            map_result_list realtime_entry_of_json entries
+        | Some _ ->
+            Error "realtime_list_response.data: expected a sequence"
+        | None -> Error "missing field `data`"
+      in
+      let* next_cursor = opt_string_strict ctx fields "nextCursor" in
+      let* snapshot_end = req_u64 ctx fields "snapshotEnd" in
+      let* projected_through_item_index =
+        req_u64 ctx fields "projectedThroughItemIndex"
+      in
+      let* coverage =
+        match field_value fields "coverage" with
+        | Some (J.String value) -> (
+            match realtime_coverage_of_string value with
+            | Some coverage -> Ok coverage
+            | None ->
+                Error
+                  ("realtime_list_response.coverage: unknown \
+                    variant `" ^ value ^ "`"))
+        | Some _ ->
+            Error "realtime_list_response.coverage: expected string"
+        | None -> Error "missing field `coverage`"
+      in
+      Ok
+        { rr_data = data;
+          rr_next_cursor = next_cursor;
+          rr_snapshot_end = snapshot_end;
+          rr_projected_through_item_index =
+            projected_through_item_index;
+          rr_coverage = coverage }
+  | _ ->
+      Error "invalid type: expected struct ThreadRealtimeListResponse"

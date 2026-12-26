@@ -1897,7 +1897,7 @@ let () =
         \"daybreakProgramPropagationEnrolled\":null,\
         \"turns\":[{\"id\":\"turn1\",\"clientTurnId\":null,\
         \"rootTurnId\":\"turn1\",\"items\":[{\"type\":\"userMessage\",\
-        \"id\":\"i1\"}],\"status\":\"completed\",\"error\":null,\
+        \"id\":\"i1\",\"content\":[]}],\"status\":\"completed\",\"error\":null,\
         \"startedAt\":10,\"completedAt\":11,\"durationMs\":1000}]}"
    in
    check "thread compat decoder decodes turns"
@@ -3991,6 +3991,21 @@ let () =
     (match
        Entry.absent_wire_gate_entry
          (J.Object [ ("sandboxMode", J.String "danger-full-accesss") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("thread data realtime negative probe: " ^ name) ok)
+    Codex_protocol.Codex_thread_data_realtime_negative_probes.checks;
+  check "thread data realtime negative probe count"
+    (Codex_protocol.Codex_thread_data_realtime_negative_probes
+     .check_count
+     = 26);
+  check "binary entry thread data gate intercepts forged source"
+    (match
+       Entry.thread_data_gate_entry
+         (J.Object [ ("source", J.Object [ ("custom", J.int 123) ]) ])
      with
      | Error _ -> true
      | Ok _ -> false);

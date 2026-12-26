@@ -2190,3 +2190,8 @@ let thread_turn_gate_entry =
 (* App-server absent-wire constraint gate (round 81 wiring). *)
 let absent_wire_gate_entry =
   Codex_app_server_absent_wire_negative_probes.absent_wire_gate
+
+(* App-server thread-data/realtime wire constraint gate
+   (round 82 wiring). *)
+let thread_data_gate_entry =
+  Codex_thread_data_realtime_negative_probes.thread_data_gate

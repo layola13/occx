@@ -11414,3 +11414,106 @@ the 512M /tmp with No space left on device and was rerun
 with TMPDIR under ~/workspace/.tmp-cache/protocol81, runs
 CPU-starved by concurrent tracks). Remaining primary body
 occurrences 0 (unchanged).
+
+Round 82 (thread-data/realtime negative probes; primary
+occurrence census complete, remaining 0): 26 adversarial
+probes in codex_thread_data_realtime_negative_probes.ml
+over the round-19 thread-data / realtime-history / mappers /
+serde-helpers decoders (protocol/v2/thread_data.rs Thread
+compatibility decoder, Turn, TurnError,
+MisalignmentErrorDetails, SessionSource, ThreadHistoryMode,
+ThreadSource, GitInfo, ThreadSection, ThreadStatus,
+ThreadEnvironment; protocol/v2/realtime_history.rs
+ThreadRealtimeListParams/Entry/ListResponse;
+protocol/serde_helpers.rs empty-path and double-option),
+each triggered valid and adversarial through the main
+decode path of each codec, plus the thread_data_gate
+sub-path re-exported from the binary protocol entry; wiring
+registry 16 points, every registered point has a caller.
+Rounds 75-81 closed the envelope, v2 payload, app-server
+wire, exec/policy/MCP wire, item/plugin wire, thread/turn
+wire and absent-wire surfaces, but these round-19 decoders
+were only exercised by positive pins, so a forged wire was
+honoured. First run: 3,536 ok / 15 FAIL (14 probes plus the
+count pin, the probe list then holding 25 checks; the 26th
+probe was split out of the serde-helpers check, both arms
+failing pre-fix, and several adversarial probes passed
+pre-fix only because a required-present Option rejected the
+minimal base wire for the wrong reason), all real
+deviations verified against upstream thread_data.rs,
+realtime_history.rs, serde_helpers.rs, v2/thread.rs
+(ThreadStatus), v2/turn.rs (TurnStatus), v2/shared.rs
+(CodexErrorInfo), v2/environment.rs (ThreadEnvironment),
+v2/item.rs (ThreadItem envelope) and
+openai_models.rs (ReasoningEffort): duplicate known fields
+read first-wins although serde derive rejects them,
+wrong-typed scalars degraded to defaults (ephemeral "yes"
+read false, createdAt "10" read 0, itemsView/status/
+historyMode near-misses read Full / verbatim / legacy),
+Option fields were type-blind (model 7, daybreakEnabled
+"yes", recencyAt 1.5 read None), forged provenance was
+honoured (source {"custom":123} / 123 / null read Unknown,
+status {"type":"bogus"} and active without activeFlags
+carried verbatim, reasoningEffort "" accepted), nested
+section/gitInfo/environments shapes were unvalidated
+(missing section name read "", git sha 7 read None,
+environment roots kept non-strings), turn items accepted
+any JSON, misalignment steer without a message read "",
+codexErrorInfo 7 was carried, deserialize_empty_path_as_none
+read 7 as None, deserialize_double_option read an absent
+field as the explicit-null state, and the realtime-history
+params/entry/response had no decode path at all.
+Conversely every Option field was required-present although
+serde reads an absent Option as None, so valid minimal
+Thread/Turn/TurnError wires were rejected. All now strict
+serde-form semantics in
+codex_thread_data_realtime_mappers.ml: duplicate-known
+checks on every struct, absent-Option-is-None, strict
+string/bool/i64/u64/u32 shape validators,
+session_source_of_json_result (serde(other) Unknown only
+for unknown strings and unknown single-key objects),
+ThreadStatus/TurnStatus/TurnItemsView/ThreadHistoryMode
+spelling validation, non-empty ReasoningEffort, nested
+section/gitInfo/environment validation, ThreadItem
+envelope validation (known type tag, startedAtMs/
+completedAtMs, round-79 payload shapes delegated),
+misalignment steer message required, CodexErrorInfo
+string-or-object Other fallback, empty-path and
+double-option result decoders with three-state semantics,
+and new realtime params/entry/response decoders (u64
+positions, u32 limit, order/coverage spellings, realtime
+item envelope with round-81 content codec delegated).
+Controls pin upstream defaults and degradations: no
+deny_unknown_fields on these structs (unknown and
+duplicate-unknown fields ignored, ThreadExtra contents
+ignored), Option fields absent or null are None, serde
+defaults fill (environments, section, sectionEnteredAt,
+projectId, historyMode legacy, itemsView full,
+additionalDetails, misalignment), SessionSource serde(other)
+degradation, ThreadSource feature passthrough,
+ReasoningEffort custom strings, CodexErrorInfo Other
+strings/objects, and LegacyAppPathString relative cwd
+spellings preserved. Registered divergences, not probed as
+upstream-accept: ThreadItem payload variants beyond the
+round-79 codec shapes are carried verbatim beyond the
+envelope, CodexErrorInfo known-variant object contents are
+carried verbatim, u64 fields above i64::MAX are rejected
+(int64 representation), and realtime entry
+observed/event/session fields are not on the wire (observed
+taken from the item, event/session None). Fail-open cluster
+closed: forged thread source/status provenance, duplicate
+thread/turn wires, unvalidated realtime-history shapes and
+serde-helper state confusion on the main decode path. ococ
+overlap registered only; nothing reused.
+
+Selftest round 82: TMPDIR=~/workspace/.tmp-cache/protocol82
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol82/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,552 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,524 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,536 ok / 15 FAIL, exactly the
+deviations above, runs CPU-starved by concurrent tracks;
+one pre-existing compat fixture lacked the required
+userMessage content and was corrected).
+Remaining primary body occurrences 0 (unchanged).
