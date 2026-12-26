@@ -1596,3 +1596,113 @@ values only.
 Selftest: dune build -j 2 green; full provider selftest
 758 ok checks, all self-checks passed, including the
 two new unit surface round sixteen registry checks.
+
+## Round seventeen expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 750 -> 798 (+48 new
+cases pinned: 24 in
+codex_provider_http_transport_unit_surface.ml, registry_count
+24, and 24 in codex_provider_http_policy_unit_surface.ml,
+registry_count 24, plus 2 extra permanent negative probes
+not counted in the registry). Remaining unregistered: 456,
+same exclusion classes as round sixteen. No cross-track
+sums.
+
+Cluster: the http-client transport/policy surface
+(transport_limit_tests 11, transport_tests 4, request.rs
+tests 5, request_builder_tests 2, client_builder_tests 2,
+network_policy_tests 6, route_aware_policy_tests 4,
+custom_ca.rs tests 5, native_roots_tests 2,
+tls_backend_fallback_tests 7). Lion four-class split: pure
+semantic 23 (request body preparation/debug/trace, draft
+header replay, policy publication/binding/host matching, CA
+env selection, TLS fallback classification and cache
+scoping), mock IO 25 (loopback HTTP fixtures driving the
+production transport, pool and native engine, temp CA
+files, concurrent root loader threads, zstd CLI as
+reference decoder), blocked 0, implementation detail 4 arms
+(HeaderMap Debug exact spelling inside PreparedRequestBody
+Debug; tracing target/level filtering around request logs,
+with log content and suppression pinned; schannel raw OS
+error code enters as its Display text; rustls client
+identity is the shared route-client count, not a reqwest
+Client handle).
+
+True-difference roots found and fixed in production
+(fail-open first: policy revocation, secret echo, body
+limits):
+
+- R59 network policy was not enforced at the pool/transport
+  boundary: no controller/permit/account-binding surface
+  existed, so an unavailable or revoked policy could not
+  stop a connect, a redirect hop, or redirect route
+  selection, and credential binding could not intersect
+  endpoint restrictions. The policy controller, permits,
+  publication/revocation, account binding and change
+  tracking now live in codex_http_client, and the route-aware
+  pool acquires a permit for the exact URL of every hop
+  before route resolution, cancels route selection on
+  revocation, and rechecks before sending.
+- R60 transport response-body limits, stream deadline and
+  revocation semantics were missing: oversized declared or
+  chunked bodies, interrupted bounded/unbounded error and
+  success bodies, and stalled streams did not preserve the
+  upstream typed errors, HTTP status/headers, text decoding
+  or secret-free diagnostics. The production transport in
+  codex_http_engine now enforces the per-request limit
+  (declared length rejected at the response head, chunked
+  bytes counted across chunks, oversized chunk never
+  delivered), the setup deadline through error bodies
+  without expiring an open successful stream, and policy
+  revocation polling in the native reader; connection
+  failures never carry the request URL.
+- R61 encoded/private/omitted JSON body surface was
+  missing: private bodies could not be prepared for reuse,
+  omitted bodies were not redacted from trace/Debug, and
+  prepare_body_for_send did not reject private JSON or
+  pre-set content-encoding with the upstream wording.
+  EncodedJsonBody, into_prepared reuse, trace redaction and
+  Debug redaction are now wired through request preparation.
+- R62 request draft/builder semantics were missing:
+  header append-vs-replace precedence, Authorization
+  sensitivity marking, URL-auth Basic derivation only when
+  Authorization is absent, and the same-origin redirect
+  protection gate now match upstream.
+- R63 custom CA selection was incomplete: env precedence,
+  empty-value fallback, rustls config construction, invalid
+  bundle errors, and builder fallback preserving default
+  headers/logging are now production behavior.
+- R64 native roots loading had no concurrency semantics:
+  concurrent loads now share one in-flight generation,
+  completed loads are never reused, and a panicking load
+  does not poison later loads.
+- R65 zstd sequence emission produced frames the reference
+  decoder rejects for some inputs (found by the private-JSON
+  probe; also a words pattern): blocks whose symbol kinds
+  chose the predefined FSE distributions were corrupt, while
+  RLE and FSE-described blocks decode. The encoder now
+  always describes its FSE tables when it can, a valid
+  format choice with a small size cost bounded by the
+  per-block raw fallback; verified against the zstd CLI on
+  empty/small/private-JSON/words/repeated/large-JSON/random/
+  mixed/>128KiB inputs. The predefined distribution tables
+  themselves remain registered as a residual: their exact
+  divergence from libzstd was not isolated this round, and
+  no probe was weakened to accept the corrupt frames.
+
+Negative probes permanent in the same checks: oversized
+errors never echo the URL secret (extra), restricted policy
+rejects credentialed lookalike hosts (extra), unavailable
+policy never connects, credential binding cannot widen or
+revive a previous account, revocation stops a stalled
+bounded stream, private/omitted bodies stay out of trace
+and Debug, and certificate errors never enable TLS
+fallback. Wiring: every probe drives production entries
+(transport execute/stream, route-aware pool, native loopback
+engine, policy controller, request builder, CA config,
+roots loader, TLS fallback cache), not local models.
+Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+760 ok checks, all self-checks passed, including the
+two new unit surface round seventeen registry checks.

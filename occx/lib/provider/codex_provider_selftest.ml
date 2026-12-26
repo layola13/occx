@@ -19174,6 +19174,20 @@ let () =
        (X.probes @ X.extra_probes);
      X.production_agrees () && X.registry_count = 18);
 
+  check "unit surface round seventeen http transport registry"
+    (let module X = P.Codex_provider_http_transport_unit_surface in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       (X.probes @ X.extra_probes);
+     X.production_agrees () && X.registry_count = 24);
+
+  check "unit surface round seventeen http policy registry"
+    (let module X = P.Codex_provider_http_policy_unit_surface in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       (X.probes @ X.extra_probes);
+     X.production_agrees () && X.registry_count = 24);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

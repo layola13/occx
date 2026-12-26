@@ -76,6 +76,15 @@ type stream_error =
   | Idle_timeout
   | Connection_failed of string
   | Transport_error of string
+  (* transport.rs bounded bodies / network policy / stream
+     setup deadline: typed so callers never parse wording. *)
+  | Response_too_large of int
+  | Policy_denied of H.network_policy_denied
+  | Deadline_timeout
+
+(* Raised by head/chunk/abort callbacks to stop the exchange
+   and close the channel; caught at the send boundary. *)
+exception Abort_stream of stream_error
 
 type send_result = (int * (string * string) list, stream_error) result
 
@@ -276,15 +285,30 @@ type reader = {
   mutable received_any : bool;
   idle_timeout_s : float option;
   activity : unit -> float;
+  (* Polled while waiting for bytes so policy revocation and
+     setup deadlines stop a stalled body, not just the next
+     chunk. *)
+  abort_check : (unit -> stream_error option) option;
 }
 
 let reader_fill r =
+  let check_abort () =
+    match r.abort_check with
+    | Some check -> (
+        match check () with
+        | Some error -> raise (Abort_stream error)
+        | None -> ())
+    | None -> ()
+  in
+  check_abort ();
   let wait =
     match r.idle_timeout_s with
-    | None -> -1.0
+    | None -> if r.abort_check = None then -1.0 else 0.05
     | Some idle ->
         let remaining = r.activity () +. idle -. Unix.gettimeofday () in
-        if remaining <= 0.0 then 0.0 else remaining
+        if remaining <= 0.0 then 0.0
+        else if r.abort_check = None then remaining
+        else min remaining 0.05
   in
   let readable =
     try
@@ -294,7 +318,13 @@ let reader_fill r =
   in
   match readable with
   | None -> `Retry
-  | Some [] -> if r.idle_timeout_s = None then `Retry else `Idle
+  | Some [] ->
+      check_abort ();
+      if r.idle_timeout_s = None then `Retry
+      else
+        let idle = Option.get r.idle_timeout_s in
+        if r.activity () +. idle -. Unix.gettimeofday () <= 0.0 then `Idle
+        else `Retry
   | Some (_ :: _) -> (
       let chunk = Bytes.create 16384 in
       match Unix.read r.fd chunk 0 (Bytes.length chunk) with
@@ -525,6 +555,7 @@ let proxy_connect channel ~host ~port (proxy : H.url_parts) =
         received_any = false;
         idle_timeout_s = None;
         activity = Unix.gettimeofday;
+        abort_check = None;
       }
     in
     let rec read_status () =
@@ -921,9 +952,9 @@ let write_request channel head body =
     fun () -> Thread.join thread
   end
 
-let exchange_http11 ?(connect_class_pre_head = false) channel
-    ~initial_buf ~idle_timeout_s ~activity ~head ~body req ~on_head
-    on_chunk =
+let exchange_http11 ?(connect_class_pre_head = false) ?on_response_head
+    ?abort_check channel ~initial_buf ~idle_timeout_s ~activity ~head
+    ~body req ~on_head on_chunk =
   let finish_write =
     try write_request channel head body
     with Pre_head_eof ->
@@ -941,6 +972,7 @@ let exchange_http11 ?(connect_class_pre_head = false) channel
           received_any = initial_buf <> "";
           idle_timeout_s;
           activity;
+          abort_check;
         }
       in
       let status, headers =
@@ -950,6 +982,12 @@ let exchange_http11 ?(connect_class_pre_head = false) channel
             raise (Failed "error sending request")
           else raise Connect_failed
       in
+      (* Head hook runs before any body byte is read, so a
+         declared-length limit rejects without consuming the
+         body. *)
+      (match on_response_head with
+      | Some hook -> hook status headers
+      | None -> ());
       on_head status headers;
       let no_body =
         req.meth = "HEAD" || status = 204 || status = 304
@@ -1056,8 +1094,8 @@ let redirect_request req status next_url (prev : H.url_parts)
 type alpn_mode = Offer_h2 | Http11_only
 
 let send_streaming_idle_with_route ?route_override
-    ?(follow_redirects = true) ~idle_timeout_ms ~activity ~fallback req
-    ~on_head on_chunk =
+    ?(follow_redirects = true) ?on_response_head ?abort_check
+    ~idle_timeout_ms ~activity ~fallback req ~on_head on_chunk =
   (* a helper/socket that dies mid-write must surface as an
      error, never SIGPIPE the process *)
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
@@ -1111,7 +1149,8 @@ let send_streaming_idle_with_route ?route_override
                   let fd = connect_tcp ~host ~port in
                   let channel = socket_channel fd in
                   Fun.protect ~finally:channel.close (fun () ->
-                      exchange_http11 channel ~initial_buf:""
+                      exchange_http11 ?on_response_head ?abort_check channel
+                        ~initial_buf:""
                         ~idle_timeout_s ~activity
                         ~head:(build_request_head req u)
                         ~body:req.body req
@@ -1129,7 +1168,8 @@ let send_streaming_idle_with_route ?route_override
                   let channel = socket_channel fd in
                   let proxy_auth = proxy_auth_value proxy in
                   Fun.protect ~finally:channel.close (fun () ->
-                      exchange_http11 channel ~initial_buf:""
+                      exchange_http11 ?on_response_head ?abort_check channel
+                        ~initial_buf:""
                         ~idle_timeout_s ~activity
                         ~head:
                           (build_request_head ~proxy_auth
@@ -1156,8 +1196,8 @@ let send_streaming_idle_with_route ?route_override
                       | Error message ->
                           raise (Proxy_connect_failed message)
                       | Ok leftover ->
-                          exchange_http11 channel
-                            ~initial_buf:leftover ~idle_timeout_s
+                          exchange_http11 ?on_response_head ?abort_check
+                            channel ~initial_buf:leftover ~idle_timeout_s
                             ~activity
                             ~head:(build_request_head req u)
                             ~body:req.body req
@@ -1200,7 +1240,7 @@ let send_streaming_idle_with_route ?route_override
                           | Error (Codex_http2_engine.Mid_body msg) ->
                               raise (Failed msg))
                       | `Http11 initial_buf ->
-                          exchange_http11
+                          exchange_http11 ?on_response_head ?abort_check
                             ~connect_class_pre_head:true channel
                             ~initial_buf ~idle_timeout_s ~activity
                             ~head:(build_request_head req u)
@@ -1255,6 +1295,7 @@ let send_streaming_idle_with_route ?route_override
       in
       Some
         (try hop req max_redirects Offer_h2 with
+        | Abort_stream error -> Error error
         | Idle -> Error Idle_timeout
         | Connect_failed | Proxy_connect_failed _ ->
             Error (Connection_failed "error sending request")
@@ -1264,7 +1305,7 @@ let send_streaming_idle_with_route ?route_override
         | Unix.Unix_error (err, _, _) ->
             Error (Transport_error (Unix.error_message err)))
 
-let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req ~on_head
-    on_chunk =
-  send_streaming_idle_with_route ~idle_timeout_ms ~activity ~fallback req
-    ~on_head on_chunk
+let send_streaming_idle ?on_response_head ?abort_check ~idle_timeout_ms
+    ~activity ~fallback req ~on_head on_chunk =
+  send_streaming_idle_with_route ?on_response_head ?abort_check
+    ~idle_timeout_ms ~activity ~fallback req ~on_head on_chunk

@@ -235,7 +235,15 @@ let execute_frame ?wheel frame ~body =
         | Some (Error (Codex_native_http.Connection_failed msg)) ->
             Frame_error msg
         | Some (Error (Codex_native_http.Transport_error msg)) ->
-            Frame_error msg)
+            Frame_error msg
+        | Some (Error Codex_native_http.Deadline_timeout) -> Frame_timeout
+        | Some (Error (Codex_native_http.Response_too_large max_bytes)) ->
+            Frame_error
+              (Printf.sprintf "response body exceeds the %d byte limit"
+                 max_bytes)
+        | Some (Error (Codex_native_http.Policy_denied denied)) ->
+            Frame_error
+              (Codex_http_client.network_policy_denied_to_string denied))
 
 (* Response frame line in the engine NDJSON shape: status,
    headers, body for a response; the synthesized timeout

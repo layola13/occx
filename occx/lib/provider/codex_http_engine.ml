@@ -27,36 +27,128 @@ let zstd_compress = Codex_zstd_fse.zstd_compress_full
 let has_header headers name =
   List.exists (fun (k, _) -> String.lowercase_ascii k = name) headers
 
-let prepare_body_for_send (request : Codex_http_client.request) =
-  match request.Codex_http_client.body with
-  | Codex_http_client.Raw_body raw ->
-      if request.Codex_http_client.compression <> Codex_http_client.No_compression
-      then Error "request compression cannot be used with raw bodies"
-      else Ok (request.Codex_http_client.headers, Some raw)
-  | Codex_http_client.No_body -> Ok (request.Codex_http_client.headers, None)
-  | Codex_http_client.Json_body json ->
-      let bytes = Codex_json.to_string json in
-      let headers = request.Codex_http_client.headers in
-      (match request.Codex_http_client.compression with
-       | Codex_http_client.No_compression ->
-           let headers =
-             if has_header headers "content-type" then headers
-             else headers @ [ ("content-type", "application/json") ]
-           in
-           Ok (headers, Some bytes)
-       | Codex_http_client.Zstd ->
-           if has_header headers "content-encoding" then
-             Error
-               "request compression was requested but content-encoding is \
-                already set"
-           else
-             let compressed = zstd_compress bytes in
-             let headers = headers @ [ ("content-encoding", "zstd") ] in
-             let headers =
-               if has_header headers "content-type" then headers
-               else headers @ [ ("content-type", "application/json") ]
-             in
-             Ok (headers, Some compressed))
+module HC = Codex_http_client
+
+(* prepare_encoded_json: a prepared body is already the wire
+   bytes; otherwise compression applies once and JSON content
+   type is added only when absent. *)
+let prepare_encoded_json headers compression
+    (body : HC.encoded_json_body) =
+  if body.HC.encoded_prepared then Ok (headers, Some body.HC.encoded_bytes)
+  else
+    match compression with
+    | HC.No_compression ->
+        let headers =
+          if has_header headers "content-type" then headers
+          else headers @ [ ("content-type", "application/json") ]
+        in
+        Ok (headers, Some body.HC.encoded_bytes)
+    | HC.Zstd ->
+        if has_header headers "content-encoding" then
+          Error
+            "request compression was requested but content-encoding is \
+             already set"
+        else
+          let compressed = zstd_compress body.HC.encoded_bytes in
+          let headers = headers @ [ ("content-encoding", "zstd") ] in
+          let headers =
+            if has_header headers "content-type" then headers
+            else headers @ [ ("content-type", "application/json") ]
+          in
+          Ok (headers, Some compressed)
+
+(* prepare_wire_body: private JSON is allowed here; only the
+   public prepare_body_for_send refuses it. *)
+let prepare_wire_body (request : HC.request) =
+  match request.HC.body with
+  | HC.Raw_body raw ->
+      if request.HC.compression <> HC.No_compression then
+        Error "request compression cannot be used with raw bodies"
+      else Ok (request.HC.headers, Some raw)
+  | HC.No_body -> Ok (request.HC.headers, None)
+  | HC.Json_body json ->
+      prepare_encoded_json request.HC.headers request.HC.compression
+        (HC.encoded_json_encode json)
+  | HC.Encoded_json_body body ->
+      prepare_encoded_json request.HC.headers request.HC.compression body
+
+let prepare_body_for_send (request : HC.request) =
+  if HC.request_has_private_body request.HC.body then
+    Error "private JSON requires Request::into_prepared"
+  else prepare_wire_body request
+
+type prepared_request_body = {
+  prepared_headers : (string * string) list;
+  prepared_body : string option;
+}
+
+let prepared_request_body_debug prepared =
+  Printf.sprintf "PreparedRequestBody { headers: [%s], body: %s }"
+    (String.concat ", "
+       (List.map
+          (fun (name, value) -> name ^ ": " ^ value)
+          prepared.prepared_headers))
+    (match prepared.prepared_body with
+    | None -> "None"
+    | Some body -> "Some(" ^ HC.rust_bytes_debug body ^ ")")
+
+(* into_prepared: prepare once and store the exact wire bytes
+   so retries/signing reuse them.  Trace bytes retain the
+   canonical JSON for private bodies, and for compressed
+   bodies when trace logging is enabled; omitted bodies keep
+   no trace form. *)
+let request_into_prepared ?(trace_enabled = false) (request : HC.request) =
+  let is_json =
+    match request.HC.body with
+    | HC.Json_body _ | HC.Encoded_json_body _ -> true
+    | HC.Raw_body _ | HC.No_body -> false
+  in
+  let omit_from_logs =
+    match request.HC.body with
+    | HC.Encoded_json_body body -> body.HC.encoded_omit_from_logs
+    | _ -> false
+  in
+  let private_trace =
+    match request.HC.body with
+    | HC.Encoded_json_body body when body.HC.encoded_private ->
+        body.HC.encoded_trace_bytes
+    | _ -> None
+  in
+  let private_body = private_trace <> None in
+  let trace_bytes =
+    if private_body then private_trace
+    else if
+      (not omit_from_logs)
+      && request.HC.compression <> HC.No_compression && trace_enabled
+    then
+      match request.HC.body with
+      | HC.Json_body json -> Some (Codex_json.to_string json)
+      | HC.Encoded_json_body body -> Some body.HC.encoded_bytes
+      | HC.Raw_body _ | HC.No_body -> None
+    else None
+  in
+  match prepare_wire_body request with
+  | Error _ as error -> error
+  | Ok (headers, body) ->
+      Ok
+        {
+          request with
+          HC.headers;
+          HC.body =
+            (match (is_json, body) with
+            | true, Some bytes ->
+                HC.Encoded_json_body
+                  {
+                    HC.encoded_bytes = bytes;
+                    HC.encoded_trace_bytes = trace_bytes;
+                    HC.encoded_prepared = true;
+                    HC.encoded_private = private_body;
+                    HC.encoded_omit_from_logs = omit_from_logs;
+                  }
+            | false, Some raw -> HC.Raw_body raw
+            | _, None -> HC.No_body);
+          HC.compression = HC.No_compression;
+        }
 
 (* ---------- route_aware_redirect.rs ---------- *)
 
@@ -496,6 +588,7 @@ type route_aware_error =
   | Pool_build of build_route_error
   | Pool_timeout
   | Pool_request of route_send_error
+  | Pool_policy of H.network_policy_denied
   | Unsupported_redirect_scheme of string
   | Too_many_redirects
 
@@ -514,6 +607,7 @@ let route_aware_error_to_string = function
   | Pool_request (Send_connect message) -> message
   | Pool_request Send_timeout -> "request timed out"
   | Pool_request (Send_request message) -> message
+  | Pool_policy denied -> H.network_policy_denied_to_string denied
   | Unsupported_redirect_scheme scheme ->
       "redirect target uses unsupported URL scheme: " ^ scheme
   | Too_many_redirects -> "too many redirects"
@@ -529,6 +623,8 @@ type transport_error_class =
 
 let classify_transport_error error =
   match error with
+  | Pool_policy denied ->
+      Transport_other (H.network_policy_denied_to_string denied)
   | Pool_build _ -> Transport_build
   | Pool_request (Send_connect message) -> Transport_connection message
   | other -> Transport_other (route_aware_error_to_string other)
@@ -606,6 +702,14 @@ let route_aware_default_send route (request : T.http_request) =
       Error (Send_connect message)
   | Some (Error (Codex_native_http.Transport_error message)) ->
       Error (Send_request message)
+  | Some (Error (Codex_native_http.Response_too_large max_bytes)) ->
+      Error
+        (Send_request
+           (Printf.sprintf "response body exceeds the %d byte limit"
+              max_bytes))
+  | Some (Error (Codex_native_http.Policy_denied denied)) ->
+      Error (Send_request (H.network_policy_denied_to_string denied))
+  | Some (Error Codex_native_http.Deadline_timeout) -> Error Send_timeout
   | None -> (
       match route with
       | H.Transport_default -> (
@@ -632,6 +736,10 @@ type route_aware_pool = {
   pool_log : string -> unit;
   pool_protect_sensitive_headers : bool;
   pool_sensitive_names : string list;
+  pool_network_policy : H.network_policy option;
+  pool_route_resolver :
+    (string -> (H.outbound_proxy_route, route_send_error) result) option;
+  pool_redirect_tracking : bool ref option;
 }
 
 let route_aware_pool_create ~factory ~route_class
@@ -640,7 +748,8 @@ let route_aware_pool_create ~factory ~route_class
       Codex_platform_proxy.linux_platform.resolve_system_proxy)
     ?(send = route_aware_default_send) ?(default_headers = [])
     ?(request_logging = true) ?(log = fun _ -> ())
-    ?(protect_sensitive_headers = false) ?(sensitive_names = []) () =
+    ?(protect_sensitive_headers = false) ?(sensitive_names = [])
+    ?network_policy ?route_resolver ?redirect_tracking () =
   {
     pool_factory = factory;
     pool_route_class = route_class;
@@ -652,7 +761,31 @@ let route_aware_pool_create ~factory ~route_class
     pool_log = log;
     pool_protect_sensitive_headers = protect_sensitive_headers;
     pool_sensitive_names = sensitive_names;
+    pool_network_policy = network_policy;
+    pool_route_resolver = route_resolver;
+    pool_redirect_tracking = redirect_tracking;
   }
+
+(* with_account_binding: bind the pool's policy to captured
+   credentials without widening either; incompatible
+   controllers/accounts yield None. *)
+let route_aware_pool_with_account_binding pool credentials =
+  let caller =
+    Option.value pool.pool_network_policy
+      ~default:H.network_policy_unmanaged
+  in
+  match H.policy_with_account_binding caller credentials with
+  | None -> None
+  | Some bound ->
+      Some
+        {
+          pool with
+          pool_network_policy =
+            (if H.network_policy_is_managed bound then Some bound else None);
+        }
+
+let route_aware_pool_protects_sensitive_headers pool =
+  pool.pool_protect_sensitive_headers
 
 let apply_default_headers headers defaults =
   let present name =
@@ -690,20 +823,82 @@ let route_aware_pool_execute pool ?(replayable = true)
            (route_aware_error_is_timeout error)
            (route_aware_error_is_connect error))
   in
-  let rec go redirects previous_route (request : T.http_request) =
-    let route =
-      Codex_platform_proxy.resolve_proxy_route_with
-        ~getenv:pool.pool_getenv
-        ~platform_resolve:pool.pool_platform_resolve
-        pool.pool_factory.H.outbound_proxy_policy request.T.url
+  (* Route selection runs under the hop permit: revocation
+     while a resolver is still deciding cancels the hop
+     before any socket opens. *)
+  let resolve_route permit url =
+    let resolve () =
+      match pool.pool_route_resolver with
+      | Some resolver -> resolver url
+      | None ->
+          Ok
+            (Codex_platform_proxy.resolve_proxy_route_with
+               ~getenv:pool.pool_getenv
+               ~platform_resolve:pool.pool_platform_resolve
+               pool.pool_factory.H.outbound_proxy_policy url)
     in
-    match
-      configure_builder_for_resolved_route
-        ~route_class:pool.pool_route_class route
-        H.default_http_client_builder
-    with
-    | Error build_error -> Error (Pool_build build_error)
-    | Ok _ ->
+    match permit with
+    | None -> (
+        match resolve () with
+        | Ok route -> Ok route
+        | Error send_error -> Error (Pool_request send_error))
+    | Some permit -> (
+        match H.network_permit_check permit with
+        | Error denied -> Error (Pool_policy denied)
+        | Ok () ->
+            let outcome = ref None in
+            let _thread =
+              Thread.create
+                (fun () ->
+                  outcome :=
+                    Some
+                      (try resolve ()
+                       with exn ->
+                         Error (Send_request (Printexc.to_string exn))))
+                ()
+            in
+            let rec wait () =
+              match !outcome with
+              | Some (Ok route) -> Ok route
+              | Some (Error send_error) -> Error (Pool_request send_error)
+              | None -> (
+                  match H.network_permit_check permit with
+                  | Error denied -> Error (Pool_policy denied)
+                  | Ok () ->
+                      Thread.delay 0.005;
+                      wait ())
+            in
+            wait ())
+  in
+  let rec go redirects previous_route (request : T.http_request) =
+    if redirects > 0 then
+      Option.iter (fun tracking -> tracking := true)
+        pool.pool_redirect_tracking;
+    let permit =
+      match pool.pool_network_policy with
+      | None -> Ok None
+      | Some policy -> (
+          match H.network_policy_acquire policy request.T.url with
+          | Ok permit -> Ok (Some permit)
+          | Error denied -> Error (Pool_policy denied))
+    in
+    match permit with
+    | Error error ->
+        log_failed error;
+        Error error
+    | Ok permit -> (
+        match resolve_route permit request.T.url with
+        | Error error ->
+            log_failed error;
+            Error error
+        | Ok route -> (
+            match
+              configure_builder_for_resolved_route
+                ~route_class:pool.pool_route_class route
+                H.default_http_client_builder
+            with
+            | Error build_error -> Error (Pool_build build_error)
+            | Ok _ ->
         let headers =
           apply_default_headers request.T.headers
             pool.pool_default_headers
@@ -718,7 +913,17 @@ let route_aware_pool_execute pool ?(replayable = true)
           | _ -> headers
         in
         let request = { request with T.headers } in
-        (match pool.pool_send route request with
+        (match
+           match permit with
+           | Some permit -> H.network_permit_check permit
+           | None -> Ok ()
+         with
+         | Error denied ->
+             let error = Pool_policy denied in
+             log_failed error;
+             Error error
+         | Ok () -> (
+             match pool.pool_send route request with
          | Error send_error ->
              let error =
                Pool_request
@@ -789,7 +994,7 @@ let route_aware_pool_execute pool ?(replayable = true)
                         ~next:next_request.T.url
                     in
                     go (redirects + 1) (Some route)
-                      { next_request with T.headers }))
+                      { next_request with T.headers })))))
   in
   go 0 None request
 
@@ -797,3 +1002,709 @@ let route_aware_pool_execute pool ?(replayable = true)
    the body is collected at this boundary. *)
 let route_aware_pool_stream pool ?replayable request =
   route_aware_pool_execute pool ?replayable request
+
+(* ---------- transport.rs bounded bodies / logging ---------- *)
+
+type transport_error =
+  | Transport_http of {
+      status : int;
+      headers : (string * string) list;
+      body : string option;
+    }
+  | Transport_connection of string
+  | Transport_network of string
+  | Transport_timeout
+  | Transport_response_too_large of int
+  | Transport_policy of H.network_policy_denied
+  | Transport_build of string
+
+let transport_error_to_string = function
+  | Transport_http { status; body; _ } ->
+      Printf.sprintf "http %d: %s" status
+        (match body with
+        | None -> "None"
+        | Some body -> "Some(" ^ Printf.sprintf "%S" body ^ ")")
+  | Transport_connection message -> "connection failed: " ^ message
+  | Transport_network message -> "network error: " ^ message
+  | Transport_timeout -> "timeout"
+  | Transport_response_too_large max_bytes ->
+      Printf.sprintf "response body exceeds the %d byte limit" max_bytes
+  | Transport_policy denied -> H.network_policy_denied_to_string denied
+  | Transport_build message -> "request build error: " ^ message
+
+let transport_error_debug = function
+  | Transport_response_too_large max_bytes ->
+      Printf.sprintf "ResponseTooLarge { max_bytes: %d }" max_bytes
+  | Transport_policy denied ->
+      "Policy("
+      ^ (match denied with
+        | H.Unavailable -> "Unavailable"
+        | H.Destination_denied -> "Destination"
+        | H.Revoked -> "Revoked"
+        | H.Unsupported_transport -> "UnsupportedTransport")
+      ^ ")"
+  | Transport_timeout -> "Timeout"
+  | Transport_connection message ->
+      "Connection(" ^ Printf.sprintf "%S" message ^ ")"
+  | Transport_network message ->
+      "Network(" ^ Printf.sprintf "%S" message ^ ")"
+  | Transport_build message -> "Build(" ^ Printf.sprintf "%S" message ^ ")"
+  | Transport_http { status; body; _ } ->
+      Printf.sprintf "Http { status: %d, body: %s, .. }" status
+        (match body with
+        | None -> "None"
+        | Some body -> "Some(" ^ Printf.sprintf "%S" body ^ ")")
+
+type http_transport = {
+  transport_policy : H.network_policy option;
+  transport_request_logging : bool;
+  transport_log : string -> unit;
+  transport_route : H.outbound_proxy_route option;
+}
+
+let http_transport_create ?policy ?(request_logging = true)
+    ?(log = fun _ -> ()) ?route () =
+  {
+    transport_policy = policy;
+    transport_request_logging = request_logging;
+    transport_log = log;
+    transport_route = route;
+  }
+
+(* without_request_logging returns a copy; the original keeps
+   logging (client.rs RequestLogging is per-client state). *)
+let transport_without_request_logging transport =
+  { transport with transport_request_logging = false }
+
+let transport_request_logging_enabled transport =
+  transport.transport_request_logging
+
+let trace_transport_request transport (request : H.request) =
+  if transport.transport_request_logging then
+    transport.transport_log
+      (Printf.sprintf "%s to %s: %s" request.H.meth request.H.url
+         (H.request_body_for_trace request))
+
+(* reqwest Response::text decoding: charset label wins,
+   BOM sniffing strips a UTF-8 BOM, unknown labels fall back
+   to UTF-8 lossy. *)
+let decode_text_body headers body =
+  let content_type =
+    List.find_map
+      (fun (name, value) ->
+        if String.lowercase_ascii name = "content-type" then Some value
+        else None)
+      headers
+  in
+  let charset =
+    match content_type with
+    | None -> None
+    | Some value ->
+        String.split_on_char ';' value
+        |> List.find_map (fun part ->
+               match String.split_on_char '=' (String.trim part) with
+               | [ name; label ]
+                 when String.lowercase_ascii (String.trim name) = "charset" ->
+                   let label = String.trim label in
+                   let label =
+                     if
+                       String.length label >= 2
+                       && label.[0] = '"'
+                       && label.[String.length label - 1] = '"'
+                     then String.sub label 1 (String.length label - 2)
+                     else label
+                   in
+                   Some (String.lowercase_ascii label)
+               | _ -> None)
+  in
+  let utf8_bom = "\xef\xbb\xbf" in
+  match charset with
+  | Some ("windows-1252" | "iso-8859-1" | "latin1") ->
+      let buf = Buffer.create (String.length body) in
+      let windows_1252_high =
+        [|
+          0x20ac; 0x0081; 0x201a; 0x0192; 0x201e; 0x2026; 0x2020; 0x2021;
+          0x02c6; 0x2030; 0x0160; 0x2039; 0x0152; 0x008d; 0x017d; 0x008f;
+          0x0090; 0x2018; 0x2019; 0x201c; 0x201d; 0x2022; 0x2013; 0x2014;
+          0x02dc; 0x2122; 0x0161; 0x203a; 0x0153; 0x009d; 0x017e; 0x0178;
+        |]
+      in
+      String.iter
+        (fun c ->
+          let code = Char.code c in
+          let cp =
+            if code >= 0x80 && code < 0xa0 then
+              windows_1252_high.(code - 0x80)
+            else code
+          in
+          if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+          else if cp < 0x800 then begin
+            Buffer.add_char buf (Char.chr (0xc0 lor (cp lsr 6)));
+            Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3f)))
+          end
+          else begin
+            Buffer.add_char buf (Char.chr (0xe0 lor (cp lsr 12)));
+            Buffer.add_char buf
+              (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+            Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3f)))
+          end)
+        body;
+      Buffer.contents buf
+  | _ ->
+      let body =
+        if
+          String.length body >= 3
+          && String.sub body 0 3 = utf8_bom
+        then String.sub body 3 (String.length body - 3)
+        else body
+      in
+      U.utf8_lossy body
+
+let is_success_status status = status >= 200 && status < 300
+
+(* Shared execute/stream core.  The limit counts observed
+   body bytes on success and error responses alike; a
+   declared length is only an early-rejection check.  A
+   stream setup deadline ends at successful headers, or
+   after the error body; policy revocation stops a stalled
+   body through the native abort poll. *)
+let transport_send transport (request : H.request) ~deadline_ms ~collect
+    ~on_chunk =
+  trace_transport_request transport request;
+  match prepare_wire_body request with
+  | Error message -> Error (Transport_build message)
+  | Ok (headers, body) -> (
+      let permit =
+        match transport.transport_policy with
+        | None -> Ok None
+        | Some policy -> (
+            match H.network_policy_acquire policy request.H.url with
+            | Ok permit -> Ok (Some permit)
+            | Error denied -> Error (Transport_policy denied))
+      in
+      match permit with
+      | Error _ as error -> error
+      | Ok permit ->
+          let limit =
+            Option.map Int64.to_int request.H.response_body_limit_bytes
+          in
+          let head = ref None in
+          let remaining = ref limit in
+          let collected = Buffer.create 1024 in
+          let started = Unix.gettimeofday () in
+          let deadline =
+            Option.map
+              (fun ms -> started +. (float_of_int ms /. 1000.0))
+              deadline_ms
+          in
+          let timeout_deadline =
+            Option.map
+              (fun ms ->
+                started +. (Int64.to_float ms /. 1000.0))
+              request.H.timeout_ms
+          in
+          let abort_check () =
+            let now = Unix.gettimeofday () in
+            match permit with
+            | Some permit -> (
+                match H.network_permit_check permit with
+                | Error denied ->
+                    Some (Codex_native_http.Policy_denied denied)
+                | Ok () -> None)
+            | None -> None
+            |> function
+            | Some _ as abort -> abort
+            | None -> (
+                match timeout_deadline with
+                | Some at when now >= at ->
+                    Some Codex_native_http.Idle_timeout
+                | _ -> (
+                    match deadline with
+                    | Some at when now >= at -> (
+                        match !head with
+                        | Some (status, _) when is_success_status status ->
+                            None
+                        | _ -> Some Codex_native_http.Deadline_timeout)
+                    | _ -> None))
+          in
+          let on_response_head status headers =
+            let redirect_hop =
+              is_redirect status
+              && List.exists
+                   (fun (name, _) ->
+                     String.lowercase_ascii name = "location")
+                   headers
+            in
+            if not redirect_hop then begin
+              head := Some (status, headers);
+              (match abort_check () with
+              | Some error -> raise (Codex_native_http.Abort_stream error)
+              | None -> ());
+              (match limit with
+              | Some max_bytes ->
+                  let chunked =
+                    match
+                      List.find_map
+                        (fun (name, value) ->
+                          if String.lowercase_ascii name = "transfer-encoding"
+                          then Some value
+                          else None)
+                        headers
+                    with
+                    | Some value ->
+                        String.lowercase_ascii (String.trim value) = "chunked"
+                    | None -> false
+                  in
+                  if not chunked then
+                    (match
+                      List.find_map
+                        (fun (name, value) ->
+                          if String.lowercase_ascii name = "content-length"
+                          then int_of_string_opt (String.trim value)
+                          else None)
+                        headers
+                    with
+                    | Some length when length > max_bytes ->
+                        raise
+                          (Codex_native_http.Abort_stream
+                             (Codex_native_http.Response_too_large max_bytes))
+                    | _ -> ())
+              | None -> ())
+            end
+          in
+          let deliver chunk =
+            match !head with
+            | None -> ()
+            | Some (status, _) ->
+                (match abort_check () with
+                | Some error ->
+                    raise (Codex_native_http.Abort_stream error)
+                | None -> ());
+                (match !remaining with
+                | Some left ->
+                    if String.length chunk > left then
+                      raise
+                        (Codex_native_http.Abort_stream
+                           (Codex_native_http.Response_too_large
+                              (Option.get limit)))
+                    else remaining := Some (left - String.length chunk)
+                | None -> ());
+                if is_success_status status then begin
+                  if collect then Buffer.add_string collected chunk
+                  else on_chunk chunk
+                end
+                else Buffer.add_string collected chunk
+          in
+          let fallback _ =
+            Error
+              (Codex_native_http.Transport_error
+                 "request shape cannot be served by the native engine")
+          in
+          let result =
+            Codex_native_http.send_streaming_idle_with_route
+              ?route_override:transport.transport_route
+              ~follow_redirects:true ~on_response_head ~abort_check
+              ~idle_timeout_ms:0 ~activity:Unix.gettimeofday ~fallback
+              {
+                Codex_native_http.meth = request.H.meth;
+                url = request.H.url;
+                headers;
+                body;
+                client_identity = None;
+              }
+              ~on_head:(fun _ _ -> ()) deliver
+          in
+          let error_http status headers body =
+            Error (Transport_http { status; headers; body })
+          in
+          match result with
+          | Some (Ok (status, headers)) ->
+              if is_success_status status then
+                Ok (status, headers, Buffer.contents collected)
+              else
+                let raw = Buffer.contents collected in
+                let body =
+                  if collect then
+                    (* execute: strict UTF-8, invalid is None *)
+                    if U.utf8_is_valid raw then Some raw else None
+                  else Some (decode_text_body headers raw)
+                in
+                error_http status headers body
+          | Some (Error (Codex_native_http.Response_too_large max_bytes)) ->
+              Error (Transport_response_too_large max_bytes)
+          | Some (Error (Codex_native_http.Policy_denied denied)) ->
+              Error (Transport_policy denied)
+          | Some (Error Codex_native_http.Deadline_timeout) -> (
+              match !head with
+              | Some (status, headers) when not (is_success_status status) ->
+                  error_http status headers None
+              | _ -> Error Transport_timeout)
+          | Some (Error Codex_native_http.Idle_timeout) ->
+              Error Transport_timeout
+          | Some (Error (Codex_native_http.Connection_failed message)) ->
+              Error (Transport_connection message)
+          | Some (Error (Codex_native_http.Transport_error message)) -> (
+              match !head with
+              | Some (status, headers)
+                when (not (is_success_status status))
+                     && (limit <> None || not collect) ->
+                  (* A failed diagnostic body must not hide HTTP
+                     auth/retry semantics when bounded or
+                     streaming; unbounded buffered execute keeps
+                     the network classification. *)
+                  error_http status headers None
+              | _ -> Error (Transport_network message))
+          | None ->
+              Error
+                (Transport_network
+                   "request shape cannot be served by the native engine"))
+
+let transport_execute transport request =
+  match
+    transport_send transport request ~deadline_ms:None ~collect:true
+      ~on_chunk:(fun _ -> ())
+  with
+  | Ok (status, headers, body) -> Ok { H.status; headers; body }
+  | Error _ as error -> error
+
+(* Streaming: success chunks are delivered as they arrive;
+   error statuses collect the (bounded) diagnostic body and
+   return Transport_http before any chunk is delivered. *)
+let transport_stream ?deadline_ms transport request ~on_chunk =
+  match
+    transport_send transport request ~deadline_ms ~collect:false ~on_chunk
+  with
+  | Ok (status, headers, _) -> Ok (status, headers)
+  | Error _ as error -> error
+
+(* ---------- request_builder.rs / request_draft.rs ---------- *)
+
+type draft_header = {
+  draft_name : string;
+  draft_value : string;
+  draft_sensitive : bool;
+}
+
+type header_update =
+  | Replace_headers of draft_header list
+  | Append_header of draft_header
+
+type request_builder = {
+  builder_meth : string;
+  builder_url : string;
+  builder_updates : header_update list;
+  builder_body : string option;
+  builder_timeout_ms : int64 option;
+  builder_same_origin_only : bool;
+  builder_protects_sensitive : bool;
+  builder_error : string option;
+}
+
+let request_builder_create ~protects_sensitive meth url =
+  {
+    builder_meth = meth;
+    builder_url = url;
+    builder_updates = [];
+    builder_body = None;
+    builder_timeout_ms = None;
+    builder_same_origin_only = false;
+    builder_protects_sensitive = protects_sensitive;
+    builder_error = None;
+  }
+
+let pool_request_builder pool meth url =
+  request_builder_create
+    ~protects_sensitive:pool.pool_protect_sensitive_headers meth url
+
+let direct_request_builder meth url =
+  request_builder_create ~protects_sensitive:false meth url
+
+let builder_map builder update =
+  match builder.builder_error with
+  | Some _ -> builder
+  | None -> update builder
+
+let builder_same_origin_redirects_only builder =
+  builder_map builder (fun builder ->
+      if not builder.builder_protects_sensitive then
+        {
+          builder with
+          builder_error =
+            Some "same-origin redirects require sensitive header protection";
+        }
+      else { builder with builder_same_origin_only = true })
+
+let builder_header builder name value =
+  builder_map builder (fun builder ->
+      {
+        builder with
+        builder_updates =
+          builder.builder_updates
+          @ [
+              Append_header
+                {
+                  draft_name = String.lowercase_ascii name;
+                  draft_value = value;
+                  draft_sensitive =
+                    String.lowercase_ascii name = "authorization";
+                };
+            ];
+      })
+
+let builder_headers builder headers =
+  builder_map builder (fun builder ->
+      {
+        builder with
+        builder_updates =
+          builder.builder_updates
+          @ [
+              Replace_headers
+                (List.map
+                   (fun (name, value) ->
+                     {
+                       draft_name = String.lowercase_ascii name;
+                       draft_value = value;
+                       draft_sensitive = false;
+                     })
+                   headers);
+            ];
+      })
+
+let builder_json builder value =
+  builder_map builder (fun builder ->
+      let has_content_type =
+        List.exists
+          (function
+            | Replace_headers headers ->
+                List.exists
+                  (fun header -> header.draft_name = "content-type")
+                  headers
+            | Append_header header -> header.draft_name = "content-type")
+          builder.builder_updates
+      in
+      let builder =
+        if has_content_type then builder
+        else
+          {
+            builder with
+            builder_updates =
+              builder.builder_updates
+              @ [
+                  Append_header
+                    {
+                      draft_name = "content-type";
+                      draft_value = "application/json";
+                      draft_sensitive = false;
+                    };
+                ];
+          }
+      in
+      { builder with builder_body = Some (Codex_json.to_string value) })
+
+let builder_timeout builder timeout_ms =
+  builder_map builder (fun builder ->
+      { builder with builder_timeout_ms = Some timeout_ms })
+
+let builder_body builder body =
+  builder_map builder (fun builder -> { builder with builder_body = Some body })
+
+type built_request = {
+  built_meth : string;
+  built_url : string;
+  built_headers : draft_header list;
+  built_body : string option;
+  built_timeout_ms : int64 option;
+  built_same_origin_only : bool;
+}
+
+let base64_standard_encode s =
+  let alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  in
+  let buf = Buffer.create (((String.length s + 2) / 3) * 4) in
+  let rec go i =
+    if i < String.length s then begin
+      let a = Char.code s.[i] in
+      let b = if i + 1 < String.length s then Char.code s.[i + 1] else 0 in
+      let c = if i + 2 < String.length s then Char.code s.[i + 2] else 0 in
+      Buffer.add_char buf alphabet.[a lsr 2];
+      Buffer.add_char buf alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
+      Buffer.add_char buf
+        (if i + 1 < String.length s then
+           alphabet.[((b land 15) lsl 2) lor (c lsr 6)]
+         else '=');
+      Buffer.add_char buf
+        (if i + 2 < String.length s then alphabet.[c land 63] else '=');
+      go (i + 3)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+(* Replay header operations in order (Replace inserts,
+   Append appends), then URL authentication fills an absent
+   Authorization header with percent-decoded Basic
+   credentials. *)
+let builder_build builder =
+  match builder.builder_error with
+  | Some message -> Error message
+  | None ->
+      let headers =
+        List.fold_left
+          (fun headers update ->
+            match update with
+            | Append_header header -> headers @ [ header ]
+            | Replace_headers replacements ->
+                let seen = ref [] in
+                List.fold_left
+                  (fun headers header ->
+                    let headers =
+                      if List.mem header.draft_name !seen then headers
+                      else begin
+                        seen := header.draft_name :: !seen;
+                        List.filter
+                          (fun existing ->
+                            existing.draft_name <> header.draft_name)
+                          headers
+                      end
+                    in
+                    headers @ [ header ])
+                  headers replacements)
+          [] builder.builder_updates
+      in
+      let headers =
+        match H.parse_url builder.builder_url with
+        | Some url
+          when (url.H.username <> "" || url.H.password <> None)
+               && not
+                    (List.exists
+                       (fun header -> header.draft_name = "authorization")
+                       headers) ->
+            let username =
+              U.utf8_lossy (U.percent_decode url.H.username)
+            in
+            let password =
+              U.utf8_lossy
+                (U.percent_decode (Option.value url.H.password ~default:""))
+            in
+            headers
+            @ [
+                {
+                  draft_name = "authorization";
+                  draft_value =
+                    "Basic "
+                    ^ base64_standard_encode (username ^ ":" ^ password);
+                  draft_sensitive = true;
+                };
+              ]
+        | _ -> headers
+      in
+      Ok
+        {
+          built_meth = builder.builder_meth;
+          built_url = builder.builder_url;
+          built_headers = headers;
+          built_body = builder.builder_body;
+          built_timeout_ms = builder.builder_timeout_ms;
+          built_same_origin_only = builder.builder_same_origin_only;
+        }
+
+let request_builder_debug builder =
+  Printf.sprintf
+    "RequestBuilder { method: Some(%s), url: \"<redacted>\", .. }"
+    builder.builder_meth
+
+(* ---------- native_roots.rs loader ---------- *)
+
+(* Concurrent loads share one in-flight generation; a
+   completed load is never reused, and a panicking load does
+   not poison later reads. *)
+type 'a native_roots_loader = {
+  roots_mutex : Mutex.t;
+  roots_condition : Condition.t;
+  mutable roots_in_flight :
+    (('a, exn) result option ref) option;
+}
+
+let native_roots_loader_create () =
+  {
+    roots_mutex = Mutex.create ();
+    roots_condition = Condition.create ();
+    roots_in_flight = None;
+  }
+
+let native_roots_load loader load =
+  Mutex.lock loader.roots_mutex;
+  match loader.roots_in_flight with
+  | Some outcome ->
+      while !outcome = None do
+        Condition.wait loader.roots_condition loader.roots_mutex
+      done;
+      let result = Option.get !outcome in
+      Mutex.unlock loader.roots_mutex;
+      (match result with Ok value -> value | Error exn -> raise exn)
+  | None ->
+      let outcome = ref None in
+      loader.roots_in_flight <- Some outcome;
+      Mutex.unlock loader.roots_mutex;
+      let result = try Ok (load ()) with exn -> Error exn in
+      Mutex.lock loader.roots_mutex;
+      outcome := Some result;
+      loader.roots_in_flight <- None;
+      Condition.broadcast loader.roots_condition;
+      Mutex.unlock loader.roots_mutex;
+      (match result with Ok value -> value | Error exn -> raise exn)
+
+type root_cert_store = { root_certificates : string list }
+
+let root_cert_store_empty = { root_certificates = [] }
+let root_cert_store_len store = List.length store.root_certificates
+
+let root_cert_store_add_pem store pem =
+  let count = H.count_pem_certificates pem in
+  {
+    root_certificates =
+      store.root_certificates @ List.init count (fun _ -> "certificate");
+  }
+
+(* ---------- client_builder.rs custom-CA fallback ---------- *)
+
+type built_client = {
+  client_default_headers : (string * string) list;
+  client_request_logging : bool;
+  client_custom_ca_error : H.build_custom_ca_error option;
+}
+
+(* build_with_custom_ca_fallback_using: a custom-CA failure
+   falls back to system roots with the builder configuration
+   (default headers, logging) preserved. *)
+let build_with_custom_ca_fallback_using builder build =
+  match build () with
+  | Ok () ->
+      {
+        client_default_headers = builder.H.default_headers;
+        client_request_logging = builder.H.request_logging;
+        client_custom_ca_error = None;
+      }
+  | Error error ->
+      {
+        client_default_headers = builder.H.default_headers;
+        client_request_logging = builder.H.request_logging;
+        client_custom_ca_error = Some error;
+      }
+
+(* ---------- tls_backend_fallback.rs cache introspection ---------- *)
+
+let rustls_cache_destination_count cache =
+  List.length cache.destinations
+
+let rustls_cache_route_client_count cache =
+  List.fold_left
+    (fun routes destination ->
+      if List.mem destination.route routes then routes
+      else destination.route :: routes)
+    [] cache.destinations
+  |> List.length
+
+let rustls_cache_client_for_route cache route =
+  List.exists (fun destination -> destination.route = route) cache.destinations

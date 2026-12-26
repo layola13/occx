@@ -380,6 +380,16 @@ module Sqrequest_transport : TRANSPORT = struct
         Error (Connection_failed msg)
     | Some (Error (Codex_native_http.Transport_error msg)) ->
         Error (Transport_error msg)
+    | Some (Error Codex_native_http.Deadline_timeout) -> Error Idle_timeout
+    | Some (Error (Codex_native_http.Response_too_large max_bytes)) ->
+        Error
+          (Transport_error
+             (Printf.sprintf "response body exceeds the %d byte limit"
+                max_bytes))
+    | Some (Error (Codex_native_http.Policy_denied denied)) ->
+        Error
+          (Transport_error
+             (Codex_http_client.network_policy_denied_to_string denied))
     | None ->
         send_streaming_idle_sqrequest ~idle_timeout_ms ~activity req
           ~on_head on_chunk

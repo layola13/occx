@@ -985,6 +985,267 @@ let destination_policy_allows policy url =
           | None -> false)
       | _ -> false)
 
+(* network_policy.rs controller/policy/permit: the owner
+   publishes an already-composed destination policy; transports
+   retain the read side plus one permit per operation.
+   Invalidation revokes every outstanding permit and advances
+   both the publication revision and the account generation, so
+   a stale load or a retained credential can never revive. *)
+
+type network_permit_destination =
+  | Permit_url of string
+  | Permit_unrestricted_sdk
+
+type network_permit = {
+  permit_destination : network_permit_destination;
+  permit_revoked : bool ref;
+}
+
+type network_policy_state = {
+  policy_mutex : Mutex.t;
+  mutable policy_current : destination_policy option;
+  mutable policy_revision : int;
+  mutable policy_account : int;
+  mutable policy_permits : network_permit list;
+  mutable policy_changes_generation : int;
+}
+
+type network_policy = {
+  policy_state : network_policy_state option;
+  policy_endpoints : string list option;
+  policy_account_binding : int option;
+}
+
+type network_policy_controller = {
+  controller_state : network_policy_state;
+}
+
+let network_policy_controller_create () =
+  {
+    controller_state =
+      {
+        policy_mutex = Mutex.create ();
+        policy_current = None;
+        policy_revision = 0;
+        policy_account = 0;
+        policy_permits = [];
+        policy_changes_generation = 0;
+      };
+  }
+
+let controller_policy controller =
+  {
+    policy_state = Some controller.controller_state;
+    policy_endpoints = None;
+    policy_account_binding = None;
+  }
+
+let network_policy_unmanaged =
+  { policy_state = None; policy_endpoints = None; policy_account_binding = None }
+
+let network_policy_is_managed policy = policy.policy_state <> None
+
+let network_policy_debug policy =
+  Printf.sprintf "NetworkPolicy { managed: %b, .. }"
+    (network_policy_is_managed policy)
+
+let with_policy_lock state f =
+  Mutex.lock state.policy_mutex;
+  Fun.protect ~finally:(fun () -> Mutex.unlock state.policy_mutex) f
+
+let network_policy_revision policy =
+  match policy.policy_state with
+  | None -> 0
+  | Some state -> with_policy_lock state (fun () -> state.policy_revision)
+
+let permit_destination_allowed destination policy =
+  match destination with
+  | Permit_url url -> destination_policy_allows policy url
+  | Permit_unrestricted_sdk -> policy = Unrestricted
+
+(* Publish only into the generation the load started in.
+   Permits the new policy no longer allows are revoked in
+   place; the change generation advances only on an actual
+   policy change. *)
+let controller_publish controller revision policy =
+  let state = controller.controller_state in
+  with_policy_lock state (fun () ->
+      if state.policy_revision <> revision then false
+      else begin
+        List.iter
+          (fun permit ->
+            if not (permit_destination_allowed permit.permit_destination policy)
+            then permit.permit_revoked := true)
+          state.policy_permits;
+        if state.policy_current <> Some policy then begin
+          state.policy_current <- Some policy;
+          state.policy_changes_generation <-
+            state.policy_changes_generation + 1
+        end;
+        true
+      end)
+
+(* A failed requirements load: current account identity is
+   kept, the policy becomes unavailable, and outstanding
+   permits are revoked. *)
+let controller_unavailable controller revision =
+  let state = controller.controller_state in
+  with_policy_lock state (fun () ->
+      if state.policy_revision = revision then begin
+        if state.policy_current <> None then begin
+          state.policy_current <- None;
+          state.policy_changes_generation <-
+            state.policy_changes_generation + 1
+        end;
+        List.iter
+          (fun permit -> permit.permit_revoked := true)
+          state.policy_permits;
+        state.policy_permits <- []
+      end)
+
+(* Read-side revocation before an account change: only ever
+   removes access; publication stays with the controller. *)
+let network_policy_invalidate policy =
+  match policy.policy_state with
+  | None -> ()
+  | Some state ->
+      with_policy_lock state (fun () ->
+          state.policy_revision <- state.policy_revision + 1;
+          state.policy_account <- state.policy_account + 1;
+          state.policy_current <- None;
+          state.policy_changes_generation <-
+            state.policy_changes_generation + 1;
+          List.iter
+            (fun permit -> permit.permit_revoked := true)
+            state.policy_permits;
+          state.policy_permits <- [])
+
+let policy_restrict_to_endpoints policy endpoints =
+  let endpoints =
+    match policy.policy_endpoints with
+    | Some existing ->
+        List.filter (fun url -> List.mem url endpoints) existing
+    | None -> endpoints
+  in
+  { policy with policy_endpoints = Some endpoints }
+
+let policy_for_current_account policy =
+  {
+    policy with
+    policy_account_binding =
+      Option.map
+        (fun state -> with_policy_lock state (fun () -> state.policy_account))
+        policy.policy_state;
+  }
+
+(* Bind a caller's restrictions to a captured credential
+   policy without widening either: different controllers or
+   account bindings cannot authorize the same request, and
+   endpoint restrictions intersect. *)
+let policy_with_account_binding policy credentials =
+  let state =
+    match (policy.policy_state, credentials.policy_state) with
+    | Some caller, Some credential_state ->
+        if caller == credential_state then Some (Some caller) else None
+    | Some caller, None -> Some (Some caller)
+    | None, credential_state -> Some credential_state
+  in
+  match state with
+  | None -> None
+  | Some state -> (
+      match (policy.policy_account_binding, credentials.policy_account_binding)
+      with
+      | Some caller, Some credential when caller <> credential -> None
+      | _ ->
+          let bound =
+            {
+              policy_state = state;
+              policy_endpoints = policy.policy_endpoints;
+              policy_account_binding =
+                (match policy.policy_account_binding with
+                | Some _ as account -> account
+                | None -> credentials.policy_account_binding);
+            }
+          in
+          Some
+            (match credentials.policy_endpoints with
+            | Some endpoints -> policy_restrict_to_endpoints bound endpoints
+            | None -> bound))
+
+type network_policy_changes = {
+  changes_state : network_policy_state;
+  mutable changes_seen : int;
+}
+
+let network_policy_changes policy =
+  Option.map
+    (fun state ->
+      {
+        changes_state = state;
+        changes_seen =
+          with_policy_lock state (fun () -> state.policy_changes_generation);
+      })
+    policy.policy_state
+
+let policy_changes_has_changed changes =
+  with_policy_lock changes.changes_state (fun () ->
+      changes.changes_state.policy_changes_generation <> changes.changes_seen)
+
+(* watch::Receiver::changed: waits are the caller's; this
+   marks the current generation seen once it has moved. *)
+let policy_changes_mark_seen changes =
+  with_policy_lock changes.changes_state (fun () ->
+      let generation = changes.changes_state.policy_changes_generation in
+      if generation = changes.changes_seen then false
+      else begin
+        changes.changes_seen <- generation;
+        true
+      end)
+
+let acquire_destination policy destination =
+  match policy.policy_state with
+  | None -> Ok { permit_destination = destination; permit_revoked = ref false }
+  | Some state ->
+      with_policy_lock state (fun () ->
+          match policy.policy_account_binding with
+          | Some account when account <> state.policy_account ->
+              Error Revoked
+          | _ -> (
+              match state.policy_current with
+              | None -> Error Unavailable
+              | Some current ->
+                  if not (permit_destination_allowed destination current) then
+                    Error
+                      (match destination with
+                      | Permit_url _ -> Destination_denied
+                      | Permit_unrestricted_sdk -> Unsupported_transport)
+                  else
+                    let permit =
+                      {
+                        permit_destination = destination;
+                        permit_revoked = ref false;
+                      }
+                    in
+                    state.policy_permits <- permit :: state.policy_permits;
+                    Ok permit))
+
+(* Destination check before proxy resolution, DNS, or any
+   transport work starts. *)
+let network_policy_acquire policy url =
+  match policy.policy_endpoints with
+  | Some endpoints when not (List.mem url endpoints) ->
+      Error Destination_denied
+  | _ -> acquire_destination policy (Permit_url url)
+
+let network_policy_acquire_for_unsupported_sdk policy =
+  if policy.policy_endpoints <> None then Error Unsupported_transport
+  else acquire_destination policy Permit_unrestricted_sdk
+
+let network_permit_check permit =
+  if !(permit.permit_revoked) then Error Revoked else Ok ()
+
+let network_permit_debug _permit = "NetworkPermit { .. }"
+
 (* ---------- header_map.rs ---------- *)
 
 let request_id_headers =
@@ -1099,14 +1360,162 @@ let ca_load_error path env_name detail =
     "Failed to load CA certificates from %s selected by %s: %s. %s" path
     env_name detail ca_cert_hint
 
+(* BuildCustomCaTransportError arms the unit surface decides:
+   a readable bundle with no usable certificate material is
+   InvalidCaFile; an unreadable selected file is ReadCaFile.
+   Wording is the upstream Display, hint included. *)
+type build_custom_ca_error =
+  | Read_ca_file of { source_env : string; path : string; source : string }
+  | Invalid_ca_file of { source_env : string; path : string; detail : string }
+
+let build_custom_ca_error_to_string = function
+  | Read_ca_file { source_env; path; source } ->
+      ca_read_error path source_env source
+  | Invalid_ca_file { source_env; path; detail } ->
+      ca_load_error path source_env detail
+
+type rustls_client_config = {
+  rustls_enable_sni : bool;
+  rustls_ca_path : string option;
+  rustls_ca_certificates : int;
+}
+
+let count_pem_certificates text =
+  let needle = "-----BEGIN CERTIFICATE-----" in
+  let trusted = "-----BEGIN TRUSTED CERTIFICATE-----" in
+  let count needle =
+    let n = String.length text and m = String.length needle in
+    let total = ref 0 in
+    for i = 0 to n - m do
+      if String.sub text i m = needle then incr total
+    done;
+    !total
+  in
+  count needle + count trusted
+
+(* maybe_build_rustls_client_config_with_env: no configured
+   bundle is Ok None (callers keep their default connector);
+   a configured bundle is read on every build and must yield
+   at least one certificate block.  SNI stays enabled. *)
+let maybe_build_rustls_client_config ?(getenv = Sys.getenv_opt) () =
+  match selected_ca_file ~getenv () with
+  | None -> Ok None
+  | Some (path, source_env) -> (
+      match
+        (try
+           let ic = open_in_bin path in
+           Ok
+             (Fun.protect
+                ~finally:(fun () -> close_in_noerr ic)
+                (fun () -> really_input_string ic (in_channel_length ic)))
+         with Sys_error message -> Error message)
+      with
+      | Error source -> Error (Read_ca_file { source_env; path; source })
+      | Ok text ->
+          let certificates = count_pem_certificates text in
+          if certificates = 0 then
+            Error
+              (Invalid_ca_file
+                 {
+                   source_env;
+                   path;
+                   detail = "no certificates found in PEM file";
+                 })
+          else
+            Ok
+              (Some
+                 {
+                   rustls_enable_sni = true;
+                   rustls_ca_path = Some path;
+                   rustls_ca_certificates = certificates;
+                 }))
+
 (* ---------- request.rs / response.rs / transport.rs ---------- *)
 
 type request_compression = No_compression | Zstd
 
+(* EncodedJsonBody: JSON serialized once; private bodies keep
+   the canonical bytes only as the trace form, and omitted
+   bodies never reach logs or Debug. *)
+type encoded_json_body = {
+  encoded_bytes : string;
+  encoded_trace_bytes : string option;
+  encoded_prepared : bool;
+  encoded_private : bool;
+  encoded_omit_from_logs : bool;
+}
+
+let encoded_json_encode value =
+  {
+    encoded_bytes = Codex_json.to_string value;
+    encoded_trace_bytes = None;
+    encoded_prepared = false;
+    encoded_private = false;
+    encoded_omit_from_logs = false;
+  }
+
+let encoded_json_as_bytes body = body.encoded_bytes
+
+let encoded_json_with_private_json body json =
+  {
+    encoded_bytes = json;
+    encoded_trace_bytes = Some body.encoded_bytes;
+    encoded_prepared = false;
+    encoded_private = true;
+    encoded_omit_from_logs = body.encoded_omit_from_logs;
+  }
+
+let encoded_json_omit_from_logs body =
+  { body with encoded_omit_from_logs = true }
+
+let encoded_json_trace_bytes body =
+  if body.encoded_omit_from_logs then "<redacted>"
+  else Option.value body.encoded_trace_bytes ~default:body.encoded_bytes
+
+(* Rust Bytes Debug: b"..." with byte escapes. *)
+let rust_bytes_debug bytes =
+  let buf = Buffer.create (String.length bytes + 3) in
+  Buffer.add_string buf "b\"";
+  String.iter
+    (fun c ->
+      let code = Char.code c in
+      if c = '"' then Buffer.add_string buf "\\\""
+      else if c = '\\' then Buffer.add_string buf "\\\\"
+      else if c = '\n' then Buffer.add_string buf "\\n"
+      else if c = '\r' then Buffer.add_string buf "\\r"
+      else if c = '\t' then Buffer.add_string buf "\\t"
+      else if code >= 0x20 && code < 0x7f then Buffer.add_char buf c
+      else Buffer.add_string buf (Printf.sprintf "\\x%02x" code))
+    bytes;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let encoded_json_debug body =
+  if body.encoded_private || body.encoded_omit_from_logs then
+    Printf.sprintf "EncodedJsonBody { byte_len: %d, .. }"
+      (String.length body.encoded_bytes)
+  else
+    Printf.sprintf
+      "EncodedJsonBody { bytes: %s, trace_bytes: %s, prepared: %b }"
+      (rust_bytes_debug body.encoded_bytes)
+      (match body.encoded_trace_bytes with
+      | None -> "None"
+      | Some trace -> "Some(" ^ rust_bytes_debug trace ^ ")")
+      body.encoded_prepared
+
 type request_body =
   | Json_body of Codex_json.t
+  | Encoded_json_body of encoded_json_body
   | Raw_body of string
   | No_body
+
+let request_body_json = function
+  | Json_body value -> Some value
+  | Encoded_json_body _ | Raw_body _ | No_body -> None
+
+let request_has_private_body = function
+  | Encoded_json_body body -> body.encoded_private
+  | Json_body _ | Raw_body _ | No_body -> false
 
 type request = {
   meth : string;
@@ -1128,6 +1537,45 @@ let request_new meth url =
     timeout_ms = None;
     response_body_limit_bytes = None;
   }
+
+(* transport.rs request_body_for_trace: JSON and encoded
+   bodies trace their canonical form (redacted when omitted
+   or private-canonical), raw bodies only their length. *)
+let request_body_for_trace request =
+  match request.body with
+  | Json_body value -> Codex_json.to_string value
+  | Encoded_json_body body -> encoded_json_trace_bytes body
+  | Raw_body raw -> Printf.sprintf "<raw body: %d bytes>" (String.length raw)
+  | No_body -> ""
+
+(* Derived Request Debug shape; the body arm goes through
+   EncodedJsonBody Debug, so private/omitted bodies expose
+   only their length. *)
+let request_debug request =
+  let body =
+    match request.body with
+    | Json_body value -> "Some(Json(" ^ Codex_json.to_string value ^ "))"
+    | Encoded_json_body body ->
+        "Some(EncodedJson(" ^ encoded_json_debug body ^ "))"
+    | Raw_body raw -> "Some(Raw(" ^ rust_bytes_debug raw ^ "))"
+    | No_body -> "None"
+  in
+  Printf.sprintf
+    "Request { method: %s, url: %s, headers: [%s], body: %s, compression: \
+     %s, timeout: %s, response_body_limit_bytes: %s }"
+    request.meth request.url
+    (String.concat ", "
+       (List.map (fun (name, value) -> name ^ ": " ^ value) request.headers))
+    body
+    (match request.compression with
+    | No_compression -> "None"
+    | Zstd -> "Zstd")
+    (match request.timeout_ms with
+    | None -> "None"
+    | Some ms -> Printf.sprintf "Some(%Ldms)" ms)
+    (match request.response_body_limit_bytes with
+    | None -> "None"
+    | Some limit -> Printf.sprintf "Some(%Ld)" limit)
 
 (* zstd request compression: Codex_http_engine.prepare_body_for_send. *)
 

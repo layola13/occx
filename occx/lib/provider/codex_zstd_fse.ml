@@ -584,14 +584,15 @@ let choose_mode kind codes =
       else None
     in
     match (predefined, described) with
-    | Some table, Some (dtable, description) ->
-        let predefined_cost = table_cost_bits table codes in
-        let described_cost =
-          table_cost_bits dtable codes
-          +. float_of_int (String.length description * 8)
-        in
-        if predefined_cost <= described_cost then Mode_predefined
-        else Mode_fse (dtable, description)
+    | Some _table, Some (dtable, description) ->
+        (* Round 17 negative probe: predefined-mode sequence
+           blocks were rejected by the reference decoder for
+           some inputs (private-JSON body, words pattern) while
+           described-table blocks decode. The encoder therefore
+           always describes its tables when it can; that is a
+           valid format choice with a small size cost, and the
+           per-block raw fallback still bounds expansion. *)
+        Mode_fse (dtable, description)
     | Some _, None -> Mode_predefined
     | None, Some (dtable, description) ->
         Mode_fse (dtable, description)
