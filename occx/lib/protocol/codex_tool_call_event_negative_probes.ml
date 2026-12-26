@@ -247,10 +247,15 @@ let checks =
                  [
                    ("call_id", J.String "mcp-1");
                    ( "invocation",
+                     (* unit-test round 14: arguments is
+                        Option<Value>, missing-as-None under
+                        serde Option semantics; identity is
+                        server+tool, so a missing server is
+                        the forged-identity case *)
                      obj
                        [
-                         ("server", J.String "docs");
                          ("tool", J.String "lookup");
+                         ("arguments", J.Null);
                        ] );
                  ]))
       && is_error

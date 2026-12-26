@@ -120,11 +120,29 @@ let should_persist_response_item_for_memories item =
 (* ---------- MCP call truncation ---------- *)
 
 (* CallToolResult JSON <-> round-18 record shape. *)
+(* Wire CallToolResult is camelCase (mcp.rs rename_all);
+   snake spellings are internal legacy fixtures.  Read camel
+   first, then snake, null as None, so a wire isError is
+   never dropped on the truncation / auth-strip path
+   (unit-test round 14). *)
 let call_tool_result_of_json j : P.call_tool_result =
+  let opt_field camel snake =
+    match J.find camel j with
+    | Some J.Null -> None
+    | Some v -> Some v
+    | None -> (
+        match J.find snake j with
+        | None | Some J.Null -> None
+        | Some v -> Some v)
+  in
   { P.ctr_content = J.array_or j "content";
-    ctr_structured_content = J.find "structured_content" j;
-    ctr_is_error = J.opt_bool j "is_error";
-    ctr_meta = J.find "_meta" j }
+    ctr_structured_content =
+      opt_field "structuredContent" "structured_content";
+    ctr_is_error =
+      (match J.opt_bool j "isError" with
+       | Some _ as b -> b
+       | None -> J.opt_bool j "is_error");
+    ctr_meta = opt_field "_meta" "meta" }
 
 (* has_ambiguous_account: codex_apps call whose
    requested link_id is non-blank and differs from the

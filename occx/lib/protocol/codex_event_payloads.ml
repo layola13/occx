@@ -1810,12 +1810,24 @@ let mcp_invocation_to_json i =
         J.some (match i.mi_arguments with None -> J.Null | Some v -> v) );
     ]
 
+(* Strict serde form (unit-test round 14): server/tool are
+   required Strings, never fabricated empty; environment_id
+   is defaulted Option; arguments Option<Value> is
+   missing-as-None under serde Option semantics. *)
 let mcp_invocation_of_json j =
+  let ctx = "McpInvocation" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "server"; "environment_id"; "tool"; "arguments" ]
+  in
+  let* mi_server = req_string_r ctx j "server" in
+  let* mi_environment_id = default_opt_string_r ctx j "environment_id" in
+  let* mi_tool = req_string_r ctx j "tool" in
   Ok
     {
-      mi_server = str_or j "server";
-      mi_environment_id = J.opt_string j "environment_id";
-      mi_tool = str_or j "tool";
+      mi_server;
+      mi_environment_id;
+      mi_tool;
       mi_arguments =
         (match J.find "arguments" j with
          | None | Some J.Null -> None
@@ -1846,16 +1858,21 @@ let mcp_app_ui_to_json u =
         J.some (J.String (mcp_app_display_mode_to_string u.mau_preferred_model_display_mode)) );
     ]
 
+(* Strict serde form (unit-test round 14): resourceUri is a
+   required String and the display mode a required closed
+   enum, never defaulted to inline. *)
 let mcp_app_ui_of_json j =
-  Ok
-    {
-      mau_resource_uri = str_or j "resourceUri";
-      mau_preferred_model_display_mode =
-        Option.value
-          (Option.bind (J.opt_string j "preferredModelDisplayMode")
-             mcp_app_display_mode_of_string)
-          ~default:Mcp_display_inline;
-    }
+  let ctx = "McpAppUi" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "resourceUri"; "preferredModelDisplayMode" ]
+  in
+  let* mau_resource_uri = req_string_r ctx j "resourceUri" in
+  let* mau_preferred_model_display_mode =
+    req_enum_r ctx j "preferredModelDisplayMode"
+      mcp_app_display_mode_of_string
+  in
+  Ok { mau_resource_uri; mau_preferred_model_display_mode }
 
 type call_tool_result = {
   ctr_content : J.t list; (* upstream Vec<Value> *)
@@ -1868,8 +1885,11 @@ let call_tool_result_to_json r =
   J.obj
     [
       ("content", J.some (J.Array r.ctr_content));
-      ("structured_content", r.ctr_structured_content);
-      ("is_error", J.opt J.bool r.ctr_is_error);
+      (* upstream rename_all camelCase (unit-test round 14):
+         snake spellings would be ignored by an upstream
+         reader, losing isError into a success read *)
+      ("structuredContent", r.ctr_structured_content);
+      ("isError", J.opt J.bool r.ctr_is_error);
       ("_meta", r.ctr_meta);
     ]
 
@@ -1878,7 +1898,45 @@ let call_tool_result_to_json r =
    fixtures also carry the snake spellings, so read
    camel first, then snake (round 54: an isError=true
    result previously read as success). *)
+(* Strict serde form (unit-test round 14): content is a
+   required array, isError a defaulted Option<bool> whose
+   wrong type errors instead of reading as success, and
+   duplicate / dual-spelling fields error.  The snake
+   spellings stay readable for internal legacy fixtures. *)
 let call_tool_result_of_json j =
+  let ctx = "CallToolResult" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "content"; "structuredContent"; "structured_content"; "isError";
+        "is_error"; "_meta"; "meta" ]
+  in
+  let* () =
+    if
+      (J.find "structuredContent" j <> None
+      && J.find "structured_content" j <> None)
+      || (J.find "isError" j <> None && J.find "is_error" j <> None)
+      || (J.find "_meta" j <> None && J.find "meta" j <> None)
+    then Error (ctx ^ ": duplicate field (dual spelling)")
+    else Ok ()
+  in
+  let* content = req_field_r ctx j "content" in
+  let* ctr_content =
+    match content with
+    | J.Array xs -> Ok xs
+    | _ -> Error (ctx ^ ".content: expected array")
+  in
+  let opt_bool_field camel snake =
+    let read key =
+      match J.find key j with
+      | None | Some J.Null -> Ok None
+      | Some (J.Bool b) -> Ok (Some b)
+      | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+    in
+    let* a = read camel in
+    let* b = read snake in
+    Ok (match a with Some _ -> a | None -> b)
+  in
+  let* ctr_is_error = opt_bool_field "isError" "is_error" in
   let opt_field camel snake =
     match J.find camel j with
     | Some J.Null -> None
@@ -1890,12 +1948,9 @@ let call_tool_result_of_json j =
   in
   Ok
     {
-      ctr_content = J.array_or j "content";
+      ctr_content;
       ctr_structured_content = opt_field "structuredContent" "structured_content";
-      ctr_is_error =
-        (match J.opt_bool j "isError" with
-         | Some _ as b -> b
-         | None -> J.opt_bool j "is_error");
+      ctr_is_error;
       ctr_meta = opt_field "_meta" "meta";
     }
 
@@ -5133,9 +5188,8 @@ let mcp_invocation_of_json_result j =
   let* _ = req_string_r ctx j "server" in
   let* _ = default_opt_string_r ctx j "environment_id" in
   let* _ = req_string_r ctx j "tool" in
-  (* arguments: Option<Value> without serde(default),
-     required but nullable *)
-  let* _ = req_field_r ctx j "arguments" in
+  (* arguments: Option<Value>, missing-as-None under serde
+     Option semantics (unit-test round 14 correction) *)
   mcp_invocation_of_json j
 
 let mcp_app_ui_of_json_result j =

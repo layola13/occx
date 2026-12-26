@@ -2262,3 +2262,7 @@ let legacy_permissions_depth_gate_entry =
 (* Residual wire-strict unit-depth gate (unit-test round 13 wiring). *)
 let residual_wire_strict_depth_gate_entry =
   Codex_residual_wire_strict_unit_depth_probes.residual_wire_strict_depth_gate
+
+(* MCP wire-strict unit-depth gate (unit-test round 14 wiring). *)
+let mcp_wire_strict_depth_gate_entry =
+  Codex_mcp_wire_strict_unit_depth_probes.mcp_wire_strict_depth_gate

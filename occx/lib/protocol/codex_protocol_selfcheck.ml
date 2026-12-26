@@ -2719,7 +2719,7 @@ let () =
           let text = J.to_string item in
           contains text "\"other\":\"keep\""
           && not (contains text "www_authenticate")
-          && contains text "\"is_error\":true"
+          && contains text "\"isError\":true"
       | None -> false);
    let big = String.make (300 * 1024) 'x' in
    let widget_call =
@@ -4375,6 +4375,23 @@ let () =
               ("numEngineCalls", J.int64 1L);
             ])
      with
+     | Error _ -> true
+     | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcription round14 mcp wire strict depth: " ^ name) ok)
+    Codex_protocol.Codex_mcp_wire_strict_unit_depth_probes.checks;
+  check "unit transcription round14 transcribed case count"
+    (Codex_protocol.Codex_mcp_wire_strict_unit_depth_probes
+     .transcribed_case_count
+     = 0);
+  check "unit transcription round14 blocked case count"
+    (Codex_protocol.Codex_mcp_wire_strict_unit_depth_probes.blocked_case_count
+     = 0);
+  check "unit transcription round14 check count"
+    (Codex_protocol.Codex_mcp_wire_strict_unit_depth_probes.check_count = 24);
+  check "binary entry mcp wire strict gate declines forged result"
+    (match Entry.mcp_wire_strict_depth_gate_entry (J.Object []) with
      | Error _ -> true
      | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"

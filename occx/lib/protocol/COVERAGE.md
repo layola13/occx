@@ -12586,3 +12586,60 @@ the exe under the same TMPDIR; full protocol selfcheck:
 above; the OCaml toolchain disappeared mid-round and
 was restored from ~/workspace/occx-toolchain cache).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 14 (protocol line, denominator 399
+unchanged): MCP wire strictness cluster -- McpInvocation
+(protocol.rs), McpAppUi / McpAppDisplayMode (items.rs
+camelCase), CallToolResult (mcp.rs camelCase, _meta rename)
+and the externally tagged Result<CallToolResult, String>,
+plus the rollout persistence policy read path: 0 upstream
+cases transcribed (these types have none of their own), 24
+checks in codex_mcp_wire_strict_unit_depth_probes.ml (lion
+four-way: pure semantics 24, mock IO 0, blocked 0 in this
+surface, implementation detail 0).  Fail-open probes: a
+forged {"Ok":{}} must never read as a successful empty MCP
+result, a wrong-typed isError must never read as success, a
+forged invocation must never fabricate an empty server/tool,
+an unknown display mode must never default to inline, and
+the serializer must never emit snake is_error /
+structured_content an upstream camelCase reader would
+ignore.  First run: 4,089 ok / 14 FAIL, all in the new
+surface, frozen as four clusters.  All were real production
+gaps fixed in production bodies only: the round-54 strict
+*_result forms existed but the main-path total decoders
+stayed always-Ok defaulting (now strict serde form:
+required server/tool/resourceUri/content, closed display
+mode enum, duplicate and dual-spelling field errors,
+Option missing-as-None with wrong-type errors, unknown
+fields ignored; the snake CallToolResult spellings stay
+readable for internal legacy fixtures); call_tool_result
+serialization was snake_case (now upstream camelCase
+structuredContent/isError); the persistence policy read
+only snake spellings and kept null optionals as Some Null
+(now camel-first dual read, null as None, so a wire isError
+survives truncation / auth-challenge stripping).  Two older
+pins encoding the deviations were corrected to upstream
+semantics, not weakened: the persisted auth-challenge pin
+now expects camel isError, and the mcp-begin identity pin
+now forges a missing server instead of missing arguments
+(Option<Value> arguments is missing-as-None under serde
+Option semantics; the round-54 required-arguments form was
+the same overshoot corrected in round 57).  Wiring registry
+7 points, every registered point has a caller, plus the
+mcp_wire_strict_depth_gate sub-path re-exported from the
+binary protocol entry.  ococ overlap registered only;
+nothing reused.  Remaining: depth tail 0 named cases, plus
+the 1 macOS-blocked case from round 2 awaiting a native
+host; no denominator change, no cross-track sum.
+
+Selftest (unit-test round 14): TMPDIR=
+~/workspace/.tmp-cache/ut14-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut14-protocol-build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+4,103 ok, 0 FAIL, "all self-checks passed" (+28 over the
+4,075 pre-round total: 24 depth probes + 3 count pins +
+1 binary-entry gate; first run 4,089 ok / 14 FAIL as above,
+second run 4,101 ok / 2 FAIL from the two deviation pins
+corrected above; runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).
