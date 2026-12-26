@@ -2298,4 +2298,168 @@ let probes () =
            "error: a value is required for \
             '--output-schema <FILE>' but none was supplied" );
 
+    (* round 76: short forms, help subcommand, variadic
+       image, empty-value and validator wording; every
+       expectation oracle-probed against
+       0.164.0-alpha.9 (--help-tail acceptance, parse
+       error before execution) *)
+    ( "short attached sandbox approval cd bind",
+      one [ "-sread-only"; "hi" ] "sandbox_mode"
+      = Some "read-only"
+      && one [ "-anever"; "hi" ] "approval_policy"
+         = Some "never"
+      && one [ "-C/tmp"; "hi" ] "cwd" = Some "/tmp" );
+    ( "short equals form strips equals bind",
+      one [ "-s=read-only"; "hi" ] "sandbox_mode"
+      = Some "read-only"
+      && one [ "-a=never"; "hi" ] "approval_policy"
+         = Some "never"
+      && one [ "-C=/tmp"; "hi" ] "cwd" = Some "/tmp" );
+    ( "unknown short tip and cluster value wording",
+      is_error_with [ "-x" ]
+        "error: unexpected argument '-x' found"
+      && is_error_with [ "-x" ]
+           "tip: to pass '-x' as a value, use '-- -x'"
+      && is_error_with [ "-sm"; "--help" ]
+           "error: invalid value 'm' for '--sandbox \
+            <SANDBOX_MODE>'" );
+    ( "help subcommand exec bogus and help help",
+      help_contains [ "help"; "exec" ]
+        "Usage: codex exec [OPTIONS] [PROMPT]"
+      && is_error_with [ "help"; "bogus" ]
+           "error: unrecognized subcommand 'bogus'"
+      && help_contains [ "help"; "help" ]
+           "Usage: codex help [COMMAND]..." );
+    ( "duplicate bool search strict ephemeral wording",
+      is_error_with [ "--search"; "--search"; "hi" ]
+        "error: the argument '--search' cannot be used \
+         multiple times"
+      && is_error_with
+           [ "--strict-config"; "--strict-config"; "hi" ]
+           "error: the argument '--strict-config' cannot \
+            be used multiple times"
+      && is_error_with
+           [ "exec"; "--ephemeral"; "--ephemeral"; "hi" ]
+           "error: the argument '--ephemeral' cannot be \
+            used multiple times" );
+    ( "image variadic space values bind",
+      all [ "-i"; "a.png"; "b.png" ] "images"
+      = [ "a.png"; "b.png" ]
+      && all [ "--image"; "a.png"; "b.png"; "hi" ]
+           "images"
+         = [ "a.png"; "b.png"; "hi" ] );
+    ( "image variadic stops at flag prompt binds",
+      all [ "-i"; "a.png"; "--model"; "m1"; "hi" ]
+        "images"
+      = [ "a.png" ]
+      && pos [ "-i"; "a.png"; "--model"; "m1"; "hi" ]
+           "prompt"
+         = Some "hi" );
+    ( "possible value case wording similar tip",
+      is_error_with [ "exec"; "--color"; "NEVER"; "hi" ]
+        "error: invalid value 'NEVER' for '--color \
+         <COLOR>'"
+      && is_error_with [ "--sandbox"; "Read-Only"; "hi" ]
+           "tip: a similar value exists: 'read-only'" );
+    ( "long prefix abbreviation suggestion wording",
+      is_error_with [ "--sear"; "hi" ]
+        "error: unexpected argument '--sear' found"
+      && is_error_with [ "--sear"; "hi" ]
+           "tip: a similar argument exists: '--search'" );
+    ( "uppercase EXEC binds as prompt not subcommand",
+      pos [ "EXEC" ] "prompt" = Some "EXEC"
+      && pos [ "Exec" ] "prompt" = Some "Exec" );
+    ( "cd empty equals and empty spaced missing wording",
+      is_error_with [ "--cd="; "hi" ]
+        "error: a value is required for '--cd <DIR>' but \
+         none was supplied"
+      && is_error_with [ "-C"; ""; "hi" ]
+           "error: a value is required for '--cd <DIR>' \
+            but none was supplied"
+      && is_error_with [ "--add-dir="; "hi" ]
+           "error: a value is required for '--add-dir \
+            <DIR>' but none was supplied"
+      && is_error_with [ "--image="; "hi" ]
+           "error: a value is required for '--image \
+            <FILE>...' but none was supplied"
+      && is_error_with [ "exec"; "-o="; "hi" ]
+           "error: a value is required for \
+            '--output-last-message <FILE>' but none was \
+            supplied"
+      && is_error_with [ "exec"; "--output-schema="; "hi" ]
+           "error: a value is required for \
+            '--output-schema <FILE>' but none was \
+            supplied" );
+    ( "second positional unexpected root exec wording",
+      is_error_with [ "hi"; "there" ]
+        "error: unexpected argument 'there' found"
+      && is_error_with [ "exec"; "hi"; "there" ]
+           "error: unexpected argument 'there' found" );
+    ( "hyphen number tip wording root exec",
+      is_error_with [ "-1" ]
+        "error: unexpected argument '-1' found"
+      && is_error_with [ "-1" ]
+           "tip: to pass '-1' as a value, use '-- -1'"
+      && is_error_with [ "exec"; "-1"; "hi" ]
+           "error: unexpected argument '-1' found" );
+    ( "apply cloud oracle only drift prompt bind",
+      (* oracle 0.164.0-alpha.9 has apply/cloud
+         subcommands; upstream 52baeae source has
+         neither (registered version-skew masks), so
+         both words bind as the root prompt here *)
+      pos [ "apply" ] "prompt" = Some "apply"
+      && pos [ "cloud" ] "prompt" = Some "cloud" );
+    ( "resume last duplicate wording",
+      is_error_with [ "resume"; "--last"; "--last" ]
+        "error: the argument '--last' cannot be used \
+         multiple times"
+      && flag [ "resume"; "--last" ] "last" );
+    ( "completion elvish bind and shell values wording",
+      pos [ "completion"; "elvish" ] "shell"
+      = Some "elvish"
+      && is_error_with [ "completion"; "BASH" ]
+           "[possible values: bash, elvish, fish, \
+            powershell, zsh]" );
+    ( "remote auth token env missing and empty bind",
+      is_error_with [ "--remote-auth-token-env" ]
+        "error: a value is required for \
+         '--remote-auth-token-env <ENV_VAR>' but none \
+         was supplied"
+      && one [ "--remote-auth-token-env="; "hi" ]
+           "remote_auth_token_env"
+         = Some "" );
+    ( "features enable missing required extra wording",
+      is_error_with [ "features"; "enable" ]
+        "error: the following required arguments were \
+         not provided:"
+      && is_error_with [ "features"; "enable" ] "<FEATURE>"
+      && is_error_with [ "features"; "enable"; "x"; "y" ]
+           "error: unexpected argument 'y' found" );
+    ( "bogus subcommand and extra positional wording",
+      is_error_with [ "features"; "bogus" ]
+        "error: unrecognized subcommand 'bogus'"
+      && is_error_with [ "agents"; "bogus" ]
+           "error: unexpected argument 'bogus' found"
+      && is_error_with [ "update"; "extra" ]
+           "error: unexpected argument 'extra' found"
+      && is_error_with [ "logout"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "empty and unicode prompt bind",
+      pos [ "" ] "prompt" = Some ""
+      && pos [ "exec"; "" ] "prompt" = Some "" );
+    ( "enable comma value does not split bind",
+      all [ "--enable"; "a,b"; "hi" ] "enable" = [ "a,b" ]
+      && all [ "--disable"; "a,b"; "hi" ] "disable"
+         = [ "a,b" ] );
+    ( "mcp add env bind validator and doctor json dup",
+      all [ "mcp"; "add"; "srv"; "--env"; "K=V"; "--"; "cmd" ]
+        "env"
+      = [ "K=V" ]
+      && is_error_with
+           [ "mcp"; "add"; "srv"; "--env"; "NOVAL" ]
+           "environment entries must be in KEY=VALUE form"
+      && is_error_with [ "doctor"; "--json"; "--json" ]
+           "error: the argument '--json' cannot be used \
+            multiple times" );
+
   ]

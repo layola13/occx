@@ -3607,6 +3607,14 @@ let () =
     (Live_test_helper_string_literal_surface
      .live_helper_string_literal_goldens_check ());
   List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper format placeholder surface: "
+         ^ name)
+        ok)
+    (Live_test_helper_format_placeholder_surface
+     .live_helper_format_placeholder_goldens_check ());
+  List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;

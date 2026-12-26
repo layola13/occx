@@ -10629,3 +10629,123 @@ surface); helper string-literal data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Forms, seats and lengths only,
 no string or fixture contents.
+
+## Completeness deepening round 76: live-test helper-body format-placeholder spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; rounds
+20/22/24/26-75 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/reference,
+closure, aggregate, explicit-type, postfix-operator,
+named-entry, pattern, brace-block, bracket-group,
+string-escape, comment, trailing-comma, semicolon,
+colon, equals, pipe, ampersand, exclamation,
+angle-bracket, sigil, underscore, self/Self, mut,
+path-separator, dot, comma, paren-group, brace-group,
+keyword, arithmetic/residual-glyph and string-literal
+surfaces, but no round registered the brace
+placeholders spelled inside those string literals:
+round 75 entered each of the 2,011 literals by form,
+seat and spelled length and round 54 only its escapes,
+while the {} / {name} / {:?} substitution points -- and
+the escaped and lone braces that must not substitute --
+were never entered per helper.  Deepened in
+codex_cli_live_test_helper_format_placeholder_surface
+(827 lines, typed kind/domain variants, wired into
+codex_cli_parse and the cli selftest goldens; selftest
+2,632 checks, 0 failures, dune build -j 2, isolated
+build dir + TMPDIR under ~/workspace/.tmp-cache/cli76).
+Extractor validated against known totals let 588, if
+196, else 88, await 191, mut 123, self 57, Self 10,
+? 580, == 126 and the round-75 literal census plain
+1,927 + byte 63 + raw 20 + raw-byte 1 = 2,011 with
+depths 862/388/397/160/61/93/14/22/14, all reproduced
+exactly; escape sequences inside plain/byte literals
+are skipped whole, a brace group counts as a
+placeholder only when it spells the format grammar
+(empty, indexed or named argument with an optional
+valid format spec), and every other brace is entered
+as escaped ({{ or }}) or lone.  The registered spine:
+249 entries in 60 helpers, the other 81 spelling no
+brace inside any string literal in-body; only 155 of
+the 2,011 literals carry an entry, at most 8 in one
+literal.  Async-led: 32 of 55 async helpers carry 173
+entries against 28 of 86 sync carrying 76.  Domains
+integration 212/42, exec 23/10, support 11/6, doctor
+3/2; 39 files define helpers, 27 carry entries; max 51
+in worktree_start_and_fork, then 45 in daemon_startup
+-- the two scenario helpers hold 96 of the 249.  The
+kind is the placeholder form, the subject the
+containing literal form, the detail spec:<format-spec
+feature class>, the first int the brace depth of the
+containing literal inside the helper body, the second
+int the spelled placeholder length (contents never
+copied).  Named_argument 107 in 37, every one in a
+plain literal (91 bare, 13 debug-spec, one each radix,
+align+width, zero-pad+width; lengths 5 to 30),
+Empty_positional 82 in 34 (76 plain, 6 raw),
+Implicit_spec 6 in 4 (every one the debug form spelled
+length 4), no Indexed_argument anywhere and no entry
+inside a byte literal; Escaped_open 5 and Escaped_close
+8 in 2 helpers each (the TOML inline-table escapes of
+the two scenario helpers), Lone_open 24 in 10 and
+Lone_close 17 in 8, almost all raw-literal JSON object
+braces (22 + 16 raw, 1 + 1 the raw-byte shutdown-grace
+object, 1 plain lone open) that must reach the fixture
+unsubstituted.  Subjects plain 198, raw 49, raw-byte 2;
+details spec:none 227, spec:debug 19, three singleton
+specs.  Depths 0/1/2/3/4/5/8 as 129/47/41/14/3/10/5
+(none at 6 or 7).  Kinds per helper: 81 none, 36 one,
+18 two, 3 three, 1 four, 2 six -- the two scenario
+helpers.  Parameter differential probes added to
+codex_cli_sandbox_argument_probes (22 probes),
+oracle-probed against 0.164.0-alpha.9 (--help-tail
+parse checks, parse error before any execution, no
+inference): short attached and short-equals binds for
+sandbox/approval/cd; unknown-short tip and cluster
+value wording; help subcommand exec/bogus/help;
+duplicate bool wording for --search, --strict-config
+and exec --ephemeral; image variadic space values bind
+greedily and stop at a flag; possible-value case
+wording with similar-value tip; long-prefix
+abbreviation suggestion; uppercase EXEC binds as
+prompt; path-typed empty values (--cd, --add-dir,
+--image, -o, --output-schema) report missing-value
+wording; second positional unexpected root/exec;
+hyphen-number tip; resume --last duplicate; completion
+elvish bind and shell possible-values; remote-auth
+token env missing and empty-equals bind; features
+enable missing-required and extra wording; bogus
+subcommand and extra positional wording; empty prompt
+bind; --enable/--disable comma value does not split;
+mcp add --env bind and KEY=VALUE validator wording;
+doctor --json duplicate.  One true production
+deviation found and fixed: PathBuf-typed args accepted
+an empty value (--cd=, -C '', --add-dir=, --image=,
+-o=, --output-schema=) where clap reports "a value is
+required ... but none was supplied"; added a Path_buf
+value-parser class in codex_clap (empty = none
+supplied, beside the existing NonEmptyString and
+possible-values rules) and assigned it to the
+oracle-verified path args in codex_cli_spec (cwd x3,
+add_dir, images, output_schema, output_last_message).
+Version drift registered, not fixed: oracle
+0.164.0-alpha.9 has apply (alias a) and cloud
+subcommands that upstream 52baeae source does not
+(already oracle-only version-skew masks in
+codex_cli_capture_goldens); both words bind as the root
+prompt here, pinned by probe.  Remaining untranscribed
+cli surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper format-placeholder data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Forms, seats and lengths only,
+no string or fixture contents.

@@ -107,6 +107,7 @@ let strict_config_arg =
 let shared_args ?(tui = false) ?(hide_worktree = false) () =
   [
     arg ~id:"images" ~kind:Multi ~long:"image" ~short:'i' ~value_name:"FILE"
+      ~value_parser:Path_buf
       ~help:"Optional image(s) to attach to the initial prompt." ();
     value ~id:"model" ~long:"model" ~short:'m' ~value_name:"MODEL"
       ~help:"Model the agent should use." ();
@@ -159,11 +160,13 @@ let shared_args ?(tui = false) ?(hide_worktree = false) () =
          vets hook sources."
       ();
     value ~id:"cwd" ~long:"cd" ~short:'C' ~value_name:"DIR"
+      ~value_parser:Path_buf
       ~help:"Tell the agent to use the specified directory as its working root."
       ();
     flag ~id:"worktree" ~long:"worktree" ~hidden:hide_worktree
       ~help:"Run the session in a new managed Git worktree." ();
     arg ~id:"add_dir" ~kind:Append ~long:"add-dir" ~value_name:"DIR"
+      ~value_parser:Path_buf
       ~value_hint:Hint_dir_path (* shared_options.rs value_hint = DirPath *)
       ~help:
         "Additional directories that should be writable alongside the \
@@ -494,6 +497,7 @@ let exec_command =
           flag ~id:"ignore_rules" ~long:"ignore-rules" ~global_:true
             ~help:"Do not load user or project execpolicy `.rules` files." ();
           value ~id:"output_schema" ~long:"output-schema" ~value_name:"FILE"
+            ~value_parser:Path_buf
             ~global_:true
             ~help:
               "Path to a JSON Schema file describing the model's final \
@@ -510,6 +514,7 @@ let exec_command =
             ~global_:true ~help:"Print events to stdout as JSONL." ();
           value ~id:"last_message_file" ~long:"output-last-message"
             ~short:'o' ~value_name:"FILE" ~global_:true
+            ~value_parser:Path_buf
             ~help:
               "Specifies file where the last message from the agent should be \
                written."
@@ -546,6 +551,7 @@ let agents_command =
       @ remote_args
       @ [
           value ~id:"cwd" ~long:"cd" ~short:'C' ~value_name:"DIR"
+      ~value_parser:Path_buf
             ~help:"Use this directory for new tasks on a remote server." ();
           flag ~id:"no_alt_screen" ~long:"no-alt-screen"
             ~help:"Disable alternate screen mode." ();
@@ -734,6 +740,7 @@ let sandbox_command =
              config."
           ();
         value ~id:"cwd" ~long:"cd" ~short:'C' ~value_name:"DIR"
+      ~value_parser:Path_buf
           ~requires:[ "permissions_profile" ]
           ~help:
             "Working directory used for profile resolution and command \

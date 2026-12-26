@@ -58,6 +58,10 @@ type value_hint =
 type value_parser =
   | Parser_none
   | Non_empty_string (* clap NonEmptyStringValueParser *)
+  | Path_buf
+      (* clap PathBuf/OsString parser: an empty value is
+         reported as no value supplied (oracle --cd= /
+         --add-dir= / --image= / -o= / --output-schema=) *)
   | Ranged_u64 of int64 * int64 option
       (* clap::value_parser!(u64).range(lo..) / range(lo..=hi) *)
   | Typed_int of { bits : int; signed : bool; nonzero : bool }
@@ -1735,6 +1739,7 @@ let validate_value parser v : (string, string) result =
   | Parser_none -> Stdlib.Ok v
   | Non_empty_string ->
       if v = "" then Error "value cannot be empty" else Stdlib.Ok v
+  | Path_buf -> Stdlib.Ok v
   | Ranged_u64 (lo, hi) -> (
       (* clap RangedU64ValueParser parses i64, then range-checks *)
       match parse_rust_int ~bits:64 ~signed:true ~nonzero:false v with
@@ -1956,7 +1961,9 @@ let parse root argv =
          "a value is required ... but none was supplied"). *)
       if
         v = ""
-        && (a.value_parser = Non_empty_string || a.possible_values <> [])
+        && (a.value_parser = Non_empty_string
+            || a.value_parser = Path_buf
+            || a.possible_values <> [])
       then raise_err (err_missing_value a);
       let v =
         match a.possible_values with
