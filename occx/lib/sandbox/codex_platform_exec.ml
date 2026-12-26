@@ -1700,9 +1700,6 @@ let quote_windows_arg arg =
     Buffer.add_char buf '"';
     Buffer.contents buf
 
-let argv_to_command_line argv =
-  String.concat " " (List.map quote_windows_arg argv)
-
 (* cmd_script.rs: exactly [cmd|cmd.exe, /c, script] (case-
    insensitive program/switch, no quote/NUL in program, no
    NUL in script) serializes as "<program>" /s /c "<script>"
@@ -1728,6 +1725,13 @@ let cmd_script_command_line = function
       then Some (Printf.sprintf "\"%s\" /s /c \"%s\"" program script)
       else None
   | _ -> None
+
+(* winutil.rs argv_to_command_line: cmd-script form first, else
+   CRT quoting joined with single spaces. *)
+let argv_to_command_line argv =
+  match cmd_script_command_line argv with
+  | Some command_line -> command_line
+  | None -> String.concat " " (List.map quote_windows_arg argv)
 
 (* sandbox_utils.rs: ensure_codex_home_exists creates the
    home dir tree; inject_git_safe_directory adds the cwd as

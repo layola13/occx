@@ -10331,3 +10331,61 @@ Build: TMPDIR=~/workspace/.tmp-cache/ut12-sandbox dune build
 -j2 --build-dir ~/workspace/.build-sandbox-ut12 selftest exe
 green; selftest 1026 checks all pass (975 + 50 new + 1 count),
 probes 751/751 blocked.  No push (integrator).
+
+Unit-test thirteenth round (2026-12-27, sandbox line): machine
+recount first -- sandboxing 161 / linux-sandbox 223 / execpolicy
+38 / network-proxy 426 / guardian-context 88 absent by name 0;
+windows-sandbox-rs 290 total with 128 absent by name.  New
+codex_sandbox_unit_test_windows_allow_resolved_semantics.ml pins
+43 of those 128 by name, semantic 1:1, real-run: allow.rs 9
+(compute_allow_paths writable-root allow set, .git dir/file and
+.codex/.agents/.aws deny sets, missing protected subdirs skipped,
+TEMP/TMP env include/exclude arms, unix /tmp ignored on the
+windows arm, runtime workspace roots not command cwd),
+resolved_permissions.rs 11 (managed/restricted gates exact
+wording, workspace-root materialization incl. deny subpath and
+project-roots glob entry-major expansion, workload TEMP/TMP
+resolution with slash-tmp dropped, empty/relative/missing temp
+never creating write capabilities, explicit empty/missing write
+override never falling back to temp, token-mode readonly vs
+writable family, full-disk write refusal, elevated root-read
+validation incl. deny carveout ok and root deny-glob refused),
+lib.rs 4 (network block restricted/read-only vs enabled, legacy
+preflight skips non-managed profiles), winutil.rs 2
+(argv_to_command_line cmd-script preservation and CRT quoting),
+path_normalization.rs 1 (case/separator canonical key), wfp.rs 2
+(all twelve filter keys and names unique), setup_error.rs 3
+(username segment redaction incl. multiple occurrences, unknown
+segments untouched), logging.rs 4 (daily rolling filename/path,
+codex-home sandbox dir, utf8-boundary preview, log_note daily
+file), deny_read_acl.rs 3 (missing path preserved, existing
+lexical+canonical planned, filesystem root refused exact
+wording), cap.rs 2 (equivalent cwd spellings share one workspace
+SID key in a real cap_sid file, extra write roots get distinct
+path-scoped SIDs), sandbox_utils.rs 2 (git safe.directory
+injection for .git directory and gitfile worktree, nested root
+pair).  Production deviation fixed, fail-closed first:
+argv_to_command_line applied CRT quoting to cmd.exe /c scripts
+instead of the cmd-script serialization, mangling a quoted
+executable inside the script; it now tries cmd_script_command_line
+first exactly as winutil.rs.  First full run froze the failure
+list at exactly that 1 of 1070 checks.  Remaining residual:
+sandboxing launch windows tilde 1 blocked platform,
+windows-sandbox-rs 85 absent by name blocked platform
+(setup/helper-materialization/identity/runner-client/firewall/
+spawn-prep/ipc-framed arms; pure subsets not fake-converted),
+platform_verified = false, plan-only 0; shell-command bash.rs 23
+/ parse_command.rs 83 / powershell.rs 9 absent by name stay the
+tools line surface, registered not claimed.  Hook engine wiring,
+-P profile and approved-hosts transport stay registered
+residuals.  Negative interception probes expanded 751 to 767
+(windows-allow/resolved-permissions/deny-read-acl/cap-sid/
+git-safe env spellings, double-slash/dotdot/symlink spellings,
+writers, node, loopback+egress network, read-only shell/python),
+all 767 blocked in this VM (proc-omitted variant);
+environment-unavailable stays an explicit skip, never a pass.
+ococ overlap registered only: ococ has no windows sandbox.
+Build: TMPDIR=~/workspace/.tmp-cache/ut13-sandbox dune build -j2
+--build-dir ~/workspace/.tmp-cache/ut13-sandbox-build selftest
+exe green; selftest 1070 checks all pass (1026 + 43 new + 1
+count), probes 767/767 blocked.  No push (integrator).
