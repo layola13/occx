@@ -12827,3 +12827,69 @@ unregistered; blocked sub-arms above.  Long tail, honestly:
 live registration/JWKS HTTP, the sealed-box unseal body and
 root consumers wiring the assertion header stay with their
 owning tracks and are not claimed here.
+
+## Unit-test transcription round 20: websocket-auth slice (2026-12-27)
+
+Scope note: prior series stay as their own calibers.  The cli
+line pinned the upstream 14 fns in its own adjacent caliber
+(round 18); this round carries the bodies in the config
+partition and adds code-derived depth arms, a separate
+caliber, never merged.  Sources: websocket-auth lib.rs +
+auth_tests.rs (14 fns), transcribed in
+codex_config_websocket_auth_unit_surface_test.ml against new
+production codex_config_websocket_auth.ml: 44/44 registered,
+44 checks executed, 0 failures.  Lion four-class: pure
+semantic (args -> settings cross-flag guards and order,
+digest arg, bearer header parsing, HS256 JWT verdicts, claim
+validation order/boundaries, loopback classification); mock
+IO (real temp secret files, injected cwd/home/clock); blocked
+sub-arms only (clap derive parsing itself, http crate
+HeaderMap construction validation, Windows path convention,
+the live listener upgrade -- verdicts pinned here);
+implementation detail (Debug layout beyond secret redaction,
+io error Display beyond kind + upstream message).  Negative
+probes resident, fail-open first: mode-specific flags without
+--ws-auth, cross-mode flags, both token sources, a
+malformed/short/empty/non-UTF-8 secret, a non-loopback
+listener (incl. the v4-mapped IPv6 spelling) with no policy,
+alg=none / alg confusion, a tampered/wrong-key/expired/
+not-yet-valid JWT, issuer or audience mismatch, and a wrong
+capability token never authorize; the no-mode policy
+authorizing everything is pinned as the upstream contract,
+gated separately by the non-loopback listener check, not
+widened.  An RFC 7515 Appendix A.1 HS256 vector anchors the
+signing helper independently of production HMAC.
+
+Failure cluster frozen before fixing: the checks did not
+compile -- no websocket-auth bodies in this partition.  First
+run 42/43: capability_token_file_trimmed expected padded
+header whitespace to fail, but upstream bearer_token_from_
+headers trims the token, so padding authorizes and only
+interior whitespace is part of the token; the assertion was
+corrected to the upstream semantics (not weakened -- the
+interior-whitespace negative probe replaced it) and the
+RFC 7515 anchor was added.  No production deviation was
+found; the slice had no bodies in this line before, so the
+production module was written to the upstream bodies first:
+cross-flag guard order with presence (not normalized)
+checks, AbsolutePathBuf absolutization of relative/~ path
+flags despite the absolute-path help wording, trimmed-secret
+loading with the 32-byte floor checked before the u64 -> i64
+skew conversion, digest-only capability retention with
+constant-time compare, redacted policy Debug, HS256-only
+JWT decode with exp required by the claims struct and
+exp/nbf/issuer/audience validation in upstream order with
+saturating skew arithmetic, and the loopback listener gate.
+
+ococ overlap registration (registration only, no linking):
+ococ has no websocket-auth surface; the cli partition carries
+its own copy and is not linked.  Nothing verified to reuse.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir _build-ut20-config): config line
+full runtest rc0, websocket-auth 44/44.  Remaining in this
+series: 0 unregistered; blocked sub-arms above.  Long tail,
+honestly: clap parsing, HeaderMap construction, the Windows
+path convention and the live upgrade stay with their owning
+tracks; root consumers do not yet call the policy bodies from
+this line.
