@@ -140,58 +140,166 @@ let transport_error_message = function
         max_bytes
 
 (* Retry-After: nonnegative delay-seconds, or an HTTP date
-   (IMF-fixdate) measured against [now] epoch seconds; a past
-   date is a zero delay, an unparseable value is no advice.
-   Captured once at receipt upstream so the deadline does not
-   restart when the error changes hands. *)
+   measured against [now] epoch seconds; a past date is a
+   zero delay, an unparseable value is no advice.  Captured
+   once at receipt upstream so the deadline does not restart
+   when the error changes hands.  httpdate accepts all three
+   HTTP-date formats (IMF-fixdate, RFC 850, asctime) and
+   validates the calendar fields; a delay so large that
+   Instant::checked_add overflows is no advice, not a
+   far-future deadline. *)
 let retry_after_delay_secs ~now value =
   let value = String.trim value in
   if
     value <> ""
     && String.for_all (fun c -> c >= '0' && c <= '9') value
   then
-    match float_of_string_opt value with
-    | Some secs -> Some secs
-    | None -> None
-  else
-    (* IMF-fixdate: "Sun, 06 Nov 1994 08:49:37 GMT" *)
-    let months =
-      [
-        ("Jan", 1); ("Feb", 2); ("Mar", 3); ("Apr", 4);
-        ("May", 5); ("Jun", 6); ("Jul", 7); ("Aug", 8);
-        ("Sep", 9); ("Oct", 10); ("Nov", 11); ("Dec", 12);
-      ]
+    (* u64 parse, then checked_add on the monotonic clock:
+       anything past the i64-second horizon overflows. *)
+    let digits =
+      let rec strip i =
+        if i < String.length value - 1 && value.[i] = '0' then
+          strip (i + 1)
+        else String.sub value i (String.length value - i)
+      in
+      strip 0
     in
-    match
+    if
+      String.length digits > 19
+      || (String.length digits = 19
+          && digits > "9223372036854775807")
+    then None
+    else float_of_string_opt value
+  else
+    let months =
+      [ ("Jan", 1); ("Feb", 2); ("Mar", 3); ("Apr", 4);
+        ("May", 5); ("Jun", 6); ("Jul", 7); ("Aug", 8);
+        ("Sep", 9); ("Oct", 10); ("Nov", 11); ("Dec", 12) ]
+    in
+    let weekdays_short =
+      [ "Mon"; "Tue"; "Wed"; "Thu"; "Fri"; "Sat"; "Sun" ]
+    in
+    let weekdays_long =
+      [ "Monday"; "Tuesday"; "Wednesday"; "Thursday"; "Friday";
+        "Saturday"; "Sunday" ]
+    in
+    let two_digits text =
+      if
+        String.length text = 2
+        && String.for_all (fun c -> c >= '0' && c <= '9') text
+      then int_of_string_opt text
+      else None
+    in
+    let time_of_day text =
+      match String.split_on_char ':' text with
+      | [ h; m; s ] -> (
+          match (two_digits h, two_digits m, two_digits s) with
+          | Some h, Some m, Some s -> Some (h, m, s)
+          | _ -> None)
+      | _ -> None
+    in
+    let fields =
+      (* IMF-fixdate: "Sun, 06 Nov 1994 08:49:37 GMT" *)
       (try
-         Some
-           (Scanf.sscanf value "%s@, %d %s %d %d:%d:%d GMT"
-              (fun _weekday day month year hour minute second ->
-                (day, month, year, hour, minute, second)))
+         Scanf.sscanf value "%s@, %s %s %s %s GMT"
+           (fun weekday day month year time ->
+             if
+               List.mem weekday weekdays_short
+               && String.length year = 4
+             then
+               match
+                 ( two_digits day, List.assoc_opt month months,
+                   int_of_string_opt year, time_of_day time )
+               with
+               | Some d, Some mo, Some y, Some t -> Some (d, mo, y, t)
+               | _ -> None
+             else None)
        with _ -> None)
-    with
+    in
+    let fields =
+      match fields with
+      | Some _ as hit -> hit
+      | None ->
+          (* RFC 850: "Sunday, 06-Nov-94 08:49:37 GMT"; the
+             two-digit year pivots at 70 (httpdate). *)
+          (try
+             Scanf.sscanf value "%s@, %s %s GMT"
+               (fun weekday date time ->
+                 if List.mem weekday weekdays_long then
+                   match String.split_on_char '-' date with
+                   | [ day; month; year ] -> (
+                       match
+                         ( two_digits day,
+                           List.assoc_opt month months,
+                           two_digits year, time_of_day time )
+                       with
+                       | Some d, Some mo, Some y, Some t ->
+                           Some
+                             ( d, mo,
+                               (if y >= 70 then 1900 + y else 2000 + y),
+                               t )
+                       | _ -> None)
+                   | _ -> None
+                 else None)
+           with _ -> None)
+    in
+    let fields =
+      match fields with
+      | Some _ as hit -> hit
+      | None ->
+          (* asctime: "Sun Nov  6 08:49:37 1994" (the day is
+             space-padded, so split on runs of spaces). *)
+          let tokens =
+            String.split_on_char ' ' value
+            |> List.filter (fun t -> t <> "")
+          in
+          (match tokens with
+           | [ weekday; month; day; time; year ]
+             when List.mem weekday weekdays_short
+                  && String.length year = 4 -> (
+               let day =
+                 if String.length day = 1 then two_digits ("0" ^ day)
+                 else two_digits day
+               in
+               match
+                 ( day, List.assoc_opt month months,
+                   int_of_string_opt year, time_of_day time )
+               with
+               | Some d, Some mo, Some y, Some t -> Some (d, mo, y, t)
+               | _ -> None)
+           | _ -> None)
+    in
+    match fields with
     | None -> None
-    | Some (day, month_name, year, hour, minute, second) -> (
-        match List.assoc_opt month_name months with
-        | None -> None
-        | Some month ->
-            (* days from civil (Howard Hinnant's algorithm) *)
-            let y = if month <= 2 then year - 1 else year in
-            let era = if y >= 0 then y else y - 399 in
-            let era = era / 400 in
-            let yoe = y - (era * 400) in
-            let mp = (month + 9) mod 12 in
-            let doy = ((153 * mp) + 2) / 5 + day - 1 in
-            let doe =
-              (yoe * 365) + (yoe / 4) - (yoe / 100) + doy
-            in
-            let days = (era * 146097) + doe - 719468 in
-            let epoch =
-              float_of_int
-                ((days * 86400) + (hour * 3600) + (minute * 60)
-               + second)
-            in
-            Some (max 0.0 (epoch -. now)))
+    | Some (day, month, year, (hour, minute, second)) ->
+        let leap =
+          year mod 4 = 0 && (year mod 100 <> 0 || year mod 400 = 0)
+        in
+        let days_in_month =
+          match month with
+          | 2 -> if leap then 29 else 28
+          | 4 | 6 | 9 | 11 -> 30
+          | _ -> 31
+        in
+        if
+          day < 1 || day > days_in_month || hour > 23 || minute > 59
+          || second > 60
+        then None
+        else
+          (* days from civil (Howard Hinnant's algorithm) *)
+          let y = if month <= 2 then year - 1 else year in
+          let era = if y >= 0 then y else y - 399 in
+          let era = era / 400 in
+          let yoe = y - (era * 400) in
+          let mp = (month + 9) mod 12 in
+          let doy = ((153 * mp) + 2) / 5 + day - 1 in
+          let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+          let days = (era * 146097) + doe - 719468 in
+          let epoch =
+            float_of_int
+              ((days * 86400) + (hour * 3600) + (minute * 60) + second)
+          in
+          Some (max 0.0 (epoch -. now))
 
 let retry_after_of_headers ~now headers =
   match

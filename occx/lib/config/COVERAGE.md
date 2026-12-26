@@ -11975,3 +11975,79 @@ in this series: 0 unregistered; blocked sub-arms above.
 Long tail, honestly: real Windows/macOS host observations
 above; root consumers do not yet call the install-context
 bodies from this line.
+
+## Unit-test transcription round 9: http-client identity slice (2026-12-26)
+
+Scope note: the 640-case registry and the features (53),
+home/keyring/secrets (28), path-crates (57), utils (46),
+string/template (38), remaining-utils (58), plugin-archive
+(25) and install-context/diagnostics/headers-helper (20)
+series stay as their own calibers.  This round opens the
+next claimed series whose bodies live in this partition
+(cfg-90/91/92/94): the http-client identity/cookie/header/
+request slice -- chatgpt_cloudflare_cookies (12 fns),
+chatgpt_hosts (1), chatgpt_routing_affinity (1),
+openai_endpoints (2), header_map (2), request_builder (2)
+and retry_after (2), transcribed in
+codex_config_http_identity_unit_surface_test.ml: 22/22
+registered, 22 checks executed, 0 failures.  The rest of
+http-client (outbound proxy, route-aware pool, transport,
+TLS, custom CA) is not in this series and is not claimed
+here.  Lion four-class: pure semantic (host/endpoint
+classification incl. trailing-dot and userinfo arms,
+cookie-name allowlist, request-id summary, retry advice,
+draft header precedence), mock IO (cookie jar / shared
+store / affinity state over injected time), blocked
+sub-arms only (reqwest's built request as oracle -- the
+exact header/body/timeout/sensitivity it produces is
+pinned; tokio paused-clock identity -- deadline arithmetic
+pinned over injected receipt time), implementation detail
+(header-map order compared as a multiset).  Negative
+probes resident, fail-open first: session/account cookies
+never enter or leave the shared store (mixed headers keep
+only the allowlisted name), plain-http and non-ChatGPT
+URLs neither store nor receive cookies, suffix-trick hosts
+and http/userinfo/non-443 OpenAI origins are never
+Supported, sensitive/unreadable request ids are omitted
+from both summary formats, duplicate/expired/wrong-path/
+wrong-domain routing pins are rejected whole, same-origin
+redirects on an unprotected transport are a build error,
+oversized/malformed Retry-After advice is no advice.
+
+Failure cluster frozen before fixing: first run 19/22.
+(1) The factory cookie surface had no production body:
+no shared process-global store, no sensitive marking on
+the factory read.  Added to
+codex_config_http_client_surface.ml (shared jar,
+chatgpt_cookie_header marking sensitive,
+store_chatgpt_response_cookies retaining only allowlisted
+names) plus sensitive header-value forms of the affinity
+pin/merge and its redacted Debug.  (2) draft_build URL
+authentication used the raw percent-encoded userinfo and
+skipped an empty username, so user:p%40ss, :snowman and
+%FF:password all produced the wrong (or no) Basic header.
+Fixed to reqwest semantics: percent-decode, lossy UTF-8
+(U+FFFD), trigger on username or password presence; an
+explicit Authorization header still wins.  (3) Retry-After
+only parsed IMF-fixdate, accepted impossible calendar
+fields (day 32, hour 25) and turned a u64-max delay into
+a far-future deadline.  Fixed in
+codex_config_callback_boundaries.ml: all three httpdate
+formats (RFC 850 two-digit-year pivot at 70, asctime
+space-padded day), calendar validation, and delays past
+the i64-second horizon are no advice (checked_add
+overflow upstream).  No assertion was weakened.
+
+ococ overlap registration (registration only, no
+linking): ococ has no ChatGPT cookie store, routing
+affinity pin, OpenAI destination classifier, request-id
+summary or Retry-After capture.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir): see round report.  Remaining
+in this series: 0 unregistered; blocked sub-arms above.
+Long tail, honestly: the remaining http-client test
+surface (proxy/pool/transport/TLS/custom-CA, ~127 fns)
+stays unopened as a series; root consumers do not yet
+call the factory cookie bodies from this line.

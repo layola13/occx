@@ -940,6 +940,39 @@ let chatgpt_cookie_store_cookies ~now jar configured url =
     | [] -> None
     | _ -> Some (String.concat "; " parts, sensitive)
 
+(* HttpClientFactory cookie surface: the shared process-global
+   Cloudflare store (allowlisted infrastructure cookies only,
+   never account/session data) is the same jar HTTP clients
+   and the WebSocket handshake read/write.  The factory read
+   marks the merged header sensitive unconditionally; the
+   factory write retains only allowlisted Set-Cookie headers
+   from a ChatGPT https/wss response.  Configured cookies
+   stay scoped to their factory and are appended on read. *)
+let shared_chatgpt_cloudflare_jar : cookie_jar ref = ref []
+
+let chatgpt_cookie_header ~now configured uri =
+  match chatgpt_cookie_url uri with
+  | None -> None
+  | Some url -> (
+      match
+        chatgpt_cookie_store_cookies ~now
+          !shared_chatgpt_cloudflare_jar configured url
+      with
+      | None -> None
+      | Some (value, _) -> Some (value, true))
+
+let store_chatgpt_response_cookies ~now uri headers =
+  match chatgpt_cookie_url uri with
+  | None -> ()
+  | Some url ->
+      let set_cookies =
+        List.filter_map header_value_to_str
+          (hm_get_all headers "set-cookie")
+      in
+      shared_chatgpt_cloudflare_jar :=
+        cloudflare_store_set ~now !shared_chatgpt_cloudflare_jar url
+          set_cookies
+
 (* ---------- routing affinity (__oailb / __cflb pin) ---------- *)
 
 let routing_cookie_names = [ "__oailb"; "__cflb" ]
@@ -993,6 +1026,9 @@ let routing_affinity_from_response ~now uri headers =
 
 let routing_affinity_equal a b = a.ra_identity = b.ra_identity
 
+(* Debug is redacted upstream: the pin never renders. *)
+let routing_affinity_debug _affinity = "ChatGptRoutingAffinity { .. }"
+
 (* cookie_header: same origin AND same endpoint path only;
    value is marked sensitive upstream. *)
 let routing_affinity_cookie_header ~now affinity uri =
@@ -1026,6 +1062,19 @@ let routing_affinity_merge ~now affinity uri existing =
               (List.map trim (split_on_char ';' text))
       in
       Some (String.concat "; " (parts @ [ pin ]))
+
+(* The pin and any merge carrying it are sensitive header
+   values upstream; the string forms above lose that flag, so
+   header consumers use these. *)
+let routing_affinity_cookie_header_value ~now affinity uri =
+  match routing_affinity_cookie_header ~now affinity uri with
+  | None -> None
+  | Some pin -> header_value ~sensitive:true pin
+
+let routing_affinity_merge_value ~now affinity uri existing =
+  match routing_affinity_merge ~now affinity uri existing with
+  | None -> None
+  | Some merged -> header_value ~sensitive:true merged
 
 (* ---------- network policy本体 (network_policy.rs) ---------- *)
 
@@ -1334,6 +1383,89 @@ type built_request = {
   br_version : string;
 }
 
+(* reqwest URL authentication: userinfo is percent-decoded
+   and read as lossy UTF-8 (invalid sequences become U+FFFD),
+   so "user:p%40ss" authenticates as user:p@ss and a lone
+   password (empty username) still produces a Basic header. *)
+let percent_decode_lossy text =
+  let hex c =
+    if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+    else if c >= 'a' && c <= 'f' then Char.code c - Char.code 'a' + 10
+    else if c >= 'A' && c <= 'F' then Char.code c - Char.code 'A' + 10
+    else -1
+  in
+  let bytes = Buffer.create (String.length text) in
+  let rec decode i =
+    if i < String.length text then begin
+      if
+        text.[i] = '%' && i + 2 < String.length text
+        && hex text.[i + 1] >= 0 && hex text.[i + 2] >= 0
+      then begin
+        Buffer.add_char bytes
+          (Char.chr ((hex text.[i + 1] * 16) + hex text.[i + 2]));
+        decode (i + 3)
+      end
+      else begin
+        Buffer.add_char bytes text.[i];
+        decode (i + 1)
+      end
+    end
+  in
+  decode 0;
+  let raw = Buffer.contents bytes in
+  let out = Buffer.create (String.length raw) in
+  let cont i =
+    i < String.length raw
+    && Char.code raw.[i] >= 0x80 && Char.code raw.[i] < 0xc0
+  in
+  let rec lossy i =
+    if i < String.length raw then begin
+      let lead = Char.code raw.[i] in
+      let width, min_cp =
+        if lead < 0x80 then (1, 0)
+        else if lead >= 0xc2 && lead < 0xe0 then (2, 0x80)
+        else if lead >= 0xe0 && lead < 0xf0 then (3, 0x800)
+        else if lead >= 0xf0 && lead < 0xf5 then (4, 0x10000)
+        else (0, 0)
+      in
+      let valid =
+        width > 0 && i + width <= String.length raw
+        && (let ok = ref true in
+            for k = 1 to width - 1 do
+              if not (cont (i + k)) then ok := false
+            done;
+            !ok)
+        &&
+        let cp =
+          let acc =
+            ref (lead land (0x7f lsr width))
+          in
+          for k = 1 to width - 1 do
+            acc := (!acc lsl 6) lor (Char.code raw.[i + k] land 0x3f)
+          done;
+          !acc
+        in
+        cp >= min_cp && cp <= 0x10ffff
+        && not (cp >= 0xd800 && cp <= 0xdfff)
+      in
+      if valid then begin
+        Buffer.add_substring out raw i width;
+        lossy (i + width)
+      end
+      else begin
+        Buffer.add_string out "\xef\xbf\xbd";
+        (* consume a valid continuation prefix, as
+           String::from_utf8_lossy does *)
+        let rec prefix k =
+          if k < width && cont (i + k) then prefix (k + 1) else k
+        in
+        lossy (i + max 1 (prefix 1))
+      end
+    end
+  in
+  lossy 0;
+  Buffer.contents out
+
 (* build(): replay header updates in order through a fresh
    builder (Replace = builder.headers extend semantics, Append
    = builder.header append), then URL authentication, then the
@@ -1350,9 +1482,14 @@ let draft_build draft =
   let headers =
     match parse_url_facts draft.rd_url with
     | Some url
-      when url.uf_username <> "" && not (hm_contains headers "authorization") ->
+      when (url.uf_username <> "" || url.uf_password <> None)
+           && not (hm_contains headers "authorization") ->
         let password = Option.value url.uf_password ~default:"" in
-        let encoded = base64_encode (url.uf_username ^ ":" ^ password) in
+        let encoded =
+          base64_encode
+            (percent_decode_lossy url.uf_username ^ ":"
+             ^ percent_decode_lossy password)
+        in
         (match header_value ~sensitive:true ("Basic " ^ encoded) with
          | Some v -> hm_insert headers "authorization" v
          | None -> headers)
