@@ -12526,3 +12526,63 @@ the exe under the same TMPDIR; full protocol selfcheck:
 1 binary-entry gate; first run 4,037 ok / 9 FAIL as above,
 runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 13 (protocol line, denominator 399
+unchanged): residual wire/serde strictness cluster after
+the zero-test-file surface was exhausted in round 12 --
+EngineTiming / InferenceTimingBoundary (protocol.rs),
+SecurityRiskScore sampled_at (security_risk.rs), std
+Duration serde normalization, plus locking pins for the
+already-strict ParsedCommand, MemoryCitation,
+ResponseUsageMetadata and GuardianResponseAttribution
+codecs: 0 upstream cases transcribed (these types have
+none of their own), 25 checks in
+codex_residual_wire_strict_unit_depth_probes.ml (lion
+four-way: pure semantics 25, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open
+probes: a forged EngineTiming must never fabricate
+version/complete/boundary/call-count defaults or swallow
+an unknown boundary as first-output; a forged
+security-risk sampled_at must never enter the rollout
+with an impossible calendar date, an out-of-range clock
+or no timezone; a Duration must never re-serialize with
+unnormalized nanos upstream would have carried; a forged
+parsed command / memory citation / usage metadata must
+never fabricate required fields.  First run: 4,064 ok /
+11 FAIL, frozen as three clusters (the binary-entry gate
+shared the EngineTiming root).  All were real production
+gaps fixed in production bodies only: engine_timing_of_json
+was an always-Ok defaulting decoder (now strict serde
+form: required u32 version/numEngineCalls, required bool
+complete, required closed boundary enum, snake_case
+aliases with canonical+alias duplicate-field errors,
+Option<f64> missing-as-None with wrong-type errors,
+unknown fields ignored); the security-risk sampled_at
+check was a digit-shape prefix test accepting month 13,
+Feb 30, hour 99 and a missing timezone (now full chrono
+RFC 3339 calendar/clock/timezone validity, leap years
+included, on the rollout main path); duration decoding
+kept nanos >= 1e9 unnormalized (now Duration::new carry
+normalization in both the strict and lax decoders, with
+a secs-overflow guard in the strict form; the occx
+int64 secs cap below upstream u64 stays a registered
+representation bound).  Wiring registry 9 points, every
+registered point has a caller, plus the
+residual_wire_strict_depth_gate sub-path re-exported from
+the binary protocol entry.  ococ overlap registered
+only; nothing reused.  Remaining: depth tail 0 named
+cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.
+
+Selftest (unit-test round 13): TMPDIR=
+~/workspace/.tmp-cache/ut13-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut13-protocol-build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+4,075 ok, 0 FAIL, "all self-checks passed" (+29 over the
+4,046 pre-round total: 25 depth probes + 3 count pins +
+1 binary-entry gate; first run 4,064 ok / 11 FAIL as
+above; the OCaml toolchain disappeared mid-round and
+was restored from ~/workspace/occx-toolchain cache).
+Remaining primary body occurrences 0 (unchanged).

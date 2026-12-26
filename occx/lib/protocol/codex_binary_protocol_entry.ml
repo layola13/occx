@@ -2258,3 +2258,7 @@ let environment_hooks_depth_gate_entry =
 (* Legacy/permissions unit-depth gate (unit-test round 12 wiring). *)
 let legacy_permissions_depth_gate_entry =
   Codex_legacy_permissions_unit_depth_probes.legacy_permissions_depth_gate
+
+(* Residual wire-strict unit-depth gate (unit-test round 13 wiring). *)
+let residual_wire_strict_depth_gate_entry =
+  Codex_residual_wire_strict_unit_depth_probes.residual_wire_strict_depth_gate

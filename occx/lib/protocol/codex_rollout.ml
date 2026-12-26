@@ -656,15 +656,76 @@ let security_risk_score_payload_r p =
   match sampled_at with
   | None -> Ok ()
   | Some ts ->
+      (* chrono DateTime<Utc> RFC 3339 (unit-test round 13):
+         full calendar/clock validity and a mandatory
+         timezone -- an impossible date (month 13, Feb 30,
+         non-leap Feb 29), an out-of-range clock, a missing
+         or malformed offset, or trailing junk never enters
+         the rollout as a sampled_at. *)
       let n = String.length ts in
       let digit i = i < n && ts.[i] >= '0' && ts.[i] <= '9' in
-      if
-        n >= 20 && digit 0 && digit 1 && digit 2 && digit 3 && ts.[4] = '-'
-        && digit 5 && digit 6 && ts.[7] = '-' && digit 8 && digit 9
-        && (ts.[10] = 'T' || ts.[10] = 't') && digit 11 && digit 12
-        && ts.[13] = ':' && digit 14 && digit 15 && ts.[16] = ':' && digit 17
-        && digit 18
-      then Ok ()
+      let num i len =
+        let rec go k acc =
+          if k = len then acc
+          else go (k + 1) ((acc * 10) + (Char.code ts.[i + k] - 48))
+        in
+        go 0 0
+      in
+      let digits i len =
+        let rec go k = k = len || (digit (i + k) && go (k + 1)) in
+        go 0
+      in
+      let valid =
+        n >= 20 && digits 0 4 && ts.[4] = '-' && digits 5 2 && ts.[7] = '-'
+        && digits 8 2
+        && (ts.[10] = 'T' || ts.[10] = 't')
+        && digits 11 2 && ts.[13] = ':' && digits 14 2 && ts.[16] = ':'
+        && digits 17 2
+        &&
+        let year = num 0 4 in
+        let month = num 5 2 in
+        let day = num 8 2 in
+        let hour = num 11 2 in
+        let minute = num 14 2 in
+        let second = num 17 2 in
+        let leap =
+          year mod 4 = 0 && (year mod 100 <> 0 || year mod 400 = 0)
+        in
+        let days_in_month =
+          match month with
+          | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+          | 4 | 6 | 9 | 11 -> 30
+          | 2 -> if leap then 29 else 28
+          | _ -> 0
+        in
+        month >= 1 && month <= 12 && day >= 1 && day <= days_in_month
+        && hour <= 23 && minute <= 59 && second <= 60
+        &&
+        let i =
+          if 19 < n && ts.[19] = '.' then
+            if digit 20 then
+              let rec scan k = if digit k then scan (k + 1) else k in
+              scan 20
+            else -1
+          else 19
+        in
+        i >= 0
+        &&
+        if i < n && (ts.[i] = 'Z' || ts.[i] = 'z') then i + 1 = n
+        else if i < n && (ts.[i] = '+' || ts.[i] = '-') then
+          digits (i + 1) 2 && i + 3 < n && ts.[i + 3] = ':'
+          && digits (i + 4) 2
+          && num (i + 1) 2 <= 23
+          && num (i + 4) 2 <= 59
+          &&
+          let j = i + 6 in
+          if j = n then true
+          else
+            j < n && ts.[j] = ':' && digits (j + 1) 2
+            && num (j + 1) 2 <= 59 && j + 3 = n
+        else false
+      in
+      if valid then Ok ()
       else
         Error
           (Printf.sprintf

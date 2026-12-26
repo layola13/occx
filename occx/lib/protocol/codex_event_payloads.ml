@@ -189,8 +189,22 @@ let duration_to_ms d =
 let duration_to_json d =
   J.obj [ ("secs", J.some (J.int64 d.secs)); ("nanos", J.some (J.int64 d.nanos)) ]
 
+(* Duration::new normalization (unit-test round 13): nanos
+   at or above one second carry into secs, so a decoded
+   duration re-serializes exactly as upstream would. *)
+let duration_normalized secs nanos =
+  if nanos >= 1_000_000_000L then
+    {
+      secs = Int64.add secs (Int64.div nanos 1_000_000_000L);
+      nanos = Int64.rem nanos 1_000_000_000L;
+    }
+  else { secs; nanos }
+
 let duration_of_json j =
-  Ok { secs = J.int64_or j "secs" 0L; nanos = J.int64_or j "nanos" 0L }
+  Ok
+    (duration_normalized
+       (J.int64_or j "secs" 0L)
+       (J.int64_or j "nanos" 0L))
 
 (* ---------- base64 (serde_with::base64::Base64, STANDARD, padded) --- *)
 
@@ -4672,34 +4686,86 @@ let engine_timing_to_json t =
       ("engineServiceSamplingMs", J.some (opt_float t.et_engine_service_sampling_ms));
     ]
 
+(* Strict serde form (unit-test round 13): version /
+   numEngineCalls are required u32, complete a required
+   bool and boundary a required closed enum -- none has
+   serde(default), so absence or a wrong type errors
+   instead of fabricating 0 / false / first-output.  The
+   snake_case spellings are serde aliases for the three
+   camelCase fields; canonical+alias together is a
+   duplicate-field error like the derive.  The two
+   Option<f64> fields are missing-as-None, null is None,
+   a wrong type errors.  Unknown fields are ignored. *)
 let engine_timing_of_json j =
-  let i64_any keys =
-    List.fold_left
-      (fun acc key -> match acc with Some _ -> acc | None -> J.opt_int64 j key)
-      None keys
+  let ctx = "EngineTiming" in
+  let occurrences key =
+    match j with
+    | J.Object fields ->
+        List.filter_map
+          (fun (k, v) -> if k = key then Some v else None)
+          fields
+    | _ -> []
   in
-  let float_any keys =
-    List.fold_left
-      (fun acc key ->
-        match acc with
-        | Some _ -> acc
-        | None -> (
-            match J.find key j with Some v -> J.as_float v | None -> None))
-      None keys
+  let aliased canonical alias =
+    match occurrences canonical @ occurrences alias with
+    | [] -> Ok None
+    | [ v ] -> Ok (Some v)
+    | _ -> Error (Printf.sprintf "%s: duplicate field `%s`" ctx canonical)
+  in
+  let req_u32 canonical alias =
+    let* found = aliased canonical alias in
+    match found with
+    | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx canonical)
+    | Some v -> bounded_int64_r ctx canonical "u32" 4294967295L v
+  in
+  let opt_f64 canonical alias =
+    let* found = aliased canonical alias in
+    match found with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match J.as_float v with
+        | Some f -> Ok (Some f)
+        | None -> Error (Printf.sprintf "%s.%s: expected f64" ctx canonical))
+  in
+  let* () =
+    no_duplicate_fields_early_r ctx j [ "version"; "complete"; "boundary" ]
+  in
+  let* et_version = req_bounded_int64_r ctx j "version" "u32" 4294967295L in
+  let* et_complete =
+    let* v = req_field_r ctx j "complete" in
+    match v with
+    | J.Bool b -> Ok b
+    | _ -> Error (ctx ^ ".complete: expected bool")
+  in
+  let* et_boundary =
+    let* s = req_string_r ctx j "boundary" in
+    match s with
+    | "first_output_text_or_refusal" -> Ok Timing_first_output_text_or_refusal
+    | "response_end" -> Ok Timing_response_end
+    | other ->
+        Error
+          (Printf.sprintf
+             "%s.boundary: unknown variant `%s`, expected \
+              `first_output_text_or_refusal` or `response_end`"
+             ctx other)
+  in
+  let* et_num_engine_calls =
+    req_u32 "numEngineCalls" "num_engine_calls"
+  in
+  let* et_engine_service_ttft_ms =
+    opt_f64 "engineServiceTtftMs" "engine_service_ttft_ms"
+  in
+  let* et_engine_service_sampling_ms =
+    opt_f64 "engineServiceSamplingMs" "engine_service_sampling_ms"
   in
   Ok
     {
-      et_version = J.int64_or j "version" 0L;
-      et_complete = J.bool_or j "complete" false;
-      et_boundary =
-        (if J.opt_string j "boundary" = Some "response_end" then Timing_response_end
-         else Timing_first_output_text_or_refusal);
-      et_num_engine_calls =
-        Option.value (i64_any [ "numEngineCalls"; "num_engine_calls" ]) ~default:0L;
-      et_engine_service_ttft_ms =
-        float_any [ "engineServiceTtftMs"; "engine_service_ttft_ms" ];
-      et_engine_service_sampling_ms =
-        float_any [ "engineServiceSamplingMs"; "engine_service_sampling_ms" ];
+      et_version;
+      et_complete;
+      et_boundary;
+      et_num_engine_calls;
+      et_engine_service_ttft_ms;
+      et_engine_service_sampling_ms;
     }
 
 (* UserMessageEvent image/audio order kinds (protocol.rs) *)
@@ -5052,7 +5118,11 @@ let duration_of_json_result j =
   let* secs = req_u64_r ctx j "secs" in
   let* nanos = req_u64_r ctx j "nanos" in
   if nanos > 4294967295L then Error "duration.nanos: expected u32"
-  else Ok { secs; nanos }
+  else if
+    secs
+    > Int64.sub Int64.max_int (Int64.div nanos 1_000_000_000L)
+  then Error "duration.secs: expected u64"
+  else Ok (duration_normalized secs nanos)
 
 let mcp_invocation_of_json_result j =
   let ctx = "mcp_invocation" in
