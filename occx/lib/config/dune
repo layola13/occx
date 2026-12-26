@@ -126,7 +126,8 @@
   codex_config_tui_toml
   codex_config_model_provider_toml
   codex_config_secrets_local_store
-  codex_config_absolute_path)
+  codex_config_absolute_path
+  codex_config_external_agent_migration)
  (libraries unix str threads))
 
 (test
@@ -248,4 +249,9 @@
 (test
  (name codex_config_decode_strictness_unit_surface_test)
  (modules codex_config_decode_strictness_unit_surface_test)
+ (libraries codex_config unix str))
+
+(test
+ (name codex_config_external_migration_unit_surface_test)
+ (modules codex_config_external_migration_unit_surface_test)
  (libraries codex_config unix str))

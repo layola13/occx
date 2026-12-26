@@ -12636,3 +12636,59 @@ above.  Long tail, honestly: canonical matching folds via
 Unicode lowercase here vs NFD + full case folding upstream;
 root consumers do not yet call exec_policy_check from this
 line.
+
+## Unit-test transcription round 17: external-agent config migration slice (2026-12-27)
+
+Scope note: prior series stay as their own calibers.  This
+round opens the previously unregistered config-translation
+slice of external-agent-migration (config_values.rs, mcp.rs,
+rewrite.rs, scope.rs, utils.rs), transcribed in
+codex_config_external_migration_unit_surface_test.ml against
+new production codex_config_external_agent_migration.ml:
+45/45 registered, 45 checks executed, 0 failures.  Sources:
+rewrite_tests (2 fns), scope_tests (3 fns), lib_tests MCP
+arms (8 fns), plus code-derived arms for the untested
+config_values/mcp/utils bodies in the same slice.  Lion
+four-class: pure semantic (merge-missing, MCP table
+translation, placeholder parsing, rewrite boundaries and
+link preservation); mock IO (real temp dirs for .mcp.json /
+.claude.json discovery, scope walk, copy_dir_recursive);
+blocked sub-arms only (Windows reparse-point redirect arm,
+real linkify TLD table beyond the pinned domains);
+implementation detail (toml pretty-print blank lines, JSON
+object key order -- sorted, serde_json default Map).
+Negative probes resident, fail-open first: a symlinked
+.codex or .agents/skills destination yields no scope,
+existing config values and same-named MCP servers are never
+overwritten, disabled / placeholder-arg / unsupported-
+transport servers never become live entries, header and env
+secrets become env-var references or drop the server instead
+of landing literally, other projects' MCP entries never
+leak in, symlinks are never followed by copy_dir_recursive.
+
+Failure cluster: none -- the slice had no production bodies
+in this line at all (no merge-missing, no MCP JSON
+translation, no rewrite profile, no scope guard), so the
+production module was written to the upstream bodies first
+and all 45 checks passed on first run; no assertion was
+weakened and no upstream deviation was found in this slice.
+LinkFinder (url_must_have_scheme=false) is emulated for
+scheme / mailto / www / bare-domain / email links with
+trailing-punctuation and unbalanced-bracket trimming; the
+upstream doc-file :line[:column] special case is kept.
+
+ococ overlap registration (registration only, no linking):
+ococ has no external-agent config migration surface.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir ut17-config-build): config line
+full runtest rc0, external-migration 45/45, decode-
+strictness 40/40, requirements 160/160, loader 92/92,
+upstream 147 (146 consistent / 1 drift), config_test 382.
+Remaining in this series: 0 unregistered; blocked sub-arms
+above.  Long tail, honestly: detection, hooks, plugins,
+sessions, memory, subagents and service orchestration in
+external-agent-migration stay with their owning tracks and
+are not claimed here; root consumers do not yet call the
+migration bodies from this line.
