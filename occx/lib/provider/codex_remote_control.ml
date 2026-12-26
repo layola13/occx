@@ -263,50 +263,116 @@ let client_envelope_to_json env =
        | Some cursor -> [ ("cursor", J.str cursor) ]
        | None -> []))
 
-let client_envelope_of_json json =
-  match (J.get_string "type" json, J.get_string "client_id" json) with
-  | Some ty, Some client_id ->
-      let event =
-        match ty with
-        | "client_message" ->
-            Option.map
-              (fun message -> Client_message message)
-              (J.get "message" json)
-        | "client_message_chunk" -> (
-            match
-              ( J.get_int "segment_id" json,
-                J.get_int "segment_count" json,
-                J.get_int "message_size_bytes" json,
-                J.get_string "message_chunk_base64" json )
-            with
-            | Some segment_id, Some segment_count, Some message_size_bytes,
-              Some message_chunk_base64 ->
-                Some
-                  (Client_message_chunk
-                     {
-                       segment_id;
-                       segment_count;
-                       message_size_bytes;
-                       message_chunk_base64;
-                     })
-            | _ -> None)
-        | "ack" ->
-            Some (Client_ack { segment_id = J.get_int "segment_id" json })
-        | "ping" -> Some Client_ping
-        | "client_closed" -> Some Client_closed
-        | _ -> None
-      in
-      Option.map
-        (fun event ->
-          {
-            event;
-            client_id;
-            stream_id = J.get_string "stream_id" json;
-            seq_id = J.get_int64 "seq_id" json;
-            cursor = J.get_string "cursor" json;
-          })
-        event
+(* Serde derive strictness for the remote-control wire shapes
+   (protocol.rs): a non-object payload fails; a duplicated known
+   field fails instead of resolving last-wins (J.get is
+   last-wins, so a duplicated client_id / seq_id / pairing_code /
+   claimed must never pick the later value); a required field of
+   the wrong type fails; an Option field may be absent or null
+   but a present wrong-typed value fails instead of being masked
+   as absent.  Unknown fields, duplicated or not, and fields
+   belonging to another envelope variant are ignored, as serde
+   ignores them.  usize/u64 fields read through Value::as_u64
+   (-0 is zero; negatives, fractions, exponents and above-u64
+   spellings fail) and saturate above the OCaml int/int64 range
+   instead of wrapping. *)
+let wire_fields = function J.Obj fields -> Some fields | _ -> None
+
+let wire_values name fields =
+  List.filter_map (fun (k, v) -> if k = name then Some v else None) fields
+
+let wire_required_string fields name =
+  match wire_values name fields with [ J.Str s ] -> Some s | _ -> None
+
+let wire_optional_string fields name =
+  match wire_values name fields with
+  | [] | [ J.Null ] -> Some None
+  | [ J.Str s ] -> Some (Some s)
   | _ -> None
+
+let wire_required_bool fields name =
+  match wire_values name fields with [ J.Bool b ] -> Some b | _ -> None
+
+let wire_saturate_u64 value =
+  if Int64.unsigned_compare value Int64.max_int > 0 then Int64.max_int
+  else value
+
+let wire_usize value =
+  Option.map
+    (fun n ->
+      if Int64.unsigned_compare n (Int64.of_int max_int) > 0 then max_int
+      else Int64.to_int n)
+    (J.as_u64 value)
+
+let wire_required_usize fields name =
+  match wire_values name fields with [ value ] -> wire_usize value | _ -> None
+
+let wire_optional_usize fields name =
+  match wire_values name fields with
+  | [] | [ J.Null ] -> Some None
+  | [ value ] -> Option.map (fun n -> Some n) (wire_usize value)
+  | _ -> None
+
+let wire_optional_u64 fields name =
+  match wire_values name fields with
+  | [] | [ J.Null ] -> Some None
+  | [ value ] ->
+      Option.map (fun n -> Some (wire_saturate_u64 n)) (J.as_u64 value)
+  | _ -> None
+
+(* ClientEnvelope: #[serde(flatten)] internally-tagged ClientEvent
+   plus client_id (required), stream_id / seq_id / cursor
+   (Option).  The message payload itself is carried as JSON; its
+   inner JSONRPCMessage validity is the app-server partition's
+   decode, registered in COVERAGE.md. *)
+let client_envelope_of_json json =
+  match wire_fields json with
+  | None -> None
+  | Some fields -> (
+      match
+        ( wire_required_string fields "type",
+          wire_required_string fields "client_id",
+          wire_optional_string fields "stream_id",
+          wire_optional_u64 fields "seq_id",
+          wire_optional_string fields "cursor" )
+      with
+      | Some ty, Some client_id, Some stream_id, Some seq_id, Some cursor ->
+          let event =
+            match ty with
+            | "client_message" -> (
+                match wire_values "message" fields with
+                | [ message ] -> Some (Client_message message)
+                | _ -> None)
+            | "client_message_chunk" -> (
+                match
+                  ( wire_required_usize fields "segment_id",
+                    wire_required_usize fields "segment_count",
+                    wire_required_usize fields "message_size_bytes",
+                    wire_required_string fields "message_chunk_base64" )
+                with
+                | Some segment_id, Some segment_count, Some message_size_bytes,
+                  Some message_chunk_base64 ->
+                    Some
+                      (Client_message_chunk
+                         {
+                           segment_id;
+                           segment_count;
+                           message_size_bytes;
+                           message_chunk_base64;
+                         })
+                | _ -> None)
+            | "ack" ->
+                Option.map
+                  (fun segment_id -> Client_ack { segment_id })
+                  (wire_optional_usize fields "segment_id")
+            | "ping" -> Some Client_ping
+            | "client_closed" -> Some Client_closed
+            | _ -> None
+          in
+          Option.map
+            (fun event -> { event; client_id; stream_id; seq_id; cursor })
+            event
+      | _ -> None)
 
 type pong_status = Pong_active | Pong_unknown
 
@@ -880,16 +946,23 @@ let update_server_token enrollment ~url ~token ~expires_at =
                invalid RFC3339 timestamp"
               url))
 
+(* EnrollRemoteServerResponse derive decode: all four fields
+   required strings, duplicated known fields fail (a duplicated
+   remote_control_token / server_id never resolves last-wins),
+   unknown fields ignored. *)
 let enroll_response_fields json =
-  match
-    ( J.get_string "server_id" json,
-      J.get_string "environment_id" json,
-      J.get_string "remote_control_token" json,
-      J.get_string "expires_at" json )
-  with
-  | Some server_id, Some environment_id, Some token, Some expires_at ->
-      Some (server_id, environment_id, token, expires_at)
-  | _ -> None
+  match wire_fields json with
+  | None -> None
+  | Some fields -> (
+      match
+        ( wire_required_string fields "server_id",
+          wire_required_string fields "environment_id",
+          wire_required_string fields "remote_control_token",
+          wire_required_string fields "expires_at" )
+      with
+      | Some server_id, Some environment_id, Some token, Some expires_at ->
+          Some (server_id, environment_id, token, expires_at)
+      | _ -> None)
 
 (* enroll_remote_control_server. *)
 let enroll_server ~send ~now ~jitter_ms ~target ~auth_headers ~account_id
@@ -1088,14 +1161,21 @@ let start_pairing ~send ~now ~jitter_ms enrollment ~manual_code =
           else
             (match J.of_string body with
              | Ok json -> (
+                 (* StartRemoteControlPairingResponse derive decode:
+                    required strings plus Option manual_pairing_code;
+                    duplicated known fields fail and a wrong-typed
+                    manual code is a decode error, never silently
+                    dropped. *)
+                 let fields = Option.value (wire_fields json) ~default:[] in
                  match
-                   ( J.get_string "pairing_code" json,
-                     J.get_string "server_id" json,
-                     J.get_string "environment_id" json,
-                     J.get_string "expires_at" json )
+                   ( wire_required_string fields "pairing_code",
+                     wire_required_string fields "server_id",
+                     wire_required_string fields "environment_id",
+                     wire_required_string fields "expires_at",
+                     wire_optional_string fields "manual_pairing_code" )
                  with
                  | Some pairing_code, Some server_id, Some environment_id,
-                   Some expires_at ->
+                   Some expires_at, Some manual_pairing_code ->
                      if
                        server_id <> enrollment.server_id
                        || environment_id <> enrollment.environment_id
@@ -1115,8 +1195,7 @@ let start_pairing ~send ~now ~jitter_ms enrollment ~manual_code =
                             Ok
                               {
                                 pairing_code;
-                                manual_pairing_code =
-                                  J.get_string "manual_pairing_code" json;
+                                manual_pairing_code;
                                 environment_id;
                                 expires_at = Int64.of_float epoch;
                               }
@@ -1204,7 +1283,13 @@ let pairing_status ~send ~now ~jitter_ms enrollment code =
           else
             (match J.of_string body with
              | Ok json -> (
-                 match J.get_bool "claimed" json with
+                 (* RemoteControlPairingStatusResponse derive decode:
+                    claimed is a required bool; a duplicated claimed
+                    never resolves last-wins. *)
+                 match
+                   Option.bind (wire_fields json) (fun fields ->
+                       wire_required_bool fields "claimed")
+                 with
                  | Some claimed -> Ok claimed
                  | None ->
                      Error

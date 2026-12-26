@@ -9674,3 +9674,57 @@ assessment object is not in the provider partition
 (registered, not silently claimed). Overlap registered
 only: the three metadata assessment copies above; nothing
 replaced. ococ overlap unchanged.
+
+## Completeness deepening round 82: remote control wire strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_remote_control_wire_strictness_execution_semantics
+711) executes the remote-control wire serde strictness surface
+earlier rounds left fail-open — app-server-transport
+remote_control protocol.rs ClientEnvelope (flatten
+internally-tagged ClientEvent plus required client_id and
+Option stream_id/seq_id u64/cursor, chunk usize counters, ack
+Option segment_id), EnrollRemoteServerResponse,
+StartRemoteControlPairingResponse (Option manual_pairing_code)
+and RemoteControlPairingStatusResponse (claimed bool). 160
+registry entries. Production deviations fixed in
+Codex_remote_control: duplicated known fields resolved
+last-wins through J.get, so a duplicated client_id/seq_id/
+segment_id/remote_control_token/pairing_code picked the later
+value, a refresh whose duplicated server_id ended on the
+expected id passed the mismatch check, and claimed
+false-then-true read as claimed (now any duplicated known
+field, escaped spelling included, fails the decode and the
+refresh leaves the stored token untouched); wrong-typed
+Option fields (stream_id, seq_id, cursor, ack segment_id,
+manual_pairing_code) were silently masked as absent (now a
+decode failure; absent/null still default); negative,
+fractional and exponent seq_id/chunk counters were carried
+through OCaml integer spelling (now Value::as_u64, -0 is
+zero, above-u64 fails, above int/int64 range saturates).
+Upstream leniency preserved: unknown fields duplicated or
+not and fields of another envelope variant are ignored,
+empty strings decode, zero chunk counters decode (the
+reassembler drops them later), preview redaction covers
+duplicated sensitive fields. DEMO web_search/default tool
+supply and the permissions bridge untouched. Missing remains
+0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider82 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r82
+(provider selftest target) passes; codex_provider_selftest
+724 ok lines, all self-checks passed (1 new: remote control
+wire strictness envelope/outer/message/chunk/ack/enroll/
+pairing). Remaining shallow surface: 0 registered functions
+run through the generic engine; struct/enum field types
+remain Codex_json.t at the JSON boundary; the client_message
+payload inner JSONRPCMessage validity stays the app-server
+partition decode (carried as JSON here, presence and
+duplication enforced); a duplicated envelope type tag is
+rejected fail-closed while the exact upstream flatten+tag
+duplicate handling is registered, not silently claimed;
+decode failure wording stays the local missing-field wording
+instead of the upstream serde error text, and seq_id/usize
+values above the OCaml range saturate. Overlap registered
+only: the appserver partition copies of the enroll/pairing
+field lists; nothing replaced. ococ overlap unchanged.

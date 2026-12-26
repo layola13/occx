@@ -18950,6 +18950,23 @@ let () =
       | Ok _ -> false)
      && X.production_agrees () && X.registry_count = 155);
 
+  check "r82 remote control wire strictness execution"
+    (let module X =
+       P.Codex_provider_remote_control_wire_strictness_execution_semantics
+     in
+     let module R = P.Codex_remote_control in
+     let module J = P.Codex_json in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     (match
+        J.of_string
+          "{\"type\":\"ping\",\"client_id\":\"a\",\"client_id\":\"b\"}"
+      with
+      | Ok json -> R.client_envelope_of_json json = None
+      | Error _ -> false)
+     && X.production_agrees () && X.registry_count = 160);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
