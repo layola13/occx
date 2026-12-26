@@ -3702,5 +3702,8 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit main probe: " ^ name) ok)
     (Codex_cli_unit_main_probes.probes ());
+  List.iter
+    (fun (name, ok) -> check ("unit doctor submodule probe: " ^ name) ok)
+    (Codex_cli_unit_doctor_submodule_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

@@ -11814,3 +11814,72 @@ representation of upstream's materialised raw_overrides.
 selftest 3,179 checks, 0 failures (dune -j 2, isolated
 build dir + TMPDIR under ~/workspace/.tmp-cache/cli-r4).
 ococ overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 5: doctor submodules (2026-12-26)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 264; remaining was 183.  This round pins
++43 executably in codex_cli_unit_doctor_submodule_probes
+(resident in selftest, negative neighbours + parameter
+differentials pinned): doctor/background 5/5 (not-running,
+running version, stale probe unavailable with socket path
+redacted from the error, configured updater snapshot exact,
+invalid settings unreadable), doctor/desktop_tests 4/4
+(latest local handshake wins over remote context, failed
+handshake hides sensitive fields, mid-segment failure,
+stopped desktop ok; real log files), doctor/disk_tests 4/4
+(real statvfs labels, six threshold boundary rows exact
+details/issues, PermissionDenied diagnostics exact,
+nonexistent relative home measures cwd then "." in order),
+doctor/filesystem_paths 2/6 (literal-path dedupe/merge with
+deny/glob/special exclusion, bounded probe subprocess
+timeout with exit-code neighbours), doctor/git 2/2
+(no-git warning, human-report snapshot exact),
+doctor/network_tests 1/1 (407 proxy-auth rejection, 200
+differential), doctor/system 2/2 (exact detail rows,
+missing language), doctor/sandbox_tests 1/4 (missing linux
+helper warning, existing helper ok), doctor/thread_inventory
+16/16 (parity ok/warn missing+stale+mismatch, metadata id
+over filename, invalid UTF-8 after metadata, compressed
+canonical paths, plain-over-compressed preference,
+compressed metadata + legacy fallback, corrupt compressed
+scan error without stale row, temp files ignored, legacy
+fallback/malformed name, pre-header metadata, header-line
+limit both sides, stops after limit, unusable headers,
+source_category, count_summary cap), doctor/updates 3/6
+(windows-store four-component compare, is_newer semver,
+action labels), doctor/auth_tests 1/1 (workload identity
+ok + json, absent credentials fail), doctor.rs route-probe
+pair 2 (models 404 fails with remedy, 401 route exists ok).
+Cumulative pinned: 307 of 447; remaining 140 stay
+assertion-transcribed only.  Lion classes: pure semantics
+plus mock-IO at production seams (disk measure, background
+socket-status classification, provider probe_status, thread
+rows / .zst read_lines / rollout-line verdict); filesystem
+scan, parity, desktop inspection and probe subprocess run
+for real.  Blocked 10 in cluster, not fake-pinned:
+filesystem_paths source attribution 3 (ConfigBuilder
+config-layer provenance, config track) + ignored
+blocked_probe_fixture, sandbox windows setup-report 3
+(windows platform + ConfigBuilder), updates
+version_http_probe 1 (http-client pool, provider track) +
+macos appcast/staged 2 (macos platform).
+Deviations found and fixed (fail-open/loss first): disk
+measurement errors were reported as blanket NotFound --
+errno kind now flows through the new
+disk_check_with_paths (home absolutized, first existing
+directory ancestor, CODEX_HOME measured before worktree;
+OCaml list-literal evaluation had reversed the measure
+order) and statvfs inode exhaustion returns 0;
+provider_reachability_check assembly was missing -- added
+Doctor_assembly.provider_reachability_check_from_plan
+(HEAD inference, GET route probe, issues, outcome,
+remediation); filesystem probe had no bounded runner --
+added Doctor.fs_probe_command (null stdio, kill on
+timeout, no await of termination).  One first-run probe
+failure was probe-side (socket path legitimately appears
+in the control-socket detail; only the error detail is
+redacted), fixed without loosening upstream assertions.
+selftest 3,222 checks, 0 failures (dune -j 2, isolated
+build dir + TMPDIR under ~/workspace/.tmp-cache/cli-r5).
+ococ overlap: none found.  New-write share: 100%.

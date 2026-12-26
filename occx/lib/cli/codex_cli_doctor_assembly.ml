@@ -597,6 +597,101 @@ let websocket_check inputs =
       in
       { check with Doctor.details = base_details @ [ detail ] }
 
+(* doctor.rs provider_reachability_check over a plan: HEAD each
+   inference URL, then GET its route probe when present.  The HTTP
+   send is the [probe_status] seam (network.rs probe_status: a 407
+   is the error "proxy authentication required (HTTP 407)", other
+   statuses are Ok); every detail/issue/status decision is here. *)
+let provider_reachability_check_from_plan ~plan ~probe_status =
+  let details = ref [ "reachability mode: " ^ plan.Probe.description ] in
+  let push s = details := !details @ [ s ] in
+  if plan.Probe.endpoints = [] then (
+    push "active provider endpoint: none configured";
+    Doctor.with_details
+      (Doctor.check ~id:"network.provider_reachability"
+         ~category:"reachability" ~status:Doctor.Ok_status
+         ~summary:"active provider has no HTTP endpoint to probe")
+      !details)
+  else
+    let failures = ref 0 in
+    let optional_failures = ref 0 in
+    let route_failures = ref 0 in
+    let route_warnings = ref 0 in
+    let issues = ref [] in
+    let add_issue (issue : Probe.doctor_issue) =
+      issues :=
+        !issues
+        @ [
+            {
+              (Doctor.issue Doctor.Fail issue.Probe.issue_summary) with
+              Doctor.measured = Some issue.Probe.measured;
+              Doctor.expected = Some issue.Probe.expected;
+              Doctor.remedy = Some issue.Probe.remedy;
+              Doctor.fields = [ issue.Probe.field ];
+            };
+          ]
+    in
+    List.iter
+      (fun (endpoint : Probe.reachability_endpoint) ->
+        match probe_status ~url:endpoint.Probe.url ~method_:"HEAD" with
+        | Error err ->
+            push
+              (Printf.sprintf "%s inference URL: %s %s (%s)"
+                 endpoint.Probe.label endpoint.Probe.url err
+                 (if endpoint.Probe.required then "required"
+                  else "optional"));
+            if endpoint.Probe.required then incr failures
+            else incr optional_failures
+        | Ok status -> (
+            push
+              (Printf.sprintf "%s inference URL: %s reachable (HTTP %d)"
+                 endpoint.Probe.label endpoint.Probe.url status);
+            match endpoint.Probe.route_probe_url with
+            | None -> ()
+            | Some route_probe_url -> (
+                let outcome =
+                  Probe.route_probe_outcome_of_status
+                    (probe_status ~url:route_probe_url ~method_:"GET")
+                in
+                push
+                  (Probe.route_probe_detail endpoint.Probe.label
+                     route_probe_url outcome);
+                match outcome with
+                | Probe.Route_ok _ -> ()
+                | Probe.Route_warning _ -> incr route_warnings
+                | Probe.Route_fail status ->
+                    incr route_failures;
+                    add_issue
+                      (Probe.route_probe_fail_issue route_probe_url status)
+                | Probe.Route_transport_error err ->
+                    incr route_failures;
+                    add_issue
+                      (Probe.route_probe_transport_issue route_probe_url
+                         err))))
+      plan.Probe.endpoints;
+    let status, summary =
+      Probe.provider_reachability_outcome
+        ~required_failures:(!failures + !route_failures)
+        ~warnings:(!optional_failures + !route_warnings)
+    in
+    let status =
+      match status with
+      | Probe.Status_ok -> Doctor.Ok_status
+      | Probe.Status_warning -> Doctor.Warning
+      | Probe.Status_fail -> Doctor.Fail
+    in
+    let check =
+      Doctor.with_issues
+        (Doctor.with_details
+           (Doctor.check ~id:"network.provider_reachability"
+              ~category:"reachability" ~status ~summary)
+           !details)
+        !issues
+    in
+    if status <> Doctor.Ok_status then
+      Doctor.with_remediation check Probe.reachability_remediation
+    else check
+
 let reachability_check _inputs =
   let mode = "ChatGPT auth" in
   match probe_connect ~host:"chatgpt.com" with

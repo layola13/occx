@@ -18,6 +18,10 @@ CAMLprim value codex_doctor_available_space(value path) {
     CAMLreturn(caml_copy_int64(-1));
   }
   doctor_statvfs_errno = 0;
+  /* disk.rs: inode exhaustion reports zero available space. */
+  if (st.f_files > 0 && st.f_favail == 0) {
+    CAMLreturn(caml_copy_int64(0));
+  }
   unsigned long long bytes =
       (unsigned long long)st.f_bavail * (unsigned long long)st.f_frsize;
   CAMLreturn(caml_copy_int64((int64_t)bytes));

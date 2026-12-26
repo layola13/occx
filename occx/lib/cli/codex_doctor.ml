@@ -2099,7 +2099,9 @@ let format_capacity bytes =
   if b >= gib then Printf.sprintf "%.1f GiB" (b /. gib)
   else Printf.sprintf "%.1f MiB" (b /. (1024.0 *. 1024.0))
 
-(* measures: (label, available bytes option) for CODEX_HOME/worktree *)
+(* measures: (label, available bytes or io error-kind name) for
+   CODEX_HOME/worktree (disk.rs check_with_paths: the measured error
+   kind is reported verbatim, e.g. PermissionDenied). *)
 let disk_check measures =
   let details =
     [
@@ -2114,7 +2116,7 @@ let disk_check measures =
     List.fold_left
       (fun details (label, available) ->
         match available with
-        | Some bytes ->
+        | Ok bytes ->
             lowest :=
               Some
                 (match !lowest with
@@ -2141,7 +2143,7 @@ let disk_check measures =
                 }
                 :: !issues);
             details @ [ label ^ " available: " ^ format_capacity bytes ]
-        | None ->
+        | Error kind ->
             status := worst_status !status Warning;
             issues :=
               {
@@ -2149,14 +2151,15 @@ let disk_check measures =
                    (Printf.sprintf "disk space for %s could not be checked"
                       label))
                 with
-                measured = Some "NotFound";
+                measured = Some kind;
                 expected = Some "readable filesystem capacity";
                 remedy =
                   Some "Check filesystem access and available disk space.";
                 fields = [ label ^ " available" ];
               }
               :: !issues;
-            details @ [ label ^ " available: unavailable (NotFound)" ])
+            details
+            @ [ label ^ " available: unavailable (" ^ kind ^ ")" ])
       details measures
   in
   let summary =
@@ -2175,6 +2178,46 @@ let disk_check measures =
        (check ~id:"system.disk" ~category:"disk" ~status:!status ~summary)
        details)
     (List.rev !issues)
+
+(* disk.rs check_with_paths: home is absolutized first (a relative
+   nonexistent home therefore measures the current directory), each
+   path is measured at its first existing directory ancestor, and a
+   path with no such ancestor is NotFound.  [measure] is the
+   available_space seam: bytes or io error-kind name. *)
+let disk_check_with_paths ~home ~cwd measure =
+  let absolute_home =
+    Option.map
+      (fun path ->
+        if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+        else path)
+      home
+  in
+  let first_dir_ancestor path =
+    let rec go p =
+      match Unix.stat p with
+      | st when st.Unix.st_kind = Unix.S_DIR -> Some p
+      | _ ->
+          let parent = Filename.dirname p in
+          if parent = p then None else go parent
+      | exception Unix.Unix_error _ ->
+          let parent = Filename.dirname p in
+          if parent = p then None else go parent
+    in
+    go path
+  in
+  let measure_path = function
+    | None -> Error "NotFound"
+    | Some path -> (
+        match first_dir_ancestor path with
+        | Some ancestor -> measure ancestor
+        | None -> Error "NotFound")
+  in
+  (* Sequential bindings: upstream measures CODEX_HOME before the
+     worktree (list-literal evaluation order is unspecified). *)
+  let home_measure = measure_path absolute_home in
+  let worktree_measure = measure_path (Some cwd) in
+  disk_check
+    [ ("CODEX_HOME", home_measure); ("worktree", worktree_measure) ]
 
 (* ---- git.rs: PATH lookup only, helpers are not executed ---- *)
 
@@ -4866,6 +4909,59 @@ let fs_outcome_of_exit_code = function
   | Some 5 -> Fs_skipped_windows
   | _ -> Fs_failed
 
+(* filesystem_paths.rs probe: spawn with null stdio, wait at most
+   [budget_ms], kill on timeout and report TimedOut without awaiting
+   termination (an uninterruptible filesystem syscall can delay even
+   SIGKILL); spawn failure is Failed. *)
+let fs_probe_command argv ~budget_ms =
+  match argv with
+  | [] -> Fs_failed
+  | prog :: _ -> (
+      let dev_null =
+        Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0o666
+      in
+      let pid =
+        try
+          Some
+            (Unix.create_process prog (Array.of_list argv) dev_null dev_null
+               dev_null)
+        with Unix.Unix_error _ -> None
+      in
+      Unix.close dev_null;
+      match pid with
+      | None -> Fs_failed
+      | Some pid ->
+          let deadline =
+            Unix.gettimeofday () +. (float_of_int budget_ms /. 1000.0)
+          in
+          let rec wait () =
+            match Unix.waitpid [ Unix.WNOHANG ] pid with
+            | 0, _ ->
+                if Unix.gettimeofday () >= deadline then (
+                  (try Unix.kill pid Sys.sigkill
+                   with Unix.Unix_error _ -> ());
+                  (* Best-effort reap; never block on termination. *)
+                  let reap_deadline = Unix.gettimeofday () +. 0.1 in
+                  let rec reap () =
+                    match Unix.waitpid [ Unix.WNOHANG ] pid with
+                    | 0, _ ->
+                        if Unix.gettimeofday () < reap_deadline then (
+                          Unix.sleepf 0.005;
+                          reap ())
+                    | _ -> ()
+                    | exception Unix.Unix_error _ -> ()
+                  in
+                  reap ();
+                  Fs_timed_out)
+                else (
+                  Unix.sleepf 0.005;
+                  wait ())
+            | _, Unix.WEXITED code -> fs_outcome_of_exit_code (Some code)
+            | _, (Unix.WSIGNALED _ | Unix.WSTOPPED _) -> Fs_failed
+            | exception Unix.Unix_error _ -> Fs_failed
+          in
+          wait ())
+
 (* entries: (path, access modes, source, outcome option, slow) where
    outcome None means the probe budget ran out before this path. *)
 let filesystem_paths_check_from_entries ~permission_profile ~read_restricted
@@ -6394,27 +6490,12 @@ let io_error_kind_name_of_errno = function
   | _ -> "Other"
 
 (* disk_check over real paths (disk.rs check_with_paths): CODEX_HOME
-   and cwd, each measured at its first existing directory ancestor. *)
+   and cwd, each measured at its first existing directory ancestor;
+   a statvfs failure reports its real io error kind (errno), not a
+   blanket NotFound. *)
 let disk_check_paths ~codex_home ~cwd =
-  let first_dir_ancestor path =
-    let rec go p =
-      match Unix.stat p with
-      | st when st.Unix.st_kind = Unix.S_DIR -> Some p
-      | _ ->
-          let parent = Filename.dirname p in
-          if parent = p then None else go parent
-      | exception Unix.Unix_error _ ->
-          let parent = Filename.dirname p in
-          if parent = p then None else go parent
-    in
-    go path
-  in
-  let measure label path =
-    match Option.bind path first_dir_ancestor with
-    | None -> (label, None)
-    | Some ancestor ->
-        let bytes = available_space_bytes ancestor in
-        if bytes < 0L then (label, None) else (label, Some bytes)
-  in
-  disk_check
-    [ measure "CODEX_HOME" codex_home; measure "worktree" (Some cwd) ]
+  disk_check_with_paths ~home:codex_home ~cwd (fun ancestor ->
+      let bytes = available_space_bytes ancestor in
+      if bytes < 0L then
+        Error (io_error_kind_name_of_errno (available_space_errno ()))
+      else Ok bytes)
