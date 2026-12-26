@@ -757,7 +757,9 @@ type user_input =
 let first_line_trimmed text =
   match String.split_on_char '\n' text with
   | [] -> None
-  | first :: _ -> Some (String.trim first)
+  | first :: _ ->
+      Some
+        (Codex_markdown_table_render.trim_whitespace first)
 
 let side_chat_prompt_preview ~is_realtime_delegation ~decode_mentions inputs =
   if is_realtime_delegation then None

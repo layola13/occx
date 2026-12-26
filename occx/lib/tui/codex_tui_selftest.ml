@@ -5191,6 +5191,14 @@ let () =
   check "time occurrence ide context startup color surface"
     Codex_time_occurrence_ide_context_to_startup_color_surface
     .time_ide_context_startup_color_pin;
+  check "time occurrence startup color worktree surface"
+    Codex_time_occurrence_startup_color_to_worktree_surface
+    .time_startup_color_worktree_pin;
   check "time occurrence census registry pins"
     Codex_time_occurrence_census_registry.census_pins_hold;
+  check "path occurrence additional dirs job control surface"
+    Codex_path_occurrence_additional_dirs_to_job_control_surface
+    .path_additional_dirs_job_control_pin;
+  check "path occurrence census registry pins"
+    Codex_path_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

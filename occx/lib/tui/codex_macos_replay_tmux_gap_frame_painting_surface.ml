@@ -133,7 +133,9 @@ let tmux_probe_timeout_secs = 1
 let tmux_probe_in_flight : bool ref = ref false
 
 let mouse_capture_parse value =
-  match String.trim value with
+  match
+    Codex_markdown_table_render.trim_whitespace value
+  with
   | "0" | "off" -> Some "Disabled"
   | "1" | "on" -> Some "Enabled"
   | _ -> None
@@ -197,7 +199,10 @@ let read_options_parse output =
         | _ -> (false, None, None, None)
       in
       { to_extended_keys_format =
-          (let f = String.trim format in
+          (let f =
+             Codex_markdown_table_render.trim_whitespace
+               format
+           in
            if f = "" then None else Some f);
         to_mouse_capture =
           Option.value (mouse_capture_parse mouse)

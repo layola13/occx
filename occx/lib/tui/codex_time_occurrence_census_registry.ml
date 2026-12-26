@@ -29,11 +29,14 @@
    1137); round eighty-five embodied 1,401..2,100
    in codex_time_occurrence_ide_context_to_startup_
    color_surface (src/ide_context/ipc.rs:1137 ..
-   tests/suite/startup_color_replay_tests.rs:171).
-   Embodied 2,100, residual 60 of 2,160; next
-   occurrence tests/suite/
-   startup_color_replay_tests.rs:191
-   Duration::from_millis.
+   tests/suite/startup_color_replay_tests.rs:171);
+   round eighty-six embodied 2,101..2,160 in
+   codex_time_occurrence_startup_color_to_worktree_
+   surface (tests/suite/
+   startup_color_replay_tests.rs:191 ..
+   tests/suite/worktree_stack.rs:271).
+   Embodied 2,160, residual 0 of 2,160; sequence
+   closed.
    No cross-track sums; this ledger counts time
    branch occurrences only and says nothing about
    correctness, which the differential re-scan
@@ -49,13 +52,16 @@ module T =
 module U =
   Codex_time_occurrence_ide_context_to_startup_color_surface
 
+module V =
+  Codex_time_occurrence_startup_color_to_worktree_surface
+
 (* (kind::head, upstream total, embodied, residual),
    ordered by total descending, then name. *)
 let head_ledger =
   [
-    ("Instant::now", 836, 809, 27);
-    ("Duration::from_secs", 715, 710, 5);
-    ("Duration::from_millis", 447, 419, 28);
+    ("Instant::now", 836, 836, 0);
+    ("Duration::from_secs", 715, 715, 0);
+    ("Duration::from_millis", 447, 447, 0);
     ("Duration::ZERO", 103, 103, 0);
     ("Duration::days", 13, 13, 0);
     ("Duration::hours", 12, 12, 0);
@@ -75,16 +81,18 @@ let census_pins_hold =
      = 2160
   && List.fold_left (fun acc (_, _, e, _) -> acc + e) 0
        head_ledger
-     = 2100
+     = 2160
   && List.fold_left (fun acc (_, _, _, r) -> acc + r) 0
        head_ledger
-      = 60
+      = 0
   && List.for_all
        (fun (_, t, e, r) -> e + r = t)
        head_ledger
   && List.length S.embodied_entries = 700
   && List.length T.embodied_entries = 700
   && List.length U.embodied_entries = 700
+  && List.length V.embodied_entries = 60
   && S.time_activation_key_guard_sparkle_pin
   && T.time_sparkle_ide_context_pin
   && U.time_ide_context_startup_color_pin
+  && V.time_startup_color_worktree_pin

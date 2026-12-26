@@ -9298,3 +9298,100 @@ untouched.  selftest +1 check (time occurrence
 ide context startup color surface; 651 checks ok).
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Time occurrence round four, closed (tui line, 2026-12-26)
+
+Completeness deepening round eighty-six.  Fourth
+and final chunk of the time occurrence census
+opened round eighty-three (denominator 2,160
+occurrences in 426 files across 13 kind::head pairs,
+regex (?<![A-Za-z0-9_])(Duration|Instant|SystemTime)::
+([A-Za-z_]+) in .rs files under upstream
+codex-rs/tui at 52baeae, path-component order):
+occurrences 2,101..2,160 embodied
+(tests/suite/startup_color_replay_tests.rs:191
+Duration::from_millis ..
+tests/suite/worktree_stack.rs:271
+Duration::from_millis; Duration 33, Instant 27;
+Duration::from_millis 28, Instant::now 27,
+Duration::from_secs 5) across 7 files in
+codex_time_occurrence_startup_color_to_worktree_
+surface (195 lines), each entry carrying source,
+line, kind, head and trimmed source line.  Census
+registry pins updated: embodied 2,160, residual 0
+of 2,160; sequence closed.  Kept separate from the
+closed inline-test, attribute, key-code, AppEvent,
+render-style, widget-layout and buffer-text
+sequences; no cross-track sums.
+
+Production deviations fixed, both Rust str::trim
+(Unicode White_Space) where the replica used OCaml
+String.trim (ASCII whitespace only), now
+Codex_markdown_table_render.trim_whitespace:
+(1) Codex_side_thread_surface.first_line_trimmed
+against app_server_session/side_chat_history.rs
+line 118 -- NBSP/ideographic-space padding survived
+in the side-chat prompt preview.  (2)
+Codex_macos_replay_tmux_gap_frame_painting_surface
+mouse_capture_parse and the extended-keys format
+trim against terminal_capabilities/tmux.rs lines
+31 and 147 -- a Unicode-padded mouse value parsed
+as None (defaulting Enabled) and a Unicode-
+whitespace-only format survived as Some instead of
+None.  Negative probes pin each, including
+ASCII-padded values still working and a padded
+invalid mouse value staying None.  Working spinner,
+approval overlay and bottom-pane semantics
+untouched.  selftest +1 check for this chunk (time
+occurrence startup color worktree surface; path
+census below adds 2 more, 654 checks ok in total).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+
+### Path occurrence round one, new census closed (tui line, 2026-12-26)
+
+Completeness deepening round eighty-six, second
+part.  New caliber opened after the time occurrence
+census closed above, kept as its own sequence and
+not spliced onto the closed inline-test, attribute,
+key-code, AppEvent, render-style, widget-layout,
+buffer-text or time curves; this is the filesystem-
+path construction surface those censuses explicitly
+excluded (they counted only their named heads):
+every textual occurrence matching regex
+(?<![A-Za-z0-9_])(Path|PathBuf)::([A-Za-z_]+) in
+.rs files under upstream codex-rs/tui (src + tests)
+at 52baeae, ordered by path components, then line,
+then column.  Denominator 662 occurrences in 157
+files across 11 kind::head pairs (PathBuf 398,
+Path 264; PathBuf::from 373, Path::new 237,
+PathBuf::new 24, Path::to_path_buf 16, rest 12).
+Exclusions: all heads of the closed sequences,
+method-chain path manipulation without a named head
+(join, parent, file_name, display on a value),
+PathBuf values built by collect / From / Into
+without a named head, and other path types
+(AbsolutePathBuf, Component, OsStr) under their own
+names; comment/string matches, qualified paths such
+as std::path::Path::new and same-named local types
+(Path::Recall/Send/Complete) count (textual
+caliber).  Single chunk embodied occurrences
+1..662 (src/additional_dirs.rs:63 PathBuf::from ..
+tests/suite/job_control_tests.rs:85 Path::new)
+across 157 files in
+codex_path_occurrence_additional_dirs_to_job_
+control_surface (754 lines), each entry carrying
+source, line, kind, head and trimmed source line,
+with the head ledger in
+codex_path_occurrence_census_registry.  Embodied
+662, residual 0 of 662; sequence opened and closed
+this round.  No cross-track sums.  Production
+deviations are the Unicode-trim fixes recorded in
+the time-closure section above; no further
+production change in this part.  Working spinner,
+approval overlay and bottom-pane semantics
+untouched.  selftest +2 checks (path occurrence
+surface + census registry; 654 checks ok in total
+for the round).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
