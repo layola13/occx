@@ -996,7 +996,11 @@ type proposed_plan_cell = { plan_markdown : string; cwd : string }
 
 let proposed_plan_lines c =
   let body =
-    if String.trim c.plan_markdown = "" then [ "(empty)" ]
+    if
+      Codex_markdown_table_render.trim_whitespace
+        c.plan_markdown
+      = ""
+    then [ "(empty)" ]
     else String.split_on_char '\n' c.plan_markdown
   in
   "• Proposed Plan" :: List.map (fun l -> "  " ^ l) body

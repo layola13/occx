@@ -5152,6 +5152,9 @@ let () =
   check "render style occurrence analytics spoken artifacts surface"
     Codex_render_style_occurrence_analytics_palette_to_spoken_artifacts_surface
     .render_style_analytics_spoken_artifacts_pin;
+  check "render style occurrence spoken artifacts wrapping surface"
+    Codex_render_style_occurrence_spoken_artifacts_to_wrapping_surface
+    .render_style_spoken_artifacts_wrapping_pin;
   check "render style occurrence census registry pins"
     Codex_render_style_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

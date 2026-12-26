@@ -8713,3 +8713,54 @@ bottom-pane semantics untouched.  selftest +2 checks
 637 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Render-style occurrence round two, census closed (tui line, 2026-12-26)
+
+Completeness deepening round seventy-five.  Final chunk
+of the render-style occurrence census opened round
+seventy-four (denominator 1,348 occurrences in 218 files
+across 45 kind::head pairs, regex
+(?<![A-Za-z0-9_])(Style|Span|Modifier|Color)::([A-Za-z_]+)
+in .rs files under upstream codex-rs/tui at 52baeae,
+path-component order): occurrences 701..1,348 embodied
+(src/history_cell/spoken_artifacts.rs:108 Span::styled
+.. src/wrapping.rs:1674 Color::Red; Color 208, Span
+174, Style 136, Modifier 130; Style::default 118,
+Color::Reset 86, Span::from 83) across 94 files in
+codex_render_style_occurrence_spoken_artifacts_to_
+wrapping_surface (772 lines), each entry carrying
+source, line, kind, head and trimmed source line.
+Census registry pins updated: embodied 1,348 (218
+files), residual 0 of 1,348; every one of the 45
+kind::head pairs exhausted; the render-style occurrence
+census sequence is closed and kept separate from the
+cleared inline-test, attribute, key-code and AppEvent
+sequences; no cross-track sums.  Any later census opens
+as a new caliber with its own sequence, not as residual
+of this one.
+
+Production deviations fixed: (1) Codex_interactive_
+session /goal handling against chatwidget/
+slash_dispatch.rs lines 949 and 1162-1175: args trimmed
+with OCaml String.trim (ASCII whitespace only) and
+clear/pause matched case-sensitively where upstream
+uses trimmed = args.trim() (Rust Unicode White_Space,
+via Codex_markdown_table_render.trim_whitespace) and
+trimmed.to_ascii_lowercase(), so an NBSP/ideographic-
+space-only /goal was accepted as a goal objective
+instead of falling through to the empty-args
+usage/status dispatch, Unicode padding survived in the
+objective, and /goal CLEAR or /goal Pause set a goal
+named CLEAR/Pause instead of clearing/pausing.  (2)
+Codex_history_cell_variants.proposed_plan_lines against
+history_cell/plans.rs lines 162-168: the "(empty)" body
+keyed on OCaml String.trim, so an NBSP/ideographic-
+space-only plan markdown rendered as a blank body
+instead of "(empty)"; now keyed on the Unicode trim.
+Negative probes pin each (empty-state journey).
+Working spinner, approval overlay and bottom-pane
+semantics untouched.  selftest +1 check (render style
+occurrence spoken artifacts wrapping surface; 638
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.

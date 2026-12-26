@@ -894,7 +894,16 @@ and handle_effects session effects =
                     paint session;
                     `Continue)
                   else if cmd.command = "goal" then
-                    let args = String.trim args in
+                    (* Upstream trimmed = args.trim()
+                       (slash_dispatch.rs line 949) is
+                       Unicode White_Space trim, and the
+                       control-word match is
+                       trimmed.to_ascii_lowercase()
+                       (lines 1162-1175). *)
+                    let args =
+                      Codex_markdown_table_render
+                        .trim_whitespace args
+                    in
                     if args = "" then
                       apply_slash_outcome session cmd
                         (match session.goal with
@@ -911,12 +920,16 @@ and handle_effects session effects =
                                        -. started));
                                  "Tokens used: 0"; "";
                                  "Commands: /goal edit, /goal pause, /goal clear" ])
-                    else if args = "clear" then (
+                    else if
+                      String.lowercase_ascii args = "clear"
+                    then (
                       session.goal <- None;
                       apply_slash_outcome session cmd
                         (Slash_notice
                            [ "\xe2\x80\xa2 Goal cleared" ]))
-                    else if args = "pause" then (
+                    else if
+                      String.lowercase_ascii args = "pause"
+                    then (
                       session.goal <- None;
                       apply_slash_outcome session cmd
                         (Slash_notice
