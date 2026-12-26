@@ -12346,3 +12346,44 @@ unicode-mangling shape the upstream test guards against.
 selftest 3,354 checks, 0 failures (dune -j 2, isolated build
 dir + TMPDIR under ~/workspace/.tmp-cache/ut13-cli).  ococ
 overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 14: tail residual (2026-12-27)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 445; remaining was 2.  Both have a semantic
+core that runs for real on this host, so this round pins +2
+executably in codex_cli_unit_tail_residual_probes (resident
+in selftest, negative neighbours pinned): doctor
+blocked_probe_fixture 1/1 (only the exact upstream harness
+argv --ignored --exact
+doctor::filesystem_paths::tests::blocked_probe_fixture
+enters the 30s fixture sleep, fail-closed against missing
+flags, wrong name and extra args; the probe re-invokes this
+selftest executable as current_exe through the production
+fs_probe_command at the upstream 150ms budget and pins
+Fs_timed_out with elapsed in [100ms, 5s), so the sleep is
+really entered and really cut short by the probe kill, and
+a non-fixture invocation of the same executable resolves
+promptly), main interactive_tui_future_stays_bounded 1/1
+(captured launch state -- default TuiCli, remote None,
+remote_auth_token_env None, default Arg0DispatchPaths --
+stays under the upstream 64 * 1024 bound measured as
+reachable heap bytes of the production
+interactive_tui_launch_state in codex_cli_dispatch; an
+ordinary populated neighbour stays bounded and a prompt
+larger than the whole bound trips it, so the guard is not
+vacuous).  Cumulative pinned: 447 of 447; remaining 0.
+Lion classes: B real-process mock-IO at the classified
+fixture seam, A pure captured-state bound.  D residual
+stated, not hidden: Rust future layout / dispatcher stack
+frame size itself has no OCaml counterpart; what is pinned
+is the captured-state bound the upstream test guards.
+Skip count: 0, zero silent skips.  Missing production
+surface added: interactive_tui_launch_state + bound +
+reachable-size measurement in codex_cli_dispatch,
+Tui_options re-export in codex_cli_parse; the fixture entry
+is test-surface only, mirroring upstream.  Deviations
+found: none new (fail-open neighbours above all pass).
+selftest 3,356 checks, 0 failures (dune -j 2, isolated
+build dir + TMPDIR under ~/workspace/.tmp-cache/ut14-cli).
+ococ overlap: none found.  New-write share: 100%.

@@ -750,6 +750,33 @@ let latest_candidate_accepted ~uses_remote_workspace ~path_exists =
 
 (* ---- run_interactive_tui guards ---- *)
 
+(* The state run_interactive_tui captures before launch
+   (cli/src/main.rs: interactive TuiCli, remote,
+   remote_auth_token_env, Arg0DispatchPaths).  Upstream keeps
+   the large TUI future boxed out of the dispatcher's stack
+   frame and pins size_of_val(future) < 64 * 1024; the OCaml
+   counterpart is the reachable heap size of this captured
+   launch state, bounded by the same constant. *)
+type interactive_tui_launch_state = {
+  interactive : Codex_cli_tui_options.tui_cli;
+  remote : string option;
+  remote_auth_token_env : string option;
+  arg0_paths : Codex_arg0.dispatch_paths;
+}
+
+let interactive_tui_launch_state_bound_bytes = 64 * 1024
+
+let make_interactive_tui_launch_state ~interactive ~remote
+    ~remote_auth_token_env ~arg0_paths =
+  { interactive; remote; remote_auth_token_env; arg0_paths }
+
+let interactive_tui_launch_state_size_bytes state =
+  Obj.reachable_words (Obj.repr state) * (Sys.word_size / 8)
+
+let interactive_tui_launch_state_stays_bounded state =
+  interactive_tui_launch_state_size_bytes state
+  < interactive_tui_launch_state_bound_bytes
+
 type tui_launch_decision =
   | Launch
   | Fatal of string

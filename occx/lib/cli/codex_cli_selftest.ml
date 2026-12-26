@@ -45,6 +45,13 @@ let expect_parsed name argv =
       failwith name
 
 let () =
+  (* doctor blocked_probe_fixture: exact upstream harness argv
+     (--ignored --exact <name>) runs the 30s fixture sleep and
+     nothing else; every other argv falls through. *)
+  if
+    Codex_cli_unit_tail_residual_probes
+    .run_blocked_probe_fixture_if_invoked Sys.argv
+  then exit 0;
   if Array.length Sys.argv > 2 && Sys.argv.(1) = "--dump-completion" then (
     (match Completion.shell_of_string Sys.argv.(2) with
     | Some shell -> (
@@ -3729,5 +3736,8 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit platform residual probe: " ^ name) ok)
     (Codex_cli_unit_platform_residual_probes.probes ());
+  List.iter
+    (fun (name, ok) -> check ("unit tail residual probe: " ^ name) ok)
+    (Codex_cli_unit_tail_residual_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
