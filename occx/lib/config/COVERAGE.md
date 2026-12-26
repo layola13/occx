@@ -10871,3 +10871,89 @@ duplicated ConfigToml root fields outside the pinned
 clusters keep their existing checked-twice / first-wins
 extraction behaviour pending their own pins; schemars
 shapes stay with the schema track.
+
+## Completeness deepening round 81 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59,
+model-provider 47); remaining unregistered 0, blocked 0.
+Three new config_test check names (363 total).  One new
+semantic file (codex_config_agents_notice_toml.ml, 605
+lines).
+
+Cluster: config/src/config_toml.rs AgentsToml /
+AgentRoleToml plus config/src/types.rs Notice /
+ExternalConfigMigrationPrompts / SandboxWorkspaceWrite
+typed serde surface (previously only the generic field-check
+table and the hand-rolled sandbox_workspace_write
+extractor).  Exact pins in three new checks (~105 assertion
+arms: empty tables decode to the derived defaults; full
+agents table incl. the max_threads alias, usize zero
+(schemars range is schema-only), i32 edges, u64
+job_max_runtime_seconds, datetime model spelling;
+ReasoningEffort known / Custom / datetime / empty-custom-
+error / non-string String wording and every variant's
+derived Debug plus the Medium Default; flatten roles sorted
+with direct fields interleaved, duplicated role last-wins
+with every sighting decoded, flatten buffering (direct
+error beats an earlier role error), role config_file
+path-string wording and datetime spelling,
+nickname_candidates sequence/element wordings; duplicated
+direct fields incl. alias + canonical in both orders before
+the second value; full notice incl. the renamed
+hide_gpt-5.1-codex-max_migration_prompt key with the
+snake_case Rust spelling ignored as unknown, BTreeMap
+model_migrations / projects / project_last_prompted_at
+sorted last-wins with every sighting decoded, map and
+nested-struct shape wordings, duplicated known fields at
+every struct; sandbox workspace write full table with
+datetime writable_roots element, sequence / path-string /
+boolean wordings, duplicated known fields; encode
+declaration order with None skipping, canonical
+max_concurrent_threads_per_session and renamed notice
+spellings, flattened roles sorted after the direct fields,
+materialized model_migrations / external prompts / sandbox
+defaults always encoding, decode/encode round-trips;
+derived Debug for every struct incl. AbsolutePathBuf tuple
+spelling; wiring through Ty.decode for the valid full
+cluster document, per-field path + message pins incl. the
+alias canonical path and the flatten agents path, duplicated
+agents / notice / sandbox_workspace_write root fields
+before the second value with ill-typed-first precedence,
+and extractor strictness below).
+
+Production fixes from the deepened pins: duplicated agents
+/ notice / sandbox_workspace_write fields at the ConfigToml
+root were checked twice and extracted first-wins instead of
+duplicate-field; duplicated known fields inside
+sandbox_workspace_write kept the first sighting silently
+(the extractor's document-order check had no duplicate
+tracking); and a datetime writable_roots element was
+rejected by the extractor even though AbsolutePathBuf
+deserializes from the datetime string spelling (the
+FPathList field check already accepted it).  The typed
+decode/encode/Debug/Default bodies had no exact
+struct-level bodies; all added in the new file with upstream
+semantics, reusing the Codex_config_toml_types
+reasoning_effort and sandbox_workspace_write types.
+
+ococ overlap registration (registration only, no linking):
+ococ has no agents / notice / sandbox-workspace-write
+config-TOML struct surface.  Nothing verified to reuse.  No
+reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2,
+separate build dir): config_test 363, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered, 0
+blocked.  Long tail, honestly: AgentRoleToml.config_file /
+writable_roots keep their path spelling here; resolution
+against the defining config's base (AbsolutePathBufGuard)
+and the relative-path rejection without a base stay with
+the consumer; duplicated ConfigToml root fields outside
+the pinned clusters keep their existing checked-twice /
+first-wins extraction behaviour pending their own pins;
+schemars shapes stay with the schema track.

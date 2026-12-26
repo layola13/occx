@@ -23861,5 +23861,784 @@ all "inv" (fun src -> err src = gateway_err)
         | Error _ -> false));
 
 
+  check "round81 agents roles flatten decode wording"
+    (let module A = Codex_config.Codex_config_agents_notice_toml in
+     let table entries = T.Table entries in
+     let role description =
+       {
+         A.default_agent_role with
+         ar_description = Some description;
+       }
+     in
+     (* empty table decodes to the derived default *)
+     A.decode_agents (table []) = Ok A.default_agents
+     && A.decode_agent_role (table []) = Ok A.default_agent_role
+     (* full direct table incl. alias, widths, datetime spellings *)
+     && A.decode_agents
+          (table
+             [
+               ("enabled", T.Boolean false);
+               ("max_threads", T.Integer 0L);
+               ("max_depth", T.Integer (-2147483648L));
+               ( "default_subagent_model",
+                 T.Datetime ("2026-01-02", T.Local_date) );
+               ("default_subagent_reasoning_effort", T.String "xhigh");
+               ("job_max_runtime_seconds", T.Integer 0L);
+               ("interrupt_message", T.Boolean true);
+             ])
+        = Ok
+            {
+              A.ag_enabled = Some false;
+              ag_max_concurrent_threads_per_session = Some 0L;
+              ag_max_depth = Some (-2147483648L);
+              ag_default_subagent_model = Some "2026-01-02";
+              ag_default_subagent_reasoning_effort = Some Ty.X_high;
+              ag_job_max_runtime_seconds = Some 0L;
+              ag_interrupt_message = Some true;
+              ag_roles = [];
+            }
+     && A.decode_agents
+          (table [ ("max_depth", T.Integer 2147483647L) ])
+        = Ok { A.default_agents with ag_max_depth = Some 2147483647L }
+     (* reasoning effort: known, custom, datetime, empty, ill-typed *)
+     && A.decode_agents
+          (table
+             [
+               ( "default_subagent_reasoning_effort",
+                 T.String "turbo-9" );
+             ])
+        = Ok
+            {
+              A.default_agents with
+              ag_default_subagent_reasoning_effort =
+                Some (Ty.Custom "turbo-9");
+            }
+     && A.decode_agents
+          (table
+             [
+               ( "default_subagent_reasoning_effort",
+                 T.Datetime ("high", T.Local_date) );
+             ])
+        = Ok
+            {
+              A.default_agents with
+              ag_default_subagent_reasoning_effort = Some Ty.High;
+            }
+     && A.decode_agents
+          (table [ ("default_subagent_reasoning_effort", T.String "") ])
+        = Error "reasoning_effort must not be empty"
+     && A.decode_agents
+          (table [ ("default_subagent_reasoning_effort", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a string"
+     && A.default_reasoning_effort = Ty.Medium
+     (* integer width / sign / shape wordings *)
+     && A.decode_agents (table [ ("max_threads", T.Integer (-1L)) ])
+        = Error "invalid value: integer `-1`, expected usize"
+     && A.decode_agents
+          (table
+             [
+               ( "max_concurrent_threads_per_session",
+                 T.Float 1.5 );
+             ])
+        = Error
+            "invalid type: floating point `1.5`, expected usize"
+     && A.decode_agents (table [ ("max_depth", T.Integer 2147483648L) ])
+        = Error "invalid value: integer `2147483648`, expected i32"
+     && A.decode_agents
+          (table [ ("max_depth", T.Integer (-2147483649L)) ])
+        = Error "invalid value: integer `-2147483649`, expected i32"
+     && A.decode_agents
+          (table [ ("job_max_runtime_seconds", T.Integer (-1L)) ])
+        = Error "invalid value: integer `-1`, expected u64"
+     && A.decode_agents (table [ ("enabled", T.String "yes") ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     (* flatten roles: sorted, interleaved, full role table *)
+     && A.decode_agents
+          (table
+             [
+               ("zeta", table [ ("description", T.String "z") ]);
+               ("enabled", T.Boolean true);
+               ( "alpha",
+                 table
+                   [
+                     ("description", T.String "a");
+                     ("config_file", T.String "/tmp/a.toml");
+                     ( "nickname_candidates",
+                       T.Array
+                         [
+                           T.String "Herodotus";
+                           T.Datetime ("2026-01-02", T.Local_date);
+                         ] );
+                     ("bogus", T.Integer 1L);
+                     ("bogus", T.Boolean true);
+                   ] );
+             ])
+        = Ok
+            {
+              A.default_agents with
+              ag_enabled = Some true;
+              ag_roles =
+                [
+                  ( "alpha",
+                    {
+                      A.ar_description = Some "a";
+                      ar_config_file = Some "/tmp/a.toml";
+                      ar_nickname_candidates =
+                        Some [ "Herodotus"; "2026-01-02" ];
+                    } );
+                  ("zeta", role "z");
+                ];
+            }
+     (* duplicated role: every sighting decodes, last wins *)
+     && A.decode_agents
+          (table
+             [
+               ("r", table [ ("description", T.String "first") ]);
+               ("r", table [ ("description", T.String "second") ]);
+             ])
+        = Ok { A.default_agents with ag_roles = [ ("r", role "second") ] }
+     && A.decode_agents
+          (table
+             [
+               ("r", table [ ("description", T.Integer 1L) ]);
+               ("r", table [ ("description", T.String "second") ]);
+             ])
+        = Error "invalid type: integer `1`, expected a string"
+     (* flatten buffering: direct error beats earlier role error *)
+     && A.decode_agents
+          (table
+             [
+               ("r", table [ ("description", T.Integer 1L) ]);
+               ("enabled", T.String "yes");
+             ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     (* role shape wordings *)
+     && A.decode_agents (table [ ("r", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected struct AgentRoleToml"
+     && A.decode_agent_role (table [ ("config_file", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected path string"
+     && A.decode_agent_role
+          (table
+             [
+               ( "config_file",
+                 T.Datetime ("2026-01-02", T.Local_date) );
+             ])
+        = Ok
+            {
+              A.default_agent_role with
+              ar_config_file = Some "2026-01-02";
+            }
+     && A.decode_agent_role
+          (table [ ("nickname_candidates", T.String "x") ])
+        = Error "invalid type: string \"x\", expected a sequence"
+     && A.decode_agent_role
+          (table
+             [ ("nickname_candidates", T.Array [ T.Integer 1L ]) ])
+        = Error "invalid type: integer `1`, expected a string"
+     && A.decode_agent_role (T.Array [])
+        = Error "invalid type: sequence, expected struct AgentRoleToml"
+     && A.decode_agents (T.Boolean true)
+        = Error "invalid type: boolean `true`, expected struct AgentsToml"
+     (* duplicated direct fields incl. alias both orders *)
+     && A.decode_agents
+          (table
+             [
+               ("enabled", T.Boolean true);
+               ("enabled", T.String "yes");
+             ])
+        = Error "duplicate field `enabled`"
+     && A.decode_agents
+          (table
+             [
+               ("enabled", T.String "yes");
+               ("enabled", T.Boolean true);
+             ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && A.decode_agents
+          (table
+             [
+               ("max_threads", T.Integer 2L);
+               ("max_concurrent_threads_per_session", T.Integer 3L);
+             ])
+        = Error "duplicate field `max_concurrent_threads_per_session`"
+     && A.decode_agents
+          (table
+             [
+               ("max_concurrent_threads_per_session", T.Integer 3L);
+               ("max_threads", T.String "x");
+             ])
+        = Error "duplicate field `max_concurrent_threads_per_session`"
+     && A.decode_agent_role
+          (table
+             [
+               ("description", T.String "a");
+               ("description", T.Integer 1L);
+             ])
+        = Error "duplicate field `description`");
+
+  check "round81 notice sandbox structs encode debug"
+    (let module A = Codex_config.Codex_config_agents_notice_toml in
+     let table entries = T.Table entries in
+     (* empty tables decode to the derived defaults *)
+     A.decode_notice (table []) = Ok A.default_notice
+     && A.decode_external_config_migration_prompts (table [])
+        = Ok A.default_external_config_migration_prompts
+     && A.decode_sandbox_workspace_write (table [])
+        = Ok A.default_sandbox_workspace_write
+     (* full notice incl. renamed key, maps sorted last-wins *)
+     && A.decode_notice
+          (table
+             [
+               ("hide_gov_cloud_guidance", T.Boolean true);
+               ("hide_full_access_warning", T.Boolean false);
+               ("hide_world_writable_warning", T.Boolean true);
+               ("fast_default_opt_out", T.Boolean true);
+               ("hide_rate_limit_model_nudge", T.Boolean false);
+               ("hide_gpt5_1_migration_prompt", T.Boolean true);
+               ( "hide_gpt-5.1-codex-max_migration_prompt",
+                 T.Boolean true );
+               (* snake_case Rust spelling is unknown, ignored *)
+               ( "hide_gpt_5_1_codex_max_migration_prompt",
+                 T.Integer 1L );
+               ("bogus", T.Integer 1L);
+               ("bogus", T.Boolean true);
+               ( "model_migrations",
+                 table
+                   [
+                     ("b", T.String "new-b");
+                     ("a", T.Datetime ("2026-01-02", T.Local_date));
+                     ("b", T.String "newer-b");
+                   ] );
+               ( "external_config_migration_prompts",
+                 table
+                   [
+                     ("home", T.Boolean true);
+                     ("home_last_prompted_at", T.Integer (-5L));
+                     ( "projects",
+                       table
+                         [
+                           ("/b", T.Boolean false);
+                           ("/a", T.Boolean true);
+                           ("/b", T.Boolean true);
+                         ] );
+                     ( "project_last_prompted_at",
+                       table [ ("/a", T.Integer 42L) ] );
+                   ] );
+             ])
+        = Ok
+            {
+              A.n_hide_gov_cloud_guidance = Some true;
+              n_hide_full_access_warning = Some false;
+              n_hide_world_writable_warning = Some true;
+              n_fast_default_opt_out = Some true;
+              n_hide_rate_limit_model_nudge = Some false;
+              n_hide_gpt5_1_migration_prompt = Some true;
+              n_hide_gpt_5_1_codex_max_migration_prompt = Some true;
+              n_model_migrations =
+                [ ("a", "2026-01-02"); ("b", "newer-b") ];
+              n_external_config_migration_prompts =
+                {
+                  A.ecmp_home = Some true;
+                  ecmp_home_last_prompted_at = Some (-5L);
+                  ecmp_projects = [ ("/a", true); ("/b", true) ];
+                  ecmp_project_last_prompted_at = [ ("/a", 42L) ];
+                };
+            }
+     (* map / nested shape wordings, every sighting decodes *)
+     && A.decode_notice (table [ ("model_migrations", T.Array []) ])
+        = Error "invalid type: sequence, expected a map"
+     && A.decode_notice
+          (table
+             [ ("model_migrations", table [ ("a", T.Integer 1L) ]) ])
+        = Error "invalid type: integer `1`, expected a string"
+     && A.decode_notice
+          (table
+             [
+               ( "model_migrations",
+                 table [ ("a", T.Integer 1L); ("a", T.String "x") ] );
+             ])
+        = Error "invalid type: integer `1`, expected a string"
+     && A.decode_notice
+          (table [ ("external_config_migration_prompts", T.Integer 1L) ])
+        = Error
+            "invalid type: integer `1`, expected struct \
+             ExternalConfigMigrationPrompts"
+     && A.decode_external_config_migration_prompts
+          (table [ ("projects", T.Boolean true) ])
+        = Error "invalid type: boolean `true`, expected a map"
+     && A.decode_external_config_migration_prompts
+          (table [ ("projects", table [ ("/a", T.String "yes") ]) ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && A.decode_external_config_migration_prompts
+          (table
+             [
+               ( "project_last_prompted_at",
+                 table [ ("/a", T.Float 1.5) ] );
+             ])
+        = Error "invalid type: floating point `1.5`, expected i64"
+     && A.decode_external_config_migration_prompts
+          (table [ ("home_last_prompted_at", T.String "x") ])
+        = Error "invalid type: string \"x\", expected i64"
+     && A.decode_notice (T.Integer 1L)
+        = Error "invalid type: integer `1`, expected struct Notice"
+     && A.decode_external_config_migration_prompts (T.Array [])
+        = Error
+            "invalid type: sequence, expected struct \
+             ExternalConfigMigrationPrompts"
+     (* duplicated known fields at every struct *)
+     && A.decode_notice
+          (table
+             [
+               ("hide_gov_cloud_guidance", T.Boolean true);
+               ("hide_gov_cloud_guidance", T.String "yes");
+             ])
+        = Error "duplicate field `hide_gov_cloud_guidance`"
+     && A.decode_notice
+          (table
+             [
+               ("model_migrations", table []);
+               ("model_migrations", T.Integer 1L);
+             ])
+        = Error "duplicate field `model_migrations`"
+     && A.decode_notice
+          (table
+             [
+               ("external_config_migration_prompts", table []);
+               ("external_config_migration_prompts", table []);
+             ])
+        = Error "duplicate field `external_config_migration_prompts`"
+     && A.decode_external_config_migration_prompts
+          (table
+             [ ("projects", table []); ("projects", table []) ])
+        = Error "duplicate field `projects`"
+     (* sandbox workspace write full / shape / duplicate *)
+     && A.decode_sandbox_workspace_write
+          (table
+             [
+               ( "writable_roots",
+                 T.Array
+                   [
+                     T.String "/tmp/a";
+                     T.Datetime ("2026-01-02", T.Local_date);
+                   ] );
+               ("network_access", T.Boolean true);
+               ("exclude_tmpdir_env_var", T.Boolean true);
+               ("exclude_slash_tmp", T.Boolean false);
+               ("bogus", T.Integer 1L);
+             ])
+        = Ok
+            {
+              A.writable_roots = [ "/tmp/a"; "2026-01-02" ];
+              network_access = true;
+              exclude_tmpdir_env_var = true;
+              exclude_slash_tmp = false;
+            }
+     && A.decode_sandbox_workspace_write
+          (table [ ("writable_roots", T.String "/tmp") ])
+        = Error "invalid type: string \"/tmp\", expected a sequence"
+     && A.decode_sandbox_workspace_write
+          (table [ ("writable_roots", T.Array [ T.Integer 1L ]) ])
+        = Error "invalid type: integer `1`, expected path string"
+     && A.decode_sandbox_workspace_write
+          (table [ ("network_access", T.String "yes") ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && A.decode_sandbox_workspace_write (T.Boolean false)
+        = Error
+            "invalid type: boolean `false`, expected struct \
+             SandboxWorkspaceWrite"
+     && A.decode_sandbox_workspace_write
+          (table
+             [
+               ("network_access", T.Boolean true);
+               ("network_access", T.String "yes");
+             ])
+        = Error "duplicate field `network_access`"
+     (* encode: declaration order, None skipping, canonical
+        spellings, flattened roles sorted, defaults materialize *)
+     && A.encode_agents A.default_agents = table []
+     && A.encode_agents
+          {
+            A.default_agents with
+            ag_max_concurrent_threads_per_session = Some 4L;
+            ag_default_subagent_reasoning_effort =
+              Some (Ty.Custom "turbo-9");
+            ag_roles =
+              [
+                ("zeta", A.default_agent_role);
+                ( "alpha",
+                  {
+                    A.default_agent_role with
+                    ar_description = Some "a";
+                  } );
+              ];
+          }
+        = table
+            [
+              ("max_concurrent_threads_per_session", T.Integer 4L);
+              ("default_subagent_reasoning_effort", T.String "turbo-9");
+              ("alpha", table [ ("description", T.String "a") ]);
+              ("zeta", table []);
+            ]
+     && A.encode_notice A.default_notice
+        = table
+            [
+              ("model_migrations", table []);
+              ( "external_config_migration_prompts",
+                table
+                  [
+                    ("projects", table []);
+                    ("project_last_prompted_at", table []);
+                  ] );
+            ]
+     && A.encode_notice
+          {
+            A.default_notice with
+            n_hide_gpt_5_1_codex_max_migration_prompt = Some true;
+            n_model_migrations = [ ("b", "2"); ("a", "1") ];
+          }
+        = table
+            [
+              ("hide_gpt-5.1-codex-max_migration_prompt", T.Boolean true);
+              ( "model_migrations",
+                table [ ("a", T.String "1"); ("b", T.String "2") ] );
+              ( "external_config_migration_prompts",
+                table
+                  [
+                    ("projects", table []);
+                    ("project_last_prompted_at", table []);
+                  ] );
+            ]
+     && A.encode_sandbox_workspace_write A.default_sandbox_workspace_write
+        = table
+            [
+              ("writable_roots", T.Array []);
+              ("network_access", T.Boolean false);
+              ("exclude_tmpdir_env_var", T.Boolean false);
+              ("exclude_slash_tmp", T.Boolean false);
+            ]
+     (* decode / encode round-trips *)
+     && (match
+           A.decode_agents
+             (table
+                [
+                  ("max_threads", T.Integer 4L);
+                  ("r", table [ ("description", T.String "d") ]);
+                ])
+         with
+        | Ok agents ->
+            A.decode_agents (A.encode_agents agents) = Ok agents
+        | Error _ -> false)
+     && A.decode_notice (A.encode_notice A.default_notice)
+        = Ok A.default_notice
+     && A.decode_sandbox_workspace_write
+          (A.encode_sandbox_workspace_write
+             A.default_sandbox_workspace_write)
+        = Ok A.default_sandbox_workspace_write
+     (* derived Debug *)
+     && A.agents_debug A.default_agents
+        = "AgentsToml { enabled: None, \
+           max_concurrent_threads_per_session: None, max_depth: None, \
+           default_subagent_model: None, \
+           default_subagent_reasoning_effort: None, \
+           job_max_runtime_seconds: None, interrupt_message: None, \
+           roles: {} }"
+     && A.agent_role_debug
+          {
+            A.ar_description = Some "d";
+            ar_config_file = Some "/tmp/a.toml";
+            ar_nickname_candidates = Some [ "x"; "y" ];
+          }
+        = "AgentRoleToml { description: Some(\"d\"), config_file: \
+           Some(AbsolutePathBuf(\"/tmp/a.toml\")), \
+           nickname_candidates: Some([\"x\", \"y\"]) }"
+     && A.reasoning_effort_debug Ty.X_high = "XHigh"
+     && A.reasoning_effort_debug (Ty.Custom "turbo-9")
+        = "Custom(\"turbo-9\")"
+     && A.notice_debug A.default_notice
+        = "Notice { hide_gov_cloud_guidance: None, \
+           hide_full_access_warning: None, \
+           hide_world_writable_warning: None, fast_default_opt_out: \
+           None, hide_rate_limit_model_nudge: None, \
+           hide_gpt5_1_migration_prompt: None, \
+           hide_gpt_5_1_codex_max_migration_prompt: None, \
+           model_migrations: {}, external_config_migration_prompts: \
+           ExternalConfigMigrationPrompts { home: None, \
+           home_last_prompted_at: None, projects: {}, \
+           project_last_prompted_at: {} } }"
+     && A.encode_agent_role
+          {
+            A.ar_description = Some "d";
+            ar_config_file = Some "/tmp/a.toml";
+            ar_nickname_candidates = Some [ "x" ];
+          }
+        = table
+            [
+              ("description", T.String "d");
+              ("config_file", T.String "/tmp/a.toml");
+              ("nickname_candidates", T.Array [ T.String "x" ]);
+            ]
+     && A.encode_external_config_migration_prompts
+          {
+            A.ecmp_home = Some false;
+            ecmp_home_last_prompted_at = Some 7L;
+            ecmp_projects = [ ("/b", false); ("/a", true) ];
+            ecmp_project_last_prompted_at = [ ("/a", 9L) ];
+          }
+        = table
+            [
+              ("home", T.Boolean false);
+              ("home_last_prompted_at", T.Integer 7L);
+              ( "projects",
+                table [ ("/a", T.Boolean true); ("/b", T.Boolean false) ] );
+              ("project_last_prompted_at", table [ ("/a", T.Integer 9L) ]);
+            ]
+     && A.reasoning_effort_debug Ty.Effort_none = "None"
+     && A.reasoning_effort_debug Ty.Minimal = "Minimal"
+     && A.reasoning_effort_debug Ty.Low = "Low"
+     && A.reasoning_effort_debug Ty.Medium = "Medium"
+     && A.reasoning_effort_debug Ty.High = "High"
+     && A.reasoning_effort_debug Ty.Max = "Max"
+     && A.reasoning_effort_debug Ty.Ultra = "Ultra"
+     && A.reasoning_effort_debug Ty.Persistent = "Persistent"
+     && A.decode_sandbox_workspace_write
+          (table
+             [
+               ("writable_roots", T.Array []);
+               ("writable_roots", T.Integer 1L);
+             ])
+        = Error "duplicate field `writable_roots`"
+     && A.decode_notice
+          (table
+             [
+               ( "hide_gpt-5.1-codex-max_migration_prompt",
+                 T.Boolean true );
+               ( "hide_gpt-5.1-codex-max_migration_prompt",
+                 T.Boolean false );
+             ])
+        = Error
+            "duplicate field `hide_gpt-5.1-codex-max_migration_prompt`"
+     && A.decode_agents
+          (table [ ("job_max_runtime_seconds", T.String "x") ])
+        = Error "invalid type: string \"x\", expected u64"
+     && A.sandbox_workspace_write_debug
+          {
+            A.default_sandbox_workspace_write with
+            writable_roots = [ "/tmp/a" ];
+            network_access = true;
+          }
+        = "SandboxWorkspaceWrite { writable_roots: \
+           [AbsolutePathBuf(\"/tmp/a\")], network_access: true, \
+           exclude_tmpdir_env_var: false, exclude_slash_tmp: false }");
+
+  check "round81 agents notice wiring extractor strictness"
+    (let table entries = T.Table entries in
+     (* Ty.decode accepts the valid full cluster document *)
+     (match
+        Ty.decode
+          (table
+             [
+               ( "agents",
+                 table
+                   [
+                     ("enabled", T.Boolean true);
+                     ("max_threads", T.Integer 4L);
+                     ( "researcher",
+                       table
+                         [
+                           ("description", T.String "r");
+                           ( "nickname_candidates",
+                             T.Array [ T.String "Herodotus" ] );
+                         ] );
+                   ] );
+               ( "notice",
+                 table
+                   [
+                     ( "hide_gpt-5.1-codex-max_migration_prompt",
+                       T.Boolean true );
+                     ( "model_migrations",
+                       table [ ("a", T.String "b") ] );
+                   ] );
+               ( "sandbox_workspace_write",
+                 table
+                   [
+                     ( "writable_roots",
+                       T.Array [ T.String "/tmp/a" ] );
+                     ("network_access", T.Boolean true);
+                   ] );
+             ])
+      with
+     | Ok cfg ->
+         (match cfg.Ty.sandbox_workspace_write with
+         | Some config ->
+             config.Ty.writable_roots = [ "/tmp/a" ]
+             && config.Ty.network_access
+         | None -> false)
+     | Error _ -> false)
+     (* per-field path + message pins through Ty.decode *)
+     && (match
+           Ty.decode
+             (table
+                [ ("agents", table [ ("max_threads", T.Integer (-1L)) ]) ])
+         with
+        | Error e ->
+            e.Ty.path = [ "agents"; "max_concurrent_threads_per_session" ]
+            && e.Ty.message
+               = "invalid value: integer `-1`, expected usize"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ( "agents",
+                    table
+                      [
+                        ( "default_subagent_reasoning_effort",
+                          T.String "" );
+                      ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "agents"; "default_subagent_reasoning_effort" ]
+            && e.Ty.message = "reasoning_effort must not be empty"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ( "agents",
+                    table
+                      [
+                        ( "researcher",
+                          table [ ("description", T.Integer 1L) ] );
+                      ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "agents" ]
+            && e.Ty.message
+               = "invalid type: integer `1`, expected a string"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ( "notice",
+                    table
+                      [
+                        ( "hide_gpt-5.1-codex-max_migration_prompt",
+                          T.String "yes" );
+                      ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path
+            = [ "notice"; "hide_gpt-5.1-codex-max_migration_prompt" ]
+            && e.Ty.message
+               = "invalid type: string \"yes\", expected a boolean"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ( "sandbox_workspace_write",
+                    table
+                      [
+                        ( "writable_roots",
+                          T.Array [ T.Integer 1L ] );
+                      ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "sandbox_workspace_write"; "writable_roots" ]
+            && e.Ty.message
+               = "invalid type: integer `1`, expected path string"
+        | Ok _ -> false)
+     (* duplicated cluster root fields before the second value,
+        ill-typed first sighting first *)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ("agents", table []);
+                  ("agents", T.Integer 1L);
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [] && e.Ty.message = "duplicate field `agents`"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [ ("notice", table []); ("notice", table []) ])
+         with
+        | Error e ->
+            e.Ty.path = [] && e.Ty.message = "duplicate field `notice`"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ("sandbox_workspace_write", table []);
+                  ("sandbox_workspace_write", table []);
+                ])
+         with
+        | Error e ->
+            e.Ty.path = []
+            && e.Ty.message = "duplicate field `sandbox_workspace_write`"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ("agents", T.Integer 1L);
+                  ("agents", table []);
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "agents" ]
+            && e.Ty.message
+               = "invalid type: integer `1`, expected struct AgentsToml"
+        | Ok _ -> false)
+     (* extractor: duplicated known sandbox field, datetime root *)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ( "sandbox_workspace_write",
+                    table
+                      [
+                        ("network_access", T.Boolean true);
+                        ("network_access", T.String "yes");
+                      ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "sandbox_workspace_write" ]
+            && e.Ty.message = "duplicate field `network_access`"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ( "sandbox_workspace_write",
+                    table
+                      [
+                        ( "writable_roots",
+                          T.Array
+                            [
+                              T.Datetime
+                                ("2026-01-02", T.Local_date);
+                            ] );
+                        ("bogus", T.Integer 1L);
+                        ("bogus", T.Boolean true);
+                      ] );
+                ])
+         with
+        | Ok cfg ->
+            (match cfg.Ty.sandbox_workspace_write with
+            | Some config -> config.Ty.writable_roots = [ "2026-01-02" ]
+            | None -> false)
+        | Error _ -> false));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

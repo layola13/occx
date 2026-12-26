@@ -768,6 +768,10 @@ let opt_path_list_at prefix root key =
       let rec go acc = function
         | [] -> Ok (Some (List.rev acc))
         | T.String s :: rest -> go (s :: acc) rest
+        (* toml Datetime deserializes into an AbsolutePathBuf
+           element as its string spelling (round 81; was
+           rejected, unlike the FPathList field check) *)
+        | T.Datetime (s, _) :: rest -> go (s :: acc) rest
         | v :: _ -> invalid_type (prefix @ [ key ]) v "path string"
       in
       go [] xs
@@ -2234,19 +2238,34 @@ let decode_sandbox_workspace_write root =
   match T.get "sandbox_workspace_write" root with
   | None -> Ok None
   | Some (T.Table entries as t) ->
-      let* () =
-        check_entries_in_document_order entries (fun k v ->
+      (* A duplicate known field is a duplicate-field error
+         before its second value decodes (round 81; the first
+         sighting used to win silently).  Unknown keys are
+         ignored even repeated. *)
+      let rec check_seen seen = function
+        | [] -> Ok ()
+        | (k, v) :: rest -> (
             let one = T.Table [ (k, v) ] in
             match k with
-            | "writable_roots" ->
-                ignore_decoded
-                  (opt_path_list_at [ "sandbox_workspace_write" ] one k)
-            | "network_access" | "exclude_tmpdir_env_var"
-            | "exclude_slash_tmp" ->
-                ignore_decoded
-                  (opt_bool_at [ "sandbox_workspace_write" ] one k)
-            | _ -> Ok ())
+            | "writable_roots" | "network_access"
+            | "exclude_tmpdir_env_var" | "exclude_slash_tmp" ->
+                if List.mem k seen then
+                  err [ "sandbox_workspace_write" ]
+                    (Printf.sprintf "duplicate field `%s`" k)
+                else
+                  let* () =
+                    if k = "writable_roots" then
+                      ignore_decoded
+                        (opt_path_list_at [ "sandbox_workspace_write" ]
+                           one k)
+                    else
+                      ignore_decoded
+                        (opt_bool_at [ "sandbox_workspace_write" ] one k)
+                  in
+                  check_seen (k :: seen) rest
+            | _ -> check_seen seen rest)
       in
+      let* () = check_seen [] entries in
       let* writable_roots = opt_path_list_at [ "sandbox_workspace_write" ] t "writable_roots" in
       let* network_access = opt_bool_at [ "sandbox_workspace_write" ] t "network_access" in
       let* exclude_tmpdir_env_var =
@@ -5222,7 +5241,8 @@ let validate_field root (key, value) =
 (* Duplicated cluster fields at the ConfigToml root (round 79:
    the nested config-TOML structs plus projects /
    forced_chatgpt_workspace_id; round 80: tools / audio /
-   realtime) are duplicate-field errors
+   realtime; round 81: agents / notice /
+   sandbox_workspace_write) are duplicate-field errors
    before the second value decodes, as serde's generated
    visitor does; previously both sightings were checked and
    extraction kept the first.  An ill-typed first sighting
@@ -5243,6 +5263,9 @@ let nested_config_root_fields =
     "tools";
     "audio";
     "realtime";
+    "agents";
+    "notice";
+    "sandbox_workspace_write";
   ]
 
 let validate_fields_in_document_order root entries =
