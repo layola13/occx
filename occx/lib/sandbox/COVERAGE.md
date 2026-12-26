@@ -9838,3 +9838,41 @@ windows-sandbox-service 66 (451 total); proxy_routing bridge
 reset/drain 2 live-excluded.  Build -j2,
 TMPDIR=~/workspace/.tmp-cache/utest-sandbox; selftest all green
 (see commit).  No push (integrator).
+
+Unit-test third round (2026-12-26, sandbox line): new
+codex_sandbox_unit_test_wslg_lifecycle_semantics.ml pins 21
+residual-registry cases by name, semantic 1:1, real-run:
+bwrap_wslg 10 (mask after grants/denials read+write root,
+ancestor-hidden omission, unrestricted preservation, alias
+rejection grant/cwd/executable, glob-symlink skip),
+proxy_lifecycle 8 (real SCM_RIGHTS handoff: transfer+cloexec,
+malformed 1/2/8 closes all, missing/invalid payload, extra
+listener 2/8, all-interfaces), credential_file_env 1 (sealed
+memfd, offset-0 read, reserved attribution key refused),
+helper_mounts 1 (statx mount identity, different bind source
+refused), managed_tcp_relay 1 (loopback SOCKS5 denial never
+returns or leaks upstream). Remaining residual: linux_run_main
+extra 4, bwrap extra 2, proxy_routing live bridge 2, manager
+extra 1; windows tilde 1 blocked platform,
+platform_verified=false, plan-only 0.
+Production fail-open deviations fixed: WSLg mask was plain
+tmpfs (now perms 000 + remount-ro, omitted under hidden
+ancestor, legacy planner gained the mask), explicit WSLg alias
+grant/cwd/executable paths were not rejected (Fatal wording
+verbatim), mask_proc without fresh procfs left host /proc
+visible (tmpfs mask), credential_env read() was missing
+(offset-0 + JSON map + validation), denied SOCKS5 CONNECT
+leaked upstream and read only 5 reply bytes (full frame before
+reply check, clean close), identity/statx ino was OCaml int
+and crashed on overlay root ino (int64).
+Negative interception probes expanded 591 to 607 (wslg/
+lifecycle/credential/helper/relay env spellings, double-slash/
+dotdot/symlink spellings, writers, node, loopback+egress
+network, read-only shell/python), all blocked in this VM;
+environment-unavailable stays an explicit skip, never a pass.
+ococ overlap registered only: ococ has no WSLg mask, listener
+handoff, credential env carrier or helper mount verification.
+Build: TMPDIR=~/workspace/.tmp-cache/sandbox-ut3/tmp dune
+build -j2 --build-dir ~/workspace/.build-sandbox-ut3 selftest
+exe green; selftest 718 checks all pass, probes 607/607
+blocked. No push (integrator).

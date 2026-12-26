@@ -1295,12 +1295,14 @@ let socks_connect ~source ~target ~proxy ~lookup_name ~capture_owner
       match capture_owner source target with
       | Error e -> Error e
       | Ok owner -> (
+          let upstream_ref = ref None in
           try
             let addr =
               Unix.ADDR_INET
                 (Unix.inet_addr_of_string proxy.ip, proxy.port)
             in
             let upstream = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+            upstream_ref := Some upstream;
             Unix.setsockopt_float upstream Unix.SO_RCVTIMEO timeout_s;
             Unix.setsockopt_float upstream Unix.SO_SNDTIMEO timeout_s;
             Unix.connect upstream addr;
@@ -1375,24 +1377,49 @@ let socks_connect ~source ~target ~proxy ~lookup_name ~capture_owner
               | Ok () ->
                   Unix.setsockopt_float upstream Unix.SO_RCVTIMEO
                     timeout_s;
-                  let head = read_exact 5 in
-                  let reply_len =
-                    match
-                      Codex_linux_managed_proxy_routing.socks5_validate_reply
-                        (head ^ String.make 32 '\x00')
-                    with
-                    | Ok n -> n
-                    | Error e -> raise (Failure e)
+                  (* CommandResponse::read_from consumes the whole
+                     frame (bound address by ATYP) before the reply
+                     check, so a denied CONNECT closes cleanly with
+                     no unread bytes forcing a reset. *)
+                  let head = read_exact 4 in
+                  let rest =
+                    match head.[3] with
+                    | '\x01' -> read_exact 6
+                    | '\x03' ->
+                        let name_len = read_exact 1 in
+                        name_len
+                        ^ read_exact (Char.code name_len.[0] + 2)
+                    | '\x04' -> read_exact 18
+                    | _ ->
+                        raise
+                          (Failure "invalid managed SOCKS5 success reply")
                   in
-                  if reply_len > 5 then
-                    ignore (read_exact (reply_len - 5));
+                  (match
+                     Codex_linux_managed_proxy_routing.socks5_validate_reply
+                       (head ^ rest)
+                   with
+                   | Ok _ -> ()
+                   | Error e -> raise (Failure e));
                   Unix.set_nonblock upstream;
                   Ok (Obj.magic upstream : int)
             end
           with
-          | Failure e -> Error e
-          | End_of_file -> Error "managed SOCKS5 handshake failed"
+          | Failure e ->
+              (* Denied/failed CONNECT never yields or leaks an
+                 upstream stream (managed_tcp_relay_tests). *)
+              (match !upstream_ref with
+               | Some upstream -> (try Unix.close upstream with _ -> ())
+               | None -> ());
+              Error e
+          | End_of_file ->
+              (match !upstream_ref with
+               | Some upstream -> (try Unix.close upstream with _ -> ())
+               | None -> ());
+              Error "managed SOCKS5 handshake failed"
           | Unix.Unix_error (e, _, _) ->
+              (match !upstream_ref with
+               | Some upstream -> (try Unix.close upstream with _ -> ())
+               | None -> ());
               Error (Unix.error_message e)))
 
 (* Relay::serve sequence: synthetic DNS first, stack thread

@@ -966,3 +966,62 @@ CAMLprim value caml_codex_openpty(value unit) {
   Store_field(result, 1, Val_int(slave));
   CAMLreturn(result);
 }
+
+/* proxy_lifecycle_tests.rs send_descriptors helper shape: one
+ * payload byte plus SCM_RIGHTS over an arbitrary descriptor list
+ * (malformed-handoff probes).  Returns bytes sent. */
+CAMLprim value caml_codex_send_descriptors(value channel, value payload,
+                                           value fds) {
+  CAMLparam3(channel, payload, fds);
+  int count = 0;
+  for (value cell = fds; cell != Val_emptylist; cell = Field(cell, 1))
+    count++;
+  char byte = (char)Int_val(payload);
+  struct iovec iov = { &byte, 1 };
+  char control[CMSG_SPACE(sizeof(int) * 16)];
+  struct msghdr msg;
+  memset(&msg, 0, sizeof(msg));
+  msg.msg_iov = &iov; msg.msg_iovlen = 1;
+  if (count > 0) {
+    msg.msg_control = control;
+    msg.msg_controllen = CMSG_SPACE(sizeof(int) * count);
+    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    cmsg->cmsg_len = CMSG_LEN(sizeof(int) * count);
+    int i = 0;
+    for (value cell = fds; cell != Val_emptylist; cell = Field(cell, 1))
+      ((int *)CMSG_DATA(cmsg))[i++] = Int_val(Field(cell, 0));
+  }
+  ssize_t sent;
+  do {
+    sent = sendmsg(Int_val(channel), &msg, MSG_NOSIGNAL);
+  } while (sent < 0 && errno == EINTR);
+  if (sent < 0) uerror("sendmsg(SCM_RIGHTS)", Nothing);
+  CAMLreturn(Val_int((int)sent));
+}
+
+/* credential_file_env_tests.rs fixture: memfd CLOEXEC|ALLOW_SEALING
+ * with bytes written and offset left at end, no seals added. */
+CAMLprim value caml_codex_memfd_unsealed(value name, value bytes) {
+  CAMLparam2(name, bytes);
+#ifdef __linux__
+  int fd = (int)syscall(SYS_memfd_create, String_val(name),
+                        MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  if (fd < 0) uerror("memfd_create", Nothing);
+  const char *p = String_val(bytes);
+  mlsize_t left = caml_string_length(bytes);
+  while (left > 0) {
+    ssize_t n = write(fd, p, left);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      int e = errno; close(fd); errno = e; uerror("write(memfd)", Nothing);
+    }
+    p += n; left -= (mlsize_t)n;
+  }
+  CAMLreturn(Val_int(fd));
+#else
+  (void)name; (void)bytes;
+  caml_failwith("memfd_unsealed: Linux only");
+#endif
+}

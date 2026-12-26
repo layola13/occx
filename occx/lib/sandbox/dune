@@ -150,7 +150,8 @@
   codex_linux_bundled_bazel_daemon_mounts_boundary_semantics
   codex_sandbox_unit_test_surface_semantics
   codex_sandbox_residual_unit_transcription_semantics
-  codex_sandbox_unit_test_daemon_dns_wslg_semantics)
+  codex_sandbox_unit_test_daemon_dns_wslg_semantics
+  codex_sandbox_unit_test_wslg_lifecycle_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

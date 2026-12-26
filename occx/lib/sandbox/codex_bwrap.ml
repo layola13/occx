@@ -38,6 +38,24 @@ let max_unreadable_glob_matches = 8192
 let wsl_interop_dir = "/run/WSL"
 let wslg_distro_root = "/mnt/wslg/distro"
 
+(* bwrap.rs WSLg mask: unreadable (perms 000), read-only tmpfs
+   over the duplicate distro view, applied after every grant and
+   denial.  Omitted when a denial already hides an ancestor of
+   the distro root and no writable root reopens the path to it
+   (an already hidden ancestor cannot accommodate a child mount). *)
+let wslg_mask_omitted ~unreadable_paths ~writable_roots =
+  List.exists
+    (fun denied ->
+      path_starts_with wslg_distro_root denied
+      && not
+           (List.exists
+              (fun root ->
+                path_starts_with root denied
+                && (path_starts_with wslg_distro_root root
+                    || path_starts_with root wslg_distro_root))
+              writable_roots))
+    unreadable_paths
+
 (* ---- mounts.rs: Op / Mount ---- *)
 
 type source = Path of string | Fd of Unix.file_descr
@@ -360,7 +378,17 @@ let filesystem_mounts policy ~cwd options =
     writable;
   if options.mask_wsl_interop then
     mounts := !mounts @ [ at (Tmpfs None) wsl_interop_dir ];
-  if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ];
+  if options.mask_wslg_distro then
+    mounts :=
+      !mounts
+      @ [ at (Tmpfs (Some 0)) wslg_distro_root;
+          at Remount_read_only wslg_distro_root ];
+  (* bwrap.rs mask_proc: without a fresh procfs the root bind
+     retains host procfs; hide it when WSL views are masked so
+     host process roots cannot restore them. *)
+  if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ]
+  else if options.mask_wsl_interop || options.mask_wslg_distro then
+    mounts := !mounts @ [ at (Tmpfs None) "/proc" ];
   !mounts
 
 (* append_existing_unreadable_path_args: an existing
@@ -566,9 +594,22 @@ let filesystem_plan_mounts plan options =
         plan.unreadable_paths;
   if options.mask_wsl_interop then
     mounts := !mounts @ [ at (Tmpfs None) wsl_interop_dir ];
-  if options.mask_wslg_distro then
-    mounts := !mounts @ [ at (Tmpfs None) wslg_distro_root ];
-  if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ];
+  if
+    options.mask_wslg_distro
+    && not
+         (wslg_mask_omitted ~unreadable_paths:plan.unreadable_paths
+            ~writable_roots:(List.map (fun wr -> wr.root) writable))
+  then
+    mounts :=
+      !mounts
+      @ [ at (Tmpfs (Some 0)) wslg_distro_root;
+          at Remount_read_only wslg_distro_root ];
+  (* bwrap.rs mask_proc: without a fresh procfs the root bind
+     retains host procfs; hide it when WSL views are masked so
+     host process roots cannot restore them. *)
+  if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ]
+  else if options.mask_wsl_interop || options.mask_wslg_distro then
+    mounts := !mounts @ [ at (Tmpfs None) "/proc" ];
   !mounts
 
 (* Daemon socket masks (daemon_mounts.rs DaemonMasks::inspect +
@@ -714,6 +755,58 @@ let create_bwrap_command_args ~command ~policy ~sandbox_policy_cwd
   if full_filesystem && options.network_mode = Full_access then
     Ok command
   else
+    match
+      (* bwrap.rs: explicit WSLg alias paths (grants, policy cwd,
+         command cwd, executable) are rejected before mounts are
+         built; wslg::ensure_supported_path wording verbatim,
+         CodexErr::Fatal display prefix included.  Unrestricted
+         filesystem preserves the alias view (no check). *)
+      if options.mask_wslg_distro && not full_filesystem then
+        let granted =
+          match options.filesystem_plan with
+          | Some plan ->
+              (match plan.read_roots with
+               | None -> []
+               | Some roots -> roots)
+              @ List.map (fun wr -> wr.root) plan.writable_roots
+          | None ->
+              List.map
+                (fun wr -> wr.root)
+                (get_writable_roots_with_cwd policy
+                   ~cwd:sandbox_policy_cwd)
+        in
+        let executable =
+          match command with
+          | exe :: _ when String.contains exe '/' ->
+              [ absolutize_normalize
+                  (if is_absolute exe then exe
+                   else join command_cwd exe) ]
+          | _ -> []
+        in
+        let rec check = function
+          | [] -> Ok ()
+          | path :: rest ->
+              let resolved_under_alias =
+                try path_starts_with (Unix.realpath path) wslg_distro_root
+                with _ -> false
+              in
+              if path_starts_with path wslg_distro_root
+                 || resolved_under_alias
+              then
+                Error
+                  (Printf.sprintf
+                     "Fatal error: restricted sandboxes do not support \
+                      paths under %s: %s; use the corresponding path \
+                      under the primary filesystem root instead"
+                     wslg_distro_root path)
+              else check rest
+        in
+        check
+          (granted @ [ sandbox_policy_cwd; command_cwd ] @ executable)
+      else Ok ()
+    with
+    | Error _ as e -> e
+    | Ok () ->
     match
       match options.filesystem_plan with
       | Some plan ->
@@ -1763,9 +1856,22 @@ let restricted_filesystem_mounts ~read_roots ~writable_roots
         unreadable_paths;
   if options.mask_wsl_interop then
     mounts := !mounts @ [ at (Tmpfs None) wsl_interop_dir ];
-  if options.mask_wslg_distro then
-    mounts := !mounts @ [ at (Tmpfs None) wslg_distro_root ];
-  if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ];
+  if
+    options.mask_wslg_distro
+    && not
+         (wslg_mask_omitted ~unreadable_paths
+            ~writable_roots:(List.map (fun wr -> wr.root) writable))
+  then
+    mounts :=
+      !mounts
+      @ [ at (Tmpfs (Some 0)) wslg_distro_root;
+          at Remount_read_only wslg_distro_root ];
+  (* bwrap.rs mask_proc: without a fresh procfs the root bind
+     retains host procfs; hide it when WSL views are masked so
+     host process roots cannot restore them. *)
+  if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ]
+  else if options.mask_wsl_interop || options.mask_wslg_distro then
+    mounts := !mounts @ [ at (Tmpfs None) "/proc" ];
   !mounts
 
 (* linux_run_main.rs is_proc_mount_failure / preflight: restrictive

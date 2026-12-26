@@ -58,7 +58,8 @@ type identity = {
   size : int;
   ctime : int;
   ctime_nsec : int;
-  ino : int;
+  (* u64 upstream: overlay root inos exceed OCaml int. *)
+  ino : int64;
 }
 
 let identity_of_reply reply =
@@ -74,7 +75,7 @@ let identity_of_reply reply =
         size = int_of_string size;
         ctime = int_of_string ctime;
         ctime_nsec = int_of_string cnsec;
-        ino = int_of_string ino }
+        ino = Int64.of_string ino }
   | _ -> failwith "identity stub: malformed reply"
 
 let identity_of_path path = identity_of_reply (lstat_identity path)
@@ -595,7 +596,7 @@ let fdinfo_mount_id = Codex_daemon_mount_alias.fdinfo_mount_id
 (* ---- helper_mounts.rs ---- *)
 
 type expected_mount =
-  | Bind of { dev : string; ino : int; read_only : bool }
+  | Bind of { dev : string; ino : int64; read_only : bool }
   | File_mask
   | Tmpfs of { permissions : int option; read_only : bool }
   | Proc
@@ -603,7 +604,7 @@ type expected_mount =
 (* ExpectedMount serde shape (externally tagged). *)
 let expected_mount_to_json = function
   | Bind { dev; ino; read_only } ->
-      Printf.sprintf "{\"Bind\":{\"dev\":%s,\"ino\":%d,\"read_only\":%b}}"
+      Printf.sprintf "{\"Bind\":{\"dev\":%s,\"ino\":%Ld,\"read_only\":%b}}"
         dev ino read_only
   | File_mask -> "\"FileMask\""
   | Tmpfs { permissions; read_only } ->
@@ -638,9 +639,9 @@ let checks_to_json checks =
 type mount_target = {
   resolved : string;
   dev : string;
-  ino : int;
+  ino : int64;
   masked_change : (int * int) option;
-  file_mask_parent : (string * int) option;
+  file_mask_parent : (string * int64) option;
 }
 
 type mount_snapshot = {
@@ -659,7 +660,7 @@ let mount_snapshot_digest snapshot =
         (List.map
            (fun (path, t) ->
              Printf.sprintf
-               "\"%s\":{\"resolved\":\"%s\",\"dev\":%s,\"ino\":%d,\"masked_change\":%s%s}"
+               "\"%s\":{\"resolved\":\"%s\",\"dev\":%s,\"ino\":%Ld,\"masked_change\":%s%s}"
                path t.resolved t.dev t.ino
                (match t.masked_change with
                 | Some (ctime, nsec) ->
@@ -667,7 +668,7 @@ let mount_snapshot_digest snapshot =
                 | None -> "null")
                (match t.file_mask_parent with
                 | Some (dev, ino) ->
-                    Printf.sprintf ",\"file_mask_parent\":[%s,%d]" dev ino
+                    Printf.sprintf ",\"file_mask_parent\":[%s,%Ld]" dev ino
                 | None -> ""))
            snapshot.targets)
     ^ "}"
@@ -861,7 +862,7 @@ type statx_mount_info = {
   size : int;
   dev_major : int;
   dev_minor : int;
-  ino : int;
+  ino : int64;
   fstype : int;
   rdonly : bool;
 }
@@ -875,7 +876,7 @@ let statx_mount_info path =
         size = int_of_string size;
         dev_major = int_of_string dmaj;
         dev_minor = int_of_string dmin;
-        ino = int_of_string ino;
+        ino = Int64.of_string ino;
         fstype = int_of_string fstype;
         rdonly = rdonly = "1" }
   | _ -> failwith "statx_mount: malformed stub reply"
@@ -1194,6 +1195,124 @@ let credential_env_validate_entries ~proxy_env_keys entries =
       entries
   then Error "invalid protected command environment entry"
   else Ok entries
+
+(* read(): size bound, read_exact_at offset 0 (the carrier offset
+   is left wherever the writer left it), serde_json HashMap
+   decode, then entry validation.  Wording verbatim. *)
+let credential_env_parse_json_map bytes =
+  let len = String.length bytes in
+  let pos = ref 0 in
+  let fail () = raise (Failure "invalid protected command environment") in
+  let peek () = if !pos < len then bytes.[!pos] else '\000' in
+  let skip_ws () =
+    while
+      !pos < len
+      && (bytes.[!pos] = ' ' || bytes.[!pos] = '\t'
+          || bytes.[!pos] = '\n' || bytes.[!pos] = '\r')
+    do
+      incr pos
+    done
+  in
+  let expect c =
+    skip_ws ();
+    if peek () <> c then fail () else incr pos
+  in
+  let parse_string () =
+    skip_ws ();
+    if peek () <> '"' then fail ();
+    incr pos;
+    let buf = Buffer.create 16 in
+    let rec go () =
+      if !pos >= len then fail ();
+      let c = bytes.[!pos] in
+      incr pos;
+      match c with
+      | '"' -> Buffer.contents buf
+      | '\\' ->
+          if !pos >= len then fail ();
+          let e = bytes.[!pos] in
+          incr pos;
+          (match e with
+           | '"' -> Buffer.add_char buf '"'
+           | '\\' -> Buffer.add_char buf '\\'
+           | '/' -> Buffer.add_char buf '/'
+           | 'b' -> Buffer.add_char buf '\b'
+           | 'f' -> Buffer.add_char buf '\012'
+           | 'n' -> Buffer.add_char buf '\n'
+           | 'r' -> Buffer.add_char buf '\r'
+           | 't' -> Buffer.add_char buf '\t'
+           | 'u' ->
+               if !pos + 4 > len then fail ();
+               let hex = String.sub bytes !pos 4 in
+               pos := !pos + 4;
+               let cp =
+                 try int_of_string ("0x" ^ hex) with _ -> fail ()
+               in
+               (* Lone surrogates are invalid serde_json input. *)
+               if cp >= 0xd800 && cp <= 0xdfff then fail ();
+               Buffer.add_utf_8_uchar buf (Uchar.of_int cp)
+           | _ -> fail ());
+          go ()
+      | c when Char.code c < 0x20 -> fail ()
+      | c ->
+          Buffer.add_char buf c;
+          go ()
+    in
+    go ()
+  in
+  try
+    expect '{';
+    skip_ws ();
+    let entries =
+      if peek () = '}' then begin
+        incr pos;
+        []
+      end
+      else
+        let rec items acc =
+          let key = parse_string () in
+          expect ':';
+          let value = parse_string () in
+          skip_ws ();
+          match peek () with
+          | ',' ->
+              incr pos;
+              items ((key, value) :: acc)
+          | '}' ->
+              incr pos;
+              List.rev ((key, value) :: acc)
+          | _ -> fail ()
+        in
+        items []
+    in
+    skip_ws ();
+    if !pos <> len then fail ();
+    Ok entries
+  with Failure msg -> Error msg
+
+let credential_env_read ~proxy_env_keys fd =
+  let descr : Unix.file_descr = Obj.magic fd in
+  try
+    let size = (Unix.fstat descr).Unix.st_size in
+    if size > credential_env_max_bytes then
+      Error "protected command environment exceeds limit"
+    else
+      let bytes = Bytes.create size in
+      let saved = Unix.lseek descr 0 Unix.SEEK_CUR in
+      ignore (Unix.lseek descr 0 Unix.SEEK_SET);
+      let rec fill offset =
+        if offset < size then
+          let n = Unix.read descr bytes offset (size - offset) in
+          if n = 0 then raise End_of_file else fill (offset + n)
+      in
+      fill 0;
+      ignore (Unix.lseek descr saved Unix.SEEK_SET);
+      match credential_env_parse_json_map (Bytes.to_string bytes) with
+      | Error _ as e -> e
+      | Ok entries -> credential_env_validate_entries ~proxy_env_keys entries
+  with
+  | End_of_file -> Error "failed to fill whole buffer"
+  | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
 
 let credential_env_check_size len =
   if len > credential_env_max_bytes then

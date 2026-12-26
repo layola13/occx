@@ -892,13 +892,13 @@ let negative_probes =
            size = 1; ctime = 0; ctime_nsec = 0; ino }
        in
        inner_exe_inherited_decision ~fd:9
-         ~fd_path_identity:(Some (identity 1))
-         ~exe_identity:(Some (identity 2))
+         ~fd_path_identity:(Some (identity 1L))
+         ~exe_identity:(Some (identity 2L))
          [ "bwrap"; "--"; "cmd" ]
        = Ok ([ "bwrap"; "--"; "cmd" ], false)
        && inner_exe_inherited_decision ~fd:9
-            ~fd_path_identity:(Some (identity 1))
-            ~exe_identity:(Some (identity 1))
+            ~fd_path_identity:(Some (identity 1L))
+            ~exe_identity:(Some (identity 1L))
             [ "bwrap"; "--"; "cmd" ]
           |> (function Ok (_, true) -> true | _ -> false));
     probe "inner exe missing separator refused"
@@ -935,7 +935,7 @@ let negative_probes =
        let dummy =
          { Hm.dev_major = -1; dev_minor = -1; rdev_major = 0;
            rdev_minor = 0; kind = 'f'; nlink = 1; mode = 0o100600;
-           size = 1; ctime = 0; ctime_nsec = 0; ino = -1 }
+           size = 1; ctime = 0; ctime_nsec = 0; ino = -1L }
        in
        let accepted =
          Hm.credential_masked_valid ~masked_fd:fd

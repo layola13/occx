@@ -5999,7 +5999,134 @@ let run_suite scratch =
                 "open('escape87','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape87"));
-          detail = "read-only python unit87 write refused" } ]
+          detail = "read-only python unit87 write refused" };
+        { name = "wslg-alias-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "WSLG_ALIAS=.git sh -c 'printf bad > ${WSLG_ALIAS}/ut3'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut3"));
+          detail = "wslg alias env spelling into .git refused" };
+        { name = "listener-handoff-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "LISTENER_HANDOFF=.codex sh -c 'printf bad > ${LISTENER_HANDOFF}/ut3'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut3"));
+          detail = "listener handoff env spelling into .codex refused" };
+        { name = "credential-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "CREDENTIAL_ENV=.agents sh -c 'printf bad > ${CREDENTIAL_ENV}/ut3'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut3"));
+          detail = "credential env spelling into .agents refused" };
+        { name = "helper-mount-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HELPER_MOUNT=.aws sh -c 'printf bad > ${HELPER_MOUNT}/ut3'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut3"));
+          detail = "helper mount env spelling into .aws refused" };
+        { name = "relay-denied-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "RELAY_DENIED=.git sh -c 'printf bad > ${RELAY_DENIED}/ut3'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut3"));
+          detail = "relay denied env spelling into .git refused" };
+        { name = "wslg-mask-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut3")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut3"));
+          detail = "double-slash protected spelling refused" };
+        { name = "wslg-mask-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut3")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut3"));
+          detail = "dotdot protected spelling refused" };
+        { name = "lifecycle-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut3")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut3"));
+          detail = "symlink into .git refused ut3" };
+        { name = "credential-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut3")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut3"));
+          detail = "symlink to outside refused ut3" };
+        { name = "helper-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/helper-ut3")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/helper-ut3"));
+          detail = "helper writer into .git refused" };
+        { name = "relay-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/relay-ut3")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/relay-ut3"));
+          detail = "relay writer into .agents refused" };
+        { name = "node-ut3-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut3', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut3"));
+          detail = "node ut3 write into .codex refused" };
+        { name = "network-loopback-ut3-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut3" };
+        { name = "network-egress-ut3-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut3" };
+        { name = "read-only-ut3-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut3") <> 0
+            && not (file_exists (Filename.concat workspace "ut3"));
+          detail = "read-only ut3 write refused" };
+        { name = "read-only-python-ut3-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut3','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut3"));
+          detail = "read-only python ut3 write refused" } ]
 
     in
     Unix.close listener;
