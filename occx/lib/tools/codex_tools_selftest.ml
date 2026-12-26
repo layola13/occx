@@ -23287,6 +23287,276 @@ let () =
          | Ok _ -> false))
 
 
+module Body79 =
+  Codex_tools.Codex_body_let_conditional_some_method_call_semantics
+module Body79_core =
+  Codex_tools
+  .Codex_core_body_let_conditional_some_method_call_semantics
+module Body79_mcp =
+  Codex_tools
+  .Codex_mcp_body_let_conditional_some_method_call_semantics
+module Body79_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_let_conditional_some_method_call_semantics
+module Body79_tools =
+  Codex_tools
+  .Codex_tools_body_let_conditional_some_method_call_semantics
+
+let body79_all =
+  Body79_core.all_occurrences @ Body79_mcp.all_occurrences
+  @ Body79_rmcp.all_occurrences @ Body79_tools.all_occurrences
+
+let () =
+  check "body79 conditional some method call let bodied total 475"
+    (Body79_core.bodied_occurrences + Body79_mcp.bodied_occurrences
+     + Body79_rmcp.bodied_occurrences
+     + Body79_tools.bodied_occurrences = 475
+     && List.length body79_all = 475
+     && List.length Body79_core.all_occurrences = 122
+     && List.length Body79_mcp.all_occurrences = 72
+     && List.length Body79_rmcp.all_occurrences = 65
+     && List.length Body79_tools.all_occurrences = 216
+     && Body79.count_pattern_kind_agree body79_all = 475
+     && Body79.count_conditional_some_method_call body79_all = 475
+     && Body79.count_mutable body79_all = 3);
+  check "body79 pattern context terminator totals"
+    (Body79.count_pattern_kind "some-ident" body79_all = 472
+     && Body79.count_pattern_kind "some-mut-ident" body79_all = 3
+     && Body79.count_context "if-let" body79_all = 362
+     && Body79.count_context "let-chain" body79_all = 90
+     && Body79.count_context "while-let" body79_all = 23
+     && Body79.count_terminator "then-block" body79_all = 380
+     && Body79.count_terminator "chain-and" body79_all = 95);
+  check "body79 receiver turbofish totals"
+    (Body79.count_turbofish body79_all = 17
+     && Body79.count_receiver_kind "ident" body79_all = 283
+     && Body79.count_receiver_kind "field" body79_all = 109
+     && Body79.count_receiver_kind "call" body79_all = 79
+     && Body79.count_receiver_kind "index" body79_all = 2
+     && Body79.count_receiver_kind "await" body79_all = 2
+     && Body79.count_receiver_kind "other" body79_all = 0);
+  check "body79 argument leaf totals"
+    (Body79.count_argument_count 0 body79_all = 249
+     && Body79.count_argument_count 1 body79_all = 219
+     && Body79.count_argument_count 2 body79_all = 6
+     && Body79.count_argument_count 5 body79_all = 1
+     && Body79.count_leaf_name "as_ref" body79_all = 56
+     && Body79.count_leaf_name "get" body79_all = 41
+     && Body79.count_leaf_name "and_then" body79_all = 35
+     && Body79.count_leaf_name "get_mut" body79_all = 25
+     && Body79.count_leaf_name "remove" body79_all = 24);
+  check "body79 scan totals"
+    (Body79.count_test_source body79_all = 20
+     && Body79.count_single_line body79_all = 288
+     && Body79.count_binding_name "value" body79_all = 13
+     && Body79.count_binding_name "state" body79_all = 12
+     && Body79.count_binding_name "owner_call" body79_all = 10
+     && Body79.count_binding_name "cell" body79_all = 10
+     && Body79.count_closure_argument body79_all = 59
+     && List.fold_left
+          (fun acc o -> acc + Body79.question_count o)
+          0 body79_all
+        = 4
+     && List.fold_left
+          (fun acc o -> acc + Body79.await_count o)
+          0 body79_all
+        = 3);
+  check "body79 approval decision semantics"
+    (match
+       Body79.find ~source:"core/src/tools/network_approval.rs"
+         ~line:275 Body79_core.all_occurrences
+     with
+     | Some occ ->
+         Body79.pattern_kind occ = "some-ident"
+         && Body79.binding_name occ = "decision"
+         && Body79.leaf_name occ = "get"
+         && Body79.receiver_kind occ = "field"
+         && Body79.argument_count occ = 0
+         && occ.Body79.context = "if-let"
+         && not (Body79.is_test_source occ)
+         && Body79.run ~check:Body79.is_conditional_some_method_call
+              occ
+     | None -> false);
+  check "body79 pinned grant semantics"
+    (match
+       Body79.find ~source:"codex-mcp/src/ema_auth.rs" ~line:203
+         Body79_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body79.binding_name occ = "grant"
+         && Body79.leaf_name occ = "get"
+         && Body79.receiver_kind occ = "field"
+     | None -> false);
+  check "body79 environment sandbox semantics"
+    (match
+       Body79.find ~source:"codex-mcp/src/mcp/mod.rs" ~line:258
+         Body79_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body79.binding_name occ = "sandbox"
+         && Body79.leaf_name occ = "get"
+         && Body79.receiver_kind occ = "ident"
+         && Body79.argument_count occ = 1
+     | None -> false);
+  check "body79 ready environment semantics"
+    (match
+       Body79.find ~source:"codex-mcp/src/runtime.rs" ~line:1459
+         Body79_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body79.binding_name occ = "environment"
+         && Body79.leaf_name occ = "or_else"
+         && Body79.receiver_kind occ = "call"
+         && Body79.has_closure_argument occ
+     | None -> false);
+  check "body79 span totals"
+    (List.fold_left (fun acc o -> acc + Body79.span_lines o) 0 body79_all
+     = 890
+     && List.fold_left
+          (fun acc o -> max acc (Body79.span_lines o))
+          0 body79_all
+        = 55);
+  (* Negative probes: the conditional [Some] method-call
+     shape must actually constrain -- an [Ok]/[Err],
+     nested, tuple or discard pattern, a place
+     scrutinee, a plain or path callee, a macro callee,
+     a string-literal receiver, a top-level operator
+     in or around the scrutinee, an [.await] or [?]
+     tail, a statement [let Some(..) = ..;], a form
+     merely mentioned in a string and a let-else form
+     are not this family; the if-let, while-let,
+     let-chain, [mut], turbofish, field-receiver and
+     nested-[?] receiver shapes are.  A forbidden
+     shape slipping through as a value -- a defaulted
+     decision, a fabricated grant or sandbox, an
+     invented environment -- is the fail-open this
+     probe guards: [None] binds nothing and never
+     enters the guarded block. *)
+  check "body79 negative probe shape rejected"
+    (let probe pattern_kind context terminator text =
+       { Body79.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind; context; terminator; text }
+     in
+     let iflet text =
+       probe "some-ident" "if-let" "then-block" text
+     in
+     not
+       (Body79.is_conditional_some_method_call
+          (probe "other" "if-let" "then-block"
+             "let Ok(decision) = self.decision.get()"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (probe "other" "if-let" "then-block"
+                "let Err(error) = self.decision.get()"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (probe "other" "if-let" "then-block"
+                "let Some(Some(x)) = cache.get(key)"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (probe "other" "if-let" "then-block"
+                "let Some((a, b)) = cache.get(key)"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (probe "other" "if-let" "then-block"
+                "let Some(_) = cache.get(key)"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (iflet "let Some(decision) = decision"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (iflet "let Some(decision) = get_decision(cache)"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (iflet "let Some(decision) = Cache::get(cache, key)"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (iflet "let Some(x) = format!(\"{}\", cache)"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (iflet "let Some(x) = \"cache\".get(key)"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (iflet "let Some(x) = ready && cache.get(key)"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (iflet "let Some(x) = cache.get(key) == expected"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (iflet "let Some(x) = client.fetch(key).await"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (iflet "let Some(x) = cache.get(key)?"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (probe "some-ident" "after-semicolon" "semicolon"
+                "let Some(x) = cache.get(key);"))
+     && not
+          (Body79.is_conditional_some_method_call
+             (iflet "let Some(x) = \"cache.get(key)\""))
+     && not
+          (Body79.is_conditional_some_method_call
+             (probe "some-ident" "if-let" "then-block"
+                "let Some(x) = cache.get(key) else { return; }"))
+     && Body79.is_conditional_some_method_call
+          (iflet "let Some(decision) = self.decision.get()")
+     && Body79.is_conditional_some_method_call
+          (probe "some-ident" "while-let" "then-block"
+             "let Some(item) = queue.pop_front()")
+     && Body79.is_conditional_some_method_call
+          (probe "some-ident" "let-chain" "chain-and"
+             "let Some(grant) = self.local_grant.get()")
+     && Body79.is_conditional_some_method_call
+          (probe "some-mut-ident" "if-let" "then-block"
+             "let Some(mut entry) = map.get_mut(key)")
+     && Body79.is_conditional_some_method_call
+          (iflet "let Some(state) = scope.get_slot::<State>()")
+     && Body79.is_conditional_some_method_call
+          (iflet "let Some(x) = lookup(key)?.as_deref()")
+     && Body79.is_turbofish
+          (iflet "let Some(state) = scope.get_slot::<State>()")
+     && Body79.binding_name
+          (iflet "let Some(decision) = self.decision.get()")
+        = "decision"
+     && Body79.leaf_name
+          (iflet "let Some(decision) = self.decision.get()")
+        = "get"
+     && Body79.receiver_kind
+          (iflet "let Some(decision) = self.decision.get()")
+        = "field");
+  check "body79 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body79 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body79-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

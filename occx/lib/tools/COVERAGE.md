@@ -4,7 +4,8 @@ Equivalent-deduction recensus (2026-12-26, user
 decision): old occurrence series sealed unchanged
 (64,250 total; 40,974 remaining after round 74,
 40,521 after round 75, 40,065 after round 76,
-39,623 after round 77, 39,182 after round 78); new
+39,623 after round 77, 39,182 after round 78,
+38,707 after round 79); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -12,6 +13,190 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 79 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-78 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens and let families through the remaining
+method-call statement bindings of round 78, 39,182
+remaining); this round opens the conditional-let
+heads the statement partitions expressly excluded
+and bodies the first coherent family at the
+registered round size, the [Some]-pattern
+method-call conditional bindings
+[if let Some(<name>) = <receiver>.<method>(<args>)]
+with its [while let] and let-chain ([&& let])
+forms, 475 occurrences.  Only the binding head is
+bodied -- the text runs from [let] to the
+then-block [{] or the chain [&&] that follows the
+scrutinee, never the guarded block itself, whose
+inner occurrences stay in their own lens
+remainders, as do the [if] / [while] lens heads
+themselves.  The scrutinee method call evaluates
+first, in full; the name binds only when the call
+returns [Some], and only inside the guarded block
+(or the rest of the chain): a [None] -- no
+decision recorded yet, no grant pinned, no sandbox
+registered for the environment, no ready
+environment -- takes the else path, ends the
+[while] loop or short-circuits the chain, and can
+never leave a half-bound name, a default grant or
+a fabricated environment behind.  Masked census
+as in round 30 (string/comment/char-literal masked
+for detection, original text kept for verbatim
+excerpts; 636 files, reproducing round 30's [let]
+21,822, [if let] 1,036, [while let] 56 and
+[let mut] 2,851 exactly as census checks).  The
+conditional [Some(<ident>)] / [Some(mut <ident>)]
+heads occur 953 times (if-let, while-let and
+let-chain contexts); 478 are not this family: a
+place or reference scrutinee (336), a plain or
+path callee (81), an [.await] tail (29), a
+fallible [?] tail (17) and 15 heads already bodied
+inside an earlier conditional-initializer
+statement span on the same line, so this round
+bodies the remaining 475 and no occurrence is
+deducted twice (checked by source and line against
+every earlier let registry).  A nested, tuple,
+struct, discard, type-ascribed or [Ok]/[Err]
+pattern, a string-literal receiver (none occur), a
+top-level operator in or around the scrutinee and
+a statement [let Some(..) = ..;] are not this
+family; a turbofish outer call ([get::<T>()],
+[downcast_ref::<E>()], 17) is, the type argument
+being part of the one method resolution the
+receiver selects.  Contexts: if-let 362, let-chain
+90, while-let 23; terminators then-block 380,
+chain-and 95 (a chain head may itself end at the
+then-block).  Patterns: [Some(<ident>)] 472,
+[Some(mut <ident>)] 3.  Receiver kinds: ident 283,
+field 109, call 79, index 2, await 2.  Argument
+counts: zero 249, one 219, two 6, five 1.  Method
+leaves led by [as_ref] 56, [get] 41, [and_then]
+35, [get_mut] 25, [remove] 24, [strip_prefix] 24,
+[take] 19, [as_mut] 18; bound names led by
+[value] 13, [state] 12, [c] / [owner_call] /
+[cell] 10.  Test-file 20, production-file 455; 16
+of 18 crates carry any: core/tools 102, codex-mcp
+72, rmcp-client 65, shell-command 41, git-utils
+32, tools 25, code-mode-runtime 24,
+core/unified_exec 20, code-mode 19, ext/goal 18,
+code-mode-host 18, apply-patch 17,
+code-mode-protocol 13, execpolicy 3, file-watcher
+3, file-search 2, exec-server-protocol 1
+(file-system none).  288 single-line, spans total
+890 lines, longest 55.  This round bodies all 475
+semantic 1:1 (source, line, end_line,
+pattern_kind, context, terminator, head text
+verbatim with whitespace outside string literals
+collapsed and comments dropped, since collapsing
+would let a line comment swallow the following
+code; shared core
+codex_body_let_conditional_some_method_call_
+semantics.ml derives [pattern] / [binding_name] /
+[scrutinee_text], [pattern_kind] (agreeing with
+every registry field), [receiver_text] /
+[leaf_name] / [receiver_kind] / [argument_count] /
+[is_turbofish] / [is_conditional_some_method_call]
+/ [question_count] / [await_count] /
+[has_closure_argument] on the bodied text, with
+string literals (raw strings included) masked
+before any bracket scan so a parenthesis, comma or
+[?] inside a string cannot move a boundary; host
+effects via run's check callback):
+
+- codex_core_body_let_conditional_some_method_call_
+  semantics.ml: core 122 (core/tools 102,
+  core/unified_exec 20).
+
+- codex_mcp_body_let_conditional_some_method_call_
+  semantics.ml: codex-mcp 72.
+
+- codex_rmcp_client_body_let_conditional_some_
+  method_call_semantics.ml: rmcp-client 65.
+
+- codex_tools_body_let_conditional_some_method_
+  call_semantics.ml: remaining crates 216
+  (shell-command 41, git-utils 32, tools 25,
+  code-mode-runtime 24, code-mode 19, ext/goal 18,
+  code-mode-host 18, apply-patch 17,
+  code-mode-protocol 13, execpolicy 3,
+  file-watcher 3, file-search 2,
+  exec-server-protocol 1).
+
+Recount after this round: conditional [Some]
+method-call let heads absent 0 of 475; body
+primary-lens remaining 38,707 of 64,250 registered
+by lens (let 1,554, macro 11,181, if 4,867, match
+1,502, for-loop 1,233, while 117, loop 101, return
+0, break 0, continue 0, [?] 5,795, [.await] 6,995,
+async block 302, closure approx 5,012, unsafe
+block 48), plus the secondary expression lenses
+and the unpartitioned expression-statement layer
+from round 30.  Equivalent-deduction caliber,
+synced not re-censused: of the 475 heads, 53
+already lay inside earlier bodied spans and were
+already deducted there, so the true residual
+falls by at least the other 422 heads; the bodied
+head texts carry inner occurrences [let] 11, macro
+8, [if] 5, [match] 4, [?] 4, [.await] 3, [return]
+3 and [while] 1 beyond the heads, of which not
+already inside an earlier bodied span are [if] 4,
+[match] 4, inner [let] 3, macro 3, [?] 2,
+[.await] 2 and [while] 1 (19 in all, no assert
+macro among them); true residual therefore about
+17,289 (range about 17,259-17,631, the round 78
+range less the 441 newly deducted), with the
+assert 30-60, closure 168 and unclassified-bucket
+about-180 uncertainties still visible, never
+allocated away.  Note the macro remainder still
+contains the assert-family occurrences already
+bodied as test assertion steps in earlier rounds,
+not subtracted in the old caliber; likewise the
+inner occurrences inside these 475 head texts and
+the guarded blocks behind them stay in their own
+lens remainders there.  Sampled decisions (network
+approval decision [decision = self.decision.get()]
+in core/src/tools/network_approval.rs, returning a
+decision only once one is recorded, otherwise the
+waiter keeps waiting; pinned EMA grant [grant =
+self.local_grant.get()] in
+codex-mcp/src/ema_auth.rs, reused only when
+already pinned; environment sandbox [sandbox =
+environment_sandboxes.get(..)] in
+codex-mcp/src/mcp/mod.rs, granting environment
+permissions only for a registered sandbox, a
+non-local server without one being dropped, not
+defaulted; ready environment [environment =
+self.ready_environments.get(..).cloned()
+.or_else(..)] in codex-mcp/src/runtime.rs, binding
+only a ready or registered environment) match the
+bodied texts and fail closed; no production
+deviation found this round.  Negative probes
+added: an [Ok]/[Err], nested, tuple or discard
+pattern, a place scrutinee, a plain or path
+callee, a macro callee, a string-literal receiver,
+a top-level operator in or around the scrutinee,
+an [.await] or [?] tail, a statement
+[let Some(..) = ..;], a form merely mentioned in a
+string and a let-else form are rejected by
+[is_conditional_some_method_call], the if-let,
+while-let, let-chain, [mut], turbofish,
+field-receiver and nested-[?] receiver shapes are
+accepted, the production [policy_check] binds
+[Forbidden] for [rm -rf /some/important/folder]
+even under an allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error before
+the name is bound (sandbox/approval standing
+probes, resident in selftest).  ococ overlap:
+OCaml [match] on an [option] has no Rust
+receiver-resolution, borrow or let-chain
+short-circuit surface to reuse; registered only,
+no replacement.  Selftest +13 checks added (2,044
+total).
 
 Completeness deepening round 78 (2026-12-26, tools
 line): body-level surface opened in round 30
