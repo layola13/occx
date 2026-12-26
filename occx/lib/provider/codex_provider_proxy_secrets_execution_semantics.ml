@@ -919,40 +919,14 @@ let secrets_file_to_json file =
   SL.secrets_file_to_json
     { SL.version = file.file_version; secrets = file.file_secrets }
 
-(* Strict SecretsFile decode: version is a u8, secrets is a
-   string map; missing/ mistyped fields are deserialize
-   errors, duplicate map keys keep the last value (BTreeMap),
-   unknown top-level fields are ignored by serde. *)
+(* Strict SecretsFile decode delegates to the canonical
+   Codex_secrets_local decode (round 85: duplicated known
+   fields fail, "-0" version is zero, BTreeMap order). *)
 let secrets_file_of_json json =
-  match json with
-  | J.Obj fields -> (
-      let version =
-        match List.assoc_opt "version" fields with
-        | Some (J.Num raw) ->
-            let digits =
-              raw <> ""
-              && String.for_all (fun c -> c >= '0' && c <= '9') raw
-            in
-            if digits then
-              match int_of_string_opt raw with
-              | Some value when value <= 255 -> Some value
-              | _ -> None
-            else None
-        | _ -> None
-      in
-      match (version, List.assoc_opt "secrets" fields) with
-      | Some file_version, Some (J.Obj entries) ->
-          let rec collect acc = function
-            | [] -> Some (List.rev acc)
-            | (key, J.Str value) :: rest ->
-                collect ((key, value) :: List.remove_assoc key acc) rest
-            | _ -> None
-          in
-          Option.map
-            (fun file_secrets -> { file_version; file_secrets })
-            (collect [] entries)
-      | _ -> None)
-  | _ -> None
+  Option.map
+    (fun file ->
+      { file_version = file.SL.version; file_secrets = file.SL.secrets })
+    (SL.secrets_file_of_json json)
 
 let parse_canonical_key canonical_key =
   Option.map

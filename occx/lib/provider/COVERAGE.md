@@ -9833,3 +9833,53 @@ rather than the platform SystemTime edge (registered, not
 silently claimed). Overlap registered only: the census
 proxy/secrets copy of the github/exchange decodes; nothing
 replaced. ococ overlap unchanged.
+
+## Completeness deepening round 85: secrets file wire strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_secrets_file_wire_strictness_execution_semantics
+381) executes the secrets file wire serde strictness surface
+earlier rounds left fail-open — local.rs SecretsFile
+{ version: u8, secrets: BTreeMap<String, String> } through
+decrypt_file (version 0 upgraded to 1, above 1 the
+version_check arm), lib.rs SecretName/SecretScope Unicode
+trim gates, canonical_key and parse_canonical_key arities,
+plus the backend journey over crafted encrypted files
+(get/list scope filter/set-empty/set-get-delete). 124
+registry entries. Production deviations fixed in
+Codex_secrets_local: duplicated known fields resolved
+first-wins through List.assoc_opt, so a duplicated version
+1-then-2 or a duplicated secrets map hid the second
+spelling (now any duplicated known field, escaped spelling
+included, fails the decode); version read digits-only, so
+-0 failed instead of the version-0 upgrade arm and a
+leading-zero spelling passed (now Number::as_u64, -0 is
+zero, above 255 fails); decoded map entries kept insertion
+order instead of BTreeMap key order. SecretName/SecretScope
+in Codex_backend trimmed ASCII only, rejecting NBSP- or
+ideographic-space-wrapped names Rust trim accepts (now
+Codex_auth_modes.unicode_trim). The census proxy/secrets
+copy now delegates to the canonical decode so the two
+cannot drift. Upstream leniency preserved: unknown fields
+duplicated or not are ignored, duplicate map keys keep the
+last value, empty secret values and arbitrary map keys
+decode (only list parses canonical keys), version 0
+upgrades. DEMO web_search/default tool supply and the
+permissions bridge untouched. Missing remains 0: no
+registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider85 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r85
+(provider selftest target) passes; codex_provider_selftest
+727 ok lines, all self-checks passed (1 new: secrets file
+wire strictness decode/name/journey/copy; first run showed
+2 unrelated r33 failures from a full /tmp, green on rerun
+after clearing stale protocol scratch). Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; decode failure wording stays the local
+deserialize stage wording instead of the upstream serde
+error text (registered, not silently claimed). Overlap
+registered only: the census proxy/secrets copy of the
+SecretsFile decode, now delegating; nothing replaced.
+ococ overlap unchanged.

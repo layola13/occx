@@ -19012,6 +19012,22 @@ let () =
       | Ok _ -> false)
      && X.production_agrees () && X.registry_count = 145);
 
+  check "r85 secrets file wire strictness execution"
+    (let module X =
+       P.Codex_provider_secrets_file_wire_strictness_execution_semantics
+     in
+     let module SL = P.Codex_secrets_local in
+     let module J = P.Codex_json in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     (match
+        J.of_string "{\"version\":1,\"version\":2,\"secrets\":{}}"
+      with
+      | Ok json -> SL.secrets_file_of_json json = None
+      | Error _ -> false)
+     && X.production_agrees () && X.registry_count = 124);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

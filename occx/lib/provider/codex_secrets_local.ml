@@ -48,32 +48,46 @@ let secrets_file_to_json f =
     [ ("version", J.int f.version);
       ("secrets", J.obj (List.map (fun (k, v) -> (k, J.str v)) sorted)) ]
 
-(* Strict SecretsFile decode: version is a u8, secrets a
-   string map; missing/mistyped fields fail, duplicate map
-   keys keep the last value. *)
+(* Strict SecretsFile decode (serde derive): version is a u8
+   (Number::as_u64 spelling, "-0" is zero, <= 255), secrets a
+   BTreeMap<String, String>; missing/mistyped fields fail, a
+   duplicated known field (escaped spelling included) fails,
+   unknown fields duplicated or not are ignored, duplicate map
+   keys keep the last value and entries come out in BTreeMap
+   key order. *)
 let secrets_file_of_json j =
   match j with
   | J.Obj fields -> (
-      let version =
-        match List.assoc_opt "version" fields with
-        | Some (J.Num raw)
-          when raw <> ""
-               && String.for_all (fun c -> c >= '0' && c <= '9') raw -> (
-            match int_of_string_opt raw with
-            | Some value when value <= 255 -> Some value
-            | _ -> None)
-        | _ -> None
+      let count key =
+        List.length (List.filter (fun (k, _) -> k = key) fields)
       in
-      match (version, List.assoc_opt "secrets" fields) with
-      | Some version, Some (J.Obj entries) ->
-          let rec collect acc = function
-            | [] -> Some (List.rev acc)
-            | (k, J.Str s) :: rest ->
-                collect ((k, s) :: List.remove_assoc k acc) rest
-            | _ -> None
-          in
-          Option.map (fun secrets -> { version; secrets }) (collect [] entries)
-      | _ -> None)
+      if count "version" > 1 || count "secrets" > 1 then None
+      else
+        let version =
+          match List.assoc_opt "version" fields with
+          | Some value -> (
+              match J.as_u64 value with
+              | Some raw when Int64.unsigned_compare raw 255L <= 0 ->
+                  Some (Int64.to_int raw)
+              | _ -> None)
+          | None -> None
+        in
+        match (version, List.assoc_opt "secrets" fields) with
+        | Some version, Some (J.Obj entries) ->
+            let rec collect acc = function
+              | [] ->
+                  Some
+                    (List.sort
+                       (fun (a, _) (b, _) -> String.compare a b)
+                       acc)
+              | (k, J.Str s) :: rest ->
+                  collect ((k, s) :: List.remove_assoc k acc) rest
+              | _ -> None
+            in
+            Option.map
+              (fun secrets -> { version; secrets })
+              (collect [] entries)
+        | _ -> None)
   | _ -> None
 
 (* lib.rs compute_keyring_account / environment_id_from_cwd *)

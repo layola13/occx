@@ -331,7 +331,8 @@ let secrets_keyring_service = "codex"
 type secret_name = string
 
 let secret_name_create raw =
-  let trimmed = String.trim raw in
+  (* Rust str::trim is Unicode Pattern_White_Space, not ASCII. *)
+  let trimmed = Codex_auth_modes.unicode_trim raw in
   if trimmed = "" then Error "secret name must not be empty"
   else if
     not
@@ -345,7 +346,7 @@ let secret_name_create raw =
 type secret_scope = Global | Environment of string
 
 let secret_scope_environment env_id =
-  let trimmed = String.trim env_id in
+  let trimmed = Codex_auth_modes.unicode_trim env_id in
   if trimmed = "" then Error "environment id must not be empty"
   else Ok (Environment trimmed)
 
