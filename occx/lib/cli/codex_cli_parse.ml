@@ -215,6 +215,8 @@ module Live_test_helper_format_placeholder_surface =
   Codex_cli_live_test_helper_format_placeholder_surface
 module Live_test_helper_identifier_surface =
   Codex_cli_live_test_helper_identifier_surface
+module Live_test_helper_punctuation_surface =
+  Codex_cli_live_test_helper_punctuation_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

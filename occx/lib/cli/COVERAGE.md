@@ -10861,3 +10861,116 @@ surface); helper identifier data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.  New-write
 share: 100%.  Names, seats and counts only, no fixture
 values.
+
+## Completeness deepening round 78: live-test helper-body punctuation vocabulary spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; rounds
+20/22/24/26-77 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/reference,
+closure, aggregate, explicit-type, postfix-operator,
+named-entry, pattern, brace-block, bracket-group,
+string-escape, comment, trailing-comma, semicolon,
+colon, equals, pipe, ampersand, exclamation,
+angle-bracket, sigil, underscore, self/Self, mut,
+path-separator, dot, comma, paren-group, brace-group,
+keyword, arithmetic/residual-glyph, string-literal,
+format-placeholder and identifier-vocabulary surfaces,
+but no round registered the punctuation vocabulary
+itself: every earlier round entered only the glyphs
+its own taxonomy seated, so the distinct punctuation
+spellings a helper spells, their form classes and
+reuse counts were never one spine.  Deepened in
+codex_cli_live_test_helper_punctuation_surface
+(1,462 lines, typed form-class/domain variants, wired
+into codex_cli_parse and the cli selftest goldens;
+selftest 2,701 checks, 0 failures, dune build -j 2,
+isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/cli78).  Extractor validated
+against known totals let 588, if 196, else 88, await
+191, mut 123, self 57, Self 10, ? 580, == 126,
+semicolons 1,245, commas 1,631, :: 1,206 and the 79
+standalone underscores, all reproduced exactly;
+compound spellings are one token and the earlier
+single-glyph rounds reconcile by splitting them (dot
+2,548 = 2,533 + 2x5 .. + 3 ..=, pipe 317 = 251 +
+2x33 ||, exclamation 464 = 450 + 14 !=, angle 195 =
+67 < + 44 > + 2x12 >> + 1 <= + 5 >= + 54 =>).  The
+registered spine: 1,585 distinct-per-helper entries
+in all 141 helpers (even the two empty Drop helpers
+spell grouping and separator punctuation), 32 distinct
+spellings overall, 18,763 occurrences.  Async 743 in
+55 of 55, sync 842 in 86 of 86.  Domains integration
+1,063/95, exec 355/32, doctor 59/5, support 108/9;
+all 39 helper files carry entries; max 27 distinct
+spellings in daemon_startup, then 25 in
+worktree_start_and_fork.  The kind is the form class,
+the subject the spelling, the detail the previous
+significant token class at first occurrence, the
+first int the occurrence count, the second int the
+first-seat brace depth.  Grouping 530 in 141 (9,098
+occurrences; ( and ) in 140 each), Separator 417 in
+141 (5,711; . 2,533 in 132, single : only 302 in 33
+against :: Path_separator 1,206 in 125), Assignment
+114/625, Try 100/580, Bang 78/450, Ampersand 76/387,
+Pipe 27/251, Angle 38 in 17 (>> 12 in 5, the
+nested-generic close as one token), Comparison 26 in
+21 (<= once at brace depth 8 in daemon_startup),
+Logic 24 in 19, Fat_arrow 12 in 12, Arithmetic 12 in
+11, Range 5 in 5 (..= once), At_sign once.  Absent
+in every helper body: / % ^ ~ $ # ->, every compound
+assignment, shifts << <<= >>=, ... and the tick.
+Reuse: 440 entries occur once, 26 at least 100 times,
+widest ) x776 in worktree_start_and_fork.  First-seat
+depths 0/1/2/3/4/8 as 1,328/189/51/12/4/1.  Kinds
+per helper: 3 two, 10 three, 17 four, 30 five, 19
+six, 27 seven, 10 eight, 11 nine, 9 ten, 1 eleven, 2
+twelve, 1 thirteen, 1 fourteen.  Parameter
+differential probes added to
+codex_cli_sandbox_argument_probes (24 probes),
+oracle-probed against 0.164.0-alpha.9 (parse checks
+and parse errors before any execution, no inference):
+abbreviated long flag similar-argument tips (--mod,
+doctor --summar); short-equals -s= binds and changes
+value; --model missing/duplicate, --cd duplicate and
+-C missing wording; logout/update extra positional;
+features enable missing FEATURE and list extra; mcp
+add missing NAME plus command-group and mcp remove
+missing NAME; exec --output-schema/-o missing and
+--output-last-message duplicate; exec --ephemeral and
+--json duplicate; -p profile duplicate; --disable
+appends in order; fork --last+session and resume
+--all+--last bind; exec resume --last+session binds
+while exec fork --last is unexpected; review
+--title+--uncommitted binds; --remote-auth-token-env
+missing; help exec and alias e help, help bogus
+unrecognized; --ignore-rules root unexpected, exec
+binds and duplicates error; bypass-hook-trust
+duplicate and --approve-for-me conflicts with -s and
+-a (oracle --help short-circuits the conflict check,
+verified by re-probing without --help: conflict
+wording matches ours, no deviation);
+--include-non-interactive resume-only, fork and exec
+resume reject; delete --force duplicate, archive
+extra; queue --thread duplicate, login status and mcp
+list extra; --no-alt-screen root binds/duplicates,
+exec unexpected; -c/--enable/--add-dir missing-value
+wording; plugin remove missing selector, completion
+extra, debug models unknown flag.  No true production
+deviation found this round and no new version drift
+observed; the already-masked apply/cloud oracle-only
+subcommands were not re-probed.  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper punctuation data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Spellings, seats and counts
+only, no fixture values.

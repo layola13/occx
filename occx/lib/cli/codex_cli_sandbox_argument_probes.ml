@@ -2606,4 +2606,216 @@ let probes () =
       && is_error_with [ "features"; "list"; "--json" ]
            "error: unexpected argument '--json' found" );
 
+
+    (* round 78 parameter differential probes, oracle
+       0.164.0-alpha.9 parse checks *)
+    ( "abbreviated long flag similar tip wording",
+      is_error_with [ "--mod"; "gpt"; "hi" ]
+        "tip: a similar argument exists: '--model'"
+      && is_error_with [ "doctor"; "--summar" ]
+           "tip: a similar argument exists: '--summary'" );
+    ( "short equals sandbox binds and changes",
+      one [ "-s=read-only"; "hi" ] "sandbox_mode"
+      = Some "read-only"
+      && one [ "-s=workspace-write"; "hi" ] "sandbox_mode"
+         = Some "workspace-write" );
+    ( "model missing value and duplicate wording",
+      is_error_with [ "--model" ]
+        "error: a value is required for '--model <MODEL>' \
+         but none was supplied"
+      && is_error_with [ "-m"; "a"; "-m"; "b"; "hi" ]
+           "error: the argument '--model <MODEL>' cannot \
+            be used multiple times" );
+    ( "cd duplicate and short missing wording",
+      is_error_with
+        [ "--cd"; "/tmp"; "--cd"; "/var"; "hi" ]
+        "error: the argument '--cd <DIR>' cannot be used \
+         multiple times"
+      && is_error_with [ "-C" ]
+           "error: a value is required for '--cd <DIR>' \
+            but none was supplied" );
+    ( "logout update extra positional unexpected",
+      is_error_with [ "logout"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with [ "update"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "features enable disable missing feature wording",
+      is_error_with [ "features"; "enable" ] "<FEATURE>"
+      && is_error_with [ "features"; "list"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "mcp add missing name command group wording",
+      is_error_with [ "mcp"; "add" ] "<NAME>"
+      && is_error_with [ "mcp"; "add" ]
+           "<COMMAND|--url <URL>>"
+      && is_error_with [ "mcp"; "remove" ] "<NAME>" );
+    ( "exec output schema and last message missing dup",
+      is_error_with [ "exec"; "--output-schema" ]
+        "error: a value is required for '--output-schema \
+         <FILE>' but none was supplied"
+      && is_error_with [ "exec"; "-o" ]
+           "error: a value is required for \
+            '--output-last-message <FILE>' but none was \
+            supplied"
+      && is_error_with
+           [
+             "exec";
+             "--output-last-message";
+             "a";
+             "--output-last-message";
+             "b";
+             "hi";
+           ]
+           "error: the argument '--output-last-message \
+            <FILE>' cannot be used multiple times" );
+    ( "exec ephemeral json duplicate wording",
+      is_error_with
+        [ "exec"; "--ephemeral"; "--ephemeral"; "hi" ]
+        "error: the argument '--ephemeral' cannot be used \
+         multiple times"
+      && is_error_with [ "exec"; "--json"; "--json"; "hi" ]
+           "error: the argument '--json' cannot be used \
+            multiple times" );
+    ( "profile duplicate wording root",
+      is_error_with [ "-p"; "a"; "-p"; "b"; "hi" ]
+        "error: the argument '--profile \
+         <CONFIG_PROFILE_V2>' cannot be used multiple \
+         times" );
+    ( "disable appends multiple and changes",
+      all [ "--disable"; "x"; "--disable"; "y"; "hi" ]
+        "disable"
+      = [ "x"; "y" ]
+      && all [ "--disable"; "y"; "--disable"; "x"; "hi" ]
+           "disable"
+         = [ "y"; "x" ] );
+    ( "fork last session and resume all last bind",
+      flag [ "fork"; "--last"; "abc123" ] "last"
+      && pos [ "fork"; "--last"; "abc123" ] "session_id"
+         = Some "abc123"
+      && flag [ "resume"; "--all"; "--last" ] "all"
+      && flag [ "resume"; "--all"; "--last" ] "last" );
+    ( "exec resume last session binds fork last rejects",
+      flag [ "exec"; "resume"; "--last"; "abc123" ] "last"
+      && pos
+           [ "exec"; "resume"; "--last"; "abc123" ]
+           "session_id"
+         = Some "abc123"
+      && is_error_with [ "exec"; "fork"; "--last"; "abc" ]
+           "error: unexpected argument '--last' found" );
+    ( "review title uncommitted binds",
+      flag
+        [ "review"; "--title"; "t"; "--uncommitted" ]
+        "uncommitted"
+      && one
+           [ "review"; "--title"; "t"; "--uncommitted" ]
+           "commit_title"
+         = Some "t" );
+    ( "remote auth token env missing wording",
+      is_error_with [ "--remote-auth-token-env" ]
+        "error: a value is required for \
+         '--remote-auth-token-env <ENV_VAR>' but none was \
+         supplied" );
+    ( "help subcommand and alias e exec help",
+      help_contains [ "help"; "exec" ]
+        "Usage: codex exec [OPTIONS] [PROMPT]"
+      && help_contains [ "e"; "--help" ]
+           "Usage: codex exec [OPTIONS] [PROMPT]"
+      && is_error_with [ "help"; "bogus" ]
+           "error: unrecognized subcommand 'bogus'" );
+    ( "ignore rules root unexpected exec duplicate",
+      is_error_with [ "--ignore-rules"; "hi" ]
+        "error: unexpected argument '--ignore-rules' found"
+      && is_error_with
+           [
+             "exec";
+             "--ignore-rules";
+             "--ignore-rules";
+             "hi";
+           ]
+           "error: the argument '--ignore-rules' cannot be \
+            used multiple times"
+      && flag [ "exec"; "--ignore-rules"; "hi" ]
+           "ignore_rules" );
+    ( "bypass hook trust duplicate approve sandbox conflict",
+      is_error_with
+        [
+          "--dangerously-bypass-hook-trust";
+          "--dangerously-bypass-hook-trust";
+          "hi";
+        ]
+        "error: the argument \
+         '--dangerously-bypass-hook-trust' cannot be used \
+         multiple times"
+      && is_error_with
+           [ "--approve-for-me"; "-s"; "read-only"; "hi" ]
+           "error: the argument '--approve-for-me' cannot \
+            be used with '--sandbox <SANDBOX_MODE>'"
+      && is_error_with
+           [ "--approve-for-me"; "-a"; "never"; "hi" ]
+           "error: the argument '--approve-for-me' cannot \
+            be used with '--ask-for-approval \
+            <APPROVAL_POLICY>'" );
+    ( "include non interactive resume only fork rejects",
+      flag [ "resume"; "--include-non-interactive" ]
+        "include_non_interactive"
+      && is_error_with
+           [ "fork"; "--include-non-interactive" ]
+           "error: unexpected argument \
+            '--include-non-interactive' found"
+      && is_error_with
+           [ "exec"; "resume"; "--include-non-interactive" ]
+           "error: unexpected argument \
+            '--include-non-interactive' found" );
+    ( "delete force duplicate archive extra wording",
+      is_error_with [ "delete"; "--force"; "--force"; "abc" ]
+        "error: the argument '--force' cannot be used \
+         multiple times"
+      && is_error_with [ "archive"; "abc"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "queue thread duplicate login status extra wording",
+      is_error_with
+        [
+          "queue";
+          "--thread";
+          "a";
+          "--thread";
+          "b";
+          "--message";
+          "hi";
+        ]
+        "error: the argument '--thread <THREAD>' cannot \
+         be used multiple times"
+      && is_error_with [ "login"; "status"; "extra" ]
+           "error: unexpected argument 'extra' found"
+      && is_error_with [ "mcp"; "list"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "no alt screen duplicate root exec unexpected",
+      is_error_with
+        [ "--no-alt-screen"; "--no-alt-screen"; "hi" ]
+        "error: the argument '--no-alt-screen' cannot be \
+         used multiple times"
+      && is_error_with [ "exec"; "--no-alt-screen"; "hi" ]
+           "error: unexpected argument '--no-alt-screen' \
+            found"
+      && flag [ "--no-alt-screen"; "hi" ] "no_alt_screen" );
+    ( "config enable add dir missing value wording",
+      is_error_with [ "-c" ]
+        "error: a value is required for '--config \
+         <key=value>' but none was supplied"
+      && is_error_with [ "exec"; "-c" ]
+           "error: a value is required for '--config \
+            <key=value>' but none was supplied"
+      && is_error_with [ "--enable" ]
+           "error: a value is required for '--enable \
+            <FEATURE>' but none was supplied"
+      && is_error_with [ "--add-dir" ]
+           "error: a value is required for '--add-dir \
+            <DIR>' but none was supplied" );
+    ( "plugin remove missing and completion extra wording",
+      is_error_with [ "plugin"; "remove" ]
+        "<PLUGIN[@MARKETPLACE]>"
+      && is_error_with [ "completion"; "bash"; "extra" ]
+           "error: unexpected argument 'extra' found"
+      && is_error_with [ "debug"; "models"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+
   ]
