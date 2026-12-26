@@ -12698,3 +12698,64 @@ the exe under the same TMPDIR; full protocol selfcheck:
 1 binary-entry gate; first run 4,114 ok / 17 FAIL as
 above; runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 16 (protocol line, denominator 399
+unchanged; resumed after restart drain, in-flight probes
+salvaged and completed, not discarded): server-request
+approval envelope wire strictness cluster after the depth
+tail stayed at 0 named cases -- all ten
+server_request_definitions! variants (protocol/common.rs)
+with their params/response serde shapes: 0 upstream cases
+transcribed (these envelope arms have none of their own
+beyond the already-pinned common.rs surface), 32 checks in
+codex_server_request_approval_wire_strict_unit_depth_probes.ml
+(lion four-way: pure semantics 32, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+a forged file-change / command / legacy ReviewDecision
+string must never read as accept/approved, a malformed
+execpolicy or network-policy amendment must never widen
+what runs without a prompt, a forged permissions grant,
+dynamic-tool success, elicitation action, or user-input
+answer must never decode, and a non-UUID legacy
+conversationId (ThreadId) is not a routable approval.
+Real production gaps fixed in production bodies only: the
+envelope defined only five of the ten variants (file-change
+/ tool-user-input / permissions / dynamic-tool / apply-patch
+requests were unknown variants and their responses had no
+decision validation at all), command params were Pass_object
+and every other response normalized to empty specs, the
+elicitation flatten missed the url and openaiForm modes and
+read the form requestedSchema as an opaque Value, and
+present-field typing was unchecked throughout.  Now every
+variant carries its upstream shape (command/permissions
+delegate to the round-15 strict v2 codecs, elicitation to
+the typed MCP codecs: form requestedSchema is
+McpElicitationSchema, openai/form and openaiForm keep it an
+opaque Value; DynamicToolCallResult keeps exactly-one-field
+with error requiring success:false; unknown fields ignored,
+Option absent-or-null reads None, duplicate known fields
+error).  Inherited-probe corrections to upstream semantics,
+not weakened assertions: one malformed JSON literal (missing
+brace, fatal at module init), conversationId conv-1 ->
+UUID, DynamicToolCall namespace missing reads None
+(Option<String>), and the older envelope-negative pin that
+expected form requestedSchema null/{} to decode now expects
+the typed-schema error.  Wiring registry 5 points, every
+registered point has a caller, plus the
+server_request_approval_wire_strict_depth_gate sub-path
+re-exported from the binary protocol entry.  ococ overlap
+registered only; nothing reused.  Remaining: depth tail 0
+named cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.
+
+Selftest (unit-test round 16): TMPDIR=
+~/workspace/.tmp-cache/ut16-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut16-protocol-build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+4,167 ok, 0 FAIL, "all self-checks passed" (+36 over the
+4,131 pre-round total: 32 depth probes + 3 count pins +
+1 binary-entry gate; runs CPU/IO-starved by concurrent
+tracks).  Remaining primary body occurrences 0
+(unchanged).

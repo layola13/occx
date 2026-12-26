@@ -343,7 +343,7 @@ let checks =
     ( "server_request_params_forged_rejected",
       let params =
         [
-          ("conversationId", str "conv-1");
+          ("conversationId", str "67e55044-10b1-426f-9247-bb680e5fe0c8");
           ("callId", str "call-1");
           ("command", J.Array [ str "ls" ]);
           ("cwd", str "/tmp");
@@ -399,14 +399,19 @@ let checks =
           ("serverName", str "srv");
           ("mode", str "form");
           ("message", str "fill");
-          ("requestedSchema", obj []);
+          ( "requestedSchema",
+            obj
+              [ ("type", str "object"); ("properties", obj []) ] );
         ]
       in
       is_ok
         (C.make_server_request "McpServerElicitationRequest" (C.Integer_id 1)
            (Some (obj params)))
-      (* requestedSchema is a JsonValue: null is legitimate. *)
-      && is_ok
+      (* Form requestedSchema is the typed McpElicitationSchema:
+         null is an error (round 16 corrected this pin, which
+         encoded the old opaque-Value deviation; openai/form
+         keeps it an opaque Value). *)
+      && is_error
            (C.make_server_request "McpServerElicitationRequest" (C.Integer_id 1)
               (Some (obj (set_field params "requestedSchema" J.Null))))
       && is_error
@@ -490,7 +495,7 @@ let checks =
               (envelope "execCommandApproval" (num 1)
                  (obj
                     [
-                      ("conversationId", str "conv-1");
+                      ("conversationId", str "67e55044-10b1-426f-9247-bb680e5fe0c8");
                       ("callId", str "call-1");
                       ("command", J.Array [ str "ls" ]);
                       ("cwd", str "/tmp");

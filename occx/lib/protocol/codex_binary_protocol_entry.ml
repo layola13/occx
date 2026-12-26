@@ -2272,3 +2272,9 @@ let mcp_wire_strict_depth_gate_entry =
 let permission_approval_wire_strict_depth_gate_entry =
   Codex_permission_approval_wire_strict_unit_depth_probes
   .permission_approval_wire_strict_depth_gate
+
+(* Server-request approval wire-strict unit-depth gate
+   (unit-test round 16 wiring). *)
+let server_request_approval_wire_strict_depth_gate_entry =
+  Codex_server_request_approval_wire_strict_unit_depth_probes
+  .server_request_approval_wire_strict_depth_gate

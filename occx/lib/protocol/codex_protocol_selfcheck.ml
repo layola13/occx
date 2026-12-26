@@ -4425,6 +4425,37 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("unit transcription round16 server request approval wire strict depth: "
+         ^ name)
+        ok)
+    Codex_protocol.Codex_server_request_approval_wire_strict_unit_depth_probes
+    .checks;
+  check "unit transcription round16 transcribed case count"
+    (Codex_protocol.Codex_server_request_approval_wire_strict_unit_depth_probes
+     .transcribed_case_count
+     = 0);
+  check "unit transcription round16 blocked case count"
+    (Codex_protocol.Codex_server_request_approval_wire_strict_unit_depth_probes
+     .blocked_case_count
+     = 0);
+  check "unit transcription round16 check count"
+    (Codex_protocol.Codex_server_request_approval_wire_strict_unit_depth_probes
+     .check_count
+     = 32);
+  check "binary entry server request approval gate declines forged params"
+    (match
+       Entry.server_request_approval_wire_strict_depth_gate_entry
+         (J.Object
+            [ ("method", J.String "item/fileChange/requestApproval");
+              ("id", J.int 1);
+              ( "params",
+                J.Object [ ("threadId", J.int 1) ] ) ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry

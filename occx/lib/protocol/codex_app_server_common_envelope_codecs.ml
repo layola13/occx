@@ -42,6 +42,8 @@
    codex app-server common envelope surface; nothing reused. *)
 
 module J = Codex_json
+module W = Codex_app_server_v2_wire_codecs
+module Mcp_wire = Codex_app_server_v2_exec_policy_mcp_codecs
 
 let ( let* ) = Result.bind
 
@@ -383,14 +385,6 @@ let command_exec_specs =
 let elicitation_base_specs =
   [ req "threadId"; opt "turnId"; req "serverName"; opt "environmentId" ]
 
-let elicitation_variants =
-  [ ( "form",
-      [ opt "_meta"; req "message"; req_value "requestedSchema" ] );
-    ( "openai/form",
-      [ opt "_meta"; req "message"; req_value "requestedSchema" ] );
-    ( "openai/userVerification",
-      [ opt "_meta"; req "title"; req "description"; req "challenge" ] ) ]
-
 (* ---- ThreadId / ThreadSortKey ---- *)
 
 let thread_id_of_string text =
@@ -492,6 +486,7 @@ type params_kind =
   | Untagged_params of field_spec list list
   | Flatten_tagged_params of
       field_spec list * string * (string * field_spec list) list
+  | Custom_params of (J.t -> (J.t, string) result)
   | Pass_object
 
 type definition = {
@@ -701,28 +696,491 @@ let client_definitions =
       (Scope_fuzzy_session "sessionId")
       (Exp_reason "fuzzyFileSearch/sessionUpdate") ]
 
+(* ---- server-request payload codecs (unit-test round 16) ----
+   Upstream server_request_definitions! has ten variants; the
+   envelope previously defined five and left the approval
+   payloads untyped, so a forged decision / identity /
+   amendment decoded as a valid approval.  Every variant now
+   carries its upstream params/response serde shape: present
+   fields are type-checked, closed enums stay closed,
+   duplicate known fields error, unknown fields are ignored,
+   Option fields read missing-or-null as None.  Command and
+   permissions payloads delegate to the round-15 strict v2
+   wire codecs; elicitation delegates to the typed MCP wire
+   codecs (form requestedSchema is McpElicitationSchema,
+   openai/form and openaiForm keep it an opaque Value). *)
+
+let v_req_string json name =
+  match J.find name json with
+  | Some (J.String _) -> Ok ()
+  | None -> Error ("missing field `" ^ name ^ "`")
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected a string")
+
+let v_opt_string json name =
+  match J.find name json with
+  | None | Some J.Null | Some (J.String _) -> Ok ()
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected a string")
+
+let v_req_i64 json name =
+  match J.find name json with
+  | Some value -> (
+      match J.as_int64 value with
+      | Some _ -> Ok ()
+      | None -> Error ("invalid type for " ^ name ^ ", expected i64"))
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let v_opt_u64 json name =
+  match J.find name json with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Number text)
+    when String.length text > 0
+         && String.for_all (fun c -> c >= '0' && c <= '9') text
+         && (String.length text < 20
+             || (String.length text = 20
+                 && text <= "18446744073709551615")) ->
+      Ok ()
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected u64")
+
+let v_string_array value name =
+  match value with
+  | J.Array items
+    when List.for_all (fun item -> J.as_string item <> None) items ->
+      Ok ()
+  | _ ->
+      Error
+        ("invalid type for " ^ name ^ ", expected a sequence of strings")
+
+let v_enum json name variants =
+  match J.find name json with
+  | Some (J.String tag) when List.mem tag variants -> Ok ()
+  | Some (J.String other) -> Error ("unknown variant `" ^ other ^ "`")
+  | None -> Error ("missing field `" ^ name ^ "`")
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected a string")
+
+let replace_field json name value =
+  J.Object
+    (List.map
+       (fun (key, old) -> if key = name then (key, value) else (key, old))
+       (fields_of json))
+
+let map_result f items =
+  let rec go acc = function
+    | [] -> Ok (List.rev acc)
+    | item :: rest ->
+        let* mapped = f item in
+        go (mapped :: acc) rest
+  in
+  go [] items
+
+(* FileChangeRequestApproval (v2/item.rs). *)
+let file_change_params_of_json json =
+  let* normalized =
+    normalize_specs
+      [ req "threadId"; req "turnId"; req "itemId"; req "startedAtMs";
+        opt "reason"; opt "grantRoot" ]
+      json
+  in
+  let* () = v_req_string normalized "threadId" in
+  let* () = v_req_string normalized "turnId" in
+  let* () = v_req_string normalized "itemId" in
+  let* () = v_req_i64 normalized "startedAtMs" in
+  let* () = v_opt_string normalized "reason" in
+  let* () = v_opt_string normalized "grantRoot" in
+  Ok normalized
+
+let decision_response_of_json variants json =
+  let* normalized = normalize_specs [ req "decision" ] json in
+  let* () = v_enum normalized "decision" variants in
+  Ok normalized
+
+(* ToolRequestUserInput (v2/item.rs): the wire form reads
+   isBlocking as Option<bool> defaulting true and
+   autoResolutionMs as Option<u64>. *)
+let user_input_question_of_json json =
+  let* normalized =
+    normalize_specs
+      [ req "id"; req "header"; req "question"; bool_def "isOther";
+        bool_def "isSecret"; opt "options" ]
+      json
+  in
+  let* () = v_req_string normalized "id" in
+  let* () = v_req_string normalized "header" in
+  let* () = v_req_string normalized "question" in
+  match J.find "options" normalized with
+  | None | Some J.Null -> Ok normalized
+  | Some (J.Array options) ->
+      let* options =
+        map_result
+          (fun option ->
+            let* option =
+              normalize_specs [ req "label"; req "description" ] option
+            in
+            let* () = v_req_string option "label" in
+            let* () = v_req_string option "description" in
+            Ok option)
+          options
+      in
+      Ok (replace_field normalized "options" (J.Array options))
+  | Some _ -> Error "invalid type for options, expected a sequence"
+
+let tool_request_user_input_params_of_json json =
+  let* normalized =
+    normalize_specs
+      [ req "threadId"; req "turnId"; req "itemId"; req "questions";
+        opt "isBlocking"; opt "autoResolutionMs" ]
+      json
+  in
+  let* () = v_req_string normalized "threadId" in
+  let* () = v_req_string normalized "turnId" in
+  let* () = v_req_string normalized "itemId" in
+  let* () = v_opt_u64 normalized "autoResolutionMs" in
+  let* is_blocking =
+    match J.find "isBlocking" normalized with
+    | None | Some J.Null -> Ok true
+    | Some (J.Bool value) -> Ok value
+    | Some _ -> Error "invalid type for isBlocking, expected a boolean"
+  in
+  match J.find "questions" normalized with
+  | Some (J.Array questions) ->
+      let* questions = map_result user_input_question_of_json questions in
+      Ok
+        (replace_field
+           (replace_field normalized "questions" (J.Array questions))
+           "isBlocking" (J.Bool is_blocking))
+  | _ -> Error "invalid type for questions, expected a sequence"
+
+let tool_request_user_input_response_of_json json =
+  let* normalized = normalize_specs [ req "answers" ] json in
+  match J.find "answers" normalized with
+  | Some (J.Object answers) ->
+      let* answers =
+        map_result
+          (fun (question_id, answer) ->
+            let* answer = normalize_specs [ req "answers" ] answer in
+            match J.find "answers" answer with
+            | Some values ->
+                let* () = v_string_array values "answers" in
+                Ok (question_id, answer)
+            | None -> Error "missing field `answers`")
+          answers
+      in
+      Ok (replace_field normalized "answers" (J.Object answers))
+  | _ -> Error "invalid type for answers, expected a map"
+
+(* McpServerElicitationRequest: typed base fields plus the
+   flattened mode-tagged request. *)
+let elicitation_params_of_json json =
+  let* base = normalize_specs elicitation_base_specs json in
+  let* () = v_req_string base "threadId" in
+  let* () = v_opt_string base "turnId" in
+  let* () = v_req_string base "serverName" in
+  let* () = v_opt_string base "environmentId" in
+  let* request = Mcp_wire.elicitation_request_of_json json in
+  Ok (J.Object (fields_of base @ fields_of request))
+
+(* DynamicToolCall (v2/item.rs).  namespace is Option<String>:
+   missing-or-null reads None, as serde Option fields do. *)
+let dynamic_tool_call_params_of_json json =
+  let* normalized =
+    normalize_specs
+      [ opt_skip "supportedResultFormat"; req "threadId"; req "turnId";
+        req "callId"; opt "namespace"; req "tool"; req_value "arguments" ]
+      json
+  in
+  let* () =
+    match J.find "supportedResultFormat" normalized with
+    | None -> Ok ()
+    | Some _ -> v_enum normalized "supportedResultFormat" [ "structuredContent" ]
+  in
+  let* () = v_req_string normalized "threadId" in
+  let* () = v_req_string normalized "turnId" in
+  let* () = v_req_string normalized "callId" in
+  let* () = v_opt_string normalized "namespace" in
+  let* () = v_req_string normalized "tool" in
+  Ok normalized
+
+(* DynamicToolCallResult custom Deserialize: exactly one of
+   contentItems / structuredContent / errorMessage is present
+   (null counts as present), success is a required bool, and
+   an error result requires success:false. *)
+let dynamic_content_item_of_json json =
+  let* normalized =
+    normalize_tagged "type"
+      [ ("inputText", [ req "text" ]);
+        ("inputImage", [ req "imageUrl" ]);
+        ("inputAudio", [ req "audioUrl" ]) ]
+      json
+  in
+  let field =
+    match J.find "type" normalized with
+    | Some (J.String "inputText") -> "text"
+    | Some (J.String "inputImage") -> "imageUrl"
+    | _ -> "audioUrl"
+  in
+  let* () = v_req_string normalized field in
+  Ok normalized
+
+let dynamic_tool_call_result_of_json json =
+  match json with
+  | J.Object _ ->
+      let* () =
+        match
+          List.find_opt
+            (fun name -> count_field name json > 1)
+            [ "success"; "contentItems"; "structuredContent";
+              "errorMessage" ]
+        with
+        | Some name -> Error ("duplicate field `" ^ name ^ "`")
+        | None -> Ok ()
+      in
+      let* success =
+        match J.find "success" json with
+        | Some (J.Bool value) -> Ok value
+        | None -> Error "missing field `success`"
+        | Some _ -> Error "invalid type for success, expected a boolean"
+      in
+      let present =
+        List.filter_map
+          (fun name ->
+            Option.map (fun value -> (name, value)) (J.find name json))
+          [ "contentItems"; "structuredContent"; "errorMessage" ]
+      in
+      (match present with
+       | [ ("contentItems", J.Array items) ] ->
+           let* items = map_result dynamic_content_item_of_json items in
+           Ok
+             (J.Object
+                [ ("contentItems", J.Array items);
+                  ("success", J.Bool success) ])
+       | [ ("contentItems", _) ] ->
+           Error "invalid type for contentItems, expected a sequence"
+       | [ ("structuredContent", value) ] ->
+           Ok
+             (J.Object
+                [ ("structuredContent", value);
+                  ("success", J.Bool success) ])
+       | [ ("errorMessage", J.String message) ] ->
+           if success then
+             Error "a dynamic tool error requires success: false"
+           else
+             Ok
+               (J.Object
+                  [ ("errorMessage", J.String message);
+                    ("success", J.Bool false) ])
+       | [ ("errorMessage", _) ] ->
+           Error "invalid type for errorMessage, expected a string"
+       | _ ->
+           Error
+             "expected exactly one of contentItems, structuredContent \
+              or errorMessage")
+  | _ -> Error "invalid type, expected struct"
+
+(* ChatgptAuthTokensRefresh / AttestationGenerate. *)
+let chatgpt_auth_tokens_refresh_params_of_json json =
+  let* normalized =
+    normalize_specs [ req "reason"; opt "previousAccountId" ] json
+  in
+  let* () = v_enum normalized "reason" [ "unauthorized" ] in
+  let* () = v_opt_string normalized "previousAccountId" in
+  Ok normalized
+
+let chatgpt_auth_tokens_refresh_response_of_json json =
+  let* normalized =
+    normalize_specs
+      [ req "accessToken"; req "chatgptAccountId"; opt "chatgptPlanType" ]
+      json
+  in
+  let* () = v_req_string normalized "accessToken" in
+  let* () = v_req_string normalized "chatgptAccountId" in
+  let* () = v_opt_string normalized "chatgptPlanType" in
+  Ok normalized
+
+let attestation_generate_response_of_json json =
+  let* normalized = normalize_specs [ req "token" ] json in
+  let* () = v_req_string normalized "token" in
+  Ok normalized
+
+(* Legacy v1 ApplyPatchApproval / ExecCommandApproval.
+   conversationId is a ThreadId (UUID), fileChanges values are
+   the tag="type" snake_case FileChange, parsedCmd items are
+   the tag="type" snake_case ParsedCommand. *)
+let v_thread_id json name =
+  match J.find name json with
+  | Some (J.String text) -> (
+      match thread_id_of_string text with
+      | Ok _ -> Ok ()
+      | Error _ as error -> error)
+  | None -> Error ("missing field `" ^ name ^ "`")
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected a string")
+
+let file_change_of_json json =
+  let* normalized =
+    normalize_tagged "type"
+      [ ("add", [ req "content" ]);
+        ("delete", [ req "content" ]);
+        ("update", [ req "unified_diff"; opt "move_path" ]) ]
+      json
+  in
+  match J.find "type" normalized with
+  | Some (J.String "update") ->
+      let* () = v_req_string normalized "unified_diff" in
+      let* () = v_opt_string normalized "move_path" in
+      Ok normalized
+  | _ ->
+      let* () = v_req_string normalized "content" in
+      Ok normalized
+
+let apply_patch_approval_params_of_json json =
+  let* normalized =
+    normalize_specs
+      [ req "conversationId"; req "callId"; req "fileChanges";
+        opt "reason"; opt "grantRoot" ]
+      json
+  in
+  let* () = v_thread_id normalized "conversationId" in
+  let* () = v_req_string normalized "callId" in
+  let* () = v_opt_string normalized "reason" in
+  let* () = v_opt_string normalized "grantRoot" in
+  match J.find "fileChanges" normalized with
+  | Some (J.Object changes) ->
+      let* changes =
+        map_result
+          (fun (path, change) ->
+            let* change = file_change_of_json change in
+            Ok (path, change))
+          changes
+      in
+      Ok (replace_field normalized "fileChanges" (J.Object changes))
+  | _ -> Error "invalid type for fileChanges, expected a map"
+
+let parsed_command_of_json json =
+  let* normalized =
+    normalize_tagged "type"
+      [ ("read", [ req "cmd"; req "name"; req "path" ]);
+        ("list_files", [ req "cmd"; opt "path" ]);
+        ("search", [ req "cmd"; opt "query"; opt "path" ]);
+        ("unknown", [ req "cmd" ]) ]
+      json
+  in
+  let* () = v_req_string normalized "cmd" in
+  match J.find "type" normalized with
+  | Some (J.String "read") ->
+      let* () = v_req_string normalized "name" in
+      let* () = v_req_string normalized "path" in
+      Ok normalized
+  | Some (J.String "list_files") ->
+      let* () = v_opt_string normalized "path" in
+      Ok normalized
+  | Some (J.String "search") ->
+      let* () = v_opt_string normalized "query" in
+      let* () = v_opt_string normalized "path" in
+      Ok normalized
+  | _ -> Ok normalized
+
+let exec_command_approval_params_of_json json =
+  let* normalized =
+    normalize_specs
+      [ req "conversationId"; req "callId"; opt "approvalId";
+        req "command"; req "cwd"; opt "reason"; req "parsedCmd" ]
+      json
+  in
+  let* () = v_thread_id normalized "conversationId" in
+  let* () = v_req_string normalized "callId" in
+  let* () = v_opt_string normalized "approvalId" in
+  let* () =
+    match J.find "command" normalized with
+    | Some command -> v_string_array command "command"
+    | None -> Error "missing field `command`"
+  in
+  let* () = v_req_string normalized "cwd" in
+  let* () = v_opt_string normalized "reason" in
+  match J.find "parsedCmd" normalized with
+  | Some (J.Array items) ->
+      let* items = map_result parsed_command_of_json items in
+      Ok (replace_field normalized "parsedCmd" (J.Array items))
+  | _ -> Error "invalid type for parsedCmd, expected a sequence"
+
+(* ReviewDecision (protocol.rs): snake_case externally tagged;
+   a near-miss approval string is an unknown variant, never
+   an approval. *)
+let review_decision_of_json json =
+  match json with
+  | J.String
+      ("approved" | "approved_for_session"
+      | "approved_mcp_policy_amendment" | "timed_out" | "abort") ->
+      Ok json
+  | J.String other -> Error ("unknown variant `" ^ other ^ "`")
+  | J.Object [ ("denied", inner) ] ->
+      let* inner = normalize_specs [ req "rejection" ] inner in
+      let* () = v_req_string inner "rejection" in
+      Ok (J.Object [ ("denied", inner) ])
+  | J.Object [ ("approved_execpolicy_amendment", inner) ] ->
+      let* inner =
+        normalize_specs [ req "proposed_execpolicy_amendment" ] inner
+      in
+      let* () =
+        match J.find "proposed_execpolicy_amendment" inner with
+        | Some amendment ->
+            v_string_array amendment "proposed_execpolicy_amendment"
+        | None -> Error "missing field `proposed_execpolicy_amendment`"
+      in
+      Ok (J.Object [ ("approved_execpolicy_amendment", inner) ])
+  | J.Object [ ("network_policy_amendment", inner) ] ->
+      let* inner = normalize_specs [ req "network_policy_amendment" ] inner in
+      let* () =
+        match J.find "network_policy_amendment" inner with
+        | Some amendment -> W.validate_network_policy_amendment amendment
+        | None -> Error "missing field `network_policy_amendment`"
+      in
+      Ok (J.Object [ ("network_policy_amendment", inner) ])
+  | J.Object _ -> Error "unknown variant for review decision"
+  | _ -> Error "invalid type for review decision"
+
+let review_decision_response_of_json json =
+  let* normalized = normalize_specs [ req "decision" ] json in
+  match J.find "decision" normalized with
+  | Some decision ->
+      let* decision = review_decision_of_json decision in
+      Ok (replace_field normalized "decision" decision)
+  | None -> Error "missing field `decision`"
+
+let command_execution_approval_response_of_json json =
+  let* normalized = normalize_specs [ req "decision" ] json in
+  match J.find "decision" normalized with
+  | Some decision ->
+      let* () = W.validate_approval_decision decision in
+      Ok normalized
+  | None -> Error "missing field `decision`"
+
 let server_definitions =
   [ define "CommandExecutionRequestApproval"
-      "item/commandExecution/requestApproval" Pass_object Scope_none Exp_none;
-    define "McpServerElicitationRequest" "mcpServer/elicitation/request"
-      (Flatten_tagged_params
-         (elicitation_base_specs, "mode", elicitation_variants))
+      "item/commandExecution/requestApproval"
+      (Custom_params W.command_execution_request_approval_params_of_json)
       Scope_none Exp_none;
-    define "ChatgptAuthTokensRefresh" "account/chatgptAuthTokens/refresh"
-      (Object_specs [ req "reason"; opt "previousAccountId" ]) Scope_none
+    define "FileChangeRequestApproval" "item/fileChange/requestApproval"
+      (Custom_params file_change_params_of_json) Scope_none Exp_none;
+    define "ToolRequestUserInput" "item/tool/requestUserInput"
+      (Custom_params tool_request_user_input_params_of_json) Scope_none
       Exp_none;
+    define "McpServerElicitationRequest" "mcpServer/elicitation/request"
+      (Custom_params elicitation_params_of_json) Scope_none Exp_none;
+    define "PermissionsRequestApproval"
+      "item/permissions/requestApproval"
+      (Custom_params W.permissions_request_approval_params_of_json)
+      Scope_none Exp_none;
+    define "DynamicToolCall" "item/tool/call"
+      (Custom_params dynamic_tool_call_params_of_json) Scope_none Exp_none;
+    define "ChatgptAuthTokensRefresh" "account/chatgptAuthTokens/refresh"
+      (Custom_params chatgpt_auth_tokens_refresh_params_of_json)
+      Scope_none Exp_none;
     define "AttestationGenerate" "attestation/generate" (Object_specs [])
       Scope_none Exp_none;
+    define "ApplyPatchApproval" "applyPatchApproval"
+      (Custom_params apply_patch_approval_params_of_json) Scope_none
+      Exp_none;
     define "ExecCommandApproval" "execCommandApproval"
-      (Object_specs
-         [ req "conversationId";
-           req "callId";
-           opt "approvalId";
-           req "command";
-           req "cwd";
-           opt "reason";
-           req "parsedCmd" ])
-      Scope_none Exp_none ]
+      (Custom_params exec_command_approval_params_of_json) Scope_none
+      Exp_none ]
 
 let notification_definitions =
   [ define "ThreadStatusChanged" "thread/status/changed"
@@ -802,6 +1260,10 @@ let normalize_params kind params =
   | Flatten_tagged_params _, None -> Error "missing field `params`"
   | Flatten_tagged_params (base, tag, variants), Some json ->
       let* normalized = normalize_flatten_tagged base tag variants json in
+      Ok (Some normalized)
+  | Custom_params _, None -> Error "missing field `params`"
+  | Custom_params decode, Some json ->
+      let* normalized = decode json in
       Ok (Some normalized)
   | Pass_object, None -> Error "missing field `params`"
   | Pass_object, Some (J.Object _ as json) -> Ok (Some json)
@@ -1057,17 +1519,32 @@ type server_response = {
   srv_response : J.t;
 }
 
-let server_response_specs = function
-  | "CommandExecutionRequestApproval" -> [ req "decision" ]
-  | _ -> []
+let server_response_of_variant variant response =
+  match variant with
+  | "CommandExecutionRequestApproval" ->
+      command_execution_approval_response_of_json response
+  | "FileChangeRequestApproval" ->
+      decision_response_of_json
+        [ "accept"; "acceptForSession"; "decline"; "cancel" ]
+        response
+  | "ToolRequestUserInput" -> tool_request_user_input_response_of_json response
+  | "McpServerElicitationRequest" ->
+      Mcp_wire.elicitation_response_of_json response
+  | "PermissionsRequestApproval" ->
+      W.permissions_request_approval_response_of_json response
+  | "DynamicToolCall" -> dynamic_tool_call_result_of_json response
+  | "ChatgptAuthTokensRefresh" ->
+      chatgpt_auth_tokens_refresh_response_of_json response
+  | "AttestationGenerate" -> attestation_generate_response_of_json response
+  | "ApplyPatchApproval" | "ExecCommandApproval" ->
+      review_decision_response_of_json response
+  | _ -> Error ("unknown variant `" ^ variant ^ "`")
 
 let make_server_response variant id response =
   match find_definition server_definitions variant with
   | None -> Error ("unknown variant `" ^ variant ^ "`")
   | Some _ ->
-      let* normalized =
-        normalize_specs (server_response_specs variant) response
-      in
+      let* normalized = server_response_of_variant variant response in
       Ok { srv_variant = variant; srv_id = id; srv_response = normalized }
 
 let server_response_id response = response.srv_id
