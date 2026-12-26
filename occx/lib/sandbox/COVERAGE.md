@@ -10389,3 +10389,64 @@ Build: TMPDIR=~/workspace/.tmp-cache/ut13-sandbox dune build -j2
 --build-dir ~/workspace/.tmp-cache/ut13-sandbox-build selftest
 exe green; selftest 1070 checks all pass (1026 + 43 new + 1
 count), probes 767/767 blocked.  No push (integrator).
+
+Unit-test fourteenth round (2026-12-27, sandbox line): machine
+recount first -- windows-sandbox-rs 290 total, 85 absent by name
+(round-13 registry).  New
+codex_sandbox_unit_test_windows_setup_semantics.ml pins 36 of
+those 85 by name, the whole setup.rs cluster, semantic 1:1,
+real-run: lion A pure-semantic (loopback proxy URL common forms
+and non-loopback/zero-port rejection, proxy ports dedupe/sort
+incl. internal wire key, offline proxy settings online-ignore
+vs offline-capture, provisioning settings/listeners preserve
+all inherited ports incl. scheme classification, marker
+mismatch online-ignore vs offline drift exact wording,
+explicit proxy settings preference, elevated payload contains
+no caller ACL roots, deny-read payload preserves explicit
+spelling), B mockable IO (real temp dirs/files/threads:
+setup completion requires ready artifacts exact code/wording,
+identical setup requests share one in-flight run incl. shared
+error arm, report-helper-failure uses/ignores setup_error.json
+by clear outcome, setup refresh skips unmanaged profiles
+without invoking the helper, preserves workspace-scoped
+deny-read paths incl. glob snapshot, rejects root globs before
+expansion and invalid deny-read globs, setup exe lookup in
+package resource dir for bin exe, profile read roots
+exclusions/fallback, profile roots exclude sensitive children
+and ssh-config dependencies incl. symlink alias, expanded
+child spelling kept, expanded write roots still drop protected
+codex home, gather read roots includes helper bin, helper
+roots only create a legacy bin, registered payload preserves
+explicit bin read root, workspace write roots remain readable,
+build payload roots preserves helper/platform roots with read
+override and replaces full-read policy without platform
+defaults, effective write roots match payload filtering and
+use runtime workspace roots, payload deny-write merges
+explicit and protected children, full read keeps platform and
+explicit paths without granting the drive; host probes only
+for platform-default-root existence, USERPROFILE env arm and
+helper launch).  No production deviation found; first full
+run froze one transcription bug (ssh config visit read a
+directory where upstream read_to_string fails soft), fixed in
+the transcription, copied assertions untouched.  Remaining
+residual: sandboxing launch windows tilde 1 blocked platform,
+windows-sandbox-rs 49 absent by name blocked platform
+(ipc-framed 3, runner-client 5, helper-materialization 11,
+identity 4, logging 1, setup-provisioning 11, firewall 6,
+spawn-prep 8; pure subsets not fake-converted),
+platform_verified = false, plan-only 0; shell-command bash.rs
+23 / parse_command.rs 83 / powershell.rs 9 absent by name stay
+the tools line surface, registered not claimed.  Hook engine
+wiring, -P profile and approved-hosts transport stay
+registered residuals.  Negative interception probes expanded
+767 to 783 (windows-setup/setup-refresh/profile-roots/
+proxy-ports/helper-bin env spellings, double-slash/dotdot/
+symlink spellings, writers, node, loopback+egress network,
+read-only shell/python), all 783 blocked in this VM
+(proc-omitted variant); environment-unavailable stays an
+explicit skip, never a pass.  ococ overlap registered only:
+ococ has no windows sandbox.  Build:
+TMPDIR=~/workspace/.tmp-cache/ut14-sandbox dune build -j2
+--build-dir ~/workspace/.tmp-cache/ut14-sandbox-build selftest
+exe green; selftest 1107 checks all pass (1070 + 36 new + 1
+count), probes 783/783 blocked.  No push (integrator).

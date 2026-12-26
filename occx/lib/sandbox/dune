@@ -162,7 +162,8 @@
   codex_sandbox_unit_test_proxy_config_certs_semantics
   codex_sandbox_unit_test_proxy_builder_lifecycle_semantics
   codex_sandbox_unit_test_dangerous_command_semantics
-  codex_sandbox_unit_test_windows_allow_resolved_semantics)
+  codex_sandbox_unit_test_windows_allow_resolved_semantics
+  codex_sandbox_unit_test_windows_setup_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
