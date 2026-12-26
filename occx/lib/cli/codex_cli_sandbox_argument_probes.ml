@@ -3021,4 +3021,136 @@ let probes () =
       && help_contains [ "help"; "doctor" ]
            "Usage: codex doctor [OPTIONS]" );
 
+
+    (* round 81 parameter differential probes, oracle
+       0.164.0-alpha.9 parse errors/help only *)
+    ( "help resume and fork wording",
+      help_contains [ "help"; "resume" ]
+        "Usage: codex resume [OPTIONS] [SESSION_ID] \
+         [PROMPT]"
+      && help_contains [ "help"; "fork" ]
+           "Usage: codex fork [OPTIONS] [SESSION_ID] \
+            [PROMPT]" );
+    ( "help review and completion wording",
+      help_contains [ "help"; "review" ]
+        "Usage: codex review [OPTIONS] [PROMPT]"
+      && help_contains [ "help"; "completion" ]
+           "Usage: codex completion [OPTIONS] [SHELL]" );
+    ( "help sandbox and queue wording",
+      help_contains [ "help"; "sandbox" ]
+        "Usage: codex sandbox [OPTIONS] [COMMAND]... \
+         [COMMAND]"
+      && help_contains [ "help"; "queue" ]
+           "Usage: codex queue [OPTIONS] --thread \
+            <THREAD> --message <TEXT>" );
+    ( "help archive and delete wording",
+      help_contains [ "help"; "archive" ]
+        "Usage: codex archive [OPTIONS] <SESSION>"
+      && help_contains [ "help"; "delete" ]
+           "Usage: codex delete [OPTIONS] <SESSION>" );
+    ( "help login and update wording",
+      help_contains [ "help"; "login" ]
+        "Usage: codex login [OPTIONS] [COMMAND]"
+      && help_contains [ "help"; "update" ]
+           "Usage: codex update [OPTIONS]" );
+    ( "help features and debug wording",
+      help_contains [ "help"; "features" ]
+        "Usage: codex features [OPTIONS] <COMMAND>"
+      && help_contains [ "help"; "debug" ]
+           "Usage: codex debug [OPTIONS] <COMMAND>" );
+    ( "mcp get extra and login missing wording",
+      is_error_with [ "mcp"; "get"; "a"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with [ "mcp"; "login" ] "<NAME>" );
+    ( "plugin marketplace add missing and list extra \
+       wording",
+      is_error_with [ "plugin"; "marketplace"; "add" ]
+        "<SOURCE>"
+      && is_error_with
+           [ "plugin"; "marketplace"; "list"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "plugin add extra wording",
+      is_error_with [ "plugin"; "add"; "a"; "extra" ]
+        "error: unexpected argument 'extra' found" );
+    ( "exec resume and fork bogus wording",
+      is_error_with [ "exec"; "resume"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "exec"; "fork"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "queue thread and message missing wording",
+      is_error_with [ "queue"; "--thread" ]
+        "error: a value is required for '--thread \
+         <THREAD>' but none was supplied"
+      && is_error_with [ "queue"; "--message" ]
+           "error: a value is required for '--message \
+            <TEXT>' but none was supplied" );
+    ( "archive and delete bogus wording",
+      is_error_with [ "archive"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "delete"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "cd and config missing wording",
+      is_error_with [ "--cd" ]
+        "error: a value is required for '--cd <DIR>' \
+         but none was supplied"
+      && is_error_with [ "--config" ]
+           "error: a value is required for '--config \
+            <key=value>' but none was supplied" );
+    ( "disable and profile missing wording",
+      is_error_with [ "--disable" ]
+        "error: a value is required for '--disable \
+         <FEATURE>' but none was supplied"
+      && is_error_with [ "--profile" ]
+           "error: a value is required for '--profile \
+            <CONFIG_PROFILE_V2>' but none was supplied" );
+    ( "review uncommitted duplicate wording",
+      is_error_with
+        [ "review"; "--uncommitted"; "--uncommitted" ]
+        "error: the argument '--uncommitted' cannot be \
+         used multiple times" );
+    ( "resume and fork all duplicate wording",
+      is_error_with [ "resume"; "--all"; "--all" ]
+        "error: the argument '--all' cannot be used \
+         multiple times"
+      && is_error_with [ "fork"; "--all"; "--all" ]
+           "error: the argument '--all' cannot be used \
+            multiple times" );
+    ( "app server daemon and remote control start bogus \
+       wording",
+      is_error_with [ "app-server"; "daemon"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with
+           [ "remote-control"; "start"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "features list and debug bogus wording",
+      is_error_with [ "features"; "list"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "debug"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "sandbox cd and exec output last message missing \
+       wording",
+      is_error_with [ "sandbox"; "--cd" ]
+        "error: a value is required for '--cd <DIR>' \
+         but none was supplied"
+      && is_error_with [ "exec"; "--output-last-message" ]
+           "error: a value is required for \
+            '--output-last-message <FILE>' but none was \
+            supplied" );
+    ( "login device auth extra and doctor summary extra \
+       wording",
+      is_error_with [ "login"; "--device-auth"; "extra" ]
+        "error: unrecognized subcommand 'extra'"
+      && is_error_with [ "doctor"; "--summary"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "resume and fork third positional wording",
+      is_error_with
+        [ "resume"; "--last"; "extra1"; "extra2"; "extra3" ]
+        "error: unexpected argument 'extra3' found"
+      && is_error_with
+           [ "fork"; "--last"; "extra1"; "extra2"; "extra3" ]
+           "error: unexpected argument 'extra3' found" );
+    ( "mcp get bogus wording",
+      is_error_with [ "mcp"; "get"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+
   ]

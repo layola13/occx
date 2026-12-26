@@ -11183,3 +11183,90 @@ live-test surface); helper signature data is
 upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Names, types and counts only, no fixture values.
+
+## Completeness deepening round 81: live-test helper definition-context spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; rounds
+20/22/24/26-80 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand,
+exclamation, angle-bracket, sigil, underscore,
+self/Self, mut, path-separator, dot, comma,
+paren-group, brace-group, keyword,
+arithmetic/residual-glyph, string-literal,
+format-placeholder, identifier-vocabulary,
+punctuation-vocabulary, usage/reachability and
+signature surfaces, but where each helper is defined
+-- the enclosing item chain and the definition
+span/depth profile -- was never one spine (round 80
+kept the receiver form, which does not name the
+enclosing type, and no round kept the definition end
+line).  Deepened in
+codex_cli_live_test_helper_context_surface (1,177
+lines, typed slot/domain variants, wired into
+codex_cli_parse and the cli selftest goldens;
+selftest 2,793 checks, 0 failures, dune build -j 2,
+isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/cli81).  Row set and order
+equal the round-80 signature rows exactly (141
+helpers, 55 async).  The registered spine: 425
+entries -- Free_context 112, Impl_context 26,
+Trait_impl_context 3 (all Drop), Nested_fn_context
+2, Span_lines 141, Max_brace_depth 141; no helper
+is enclosed by a mod or a trait definition.  29
+helpers sit in an impl/trait-impl (13 async) against
+112 free (42 async); both nested helpers are Drop
+impls defined inside a test-case fn.  Nine enclosing
+types across 9 files: Fixture 7, TestDaemon and
+CloudManagedConfigFixture 5, RemoteMarketplaceFixture
+4, StopDaemon, RemoteExecFixture and Login 2,
+TerminalQueries and BlockedPipe 1.  Async 165
+entries, sync 260; domains integration 287/95,
+exec 96/32, support 27/9, doctor 15/5.  Definition
+spans total 4,967 lines (buckets 1-5:20, 6-10:27,
+11-20:46, 21-50:32, 51-100:11, over 100:5; widest
+worktree_start_and_fork 918, daemon_startup 736);
+signature one line in 109 helpers; max brace depth
+1 x79, 2 x27, 3 x14, 4 x16, 5 x1, 6 x2, 9 x1,
+10 x1; 55 blank lines inside definitions; entries
+per helper 139 three, 2 four.  Parameter
+differential probes added to
+codex_cli_sandbox_argument_probes (22 probes),
+oracle-probed against 0.164.0-alpha.9 (parse errors
+and help only, no inference): help resume/fork/
+review/completion/sandbox/queue/archive/delete/
+login/update/features/debug, mcp get extra and login
+missing, plugin marketplace add missing and list
+extra, plugin add extra, exec resume/fork bogus,
+queue --thread/--message missing, archive/delete
+bogus, --cd/--config/--disable/--profile missing,
+review --uncommitted duplicate, resume/fork --all
+duplicate, app-server daemon and remote-control
+start bogus, features list and debug bogus, sandbox
+--cd and exec --output-last-message missing, login
+--device-auth extra, doctor --summary extra,
+resume/fork third positional, mcp get bogus.  No
+true production deviation found and no new version
+drift observed (mcp logout extra and plugin
+marketplace upgrade are runtime paths, not parse
+surface, and were not pinned); the already-masked
+apply/cloud oracle-only subcommands were not
+re-probed.  Remaining untranscribed cli surface:
+none known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper context data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Names and line spans only, no fixture values.

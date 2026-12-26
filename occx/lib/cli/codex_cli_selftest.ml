@@ -3643,6 +3643,13 @@ let () =
     (Live_test_helper_signature_surface
      .live_helper_signature_goldens_check ());
   List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper context surface: " ^ name)
+        ok)
+    (Live_test_helper_context_surface
+     .live_helper_context_goldens_check ());
+  List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
