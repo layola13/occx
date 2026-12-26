@@ -1163,7 +1163,23 @@ let decode_mcp_server name raw =
         | v -> invalid_type (path @ [ "tools" ]) v "a map"
       in
       let* () =
-        check_entries_in_document_order entries (fun k v ->
+        (* RawMcpServerConfig is a serde struct: a duplicated known
+           field is duplicate-field before its second value decodes
+           (round 16 pin; provider/root already tracked this). *)
+        check_entries_in_document_order_dup path
+          [
+            "command"; "url"; "cwd"; "bearer_token_env_var";
+            "bearer_token"; "http_headers_helper"; "oauth_resource";
+            "name"; "environment_id"; "args"; "enabled_tools";
+            "disabled_tools"; "scopes"; "http_headers_helper_env_vars";
+            "enabled"; "required"; "supports_parallel_tool_calls"; "env";
+            "http_headers"; "env_http_headers"; "env_vars";
+            "startup_timeout_sec"; "tool_timeout_sec";
+            "startup_timeout_ms"; "default_tools_approval_mode"; "auth";
+            "startup_readiness"; "omit_tools_from";
+            "tool_input_schema_max_bytes"; "oauth"; "tools";
+          ]
+          entries (fun k v ->
             let one = T.Table [ (k, v) ] in
             match k with
             | "command" | "url" | "cwd" | "bearer_token_env_var"

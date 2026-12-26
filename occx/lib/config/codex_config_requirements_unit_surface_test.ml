@@ -3511,6 +3511,7 @@ let () =
              Typed.pattern = [ "rm" ];
              decision = "forbidden";
              justification = None;
+             canonical_matching = false;
            };
          ]
      && Typed.decode_exec_policy_toml
@@ -3567,6 +3568,7 @@ let () =
               Typed.pattern = [ "rm" ];
               decision = "forbidden";
               justification = None;
+              canonical_matching = false;
             };
           ]
         &&

@@ -1076,12 +1076,21 @@ type exec_prefix_rule = {
   pattern : string list;
   decision : string;
   justification : string option;
+  (* requirements_exec_policy.rs PrefixPattern.canonical_matching:
+     caseless token comparison.  Retained through conversion --
+     dropping it silently un-matches a forbidden rule written in
+     another case (round 16). *)
+  canonical_matching : bool;
 }
 
 (* RequirementsExecPolicyToml raw parse (requirements_exec_policy.rs):
    pattern tokens keep token/any_of alternatives unexpanded,
    canonical_matching defaults false, decision is the kebab-case
-   enum (allow/prompt/prompt-user/forbidden) or absent. *)
+   enum (allow/prompt/prompt-user/forbidden) or absent.  The
+   upstream structs carry no deny_unknown_fields, so unknown
+   fields are ignored; known fields are serde-struct fields, so
+   a duplicate is duplicate-field and an ill-typed value errors
+   instead of dropping to None/default (round 16). *)
 type exec_policy_pattern_token = {
   token : string option;
   any_of : string list option;
@@ -1094,6 +1103,162 @@ type exec_policy_prefix_rule_toml = {
   toml_justification : string option;
 }
 
+let exec_policy_decision_variants =
+  [ "allow"; "prompt"; "prompt-user"; "forbidden" ]
+
+(* First duplicated known field in document order, if any. *)
+let duplicate_known_field known entries =
+  let rec go seen = function
+    | [] -> None
+    | (k, _) :: rest ->
+        if List.mem k known && List.mem k seen then Some k
+        else go (if List.mem k known then k :: seen else seen) rest
+  in
+  go [] entries
+
+let decode_exec_pattern_token token =
+  match token with
+  | T.Table entries -> (
+      match duplicate_known_field [ "token"; "any_of" ] entries with
+      | Some k -> Error (Printf.sprintf "duplicate field `%s`" k)
+      | None -> (
+          let token_value =
+            match get "token" token with
+            | None -> Ok None
+            | Some (T.String s) -> Ok (Some s)
+            | Some v ->
+                Error
+                  (Printf.sprintf
+                     "invalid type: %s, expected a string for `token`"
+                     (T.unexpected v))
+          in
+          let any_of_value =
+            match get "any_of" token with
+            | None -> Ok None
+            | Some (T.Array options) ->
+                if
+                  List.for_all
+                    (function T.String _ -> true | _ -> false)
+                    options
+                then
+                  Ok
+                    (Some
+                       (List.filter_map string_of_value options))
+                else
+                  Error
+                    (Printf.sprintf
+                       "invalid type: %s, expected a string for \
+                        `any_of`"
+                       (T.unexpected
+                          (List.find
+                             (function T.String _ -> false | _ -> true)
+                             options)))
+            | Some v ->
+                Error
+                  (Printf.sprintf
+                     "invalid type: %s, expected a list for `any_of`"
+                     (T.unexpected v))
+          in
+          match (token_value, any_of_value) with
+          | Ok token, Ok any_of -> Ok { token; any_of }
+          | Error e, _ | _, Error e -> Error e))
+  | v ->
+      Error
+        (Printf.sprintf
+           "invalid type: %s, expected struct \
+            RequirementsExecPolicyPatternTokenToml"
+           (T.unexpected v))
+
+let decode_exec_prefix_rule_toml item =
+  match item with
+  | T.Table entries -> (
+      match
+        duplicate_known_field
+          [ "canonical_matching"; "pattern"; "decision"; "justification" ]
+          entries
+      with
+      | Some k -> Error (Printf.sprintf "duplicate field `%s`" k)
+      | None -> (
+          let canonical =
+            match get "canonical_matching" item with
+            | None -> Ok false
+            | Some (T.Boolean b) -> Ok b
+            | Some v ->
+                Error
+                  (Printf.sprintf
+                     "invalid type: %s, expected a boolean for \
+                      `canonical_matching`"
+                     (T.unexpected v))
+          in
+          let pattern =
+            match get "pattern" item with
+            | None -> Error "missing field `pattern`"
+            | Some (T.Array tokens) ->
+                let rec go acc = function
+                  | [] -> Ok (List.rev acc)
+                  | token :: rest -> (
+                      match decode_exec_pattern_token token with
+                      | Ok token -> go (token :: acc) rest
+                      | Error e -> Error e)
+                in
+                go [] tokens
+            | Some v ->
+                Error
+                  (Printf.sprintf
+                     "invalid type: %s, expected a list for `pattern`"
+                     (T.unexpected v))
+          in
+          let decision =
+            match get "decision" item with
+            | None -> Ok None
+            | Some (T.String decision)
+              when List.mem decision exec_policy_decision_variants ->
+                Ok (Some decision)
+            | Some (T.String other) ->
+                Error
+                  (Printf.sprintf
+                     "unknown variant `%s`, expected one of `allow`, \
+                      `prompt`, `prompt-user`, `forbidden`"
+                     other)
+            | Some v ->
+                Error
+                  (Printf.sprintf
+                     "invalid type: %s, expected a string for `decision`"
+                     (T.unexpected v))
+          in
+          let justification =
+            match get "justification" item with
+            | None -> Ok None
+            | Some (T.String s) -> Ok (Some s)
+            | Some v ->
+                Error
+                  (Printf.sprintf
+                     "invalid type: %s, expected a string for \
+                      `justification`"
+                     (T.unexpected v))
+          in
+          match (canonical, pattern, decision, justification) with
+          | Ok canonical_matching, Ok toml_pattern, Ok toml_decision,
+            Ok toml_justification ->
+              Ok
+                {
+                  canonical_matching;
+                  toml_pattern;
+                  toml_decision;
+                  toml_justification;
+                }
+          | Error e, _, _, _
+          | _, Error e, _, _
+          | _, _, Error e, _
+          | _, _, _, Error e ->
+              Error e))
+  | v ->
+      Error
+        (Printf.sprintf
+           "invalid type: %s, expected struct \
+            RequirementsExecPolicyPrefixRuleToml"
+           (T.unexpected v))
+
 let decode_exec_policy_toml raw =
   let rules =
     match get "rules" raw with Some rules -> rules | None -> raw
@@ -1103,64 +1268,126 @@ let decode_exec_policy_toml raw =
       let rec go acc = function
         | [] -> Ok (List.rev acc)
         | item :: rest -> (
-            let pattern =
-              match get "pattern" item with
-              | Some (T.Array tokens) ->
-                  Some
-                    (List.map
-                       (fun token ->
-                         {
-                           token =
-                             Option.bind (get "token" token) string_of_value;
-                           any_of =
-                             Option.bind (get "any_of" token)
-                               string_list_of_value;
-                         })
-                       tokens)
-              | _ -> None
-            in
-            let decision =
-              match get "decision" item with
-              | None -> Ok None
-              | Some (T.String decision)
-                when List.mem decision
-                       [ "allow"; "prompt"; "prompt-user"; "forbidden" ] ->
-                  Ok (Some decision)
-              | Some (T.String other) ->
-                  Error
-                    (Printf.sprintf
-                       "unknown variant `%s`, expected one of `allow`, \
-                        `prompt`, `prompt-user`, `forbidden`"
-                       other)
-              | Some v ->
-                  Error
-                    (Printf.sprintf
-                       "invalid type: %s, expected a string for `decision`"
-                       (T.unexpected v))
-            in
-            match (pattern, decision) with
-            | Some pattern, Ok decision ->
-                go
-                  ({
-                     canonical_matching =
-                       Option.value
-                         (Option.bind
-                            (get "canonical_matching" item)
-                            bool_of_value)
-                         ~default:false;
-                     toml_pattern = pattern;
-                     toml_decision = decision;
-                     toml_justification =
-                       Option.bind (get "justification" item)
-                         string_of_value;
-                   }
-                  :: acc)
-                  rest
-            | None, _ -> Error "missing field `pattern`"
-            | _, Error e -> Error e)
+            match decode_exec_prefix_rule_toml item with
+            | Ok rule -> go (rule :: acc) rest
+            | Error e -> Error e)
       in
       go [] items
   | _ -> Error "missing field `prefix_rules`"
+
+(* to_policy (requirements_exec_policy.rs): per rule, in order --
+   blank justification, empty pattern, invalid pattern token
+   (blank token / empty or blank any_of / both / neither), then
+   allow/missing decision.  Head any_of expands into one program
+   rule per alternative upstream; tail alternatives stay Alts
+   there and expand cartesian here, which is decision-equivalent
+   for prefix matching. *)
+let exec_policy_to_rules ~fail toml_rules =
+  if toml_rules = [] then fail "rules prefix_rules cannot be empty"
+  else
+    let rec go index acc = function
+      | [] -> Ok (List.rev acc)
+      | rule :: rest -> (
+          match rule.toml_justification with
+          | Some justification when blank justification ->
+              fail
+                (Printf.sprintf
+                   "rules prefix_rule at index %d has an empty \
+                    justification"
+                   index)
+          | _ ->
+              if rule.toml_pattern = [] then
+                fail
+                  (Printf.sprintf
+                     "rules prefix_rule at index %d has an empty pattern"
+                     index)
+              else
+                let invalid_token =
+                  let rec scan token_index = function
+                    | [] -> None
+                    | token :: tokens -> (
+                        let reason =
+                          match (token.token, token.any_of) with
+                          | Some single, None ->
+                              if blank single then
+                                Some "token cannot be empty"
+                              else None
+                          | None, Some [] -> Some "any_of cannot be empty"
+                          | None, Some alternatives ->
+                              if List.exists blank alternatives then
+                                Some "any_of cannot include empty tokens"
+                              else None
+                          | Some _, Some _ ->
+                              Some "set either token or any_of, not both"
+                          | None, None -> Some "set either token or any_of"
+                        in
+                        match reason with
+                        | Some reason -> Some (token_index, reason)
+                        | None -> scan (token_index + 1) tokens)
+                  in
+                  scan 0 rule.toml_pattern
+                in
+                match invalid_token with
+                | Some (token_index, reason) ->
+                    fail
+                      (Printf.sprintf
+                         "rules prefix_rule at index %d has an invalid \
+                          pattern token at index %d: %s"
+                         index token_index reason)
+                | None -> (
+                    match rule.toml_decision with
+                    | Some "allow" ->
+                        fail
+                          (Printf.sprintf
+                             "rules prefix_rule at index %d has decision \
+                              'allow', which is not permitted in \
+                              requirements.toml: Codex merges these \
+                              rules with other config and uses the most \
+                              restrictive result (use 'prompt', \
+                              'prompt-user', or 'forbidden')"
+                             index)
+                    | None ->
+                        fail
+                          (Printf.sprintf
+                             "rules prefix_rule at index %d is missing a \
+                              decision"
+                             index)
+                    | Some decision ->
+                        let alternatives =
+                          List.map
+                            (fun token ->
+                              match (token.token, token.any_of) with
+                              | Some single, _ -> [ single ]
+                              | None, Some alternatives -> alternatives
+                              | None, None -> [])
+                            rule.toml_pattern
+                        in
+                        let patterns =
+                          List.fold_left
+                            (fun acc options ->
+                              List.concat_map
+                                (fun prefix ->
+                                  List.map
+                                    (fun option -> prefix @ [ option ])
+                                    options)
+                                acc)
+                            [ [] ] alternatives
+                        in
+                        let rules =
+                          List.map
+                            (fun pattern ->
+                              {
+                                pattern;
+                                decision;
+                                justification = rule.toml_justification;
+                                canonical_matching =
+                                  rule.canonical_matching;
+                              })
+                            patterns
+                        in
+                        go (index + 1) (List.rev_append rules acc) rest))
+    in
+    go 0 [] toml_rules
 
 let decode_exec_policy ~source raw =
   let fail reason =
@@ -1173,95 +1400,10 @@ let decode_exec_policy ~source raw =
   | Some rules -> (
       match get "prefix_rules" rules with
       | None -> Ok []
-      | Some (T.Array []) -> fail "rules prefix_rules cannot be empty"
-      | Some (T.Array items) ->
-          let rec go index acc = function
-            | [] -> Ok (List.rev acc)
-            | item :: rest -> (
-                let pattern : string list list =
-                  match get "pattern" item with
-                  | Some (T.Array tokens) ->
-                      List.map
-                        (fun token ->
-                          match get "token" token with
-                          | Some (T.String s) -> [ s ]
-                          | _ -> (
-                              match get "any_of" token with
-                              | Some (T.Array options) ->
-                                  List.filter_map
-                                    (function
-                                      | T.String s -> Some s | _ -> None)
-                                    options
-                              | _ -> []))
-                        tokens
-                  | _ -> []
-                in
-                if pattern = [] || List.exists (fun alts -> alts = []) pattern
-                then
-                  fail
-                    (Printf.sprintf
-                       "rules prefix_rule at index %d has an empty pattern"
-                       index)
-                else if
-                  match get "justification" item with
-                  | Some (T.String s) -> blank s
-                  | _ -> false
-                then
-                  fail
-                    (Printf.sprintf
-                       "rules prefix_rule at index %d has an empty justification"
-                       index)
-                else
-                  match get "decision" item with
-                  | None ->
-                      fail
-                        (Printf.sprintf
-                           "rules prefix_rule at index %d is missing a decision"
-                           index)
-                  | Some (T.String "allow") ->
-                      fail
-                        (Printf.sprintf
-                           "rules prefix_rule at index %d has decision \
-                        'allow', which is not permitted in \
-                        requirements.toml: Codex merges these rules with \
-                        other config and uses the most restrictive result \
-                        (use 'prompt', 'prompt-user', or 'forbidden')"
-                           index)
-                  | Some (T.String decision)
-                    when List.mem decision
-                           [ "prompt"; "prompt-user"; "forbidden" ] ->
-                      let expanded =
-                        match pattern with
-                        | [] -> []
-                        | head_options :: tail ->
-                            let tail_tokens =
-                              List.map
-                                (fun options ->
-                                  match options with
-                                  | [ single ] -> single
-                                  | _ -> String.concat "|" options)
-                                tail
-                            in
-                            List.map
-                              (fun head -> head :: tail_tokens)
-                              head_options
-                      in
-                      let rules =
-                        List.map
-                          (fun pattern ->
-                            {
-                              pattern;
-                              decision;
-                              justification =
-                                Option.bind (get "justification" item)
-                                  string_of_value;
-                            })
-                          expanded
-                      in
-                      go (index + 1) (List.rev_append rules acc) rest
-                  | Some _ -> fail "unknown decision in prefix rule")
-          in
-          go 0 [] items
+      | Some (T.Array _) -> (
+          match decode_exec_policy_toml raw with
+          | Ok toml_rules -> exec_policy_to_rules ~fail toml_rules
+          | Error reason -> fail reason)
       | Some v ->
           fail
             (Printf.sprintf
@@ -1326,9 +1468,16 @@ let rec redact_request_headers = function
 
 let requirements_toml_debug raw = T.to_string (redact_request_headers raw)
 
-(* Exec-policy evaluation over decoded prefix rules: a rule matches
-   when its pattern is a prefix of the command tokens; the longest
-   match wins, forbidden beats prompt on ties. *)
+(* Exec-policy evaluation over decoded prefix rules
+   (execpolicy-rules Policy::check / Evaluation::from_matches):
+   the decision is the MOST RESTRICTIVE matched decision
+   (allow < prompt < prompt-user < forbidden), never the
+   longest match -- a short forbidden rule beats a longer
+   prompt rule (round 16; longest-wins was fail-open).
+   canonical_matching rules compare tokens caselessly
+   (PrefixPattern::tokens_equal; Unicode lowercase here, NFD +
+   full case folding upstream).  matched_prefix is the command
+   tokens the rule matched, as upstream RuleMatch. *)
 type exec_policy_evaluation = {
   matched_decision : string;
   matched_prefix : string list;
@@ -1336,32 +1485,48 @@ type exec_policy_evaluation = {
 }
 
 let exec_policy_check rules tokens =
-  let is_prefix pattern =
+  let severity = function
+    | "forbidden" -> 3
+    | "prompt-user" -> 2
+    | "prompt" -> 1
+    | _ -> 0
+  in
+  let token_equal (rule : exec_prefix_rule) pattern_token token =
+    if rule.canonical_matching then
+      Codex_config_unicode.lowercase_string pattern_token
+      = Codex_config_unicode.lowercase_string token
+    else pattern_token = token
+  in
+  let matches (rule : exec_prefix_rule) =
     let rec go = function
       | [], _ -> true
       | _ :: _, [] -> false
-      | p :: ps, t :: ts -> p = t && go (ps, ts)
+      | p :: ps, t :: ts -> token_equal rule p t && go (ps, ts)
     in
-    go (pattern, tokens)
+    go (rule.pattern, tokens)
   in
-  let severity = function "forbidden" -> 2 | "prompt" -> 1 | _ -> 0 in
-  match List.filter (fun rule -> is_prefix rule.pattern) rules with
+  match List.filter matches rules with
   | [] -> None
   | first :: rest ->
       let best =
         List.fold_left
           (fun best rule ->
             if
-              List.length rule.pattern > List.length best.pattern
-              || (List.length rule.pattern = List.length best.pattern
-                 && severity rule.decision > severity best.decision)
+              severity rule.decision > severity best.decision
+              || (severity rule.decision = severity best.decision
+                 && List.length rule.pattern > List.length best.pattern)
             then rule
             else best)
           first rest
       in
+      let rec take n = function
+        | [] -> []
+        | _ when n <= 0 -> []
+        | x :: xs -> x :: take (n - 1) xs
+      in
       Some
         {
           matched_decision = best.decision;
-          matched_prefix = best.pattern;
+          matched_prefix = take (List.length best.pattern) tokens;
           matched_justification = best.justification;
         }

@@ -12567,3 +12567,72 @@ bootstrap/catalog/file execution bodies from this line;
 backend-client and cloud-client surfaces outside the
 config slice stay with their owning tracks and are not
 claimed here.
+
+## Unit-test transcription round 16: decode strictness / execpolicy loading (2026-12-27)
+
+Scope note: prior series stay as their own calibers.  This
+round opens the decode-strictness cluster on the config decode
+main paths (Ty.decode, decode_exec_policy): duplicate fields,
+unknown fields, path expansion, and execpolicy rules loading
+priority, transcribed in
+codex_config_decode_strictness_unit_surface_test.ml: 40/40
+registered, 40 checks executed, 0 failures.  Sources:
+requirements_exec_policy_tests (7 fns) + parse_pattern_token
+arms, policy_tests rules_are_appended_in_priority_order,
+layer_selection ignore_rules arm, strict_config unknown-field
+arms, absolute-path deserialize/join semantics, serde struct
+duplicate/unknown semantics.  Lion four-class: pure semantic
+(rule conversion, decision severity, duplicate/unknown
+handling, path expansion), mock IO (layer folders over
+in-memory entries, guard state), blocked sub-arms only (real
+.rules discovery / Starlark parsing in the execpolicy crate,
+real dirs::home_dir, Windows canonical-matching host arms;
+verdicts pinned here), implementation detail (tail any_of
+cartesian expansion representation, matched-prefix attribution
+among equal severity).  Negative probes resident, fail-open
+first: short forbidden beats longer prompt, canonical_matching
+never dropped, blank/both/neither pattern tokens never become
+live rules, allow never accepted from requirements, ill-typed
+rule fields error instead of dropping, duplicate known fields
+error instead of first/last-wins.
+
+Failure cluster frozen before fixing: 12/40 failed.  One root
+per cluster, fixed in production, no assertion weakened:
+(1) exec_policy_check was longest-match-wins, so a short
+forbidden rule lost to a longer prompt rule; upstream
+Evaluation::from_matches takes the most restrictive decision
+(allow < prompt < prompt-user < forbidden, prompt-user
+severity was also missing).  (2) decode_exec_policy dropped
+canonical_matching (caseless matching) in conversion, joined
+tail any_of alternatives into a literal "a|b" token that never
+matches, accepted blank tokens / blank or empty any_of /
+both-or-neither token forms, checked pattern before blank
+justification (upstream order reversed), silently dropped
+ill-typed justification/canonical_matching/token/any_of
+elements, first-won duplicate known fields, and reported an
+unknown decision with non-upstream wording; the typed surface
+now strict-decodes (duplicate/ill-typed/unknown-variant
+errors, unknown fields still ignored as upstream carries no
+deny_unknown_fields) and converts in upstream to_policy
+order with canonical_matching retained and tail alternatives
+expanded.  (3) decode_mcp_server used the non-duplicate
+document-order walk, so a duplicated known mcp field
+first-won; it now uses the duplicate-tracking walk like
+root/provider.  Existing requirements record literals gained
+canonical_matching = false (representation, not assertion
+change).
+
+ococ overlap registration (registration only, no linking):
+ococ has no codex config decode or execpolicy requirements
+surface.  Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir ut16-config-build): config line full
+runtest rc0, decode-strictness 40/40, requirements 160/160,
+upstream 147 (146 consistent / 1 drift), loader 92/92, misc
+135/135, cloud 59/59, model-provider 47/47, config_test 382.
+Remaining in this series: 0 unregistered; blocked sub-arms
+above.  Long tail, honestly: canonical matching folds via
+Unicode lowercase here vs NFD + full case folding upstream;
+root consumers do not yet call exec_policy_check from this
+line.
