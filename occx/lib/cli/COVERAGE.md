@@ -10080,3 +10080,136 @@ live-test surface); helper paren data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 72: live-test helper-body brace-group surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-71 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand,
+exclamation, angle-bracket, sigil, underscore,
+self/Self, mut, path-separator, dot, comma and
+paren-group surfaces, but no round registered every
+opening brace the 141 helper fns themselves spell
+in-body as one surface -- round 52 entered only the
+380 block braces and reconciled the other 107 in
+prose, bracket groups got round 53 and paren groups
+round 71, so the brace spine was the last delimiter
+layer without its own registry.  This round
+transcribes that surface 1:1 per helper, in body
+order, over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row, closure bodies included, attribute spans and
+the helper's own body brace excluded; fn census
+reconciles exactly 565 = 424 cases + 141 helpers,
+row set and order equal the round-20 Helper_fn set
+and the round-71 rows with async agreement; extractor
+validated against known totals ? 580, @ 1, 588 let,
+191 await, 10 Self, 196 if, 88 else, 1,245
+semicolons and 1,631 commas): 487 entries in 62
+helpers, the other 79 spelling no opening brace
+in-body.  Async-led: 35 of 55 async helpers carry
+389 entries against 27 of 86 sync carrying 98.
+Domains integration 408/39, exec 56/15, doctor 7/3,
+support 16/5; 39 files define helpers, 24 carry
+entries; max 131 in daemon_startup, then
+worktree_start_and_fork 112 -- the two hold 243 of
+the 487.  Deepened in
+codex_cli_live_test_helper_brace_surface (1,190
+lines, typed kind/domain variants, wired into
+codex_cli_parse + codex_cli_selftest; selftest total
+2,500 checks incl. 19 new goldens and 22 new
+parameter differential probes, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=~/workspace/
+.tmp-cache/cli72/tmp).  Goldens pin every kind,
+subject and shape, the exact round-20/round-71
+row-set and order equality and async agreement, the
+block subsequence against round 52 per helper,
+per-domain splits and depths.  Block seats 380 in
+53 reproduce round 52 term for term (If_block 193
+in 34, Else_block 41, For/Closure_block 25 each,
+Async_block 17, Arm_block 16, Match_block 15,
+Let_else_block 14, Loop_block 10, While_block 9,
+Macro_block 8, Plain_block 4, Unsafe_block 2, one
+Impl_block).  Non-block seats 107 in 30, the layer
+round 52 only reconciled: Json_object 76 in 16
+(fields:1 21, two empty, widest fields:12, depths
+0/1/2/3/4/7 as 22/23/18/7/5/1), Struct_literal 27
+in 16 (Self 6, TerminalSize 4, widest fields:11t),
+and exactly one each of Struct_pattern
+(SpawnedProcess fields:4), Insta_settings
+(keys:snapshot_path), Use_group (base64 items:2) and
+Nested_fn (drop).  64 distinct subjects, 84 distinct
+details.  Brace depth 0/1/2/3/4/5/6/7/8 as
+162/147/73/30/39/22/6/7/1.  Kinds per helper: 79
+none, 26 one, 12 two, 9 three, 10 four, 1 five, 1
+six, 1 seven, scenario helpers 14 and 15.  Recheck
+of rounds 52/71 against this extractor (registered,
+earlier rounds not rewritten): the 487 opening
+braces reconcile exactly as 380 block + 76 json + 27
+struct-literal + 1 struct-pattern + 1 insta settings
++ 1 use-group + 1 nested-fn, reproducing round 52's
+prose reconciliation term for term.  Extractor
+deviations found and fixed this round: a comparison
+against a capitalised variant and against a string
+literal first read as struct literals until a
+comparison guard was required, single-field shorthand
+structs first missed until end-of-interior was
+accepted as a field terminator, and the first ML
+emission broke hyphenated detail strings across lines
+until text wrapping was made hyphen-safe (caught by
+the round-52 subsequence golden).  The brace layer
+is the unregistered surface: 487 opening braces no
+round registered as one surface, in particular the
+107 non-block seats outside every block taxonomy.
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes, oracle-probed
+against 0.164.0-alpha.9 (help-tail parse checks,
+required-argument wording probed bare where parse
+fails before execution, no inference): mcp list
+--json toggle, mcp get name/--json bind and change
+with get/remove/logout required-NAME wording, mcp
+add name/--url bind and change with duplicate-url
+wording, --env appends in order with no-equals
+invalid-value wording, --oauth-client-registration
+binds/changes with bogus possible-values wording,
+--bearer-token-env-var without url/command required
+wording, mcp login --no-browser/--scopes delimiter
+bind and change, mcp bogus-subcommand wording;
+plugin list -m/--json/--available bind with
+--available-without---json required wording and
+duplicate-marketplace wording, plugin add selector/
+--marketplace/--json bind with remove required-
+selector wording, plugin marketplace add source/
+--ref/--sparse/--json and list/upgrade/remove bind
+with required-marketplace-name wording; debug
+models --bundled toggle, debug prompt-input prompt
+bind/change with bogus-subcommand wording;
+execpolicy check --rules appends, --pretty and
+command bind with missing-rules wording.  Version
+drift registered, not a defect: oracle 0.164.0-
+alpha.9 has a cloud subcommand (exec/status/list/
+apply/diff) that upstream source 52baeae and
+therefore occx do not have; no probe pins it.  No
+other production deviation found this round.
+Remaining untranscribed cli surface: none known;
+live replay of the 424 stays with the differential
+loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper brace data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.

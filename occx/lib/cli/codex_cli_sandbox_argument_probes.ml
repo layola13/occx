@@ -1431,4 +1431,204 @@ let probes () =
       pos [ "review"; "check it" ] "prompt" = Some "check it"
       && pos [ "review"; "check that" ] "prompt"
          <> pos [ "review"; "check it" ] "prompt" );
+    (* round 72: mcp/plugin/debug/execpolicy neighbours
+       differential -- changing each value must change the
+       binding; oracle-probed 0.164.0-alpha.9 with --help
+       tail (required-argument wording probed bare, parse
+       error before any execution), no inference.  Version
+       drift registered, not a defect: oracle has a cloud
+       subcommand (exec/status/list/apply/diff) that
+       upstream source 52baeae and therefore occx do not
+       have; no probe pins it. *)
+    ( "mcp list json toggles",
+      flag [ "mcp"; "list"; "--json" ] "json"
+      && not (flag [ "mcp"; "list" ] "json") );
+    ( "mcp get name and json bind and change",
+      pos [ "mcp"; "get"; "--json"; "srv-a" ] "name"
+      = Some "srv-a"
+      && pos [ "mcp"; "get"; "srv-b" ] "name"
+         <> pos [ "mcp"; "get"; "srv-a" ] "name"
+      && flag [ "mcp"; "get"; "--json"; "srv-a" ] "json"
+      && not (flag [ "mcp"; "get"; "srv-a" ] "json") );
+    ( "mcp get remove logout required name wording",
+      is_error_with [ "mcp"; "get" ]
+        "error: the following required arguments were not \
+         provided:\n  <NAME>"
+      && is_error_with [ "mcp"; "remove" ] "<NAME>"
+      && is_error_with [ "mcp"; "logout" ] "<NAME>" );
+    ( "mcp add name and url bind and change",
+      pos [ "mcp"; "add"; "srv-a"; "--url"; "https://a" ]
+        "name"
+      = Some "srv-a"
+      && one [ "mcp"; "add"; "srv-a"; "--url"; "https://a" ]
+           "url"
+         = Some "https://a"
+      && one [ "mcp"; "add"; "srv-a"; "--url"; "https://b" ]
+           "url"
+         <> one [ "mcp"; "add"; "srv-a"; "--url"; "https://a" ]
+              "url" );
+    ( "mcp add url duplicate wording",
+      is_error_with
+        [ "mcp"; "add"; "srv"; "--url"; "https://a"; "--url";
+          "https://b" ]
+        "error: the argument '--url <URL>' cannot be used \
+         multiple times" );
+    ( "mcp add env appends in order and changes",
+      all
+        [ "mcp"; "add"; "srv"; "--env"; "A=1"; "--env"; "B=2";
+          "--"; "echo"; "hi" ]
+        "env"
+      = [ "A=1"; "B=2" ]
+      && all
+           [ "mcp"; "add"; "srv"; "--env"; "A=9"; "--"; "echo" ]
+           "env"
+         <> all
+              [ "mcp"; "add"; "srv"; "--env"; "A=1"; "--";
+                "echo" ]
+              "env" );
+    ( "mcp add env without equals wording",
+      is_error_with
+        [ "mcp"; "add"; "srv"; "--env"; "NOEQUALS"; "--";
+          "echo" ]
+        "error: invalid value 'NOEQUALS' for '--env \
+         <KEY=VALUE>': environment entries must be in \
+         KEY=VALUE form" );
+    ( "mcp add oauth registration binds and changes",
+      one
+        [ "mcp"; "add"; "srv"; "--url"; "https://a";
+          "--oauth-client-registration"; "cimd" ]
+        "oauth_client_registration"
+      = Some "cimd"
+      && one
+           [ "mcp"; "add"; "srv"; "--url"; "https://a";
+             "--oauth-client-registration"; "dcr" ]
+           "oauth_client_registration"
+         <> one
+              [ "mcp"; "add"; "srv"; "--url"; "https://a";
+                "--oauth-client-registration"; "cimd" ]
+              "oauth_client_registration" );
+    ( "mcp add oauth registration bogus wording",
+      is_error_with
+        [ "mcp"; "add"; "srv"; "--url"; "https://a";
+          "--oauth-client-registration"; "bogus" ]
+        "error: invalid value 'bogus' for \
+         '--oauth-client-registration <AUTO|CIMD|DCR>'\n  \
+         [possible values: auto, cimd, dcr]" );
+    ( "mcp add bearer without url or command wording",
+      is_error_with
+        [ "mcp"; "add"; "srv"; "--bearer-token-env-var"; "TOK" ]
+        "error: the following required arguments were not \
+         provided:" );
+    ( "mcp login no-browser scopes bind and change",
+      flag [ "mcp"; "login"; "srv"; "--no-browser" ]
+        "no_browser"
+      && not (flag [ "mcp"; "login"; "srv" ] "no_browser")
+      && all [ "mcp"; "login"; "srv"; "--scopes"; "a,b" ]
+           "scopes"
+         = [ "a"; "b" ]
+      && all [ "mcp"; "login"; "srv"; "--scopes"; "a,c" ]
+           "scopes"
+         <> all [ "mcp"; "login"; "srv"; "--scopes"; "a,b" ]
+              "scopes" );
+    ( "mcp bogus subcommand wording",
+      is_error_with [ "mcp"; "bogus" ]
+        "error: unrecognized subcommand 'bogus'" );
+    ( "plugin list marketplace json available bind",
+      one
+        [ "plugin"; "list"; "-m"; "debug"; "--json";
+          "--available" ]
+        "marketplace_name"
+      = Some "debug"
+      && one [ "plugin"; "list"; "-m"; "other" ]
+           "marketplace_name"
+         <> one [ "plugin"; "list"; "-m"; "debug" ]
+              "marketplace_name"
+      && flag [ "plugin"; "list"; "--json"; "--available" ]
+           "available"
+      && not (flag [ "plugin"; "list"; "--json" ] "available") );
+    ( "plugin list available without json wording",
+      is_error_with [ "plugin"; "list"; "--available" ]
+        "error: the following required arguments were not \
+         provided:\n  --json" );
+    ( "plugin list marketplace duplicate wording",
+      is_error_with [ "plugin"; "list"; "-m"; "a"; "-m"; "b" ]
+        "error: the argument '--marketplace <MARKETPLACE>' \
+         cannot be used multiple times" );
+    ( "plugin add selector marketplace json bind",
+      pos [ "plugin"; "add"; "foo@bar"; "--json" ] "plugin"
+      = Some "foo@bar"
+      && pos [ "plugin"; "add"; "baz@bar" ] "plugin"
+         <> pos [ "plugin"; "add"; "foo@bar" ] "plugin"
+      && one
+           [ "plugin"; "add"; "--marketplace"; "debug"; "foo" ]
+           "marketplace_name"
+         = Some "debug"
+      && flag [ "plugin"; "add"; "foo@bar"; "--json" ] "json" );
+    ( "plugin remove required selector wording",
+      is_error_with [ "plugin"; "remove" ]
+        "error: the following required arguments were not \
+         provided:\n  <PLUGIN[@MARKETPLACE]>" );
+    ( "plugin marketplace add source ref sparse json bind",
+      pos
+        [ "plugin"; "marketplace"; "add"; "src-a"; "--ref";
+          "main"; "--sparse"; "a"; "--sparse"; "b"; "--json" ]
+        "source"
+      = Some "src-a"
+      && one
+           [ "plugin"; "marketplace"; "add"; "src-a"; "--ref";
+             "main" ]
+           "ref_name"
+         = Some "main"
+      && one
+           [ "plugin"; "marketplace"; "add"; "src-a"; "--ref";
+             "dev" ]
+           "ref_name"
+         <> one
+              [ "plugin"; "marketplace"; "add"; "src-a";
+                "--ref"; "main" ]
+              "ref_name"
+      && all
+           [ "plugin"; "marketplace"; "add"; "src-a";
+             "--sparse"; "a"; "--sparse"; "b" ]
+           "sparse_paths"
+         = [ "a"; "b" ] );
+    ( "plugin marketplace list upgrade remove bind",
+      flag [ "plugin"; "marketplace"; "list"; "--json" ] "json"
+      && pos
+           [ "plugin"; "marketplace"; "upgrade"; "name-a";
+             "--json" ]
+           "marketplace_name"
+         = Some "name-a"
+      && is_error_with [ "plugin"; "marketplace"; "remove" ]
+           "error: the following required arguments were not \
+            provided:\n  <MARKETPLACE_NAME>" );
+    ( "debug models bundled and prompt-input bind",
+      flag [ "debug"; "models"; "--bundled" ] "bundled"
+      && not (flag [ "debug"; "models" ] "bundled")
+      && pos [ "debug"; "prompt-input"; "hello" ] "prompt"
+         = Some "hello"
+      && pos [ "debug"; "prompt-input"; "bye" ] "prompt"
+         <> pos [ "debug"; "prompt-input"; "hello" ] "prompt"
+      && is_error_with [ "debug"; "bogus" ]
+           "error: unrecognized subcommand 'bogus'" );
+    ( "execpolicy check rules pretty command bind",
+      all
+        [ "execpolicy"; "check"; "--rules"; "a.rules";
+          "--rules"; "b.rules"; "--pretty"; "--"; "ls"; "-la" ]
+        "rules"
+      = [ "a.rules"; "b.rules" ]
+      && flag
+           [ "execpolicy"; "check"; "--rules"; "a.rules";
+             "--pretty"; "--"; "ls" ]
+           "pretty"
+      && pos
+           [ "execpolicy"; "check"; "--rules"; "a.rules"; "--";
+             "ls" ]
+           "command"
+         = Some "ls" );
+    ( "execpolicy check missing rules wording",
+      is_error_with [ "execpolicy"; "check"; "ls" ]
+        "error: the following required arguments were not \
+         provided:\n  --rules <PATH>" );
+
   ]
