@@ -222,3 +222,124 @@ let parse_terminal_title_items ids =
         | None -> None)
   in
   go [] ids
+
+(* StatusLineItem table (status_line_setup.rs, declaration
+   order, canonical id + legacy aliases).  Previously only
+   the title table existed; status-line ids had no parse
+   surface, so legacy aliases and title-only variants
+   (task-progress) could not resolve. *)
+type status_item = {
+  status_variant : string;
+  status_id : string;
+  status_aliases : string list;
+}
+
+let status_items =
+  [ { status_variant = "ModelName"; status_id = "model";
+      status_aliases = [ "model-name" ] };
+    { status_variant = "ModelWithReasoning";
+      status_id = "model-with-reasoning"; status_aliases = [] };
+    { status_variant = "Reasoning"; status_id = "reasoning";
+      status_aliases = [] };
+    { status_variant = "CurrentDir"; status_id = "current-dir";
+      status_aliases = [] };
+    { status_variant = "ProjectRoot"; status_id = "project-name";
+      status_aliases = [ "project"; "project-root" ] };
+    { status_variant = "Hostname"; status_id = "hostname";
+      status_aliases = [] };
+    { status_variant = "GitBranch"; status_id = "git-branch";
+      status_aliases = [] };
+    { status_variant = "PullRequestNumber";
+      status_id = "pull-request-number"; status_aliases = [] };
+    { status_variant = "BranchChanges";
+      status_id = "branch-changes"; status_aliases = [] };
+    { status_variant = "Status"; status_id = "run-state";
+      status_aliases = [ "status" ] };
+    { status_variant = "Permissions"; status_id = "permissions";
+      status_aliases = [] };
+    { status_variant = "ApprovalMode"; status_id = "approval-mode";
+      status_aliases = [ "approval" ] };
+    { status_variant = "ContextRemaining";
+      status_id = "context-remaining"; status_aliases = [] };
+    { status_variant = "ContextUsed"; status_id = "context-used";
+      status_aliases = [ "context-usage" ] };
+    { status_variant = "FiveHourLimit";
+      status_id = "five-hour-limit"; status_aliases = [] };
+    { status_variant = "WeeklyLimit"; status_id = "weekly-limit";
+      status_aliases = [] };
+    { status_variant = "CodexVersion"; status_id = "codex-version";
+      status_aliases = [] };
+    { status_variant = "ContextWindowSize";
+      status_id = "context-window-size"; status_aliases = [] };
+    { status_variant = "UsedTokens"; status_id = "used-tokens";
+      status_aliases = [] };
+    { status_variant = "TotalInputTokens";
+      status_id = "total-input-tokens"; status_aliases = [] };
+    { status_variant = "TotalOutputTokens";
+      status_id = "total-output-tokens"; status_aliases = [] };
+    { status_variant = "ThreadCredits";
+      status_id = "thread-credits"; status_aliases = [] };
+    { status_variant = "EstimatedThreadCost";
+      status_id = "estimated-thread-cost"; status_aliases = [] };
+    { status_variant = "SessionId"; status_id = "thread-id";
+      status_aliases = [ "session-id" ] };
+    { status_variant = "FastMode"; status_id = "fast-mode";
+      status_aliases = [] };
+    { status_variant = "Daybreak"; status_id = "daybreak";
+      status_aliases = [] };
+    { status_variant = "RawOutput"; status_id = "raw-output";
+      status_aliases = [] };
+    { status_variant = "ThreadName"; status_id = "thread-name";
+      status_aliases = [] };
+    { status_variant = "ThreadTitle"; status_id = "thread-title";
+      status_aliases = [] };
+    { status_variant = "WorkspaceHeadline";
+      status_id = "workspace-headline"; status_aliases = [] };
+    { status_variant = "TaskProgress"; status_id = "task-progress";
+      status_aliases = [] };
+    { status_variant = "Profile"; status_id = "profile";
+      status_aliases = [] };
+    { status_variant = "Provider"; status_id = "provider";
+      status_aliases = [ "model-provider" ] } ]
+
+let status_item_of_id id =
+  List.find_opt
+    (fun item ->
+      item.status_id = id || List.mem id item.status_aliases)
+    status_items
+
+(* Picker enabled rows for a configured id list: aliases
+   canonicalize, duplicates keep their first position,
+   invalid ids drop (status_surface_preview picker_items). *)
+let picker_enabled_ids configured =
+  let rec go seen acc = function
+    | [] -> List.rev acc
+    | id :: rest -> (
+        match status_item_of_id id with
+        | Some item when not (List.mem item.status_id seen) ->
+            go (item.status_id :: seen) (item.status_id :: acc) rest
+        | _ -> go seen acc rest)
+  in
+  go [] [] configured
+
+(* Preview placeholders for missing runtime values
+   (status_surface_preview.rs). *)
+let preview_placeholder variant =
+  match variant with
+  | "GitBranch" -> Some "feat/awesome-feature"
+  | "ProjectRoot" -> Some "my-project"
+  | "ThreadTitle" -> Some "thread title"
+  | "TaskProgress" -> Some "Tasks 0/0"
+  | "Profile" -> Some "profile: <name>"
+  | "Provider" -> Some "provider: <id>"
+  | "Permissions" -> Some "Permissions unknown"
+  | "ApprovalMode" -> Some "Approval mode unknown"
+  | _ -> None
+
+let preview_status_line runtime_values variants =
+  variants
+  |> List.filter_map (fun variant ->
+         match List.assoc_opt variant runtime_values with
+         | Some _ as value -> value
+         | None -> preview_placeholder variant)
+  |> String.concat " \xc2\xb7 "

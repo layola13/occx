@@ -107,10 +107,17 @@ let create request =
 
 let current state = List.nth_opt state.questions state.index
 
+(* Upstream appends the OTHER row only when is_other
+   (request_user_input/mod.rs option_rows); always
+   appending invented a "None of the above" answer the
+   model never offered. *)
 let option_rows question =
-  question.question_options
-  @ [ { option_label = none_label;
-        option_description = none_description } ]
+  if question.question_is_other && question.question_options <> []
+  then
+    question.question_options
+    @ [ { option_label = none_label;
+          option_description = none_description } ]
+  else question.question_options
 
 let unanswered state =
   List.length state.questions - List.length state.answers

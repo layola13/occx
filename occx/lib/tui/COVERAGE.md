@@ -9565,3 +9565,69 @@ baseline + 136 pins + census registry + verdicts
 registry; dune build -j 2, separate build dir).
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Unit-test surface fourth expansion (tui line, 2026-12-26)
+
+Second/final bottom_pane census chunk: remaining 573
+tests in path order (list_selection_view.rs ..
+warnings_view_tests.rs, 43 files with tests), classified
+in codex_unit_test_bottom_pane_tail_census (670 lines):
+pure semantic 371, snapshot golden 148, render frame 47,
+mock IO 7, platform blocked 0.  With round three the
+bottom_pane census closes at 1,293 of the 7,407
+denominator.  Census classification alone does not
+reduce the residual.  Executable semantic pins this
+round: 123 in codex_unit_test_bottom_pane_tail_checks
+(1,682 lines, semantic 1:1, form not copied), fail-open
+first: MCP elicitation 16 + consent 1 (ambiguous
+non-ASCII control binding cannot accept, persist meta,
+exact integer numeric bounds, FIFO queue, resolved
+dismissal without events), request_user_input 34
+(uncommitted/highlighted/draft answers submit empty,
+queue/dismiss/interrupt discarding queue,
+auto-resolution 60s+60s expiry empty answer map, notes
+focus rules, is_other row), slash_commands gating 16
+(disabled worktree/dot/voice/goal do not resolve;
+side-conversation and token-activity lookup rules),
+user_verification 3 (cancel before/during, matching
+dismissal only, fullscreen without deciding), warnings
+3 (copy current only, unvisited pages never dismissed,
+keep owns k), status_line_setup 11, title_setup 11,
+list_selection_view 11, textarea 10,
+multi_select_picker 3, mentions search_catalog 3,
+pending_thread_approvals 1.  Already registered inside
+this chunk from earlier rounds (paste_burst 5,
+scroll_state 2, request_user_input 3, textarea 6) not
+re-counted.  Registered 307 -> 430, residual
+7,100 -> 6,977; no cross-track sums.  Rest of chunk
+stays frozen by census category (snapshot golden /
+render frame / mock IO) or as unpinned pure semantic,
+registered in codex_unit_test_verdicts
+bottom_pane_tail_clusters, not fake-cleared.
+New production state machines:
+codex_slash_command_gating (BuiltinCommandFlags gating
+was missing: disabled commands resolved for dispatch),
+codex_mcp_elicitation_view (schema parse with BTreeMap
+field order, approval-action fallback, tool
+suggestion/display params, numeric validation,
+submit/decline/cancel with persist meta, queue/dismiss,
+consent binding validation),
+codex_request_user_input_overlay (FIFO queue, committed
+flags, auto-resolution, resolved dismissal),
+codex_user_verification_view, codex_warnings_view.
+True differences fixed (assertions not weakened):
+option_rows always appended "None of the above" even
+when is_other=false; status-line item ids had no parse
+surface (legacy aliases, task-progress, picker alias
+first-position, preview placeholders); textarea
+set_text_clearing_elements (cursor clamp, not end) and
+home/end move-up/down variants missing; list keymap
+defaults were wrong (plain h/l horizontal, g/G jump,
+ctrl+c cancel; upstream Left/Right+Ctrl-H/L, Home/End,
+Esc) and number-shortcut accept never fired
+(dangling-else in select_shortcut, last-selected lost
+on dismiss-on-select).  selftest 970 checks ok (845
+baseline + 123 pins + census registry + verdicts
+registry; dune build -j 2, separate build dir).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

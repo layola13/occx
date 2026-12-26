@@ -651,3 +651,45 @@ let handle_key t (ev : Codex_key.event) =
     | Char c when ev.modifiers = no_mods || ev.modifiers = shift ->
         Some (insert_char t c)
     | _ -> None
+
+(* set_text_clearing_elements (textarea.rs): replace text,
+   clear atomic elements, clamp the cursor into the new
+   text on a char boundary (it does not jump to the end;
+   that is set_text).  Kill buffer persists. *)
+let set_text_clearing_elements t text =
+  { t with
+    text;
+    cursor = clamp_boundary text t.cursor;
+    preferred_col = None;
+    elements = [];
+    selection_anchor = None }
+
+let insert_str_at t pos inserted = replace_range t pos pos inserted
+
+let set_cursor t pos =
+  { t with cursor = clamp_boundary t.text pos; preferred_col = None }
+
+(* move_cursor_to_beginning_of_line(move_up_at_bol):
+   Ctrl-A at beginning of line goes to the beginning of
+   the previous line. *)
+let move_line_start_or_up t move_up_at_bol =
+  let ls = line_start t.text t.cursor in
+  if move_up_at_bol && t.cursor = ls && ls > 0 then
+    { t with
+      cursor = line_start t.text (ls - 1);
+      preferred_col = None }
+  else { t with cursor = ls; preferred_col = None }
+
+(* move_cursor_to_end_of_line(move_down_at_eol): Ctrl-E
+   at end of line goes to the end of the next line. *)
+let move_line_end_or_down t move_down_at_eol =
+  let le = line_end t.text t.cursor in
+  if move_down_at_eol && t.cursor = le && le < String.length t.text
+  then
+    { t with
+      cursor = line_end t.text (le + 1);
+      preferred_col = None }
+  else { t with cursor = le; preferred_col = None }
+
+let beginning_of_previous_word t = word_left_pos t.text t.cursor
+let end_of_next_word t = word_right_pos t.text t.cursor

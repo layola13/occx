@@ -205,6 +205,13 @@
   codex_feedback_view
   codex_unit_test_bottom_pane_census
   codex_unit_test_bottom_pane_checks
+  codex_slash_command_gating
+  codex_mcp_elicitation_view
+  codex_request_user_input_overlay
+  codex_user_verification_view
+  codex_warnings_view
+  codex_unit_test_bottom_pane_tail_census
+  codex_unit_test_bottom_pane_tail_checks
   codex_mention_history_codec
   codex_composer_history_recall
   codex_streaming_chunking_policy

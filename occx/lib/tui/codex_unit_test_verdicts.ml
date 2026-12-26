@@ -515,3 +515,119 @@ let bottom_pane_registry_pin =
   && List.length bottom_pane_clusters = 16
   && registered_total_after_bottom_pane = 307
   && residual_after_bottom_pane = 7_100
+
+(* ---- fourth expansion: bottom_pane tail (tui line,
+   2026-12-26) ----
+   Census chunk = remaining 573 bottom_pane tests
+   (list_selection_view .. warnings_view_tests, 43 files)
+   classified in codex_unit_test_bottom_pane_tail_census:
+   pure semantic 371, snapshot golden 148, render frame
+   47, mock IO 7, platform blocked 0; with round three
+   the bottom_pane census closes at 1,293.  Census
+   classification alone does not reduce the residual.
+   Executable pins this round: 123 in
+   codex_unit_test_bottom_pane_tail_checks, fail-open
+   first: MCP elicitation 17 (consent ambiguous binding,
+   persist meta, exact numeric bounds, FIFO/dismiss),
+   request_user_input 34 (uncommitted/highlighted/draft
+   answers submit empty, queue/dismiss/interrupt,
+   auto-resolution expiry empty map), slash_commands
+   gating 16 (disabled commands do not resolve),
+   user_verification 3, warnings 3 (unvisited pages not
+   dismissed), status_line_setup 11, title_setup 11,
+   list_selection_view 11, textarea 10,
+   multi_select_picker 3, mentions search_catalog 3,
+   pending_thread_approvals 1.  Already registered
+   inside this chunk from earlier rounds (paste_burst 5,
+   scroll_state 2, request_user_input 3, textarea 6) are
+   not re-counted.  Registered 307 -> 430, residual
+   7,100 -> 6,977; no cross-track sums.  The rest of the
+   chunk stays frozen by census category or as unpinned
+   pure semantic, not fake-cleared.
+   True differences fixed (assertions not weakened):
+   slash feature gating had no executable surface
+   (disabled worktree/dot/voice/goal resolved for
+   dispatch); MCP elicitation had only a declaration
+   registry (no schema parse, approval fallback, persist
+   meta, numeric bounds, queue/dismiss, consent binding
+   validation); request-user-input overlay had no
+   queue/committed/auto-resolution layer (highlighted or
+   draft answers could be submitted as answers);
+   option_rows always appended "None of the above" even
+   when is_other was false; status-line item ids had no
+   parse surface (legacy aliases, task-progress);
+   textarea set_text_clearing_elements / home-end
+   variants missing; user-verification and warnings
+   views had no executable surfaces.
+   ococ overlap registered only; no replacement. *)
+
+let bottom_pane_tail_clusters =
+  [ { upstream_file = "src/bottom_pane/request_user_input/mod.rs";
+      upstream_tests = 34; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane tail";
+      note = "queue/committed/auto-resolution; uncommitted submits empty" };
+    { upstream_file = "src/bottom_pane/mcp_server_elicitation.rs";
+      upstream_tests = 16; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane tail";
+      note = "new state machine; persist/numeric fail-closed" };
+    { upstream_file = "src/bottom_pane/slash_commands.rs";
+      upstream_tests = 16; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane tail";
+      note = "feature gating was missing; disabled resolves no more" };
+    { upstream_file = "src/bottom_pane/status_line_setup.rs";
+      upstream_tests = 11; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane tail";
+      note = "status item parse surface added" };
+    { upstream_file = "src/bottom_pane/title_setup.rs";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit bottom pane tail";
+      note = "canonical/legacy ids and kebab parse" };
+    { upstream_file = "src/bottom_pane/list_selection_view.rs";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit bottom pane tail";
+      note = "search/tabs/disabled/shortcut/page/side-layout" };
+    { upstream_file = "src/bottom_pane/textarea.rs";
+      upstream_tests = 10; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane tail";
+      note = "set_text_clearing_elements and home/end variants added" };
+    { upstream_file = "src/bottom_pane/multi_select_picker.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit bottom pane tail";
+      note = "non-orderable cannot move or be crossed" };
+    { upstream_file = "src/bottom_pane/mentions_v2/search_catalog.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit bottom pane tail";
+      note = "plugin mention naming bounds" };
+    { upstream_file = "src/bottom_pane/user_verification_tests.rs";
+      upstream_tests = 3; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane tail";
+      note = "new view; cancel available in both states" };
+    { upstream_file = "src/bottom_pane/warnings_view_tests.rs";
+      upstream_tests = 3; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane tail";
+      note = "new view; unvisited pages never dismissed" };
+    { upstream_file =
+        "src/bottom_pane/mcp_server_elicitation_consent_tests.rs";
+      upstream_tests = 1; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane tail";
+      note = "ambiguous control binding cannot accept" };
+    { upstream_file = "src/bottom_pane/pending_thread_approvals.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit bottom pane tail";
+      note = "empty height zero" } ]
+
+let bottom_pane_tail_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    bottom_pane_tail_clusters
+
+let registered_total_after_bottom_pane_tail =
+  registered_total_after_bottom_pane + bottom_pane_tail_mapped_tests
+
+let residual_after_bottom_pane_tail =
+  upstream_denominator - registered_total_after_bottom_pane_tail
+
+let bottom_pane_tail_registry_pin =
+  bottom_pane_tail_mapped_tests = 123
+  && List.length bottom_pane_tail_clusters = 13
+  && registered_total_after_bottom_pane_tail = 430
+  && residual_after_bottom_pane_tail = 6_977

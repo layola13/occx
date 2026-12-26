@@ -5255,4 +5255,11 @@ let () =
     Codex_unit_test_bottom_pane_checks.all_pins;
   check "unit test verdicts bottom pane registry"
     Codex_unit_test_verdicts.bottom_pane_registry_pin;
+  check "unit bottom pane tail census registry"
+    Codex_unit_test_bottom_pane_tail_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit bottom pane tail " ^ name) ok)
+    Codex_unit_test_bottom_pane_tail_checks.all_pins;
+  check "unit test verdicts bottom pane tail registry"
+    Codex_unit_test_verdicts.bottom_pane_tail_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

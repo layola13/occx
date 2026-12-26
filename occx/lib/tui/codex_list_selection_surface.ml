@@ -323,17 +323,21 @@ type list_keymap = {
   cancel : string list;
 }
 
+(* RuntimeKeymap list defaults (keymap.rs): horizontal
+   movement is Left/Right + Ctrl-H/Ctrl-L (plain h/l type
+   into search), jump is Home/End only, cancel is Esc
+   only. *)
 let list_keymap_default =
-  { move_up = [ "up"; "k" ];
-    move_down = [ "down"; "j" ];
-    page_up = [ "pageup" ];
-    page_down = [ "pagedown" ];
-    jump_top = [ "home"; "g" ];
-    jump_bottom = [ "end"; "G" ];
-    move_left = [ "left"; "h" ];
-    move_right = [ "right"; "l" ];
+  { move_up = [ "up"; "ctrl+p"; "ctrl+k"; "k" ];
+    move_down = [ "down"; "ctrl+n"; "ctrl+j"; "j" ];
+    page_up = [ "pageup"; "ctrl+b" ];
+    page_down = [ "pagedown"; "ctrl+f" ];
+    jump_top = [ "home" ];
+    jump_bottom = [ "end" ];
+    move_left = [ "left"; "ctrl+h" ];
+    move_right = [ "right"; "ctrl+l" ];
     accept = [ "enter" ];
-    cancel = [ "esc"; "ctrl+c" ] }
+    cancel = [ "esc" ] }
 
 type list_selection_view = {
   presentation : string;
@@ -987,12 +991,13 @@ let accept view kind key =
                     record_effect view (action.secondary_action ());
                     true)
           in
-          if proceed then (
-            if item.dismiss_on_select then
-              view.completion <- Some Accepted
-            else if item.dismiss_parent_on_child_accept then
-              view.dismiss_after_child_accept <- true;
-            view.last_selected_actual_idx <- selected)
+          if proceed then begin
+            (if item.dismiss_on_select then
+               view.completion <- Some Accepted
+             else if item.dismiss_parent_on_child_accept then
+               view.dismiss_after_child_accept <- true);
+            view.last_selected_actual_idx <- selected
+          end
     | None ->
         if selected = None then (
           (match view.on_cancel with
@@ -1008,9 +1013,10 @@ let select_shortcut view actual_idx key =
     | Some item -> item.require_explicit_confirmation
     | None -> false
   in
-  if requires_confirmation then
+  if requires_confirmation then begin
     if selected_actual_idx view <> previously_selected then
       fire_selection_changed view
+  end
   else accept view Primary key
 
 let search_query view =
