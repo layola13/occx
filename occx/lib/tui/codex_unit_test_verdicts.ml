@@ -1480,3 +1480,108 @@ let app_agents_overview_discovery_registry_pin =
   && registered_total_after_app_agents_overview_discovery
      = 1_543
   && residual_after_app_agents_overview_discovery = 5_864
+
+(* ---- seventeenth expansion: agent center +
+   overview actions/pins/preload/usage/progress +
+   activity groups + status feed + agent navigation +
+   sidebar agent status (tui line, 2026-12-27) ----
+   Census chunk = agent_center 29 +
+   agents_overview_actions 20 + pins 3 + preload 1 +
+   usage 2 + action_progress 1 + activity_groups 4 +
+   agent_status_feed 2 + agent_navigation 6 +
+   sidebar_agent_status 4 = 72, classified in
+   codex_unit_test_app_agent_center_actions_census:
+   pure semantic 8, mock IO 35 (app-server/cloud
+   harness), snapshot golden 29, platform blocked 0
+   (no cfg platform arms in this chunk).  Census
+   alone does not reduce the residual.  Executable
+   pins this round: 72 in
+   codex_unit_test_app_agent_center_actions_checks,
+   fail-open first: modal delete consumes dashboard
+   input while archive progress accepts more, cloud
+   archive requires its connected login, metadata
+   editing swallows lifecycle shortcuts, backspace
+   never deletes, fixed shortcuts yield to configured
+   actions, rename draft never transfers to a
+   neighbour, hidden tasks stay hidden until explicit
+   resume, preview is owner/thread scoped, usage is
+   discarded on account change, raw reasoning never
+   renders.  Pure navigation pins run against the
+   existing codex_app_agent_navigation_workspace
+   module as-is.  Snapshot entries pinned on
+   state/wording only; golden format stays frozen.
+   Registered 1,543 -> 1,615, residual 5,864 ->
+   5,792; no cross-track sums.  New production state
+   machine codex_app_agent_center_actions_state,
+   reusing rows-grouping group ranks, actions-
+   discovery pin/usage rules and the navigation
+   module rather than duplicating them.  ococ overlap
+   registered only. *)
+
+let app_agent_center_actions_clusters =
+  [ { upstream_file = "src/app/agent_center_tests.rs";
+      upstream_tests = 29; verdict = Consistent;
+      occx_check = "unit app agent center actions";
+      note = "status order; selection by id; modal guards" };
+    { upstream_file =
+        "src/app/agents_overview_actions_tests.rs";
+      upstream_tests = 20; verdict = Consistent;
+      occx_check = "unit app agent center actions";
+      note = "archive login gate; adjacent selection" };
+    { upstream_file = "src/app/agents_overview_pins_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit app agent center actions";
+      note = "pin order/scope; cleanup retry only" };
+    { upstream_file =
+        "src/app/agents_overview_preload_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit app agent center actions";
+      note = "preview owner/thread scoped" };
+    { upstream_file = "src/app/agents_overview_usage_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit app agent center actions";
+      note = "usage cache; incomplete billing no partial" };
+    { upstream_file =
+        "src/app/agents_overview_action_progress_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit app agent center actions";
+      note = "archive progress open; delete modal" };
+    { upstream_file = "src/app/activity_groups_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit app agent center actions";
+      note = "reasoning identity by turn; page splits" };
+    { upstream_file = "src/app/agent_status_feed_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit app agent center actions";
+      note = "bounded feed; summaries only" };
+    { upstream_file = "src/app/agent_navigation.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit app agent center actions";
+      note = "pure pins on existing navigation module" };
+    { upstream_file = "src/app/sidebar_agent_status_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit app agent center actions";
+      note = "idle preserves outcome; docked transcript" } ]
+
+let app_agent_center_actions_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_agent_center_actions_clusters
+
+let app_agent_center_actions_blocked_tests = 0
+
+let registered_total_after_app_agent_center_actions =
+  registered_total_after_app_agents_overview_discovery
+  + app_agent_center_actions_mapped_tests
+  - app_agent_center_actions_blocked_tests
+
+let residual_after_app_agent_center_actions =
+  upstream_denominator
+  - registered_total_after_app_agent_center_actions
+
+let app_agent_center_actions_registry_pin =
+  app_agent_center_actions_mapped_tests = 72
+  && List.length app_agent_center_actions_clusters = 10
+  && app_agent_center_actions_blocked_tests = 0
+  && registered_total_after_app_agent_center_actions
+     = 1_615
+  && residual_after_app_agent_center_actions = 5_792

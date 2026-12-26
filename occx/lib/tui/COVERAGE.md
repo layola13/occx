@@ -10283,3 +10283,69 @@ pushed.
 selftest 2112 checks ok (2024 baseline + 86 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface seventeenth expansion (tui line, 2026-12-27)
+
+Main-path chunk after agents overview + discovery:
+agent_center 29 + agents_overview_actions 20 + pins 3
++ preload 1 + usage 2 + action_progress 1 +
+activity_groups 4 + agent_status_feed 2 +
+agent_navigation 6 + sidebar_agent_status 4 = 72 of
+7,407, classified in
+codex_unit_test_app_agent_center_actions_census: pure
+semantic 8, mock IO 35 (app-server/cloud harness),
+snapshot golden 29, platform blocked 0 (no cfg
+platform arms in this chunk, nothing skip-counted).
+Census alone does not reduce the residual.  Executable
+semantic pins this round: 72 in
+codex_unit_test_app_agent_center_actions_checks,
+fail-open first: modal delete consumes dashboard input
+while archive progress accepts more archives, cloud
+archive requires its connected login (no removal
+without it), metadata editing swallows lifecycle
+shortcuts, backspace edits text and never deletes,
+fixed shortcuts yield to configured actions, rename
+draft never transfers to a neighbour and rename target
+survives leaving the filter, hidden tasks stay hidden
+through activity/seed until explicit resume, preview
+preload is owner/thread scoped and discarded on
+discovery reset, usage discarded on account change or
+reconnect, pin errors never leak the invalid id and a
+failed save leaves the invalid file untouched, raw
+reasoning never renders in the bounded status feed,
+idle never overwrites an explicit sidebar outcome and
+a delayed spawn never disables a running transcript.
+Pure navigation pins (first-seen order, parent-owned
+removal, picker-refresh generation rejecting pre-clear
+responses, adjacent wrap, subtitle, active label) run
+against the existing navigation module as-is; usage
+incomplete-billing pin runs the existing
+usage_lines_of_groups.  Snapshot entries pinned on
+state/wording only (lion D); golden format stays
+frozen, not fake-cleared.  Registered 1,543 -> 1,615,
+residual 5,864 -> 5,792; no cross-track sums.  New
+production state machine
+codex_app_agent_center_actions_state, reusing
+rows-grouping group ranks, actions-discovery pin/usage
+rules and the navigation module rather than
+duplicating them.  No true difference found in reused
+production code this round (pin target Listed +
+not-on-device = Shared verified against upstream
+agents_overview_pins.rs; assertions not weakened).
+First selftest run froze 1 failure (picker-refresh pin
+discarded the finished state before the visibility
+probe, so the outstanding refresh tracked the unknown
+id; pin sequencing fixed to the upstream order,
+production unchanged), then green.  Journey criteria:
+empty/error states via no-matching-tasks, failed
+worker, rejected delete and archive-failure wording
+pins; overlay gate via modal delete, archive
+confirmation number keys and metadata-editing pins;
+spinner via starting/opening progress footer pins,
+PTY frame pins remain the first-expansion set, none
+re-counted.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+selftest 2186 checks ok (2112 baseline + 72 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).

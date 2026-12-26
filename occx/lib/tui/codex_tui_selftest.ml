@@ -5357,4 +5357,13 @@ let () =
   check "unit test verdicts app agents overview discovery registry"
     Codex_unit_test_verdicts
     .app_agents_overview_discovery_registry_pin;
+  check "unit app agent center actions census registry"
+    Codex_unit_test_app_agent_center_actions_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app agent center actions " ^ name) ok)
+    Codex_unit_test_app_agent_center_actions_checks.all_pins;
+  check "unit test verdicts app agent center actions registry"
+    Codex_unit_test_verdicts
+    .app_agent_center_actions_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
