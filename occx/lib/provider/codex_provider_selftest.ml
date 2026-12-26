@@ -18896,6 +18896,21 @@ let () =
         = Some (R.Error_event "{\"a\":2,\"z\":1}")
      && X.production_agrees () && X.registry_count = 160);
 
+  check "r78 responses websocket strictness execution"
+    (let module X =
+       P.Codex_provider_responses_websocket_strictness_execution_semantics
+     in
+     let module W = P.Codex_responses_websocket in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     W.map_wrapped_websocket_error_event ~now_epoch_ms:0L
+       "{\"type\":\"error\",\"status\":429,\"status_code\":503}"
+     = None
+     && W.parse_interrupt_acknowledgement "{\"response_id\":\"r1\"}"
+        = Some "r1"
+     && X.production_agrees () && X.registry_count = 150);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

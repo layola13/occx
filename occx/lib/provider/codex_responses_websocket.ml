@@ -51,13 +51,159 @@ let unexpected_binary_websocket_event_message =
    with the server message or the fallback wording; otherwise a
    non-success status becomes an HTTP transport error carrying
    the original payload. Retry-After is read from error.headers
-   first, then top-level headers. *)
-let map_wrapped_websocket_error_event ~now_epoch_ms payload =
+   first, then top-level headers.
+
+   Decode is the upstream serde derive, not a lenient Value
+   read (round 78): kind is a required String, status is
+   Option<u16> with status_code as its alias (both present, or
+   either duplicated, is a duplicate-field error; a float,
+   negative, string or over-u16 status fails the whole frame
+   instead of being masked to absent), error is
+   Option<WrappedWebsocketError> whose code/message are
+   Option<String> and headers Option<Value> (a wrong-typed
+   code/message or a non-object error fails the frame), and
+   top-level headers is Option<JsonMap> (a non-object fails).
+   Duplicate known fields fail; unknown fields are ignored at
+   every level. Only after that gate does mapping run: the
+   code fallback wins over any status, then
+   StatusCode::from_u16 accepts 100..=999 (600..=999 included),
+   success statuses map to None, and a missing status maps to
+   None. *)
+type wrapped_websocket_error = {
+  wrapped_code : string option;
+  wrapped_message : string option;
+  wrapped_error_headers : J.t option;
+}
+
+type wrapped_websocket_error_event = {
+  wrapped_status : int option;
+  wrapped_error : wrapped_websocket_error option;
+  wrapped_headers : J.t option;
+}
+
+(* Option<String> field value: null is None, a string is Some,
+   anything else fails the derive. *)
+let option_string_field = function
+  | J.Null -> Some None
+  | J.Str s -> Some (Some s)
+  | _ -> None
+
+(* Option<u16>: canonical unsigned spelling only (the JSON
+   parser already rejected leading zeros / plus / hex; a sign,
+   fraction or exponent is a type error for u16). *)
+let option_u16_field = function
+  | J.Null -> Some None
+  | J.Num n
+    when n <> ""
+         && String.for_all (fun c -> c >= '0' && c <= '9') n
+         && (String.length n = 1 || n.[0] <> '0') -> (
+      match int_of_string_opt n with
+      | Some v when v <= 65535 -> Some (Some v)
+      | _ -> None)
+  | _ -> None
+
+let parse_wrapped_websocket_error fields =
+  let rec go (code : string option option) (message : string option option)
+      (headers : J.t option option) = function
+    | [] ->
+        Some
+          {
+            wrapped_code = Option.value code ~default:None;
+            wrapped_message = Option.value message ~default:None;
+            wrapped_error_headers = Option.value headers ~default:None;
+          }
+    | (name, value) :: rest -> (
+        match name with
+        | "code" -> (
+            match code with
+            | Some _ -> None
+            | None -> (
+                match option_string_field value with
+                | Some v -> go (Some v) message headers rest
+                | None -> None))
+        | "message" -> (
+            match message with
+            | Some _ -> None
+            | None -> (
+                match option_string_field value with
+                | Some v -> go code (Some v) headers rest
+                | None -> None))
+        | "headers" -> (
+            match headers with
+            | Some _ -> None
+            | None ->
+                go code message
+                  (Some (match value with J.Null -> None | v -> Some v))
+                  rest)
+        | _ -> go code message headers rest)
+  in
+  go None None None fields
+
+let parse_wrapped_websocket_error_event payload =
   match J.of_string payload with
   | Error _ -> None
-  | Ok j when J.get_string "type" j <> Some "error" -> None
-  | Ok j ->
-      let error = J.get "error" j in
+  | Ok (J.Obj fields) ->
+      let rec go (kind : string option) (status : int option option)
+          (error : wrapped_websocket_error option option)
+          (headers : J.t option option) = function
+        | [] -> (
+            match kind with
+            | Some "error" ->
+                Some
+                  {
+                    wrapped_status =
+                      Option.value status ~default:None;
+                    wrapped_error = Option.value error ~default:None;
+                    wrapped_headers =
+                      Option.value headers ~default:None;
+                  }
+            | _ -> None)
+        | (name, value) :: rest -> (
+            match name with
+            | "type" -> (
+                match kind with
+                | Some _ -> None
+                | None -> (
+                    match value with
+                    | J.Str s -> go (Some s) status error headers rest
+                    | _ -> None))
+            | "status" | "status_code" -> (
+                match status with
+                | Some _ -> None
+                | None -> (
+                    match option_u16_field value with
+                    | Some v -> go kind (Some v) error headers rest
+                    | None -> None))
+            | "error" -> (
+                match error with
+                | Some _ -> None
+                | None -> (
+                    match value with
+                    | J.Null -> go kind status (Some None) headers rest
+                    | J.Obj error_fields -> (
+                        match parse_wrapped_websocket_error error_fields with
+                        | Some e ->
+                            go kind status (Some (Some e)) headers rest
+                        | None -> None)
+                    | _ -> None))
+            | "headers" -> (
+                match headers with
+                | Some _ -> None
+                | None -> (
+                    match value with
+                    | J.Null -> go kind status error (Some None) rest
+                    | J.Obj _ as v ->
+                        go kind status error (Some (Some v)) rest
+                    | _ -> None))
+            | _ -> go kind status error headers rest)
+      in
+      go None None None None fields
+  | Ok _ -> None
+
+let map_wrapped_websocket_error_event ~now_epoch_ms payload =
+  match parse_wrapped_websocket_error_event payload with
+  | None -> None
+  | Some event ->
       let headers_of = function
         | Some h -> Codex_sse.json_headers_to_http_headers h
         | None -> []
@@ -65,10 +211,13 @@ let map_wrapped_websocket_error_event ~now_epoch_ms payload =
       let retry_after_seconds =
         let candidates =
           [
-            (match error with
-            | Some e -> headers_of (J.get "headers" e)
+            (match event.wrapped_error with
+            | Some e -> (
+                match e.wrapped_error_headers with
+                | Some (J.Obj _ as h) -> headers_of (Some h)
+                | _ -> [])
             | None -> []);
-            headers_of (J.get "headers" j);
+            headers_of event.wrapped_headers;
           ]
         in
         List.find_map
@@ -85,43 +234,57 @@ let map_wrapped_websocket_error_event ~now_epoch_ms payload =
             | None -> None)
           candidates
       in
-      let code =
-        match error with Some e -> J.get_string "code" e | None -> None
-      in
       let fallback =
-        match code with
-        | Some c when c = websocket_connection_limit_reached_code ->
+        match event.wrapped_error with
+        | Some { wrapped_code = Some c; _ }
+          when c = websocket_connection_limit_reached_code ->
             Some websocket_connection_limit_reached_message
-        | Some c when c = previous_response_not_found_code ->
+        | Some { wrapped_code = Some c; _ }
+          when c = previous_response_not_found_code ->
             Some previous_response_not_found_message
         | _ -> None
       in
       (match fallback with
       | Some fallback_message ->
           let message =
-            match error with
-            | Some e -> (
-                match J.get_string "message" e with
-                | Some m -> m
-                | None -> fallback_message)
-            | None -> fallback_message
+            match event.wrapped_error with
+            | Some { wrapped_message = Some m; _ } -> m
+            | _ -> fallback_message
           in
           Some
             (Codex_api_error.Retryable { message; retry_after_seconds })
       | None -> (
-          let status =
-            match J.get_int "status" j with
-            | Some _ as s -> s
-            | None -> J.get_int "status_code" j
-          in
-          match status with
-          | Some status when status >= 100 && status <= 599 ->
+          match event.wrapped_status with
+          | Some status when status >= 100 && status <= 999 ->
               if status >= 200 && status < 300 then None
               else
                 Some
                   (Codex_api_error.Api
                      { status; message = payload })
           | _ -> None))
+
+(* InterruptAcknowledgement derive: response_id is a required
+   String (missing, null, wrong-typed or duplicated fails);
+   unknown fields are ignored. The stream loop's
+   awaiting/identity checks sit on top of this decode. *)
+let parse_interrupt_acknowledgement payload =
+  match J.of_string payload with
+  | Ok (J.Obj fields) ->
+      let rec go response_id = function
+        | [] -> response_id
+        | (name, value) :: rest -> (
+            match name with
+            | "response_id" -> (
+                match response_id with
+                | Some _ -> None
+                | None -> (
+                    match value with
+                    | J.Str s -> go (Some s) rest
+                    | _ -> None))
+            | _ -> go response_id rest)
+      in
+      go None fields
+  | _ -> None
 
 (* Interrupt acknowledgement kinds (response.interrupt kinds). *)
 let is_interrupt_acknowledgement kind =

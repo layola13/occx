@@ -1199,8 +1199,20 @@ let valid_header_value value =
       code = 9 || (code >= 32 && code <> 127))
     value
 
+(* The source is a serde_json Map (BTreeMap, no preserve_order):
+   exact duplicate keys collapse last-wins at parse time and
+   iteration is in sorted key order, so case-variant duplicates
+   ("Retry-After" vs "retry-after") resolve by sorted order,
+   not wire order (round 78). Number values print through
+   serde Number Display (1e2 -> "100.0"). *)
 let json_headers_to_http_headers = function
   | J.Obj fields ->
+      let collapsed =
+        List.fold_left
+          (fun acc (k, v) -> (k, v) :: List.remove_assoc k acc)
+          [] fields
+        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+      in
       List.fold_left
         (fun acc (name, value) ->
           if not (valid_header_name name) then acc
@@ -1208,7 +1220,7 @@ let json_headers_to_http_headers = function
             let text =
               match value with
               | J.Str s -> Some s
-              | J.Num n -> Some n
+              | J.Num _ as n -> Some (J.value_display n)
               | J.Bool b -> Some (if b then "true" else "false")
               | _ -> None
             in
@@ -1217,7 +1229,7 @@ let json_headers_to_http_headers = function
                 let name = String.lowercase_ascii name in
                 (name, text) :: List.remove_assoc name acc
             | _ -> acc)
-        [] fields
+        [] collapsed
       |> List.rev
   | _ -> []
 

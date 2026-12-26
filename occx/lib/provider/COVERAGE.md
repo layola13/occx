@@ -9479,3 +9479,51 @@ float respelling covers finite spellings only (registered,
 not silently claimed). Overlap registered only: the two
 realtime parse copies above; nothing replaced. ococ overlap
 unchanged.
+
+## Completeness deepening round 78: responses websocket strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_responses_websocket_strictness_execution_semantics
+475) executes the codex-api endpoint/responses_websocket.rs
+wrapped-error and interrupt-acknowledgement wire strictness
+surface earlier rounds left fail-open — WrappedWebsocketErrorEvent
+serde derive decode (kind required String, status Option<u16>
+with status_code alias, error Option<WrappedWebsocketError>
+with Option<String> code/message and Option<Value> headers,
+top-level headers Option<JsonMap>, duplicate known fields fail
+including status+status_code together, unknown fields ignored),
+mapping precedence (connection-limit / previous-response codes
+Retryable ahead of any status, StatusCode::from_u16 100..=999,
+success unmapped), Retry-After candidate order (error.headers
+object first, then top-level) over the BTreeMap header
+conversion (exact duplicates last-wins, sorted iteration so
+case-variant duplicates resolve by sorted order, serde Number
+Display respelling), and InterruptAcknowledgement required
+String response_id. 150 registry entries. Production deviations
+fixed: Codex_responses_websocket read the frame as a lenient
+Value (duplicate known fields last-wins, status preferred over
+status_code when both present, wrong-typed code/message/error/
+headers masked to absent so bad shapes still mapped,
+float/negative/over-u16 status masked instead of failing the
+frame, 600..=999 statuses dropped); both
+json_headers_to_http_headers copies resolved case-variant
+duplicates in wire order and printed raw number spellings
+(1e2 stayed "1e2" instead of "100.0"). DEMO web_search/default
+tool supply and the permissions bridge untouched. Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider78 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r78
+(provider selftest target) passes; codex_provider_selftest
+720 ok lines, all self-checks passed (1 new: responses
+websocket strictness gate/status/error/headers/mapping/retry/
+interrupt). Remaining shallow surface: 0 registered functions
+run through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; the local Api error shape
+carries only status + original payload, so the upstream
+Transport Http headers and retry_after on the status path are
+not carried (Retryable path carries retry_after_seconds), and
+the interrupt acknowledgement decoder is not yet wired into a
+stream loop with interruption state (registered, not silently
+claimed). Overlap registered only: the two header-conversion
+copies above; nothing replaced. ococ overlap unchanged.

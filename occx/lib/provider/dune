@@ -261,7 +261,8 @@
   codex_provider_api_files_media_strictness_execution_semantics
   codex_provider_api_usage_common_strictness_execution_semantics
   codex_provider_sse_responses_strictness_execution_semantics
-  codex_provider_realtime_protocol_strictness_execution_semantics))
+  codex_provider_realtime_protocol_strictness_execution_semantics
+  codex_provider_responses_websocket_strictness_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

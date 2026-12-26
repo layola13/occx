@@ -1002,6 +1002,16 @@ let retry_after_seconds_of_json_headers headers =
             code = 9 || (code >= 32 && code <> 127))
           value
       in
+      (* Round 78: same BTreeMap source order as
+         Codex_sse.json_headers_to_http_headers — exact
+         duplicates collapse last-wins, iteration is sorted,
+         numbers print via serde Number Display. *)
+      let collapsed =
+        List.fold_left
+          (fun acc (k, v) -> (k, v) :: List.remove_assoc k acc)
+          [] fields
+        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+      in
       let http_headers =
         List.fold_left
           (fun acc (name, value) ->
@@ -1010,7 +1020,7 @@ let retry_after_seconds_of_json_headers headers =
               let text =
                 match value with
                 | J.Str text -> Some text
-                | J.Num n -> Some n
+                | J.Num _ as n -> Some (J.value_display n)
                 | J.Bool b -> Some (if b then "true" else "false")
                 | _ -> None
               in
@@ -1019,7 +1029,7 @@ let retry_after_seconds_of_json_headers headers =
                   let name = String.lowercase_ascii name in
                   (name, text) :: List.remove_assoc name acc
               | _ -> acc)
-          [] fields
+          [] collapsed
         |> List.rev
       in
       let now_ms =
