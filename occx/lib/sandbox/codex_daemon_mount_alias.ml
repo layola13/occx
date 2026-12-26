@@ -86,12 +86,43 @@ type mount_entry = {
   destination : string;
 }
 
+(* Rust Path::strip_prefix is component-wise: "/a//b" under "/a"
+   strips to "b", never "/b" (which Path::join would treat as an
+   absolute replacement and lose the backing root), and "/a/b"
+   under "/a/" strips to "b", never "".  Repeated separators and
+   "." components in either spelling are normalized away, as
+   Path::components does; ".." stays a literal component. *)
 let strip_prefix path prefix =
-  if path = prefix then Some ""
-  else if path_starts_with path prefix then
-    let skip = String.length prefix + if prefix = "/" then 0 else 1 in
-    Some (String.sub path skip (String.length path - skip))
-  else None
+  let path_abs, path_parts = path_components path in
+  let prefix_abs, prefix_parts = path_components prefix in
+  if path_abs <> prefix_abs then None
+  else
+    let rec go parts prefix =
+      match (parts, prefix) with
+      | rest, [] -> Some (String.concat "/" rest)
+      | part :: parts, pre :: prefix when part = pre -> go parts prefix
+      | _ -> None
+    in
+    go path_parts prefix_parts
+
+(* PathBuf equality and BTreeSet<PathBuf> order are component-wise,
+   not raw-string: "/a//b" = "/a/b", and "/a/b" sorts before
+   "/a-b" because component "a" < "a-b". *)
+let path_equal a b = path_components a = path_components b
+
+let path_compare a b =
+  let a_abs, a_parts = path_components a in
+  let b_abs, b_parts = path_components b in
+  match Bool.compare a_abs b_abs with
+  | 0 -> List.compare String.compare a_parts b_parts
+  | n -> n
+
+let sort_uniq_paths paths =
+  List.fold_left
+    (fun acc path ->
+      if List.exists (path_equal path) acc then acc else path :: acc)
+    [] paths
+  |> List.sort path_compare
 
 let join_relative root relative =
   if relative = "" then root else join root relative
@@ -116,12 +147,20 @@ let daemon_check_mounts ~directory ~device ~filesystem ~mount_id ~mountinfo
                      | _ :: tl -> fs_type tl
                      | [] -> None
                    in
-                   (match (mount_path destination, fs_type rest) with
-                    | Ok destination, Some ty ->
-                        Ok
-                          ((id, parent, mount_device, root, destination, ty)
-                           :: entries)
-                    | _ -> Error daemon_mounts_invalid)
+                   (* Upstream decodes the destination before looking
+                     up the filesystem type, so its specific escape /
+                     not-absolute wording wins over the generic
+                     invalid wording. *)
+                  (match mount_path destination with
+                    | Error e -> Error e
+                    | Ok destination -> (
+                        match fs_type rest with
+                        | Some ty ->
+                            Ok
+                              ((id, parent, mount_device, root, destination,
+                                ty)
+                               :: entries)
+                        | None -> Error daemon_mounts_invalid))
                | _ -> Error daemon_mounts_invalid))
          (Ok [])
   in
@@ -250,7 +289,7 @@ let daemon_check_mounts ~directory ~device ~filesystem ~mount_id ~mountinfo
                               Some (join_relative root relative)
                           | _ -> None)
                         mounts
-                      |> List.sort_uniq String.compare
+                      |> sort_uniq_paths
                     in
                     (match locations with
                      | [ location ] -> Ok (location, None)
@@ -261,13 +300,13 @@ let daemon_check_mounts ~directory ~device ~filesystem ~mount_id ~mountinfo
               | Ok (location, containing_mount) ->
                   let mask_paths = ref [ directory ] in
                   let rec scan = function
-                    | [] -> Ok (List.sort_uniq String.compare !mask_paths)
+                    | [] -> Ok (sort_uniq_paths (List.rev !mask_paths))
                     | m :: rest ->
                         (* Nested mounts can introduce another
                            filesystem (or an individual socket)
                            under the mask. *)
                         let nested =
-                          m.destination <> directory
+                          (not (path_equal m.destination directory))
                           && path_starts_with m.destination directory
                         in
                         let alias =
@@ -335,21 +374,76 @@ let daemon_check_mounts ~directory ~device ~filesystem ~mount_id ~mountinfo
    path or a missing child of a pinned directory. [mount_id] is
    read from /proc/self/fdinfo/<fd> (mnt_id:) upstream, falling
    back to statx MNT_ID. *)
+(* Rust u64::from_str after str::trim: an optional leading '+',
+   then ASCII digits only, no hex/underscore/negative spellings
+   (OCaml int_of_string accepts all three, which would invent a
+   mount id upstream never selects), overflow past u64 rejected.
+   Trim covers the ASCII Pattern_White_Space fdinfo can carry. *)
+let parse_mount_id text =
+  let is_ws = function
+    | ' ' | '\t' | '\n' | '\r' | '\011' | '\012' -> true
+    | _ -> false
+  in
+  let n = String.length text in
+  let lo = ref 0 and hi = ref (n - 1) in
+  while !lo < n && is_ws text.[!lo] do
+    incr lo
+  done;
+  while !hi >= !lo && is_ws text.[!hi] do
+    decr hi
+  done;
+  let start = if !lo <= !hi && text.[!lo] = '+' then !lo + 1 else !lo in
+  if start > !hi then None
+  else
+    let digits = String.sub text start (!hi - start + 1) in
+    let rec all_digits i =
+      i >= String.length digits
+      || (digits.[i] >= '0' && digits.[i] <= '9' && all_digits (i + 1))
+    in
+    if not (all_digits 0) then None
+    else
+      (* Canonical decimal spelling, as u64 to_string renders it;
+         leading zeros collapse, overflow past 2^64-1 rejects. *)
+      let stripped =
+        let rec skip i =
+          if i < String.length digits - 1 && digits.[i] = '0' then
+            skip (i + 1)
+          else i
+        in
+        String.sub digits (skip 0) (String.length digits - skip 0)
+      in
+      if
+        String.length stripped > 20
+        || (String.length stripped = 20
+            && stripped > "18446744073709551615")
+      then None
+      else Some stripped
+
+let fdinfo_mount_id_of_text text =
+  String.split_on_char '\n' text
+  |> List.find_map (fun line ->
+         (* Rust lines() strips a trailing CR. *)
+         let line =
+           let n = String.length line in
+           if n > 0 && line.[n - 1] = '\r' then String.sub line 0 (n - 1)
+           else line
+         in
+         let prefix = "mnt_id:" in
+         if
+           String.length line >= String.length prefix
+           && String.sub line 0 (String.length prefix) = prefix
+         then
+           (* find_map: an unparseable mnt_id line is skipped, the
+              search continues with later lines. *)
+           parse_mount_id
+             (String.sub line (String.length prefix)
+                (String.length line - String.length prefix))
+         else None)
+
 let fdinfo_mount_id fd =
   try
-    read_file_string (Printf.sprintf "/proc/self/fdinfo/%d" fd)
-    |> String.split_on_char '\n'
-    |> List.find_map (fun line ->
-           let prefix = "mnt_id:" in
-           if
-             String.length line > String.length prefix
-             && String.sub line 0 (String.length prefix) = prefix
-           then
-             int_of_string_opt
-               (String.trim
-                  (String.sub line (String.length prefix)
-                     (String.length line - String.length prefix)))
-           else None)
+    fdinfo_mount_id_of_text
+      (read_file_string (Printf.sprintf "/proc/self/fdinfo/%d" fd))
   with Sys_error _ -> None
 
 (* ---- daemon_mounts.rs: MountInputs::read + inspect (live) ---- *)
@@ -386,7 +480,7 @@ let read_mount_inputs ~fd ~path ~masked_root =
         in
         let mount_id =
           match fdinfo_mount_id (Obj.magic fd : int) with
-          | Some id -> Some (string_of_int id)
+          | Some id -> Some id
           | None ->
               if statx_mnt_id = "-1" then None else Some statx_mnt_id
         in

@@ -130,7 +130,8 @@
   codex_sandbox_integrity_contents_boundary_semantics
   codex_execpolicy_canonical_prefix_boundary_semantics
   codex_shell_snapshot_boundary_semantics
-  codex_seatbelt_profile_boundary_semantics)
+  codex_seatbelt_profile_boundary_semantics
+  codex_daemon_mount_alias_boundary_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

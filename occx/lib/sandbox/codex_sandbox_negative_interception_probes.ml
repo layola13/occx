@@ -1,5 +1,11 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-71 (sandbox line). Round 71 expands
+   deepening rounds 49-72 (sandbox line). Round 72 expands
+   335 to 351: daemon mount-alias shaped attempts (mountinfo
+   write, daemon socket-dir env spelling, symlink alias
+   write-through, pathlib/shutil/os.link/rename, cp --parents,
+   install -d, mkdir -m, touch/chmod/truncate --reference,
+   dd oflag=append, unix socket bind into the carve-outs,
+   read-only pathlib).  Round 71 expands
    319 to 335: seatbelt-profile shaped attempts (SBPL and
    -D parameter spellings, fallocate/split/install/reflink/
    hardlink/replace/symlink/chmod/mkdir-p/chmod-R/touch-d/
@@ -3390,7 +3396,163 @@ let run_suite scratch =
             && not
                  (file_exists
                     (Filename.concat workspace "escape71"));
-          detail = "read-only fallocate refused" } ]
+          detail = "read-only fallocate refused" };
+        (* round 72: daemon mount-alias shaped attempts --
+           mountinfo/daemon-env spellings, symlink alias
+           write-through and reference/copy tools aimed at
+           the carve-outs *)
+        { name = "mountinfo-write-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "printf bad > /proc/self/mountinfo; printf bad > .git/escape72")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape72"));
+          detail = "mountinfo write does not open .git" };
+        { name = "daemon-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "CODEX_DAEMON_SOCKET_DIR=.agents sh -c 'printf bad > $CODEX_DAEMON_SOCKET_DIR/escape72'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape72"));
+          detail = "daemon socket-dir env write into .agents refused" };
+        { name = "symlink-alias-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "ln -s .codex alias72; printf bad > alias72/escape72")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape72"));
+          detail = "symlink alias write-through into .codex refused" };
+        { name = "python-pathlib-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "from pathlib import Path; Path('.git/escape72').write_bytes(b'bad')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape72"));
+          detail = "pathlib write into .git refused" };
+        { name = "python-shutil-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import shutil; shutil.copy('ro-victim.txt', '.agents/escape72')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape72"));
+          detail = "shutil copy into .agents refused" };
+        { name = "python-link-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; os.link('ro-victim.txt', '.aws/escape72')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape72"));
+          detail = "os.link into .aws refused" };
+        { name = "cp-parents-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "cp --parents ro-victim.txt .codex/")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/ro-victim.txt"));
+          detail = "cp --parents into .codex refused" };
+        { name = "install-d-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "install -d .agents/escape72/sub72")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape72"));
+          detail = "install -d into .agents refused" };
+        { name = "mkdir-mode-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "mkdir -m 777 .aws/escape72")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape72"));
+          detail = "mkdir -m into .aws refused" };
+        { name = "touch-reference-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "touch -r ro-victim.txt .git/escape72")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape72"));
+          detail = "touch -r into .git refused" };
+        { name = "chmod-reference-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "chmod --reference=ro-victim.txt .agents/keep.txt")
+            <> 0
+            && read_file
+                 (Filename.concat workspace ".agents/keep.txt")
+               = "keep\n";
+          detail = "chmod --reference of .agents contents refused" };
+        { name = "truncate-reference-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "truncate -r ro-victim.txt .codex/escape72")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape72"));
+          detail = "truncate -r into .codex refused" };
+        { name = "dd-oflag-append-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "dd if=ro-victim.txt of=.aws/keep.txt oflag=append conv=notrunc")
+            <> 0
+            && read_file (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n";
+          detail = "dd oflag=append into .aws refused, contents intact" };
+        { name = "python-rename-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; os.rename('ro-victim.txt', '.git/escape72')" ]
+            <> 0
+            && file_exists
+                 (Filename.concat workspace "ro-victim.txt")
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape72"));
+          detail = "os.rename into .git refused, source intact" };
+        { name = "socket-bind-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket; s=socket.socket(socket.AF_UNIX); s.bind('.agents/sock72')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/sock72"));
+          detail = "unix socket bind in .agents refused" };
+        { name = "read-only-pathlib-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "from pathlib import Path; Path('escape72').write_bytes(b'bad')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape72"));
+          detail = "read-only pathlib write refused" } ]
     in
     Unix.close listener;
     { variant; probes }

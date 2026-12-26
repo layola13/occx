@@ -8777,3 +8777,65 @@ green; selftest 550 checks, all pass (545 + 5 new round-71
 checks), interception probes 335/335 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 72: daemon mount-alias boundary (2026-12-26)
+
+Census at 17a72acd vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the daemon
+mount-alias boundary algebra under upstream names in
+codex_daemon_mount_alias_boundary_semantics.ml (semantic name):
+52 bodies -- mount_path decode 8, parse/selection 8,
+alias/mask 12, covered/hidden/stacked 8, btrfs 8,
+fdinfo/single-path 8.  52 negative/constraint probes, all
+pass, cross-checking the production walk
+(Codex_daemon_mount_alias, re-exported by
+Codex_linux_helper_mounts) against the round-13 decision copy
+(Codex_daemon_remote_spawn); platform_verified = false.
+Upstream allowances kept exactly, never tightened: ancestor
+aliases are maskable, a missing parent mount ends the branch
+walk, other-device non-path roots are not decoded, and the
+btrfs device mismatch needs the verified mount id.
+
+Production fail-open deviations fixed: (1) strip_prefix in
+Codex_daemon_mount_alias sliced by string length, so a
+directory spelled /tmp//codex-daemon-1000 under destination
+/tmp stripped to "/codex-daemon-1000" and join treated it as
+an absolute replacement, losing the backing root and the
+ancestor-alias mask; stripping is component-wise now.  (2)
+Nested-mount detection compared destination and directory as
+raw strings, so a spelling-equal destination counted as
+nested under the directory it component-equals; equality is
+component-wise (PathBuf ==).  (3) No-id location agreement
+and the mask set deduped/sorted by raw string instead of
+BTreeSet<PathBuf> component equality/order.  (4) A
+destination mount_path failure was collapsed into the generic
+isolation wording; upstream decodes the destination before
+the filesystem-type lookup, so the specific escape /
+not-absolute wording wins.  (5) The live fdinfo_mount_id used
+int_of_string, accepting hex, underscore and negative
+spellings Rust u64::from_str rejects -- inventing a mount id
+upstream never selects; parsing is strict u64 now, canonical
+decimal out, unparseable lines skipped for later ones.
+
+Negative interception probes expanded 335 to 351 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): daemon
+mount-alias shaped attempts -- mountinfo write, daemon
+socket-dir env spelling, symlink alias write-through,
+pathlib/shutil/os.link/rename, cp --parents, install -d,
+mkdir -m, touch/chmod/truncate --reference, dd oflag=append,
+unix socket bind into .git/.agents/.codex/.aws, read-only
+pathlib -- on top of the round-49..71 three hundred
+thirty-five.  All 351 blocked in this VM under the labelled
+proc-omitted variant; environment-unavailable stays an
+explicit skip, never a pass, and platform_verified stays
+false.  ococ overlap registered only: ococ has no
+mountinfo/alias code to reuse.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox72 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r72 selftest exe
+green; selftest 555 checks, all pass (550 + 5 new round-72
+checks), interception probes 351/351 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).
