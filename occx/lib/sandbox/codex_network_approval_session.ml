@@ -102,24 +102,56 @@ type active_call = {
   mutable cancelled : bool;
 }
 
-type service = {
+(* Manual prompt queue (review_user_prompt): one visible prompt
+   per host key; queued executions hold an elicitation pause
+   until their review finishes.  Returning the permit wakes one
+   waiter; a session grant closes the queue and wakes every
+   waiter, whose acquire then fails into Approved. *)
+type prompt_queue = {
+  mutable permits : int;
+  mutable closed : bool;
+  mutable holders : int;
+  mutable waiters : pending_owner list;
+}
+
+and service = {
   mutable approved_hosts : host_key list;
   mutable denied_hosts : host_key list;
-  mutable pending : (pending_key * pending) list;
+  mutable pending_approvals : (pending_key * pending) list;
   mutable active_calls : active_call list;
   mutable call_outcomes : (string * string) list;
   mutable commit_held : bool;
   mutable next_generation : int;
+  mutable manual_prompts : (host_key * prompt_queue) list;
+  mutable elicitation_holds : int;
+  mutable resolved_approval_ids : string list;
+}
+
+and pending_owner = {
+  service : service;
+  key : pending_key;
+  pending : pending;
+  execution : active_call option;
+  mutable decision_on_drop : pending_decision;
+  mutable completed : bool;
+  mutable prompt_permit : bool;
+  mutable queued : bool;
+  mutable queue_closed_approved : bool;
+  mutable elicitation_hold : bool;
+  mutable wake_count : int;
 }
 
 let create_service () =
   { approved_hosts = [];
     denied_hosts = [];
-    pending = [];
+    pending_approvals = [];
     active_calls = [];
     call_outcomes = [];
     commit_held = false;
-    next_generation = 0 }
+    next_generation = 0;
+    manual_prompts = [];
+    elicitation_holds = 0;
+    resolved_approval_ids = [] }
 
 let mem_key key keys = List.exists (fun k -> k = key) keys
 
@@ -168,14 +200,14 @@ let sync_approved_hosts_to ~source ~target =
    turn + execution) coalesces onto one generation; the creator
    is the owner, later arrivals are waiters. *)
 let get_or_create_pending service key =
-  match List.find_opt (fun (k, _) -> k = key) service.pending with
+  match List.find_opt (fun (k, _) -> k = key) service.pending_approvals with
   | Some (_, existing) -> (existing, false)
   | None ->
       service.next_generation <- service.next_generation + 1;
       let created =
         { generation = service.next_generation; decision = None }
       in
-      service.pending <- (key, created) :: service.pending;
+      service.pending_approvals <- (key, created) :: service.pending_approvals;
       (created, true)
 
 (* PendingHostApproval::set_decision: first decision wins. *)
@@ -185,19 +217,10 @@ let set_pending_decision pending decision =
   | None -> pending.decision <- Some decision
 
 let remove_pending_if_same service key pending =
-  service.pending <-
+  service.pending_approvals <-
     List.filter
       (fun (k, p) -> not (k = key && p.generation = pending.generation))
-      service.pending
-
-type pending_owner = {
-  service : service;
-  key : pending_key;
-  pending : pending;
-  execution : active_call option;
-  mutable decision_on_drop : pending_decision;
-  mutable completed : bool;
-}
+      service.pending_approvals
 
 let make_owner service key pending execution =
   { service;
@@ -205,7 +228,12 @@ let make_owner service key pending execution =
     pending;
     execution;
     decision_on_drop = Deny;
-    completed = false }
+    completed = false;
+    prompt_permit = false;
+    queued = false;
+    queue_closed_approved = false;
+    elicitation_hold = false;
+    wake_count = 0 }
 
 let set_decision_on_drop owner decision =
   owner.decision_on_drop <- decision
@@ -213,13 +241,132 @@ let set_decision_on_drop owner decision =
 (* publish_and_remove + cancel_execution_if_denied: the decision
    is published to waiters and the exact generation removed;
    only a denial cancels the owning execution. *)
+let elicitation_paused service = service.elicitation_holds > 0
+
+let release_elicitation_hold owner =
+  if owner.elicitation_hold then begin
+    owner.elicitation_hold <- false;
+    owner.service.elicitation_holds <-
+      max 0 (owner.service.elicitation_holds - 1)
+  end
+
+(* publish_and_remove queue arm: a session grant from the permit
+   holder closes the queue (waking every waiter into Approved);
+   otherwise returning the permit wakes exactly one waiter, who
+   takes over the visible prompt.  The queue entry is removed
+   once closed or once nobody holds or waits on it. *)
+let publish_prompt_queue owner decision =
+  let service = owner.service in
+  match List.assoc_opt owner.key.host service.manual_prompts with
+  | None -> ()
+  | Some queue ->
+      let had_permit = owner.prompt_permit in
+      if had_permit then begin
+        owner.prompt_permit <- false;
+        queue.holders <- max 0 (queue.holders - 1);
+        if decision = Allow_for_session then begin
+          queue.closed <- true;
+          List.iter
+            (fun waiter ->
+              waiter.wake_count <- waiter.wake_count + 1;
+              waiter.queued <- false;
+              waiter.queue_closed_approved <- true)
+            queue.waiters;
+          queue.waiters <- []
+        end
+        else begin
+          queue.permits <- queue.permits + 1;
+          match queue.waiters with
+          | waiter :: rest when queue.permits > 0 ->
+              queue.waiters <- rest;
+              queue.permits <- queue.permits - 1;
+              queue.holders <- queue.holders + 1;
+              waiter.wake_count <- waiter.wake_count + 1;
+              waiter.queued <- false;
+              waiter.prompt_permit <- true
+          | _ -> ()
+        end
+      end;
+      if queue.closed || (queue.holders = 0 && queue.waiters = [])
+      then
+        service.manual_prompts <-
+          List.filter
+            (fun (k, _) -> k <> owner.key.host)
+            service.manual_prompts
+
 let publish owner decision =
-  set_pending_decision owner.pending decision;
+  publish_prompt_queue owner decision;
   remove_pending_if_same owner.service owner.key owner.pending;
+  owner.service.resolved_approval_ids <-
+    owner.service.resolved_approval_ids
+    @ [ approval_id_for_key owner.key.host ];
+  release_elicitation_hold owner;
+  set_pending_decision owner.pending decision;
   if decision = Deny then
     match owner.execution with
     | Some call -> call.cancelled <- true
     | None -> ()
+
+type prompt_acquire =
+  | Permit_acquired
+  | Queued_for_prompt
+  | Queue_closed_approved
+
+(* review_user_prompt queue arm: take the single permit if free;
+   otherwise queue behind the visible prompt holding an
+   elicitation pause.  A closed queue (session grant already
+   committed) approves without a prompt. *)
+let acquire_prompt owner =
+  let service = owner.service in
+  let queue =
+    match List.assoc_opt owner.key.host service.manual_prompts with
+    | Some queue -> queue
+    | None ->
+        let queue =
+          { permits = 1; closed = false; holders = 0; waiters = [] }
+        in
+        service.manual_prompts <-
+          (owner.key.host, queue) :: service.manual_prompts;
+        queue
+  in
+  if queue.closed then begin
+    owner.queue_closed_approved <- true;
+    Queue_closed_approved
+  end
+  else if queue.permits > 0 then begin
+    queue.permits <- queue.permits - 1;
+    queue.holders <- queue.holders + 1;
+    owner.prompt_permit <- true;
+    Permit_acquired
+  end
+  else begin
+    queue.waiters <- queue.waiters @ [ owner ];
+    owner.queued <- true;
+    if not owner.elicitation_hold then begin
+      owner.elicitation_hold <- true;
+      service.elicitation_holds <- service.elicitation_holds + 1
+    end;
+    Queued_for_prompt
+  end
+
+(* After queueing, the session cache is re-read before prompting:
+   a grant committed while queued approves, a denial denies with
+   the policy message, otherwise the prompt itself decides. *)
+type queued_review =
+  | Review_approved
+  | Review_denied_by_policy
+  | Review_prompt_needed
+  | Review_still_queued
+
+let queued_review_decision owner =
+  if owner.queued then Review_still_queued
+  else if owner.queue_closed_approved then Review_approved
+  else
+    match session_host_decision owner.service owner.key.host with
+    | Decided Allow -> Review_approved
+    | Decided Deny_not_allowed -> Review_denied_by_policy
+    | Waiting_for_commit -> Review_still_queued
+    | Needs_review -> Review_prompt_needed
 
 let complete_owner owner decision =
   if not owner.completed then begin
@@ -408,3 +555,107 @@ let truncate_rejection_message message =
 let outcome_to_result = function
   | None -> Ok ()
   | Some rejection -> Error (truncate_rejection_message rejection)
+
+(* ---- deferred registration (unit-test round 17) ----
+
+   NetworkApprovalRegistration owns the service entry from
+   registration through completion: finish() runs once
+   (SyncOnceLock), removing the active call and taking its
+   outcome, and every later consumer reuses that same outcome.
+   DeferredNetworkApproval clones share one registration; the
+   entry stays attributable until the last clone drops, whose
+   drop finishes it.  A cancelled execution with no recorded
+   outcome fails closed with the abandoned message. *)
+
+type registration = {
+  reg_service : service;
+  reg_id : string;
+  reg_call : active_call;
+  mutable finish_outcome : string option option;
+  mutable refcount : int;
+}
+
+type deferred = { deferred_registration : registration }
+
+let register_deferred service call =
+  let _ = register_call service call in
+  { deferred_registration =
+      { reg_service = service;
+        reg_id = call.registration_id;
+        reg_call = call;
+        finish_outcome = None;
+        refcount = 1 } }
+
+let clone_deferred deferred =
+  deferred.deferred_registration.refcount <-
+    deferred.deferred_registration.refcount + 1;
+  deferred
+
+let registration_finish registration =
+  match registration.finish_outcome with
+  | Some outcome -> outcome
+  | None ->
+      let outcome =
+        take_call_outcome registration.reg_service registration.reg_id
+      in
+      unregister_call registration.reg_service registration.reg_id;
+      registration.finish_outcome <- Some outcome;
+      outcome
+
+let deferred_is_cancelled deferred =
+  deferred.deferred_registration.reg_call.cancelled
+
+let finish_deferred deferred =
+  let registration = deferred.deferred_registration in
+  let outcome =
+    match registration_finish registration with
+    | Some _ as recorded -> recorded
+    | None ->
+        if registration.reg_call.cancelled then
+          Some abandoned_message
+        else None
+  in
+  outcome_to_result outcome
+
+(* Dropping the last clone finishes the registration; earlier
+   drops keep the call attributable for blocked requests. *)
+let drop_deferred deferred =
+  let registration = deferred.deferred_registration in
+  registration.refcount <- max 0 (registration.refcount - 1);
+  if registration.refcount = 0 then
+    ignore (registration_finish registration)
+
+(* ---- execution-cancellation boundary (round 17) ----
+
+   handle_inline_policy_request gate order: attribution must
+   resolve, a cancelled owner is denied before any session
+   grant is consulted (a late callback never resurrects a
+   cancelled execution, even with a host grant), then the
+   session cache decides, otherwise review is needed. *)
+type inline_gate =
+  | Inline_deny_not_allowed
+  | Inline_allow
+  | Inline_needs_review
+  | Inline_waiting_for_commit
+
+let inline_policy_gate service ~execution_id ~environment_id key =
+  match
+    resolve_request_attribution service ~execution_id ~environment_id
+  with
+  | None -> Inline_deny_not_allowed
+  | Some attribution -> (
+      match attribution.owner with
+      | Some call when call.cancelled -> Inline_deny_not_allowed
+      | _ -> (
+          match session_host_decision service key with
+          | Decided Allow -> Inline_allow
+          | Decided Deny_not_allowed -> Inline_deny_not_allowed
+          | Waiting_for_commit -> Inline_waiting_for_commit
+          | Needs_review -> Inline_needs_review))
+
+(* Turn completion releases a waiting approval as a denial and
+   clears its elicitation hold; it never approves. *)
+let finish_turn_abandon_owner owner = drop_owner owner
+
+let pending_is_empty service = service.pending_approvals = []
+let manual_prompts_is_empty service = service.manual_prompts = []

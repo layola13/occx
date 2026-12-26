@@ -10577,3 +10577,44 @@ TMPDIR=~/workspace/.tmp-cache/ut16-sandbox dune build -j2
 selftest exe green; selftest 1192 checks all pass (1154 + 37
 new + 1 count), probes 815/815 blocked.  No push
 (integrator).
+
+Unit-test seventeenth round (2026-12-27, sandbox line): machine
+recount first -- round-16 registry left exactly 4
+network_approval_tests.rs cases registered; all 4 now pinned
+by name (8 expanded cases) in new
+codex_sandbox_unit_test_network_approval_async_semantics.ml,
+semantic 1:1, real-run: lion A pure-semantic
+(execution-cancellation boundary pending/accepted/turn-finished
+arms, manual prompt wakeups AllowOnce 1 / Deny 1 /
+AllowForSession 3, deferred finish denial reuse, deferred
+registration attribution until last clone drops), B mockable
+IO (hook-trust three-state marker retention).  Production
+codex_network_approval_session extended: manual-prompt queue
+(single visible prompt, permit return wakes one waiter,
+session grant closes queue waking all into Approved, queued
+executions hold elicitation pause until their review
+completes, resolved-approval event once per owner), deferred
+registration (finish-once outcome reuse, last-drop removal,
+cancelled-without-outcome abandoned fail-closed), inline gate
+order (attribution, cancelled owner denied before session
+grant -- late callback never resurrects, then session cache).
+No pre-existing production deviation found; the async state
+core was missing and added, assertions untouched.  Remaining
+residual: sandboxing launch windows tilde 1 blocked platform,
+windows-sandbox-rs 3 absent by name blocked platform (pure
+subsets not fake-converted, skip counted), hook engine wiring
+to trust gate, -P profile wiring and approved-hosts
+decider/remote transport registered residuals,
+platform_verified = false, plan-only 0.  Negative interception
+probes expanded 815 to 831 (deferred-finish/manual-prompt/
+prompt-queue/elicitation-hold/cancellation-boundary env
+spellings, double-slash/dotdot/symlink spellings, writers,
+node, loopback+egress network, read-only shell/python), all
+831 blocked in this VM (proc-omitted variant);
+environment-unavailable stays an explicit skip, never a pass.
+ococ overlap registered only: ococ has no network approval
+service or hook trust gate.  Build:
+TMPDIR=~/workspace/.tmp-cache/ut17-sandbox dune build -j2
+--build-dir ~/workspace/.tmp-cache/ut17-sandbox-build selftest
+exe green; selftest 1203 checks all pass (1192 + 10 new + 1
+count), probes 831/831 blocked.  No push (integrator).
