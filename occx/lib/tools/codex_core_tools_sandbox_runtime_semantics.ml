@@ -1083,6 +1083,7 @@ module Sandboxing = struct
      enforcement gated on the proxy not being disabled. *)
   let env_for_exec_server ~effective_permission_profile
       ~from_sandbox_exec_request ~sandbox_requested
+      ~sandbox_override ~sandbox_cwd ~workspace_roots
       ~enforce_managed_network ~windows_sandbox_selection
       ~exec_server_permissions ~additional_permissions
       ~managed_network ~network_proxy_launch
@@ -1114,6 +1115,9 @@ module Sandboxing = struct
             ( enforce_managed_network && not proxy_disabled,
               Some
                 ( exec_server_permissions,
+                  sandbox_override,
+                  sandbox_cwd,
+                  workspace_roots,
                   windows_sandbox_selection () ) )
           else (false, None)
         in

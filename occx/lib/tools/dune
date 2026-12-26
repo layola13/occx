@@ -592,6 +592,11 @@
  (libraries codex_tools unix))
 
 (test
+ (name codex_exec_sandbox_upstream_unit_test_selftest)
+ (modules codex_exec_sandbox_upstream_unit_test_selftest)
+ (libraries codex_tools unix))
+
+(test
  (name codex_shell_snapshot_upstream_unit_test_selftest)
  (modules codex_shell_snapshot_upstream_unit_test_selftest
   codex_shell_snapshot_unit_test_harness

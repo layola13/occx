@@ -104,11 +104,15 @@ let default_exec_approval_requirement policy fs_kind =
       Needs_approval { reason = None; proposed_execpolicy_amendment = None }
   | _ -> Skip { bypass_sandbox = false; proposed_execpolicy_amendment = None }
 
-(* ensure_native_sandbox / sandbox_override_for_first_attempt:
-   an escalated (require_escalated) or additional-permissions
-   request overrides the sandbox on the first attempt only when
-   approval was actually granted for it; a denied-reads profile
-   can never be escalated away. *)
+(* ensure_native_sandbox / sandbox_override_for_first_attempt
+   (sandboxing.rs): only actual approval of an explicit
+   escalation may widen the filesystem under denied reads, and
+   then only inside a retained sandbox; a command allow rule
+   (Skip + bypass_sandbox) never drops denied-read
+   restrictions, but without denied reads it bypasses the
+   first attempt even for with_additional_permissions.  An
+   explicit escalation without denied reads likewise bypasses
+   the first attempt. *)
 type sandbox_permissions =
   | Use_default
   | Require_escalated
@@ -122,19 +126,38 @@ let sandbox_permissions_requests_override = function
   | Use_default -> false
   | Require_escalated | With_additional_permissions -> true
 
-type sandbox_override = No_override | Bypass_sandbox | Keep_denied_reads
+type sandbox_override =
+  | No_override
+  | Bypass_sandbox_first_attempt
+  | Escalated_sandbox_with_restrictions
 
-let sandbox_override_for_first_attempt ~permissions ~approved
-    ~has_denied_reads =
-  if not (sandbox_permissions_requests_override permissions) then No_override
-  else if has_denied_reads then Keep_denied_reads
-  else if approved then Bypass_sandbox
-  else No_override
+let sandbox_override_for_first_attempt ~permissions ~requirement
+    ~has_denied_reads ~already_approved =
+  if has_denied_reads then
+    if
+      sandbox_permissions_requires_escalated permissions
+      && already_approved
+    then Escalated_sandbox_with_restrictions
+    else No_override
+  else
+    match requirement with
+    | Skip { bypass_sandbox = true; _ } ->
+        Bypass_sandbox_first_attempt
+    | _ ->
+        if sandbox_permissions_requires_escalated permissions then
+          Bypass_sandbox_first_attempt
+        else No_override
 
-let ensure_native_sandbox ~platform_has_native ~permissions =
-  if sandbox_permissions_requires_escalated permissions then Ok ()
-  else if platform_has_native then Ok ()
-  else Error "native sandbox is not available on this platform"
+(* The error string is the ToolError::Rejected reason. *)
+let ensure_native_sandbox sandbox_override ~sandbox_is_none =
+  if
+    sandbox_override = Escalated_sandbox_with_restrictions
+    && sandbox_is_none
+  then
+    Error
+      "command escalation with denied reads requires an available \
+       filesystem sandbox"
+  else Ok ()
 
 (* ---------- sandboxing.rs: ApprovalStore / cached approval ---------- *)
 
@@ -521,24 +544,28 @@ type tool_error =
   | Turn_aborted
   | Other_error of string
 
-(* ApprovalResolution::into_tool_result. A network-policy deny
-   amendment is a rejection whose wording depends on the source;
-   TimedOut and Abort map to their fixed errors. *)
-let timed_out_rejection = "approval timed out"
-
-let into_tool_result resolution =
+(* ApprovalResolution::into_tool_result (approvals.rs): an
+   ApprovedMcpPolicyAmendment reaching the generic path is an
+   internal error, never an approval; a network-policy deny
+   amendment is a rejection whose wording depends on the
+   source; TimedOut carries the acting model's auto-review
+   timeout instructions verbatim (empty stays empty); Abort
+   is TurnAborted, not a rejection. *)
+let into_tool_result ~timeout_instructions resolution =
   match resolution.decision with
+  | Perms.Approved_mcp_policy_amendment ->
+      Error (Rejected "Error while requesting approval")
   | Perms.Network_policy_amendment_deny ->
       let rejection =
         match resolution.source with
         | Hook -> "rejected by configuration"
-        | Guardian -> "rejected by automated reviewer"
+        | Guardian -> "automatic approval review denied the action"
         | User -> "rejected by user"
       in
       Error (Rejected rejection)
   | Perms.Denied rejection ->
       Error (Rejected (Option.value rejection ~default:"rejected by user"))
-  | Perms.Timed_out -> Error (Rejected timed_out_rejection)
+  | Perms.Timed_out -> Error (Rejected timeout_instructions)
   | Perms.Abort -> Error Turn_aborted
   | decision -> Ok decision
 

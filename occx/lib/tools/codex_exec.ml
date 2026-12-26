@@ -1534,6 +1534,7 @@ let resolve_login_shell ~allow_login_shell args =
 
 module Spawn_env = Codex_shell_spawn_environment
 module Shell_effect = Codex_shell_snapshot_effect
+module Snapshot_body = Codex_shell_snapshot_body
 
 (* ShellInvocation (core/src/shell.rs) *)
 type shell_invocation = {
@@ -1549,20 +1550,12 @@ let shell_is_posix_login invocation =
           true
       | Spawn_env.Shell_powershell | Spawn_env.Shell_cmd -> false)
 
-(* shlex::try_quote: safe words stay bare, everything else is
-   single-quoted with embedded quotes escaped. *)
-let shlex_quote text =
-  let safe c =
-    (c >= 'a' && c <= 'z')
-    || (c >= 'A' && c <= 'Z')
-    || (c >= '0' && c <= '9')
-    || String.contains "_@%+=:,./-" c
-  in
-  if text <> "" && String.for_all safe text then text
-  else
-    "'"
-    ^ String.concat "'\\''" (String.split_on_char '\'' text)
-    ^ "'"
+(* shlex::try_quote (Rust shlex 1.3, transcribed in
+   codex_shell_snapshot_body): only alphanumerics and
+   _ . / : - + stay bare; a NUL byte is an error, so the
+   caller keeps the original arguments instead of building
+   a setup string that cannot be executed as written. *)
+let shlex_quote = Snapshot_body.shlex_try_quote
 
 let percent_decode text =
   let hex c =
@@ -1628,22 +1621,24 @@ let derive_exec_args_with_path_prepends invocation ~command ~paths =
           | Some path ->
               if String.contains path ':' then None
               else
-                let quoted = shlex_quote path in
-                setup
-                  (Printf.sprintf
-                     "case \":${PATH-}:\" in *:%s:*) export PATH ;; \
-                      *) if (export PATH=) 2>/dev/null; then \
-                      export PATH=%s${PATH:+:\"$PATH\"}; fi ;; esac"
-                     quoted quoted
-                   :: acc)
-                  rest)
+                match shlex_quote path with
+                | None -> None
+                | Some quoted ->
+                    setup
+                      (Printf.sprintf
+                         "case \":${PATH-}:\" in *:%s:*) export PATH ;; \
+                          *) if (export PATH=) 2>/dev/null; then \
+                          export PATH=%s${PATH:+:\"$PATH\"}; fi ;; esac"
+                         quoted quoted
+                       :: acc)
+                      rest)
     in
     (* paths are visited in reverse upstream so the executor
        order is retained; [setup] consing over the original
        order yields the same sequence *)
     match setup [] paths with
     | None -> None
-    | Some parts ->
+    | Some parts -> (
         let setup = String.concat "; " parts in
         let setup =
           if String.contains setup '\n' then
@@ -1654,14 +1649,19 @@ let derive_exec_args_with_path_prepends invocation ~command ~paths =
               |> String.split_on_char '\n'
               |> String.concat "\\n"
             in
-            Printf.sprintf "eval \"$(command -p printf '%%b' %s)\""
+            Option.map
+              (Printf.sprintf "eval \"$(command -p printf '%%b' %s)\"")
               (shlex_quote escaped)
-          else setup
+          else Some setup
         in
-        Some
-          (Shell_effect.derive_exec_args invocation.invocation_shell
-             ~login:invocation.use_login_shell
-             (setup ^ "; " ^ command))
+        match setup with
+        | None -> None
+        | Some setup ->
+            Some
+              (Shell_effect.derive_exec_args
+                 invocation.invocation_shell
+                 ~login:invocation.use_login_shell
+                 (setup ^ "; " ^ command)))
 
 (* get_command (handlers/unified_exec.rs): explicit login
    under a disallowing config/environment is rejected; a

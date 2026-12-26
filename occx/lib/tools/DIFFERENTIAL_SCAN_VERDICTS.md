@@ -2864,3 +2864,103 @@ dune -j 2.  ococ overlap: ococ shell_analysis is the
 opencode-shaped scanner already registered as semantic
 reference for the grammar round; it has no snapshot
 credential literal sweep to reuse.  Registered only.
+
+## Unit-test surface ninth round (tools, 2026-12-26)
+
+Denominator expands into core/src/tools exec/sandbox/
+approval: handlers/unified_exec_tests.rs remainder 5
+(closing that file at 21/21 named; the other 16 were
+pinned renamed in round 2), sandboxing_tests.rs 11 of 12
+and approvals_tests.rs 5 of 7, 21 named cases, all truly
+run in the new
+codex_exec_sandbox_upstream_unit_test_selftest (25/25:
+21 named + 4 resident probes).  The tools unit-test
+registry rises 598 -> 619 named cases, pinned 619/619 in
+this denominator.  Still unregistered: core/src/tools
+remainder (spec_plan, multi_agents, runtimes, network_
+approval, registry/router, context and other handler
+files), core/src/unified_exec, codex-mcp and other
+crates.  Occurrence caliber unchanged (frozen,
+equivalent-deduction residual about 14,714; long tail
+registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| get_command default/explicit bash/cmd, explicit-login rejection, pre-tool-use raw command | 5 | pure semantic + mock IO (host shell discovery seam) | 一致 after fix 3 |
+| sandboxing payload/approval requirement/windows selection/override/deny-read/exec-server env | 11 | pure semantic, fail-open priority (deny-read never bypassed); exec-server env mock IO (ExecRequest construction injected) | 一致 after fixes 1, 4 |
+| approval resolution into_tool_result + network hook cwd | 5 | pure semantic, fail-open priority | 一致 after fix 2 |
+
+Blocked, frozen by cluster (not fake-pinned, 3):
+- windows_sandbox_env_preserves_denied_reads_or_rejects_
+  unsupported_backend: the decision body is
+  ExecRequest::prepare_local_sandbox (core sandboxing,
+  sandbox partition) plus the Windows backend; the tools
+  partition only assembles the transform request.
+- non_utf8_cwd_preserves_approval_routing and
+  explicit_mcp_reviewer_override_takes_precedence_over_
+  action_context: live Session/extension-registry routing
+  with event channels; root/session supply.
+
+Fixes (tools partition only):
+1. Fail-open: sandbox_override_for_first_attempt took a
+   bare approved flag and returned a keep-denied-reads
+   override for any override-requesting permissions under
+   denied reads, including unapproved escalation and
+   with_additional_permissions under an exec-policy allow
+   rule.  It now takes the upstream (permissions,
+   requirement, has_denied_reads, already_approved) shape:
+   denied reads yield EscalatedSandboxWithRestrictions
+   only for already-approved explicit escalation, else
+   NoOverride; without denied reads, Skip+bypass_sandbox
+   or explicit escalation bypasses the first attempt.
+   ensure_native_sandbox now rejects exactly
+   EscalatedSandboxWithRestrictions with SandboxType::None
+   with the upstream reason, instead of keying off
+   permissions/platform availability.
+2. Fail-open: ApprovalResolution::into_tool_result
+   returned Ok for ApprovedMcpPolicyAmendment; it now
+   rejects with the upstream internal-error wording.
+   TimedOut now carries the acting model's auto-review
+   timeout instructions verbatim (empty stays empty)
+   instead of a fixed string, and the guardian network-
+   deny wording is the upstream one.
+3. codex_exec carried a second, Python-shlex-shaped
+   try_quote (bare @ % = ,) for PATH-prepend setup and
+   quoted NUL bytes into the setup string.  It now
+   delegates to the round-7 Rust shlex 1.3 transcription;
+   a NUL or colon path yields no prepend setup, keeping
+   the original arguments.
+4. env_for_exec_server dropped the sandbox override,
+   sandbox cwd and workspace roots from the exec-server
+   filesystem context; the context now carries all three
+   alongside permissions and the windows selection.
+
+Wiring rechecked: get_command is reached from the
+exec-command preparation path with the selected
+environment's allow_login_shell; sandbox_override_for_
+first_attempt / ensure_native_sandbox are the
+orchestrator's first-attempt inputs (no in-partition
+caller yet, root binding registered, not fake-wired);
+into_tool_result is the generic approval-result path
+(MCP actions intercept their amendment earlier).
+
+Resident negative probes added: denied reads never
+bypass on an allow rule or unapproved escalation, and
+the retained-restrictions override is accepted when a
+native sandbox exists; hook/guardian/user network-deny
+wordings stay distinct and a plain approval still passes;
+PATH-prepend quoting rejects NUL/colon paths and quotes
+equals/at paths; granular sandbox-prompt forbidding
+applies only under a restricted filesystem sandbox.
+Prior probes unchanged.
+
+Selftest: codex_exec_sandbox_upstream_unit_test_selftest
+25/25, codex_shell_snapshot_upstream_unit_test_selftest
+38/38, codex_shell_command_parse_upstream_unit_test_
+selftest 93/93, codex_shell_command_upstream_unit_test_
+selftest 102/102, codex_tools_upstream_unit_test_
+selftest 113/113, codex_apply_patch_upstream_unit_test_
+selftest 72/72, codex_tools_selftest 2204/2204, all
+dune -j 2.  ococ overlap: none (opencode has no
+sandbox-override, denied-read or approval-resolution
+surface to reuse); registered only.
