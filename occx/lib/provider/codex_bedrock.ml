@@ -499,7 +499,7 @@ let bedrock_mantle_base_url region =
     Ok (Printf.sprintf "https://bedrock-mantle.%s.api.aws/openai/v1" region)
   else
     Error
-      (Printf.sprintf "Amazon Bedrock does not support region `%s`" region)
+      (Printf.sprintf "Fatal error: Amazon Bedrock does not support region `%s`" region)
 
 let bedrock_runtime_base_url region =
   Ok

@@ -141,7 +141,7 @@ let mantle_base_url region =
   else
     Error
       (Fatal_error
-         (Printf.sprintf "Amazon Bedrock does not support region `%s`" region))
+         (Printf.sprintf "Fatal error: Amazon Bedrock does not support region `%s`" region))
 
 (* runtime::base_url: no region validation. *)
 let runtime_base_url region =

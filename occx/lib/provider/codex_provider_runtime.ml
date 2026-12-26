@@ -147,6 +147,27 @@ let bearer_auth_headers provider =
 
 let unauthenticated_auth_headers = []
 
+(* auth.rs bearer_auth_for_provider: env_key (api_key) wins over
+   experimental_bearer_token; a configured-but-missing env var is
+   an error, never a silent fallthrough to the literal token. *)
+let bearer_auth_for_provider (info : Info.t) =
+  match Info.api_key info with
+  | Error e -> Error e
+  | Ok (Some key) -> Ok (Some (bearer_auth_provider_new key))
+  | Ok None -> (
+      match info.experimental_bearer_token with
+      | Some token -> Ok (Some (bearer_auth_provider_new token))
+      | None -> Ok None)
+
+(* codex-api auth_header_telemetry over a header list. *)
+let auth_header_telemetry headers =
+  let attached =
+    List.exists
+      (fun (name, _) -> String.lowercase_ascii name = "authorization")
+      headers
+  in
+  (attached, if attached then Some "authorization" else None)
+
 (* auth_provider_from_auth: headers for each CodexAuth mode.
    Agent-identity signing lives in the round-30 auth module
    (dependency order); account/fedramp headers are exact here.
@@ -186,6 +207,49 @@ let auth_headers_of_codex_auth = function
   | Codex_auth_modes.Bedrock_access_keys_auth _ ->
       failwith
         "Bedrock API key auth is only supported by the Amazon Bedrock          model provider"
+
+(* auth.rs resolve_provider_auth: provider bearer (env_key then
+   experimental) first; a provider that neither requires OpenAI
+   auth nor has command auth never inherits ambient credentials;
+   Bedrock ambient auth on a first-party/command provider is an
+   UnsupportedOperation error; otherwise ambient headers, or
+   unauthenticated when there is no ambient auth. *)
+let bedrock_api_key_unsupported_message =
+  "Bedrock API key auth is only supported by the Amazon Bedrock model provider"
+
+let resolve_provider_auth_headers ~auth (info : Info.t) =
+  match bearer_auth_for_provider info with
+  | Error e -> Error e
+  | Ok (Some bearer) -> Ok (bearer_auth_headers bearer)
+  | Ok None ->
+      if (not info.requires_openai_auth) && info.auth = None then
+        Ok unauthenticated_auth_headers
+      else
+        match auth with
+        | Some
+            ( Codex_auth_modes.Bedrock_api_key_auth _
+            | Codex_auth_modes.Bedrock_access_keys_auth _ ) ->
+            Error bedrock_api_key_unsupported_message
+        | Some ambient -> Ok (auth_headers_of_codex_auth ambient)
+        | None -> Ok unauthenticated_auth_headers
+
+(* auth.rs uses_fedramp_api_key: only the OpenAI provider without
+   command auth; the selected provider credential decides, else
+   ambient API-key auth when OpenAI auth is required. *)
+let uses_fedramp_api_key ~auth (info : Info.t) =
+  if (not (Info.is_openai info)) || Info.has_command_auth info then Ok false
+  else
+    match bearer_auth_for_provider info with
+    | Error e -> Error e
+    | Ok (Some bearer) -> Ok bearer.is_fedramp_account
+    | Ok None ->
+        Ok
+          (info.requires_openai_auth
+          &&
+          match auth with
+          | Some (Codex_auth_modes.Api_key_auth key) ->
+              Codex_auth_modes.is_fedramp_api_key key
+          | _ -> false)
 
 (* ---------- provider.rs account state / recovery ---------- *)
 

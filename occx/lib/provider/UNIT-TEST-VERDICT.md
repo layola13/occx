@@ -217,6 +217,121 @@ DIFFERENTIAL-VERDICT.md. ococ overlap unchanged.
 - No new root-owned root found in this scan; R1/R2/R3 were
   provider-line and are fixed in place.
 
+## Expansion scan (2026-12-26, provider unit surface round)
+
+Denominator re-censused at upstream 52baeae: 1,254 cases in 18
+crates (login 320, codex-api 294, model-provider 153,
+http-client 149, models-manager 67, backend-client 57,
+model-provider-info 47, responses-api-proxy 33,
+workload-identity 23, websocket-client 18, ollama 16,
+agent-identity 16, websocket-auth 14, secrets 12, aws-auth 11,
+keyring-store 9, lmstudio 8, chatgpt 7). No cross-track sums.
+
+Registered: 118 -> 196 in this round (+78 new cases, pinned as
+probes in codex_provider_unit_surface_expansion.ml,
+registry_count 78, plus one extra negative pin); with the
+parallel api_bridge round (+26, see below) the cumulative
+registry is 222. Remaining unregistered: 1,032,
+all in the exclusion classes below; completeness long tail is
+registered only, not fake-pinned.
+
+New clusters (78):
+- model-provider auth/bearer/capabilities (11):
+  custom_provider_does_not_inherit_ambient_auth_headers,
+  _does_not_inherit_ambient_bedrock_auth,
+  _uses_explicit_bearer_instead_of_ambient_auth,
+  api_key_fedramp_routing_follows_the_selected_provider_credential,
+  custom_provider_uses_command_resolved_auth,
+  openai_provider_preserves_ambient_auth_headers,
+  openai_provider_rejects_bedrock_api_key_auth,
+  bearer_auth_provider_reports_when_auth_header_will_attach,
+  _adds_auth_headers,
+  _adds_fedramp_routing_header_for_fedramp_accounts,
+  capability_overrides_preserve_unspecified_provider_defaults.
+- model-provider-info merge/validate (19): managed residency,
+  create bedrock/runtime (+aws configuration), mantle client
+  agent header, merge aws override, runtime overrides
+  independently, bedrock transport overrides, gcp transport
+  overrides, gcp endpoint override, gcp relative
+  credential_file rejection, bedrock non-default field
+  rejection, bedrock default fields allowed, aws conflicting
+  auth, aws auth_refresh command, aws credential_export
+  command (+profile conflict), builtin openai catalog override
+  preserves inference/identity, rejects untrusted
+  destinations, accepts existing chatgpt hosts.
+- chatgpt connectors (5): batch_app missing optional metadata,
+  excludes/keeps accessible connectors by all-loaded flag,
+  connectors_for_plugin_apps requested-only and
+  formerly-disallowed preservation.
+- keyring-store (9): typed-cause classification without
+  message guessing, length error redaction, macOS keychain
+  kinds, native backend classification, unavailable secret
+  service, dbus io kind, read-only keychain, payload-bearing
+  redaction, debug native details. Platform cfg arms pinned
+  through the typed classify functions on Linux.
+- secrets (4): environment_id cwd fallback, manager local
+  round-trip, newer schema version rejection, set fails when
+  keyring unavailable.
+- ollama (3): pull decoder status/success, pull decoder
+  progress, line-buffer partial-line scan.
+- websocket-auth (7): capability token hash acceptance,
+  signed-bearer mode-required flags, signed bearer valid /
+  tampered / multiple audiences / alg-none / missing-exp.
+- gcp vertex (8): global default, explicit location, missing
+  project wording, path-component rejection, independent field
+  resolution, empty configured project no fallback, configured
+  project+location endpoint, configured base_url bypass.
+- bedrock mantle/runtime/error (12): region endpoint,
+  unsupported region, profile+mantle service, configured
+  region, runtime endpoint, bedrock service, expired
+  signature guidance, retry deadline preservation, generic
+  401, generic other-status signature error, refreshable
+  classification ladder, credential-export config vs retryable.
+
+True-difference roots found and fixed this round:
+- R4 resolve_provider_auth wiring gap: production had bearer /
+  ambient header pieces but no resolve_provider_auth entry, so
+  ambient inheritance, explicit-bearer priority, command-auth
+  fallthrough, Bedrock-ambient rejection and fedramp routing
+  by selected credential were unpinned at the production seam.
+  Added bearer_auth_for_provider (env_key api_key first, then
+  experimental_bearer_token; missing env var fails closed,
+  never falls through to the literal), resolve_provider_auth_
+  headers and uses_fedramp_api_key in codex_provider_runtime.
+- R5 keyring BadEncoding wording: was "The stored credential
+  is not valid UTF-8", upstream Display is "Data is not UTF-8
+  encoded" (payload never echoed). Fixed in production and
+  the semantics model.
+- R6 bedrock mantle unsupported-region wording: missing the
+  "Fatal error: " prefix upstream carries. Fixed in
+  production, semantics models, and the old selftest pin that
+  had encoded the wrong wording.
+
+Negative probes folded in: wrong/tampered JWT and alg-none
+401 fail-closed, missing env_key with literal token present
+errors instead of using the literal, malformed pull wire
+(non-string status, negative total) yields no events,
+untrusted catalog hosts (userinfo, lookalike suffix, http)
+rejected, relative credential_file rejected. Wiring
+reachability: every probe drives production entry points
+(resolve_provider_auth_headers, merge_configured_model_
+providers, ws_auth_authorize_upgrade, backend set/get/delete,
+vertex_base_url, map_bedrock_api_error), not local models.
+Synthetic credentials only.
+
+Exclusions (remaining unregistered, by class): async/live/
+concurrency and stream-timing cases (auth-manager refresh,
+models cache/refresh, gateway/runtime/shared-state,
+websocket-client dialer, lmstudio/ollama server probes);
+platform-native arms beyond typed classification (macOS/
+Windows keyring and proxy, native TLS); config-line TOML
+decode overlap (provider/auth/aws deserialize shapes);
+protocol-line overlap (plan-type serde, CodexErrorInfo
+mapping); backend-client/codex-api/login long tail already
+covered by the differential registry or completeness rounds
+and truncated here as registered-only. ococ overlap:
+registered only, unchanged.
+
 ## api_bridge transcription (2026-12-26, provider utest round)
 
 Source: codex-api/src/api_bridge_tests.rs (29 test fns at

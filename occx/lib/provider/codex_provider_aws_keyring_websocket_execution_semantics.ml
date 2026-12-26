@@ -954,7 +954,7 @@ type keyring_error =
 
 let keyring_error_display = function
   | Keyring_no_entry -> "No matching entry found in secure storage"
-  | Keyring_bad_encoding _ -> "The stored credential is not valid UTF-8"
+  | Keyring_bad_encoding _ -> "Data is not UTF-8 encoded"
   | Keyring_ambiguous count ->
       Printf.sprintf "Entry is matched by %d credentials" count
   | Keyring_too_long (what, limit) ->

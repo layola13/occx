@@ -24,7 +24,7 @@ type credential_store_error =
 
 let credential_store_error_to_string = function
   | No_entry -> "No matching entry found in secure storage"
-  | Bad_encoding -> "The stored credential is not valid UTF-8"
+  | Bad_encoding -> "Data is not UTF-8 encoded"
   | Ambiguous n -> Printf.sprintf "Entry is matched by %d credentials" n
   | Too_long -> "The credential value is too long for secure storage"
   | Locked -> "The secret service collection is locked"

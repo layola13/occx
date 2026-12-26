@@ -977,7 +977,7 @@ let bedrock_mantle_base_url region =
   if is_supported_amazon_bedrock_region region then
     Ok ("https://bedrock-mantle." ^ region ^ ".api.aws/openai/v1")
   else
-    Error ("Amazon Bedrock does not support region `" ^ region ^ "`")
+    Error ("Fatal error: Amazon Bedrock does not support region `" ^ region ^ "`")
 
 (* normalize_bedrock_catalog over the JSON catalog shape: drop the
    persistent reasoning level (and a persistent default), drop the

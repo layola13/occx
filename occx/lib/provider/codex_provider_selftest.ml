@@ -433,7 +433,7 @@ let () =
   check "bedrock region unsupported wording"
     (match P.Codex_bedrock.bedrock_mantle_base_url "us-west-1" with
     | Error msg ->
-        msg = "Amazon Bedrock does not support region `us-west-1`"
+        msg = "Fatal error: Amazon Bedrock does not support region `us-west-1`"
     | Ok _ -> false);
   (* AWS SigV4 documentation example vector *)
   (match
@@ -19045,6 +19045,13 @@ let () =
      && X.production_agrees () && X.registry_count = 144);
 
   P.Codex_provider_utest_api_bridge.run check;
+
+  check "unit surface expansion registry"
+    (let module X = P.Codex_provider_unit_surface_expansion in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     X.production_agrees () && X.registry_count = 78);
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
