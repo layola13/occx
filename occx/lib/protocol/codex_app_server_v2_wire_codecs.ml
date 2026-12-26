@@ -229,6 +229,13 @@ let validate_ask_for_approval_value = Strict.validate_ask_for_approval_value
 let check_opt_ask_for_approval_field = Strict.check_opt_ask_for_approval_field
 let sandbox_mode_variants = Strict.sandbox_mode_variants
 let normalize_approvals_reviewer_field = Strict.normalize_approvals_reviewer_field
+let check_opt_u64_field = Strict.check_opt_u64_field
+let check_opt_i64_field = Strict.check_opt_i64_field
+let check_req_string_array_field = Strict.check_req_string_array_field
+let check_opt_enum_field = Strict.check_opt_enum_field
+let check_req_enum_field = Strict.check_req_enum_field
+let check_opt_env_map_field = Strict.check_opt_env_map_field
+let check_opt_terminal_size_field = Strict.check_opt_terminal_size_field
 
 (* ---- scalar label enums ---- *)
 
@@ -1926,8 +1933,27 @@ let command_exec_params_specs =
     opt "sandboxPolicy";
     opt "permissionProfile" ]
 
+(* Present-field typing (unit-test round 18): command is a
+   Vec<String> argv, outputBytesCap Option<usize>, timeoutMs
+   Option<i64>, env HashMap<String, Option<String>>, size
+   CommandExecTerminalSize (u16 rows/cols).  sandboxPolicy is
+   validated by the envelope layer, which can reach the
+   SandboxPolicy codec in the exec-policy module. *)
+let validate_command_exec_fields normalized =
+  validate_all
+    [ check_req_string_array_field normalized "command";
+      check_opt_string_field normalized "processId";
+      check_opt_u64_field normalized "outputBytesCap";
+      check_opt_i64_field normalized "timeoutMs";
+      check_opt_string_field normalized "cwd";
+      check_opt_env_map_field normalized "env";
+      check_opt_terminal_size_field normalized "size";
+      check_opt_string_field normalized "permissionProfile" ]
+
 let command_exec_params_of_json json =
-  normalize_specs command_exec_params_specs json
+  let* normalized = normalize_specs command_exec_params_specs json in
+  let* () = validate_command_exec_fields normalized in
+  Ok normalized
 
 let command_exec_params_to_json = command_exec_params_of_json
 
@@ -1948,7 +1974,16 @@ let process_spawn_params_specs =
 
 let process_spawn_params_of_json json =
   let* normalized = normalize_specs process_spawn_params_specs json in
-  let* () = validate_absolute_paths normalized [ "cwd" ] in
+  let* () =
+    validate_all
+      [ check_req_string_array_field normalized "command";
+        check_req_string_field normalized "processHandle";
+        check_opt_u64_field normalized "outputBytesCap";
+        check_opt_i64_field normalized "timeoutMs";
+        check_opt_env_map_field normalized "env";
+        check_opt_terminal_size_field normalized "size";
+        validate_absolute_paths normalized [ "cwd" ] ]
+  in
   Ok normalized
 
 let process_spawn_params_to_json = process_spawn_params_of_json

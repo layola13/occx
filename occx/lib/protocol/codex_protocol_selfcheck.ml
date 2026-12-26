@@ -4487,6 +4487,36 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("unit transcription round18 client request object specs wire strict depth: "
+         ^ name)
+        ok)
+    Codex_protocol.Codex_client_request_object_specs_wire_strict_unit_depth_probes
+    .checks;
+  check "unit transcription round18 transcribed case count"
+    (Codex_protocol.Codex_client_request_object_specs_wire_strict_unit_depth_probes
+     .transcribed_case_count
+     = 0);
+  check "unit transcription round18 blocked case count"
+    (Codex_protocol.Codex_client_request_object_specs_wire_strict_unit_depth_probes
+     .blocked_case_count
+     = 0);
+  check "unit transcription round18 check count"
+    (Codex_protocol.Codex_client_request_object_specs_wire_strict_unit_depth_probes
+     .check_count
+     = 30);
+  check "binary entry client request gate declines forged command exec"
+    (match
+       Entry.client_request_object_specs_wire_strict_depth_gate_entry
+         (J.Object
+            [ ("method", J.String "command/exec");
+              ("id", J.int 1);
+              ("params", J.Object [ ("command", J.String "pwd") ]) ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry

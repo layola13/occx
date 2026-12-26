@@ -39,6 +39,13 @@
    unit-test round 17, so a forged approvalPolicy / sandbox /
    identity field errors on the main decode path; their
    method/scope/experimental arms are transcribed exactly.
+   Unit-test round 18: the mutating / exec / fs / environment /
+   initialize Object_specs client variants validate present
+   fields (argv, sandbox policy, absolute paths, closed goal /
+   credit enums, capability types) instead of keeping forged
+   values as typed wire; read/list Object_specs arms remain
+   presence/default/duplicate-only and are registered as the
+   residual.
    Serialization scope reads the key field from normalized
    params, matching the macro field paths.
    ococ overlap (registered only, per standing rule): ococ has no
@@ -371,22 +378,6 @@ let realtime_start_specs =
     opt "transport";
     opt "version" ]
 
-let command_exec_specs =
-  [ req "command";
-    opt "processId";
-    bool_skip "tty";
-    bool_skip "streamStdin";
-    bool_skip "streamStdoutStderr";
-    opt "outputBytesCap";
-    bool_skip "disableOutputCap";
-    bool_skip "disableTimeout";
-    opt "timeoutMs";
-    opt "cwd";
-    opt "env";
-    opt "size";
-    opt "sandboxPolicy";
-    opt "permissionProfile" ]
-
 let elicitation_base_specs =
   [ req "threadId"; opt "turnId"; req "serverName"; opt "environmentId" ]
 
@@ -508,9 +499,142 @@ let define variant method_ params scope experimental =
     def_scope = scope;
     def_experimental = experimental }
 
+(* ---- round 18 strict Object_specs params decoders ----
+   normalize_specs checks presence/defaults/duplicates; these
+   decoders additionally type-check present fields, matching
+   upstream serde on the mutating / exec / fs / environment /
+   initialize arms.  Unknown fields stay ignored and Option
+   fields absent-or-null read None, as upstream. *)
+
+let strict_specs_params specs validate json =
+  let* normalized = normalize_specs specs json in
+  let* () = validate normalized in
+  Ok normalized
+
+let req_string_fields names json =
+  W.validate_all (List.map (W.check_req_string_field json) names)
+
+let initialize_params_of_json json =
+  strict_specs_params initialize_specs
+    (fun normalized ->
+      let client_info =
+        Option.value (J.find "clientInfo" normalized) ~default:J.Null
+      in
+      let capabilities =
+        Option.value (J.find "capabilities" normalized) ~default:J.Null
+      in
+      W.validate_all
+        [ req_string_fields [ "name"; "version" ] client_info;
+          W.check_opt_string_field client_info "title";
+          W.check_opt_string_array_field capabilities
+            "optOutNotificationMethods";
+          W.check_opt_map_field capabilities "extensions" ])
+    json
+
+let thread_goal_origin_variants = [ "user"; "automatic" ]
+
+let thread_goal_status_variants =
+  [ "active"; "paused"; "blocked"; "usageLimited"; "budgetLimited";
+    "complete" ]
+
+let thread_goal_set_params_of_json json =
+  strict_specs_params
+    [ req "threadId"; opt "origin"; opt "objective"; opt "status";
+      double_opt "tokenBudget" ]
+    (fun normalized ->
+      W.validate_all
+        [ W.check_req_string_field normalized "threadId";
+          W.check_opt_enum_field normalized "origin"
+            thread_goal_origin_variants;
+          W.check_opt_string_field normalized "objective";
+          W.check_opt_enum_field normalized "status"
+            thread_goal_status_variants;
+          W.check_opt_i64_field normalized "tokenBudget" ])
+    json
+
+let thread_goal_clear_params_of_json json =
+  strict_specs_params
+    [ req "threadId"; opt "origin" ]
+    (fun normalized ->
+      W.validate_all
+        [ W.check_req_string_field normalized "threadId";
+          W.check_opt_enum_field normalized "origin"
+            thread_goal_origin_variants ])
+    json
+
+let thread_section_move_params_of_json json =
+  strict_specs_params
+    [ req "threadId"; req_null "sectionId"; opt "beforeThreadId" ]
+    (fun normalized ->
+      W.validate_all
+        [ W.check_req_string_field normalized "threadId";
+          W.check_opt_string_field normalized "sectionId";
+          W.check_opt_string_field normalized "beforeThreadId" ])
+    json
+
+let thread_background_terminals_list_params_of_json json =
+  strict_specs_params
+    [ req "threadId"; opt "cursor"; opt "limit" ]
+    (fun normalized ->
+      W.validate_all
+        [ W.check_req_string_field normalized "threadId";
+          W.check_opt_string_field normalized "cursor";
+          W.check_opt_u32_field normalized "limit" ])
+    json
+
+let fs_get_metadata_params_of_json json =
+  strict_specs_params [ req "path" ]
+    (fun normalized -> W.validate_absolute_path_field normalized "path")
+    json
+
+let fs_watch_params_of_json json =
+  strict_specs_params [ req "watchId"; req "path" ]
+    (fun normalized ->
+      W.validate_all
+        [ W.check_req_string_field normalized "watchId";
+          W.validate_absolute_path_field normalized "path" ])
+    json
+
+let environment_add_params_of_json json =
+  strict_specs_params
+    [ req "environmentId"; req "execServerUrl"; opt "authBearerToken";
+      opt "websocketRequestId"; opt "connectTimeoutMs"; opt "skills" ]
+    (fun normalized ->
+      let skills =
+        match J.find "skills" normalized with
+        | None | Some J.Null -> Ok ()
+        | Some ((J.Object _) as skills) ->
+            let* () =
+              W.validate_no_duplicate_fields skills [ "required" ]
+            in
+            W.check_opt_string_array_field skills "required"
+        | Some _ -> Error "invalid type for skills, expected a struct"
+      in
+      W.validate_all
+        [ req_string_fields [ "environmentId"; "execServerUrl" ]
+            normalized;
+          W.check_opt_string_field normalized "authBearerToken";
+          W.check_opt_string_field normalized "websocketRequestId";
+          W.check_opt_u64_field normalized "connectTimeoutMs";
+          skills ])
+    json
+
+let command_exec_params_of_json json =
+  let* normalized = W.command_exec_params_of_json json in
+  let* () =
+    match J.find "sandboxPolicy" normalized with
+    | None | Some J.Null -> Ok ()
+    | Some policy ->
+        Result.map (fun _ -> ()) (Mcp_wire.sandbox_policy_of_json policy)
+  in
+  Ok normalized
+
+let req_string_params names json =
+  strict_specs_params (List.map req names) (req_string_fields names) json
+
 let client_definitions =
-  [ define "Initialize" "initialize" (Object_specs initialize_specs)
-      Scope_none Exp_none;
+  [ define "Initialize" "initialize"
+      (Custom_params initialize_params_of_json) Scope_none Exp_none;
     define "ThreadStart" "thread/start"
       (Custom_params Thread_turn.thread_start_params_of_json) Scope_none
       Exp_inspect_granular_approval;
@@ -523,42 +647,41 @@ let client_definitions =
       (Scope_thread_or_path ("threadId", "path"))
       Exp_inspect_granular_approval;
     define "ThreadArchive" "thread/archive"
-      (Object_specs [ req "threadId" ]) (Scope_thread "threadId") Exp_none;
+      (Custom_params (req_string_params [ "threadId" ]))
+      (Scope_thread "threadId") Exp_none;
     define "ThreadGoalSet" "thread/goal/set"
-      (Object_specs
-         [ req "threadId";
-           opt "origin";
-           opt "objective";
-           opt "status";
-           double_opt "tokenBudget" ])
+      (Custom_params thread_goal_set_params_of_json)
       (Scope_thread "threadId") Exp_none;
     define "ThreadGoalGet" "thread/goal/get"
-      (Object_specs [ req "threadId" ]) (Scope_thread "threadId") Exp_none;
+      (Custom_params (req_string_params [ "threadId" ]))
+      (Scope_thread "threadId") Exp_none;
     define "ThreadGoalClear" "thread/goal/clear"
-      (Object_specs [ req "threadId"; opt "origin" ])
+      (Custom_params thread_goal_clear_params_of_json)
       (Scope_thread "threadId") Exp_none;
     define "ThreadSectionMove" "thread/section/move"
-      (Object_specs
-         [ req "threadId"; req_null "sectionId"; opt "beforeThreadId" ])
+      (Custom_params thread_section_move_params_of_json)
       (Scope_thread "threadId") Exp_none;
     define "MemoryReset" "memory/reset" Unit_optional
       (Scope_global "memory") (Exp_reason "memory/reset");
     define "ThreadApproveGuardianDeniedAction"
       "thread/approveGuardianDeniedAction"
-      (Object_specs [ req "threadId"; req_value "event" ])
+      (Custom_params
+         (strict_specs_params [ req "threadId"; req_value "event" ]
+            (req_string_fields [ "threadId" ])))
       (Scope_thread "threadId") Exp_none;
     define "ThreadBackgroundTerminalsClean"
       "thread/backgroundTerminals/clean"
-      (Object_specs [ req "threadId" ]) (Scope_thread "threadId")
+      (Custom_params (req_string_params [ "threadId" ]))
+      (Scope_thread "threadId")
       (Exp_reason "thread/backgroundTerminals/clean");
     define "ThreadBackgroundTerminalsList"
       "thread/backgroundTerminals/list"
-      (Object_specs [ req "threadId"; opt "cursor"; opt "limit" ])
+      (Custom_params thread_background_terminals_list_params_of_json)
       (Scope_thread "threadId")
       (Exp_reason "thread/backgroundTerminals/list");
     define "ThreadBackgroundTerminalsTerminate"
       "thread/backgroundTerminals/terminate"
-      (Object_specs [ req "threadId"; req "processId" ])
+      (Custom_params (req_string_params [ "threadId"; "processId" ]))
       (Scope_thread "threadId")
       (Exp_reason "thread/backgroundTerminals/terminate");
     define "ThreadTurnsList" "thread/turns/list"
@@ -573,15 +696,16 @@ let client_definitions =
            bool_skip "forceReload" ])
       (Scope_global_shared_read "config") Exp_none;
     define "SkillsExtraRootsSet" "skills/extraRoots/set"
-      (Object_specs [ req "extraRoots" ]) (Scope_global "config") Exp_none;
+      (Custom_params Plugin.skills_extra_roots_set_params_of_json)
+      (Scope_global "config") Exp_none;
     define "HooksList" "hooks/list"
       (Object_specs
          [ { fs_name = "cwds"; fs_kind = Vec_skip_empty };
            opt "threadId" ])
       (Scope_global_shared_read "config") Exp_none;
     define "MarketplaceRemove" "marketplace/remove"
-      (Object_specs [ req "marketplaceName" ]) (Scope_global "config")
-      Exp_none;
+      (Custom_params (req_string_params [ "marketplaceName" ]))
+      (Scope_global "config") Exp_none;
     define "PluginList" "plugin/list"
       (Custom_params Plugin.plugin_list_params_of_json) Scope_none Exp_none;
     define "PluginInstalled" "plugin/installed"
@@ -600,18 +724,18 @@ let client_definitions =
     define "AppsInstalled" "app/installed"
       (Object_specs [ opt "threadId"; bool_skip "forceRefresh" ]) Scope_none
       Exp_none;
-    define "FsReadFile" "fs/readFile" (Object_specs [ req "path" ])
-      Scope_none Exp_none;
-    define "FsGetMetadata" "fs/getMetadata" (Object_specs [ req "path" ])
-      Scope_none Exp_none;
-    define "FsWatch" "fs/watch"
-      (Object_specs [ req "watchId"; req "path" ])
+    define "FsReadFile" "fs/readFile"
+      (Custom_params W.fs_read_file_params_of_json) Scope_none Exp_none;
+    define "FsGetMetadata" "fs/getMetadata"
+      (Custom_params fs_get_metadata_params_of_json) Scope_none Exp_none;
+    define "FsWatch" "fs/watch" (Custom_params fs_watch_params_of_json)
       (Scope_fs_watch "watchId") Exp_none;
     define "PluginInstall" "plugin/install"
       (Custom_params Plugin.plugin_install_params_of_json)
       (Scope_global "config") Exp_none;
     define "PluginUninstall" "plugin/uninstall"
-      (Object_specs [ req "pluginId" ]) (Scope_global "config") Exp_none;
+      (Custom_params Plugin.plugin_uninstall_params_of_json)
+      (Scope_global "config") Exp_none;
     define "ThreadRealtimeStart" "thread/realtime/start"
       (Object_specs realtime_start_specs) (Scope_thread "threadId")
       (Exp_reason "thread/realtime/start");
@@ -656,13 +780,7 @@ let client_definitions =
     define "CollaborationModeList" "collaborationMode/list"
       (Object_specs []) Scope_none Exp_none;
     define "EnvironmentAdd" "environment/add"
-      (Object_specs
-         [ req "environmentId";
-           req "execServerUrl";
-           opt "authBearerToken";
-           opt "websocketRequestId";
-           opt "connectTimeoutMs";
-           opt "skills" ])
+      (Custom_params environment_add_params_of_json)
       (Scope_global "environment") (Exp_reason "environment/add");
     define "McpServerOauthLogin" "mcpServer/oauth/login"
       (Custom_params Mcp_wire.mcp_server_oauth_login_params_of_json)
@@ -686,10 +804,13 @@ let client_definitions =
     define "GetWorkspaceMessages" "account/workspaceMessages/read"
       Unit_optional Scope_none Exp_none;
     define "SendAddCreditsNudgeEmail" "account/sendAddCreditsNudgeEmail"
-      (Object_specs [ req "creditType" ]) (Scope_global "account-auth")
-      Exp_none;
+      (Custom_params
+         (strict_specs_params [ req "creditType" ] (fun normalized ->
+              W.check_req_enum_field normalized "creditType"
+                [ "credits"; "usage_limit" ])))
+      (Scope_global "account-auth") Exp_none;
     define "OneOffCommandExec" "command/exec"
-      (Object_specs command_exec_specs)
+      (Custom_params command_exec_params_of_json)
       (Scope_optional_command_process "processId")
       (Exp_inspect_fields
          [ ("permissionProfile", "command/exec.permissionProfile") ]);
@@ -707,7 +828,7 @@ let client_definitions =
          [ [ req "rolloutPath" ]; [ req "conversationId" ] ])
       Scope_none Exp_none;
     define "FuzzyFileSearchSessionUpdate" "fuzzyFileSearch/sessionUpdate"
-      (Object_specs [ req "sessionId"; req "query" ])
+      (Custom_params (req_string_params [ "sessionId"; "query" ]))
       (Scope_fuzzy_session "sessionId")
       (Exp_reason "fuzzyFileSearch/sessionUpdate") ]
 

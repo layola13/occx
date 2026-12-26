@@ -166,6 +166,7 @@
   codex_permission_approval_wire_strict_unit_depth_probes
   codex_server_request_approval_wire_strict_unit_depth_probes
   codex_client_request_pass_object_wire_strict_unit_depth_probes
+  codex_client_request_object_specs_wire_strict_unit_depth_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

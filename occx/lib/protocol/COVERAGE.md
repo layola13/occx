@@ -12827,3 +12827,75 @@ the exe under the same TMPDIR; full protocol selfcheck:
 1 binary-entry gate; first run 4,175 ok / 24 FAIL as
 above; runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 18 (protocol line, denominator 399
+unchanged): client-request Object_specs params wire
+strictness cluster, the residual registered in round 17 --
+the twenty mutating / exec / fs / environment / initialize
+client_request_definitions! variants (initialize,
+thread/archive, thread/goal/set|get|clear,
+thread/section/move, thread/approveGuardianDeniedAction,
+thread/backgroundTerminals/clean|list|terminate,
+skills/extraRoots/set, marketplace/remove, fs/readFile,
+fs/getMetadata, fs/watch, plugin/uninstall,
+environment/add, account/sendAddCreditsNudgeEmail,
+command/exec, fuzzyFileSearch/sessionUpdate): 0 upstream
+cases transcribed (these envelope arms have none of their
+own), 30 checks in
+codex_client_request_object_specs_wire_strict_unit_depth_probes.ml
+(lion four-way: pure semantics 30, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+a forged command/exec must never decode with a string or
+non-string argv, a near-miss sandboxPolicy type, a
+wrong-typed env value, output cap, timeout or PTY size;
+fs/readFile, fs/getMetadata, fs/watch and
+skills/extraRoots/set must never accept relative or
+non-string AbsolutePathBuf paths; environment/add must
+never decode with a wrong-typed bearer token field,
+negative connect timeout or malformed skills requirement;
+thread/goal/set must never accept a near-miss status or
+origin; initialize must never read a string experimentalApi
+as an experimental opt-in.  First run: 4,210 ok / 23 FAIL,
+all in the new surface (22 probes + binary-entry gate),
+frozen as command-exec, fs/roots, environment, initialize
+and thread-admin/config clusters.  All were real production
+gaps fixed in production bodies only: normalize_specs
+checked presence/defaults/duplicates but not present-field
+types, so the envelope now delegates these arms to strict
+decoders (fs/readFile, skills/extraRoots/set and
+plugin/uninstall reach the strict v2 codecs that already
+existed beside the envelope; command_exec_params_of_json
+gained argv/usize/i64/env-map/u16-size typing, with
+process/spawn sharing the same field validation, and the
+envelope validates sandboxPolicy through the SandboxPolicy
+codec; goal origin/status and creditType are closed enums,
+sectionId stays required-nullable, the guardian event stays
+an opaque JsonValue as upstream).  Wiring registry 3
+points, every registered point has a caller, plus the
+client_request_object_specs_wire_strict_depth_gate sub-path
+re-exported from the binary protocol entry.  ococ overlap
+registered only; nothing reused.  Remaining: depth tail 0
+named cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.  Registered residual: the read/list
+Object_specs client arms (skills/list, hooks/list,
+app/read|list|installed, thread/realtime/start|
+appendSpeech, model/list, experimentalFeature/list,
+remoteControl pairing/client list|revoke, config/read,
+account/read), the Nullable_object account arms, the
+tagged account/login/start variants and the untagged
+getConversationSummary arms still lack present-field inner
+typing beyond presence/defaults/duplicates; the envelope
+still defines only 56 of upstream's 200 client variants
+(the rest reject as unknown variants -- fail-closed).
+
+Selftest (unit-test round 18): TMPDIR=
+~/workspace/.tmp-cache/ut18-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut18-protocol-build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+4,233 ok, 0 FAIL, "all self-checks passed" (+34 over the
+4,199 pre-round total: 30 depth probes + 3 count pins +
+1 binary-entry gate; first run 4,210 ok / 23 FAIL as
+above; runs CPU/IO-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).
