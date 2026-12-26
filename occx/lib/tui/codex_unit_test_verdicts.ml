@@ -1345,3 +1345,70 @@ let app_lifecycle_safety_registry_pin =
   && List.length app_lifecycle_safety_clusters = 5
   && registered_total_after_app_lifecycle_safety = 1_343
   && residual_after_app_lifecycle_safety = 6_064
+
+(* ---- fifteenth expansion: app key chords + startup
+   gates + view routing (tui line, 2026-12-27) ----
+   Census chunk = key_chords 47 + startup 39 +
+   view_routing 29 = 115, classified in
+   codex_unit_test_app_key_startup_routing_census:
+   pure semantic 38, mock IO 63 (app-server/cloud/
+   daemon/clipboard harness), snapshot golden 13,
+   platform blocked 1 (macOS-only arm, frozen and
+   skip-counted, not cleared).  Census alone does not
+   reduce the residual.  Executable pins this round:
+   114 + 1 visible skip pin in
+   codex_unit_test_app_key_startup_routing_checks,
+   fail-open first: physical Ctrl-C never confirms
+   full access or guardian approval via a list
+   binding, startup protected requests hold draft and
+   terminal input until drained/resolved, approvals
+   present only while ledger-pending, and parked
+   views never leak callbacks/account/queue across
+   backends.  Snapshot entries pinned on state/wording
+   only; golden format stays frozen.  Registered
+   1,343 -> 1,457 executable (1 blocked frozen,
+   counted in mapped 115 but not in registered),
+   residual 6,064 -> 5,950; no cross-track sums.
+   New production state machine
+   codex_app_key_startup_routing_state.  No true
+   difference found in reused production code this
+   round (assertions not weakened); the missing
+   executable surface was the app key/startup/routing
+   decision layer itself, now transcribed.  ococ
+   overlap registered only; no replacement. *)
+
+let app_key_startup_routing_clusters =
+  [ { upstream_file = "src/app/tests/key_chords.rs";
+      upstream_tests = 47; verdict = Consistent;
+      occx_check = "unit app key startup routing";
+      note = "ctrl-c never confirms; 1 macos blocked" };
+    { upstream_file = "src/app/tests/startup.rs";
+      upstream_tests = 39; verdict = Consistent;
+      occx_check = "unit app key startup routing";
+      note = "protected startup holds draft/input" };
+    { upstream_file = "src/app/tests/view_routing_tests.rs";
+      upstream_tests = 29; verdict = Consistent;
+      occx_check = "unit app key startup routing";
+      note = "parked views never leak across backends" } ]
+
+let app_key_startup_routing_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_key_startup_routing_clusters
+
+let app_key_startup_routing_blocked_tests = 1
+
+let registered_total_after_app_key_startup_routing =
+  registered_total_after_app_lifecycle_safety
+  + app_key_startup_routing_mapped_tests
+  - app_key_startup_routing_blocked_tests
+
+let residual_after_app_key_startup_routing =
+  upstream_denominator
+  - registered_total_after_app_key_startup_routing
+
+let app_key_startup_routing_registry_pin =
+  app_key_startup_routing_mapped_tests = 115
+  && List.length app_key_startup_routing_clusters = 3
+  && app_key_startup_routing_blocked_tests = 1
+  && registered_total_after_app_key_startup_routing = 1_457
+  && residual_after_app_key_startup_routing = 5_950

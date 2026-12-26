@@ -662,7 +662,10 @@
   codex_unit_test_chatwidget_realtime_voice_checks
   codex_app_lifecycle_safety_state
   codex_unit_test_app_lifecycle_safety_census
-  codex_unit_test_app_lifecycle_safety_checks))
+  codex_unit_test_app_lifecycle_safety_checks
+  codex_app_key_startup_routing_state
+  codex_unit_test_app_key_startup_routing_census
+  codex_unit_test_app_key_startup_routing_checks))
 
 (executable
  (name codex_tui_selftest)

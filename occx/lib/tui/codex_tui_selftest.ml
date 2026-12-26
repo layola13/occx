@@ -5340,4 +5340,12 @@ let () =
     Codex_unit_test_app_lifecycle_safety_checks.all_pins;
   check "unit test verdicts app lifecycle safety registry"
     Codex_unit_test_verdicts.app_lifecycle_safety_registry_pin;
+  check "unit app key startup routing census registry"
+    Codex_unit_test_app_key_startup_routing_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app key startup routing " ^ name) ok)
+    Codex_unit_test_app_key_startup_routing_checks.all_pins;
+  check "unit test verdicts app key startup routing registry"
+    Codex_unit_test_verdicts.app_key_startup_routing_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

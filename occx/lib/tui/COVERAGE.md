@@ -10174,3 +10174,55 @@ pushed.
 selftest 1907 checks ok (1801 baseline + 104 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface fifteenth expansion (tui line, 2026-12-27)
+
+Main-path chunk after app lifecycle/safety: app
+key_chords 47 + startup 39 + view_routing 29 = 115 of
+7,407, classified in
+codex_unit_test_app_key_startup_routing_census: pure
+semantic 38, mock IO 63 (app-server/cloud/daemon/
+clipboard harness), snapshot golden 13, platform
+blocked 1 (macOS-only legacy agent-shortcut arm,
+frozen and skip-counted, not fake-cleared).  Census
+alone does not reduce the residual.  Executable
+semantic pins this round: 114 + 1 visible skip pin in
+codex_unit_test_app_key_startup_routing_checks,
+fail-open first: physical Ctrl-C cancels an approval
+but can never confirm full access or approve a
+guardian denial through a list binding (non-ASCII
+ctrl bindings rejected at keymap load), startup
+protected requests block terminal input and draft
+restore until drained, remotely resolved approvals
+release the draft only after the last request,
+auto-declined elicitations disarm quarantine,
+another thread's buffered events are discarded and
+resolved approvals never replay, subagent approvals
+respect root ownership, activation presents only
+ledger-pending requests, and parked views never leak
+callbacks, account updates, history stores or queued
+input across backends (unsubscribe only after child
+and request finish, failed unsubscribe survives until
+stream replacement).  Snapshot entries pinned on
+state/wording only (lion D); golden format stays
+frozen, not fake-cleared.  Registered executable
+1,343 -> 1,457 (mapped 115 incl. 1 blocked frozen),
+residual 6,064 -> 5,950; no cross-track sums.  New
+production state machine
+codex_app_key_startup_routing_state.  No true
+difference found in reused production code this round
+(assertions not weakened); the missing executable
+surface was the app key/startup/routing decision
+layer itself, now transcribed.  Journey criteria:
+empty/error states via empty-thread chord draft,
+sandbox setup lost/timeout verbatim notices,
+thread-start failure and provider-error history pins;
+overlay gate via approval/list modal, conversation-
+only, sidebar chooser and startup protected-view
+pins; PTY spinner/overlay frame pins remain the
+first-expansion set, none re-counted.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
+selftest 2024 checks ok (1907 baseline + 115 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).
