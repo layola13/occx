@@ -20,8 +20,9 @@ module Connector_goldens = Codex_connector_goldens_adoption
 (* ================================================================== *)
 
 (* Presence regimes in the generated code:
-   - Required: plain field; Option<T> here still serializes
-     null and must be present on decode (analytics.rs style).
+   - Required: plain field; an Option<T> here serializes
+     null, and serde derive still defaults a missing Option
+     field to None on decode (analytics.rs style).
    - Skip_none: skip_serializing_if Option::is_none; decode
      defaults a missing field to None.
    - Double_option: Option<Option<T>> with serde_with
@@ -33,95 +34,95 @@ type openapi_presence = Required | Skip_none | Double_option
 let openapi_struct_registry =
   [
     ("additional_rate_limit_details.rs", "AdditionalRateLimitDetails",
-     [ ("limit_name", "String", Required); ("metered_feature", "String", Required) ]);
+     [ ("limit_name", "String", Required); ("metered_feature", "String", Required); ("rate_limit", "Option<Option<Box<models::RateLimitStatusDetails>>>", Double_option) ]);
     ("analytics.rs", "ActiveUsersSummary",
-     [ ("total_users", "i64", Required); ("clients", "Vec<ClientActiveUsersCount>", Required) ]);
+     [ ("total_users", "i64", Required); ("clients", "Vec<ClientActiveUsersCount>", Required); ("models", "Option<Vec<ModelActivitySummary>>", Required) ]);
     ("analytics.rs", "ClientActiveUsersCount",
-     [ ("client_id", "String", Required) ]);
+     [ ("client_id", "String", Required); ("users", "i64", Required) ]);
     ("analytics.rs", "ClientWorkspaceUsageCount",
-     [ ("client_id", "String", Required); ("users", "i64", Required); ("threads", "i64", Required); ("turns", "i64", Required); ("credits", "f64", Required); ("cost_usd", "Option<String>", Required); ("on_demand_credits", "Option<f64>", Required); ("uncached_text_input_tokens", "Option<i64>", Required); ("cached_text_input_tokens", "Option<i64>", Required); ("text_output_tokens", "Option<i64>", Required) ]);
+     [ ("client_id", "String", Required); ("users", "i64", Required); ("threads", "i64", Required); ("turns", "i64", Required); ("credits", "f64", Required); ("cost_usd", "Option<String>", Required); ("on_demand_credits", "Option<f64>", Required); ("uncached_text_input_tokens", "Option<i64>", Required); ("cached_text_input_tokens", "Option<i64>", Required); ("text_output_tokens", "Option<i64>", Required); ("text_total_tokens", "Option<i64>", Required) ]);
     ("analytics.rs", "ConsumptionUsageGroup",
-     [ ("dimensions", "std::collections::BTreeMap<String, String>", Required); ("is_other", "Option<bool>", Required); ("credits", "f64", Required); ("on_demand_credits", "Option<f64>", Required); ("uncached_text_input_tokens", "Option<i64>", Required); ("cached_text_input_tokens", "Option<i64>", Required); ("text_output_tokens", "Option<i64>", Required); ("text_total_tokens", "Option<i64>", Required) ]);
+     [ ("dimensions", "std::collections::BTreeMap<String, String>", Required); ("is_other", "Option<bool>", Required); ("credits", "f64", Required); ("on_demand_credits", "Option<f64>", Required); ("uncached_text_input_tokens", "Option<i64>", Required); ("cached_text_input_tokens", "Option<i64>", Required); ("text_output_tokens", "Option<i64>", Required); ("text_total_tokens", "Option<i64>", Required); ("total_tokens", "Option<i64>", Required) ]);
     ("analytics.rs", "CreditUsageEventBySurface",
-     [ ("date", "String", Required); ("product_surface", "String", Required); ("credit_amount", "f64", Required) ]);
+     [ ("date", "String", Required); ("product_surface", "String", Required); ("credit_amount", "f64", Required); ("usage_id", "Option<String>", Required) ]);
     ("analytics.rs", "CreditUsageEventsResponse",
-     [  ]);
+     [ ("data", "Vec<CreditUsageEventBySurface>", Required) ]);
     ("analytics.rs", "CurrentUserCreditUsageDatum",
-     [ ("date", "String", Required) ]);
+     [ ("date", "String", Required); ("values", "std::collections::BTreeMap<String, f64>", Required) ]);
     ("analytics.rs", "CurrentUserCreditUsageResponse",
-     [ ("breakdown", "String", Required); ("data", "Vec<CurrentUserCreditUsageDatum>", Required); ("series", "Vec<CurrentUserCreditUsageSeries>", Required); ("unit", "Option<String>", Required) ]);
+     [ ("breakdown", "String", Required); ("data", "Vec<CurrentUserCreditUsageDatum>", Required); ("series", "Vec<CurrentUserCreditUsageSeries>", Required); ("unit", "Option<String>", Required); ("data_freshness_ts", "Option<String>", Required) ]);
     ("analytics.rs", "CurrentUserCreditUsageSeries",
-     [ ("key", "String", Required); ("label", "String", Required) ]);
+     [ ("key", "String", Required); ("label", "String", Required); ("total", "f64", Required) ]);
     ("analytics.rs", "DailyProductSurfaceUsage",
-     [ ("attribution", "Option<Vec<PersonalUsageAttribution>>", Required); ("date", "String", Required); ("product_surface_usage_values", "std::collections::BTreeMap<String, f64>", Required); ("premium_usage_values", "Option<ProductSurfacePremiumUsageValues>", Required); ("models", "Option<Vec<ModelUsage>>", Required) ]);
+     [ ("attribution", "Option<Vec<PersonalUsageAttribution>>", Required); ("date", "String", Required); ("product_surface_usage_values", "std::collections::BTreeMap<String, f64>", Required); ("premium_usage_values", "Option<ProductSurfacePremiumUsageValues>", Required); ("models", "Option<Vec<ModelUsage>>", Required); ("groups", "Option<Vec<ConsumptionUsageGroup>>", Required) ]);
     ("analytics.rs", "DailyProductSurfaceUsageResponse",
-     [ ("data", "Vec<DailyProductSurfaceUsage>", Required); ("units", "Option<String>", Required); ("data_freshness_ts", "Option<String>", Required); ("group_by", "Option<String>", Required) ]);
+     [ ("data", "Vec<DailyProductSurfaceUsage>", Required); ("units", "Option<String>", Required); ("data_freshness_ts", "Option<String>", Required); ("group_by", "Option<String>", Required); ("breakdown_by", "Option<Vec<String>>", Required) ]);
     ("analytics.rs", "DailySkillUsageMetricsResponse",
-     [ ("data", "Vec<DailySkillUsageOverview>", Required); ("data_freshness_ts", "Option<String>", Required) ]);
+     [ ("data", "Vec<DailySkillUsageOverview>", Required); ("data_freshness_ts", "Option<String>", Required); ("group_by", "Option<String>", Required) ]);
     ("analytics.rs", "DailySkillUsageOverview",
-     [ ("date", "String", Required) ]);
+     [ ("date", "String", Required); ("skill_usage_overviews", "Vec<SkillUsageOverview>", Required) ]);
     ("analytics.rs", "DailyWorkspaceUsageCount",
-     [ ("date", "String", Required); ("totals", "WorkspaceUsageCount", Required); ("clients", "Vec<ClientWorkspaceUsageCount>", Required); ("models", "Option<Vec<ModelUsage>>", Required) ]);
+     [ ("date", "String", Required); ("totals", "WorkspaceUsageCount", Required); ("clients", "Vec<ClientWorkspaceUsageCount>", Required); ("models", "Option<Vec<ModelUsage>>", Required); ("groups", "Option<Vec<WorkspaceUsageGroup>>", Required) ]);
     ("analytics.rs", "DailyWorkspaceUsageCountResponse",
-     [ ("data", "Vec<DailyWorkspaceUsageCount>", Required); ("balance_unit", "Option<String>", Required); ("active_users_summary", "Option<ActiveUsersSummary>", Required); ("group_by", "Option<String>", Required) ]);
+     [ ("data", "Vec<DailyWorkspaceUsageCount>", Required); ("balance_unit", "Option<String>", Required); ("active_users_summary", "Option<ActiveUsersSummary>", Required); ("group_by", "Option<String>", Required); ("breakdown_by", "Option<Vec<String>>", Required) ]);
     ("analytics.rs", "ModelActivitySummary",
-     [ ("model", "String", Required); ("users", "i64", Required); ("threads", "i64", Required) ]);
+     [ ("model", "String", Required); ("users", "i64", Required); ("threads", "i64", Required); ("turns", "i64", Required) ]);
     ("analytics.rs", "ModelUsage",
-     [ ("model", "String", Required); ("speed", "Option<String>", Required); ("credits", "f64", Required); ("cost_usd", "Option<String>", Required); ("users", "Option<i64>", Required); ("threads", "Option<i64>", Required); ("turns", "Option<i64>", Required); ("on_demand_credits", "Option<f64>", Required); ("uncached_text_input_tokens", "Option<i64>", Required); ("cached_text_input_tokens", "Option<i64>", Required); ("text_output_tokens", "Option<i64>", Required); ("text_total_tokens", "Option<i64>", Required) ]);
+     [ ("model", "String", Required); ("speed", "Option<String>", Required); ("credits", "f64", Required); ("cost_usd", "Option<String>", Required); ("users", "Option<i64>", Required); ("threads", "Option<i64>", Required); ("turns", "Option<i64>", Required); ("on_demand_credits", "Option<f64>", Required); ("uncached_text_input_tokens", "Option<i64>", Required); ("cached_text_input_tokens", "Option<i64>", Required); ("text_output_tokens", "Option<i64>", Required); ("text_total_tokens", "Option<i64>", Required); ("total_tokens", "Option<i64>", Required) ]);
     ("analytics.rs", "PersonalUsageAttribution",
-     [ ("thread_source", "String", Required); ("turn_trigger", "String", Required); ("model", "String", Required); ("surface", "String", Required) ]);
+     [ ("thread_source", "String", Required); ("turn_trigger", "String", Required); ("model", "String", Required); ("surface", "String", Required); ("value", "f64", Required) ]);
     ("analytics.rs", "PluginUsageBucket",
-     [ ("date", "String", Required) ]);
+     [ ("date", "String", Required); ("plugin_usage_overviews", "Vec<PluginUsageOverview>", Required) ]);
     ("analytics.rs", "PluginUsageMetricsResponse",
-     [ ("data", "Vec<PluginUsageBucket>", Required); ("data_freshness_ts", "Option<String>", Required) ]);
+     [ ("data", "Vec<PluginUsageBucket>", Required); ("data_freshness_ts", "Option<String>", Required); ("group_by", "Option<String>", Required) ]);
     ("analytics.rs", "PluginUsageOverview",
-     [ ("plugin_id", "Option<String>", Required); ("plugin_name", "String", Required); ("display_name", "String", Required); ("marketplace", "Option<String>", Required) ]);
+     [ ("plugin_id", "Option<String>", Required); ("plugin_name", "String", Required); ("display_name", "String", Required); ("marketplace", "Option<String>", Required); ("invocation_counts", "i64", Required) ]);
     ("analytics.rs", "ProductSurfacePremiumUsageValues",
-     [ ("total_usage_credits", "std::collections::BTreeMap<String, f64>", Required); ("credit_usage_credits", "std::collections::BTreeMap<String, f64>", Required); ("uncached_text_input_tokens_by_surface", "std::collections::BTreeMap<String, i64>", Required); ("cached_text_input_tokens_by_surface", "std::collections::BTreeMap<String, i64>", Required); ("text_output_tokens_by_surface", "std::collections::BTreeMap<String, i64>", Required); ("text_total_tokens_by_surface", "std::collections::BTreeMap<String, i64>", Required) ]);
+     [ ("total_usage_credits", "std::collections::BTreeMap<String, f64>", Required); ("credit_usage_credits", "std::collections::BTreeMap<String, f64>", Required); ("uncached_text_input_tokens_by_surface", "std::collections::BTreeMap<String, i64>", Required); ("cached_text_input_tokens_by_surface", "std::collections::BTreeMap<String, i64>", Required); ("text_output_tokens_by_surface", "std::collections::BTreeMap<String, i64>", Required); ("text_total_tokens_by_surface", "std::collections::BTreeMap<String, i64>", Required); ("total_tokens_by_surface", "Option<std::collections::BTreeMap<String, i64>>", Required) ]);
     ("analytics.rs", "SkillUsageOverview",
-     [ ("skill_name", "String", Required); ("display_name", "String", Required); ("skill_ids", "Vec<String>", Required) ]);
+     [ ("skill_name", "String", Required); ("display_name", "String", Required); ("skill_ids", "Vec<String>", Required); ("invocation_counts", "i64", Required) ]);
     ("analytics.rs", "WorkspaceUsageCount",
-     [ ("users", "i64", Required); ("threads", "i64", Required); ("turns", "i64", Required); ("credits", "f64", Required); ("cost_usd", "Option<String>", Required); ("on_demand_credits", "Option<f64>", Required); ("uncached_text_input_tokens", "Option<i64>", Required); ("cached_text_input_tokens", "Option<i64>", Required); ("text_output_tokens", "Option<i64>", Required) ]);
+     [ ("users", "i64", Required); ("threads", "i64", Required); ("turns", "i64", Required); ("credits", "f64", Required); ("cost_usd", "Option<String>", Required); ("on_demand_credits", "Option<f64>", Required); ("uncached_text_input_tokens", "Option<i64>", Required); ("cached_text_input_tokens", "Option<i64>", Required); ("text_output_tokens", "Option<i64>", Required); ("text_total_tokens", "Option<i64>", Required) ]);
     ("analytics.rs", "WorkspaceUsageGroup",
-     [ ("dimensions", "std::collections::BTreeMap<String, String>", Required); ("is_other", "Option<bool>", Required); ("users", "i64", Required); ("turns", "i64", Required) ]);
+     [ ("dimensions", "std::collections::BTreeMap<String, String>", Required); ("is_other", "Option<bool>", Required); ("users", "i64", Required); ("turns", "i64", Required); ("cost_usd", "Option<String>", Required) ]);
     ("code_task_details_response.rs", "CodeTaskDetailsResponse",
-     [ ("task", "Box<models::TaskResponse>", Required); ("current_user_turn", "Option<std::collections::HashMap<String, serde_json::Value>>", Skip_none); ("current_assistant_turn", "Option<std::collections::HashMap<String, serde_json::Value>>", Skip_none) ]);
+     [ ("task", "Box<models::TaskResponse>", Required); ("current_user_turn", "Option<std::collections::HashMap<String, serde_json::Value>>", Skip_none); ("current_assistant_turn", "Option<std::collections::HashMap<String, serde_json::Value>>", Skip_none); ("current_diff_task_turn", "Option<std::collections::HashMap<String, serde_json::Value>>", Skip_none) ]);
     ("config_bundle_response.rs", "ConfigBundleResponse",
-     [ ("config_toml", "Option<Option<Box<models::DeliveredConfigToml>>>", Double_option) ]);
+     [ ("config_toml", "Option<Option<Box<models::DeliveredConfigToml>>>", Double_option); ("requirements_toml", "Option<Option<Box<models::DeliveredRequirementsToml>>>", Double_option) ]);
     ("config_file_response.rs", "ConfigFileResponse",
-     [ ("contents", "Option<String>", Skip_none); ("sha256", "Option<String>", Skip_none); ("updated_at", "Option<String>", Skip_none) ]);
+     [ ("contents", "Option<String>", Skip_none); ("sha256", "Option<String>", Skip_none); ("updated_at", "Option<String>", Skip_none); ("updated_by_user_id", "Option<String>", Skip_none) ]);
     ("credit_status_details.rs", "CreditStatusDetails",
-     [ ("has_credits", "bool", Required); ("unlimited", "bool", Required); ("balance", "Option<Option<String>>", Double_option); ("approx_local_messages", "Option<Option<Vec<serde_json::Value>>>", Double_option) ]);
+     [ ("has_credits", "bool", Required); ("unlimited", "bool", Required); ("balance", "Option<Option<String>>", Double_option); ("approx_local_messages", "Option<Option<Vec<serde_json::Value>>>", Double_option); ("approx_cloud_messages", "Option<Option<Vec<serde_json::Value>>>", Double_option) ]);
     ("delivered_config_toml.rs", "DeliveredConfigToml",
-     [ ("enterprise_managed", "Option<Option<Vec<models::DeliveredTomlFragment>>>", Double_option) ]);
+     [ ("enterprise_managed", "Option<Option<Vec<models::DeliveredTomlFragment>>>", Double_option); ("managed_layers", "Option<Option<Box<models::DeliveredManagedLayers>>>", Double_option) ]);
     ("delivered_managed_layers.rs", "DeliveredManagedLayers",
-     [ ("baseline", "Vec<models::DeliveredTomlFragment>", Required) ]);
+     [ ("baseline", "Vec<models::DeliveredTomlFragment>", Required); ("system_overlay", "Vec<models::DeliveredTomlFragment>", Required) ]);
     ("delivered_requirements_toml.rs", "DeliveredRequirementsToml",
-     [ ("enterprise_managed", "Option<Option<Vec<models::DeliveredTomlFragment>>>", Double_option) ]);
+     [ ("enterprise_managed", "Option<Option<Vec<models::DeliveredTomlFragment>>>", Double_option); ("managed_layers", "Option<Option<Box<models::DeliveredManagedLayers>>>", Double_option) ]);
     ("delivered_toml_fragment.rs", "DeliveredTomlFragment",
-     [ ("id", "String", Required); ("name", "String", Required) ]);
+     [ ("id", "String", Required); ("name", "String", Required); ("contents", "String", Required) ]);
     ("external_pull_request_response.rs", "ExternalPullRequestResponse",
-     [ ("id", "String", Required); ("assistant_turn_id", "String", Required); ("pull_request", "Box<models::GitPullRequest>", Required) ]);
+     [ ("id", "String", Required); ("assistant_turn_id", "String", Required); ("pull_request", "Box<models::GitPullRequest>", Required); ("codex_updated_sha", "Option<String>", Skip_none) ]);
     ("git_pull_request.rs", "GitPullRequest",
-     [ ("number", "i32", Required); ("url", "String", Required); ("state", "String", Required); ("merged", "bool", Required); ("mergeable", "bool", Required); ("draft", "Option<bool>", Skip_none); ("title", "Option<String>", Skip_none); ("body", "Option<String>", Skip_none); ("base", "Option<String>", Skip_none); ("head", "Option<String>", Skip_none); ("base_sha", "Option<String>", Skip_none); ("head_sha", "Option<String>", Skip_none); ("merge_commit_sha", "Option<String>", Skip_none); ("comments", "Option<serde_json::Value>", Skip_none); ("diff", "Option<serde_json::Value>", Skip_none) ]);
+     [ ("number", "i32", Required); ("url", "String", Required); ("state", "String", Required); ("merged", "bool", Required); ("mergeable", "bool", Required); ("draft", "Option<bool>", Skip_none); ("title", "Option<String>", Skip_none); ("body", "Option<String>", Skip_none); ("base", "Option<String>", Skip_none); ("head", "Option<String>", Skip_none); ("base_sha", "Option<String>", Skip_none); ("head_sha", "Option<String>", Skip_none); ("merge_commit_sha", "Option<String>", Skip_none); ("comments", "Option<serde_json::Value>", Skip_none); ("diff", "Option<serde_json::Value>", Skip_none); ("user", "Option<serde_json::Value>", Skip_none) ]);
     ("paginated_list_task_list_item_.rs", "PaginatedListTaskListItem",
-     [ ("items", "Vec<models::TaskListItem>", Required) ]);
+     [ ("items", "Vec<models::TaskListItem>", Required); ("cursor", "Option<String>", Skip_none) ]);
     ("rate_limit_status_details.rs", "RateLimitStatusDetails",
-     [ ("allowed", "bool", Required); ("limit_reached", "bool", Required); ("primary_window", "Option<Option<Box<models::RateLimitWindowSnapshot>>>", Double_option) ]);
+     [ ("allowed", "bool", Required); ("limit_reached", "bool", Required); ("primary_window", "Option<Option<Box<models::RateLimitWindowSnapshot>>>", Double_option); ("secondary_window", "Option<Option<Box<models::RateLimitWindowSnapshot>>>", Double_option) ]);
     ("rate_limit_status_payload.rs", "RateLimitStatusPayload",
-     [ ("plan_type", "PlanType", Required); ("rate_limit", "Option<Option<Box<models::RateLimitStatusDetails>>>", Double_option); ("credits", "Option<Option<Box<models::CreditStatusDetails>>>", Double_option); ("spend_control", "Option<Option<Box<models::SpendControlStatusDetails>>>", Double_option); ("additional_rate_limits", "Option<Option<Vec<models::AdditionalRateLimitDetails>>>", Double_option) ]);
+     [ ("plan_type", "PlanType", Required); ("rate_limit", "Option<Option<Box<models::RateLimitStatusDetails>>>", Double_option); ("credits", "Option<Option<Box<models::CreditStatusDetails>>>", Double_option); ("spend_control", "Option<Option<Box<models::SpendControlStatusDetails>>>", Double_option); ("additional_rate_limits", "Option<Option<Vec<models::AdditionalRateLimitDetails>>>", Double_option); ("rate_limit_reached_type", "Option<Option<RateLimitReachedType>>", Double_option) ]);
     ("rate_limit_status_payload.rs", "RateLimitReachedType",
-     [  ]);
+     [ ("type", "RateLimitReachedKind", Required) ]);
     ("rate_limit_window_snapshot.rs", "RateLimitWindowSnapshot",
-     [ ("used_percent", "i32", Required); ("limit_window_seconds", "i32", Required); ("reset_after_seconds", "i32", Required) ]);
+     [ ("used_percent", "i32", Required); ("limit_window_seconds", "i32", Required); ("reset_after_seconds", "i32", Required); ("reset_at", "i32", Required) ]);
     ("spend_control_limit_details.rs", "SpendControlLimitDetails",
-     [ ("source", "Option<Option<String>>", Double_option); ("unit", "Option<String>", Skip_none); ("limit", "String", Required); ("used", "String", Required); ("remaining", "String", Required); ("used_percent", "i32", Required); ("remaining_percent", "i32", Required); ("reset_after_seconds", "i32", Required) ]);
+     [ ("source", "Option<Option<String>>", Double_option); ("unit", "Option<String>", Skip_none); ("limit", "String", Required); ("used", "String", Required); ("remaining", "String", Required); ("used_percent", "i32", Required); ("remaining_percent", "i32", Required); ("reset_after_seconds", "i32", Required); ("reset_at", "i32", Required) ]);
     ("spend_control_status_details.rs", "SpendControlStatusDetails",
-     [ ("reached", "bool", Required) ]);
+     [ ("reached", "bool", Required); ("individual_limit", "Option<Option<Box<models::SpendControlLimitDetails>>>", Double_option) ]);
     ("task_list_item.rs", "TaskListItem",
-     [ ("id", "String", Required); ("title", "String", Required); ("has_generated_title", "Option<bool>", Skip_none); ("updated_at", "Option<f64>", Skip_none); ("created_at", "Option<f64>", Skip_none); ("task_status_display", "Option<std::collections::HashMap<String, serde_json::Value>>", Skip_none); ("archived", "bool", Required); ("has_unread_turn", "bool", Required) ]);
+     [ ("id", "String", Required); ("title", "String", Required); ("has_generated_title", "Option<bool>", Skip_none); ("updated_at", "Option<f64>", Skip_none); ("created_at", "Option<f64>", Skip_none); ("task_status_display", "Option<std::collections::HashMap<String, serde_json::Value>>", Skip_none); ("archived", "bool", Required); ("has_unread_turn", "bool", Required); ("pull_requests", "Option<Vec<models::ExternalPullRequestResponse>>", Skip_none) ]);
     ("task_response.rs", "TaskResponse",
-     [ ("id", "String", Required); ("created_at", "Option<f64>", Skip_none); ("title", "String", Required); ("has_generated_title", "Option<bool>", Skip_none); ("current_turn_id", "Option<String>", Skip_none); ("has_unread_turn", "Option<bool>", Skip_none); ("denormalized_metadata", "Option<std::collections::HashMap<String, serde_json::Value>>", Skip_none); ("archived", "bool", Required) ]);
+     [ ("id", "String", Required); ("created_at", "Option<f64>", Skip_none); ("title", "String", Required); ("has_generated_title", "Option<bool>", Skip_none); ("current_turn_id", "Option<String>", Skip_none); ("has_unread_turn", "Option<bool>", Skip_none); ("denormalized_metadata", "Option<std::collections::HashMap<String, serde_json::Value>>", Skip_none); ("archived", "bool", Required); ("external_pull_requests", "Vec<models::ExternalPullRequestResponse>", Required) ]);
   ]
 
 let openapi_enum_registry =
@@ -201,8 +202,9 @@ let double_option_encode name = function
   | Present value -> [ (name, value) ]
 
 (* Skip-none: missing and explicit null both decode to None;
-   None is omitted on encode. Required Option: missing is a
-   decode error, null is None and re-encodes as null. *)
+   None is omitted on encode. Required Option decodes the
+   same way (serde derive defaults a missing Option field)
+   but re-encodes None as an explicit null. *)
 let skip_none_decode fields name =
   match List.assoc_opt name fields with
   | None | Some J.Null -> None
@@ -210,8 +212,7 @@ let skip_none_decode fields name =
 
 let required_option_decode fields name =
   match List.assoc_opt name fields with
-  | None -> Error ("missing field `" ^ name ^ "`")
-  | Some J.Null -> Ok None
+  | None | Some J.Null -> Ok None
   | Some value -> Ok (Some value)
 
 (* Generated `new()` constructors take only the required
@@ -221,13 +222,147 @@ let required_option_decode fields name =
    generated models). *)
 let openapi_unknown_fields_ignored = true
 
+(* Strict serde decode of a generated model (round 72): the
+   registry type spelling is interpreted exactly as serde
+   derive does — duplicate known fields fail, unknown fields
+   are ignored, a missing non-Option field fails while a
+   missing Option (any presence regime) defaults to None /
+   absent, explicit null is None for single Option and the
+   explicit-null arm for double_option, i32/i64 need integer
+   spelling in range, f64 takes any JSON number, Vec elements
+   and map values decode strictly (map duplicate keys keep
+   the last value), and the two enums absorb unknown string
+   spellings through their other arm but reject non-strings. *)
+let openapi_int_in_range raw lo hi =
+  let digits =
+    if String.length raw > 0 && raw.[0] = '-' then
+      String.sub raw 1 (String.length raw - 1)
+    else raw
+  in
+  digits <> ""
+  && String.for_all (fun c -> c >= '0' && c <= '9') digits
+  &&
+  match Int64.of_string_opt raw with
+  | Some value -> value >= lo && value <= hi
+  | None -> false
+
+let rec openapi_value_matches ty json =
+  let strip_prefix prefix s =
+    let n = String.length prefix in
+    if String.length s > n && String.sub s 0 n = prefix then
+      Some (String.sub s n (String.length s - n))
+    else None
+  in
+  let strip_suffix suffix s =
+    let n = String.length suffix and m = String.length s in
+    if m > n && String.sub s (m - n) n = suffix then
+      Some (String.sub s 0 (m - n))
+    else None
+  in
+  let inner_of prefix ty =
+    Option.bind (strip_prefix prefix ty) (strip_suffix ">")
+  in
+  match ty with
+  | "String" -> (match json with J.Str _ -> true | _ -> false)
+  | "bool" -> (match json with J.Bool _ -> true | _ -> false)
+  | "i32" -> (
+      match json with
+      | J.Num raw -> openapi_int_in_range raw (-2147483648L) 2147483647L
+      | _ -> false)
+  | "i64" -> (
+      match json with
+      | J.Num raw -> openapi_int_in_range raw Int64.min_int Int64.max_int
+      | _ -> false)
+  | "f64" -> (match json with J.Num _ -> true | _ -> false)
+  | "serde_json::Value" -> true
+  | "PlanType" | "RateLimitReachedKind" -> (
+      match json with J.Str _ -> true | _ -> false)
+  | _ -> (
+      match
+        Option.bind (strip_prefix "Option<Option<" ty) (strip_suffix ">>")
+      with
+      | Some inner -> (
+          match json with
+          | J.Null -> true
+          | value -> openapi_value_matches inner value)
+      | None -> (
+          match inner_of "Option<" ty with
+          | Some inner -> (
+              match json with
+              | J.Null -> true
+              | value -> openapi_value_matches inner value)
+          | None -> (
+              match inner_of "Vec<" ty with
+              | Some inner -> (
+                  match json with
+                  | J.Arr items ->
+                      List.for_all (openapi_value_matches inner) items
+                  | _ -> false)
+              | None -> (
+                  match inner_of "Box<" ty with
+                  | Some inner -> openapi_value_matches inner json
+                  | None -> (
+                      match
+                        ( inner_of "std::collections::BTreeMap<String, " ty,
+                          inner_of "std::collections::HashMap<String, " ty )
+                      with
+                      | Some inner, _ | _, Some inner -> (
+                          match json with
+                          | J.Obj entries ->
+                              List.for_all
+                                (fun (_, value) ->
+                                  openapi_value_matches inner value)
+                                entries
+                          | _ -> false)
+                      | None, None -> (
+                          let model_name =
+                            match strip_prefix "models::" ty with
+                            | Some name -> name
+                            | None -> ty
+                          in
+                          openapi_model_matches model_name json))))))
+
+and openapi_model_matches model_name json =
+  match
+    List.find_opt
+      (fun (_, name, _) -> name = model_name)
+      openapi_struct_registry
+  with
+  | None -> false
+  | Some (_, _, fields) -> (
+      match json with
+      | J.Obj entries ->
+          let known = List.map (fun (wire, _, _) -> wire) fields in
+          let duplicated =
+            List.exists
+              (fun wire ->
+                List.length
+                  (List.filter (fun (name, _) -> name = wire) entries)
+                > 1)
+              known
+          in
+          (not duplicated)
+          && List.for_all
+               (fun (wire, ty, _presence) ->
+                 match List.assoc_opt wire entries with
+                 | None ->
+                     (* serde derive: missing Option defaults *)
+                     String.length ty >= 7
+                     && String.sub ty 0 7 = "Option<"
+                 | Some value -> openapi_value_matches ty value)
+               fields
+      | _ -> false)
+
+let openapi_model_of_json model_name json =
+  if openapi_model_matches model_name json then Some json else None
+
 (* Rate-limit payload reading used by the backend client:
    plan_type plus the double-option arms, preserving the
    absent-vs-null distinction for rate_limit/credits/
    spend_control/additional_rate_limits/rate_limit_reached_type. *)
 let openapi_rate_limit_payload_arms json =
   match json with
-  | J.Obj fields ->
+  | J.Obj fields when openapi_model_matches "RateLimitStatusPayload" json ->
       let plan =
         match List.assoc_opt "plan_type" fields with
         | Some (J.Str wire) -> openapi_enum_decode "PlanType" wire
@@ -654,7 +789,7 @@ let precision_r18_checks =
      = Ok ()
      && counter.bfc_frame_bytes = 0);
     ("openapi registry counts",
-     openapi_registry_counts = (45, 172, 2, 34)
+     openapi_registry_counts = (45, 217, 2, 34)
      && openapi_registry_valid);
     ("openapi double option arms",
      double_option_decode [] "rate_limit" = Absent

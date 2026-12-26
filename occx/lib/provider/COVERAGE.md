@@ -9178,3 +9178,52 @@ claimed). Overlap registered only: the shaping copy in the
 plugin remote catalog execution semantics module, whose list
 page still accepts items this decoder rejects; nothing
 replaced. ococ overlap unchanged.
+
+## Completeness deepening round 72: backend OpenAPI strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_backend_openapi_strictness_execution_semantics
+371) executes the generated backend OpenAPI model serde
+strictness surface earlier rounds left as a truncated census
+— the 45 structs of codex-backend-openapi-models (rate-limit
+payload/details/window, credits, spend control, additional
+limits, reached type, config bundle/delivered layers/fragment,
+config file, task list/response, git/external PR, paginated
+list, code-task details, analytics usage models), the
+PlanType/RateLimitReachedKind other arms, double-option
+absent-vs-null arms, skip-none vs required-Option presence,
+i32/i64 integer spelling and range, f64 integer spelling,
+Vec/map strictness with map last-wins duplicates, and
+duplicate known-field rejection. 138 registry entries.
+Production deviations fixed: the struct registry silently
+dropped 45 of 217 fields (secondary_window,
+approx_cloud_messages, individual_limit, reset_at,
+requirements_toml, managed_layers, system_overlay, fragment
+contents, updated_by_user_id, pull_requests,
+external_pull_requests, current_diff_task_turn, paginated
+cursor, git user, codex_updated_sha, the RateLimitReachedType
+type field, and the analytics tail fields); the rate-limit
+payload arm reader accepted duplicated known fields and
+arbitrarily malformed nested arms instead of failing the
+decode (now gated on the strict model decoder); and
+required-Option decode claimed a missing Option field
+errors, where serde derive defaults it to None. DEMO
+web_search/default tool supply and the permissions bridge
+untouched. Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider72 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r72
+(provider selftest target) passes; codex_provider_selftest 714
+ok lines, all self-checks passed (1 new: backend openapi
+strictness payload/details/credits/spend/bundle/task/pr/
+analytics). Remaining shallow surface: 0 registered functions
+run through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; the strict decoder returns
+the validated JSON rather than typed records, and BTreeMap
+fields keep insertion order with last-value-wins duplicates
+instead of upstream sorted order (registered, not silently
+claimed). Overlap registered only: the RateLimitSnapshot
+shaping in Codex_retry (protocol snapshot, distinct from
+these generated backend models); nothing replaced. ococ
+overlap unchanged.

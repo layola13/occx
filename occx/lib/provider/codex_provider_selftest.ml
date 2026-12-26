@@ -18813,6 +18813,18 @@ let () =
      = None
      && X.production_agrees () && X.registry_count = 140);
 
+  check "r72 backend openapi strictness execution"
+    (let module X =
+       P.Codex_provider_backend_openapi_strictness_execution_semantics
+     in
+     let module B = P.Codex_backend_openapi_models in
+     let module J = P.Codex_json in
+     B.openapi_rate_limit_payload_arms
+       (J.obj
+          [ ("plan_type", J.str "plus"); ("credits", J.int 1) ])
+     = None
+     && X.production_agrees () && X.registry_count = 138);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
