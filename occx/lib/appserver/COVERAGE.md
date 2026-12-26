@@ -9341,3 +9341,53 @@ one unrelated sigterm check flaked once and passed on rerun);
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut10*;
   one update-loop socket check flaked under parallel
   load, green on re-run and on the HEAD baseline).
+
+## Unit-test transcription round 11 (review target value arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host.  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  request_processors/turn_processor.rs (review_start
+  guard order and review_request_from_target trim/empty
+  validation), app-server-protocol v2/review.rs
+  (ReviewTarget shape, single-variant ReviewDelivery),
+  request_processors/thread_input.rs
+  (ensure_direct_input_allowed guards review/start) and
+  tests/suite/v2/review.rs (empty branch/sha/instructions
+  pins) into
+  `codex_appserver_unit_review_target_semantics.ml`.
+  Lion four-class: pure semantic = target shape decode,
+  unicode trim, empty-after-trim rejection, commit-title
+  filtering and guard order; mock IO = in-process session
+  probes plus direct processor dispatch; blocked = live
+  review turn execution behind a valid target (core
+  Op::Review, provider-check supply, hint display item)
+  and the 14 native census arms; implementation detail =
+  serde error positions and the expected-type noun for a
+  non-object target.
+- Frozen first: 6 new checks, 3 passed pre-fix (blocked
+  registry, pure shape/trim/resolve, decode-before-load
+  guard order), 3 production failures clustered fail-open:
+  the review/start arm used a shape-only target decoder,
+  so a whitespace-only branch, sha or instructions
+  started a review turn instead of rejecting -32600, and
+  the arm never ran the direct-input gate, so a v2
+  sub-agent thread accepted direct review input.  Fixed
+  fail-closed with upstream guard order: shape/delivery
+  decode, thread load, direct-input gate, trim/empty
+  validation, turn start on the normalized target;
+  unknown thread still beats empty-target validation and
+  a padded valid target starts exactly one turn.
+  Remaining: live review execution and provider check
+  stay behind these decisions; ococ overlap registered
+  only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1725 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut11-appserver;
+  one update-loop socket check flaked in the frozen run
+  under parallel load, green on re-runs).

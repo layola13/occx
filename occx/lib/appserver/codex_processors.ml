@@ -76,6 +76,8 @@ module Feature_gate_wiring =
   Codex_appserver_unit_feature_disabled_gate_semantics
 module Goal_budget_wiring =
   Codex_appserver_unit_goal_budget_cap_semantics
+module Review_target_wiring =
+  Codex_appserver_unit_review_target_semantics
 
 
 type command_session = {
@@ -9242,18 +9244,30 @@ let dispatch ctx id wire raw_params =
          by the client first), review turn via core hook. *)
       (* strict decode (deepening76): threadId/target/delivery
          decode before load; delivery only `inline` (unknown
-         variants reject instead of starting a review turn). *)
+         variants reject instead of starting a review turn).
+         Unit round 11: target shape also decodes before the
+         load, then upstream guard order inside the arm is
+         load, direct-input gate, provider check (blocked
+         supply), trim/empty target validation, turn start;
+         an empty-after-trim branch/sha/instructions never
+         starts a review turn and padding is normalized off
+         the stored target. *)
       match Review_feedback_wiring.review_decode_of_params params with
       | Error message -> invalid id message
-      | Ok target_json ->
-      with_thread ctx id params (fun thread ->
-          let module Sem = Permissions_history.Processors_semantics in
-          match Sem.review_target_of_json target_json with
+      | Ok target_json -> (
+          match Review_target_wiring.shape_of_json target_json with
           | Error message -> invalid id message
-          | Ok _target ->
+          | Ok target ->
+      with_thread ctx id params (fun thread ->
+          if direct_input_blocked thread then
+            invalid id Review_target_wiring.direct_input_error
+          else
+          match Review_target_wiring.resolve target with
+          | Error message -> invalid id message
+          | Ok normalized_target ->
               let turn =
                 Store.start_turn ctx.store thread ~kind:"review"
-                  target_json
+                  normalized_target
               in
               ok id
                 (J.Object
@@ -9275,7 +9289,7 @@ let dispatch ctx id wire raw_params =
                        ("threadId", J.String thread.Store.id);
                        ( "turn",
                          Store.turn_json ~view:Store.Not_loaded turn );
-                     ])))
+                     ]))))
   | "thread/realtime/listVoices" ->
       (* turn_processor.rs thread_realtime_list_voices:
          RealtimeVoicesList::builtin() verbatim (protocol.rs;

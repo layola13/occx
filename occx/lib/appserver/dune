@@ -167,6 +167,7 @@
   codex_appserver_unit_remote_image_gate_semantics
   codex_appserver_unit_feature_disabled_gate_semantics
   codex_appserver_unit_goal_budget_cap_semantics
+  codex_appserver_unit_review_target_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

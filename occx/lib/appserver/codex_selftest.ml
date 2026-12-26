@@ -38395,6 +38395,248 @@ for line in sys.stdin:
       && any_gb {|"tokenBudget":null|} clear_gb
       && any_gb {|"tokenBudget":100000|} big_gb));
 
+  (* unit-test round 11: review/start target value arms trim
+     and reject empty-after-trim branch/sha/instructions
+     fail-closed after load + direct-input, shape/delivery
+     decode rejects before load, no review turn lands on
+     rejection *)
+  (let module M =
+     Codex_appserver.Codex_appserver_unit_review_target_semantics
+   in
+   let contains_rv needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_rv needle lines = List.exists (contains_rv needle) lines in
+   check "unit review-target blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 4
+      && M.invalid_request_error_code = -32600
+      && M.guard_order
+         = [
+             "decode"; "thread_id_parse"; "load"; "direct_input";
+             "provider_check"; "target_validation"; "turn_start";
+           ]);
+   check
+     "unit review target shape decode trim empty and title filter"
+     (M.trim "  main \t\n" = "main"
+      && M.trim "\194\160\227\128\128" = ""
+      && M.resolve (M.Base_branch "   ") = Error M.branch_empty_error
+      && M.resolve (M.Commit { sha = "\t"; title = None })
+         = Error M.sha_empty_error
+      && M.resolve (M.Custom "\n\n")
+         = Error M.instructions_empty_error
+      && M.resolve (M.Base_branch "  main ")
+         = Ok
+             (J.Object
+                [
+                  ("type", J.String "baseBranch");
+                  ("branch", J.String "main");
+                ])
+      && M.resolve
+           (M.Commit { sha = " abc "; title = Some "  " })
+         = Ok
+             (J.Object
+                [
+                  ("type", J.String "commit");
+                  ("sha", J.String "abc");
+                  ("title", J.Null);
+                ])
+      && M.resolve
+           (M.Commit { sha = "abc"; title = Some " fix " })
+         = Ok
+             (J.Object
+                [
+                  ("type", J.String "commit");
+                  ("sha", J.String "abc");
+                  ("title", J.String "fix");
+                ])
+      && (match
+            M.shape_of_json
+              (J.Object
+                 [
+                   ("type", J.String "baseBranch");
+                   ("branch", J.Number "1");
+                 ])
+          with
+          | Error message -> contains_rv "invalid type" message
+          | Ok _ -> false)
+      && (match
+            M.shape_of_json
+              (J.Object [ ("type", J.String "bogus-rv") ])
+          with
+          | Error message -> contains_rv "unknown variant" message
+          | Ok _ -> false)
+      && (match M.shape_of_json (J.String "x-rv") with
+          | Error message -> contains_rv "invalid type" message
+          | Ok _ -> false));
+   let home_rv =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-rv-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_rv 0o755 with Unix.Unix_error _ -> ());
+   let session_rv =
+     S.create_session { S.default_config with codex_home = home_rv }
+   in
+   ignore
+     (feed session_rv
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-rv","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session_rv {|{"method":"initialized"}|});
+   let rpc_rv id method_ params =
+     feed session_rv
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let thread_id_rv lines =
+     let text = String.concat "\n" lines in
+     let marker = {|"thread":{"id":"|} in
+     let rec find i =
+       if i + String.length marker > String.length text then ""
+       else if String.sub text i (String.length marker) = marker then
+         let start = i + String.length marker in
+         let rec stop j =
+           if j >= String.length text || text.[j] = '"' then j
+           else stop (j + 1)
+         in
+         String.sub text start (stop start - start)
+       else find (i + 1)
+     in
+     find 0
+   in
+   let tid_rv =
+     thread_id_rv
+       (rpc_rv 10 "thread/start"
+          {|{"cwd":"/tmp","approvalPolicy":"untrusted","sandbox":"read-only"}|})
+   in
+   let review_rv id target =
+     rpc_rv id "review/start"
+       (Printf.sprintf {|{"threadId":"%s","target":%s}|} tid_rv
+          target)
+   in
+   let empty_branch_rv =
+     review_rv 11 {|{"type":"baseBranch","branch":"   "}|}
+   in
+   let empty_sha_rv =
+     review_rv 12 {|{"type":"commit","sha":"\t","title":null}|}
+   in
+   let empty_custom_rv =
+     review_rv 13 {|{"type":"custom","instructions":"\n\n"}|}
+   in
+   let read_rv =
+     rpc_rv 14 "thread/read"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_rv)
+   in
+   check
+     "negative probe review empty branch sha instructions reject, no turn lands"
+     (tid_rv <> ""
+      && any_rv {|"code":-32600|} empty_branch_rv
+      && any_rv M.branch_empty_error empty_branch_rv
+      && any_rv M.sha_empty_error empty_sha_rv
+      && any_rv M.instructions_empty_error empty_custom_rv
+      && not (any_rv "turn/started" empty_branch_rv)
+      && not (any_rv "turn/started" empty_sha_rv)
+      && not (any_rv "turn/started" empty_custom_rv)
+      && any_rv {|"turns":[]|} read_rv);
+   let unknown_empty_rv =
+     rpc_rv 20 "review/start"
+       {|{"threadId":"00000000-0000-4000-8000-0000000000aa","target":{"type":"baseBranch","branch":"  "}}|}
+   in
+   let unknown_shape_rv =
+     rpc_rv 21 "review/start"
+       {|{"threadId":"00000000-0000-4000-8000-0000000000aa","target":{"type":"baseBranch","branch":1}}|}
+   in
+   let unknown_delivery_rv =
+     rpc_rv 22 "review/start"
+       {|{"threadId":"00000000-0000-4000-8000-0000000000aa","delivery":"detached","target":{"type":"uncommittedChanges"}}|}
+   in
+   check
+     "negative probe review guard order decode then load then target validation"
+     (any_rv "thread not found" unknown_empty_rv
+      && not (any_rv M.branch_empty_error unknown_empty_rv)
+      && any_rv "Invalid request" unknown_shape_rv
+      && not (any_rv "thread not found" unknown_shape_rv)
+      && any_rv "Invalid request" unknown_delivery_rv
+      && not (any_rv "thread not found" unknown_delivery_rv));
+   let valid_rv =
+     review_rv 30 {|{"type":"baseBranch","branch":"  main "}|}
+   in
+   check "review padded valid target starts one review turn"
+     (any_rv "reviewThreadId" valid_rv
+      && any_rv tid_rv valid_rv
+      && any_rv "turn/started" valid_rv
+      && not (any_rv {|"code":-32600|} valid_rv));
+   (* direct processor dispatch: a v2 sub-agent thread
+      rejects review/start direct input before target
+      validation, and no turn lands *)
+   let store_rv = Store.create () in
+   let thread_rv =
+     Store.create_thread store_rv ~model:(Some "mock-rv")
+       ~model_provider:"openai" ~cwd:"/tmp" ~ephemeral:false ()
+   in
+   thread_rv.Store.subagent_thread_spawn <- true;
+   thread_rv.Store.multi_agent_version <- Some "v2";
+   let ctx_rv =
+     Proc.create_context ~store:store_rv ~codex_home:home_rv
+       ~cwd:"/tmp" ~cli_version:"0.0"
+       ~default_model_provider:"openai" ~notify:(fun _ _ -> [])
+       ~mcp_registry:(Mcp_client.create_registry []) ()
+   in
+   let dispatch_rv params =
+     Proc.dispatch ctx_rv (R.Integer_id 99L) "review/start"
+       (Some params)
+     |> List.map (fun m -> J.to_string (R.message_to_json m))
+   in
+   let direct_rv =
+     dispatch_rv
+       (J.Object
+          [
+            ("threadId", J.String thread_rv.Store.id);
+            ( "target",
+              J.Object
+                [
+                  ("type", J.String "baseBranch");
+                  ("branch", J.String "  ");
+                ] );
+          ])
+   in
+   let turns_before_rv = List.length thread_rv.Store.turns in
+   thread_rv.Store.multi_agent_version <- Some "v1";
+   let v1_rv =
+     dispatch_rv
+       (J.Object
+          [
+            ("threadId", J.String thread_rv.Store.id);
+            ( "target",
+              J.Object [ ("type", J.String "uncommittedChanges") ] );
+          ])
+   in
+   let empty_direct_rv =
+     dispatch_rv
+       (J.Object
+          [
+            ("threadId", J.String thread_rv.Store.id);
+            ( "target",
+              J.Object
+                [
+                  ("type", J.String "custom");
+                  ("instructions", J.String " \n ");
+                ] );
+          ])
+   in
+   check
+     "negative probe review direct-input gate v2 subagent, v1 passes"
+     (any_rv M.direct_input_error direct_rv
+      && not (any_rv M.branch_empty_error direct_rv)
+      && turns_before_rv = 0
+      && any_rv "reviewThreadId" v1_rv
+      && any_rv M.instructions_empty_error empty_direct_rv
+      && List.length thread_rv.Store.turns = 1));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
