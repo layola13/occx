@@ -124,8 +124,15 @@ let find_in_path name =
 
 let openssl_path = lazy (find_in_path "openssl")
 
-let route_of url (u : H.url_parts) =
-  match H.resolve_proxy_route H.Respect_system_proxy url with
+(* A resolved route from the route-aware pool overrides the
+   environment route for this hop; Transport_default keeps
+   the transport's own (environment) proxy behaviour. *)
+let route_of_resolved ?route_override url (u : H.url_parts) =
+  match
+    match route_override with
+    | Some route -> route
+    | None -> H.resolve_proxy_route H.Respect_system_proxy url
+  with
   | H.Direct | H.Transport_default -> Some Direct
   | H.Proxy { url = proxy_url; no_proxy } -> (
       let bypassed =
@@ -158,7 +165,9 @@ let route_of url (u : H.url_parts) =
             Some Direct
         | _ -> None)
 
-let parse_applicable url =
+let route_of url u = route_of_resolved url u
+
+let parse_applicable_with_route ?route_override url =
   match H.parse_url url with
   | Some
       ({
@@ -169,7 +178,7 @@ let parse_applicable url =
          _;
        } as u)
     when host <> "" -> (
-      match route_of url u with
+      match route_of_resolved ?route_override url u with
       | None -> None
       | Some route ->
           let needs_openssl =
@@ -180,6 +189,8 @@ let parse_applicable url =
             None
           else Some (u, route))
   | _ -> None
+
+let parse_applicable url = parse_applicable_with_route url
 
 let applicable url = parse_applicable url <> None
 
@@ -1033,12 +1044,13 @@ let redirect_request req status next_url (prev : H.url_parts)
 
 type alpn_mode = Offer_h2 | Http11_only
 
-let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req
+let send_streaming_idle_with_route ?route_override
+    ?(follow_redirects = true) ~idle_timeout_ms ~activity ~fallback req
     ~on_head on_chunk =
   (* a helper/socket that dies mid-write must surface as an
      error, never SIGPIPE the process *)
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
-  match parse_applicable req.url with
+  match parse_applicable_with_route ?route_override req.url with
   | None -> None
   | Some _ ->
       let idle_timeout_s =
@@ -1047,7 +1059,7 @@ let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req
         else None
       in
       let rec hop req redirects_left alpn_mode =
-        match parse_applicable req.url with
+        match parse_applicable_with_route ?route_override req.url with
         | None -> fallback req
         | Some (u, route) ->
             let host = Option.value u.H.host ~default:"" in
@@ -1065,7 +1077,7 @@ let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req
               | Some (status, headers) ->
                   is_redirect status
                   && header_get headers "location" <> None
-                  && redirects_left > 0
+                  && follow_redirects && redirects_left > 0
               | None -> false
             in
             let wrapped_on_head status headers =
@@ -1202,7 +1214,7 @@ let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req
       and finish_hop req u status headers redirects_left head_ref
           emitted on_head =
         let location = header_get headers "location" in
-        if is_redirect status && location <> None then begin
+        if follow_redirects && is_redirect status && location <> None then begin
           if redirects_left <= 0 then
             raise
               (Failed
@@ -1240,3 +1252,8 @@ let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req
         | Failed msg -> Error (Transport_error msg)
         | Unix.Unix_error (err, _, _) ->
             Error (Transport_error (Unix.error_message err)))
+
+let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req ~on_head
+    on_chunk =
+  send_streaming_idle_with_route ~idle_timeout_ms ~activity ~fallback req
+    ~on_head on_chunk

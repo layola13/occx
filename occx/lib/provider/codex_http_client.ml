@@ -507,10 +507,380 @@ let resolve_proxy_route ?(getenv = Sys.getenv_opt) policy request_url =
           resolve_env_proxy_route getenv (env_proxy_kind_of_url request_url)
       | _ -> Direct)
 
+(* ---------- chatgpt_cloudflare_cookies.rs ---------- *)
+
+(* HeaderValue with its sensitive bit (http crate). *)
+type header_value = { header_value : string; header_sensitive : bool }
+
+let header_value ?(sensitive = false) value =
+  { header_value = value; header_sensitive = sensitive }
+
+(* Only infrastructure cookies may enter the process-global
+   store; account/session/auth cookies are refused by name.
+   The routing cookie is infrastructure, not authentication. *)
+let is_allowed_cloudflare_cookie_name name =
+  List.mem name
+    [
+      "__cf_bm"; "__cflb"; "__cfruid"; "__cfseq"; "__cfwaitingroom";
+      "__oailb"; "_cfuvid"; "cf_clearance"; "cf_ob_info"; "cf_use_ob";
+    ]
+  || (String.length name >= 7 && String.sub name 0 7 = "cf_chl_")
+
+let set_cookie_name header =
+  match String.index_opt header '=' with
+  | None -> None
+  | Some i ->
+      let name = String.trim (String.sub header 0 i) in
+      if name = "" then None else Some name
+
+let is_allowed_cloudflare_set_cookie_header header =
+  match set_cookie_name header with
+  | Some name -> is_allowed_cloudflare_cookie_name name
+  | None -> false
+
+(* https only: a wss URL is rewritten before this check, and a
+   plain ws/http URL never carries these cookies. *)
+let is_chatgpt_cookie_url url =
+  match parse_url url with
+  | Some u when u.scheme = "https" -> (
+      match u.host with
+      | Some host -> is_allowed_chatgpt_host host
+      | None -> false)
+  | _ -> false
+
+let chatgpt_cookie_url uri =
+  let url =
+    if String.length uri >= 6 && String.sub uri 0 6 = "wss://" then
+      "https://" ^ String.sub uri 6 (String.length uri - 6)
+    else uri
+  in
+  if is_chatgpt_cookie_url url then Some url else None
+
+let only_cloudflare_cookies header =
+  let cookies =
+    String.split_on_char ';' header
+    |> List.filter_map (fun cookie ->
+           let cookie = String.trim cookie in
+           match String.index_opt cookie '=' with
+           | None -> None
+           | Some i ->
+               let name = String.trim (String.sub cookie 0 i) in
+               if is_allowed_cloudflare_cookie_name name then Some cookie
+               else None)
+  in
+  match cookies with [] -> None | _ -> Some (String.concat "; " cookies)
+
+(* Cookie jar (reqwest Jar / cookie-store semantics): host-only
+   by default, Domain attribute widens to subdomains only when
+   it domain-matches the origin host, Path scoping with the
+   RFC 6265 default path, Secure, Max-Age (<= 0 deletes) and
+   Expires.  Replacement is by (name, domain, path). *)
+type jar_cookie = {
+  jar_name : string;
+  jar_value : string;
+  jar_domain : string;
+  jar_host_only : bool;
+  jar_path : string;
+  jar_secure : bool;
+  jar_expires : float option;
+  jar_creation : int;
+}
+
+type cloudflare_cookie_store = {
+  mutable jar_cookies : jar_cookie list;
+  mutable jar_next_creation : int;
+}
+
+let cloudflare_cookie_store_new () =
+  { jar_cookies = []; jar_next_creation = 0 }
+
+(* Process-global shared store (upstream LazyLock). *)
+let shared_chatgpt_cloudflare_cookie_store =
+  cloudflare_cookie_store_new ()
+
+let cookie_domain_matches ~host ~domain =
+  host = domain
+  || (String.length host > String.length domain + 1
+      && String.sub host
+           (String.length host - String.length domain - 1)
+           (String.length domain + 1)
+         = "." ^ domain)
+
+let cookie_path_matches ~cookie_path ~request_path =
+  let request_path = if request_path = "" then "/" else request_path in
+  cookie_path = request_path
+  || (String.length request_path > String.length cookie_path
+      && String.sub request_path 0 (String.length cookie_path)
+         = cookie_path
+      && (cookie_path.[String.length cookie_path - 1] = '/'
+          || request_path.[String.length cookie_path] = '/'))
+
+let cookie_default_path request_path =
+  if request_path = "" || request_path.[0] <> '/' then "/"
+  else
+    match String.rindex_opt request_path '/' with
+    | Some 0 -> "/"
+    | Some i -> String.sub request_path 0 i
+    | None -> "/"
+
+let cloudflare_set_cookies ?(now = Unix.gettimeofday ()) store url headers =
+  if is_chatgpt_cookie_url url then
+    match parse_url url with
+    | Some origin -> (
+        match origin.host with
+        | None -> ()
+        | Some origin_host ->
+            List.iter
+              (fun header ->
+                if is_allowed_cloudflare_set_cookie_header header then
+                  let parts =
+                    List.map String.trim (String.split_on_char ';' header)
+                  in
+                  match parts with
+                  | [] -> ()
+                  | first :: attrs -> (
+                      match String.index_opt first '=' with
+                      | None -> ()
+                      | Some i ->
+                          let name =
+                            String.trim (String.sub first 0 i)
+                          in
+                          let raw_value =
+                            String.trim
+                              (String.sub first (i + 1)
+                                 (String.length first - i - 1))
+                          in
+                          let value =
+                            let n = String.length raw_value in
+                            if
+                              n >= 2 && raw_value.[0] = '"'
+                              && raw_value.[n - 1] = '"'
+                            then String.sub raw_value 1 (n - 2)
+                            else raw_value
+                          in
+                          let attr name =
+                            List.find_map
+                              (fun part ->
+                                match String.index_opt part '=' with
+                                | Some j
+                                  when String.lowercase_ascii
+                                         (String.trim
+                                            (String.sub part 0 j))
+                                       = name ->
+                                    Some
+                                      (String.trim
+                                         (String.sub part (j + 1)
+                                            (String.length part - j - 1)))
+                                | _ -> None)
+                              attrs
+                          in
+                          let has_attr name =
+                            List.exists
+                              (fun part ->
+                                String.lowercase_ascii part = name)
+                              attrs
+                          in
+                          let domain, host_only, domain_ok =
+                            match attr "domain" with
+                            | None -> (origin_host, true, true)
+                            | Some raw ->
+                                let domain =
+                                  String.lowercase_ascii
+                                    (if
+                                       raw <> "" && raw.[0] = '.'
+                                     then
+                                       String.sub raw 1
+                                         (String.length raw - 1)
+                                     else raw)
+                                in
+                                ( domain,
+                                  false,
+                                  domain <> ""
+                                  && cookie_domain_matches
+                                       ~host:origin_host ~domain )
+                          in
+                          if domain_ok then begin
+                            let path =
+                              match attr "path" with
+                              | Some p when p <> "" && p.[0] = '/' -> p
+                              | _ -> cookie_default_path origin.path
+                            in
+                            let max_age =
+                              Option.bind (attr "max-age") (fun v ->
+                                  match Int64.of_string_opt v with
+                                  | Some seconds -> Some seconds
+                                  | None -> None)
+                            in
+                            let expires =
+                              match max_age with
+                              | Some seconds ->
+                                  Some
+                                    (now +. Int64.to_float seconds)
+                              | None -> (
+                                  match attr "expires" with
+                                  | Some date -> (
+                                      match
+                                        Codex_retry.parse_http_date date
+                                      with
+                                      | Some epoch ->
+                                          Some (Int64.to_float epoch)
+                                      | None -> None)
+                                  | None -> None)
+                            in
+                            let same_key cookie =
+                              cookie.jar_name = name
+                              && cookie.jar_domain = domain
+                              && cookie.jar_path = path
+                            in
+                            let expired =
+                              match expires with
+                              | Some expiry -> expiry <= now
+                              | None -> false
+                            in
+                            if expired then
+                              store.jar_cookies <-
+                                List.filter
+                                  (fun cookie -> not (same_key cookie))
+                                  store.jar_cookies
+                            else begin
+                              let creation =
+                                match
+                                  List.find_opt same_key store.jar_cookies
+                                with
+                                | Some old -> old.jar_creation
+                                | None ->
+                                    let creation =
+                                      store.jar_next_creation
+                                    in
+                                    store.jar_next_creation <-
+                                      creation + 1;
+                                    creation
+                              in
+                              store.jar_cookies <-
+                                {
+                                  jar_name = name;
+                                  jar_value = value;
+                                  jar_domain = domain;
+                                  jar_host_only = host_only;
+                                  jar_path = path;
+                                  jar_secure = has_attr "secure";
+                                  jar_expires = expires;
+                                  jar_creation = creation;
+                                }
+                                :: List.filter
+                                     (fun cookie ->
+                                       not (same_key cookie))
+                                     store.jar_cookies
+                            end
+                          end))
+              headers)
+    | None -> ()
+
+let cloudflare_cookies ?(now = Unix.gettimeofday ()) store url =
+  if not (is_chatgpt_cookie_url url) then None
+  else
+    match parse_url url with
+    | Some request -> (
+        match request.host with
+        | None -> None
+        | Some host ->
+            store.jar_cookies <-
+              List.filter
+                (fun cookie ->
+                  match cookie.jar_expires with
+                  | Some expiry -> expiry > now
+                  | None -> true)
+                store.jar_cookies;
+            let matching =
+              List.filter
+                (fun cookie ->
+                  (if cookie.jar_host_only then host = cookie.jar_domain
+                   else
+                     cookie_domain_matches ~host
+                       ~domain:cookie.jar_domain)
+                  && cookie_path_matches ~cookie_path:cookie.jar_path
+                       ~request_path:request.path
+                  && ((not cookie.jar_secure) || request.scheme = "https"))
+                store.jar_cookies
+            in
+            (* Longer paths first, then earlier creation. *)
+            let matching =
+              List.sort
+                (fun a b ->
+                  let by_path =
+                    compare
+                      (String.length b.jar_path)
+                      (String.length a.jar_path)
+                  in
+                  if by_path <> 0 then by_path
+                  else compare a.jar_creation b.jar_creation)
+                matching
+            in
+            let header =
+              String.concat "; "
+                (List.map
+                   (fun cookie -> cookie.jar_name ^ "=" ^ cookie.jar_value)
+                   matching)
+            in
+            Option.map
+              (fun value -> header_value value)
+              (only_cloudflare_cookies header))
+    | None -> None
+
+(* Factory-scoped configured cookies plus the shared
+   infrastructure store.  Configured cookies never enter the
+   shared store and are only sent to https ChatGPT hosts. *)
+type chatgpt_cookie_store = {
+  cookie_cloudflare : cloudflare_cookie_store;
+  configured_cookies : header_value list;
+}
+
+let chatgpt_cookie_store_new configured_cookies =
+  {
+    cookie_cloudflare = shared_chatgpt_cloudflare_cookie_store;
+    configured_cookies;
+  }
+
+let chatgpt_cookie_store_with_cloudflare cookie_cloudflare
+    configured_cookies =
+  { cookie_cloudflare; configured_cookies }
+
+let chatgpt_store_set_cookies ?now store url headers =
+  cloudflare_set_cookies ?now store.cookie_cloudflare url headers
+
+let chatgpt_store_cookies ?now store url =
+  if not (is_chatgpt_cookie_url url) then
+    cloudflare_cookies ?now store.cookie_cloudflare url
+  else
+    let cloudflare = cloudflare_cookies ?now store.cookie_cloudflare url in
+    let sensitive =
+      (match cloudflare with
+       | Some value -> value.header_sensitive
+       | None -> false)
+      || List.exists
+           (fun value -> value.header_sensitive)
+           store.configured_cookies
+    in
+    let parts =
+      (match cloudflare with
+       | Some value -> [ value.header_value ]
+       | None -> [])
+      @ List.map (fun value -> value.header_value) store.configured_cookies
+    in
+    match parts with
+    | [] -> None
+    | _ ->
+        Some
+          {
+            header_value = String.concat "; " parts;
+            header_sensitive = sensitive;
+          }
+
 type http_client_factory = {
   outbound_proxy_policy : outbound_proxy_policy;
   system_proxy_fallback : bool;
   protect_sensitive_headers : bool;
+  factory_chatgpt_cookies : chatgpt_cookie_store option;
 }
 
 let http_client_factory policy =
@@ -518,7 +888,66 @@ let http_client_factory policy =
     outbound_proxy_policy = policy;
     system_proxy_fallback = false;
     protect_sensitive_headers = false;
+    factory_chatgpt_cookies = None;
   }
+
+let factory_with_chatgpt_cookies factory configured_cookies =
+  {
+    factory with
+    factory_chatgpt_cookies =
+      Some (chatgpt_cookie_store_new configured_cookies);
+  }
+
+(* Cloning shares the cookie store; value equality compares
+   the configured cookies, not store identity. *)
+let factory_clone factory = { factory with outbound_proxy_policy = factory.outbound_proxy_policy }
+
+let factory_equal a b =
+  a.outbound_proxy_policy = b.outbound_proxy_policy
+  && a.system_proxy_fallback = b.system_proxy_fallback
+  && a.protect_sensitive_headers = b.protect_sensitive_headers
+  &&
+  match (a.factory_chatgpt_cookies, b.factory_chatgpt_cookies) with
+  | None, None -> true
+  | Some x, Some y -> x.configured_cookies = y.configured_cookies
+  | _ -> false
+
+let factory_chatgpt_cookie_store factory = factory.factory_chatgpt_cookies
+
+(* Cookies for a ChatGPT https/wss request from the same store
+   HTTP clients use; always sensitive.  Explicit request Cookie
+   headers take precedence at the caller. *)
+let factory_chatgpt_cookie_header ?now factory uri =
+  match chatgpt_cookie_url uri with
+  | None -> None
+  | Some url ->
+      let cookies =
+        match factory.factory_chatgpt_cookies with
+        | Some store -> chatgpt_store_cookies ?now store url
+        | None ->
+            cloudflare_cookies ?now
+              shared_chatgpt_cloudflare_cookie_store url
+      in
+      Option.map
+        (fun value -> { value with header_sensitive = true })
+        cookies
+
+(* Retain only allowlisted infrastructure cookies from a
+   ChatGPT https/wss response in the shared store. *)
+let factory_store_chatgpt_response_cookies ?now factory uri headers =
+  ignore factory;
+  match chatgpt_cookie_url uri with
+  | None -> ()
+  | Some url ->
+      let set_cookies =
+        List.filter_map
+          (fun (name, value) ->
+            if String.lowercase_ascii name = "set-cookie" then Some value
+            else None)
+          headers
+      in
+      cloudflare_set_cookies ?now
+        shared_chatgpt_cloudflare_cookie_store url set_cookies
 
 (* ---------- network_policy.rs ---------- *)
 

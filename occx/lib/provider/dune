@@ -277,7 +277,8 @@
   codex_provider_unit_surface_round_two
   codex_provider_unit_surface_round_three
   codex_provider_unit_surface_round_four
-  codex_provider_login_auth_unit_surface))
+  codex_provider_login_auth_unit_surface
+  codex_provider_http_proxy_cookie_unit_surface))
 
 (executable
  (name codex_provider_selftest)

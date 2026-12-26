@@ -406,3 +406,394 @@ let negotiate_http_version preference ~server_supports_h2 =
   | Http1_only -> "http/1.1"
   | Http2_prior_knowledge -> if server_supports_h2 then "h2" else "http/1.1"
   | Alpn_h2_h1 -> if server_supports_h2 then "h2" else "http/1.1"
+
+(* ---------- route_aware_client_pool.rs execution ---------- *)
+
+module H = Codex_http_client
+
+(* redirect_request (route_aware_redirect.rs): 301/302 POST and
+   303 (except HEAD) become GET with the body and its headers
+   dropped; other redirects replay the original request at the
+   new URL, so a non-replayable body is not followed at all,
+   whatever the target scheme.  Version and timeout ride along
+   in both arms. *)
+type replay_request = {
+  replay_request : T.http_request;
+  replay_version : string;
+  replay_timeout_ms : int64 option;
+}
+
+type redirected_request = {
+  redirected_request : T.http_request;
+  redirected_version : string;
+  redirected_timeout_ms : int64 option;
+}
+
+let redirect_request ~status ~meth ~headers ~version ~timeout_ms ~replay
+    ~next_url =
+  let shape = redirect_request_shape ~status ~meth in
+  match shape with
+  | None -> None
+  | Some (next_meth, true) ->
+      let headers =
+        List.filter
+          (fun (k, _) ->
+            not
+              (List.mem (String.lowercase_ascii k)
+                 [
+                   "content-type"; "content-length"; "content-encoding";
+                   "transfer-encoding";
+                 ]))
+          headers
+      in
+      Some
+        {
+          redirected_request =
+            { T.meth = next_meth; url = next_url; headers; body = None };
+          redirected_version = version;
+          redirected_timeout_ms = timeout_ms;
+        }
+  | Some (_, false) -> (
+      match replay with
+      | None -> None
+      | Some replay ->
+          Some
+            {
+              redirected_request =
+                { replay.replay_request with T.url = next_url };
+              redirected_version = replay.replay_version;
+              redirected_timeout_ms = replay.replay_timeout_ms;
+            })
+
+(* configure_builder_for_resolved_route: TransportDefault
+   leaves the builder alone, Direct disables proxies, and a
+   concrete proxy must parse as an http/https proxy URL
+   (reqwest is built without the socks feature, so a socks
+   proxy is an invalid configuration, never dialed).  The
+   failure carries only the route class, never the proxy URL. *)
+type build_route_error =
+  | Invalid_proxy_config of H.client_route_class
+
+let proxy_url_is_valid proxy_url =
+  match H.parse_url proxy_url with
+  | Some u ->
+      (u.H.scheme = "http" || u.H.scheme = "https") && u.H.host <> None
+  | None -> false
+
+let configure_builder_for_resolved_route ~route_class route builder =
+  match route with
+  | H.Transport_default | H.Direct -> Ok builder
+  | H.Proxy { url; _ } ->
+      if proxy_url_is_valid url then Ok builder
+      else Error (Invalid_proxy_config route_class)
+
+type route_send_error =
+  | Send_connect of string
+  | Send_timeout
+  | Send_request of string
+
+type route_aware_error =
+  | Pool_build of build_route_error
+  | Pool_timeout
+  | Pool_request of route_send_error
+  | Unsupported_redirect_scheme of string
+  | Too_many_redirects
+
+let route_aware_error_is_timeout = function
+  | Pool_timeout | Pool_request Send_timeout -> true
+  | _ -> false
+
+let route_aware_error_is_connect = function
+  | Pool_request (Send_connect _) -> true
+  | _ -> false
+
+let route_aware_error_to_string = function
+  | Pool_build (Invalid_proxy_config _) ->
+      "invalid proxy configuration for route"
+  | Pool_timeout -> "request timed out"
+  | Pool_request (Send_connect message) -> message
+  | Pool_request Send_timeout -> "request timed out"
+  | Pool_request (Send_request message) -> message
+  | Unsupported_redirect_scheme scheme ->
+      "redirect target uses unsupported URL scheme: " ^ scheme
+  | Too_many_redirects -> "too many redirects"
+
+(* TransportError classification at the pool boundary: route
+   construction failures are build errors, connect failures
+   stay connection errors, everything else is a request error.
+   Messages never carry the request URL (sanitized below). *)
+type transport_error_class =
+  | Transport_build
+  | Transport_connection of string
+  | Transport_other of string
+
+let classify_transport_error error =
+  match error with
+  | Pool_build _ -> Transport_build
+  | Pool_request (Send_connect message) -> Transport_connection message
+  | other -> Transport_other (route_aware_error_to_string other)
+
+let replace_all ~needle ~replacement haystack =
+  if needle = "" then haystack
+  else
+    let n = String.length needle and h = String.length haystack in
+    let buf = Buffer.create h in
+    let rec go i =
+      if i + n <= h && String.sub haystack i n = needle then begin
+        Buffer.add_string buf replacement;
+        go (i + n)
+      end
+      else if i < h then begin
+        Buffer.add_char buf haystack.[i];
+        go (i + 1)
+      end
+    in
+    go 0;
+    Buffer.contents buf
+
+(* Error text from the sending engine must not echo request
+   URLs or their query strings back into logs or callers. *)
+let sanitize_error_message ~urls message =
+  List.fold_left
+    (fun message url ->
+      let message = replace_all ~needle:url ~replacement:"<url>" message in
+      match String.index_opt url '?' with
+      | Some i ->
+          let query =
+            String.sub url i (String.length url - i)
+          in
+          replace_all ~needle:query ~replacement:"" message
+      | None -> message)
+    message urls
+
+let sanitize_route_send_error ~urls = function
+  | Send_connect message ->
+      Send_connect (sanitize_error_message ~urls message)
+  | Send_timeout -> Send_timeout
+  | Send_request message ->
+      Send_request (sanitize_error_message ~urls message)
+
+(* Default sending engine for a resolved route: the native
+   engine with the route pinned for this hop and redirects
+   left to the pool; shapes the native engine cannot serve
+   fall back to sqrequest only for Transport_default, where
+   the transport owns proxy selection.  A concrete route is
+   never silently dropped. *)
+let route_aware_default_send route (request : T.http_request) =
+  let body = Buffer.create 4096 in
+  let fallback _ =
+    Error
+      (Codex_native_http.Transport_error
+         "request shape cannot be served on the resolved route")
+  in
+  match
+    Codex_native_http.send_streaming_idle_with_route ~route_override:route
+      ~follow_redirects:false ~idle_timeout_ms:0
+      ~activity:Unix.gettimeofday ~fallback
+      {
+        Codex_native_http.meth = request.T.meth;
+        url = request.T.url;
+        headers = request.T.headers;
+        body = request.T.body;
+        client_identity = None;
+      }
+      ~on_head:(fun _ _ -> ()) (Buffer.add_string body)
+  with
+  | Some (Ok (status, headers)) ->
+      Ok { T.status; headers; body = Buffer.contents body }
+  | Some (Error Codex_native_http.Idle_timeout) -> Error Send_timeout
+  | Some (Error (Codex_native_http.Connection_failed message)) ->
+      Error (Send_connect message)
+  | Some (Error (Codex_native_http.Transport_error message)) ->
+      Error (Send_request message)
+  | None -> (
+      match route with
+      | H.Transport_default -> (
+          match T.Sqrequest_transport.send request with
+          | Ok response -> Ok response
+          | Error message -> Error (Send_request message))
+      | H.Direct | H.Proxy _ ->
+          Error
+            (Send_request
+               "request shape cannot be served on the resolved route"))
+
+type route_aware_pool = {
+  pool_factory : H.http_client_factory;
+  pool_route_class : H.client_route_class;
+  pool_getenv : string -> string option;
+  pool_platform_resolve :
+    string -> Codex_platform_proxy.request_origin ->
+    Codex_platform_proxy.system_proxy_decision;
+  pool_send :
+    H.outbound_proxy_route -> T.http_request ->
+    (T.http_response, route_send_error) result;
+  pool_default_headers : (string * string) list;
+  pool_request_logging : bool;
+  pool_log : string -> unit;
+  pool_protect_sensitive_headers : bool;
+  pool_sensitive_names : string list;
+}
+
+let route_aware_pool_create ~factory ~route_class
+    ?(getenv = Sys.getenv_opt)
+    ?(platform_resolve =
+      Codex_platform_proxy.linux_platform.resolve_system_proxy)
+    ?(send = route_aware_default_send) ?(default_headers = [])
+    ?(request_logging = true) ?(log = fun _ -> ())
+    ?(protect_sensitive_headers = false) ?(sensitive_names = []) () =
+  {
+    pool_factory = factory;
+    pool_route_class = route_class;
+    pool_getenv = getenv;
+    pool_platform_resolve = platform_resolve;
+    pool_send = send;
+    pool_default_headers = default_headers;
+    pool_request_logging = request_logging;
+    pool_log = log;
+    pool_protect_sensitive_headers = protect_sensitive_headers;
+    pool_sensitive_names = sensitive_names;
+  }
+
+let apply_default_headers headers defaults =
+  let present name =
+    List.exists
+      (fun (k, _) -> String.lowercase_ascii k = String.lowercase_ascii name)
+      headers
+  in
+  headers
+  @ List.filter (fun (name, _) -> not (present name)) defaults
+
+(* Pool execution: the route is resolved for the exact URL of
+   every hop (redirect targets included), credentials are
+   stripped cross-origin and Proxy-Authorization is dropped
+   whenever the route changes, and only the final outcome is
+   logged, against the initial URL, without redirect targets
+   or error text. *)
+let route_aware_pool_execute pool ?(replayable = true)
+    (request : T.http_request) =
+  let initial_method = request.T.meth in
+  let initial_url = request.T.url in
+  let log_completed status =
+    if pool.pool_request_logging then
+      pool.pool_log
+        (Printf.sprintf
+           "Request completed method=%s url=%s status=%d" initial_method
+           initial_url status)
+  in
+  let log_failed error =
+    if pool.pool_request_logging then
+      pool.pool_log
+        (Printf.sprintf
+           "Request failed method=%s url=%s status=none is_timeout=%b \
+            is_connect=%b"
+           initial_method initial_url
+           (route_aware_error_is_timeout error)
+           (route_aware_error_is_connect error))
+  in
+  let rec go redirects previous_route (request : T.http_request) =
+    let route =
+      Codex_platform_proxy.resolve_proxy_route_with
+        ~getenv:pool.pool_getenv
+        ~platform_resolve:pool.pool_platform_resolve
+        pool.pool_factory.H.outbound_proxy_policy request.T.url
+    in
+    match
+      configure_builder_for_resolved_route
+        ~route_class:pool.pool_route_class route
+        H.default_http_client_builder
+    with
+    | Error build_error -> Error (Pool_build build_error)
+    | Ok _ ->
+        let headers =
+          apply_default_headers request.T.headers
+            pool.pool_default_headers
+        in
+        let headers =
+          match previous_route with
+          | Some previous when previous <> route ->
+              List.filter
+                (fun (k, _) ->
+                  String.lowercase_ascii k <> "proxy-authorization")
+                headers
+          | _ -> headers
+        in
+        let request = { request with T.headers } in
+        (match pool.pool_send route request with
+         | Error send_error ->
+             let error =
+               Pool_request
+                 (sanitize_route_send_error
+                    ~urls:[ initial_url; request.T.url ] send_error)
+             in
+             log_failed error;
+             Error error
+         | Ok response ->
+             let location =
+               if is_redirect response.T.status then
+                 List.find_map
+                   (fun (k, v) ->
+                     if String.lowercase_ascii k = "location" then Some v
+                     else None)
+                   response.T.headers
+               else None
+             in
+             let next =
+               match location with
+               | None -> None
+               | Some location -> (
+                   match
+                     resolve_redirect_url ~current:request.T.url ~location
+                   with
+                   | None -> None
+                   | Some next_url ->
+                       redirect_request ~status:response.T.status
+                         ~meth:request.T.meth ~headers:request.T.headers
+                         ~version:"HTTP/1.1" ~timeout_ms:None
+                         ~replay:
+                           (if replayable then
+                              Some
+                                {
+                                  replay_request = request;
+                                  replay_version = "HTTP/1.1";
+                                  replay_timeout_ms = None;
+                                }
+                            else None)
+                         ~next_url)
+             in
+             (match next with
+              | None ->
+                  log_completed response.T.status;
+                  Ok response
+              | Some redirected ->
+                  let next_request = redirected.redirected_request in
+                  let scheme =
+                    match H.parse_url next_request.T.url with
+                    | Some parsed -> parsed.H.scheme
+                    | None -> ""
+                  in
+                  if scheme <> "http" && scheme <> "https" then
+                    Error (Unsupported_redirect_scheme scheme)
+                  else if redirects >= max_redirects then
+                    Error Too_many_redirects
+                  else
+                    let headers =
+                      remove_sensitive_headers
+                        ~headers:next_request.T.headers
+                        ~previous:request.T.url ~next:next_request.T.url
+                        ~protect_sensitive_headers:
+                          pool.pool_protect_sensitive_headers
+                        ~sensitive_names:pool.pool_sensitive_names
+                    in
+                    let headers =
+                      insert_referer ~headers ~previous:request.T.url
+                        ~next:next_request.T.url
+                    in
+                    go (redirects + 1) (Some route)
+                      { next_request with T.headers }))
+  in
+  go 0 None request
+
+(* Streaming execution follows the same routed redirect path;
+   the body is collected at this boundary. *)
+let route_aware_pool_stream pool ?replayable request =
+  route_aware_pool_execute pool ?replayable request

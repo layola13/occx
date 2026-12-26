@@ -641,3 +641,77 @@ Selftest: dune build -j 2 green; full provider selftest
 745 ok checks, all self-checks passed, including the new
 unit surface round five registry check; no previously
 passing check flipped.
+
+## Round six expansion (2026-12-26, provider unit surface)
+
+Denominator unchanged 1,254. Registered 384 -> 423 (+39 new
+cases pinned in codex_provider_http_proxy_cookie_unit_surface.ml,
+registry_count 39). Remaining unregistered: 831, same
+exclusion classes as round five. No cross-track sums.
+
+Cluster: http-client transport/auth surface —
+outbound_proxy_tests remainder (17 of 23; proxy_env/PAC/
+direct/no_proxy registered in round one), outbound_proxy_
+redirect_coverage_tests (6), route_aware_redirect_tests (4),
+chatgpt_cloudflare_cookies tests (12). Lion four-class split:
+pure semantic 27, mock IO 12 (loopback proxy/origin listeners
+driving the production route-aware pool and native sending
+engine with absolute-form proxy requests, single-flight
+resolver threads), blocked 2 (async_resolution_uses_cached_
+route_before_global_permit and async_resolution_yields_while_
+cache_is_locked are windows/macOS cfg arms; the cached-route
+decision pins through the cache probes, permit/lock yielding
+is platform async surface), implementation detail 0.
+
+First real run: all 39 probes passed, baseline 745 ok checks
+unchanged, no assertion weakened. True-difference roots
+found and fixed in production before the run (fail-open
+first: credential scope):
+
+- R18 chatgpt cookie store missing: production had only a
+  builder flag, so configured cookies, the shared
+  infrastructure-only store, path/domain/expiry scoping and
+  the https/wss factory header were unwired; a session cookie
+  had no production barrier against entering a shared store.
+  Added the cookie jar, allowlist, factory configured-cookie
+  store (clone shares, equality by value), sensitive-bit
+  propagation and response-cookie retention in
+  codex_http_client. Session/account cookie names are refused
+  by allowlist; configured cookies go only to https ChatGPT
+  hosts and never enter the shared store.
+- R19 route-aware pool execution missing: redirect execution
+  existed without per-hop route resolution, route-change
+  Proxy-Authorization stripping, final-outcome-only logging
+  or transport error classification, and the native engine
+  could not pin a resolved route for a hop. Added
+  route_aware_pool_execute/stream in codex_http_engine
+  (exact-URL route per hop, invalid/socks proxy as build
+  error carrying only the route class, cross-origin
+  credential strip, route-change proxy-auth drop, sanitized
+  errors/logs with initial URL only) and a route override +
+  redirect switch in codex_native_http so the resolved route
+  is the route actually dialed; a concrete route is never
+  silently dropped to the fallback engine.
+- R20 system-proxy single-flight was only a comment: the
+  decision cache had no lock, so concurrent resolvers could
+  both run platform resolution. The cache mutex is now held
+  across resolution and waiters re-check the cache.
+- R21 macOS configuration entry missing: only the entry-list
+  classifier existed; an invalid destination now yields
+  Unavailable without reading settings or executing PAC.
+
+Negative probes permanent in the same checks: credentials
+stripped cross-origin and on route change, session cookies
+refused from the shared store, plain-http/non-ChatGPT cookie
+URLs rejected, invalid and socks proxies are build errors,
+logs and connection errors carry no redirect target, query
+secret or error text, cache keys retain no raw URL.
+Wiring: every probe drives production entries
+(resolve_proxy_route_with, route_aware_pool_execute/stream,
+redirect_request, factory cookie header/store), not local
+models. Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+746 ok checks, all self-checks passed, including the new
+unit surface round six registry check; no previously
+passing check flipped.

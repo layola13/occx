@@ -156,18 +156,34 @@ let insert_decision_cache_entry cache ~cache_key decision ~now =
   Hashtbl.replace cache cache_key
     { decision; expires_at = now +. ttl }
 
-(* Process-wide cache (SYSTEM_PROXY_CACHE). Single-flight on
-   miss upstream is the cache mutex held across platform
-   resolution; this synchronous form serializes the same way. *)
+(* Process-wide cache (SYSTEM_PROXY_CACHE).  Single-flight:
+   the cache mutex is held across platform resolution, so a
+   concurrent waiter re-checks the cache instead of resolving
+   the platform proxy again. *)
 let system_proxy_cache = create_decision_cache ()
+let system_proxy_cache_mutex = Mutex.create ()
+
+let with_system_proxy_cache_lock f =
+  Mutex.lock system_proxy_cache_mutex;
+  match f () with
+  | result ->
+      Mutex.unlock system_proxy_cache_mutex;
+      result
+  | exception exn ->
+      Mutex.unlock system_proxy_cache_mutex;
+      raise exn
+
+let cache_system_proxy_decision request_url decision =
+  with_system_proxy_cache_lock (fun () ->
+      insert_decision_cache_entry system_proxy_cache
+        ~cache_key:(system_proxy_cache_key request_url) decision
+        ~now:(Unix.gettimeofday ()))
 
 let cache_system_proxy_route_for_test request_url proxy_url =
   let decision =
     match proxy_url with None -> Sp_direct | Some url -> Sp_proxy url
   in
-  insert_decision_cache_entry system_proxy_cache
-    ~cache_key:(system_proxy_cache_key request_url) decision
-    ~now:(Unix.gettimeofday ())
+  cache_system_proxy_decision request_url decision
 
 (* route_from_system_decision: a concrete system decision is
    final (no_proxy = None); Unavailable falls through to the
@@ -192,17 +208,18 @@ let resolve_proxy_route_with ~getenv ~platform_resolve policy request_url =
       | None -> H.Direct
       | Some origin ->
           let cache_key = system_proxy_cache_key resolution_url in
-          let now = Unix.gettimeofday () in
           let decision =
-            match
-              cached_decision_from_cache system_proxy_cache ~cache_key ~now
-            with
-            | Some decision -> decision
-            | None ->
-                let decision = platform_resolve resolution_url origin in
-                insert_decision_cache_entry system_proxy_cache ~cache_key
-                  decision ~now:(Unix.gettimeofday ());
-                decision
+            with_system_proxy_cache_lock (fun () ->
+                match
+                  cached_decision_from_cache system_proxy_cache ~cache_key
+                    ~now:(Unix.gettimeofday ())
+                with
+                | Some decision -> decision
+                | None ->
+                    let decision = platform_resolve resolution_url origin in
+                    insert_decision_cache_entry system_proxy_cache
+                      ~cache_key decision ~now:(Unix.gettimeofday ());
+                    decision)
           in
           route_from_system_decision ~getenv kind decision)
 
@@ -217,9 +234,10 @@ let cached_proxy_route ~getenv request_url =
   | Some _ ->
       Option.map
         (route_from_system_decision ~getenv kind)
-        (cached_decision_from_cache system_proxy_cache
-           ~cache_key:(system_proxy_cache_key resolution_url)
-           ~now:(Unix.gettimeofday ()))
+        (with_system_proxy_cache_lock (fun () ->
+             cached_decision_from_cache system_proxy_cache
+               ~cache_key:(system_proxy_cache_key resolution_url)
+               ~now:(Unix.gettimeofday ())))
 
 (* ---------- no_proxy matching (windows.rs helper) ---------- *)
 
@@ -557,6 +575,21 @@ let macos_configuration_of_entries entries =
         | _ -> go rest)
   in
   go entries
+
+(* macos::configuration over the platform primitives: an
+   unparseable destination, missing settings, or a null
+   CFNetworkCopyProxiesForURL is Unavailable; no PAC script
+   executes and no proxy URL is exposed. *)
+let macos_system_proxy_configuration_of_url ~cf_url_ok ~settings
+    ~copy_proxies request_url =
+  if not (cf_url_ok request_url) then Macos_unavailable
+  else
+    match settings () with
+    | None -> Macos_unavailable
+    | Some settings -> (
+        match copy_proxies request_url settings with
+        | None -> Macos_unavailable
+        | Some entries -> macos_configuration_of_entries entries)
 
 (* manual_proxies_disabled: reqwest's matcher consults only
    the top-level HTTPEnable/HTTPSEnable switches (== 1). *)
