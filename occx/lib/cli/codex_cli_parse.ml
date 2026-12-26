@@ -227,6 +227,8 @@ module Live_test_helper_adjacency_surface =
   Codex_cli_live_test_helper_adjacency_surface
 module Live_test_helper_name_surface =
   Codex_cli_live_test_helper_name_surface
+module Live_test_helper_layout_surface =
+  Codex_cli_live_test_helper_layout_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

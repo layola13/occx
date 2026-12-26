@@ -11418,3 +11418,68 @@ overlap found to register (ococ has no codex live-test
 surface); helper name data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Names only, no fixture values.
+
+## Completeness deepening round 84: live-test helper definition-layout spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; rounds
+20/22/24/26-83 transcribed the helper definitions,
+imports, attributes, helper-body surfaces, usage,
+signature, definition context, adjacency and name
+morphology, but the physical layout of each helper
+definition was never one spine (round 81 kept span,
+signature-line and blank-line counts, never indent,
+fn column or line widths).  This round deepens that
+surface in codex_cli_live_test_helper_layout_surface
+(1,520 lines, typed kind/domain variants, wired into
+codex_cli_parse and the cli selftest goldens;
+selftest 2,884 checks, 0 failures, dune build -j 2,
+isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/cli84).  Row set and order
+equal the round-83 name rows exactly (141 helpers,
+55 async, 39 files; spans reused from round 81,
+every name re-verified against the upstream fn line
+at 52baeae).  The registered spine: 846 entries, six
+per helper -- Fn_indent, Closing_indent, Body_step,
+Max_line_width, Wide_lines, Span_chars, 141 each.
+Layout is rustfmt-uniform: fn and closing indent 0
+in 112 helpers, 4 in 27, 8 in the 2 nested Drop
+impls, closing always a bare brace at the fn indent,
+first body line always steps exactly 4 deeper, no
+tab or trailing whitespace in any definition.  Fn
+keyword column 0 x68, 6 x39, 10 x13, 4 x9, 15 x4,
+8 x3, 11 x2, 14/17 once.  Widest line per helper
+36..215 chars; 12 helpers carry a line over 100
+chars (64 such lines), widest 215 in local_provider;
+definition text 192,101 chars over 4,967 span lines.
+Async 330 entries, sync 516; domains integration
+570/95, exec 192/32, support 54/9, doctor 30/5.
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes (22 probes),
+oracle-probed against 0.164.0-alpha.9 (parse errors
+and help only, no inference): help unarchive/
+migrate-rollouts, agents/exec-server, plugin remove/
+marketplace add, marketplace list/upgrade, marketplace
+remove/mcp login, mcp logout/get, app-server proxy/
+generate-json-schema, daemon start/version, debug
+app-server/exec-server forward, sandbox uninstall/
+generate-ts; marketplace add/remove required, list
+extra and mcp login required, mcp logout required and
+get extra, generate-json-schema out required/missing,
+proxy and daemon start extra, daemon version extra
+and debug app-server bogus, exec-server forward
+environment-id/connect missing, sandbox uninstall and
+migrate-rollouts extra, agents/archive remote missing,
+plugin remove marketplace and mcp login scopes
+missing, daemon bootstrap extra and remote-control
+start bogus, exec-server bogus and mcp logout extra.
+No true production deviation found and no new
+version drift observed.  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper layout data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.  Names
+and line metrics only, no fixture values.

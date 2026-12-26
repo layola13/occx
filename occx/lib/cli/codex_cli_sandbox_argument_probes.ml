@@ -3456,4 +3456,161 @@ let probes () =
       && is_error_with [ "doctor"; "--bogus" ]
            "error: unexpected argument '--bogus' found" );
 
+
+    (* round 84 parameter differential probes, oracle
+       0.164.0-alpha.9 parse errors/help only *)
+    ( "help unarchive and migrate rollouts wording",
+      help_contains [ "help"; "unarchive" ]
+        "Usage: codex unarchive [OPTIONS] <SESSION>"
+      && help_contains [ "help"; "migrate-rollouts" ]
+           "Usage: codex migrate-rollouts [OPTIONS]" );
+    ( "help agents and exec server wording",
+      help_contains [ "help"; "agents" ]
+        "Usage: codex agents [OPTIONS]"
+      && help_contains [ "help"; "exec-server" ]
+           "Usage: codex exec-server [OPTIONS] [COMMAND]" );
+    ( "help plugin remove and marketplace add wording",
+      help_contains [ "help"; "plugin"; "remove" ]
+        "Usage: codex plugin remove [OPTIONS] \
+         <PLUGIN[@MARKETPLACE]>"
+      && help_contains
+           [ "help"; "plugin"; "marketplace"; "add" ]
+           "Usage: codex plugin marketplace add \
+            [OPTIONS] <SOURCE>" );
+    ( "help marketplace list and upgrade wording",
+      help_contains
+        [ "help"; "plugin"; "marketplace"; "list" ]
+        "Usage: codex plugin marketplace list [OPTIONS]"
+      && help_contains
+           [ "help"; "plugin"; "marketplace"; "upgrade" ]
+           "Usage: codex plugin marketplace upgrade \
+            [OPTIONS] [MARKETPLACE_NAME]" );
+    ( "help marketplace remove and mcp login wording",
+      help_contains
+        [ "help"; "plugin"; "marketplace"; "remove" ]
+        "Usage: codex plugin marketplace remove \
+         [OPTIONS] <MARKETPLACE_NAME>"
+      && help_contains [ "help"; "mcp"; "login" ]
+           "Usage: codex mcp login [OPTIONS] <NAME>" );
+    ( "help mcp logout and get wording",
+      help_contains [ "help"; "mcp"; "logout" ]
+        "Usage: codex mcp logout [OPTIONS] <NAME>"
+      && help_contains [ "help"; "mcp"; "get" ]
+           "Usage: codex mcp get [OPTIONS] <NAME>" );
+    ( "help app server proxy and generate json schema \
+       wording",
+      help_contains [ "help"; "app-server"; "proxy" ]
+        "Usage: codex app-server proxy [OPTIONS]"
+      && help_contains
+           [ "help"; "app-server"; "generate-json-schema" ]
+           "Usage: codex app-server \
+            generate-json-schema [OPTIONS] --out <DIR>" );
+    ( "help daemon start and version wording",
+      help_contains
+        [ "help"; "app-server"; "daemon"; "start" ]
+        "Usage: codex app-server daemon start [OPTIONS]"
+      && help_contains
+           [ "help"; "app-server"; "daemon"; "version" ]
+           "Usage: codex app-server daemon version \
+            [OPTIONS]" );
+    ( "help debug app server and exec server forward \
+       wording",
+      help_contains [ "help"; "debug"; "app-server" ]
+        "Usage: codex debug app-server [OPTIONS] \
+         <COMMAND>"
+      && help_contains [ "help"; "exec-server"; "forward" ]
+           "Usage: codex exec-server forward [OPTIONS] \
+            --remote <URL> --environment-id <ID> \
+            --connect <URL>" );
+    ( "help sandbox uninstall and generate ts wording",
+      help_contains [ "help"; "sandbox"; "uninstall" ]
+        "Usage: codex sandbox uninstall [OPTIONS]"
+      && help_contains
+           [ "help"; "app-server"; "generate-ts" ]
+           "Usage: codex app-server generate-ts \
+            [OPTIONS] --out <DIR>" );
+    ( "marketplace add and remove required wording",
+      is_error_with [ "plugin"; "marketplace"; "add" ]
+        "<SOURCE>"
+      && is_error_with [ "plugin"; "marketplace"; "remove" ]
+           "<MARKETPLACE_NAME>" );
+    ( "marketplace list extra and mcp login required \
+       wording",
+      is_error_with
+        [ "plugin"; "marketplace"; "list"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with [ "mcp"; "login" ] "<NAME>" );
+    ( "mcp logout required and get extra wording",
+      is_error_with [ "mcp"; "logout" ] "<NAME>"
+      && is_error_with [ "mcp"; "get"; "x"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "generate json schema out required and missing \
+       wording",
+      is_error_with
+        [ "app-server"; "generate-json-schema" ]
+        "--out <DIR>"
+      && is_error_with
+           [ "app-server"; "generate-json-schema"; "--out" ]
+           "error: a value is required for '--out <DIR>' \
+            but none was supplied" );
+    ( "app server proxy and daemon start extra wording",
+      is_error_with [ "app-server"; "proxy"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with
+           [ "app-server"; "daemon"; "start"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "daemon version extra and debug app server bogus \
+       wording",
+      is_error_with
+        [ "app-server"; "daemon"; "version"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with [ "debug"; "app-server"; "bogus" ]
+           "error: unrecognized subcommand 'bogus'" );
+    ( "exec server forward environment and connect \
+       missing wording",
+      is_error_with
+        [ "exec-server"; "forward"; "--environment-id" ]
+        "error: a value is required for \
+         '--environment-id <ID>' but none was supplied"
+      && is_error_with
+           [ "exec-server"; "forward"; "--connect" ]
+           "error: a value is required for \
+            '--connect <URL>' but none was supplied" );
+    ( "sandbox uninstall and migrate rollouts extra \
+       wording",
+      is_error_with [ "sandbox"; "uninstall"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with [ "migrate-rollouts"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "agents and archive remote missing wording",
+      is_error_with [ "agents"; "--remote" ]
+        "error: a value is required for \
+         '--remote <ADDR>' but none was supplied"
+      && is_error_with [ "archive"; "--remote" ]
+           "error: a value is required for \
+            '--remote <ADDR>' but none was supplied" );
+    ( "plugin remove marketplace and mcp login scopes \
+       missing wording",
+      is_error_with [ "plugin"; "remove"; "--marketplace" ]
+        "error: a value is required for \
+         '--marketplace <MARKETPLACE>' but none was \
+         supplied"
+      && is_error_with [ "mcp"; "login"; "x"; "--scopes" ]
+           "error: a value is required for \
+            '--scopes <SCOPE,SCOPE>' but none was \
+            supplied" );
+    ( "daemon bootstrap extra and remote control start \
+       bogus wording",
+      is_error_with
+        [ "app-server"; "daemon"; "bootstrap"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with
+           [ "remote-control"; "start"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "exec server bogus and mcp logout extra wording",
+      is_error_with [ "exec-server"; "bogus" ]
+        "error: unrecognized subcommand 'bogus'"
+      && is_error_with [ "mcp"; "logout"; "x"; "y" ]
+           "error: unexpected argument 'y' found" );
+
   ]
