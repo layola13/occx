@@ -1124,3 +1124,111 @@ Selftest: dune build -j 2 green; full provider selftest
 751 ok checks, all self-checks passed, including the new
 unit surface round eleven registry check; no previously
 passing check flipped.
+
+## Round twelve expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 597 -> 610 (+13 new
+cases pinned in codex_provider_models_endpoint_unit_surface.ml,
+registry_count 13, plus 2 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 644, same
+exclusion classes as round eleven. No cross-track sums.
+
+Cluster: models catalog main path — models_endpoint_tests.rs
+remainder (10 of 13; tool-search fallback and command-auth
+reporting were registered in round eight),
+models_endpoint_timeout_tests.rs (1) and
+models_originator_tests.rs (2). Lion four-class split: pure
+semantic 2 (cold-resume dispatch-target matching, including
+builder-appended query values), mock IO 11 (injected
+transport/builder queue driving the production endpoint,
+manager, originator and disk-cache entries, the wiremock
+role upstream; rotating external auth for the command-auth
+refresh sequence), blocked 0, implementation detail 1 arm
+(the redirect error's Debug rendering has no occx
+counterpart; its Display redaction pins here). Harness
+adaptations, assertions unchanged: the request-time
+HttpClientFactory is its policy identity string, the catalog
+deadline runs on a shortened injected timeout against a
+delayed mock transport, and originator catalogs load
+sequentially instead of joined.
+
+First real run: all 13 probes and both extra negative probes
+passed, baseline 751 ok checks unchanged, no assertion
+weakened. True-difference roots found and fixed in
+production before the run (fail-open first: credential scope
+and stale catalog):
+
+- R38 endpoint-to-manager wiring missing: the models
+  endpoint had no ModelsEndpointClient impl and no manager
+  constructors, so catalog fetch, identity, originator
+  partitioning and discovery policy were never wired
+  together at a production seam; the manager client also
+  snapshotted auth_requires_resolution and
+  supports_tool_search_fallback as bools and derived
+  uses_api_key_auth from the trait default only, so the
+  endpoint override (gateway/requires-openai-auth arm) and
+  rotating-credential resolution were unobservable. Added
+  models_endpoint_client and models_manager_new{,_without_
+  cache} in the endpoint module delegating every trait arm
+  to the endpoint entries, made the dynamic arms functions
+  in the manager client record, and carried
+  uses_api_key_auth as a client field defaulting to the
+  trait formula.
+- R39 catalog error detail dropped: the endpoint error was
+  a bare message string, so the HTTP status and the
+  credentials-rejected detail (RefreshTokenFailed /
+  GatewayLoginRequired) the manager needs to invalidate a
+  provider catalog on 401/403 or rejected credentials could
+  never reach it; a denied catalog would keep serving the
+  stale snapshot. Api_mapped now carries status and
+  credentials_rejected, and the adapter maps them into the
+  manager fetch_error (extra negative probe: a 401 explicit
+  catalog invalidates the snapshot and the error body never
+  echoes).
+- R40 redirect policy not handed to the transport builder:
+  builder_build received no policy, an injected builder
+  kept whatever policy it was constructed with, and the
+  route-aware Reject arm only dropped request logging, so a
+  3xx success response would be decoded instead of
+  rejected. The endpoint now stamps its computed policy,
+  builder_build receives it, and the route-aware Reject
+  transport converts 3xx to an HTTP error without logging,
+  so provider credentials never reach a redirect target.
+
+Negative probes permanent in the same checks: a provider
+catalog redirect rejects without forwarding credentials or
+echoing catalog/query/bearer secrets, ambiguous or blank
+slugs reject with the upstream wording, managed residency
+overrides the provider header without mutating provider
+info, api-key discovery routing never fetches for
+unsupported routes and fedramp routing follows the selected
+provider credential, command-auth rotation invalidates the
+snapshot until refetched for the current credentials,
+explicit catalogs reuse auth headers and query parameters
+across a cache hit and detect external-auth rotation,
+discovery opt-out hides fetched catalogs for every
+originator scope, originator catalogs stay isolated on disk
+across restarts with unknown originators rejected, a
+missing env_key fails closed without using the literal
+experimental bearer token (extra probe), and the catalog
+deadline returns RequestTimeout. Wiring: every probe drives
+production entries (catalog_dispatch_target,
+models_catalog_request_url, list_models, raw_model_catalog,
+needs_initialization, refresh_after_auth_change,
+get_remote_models, try_get_remote_models, get_model_info,
+for_originator, refresh_if_new_etag,
+set_api_key_model_discovery_enabled, provider_api_provider),
+not local models. Synthetic values only.
+
+Registered residuals, not fake-fixed: the configured
+provider's models_manager_with_settings still returns a
+kind descriptor instead of a real manager (the endpoint
+manager constructors above are the wired path), the gateway
+OAuth identity field is a placeholder string rather than
+the serialized config, and Info.api_key reads the process
+environment directly instead of the endpoint getenv seam.
+
+Selftest: dune build -j 2 green; full provider selftest
+752 ok checks, all self-checks passed, including the new
+unit surface round twelve registry check; no previously
+passing check flipped.

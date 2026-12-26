@@ -44,6 +44,8 @@ module AEP = Codex_provider_api_endpoint_execution_semantics
 module H = Codex_http_client
 module R = Codex_retry
 module J = Codex_json
+module MMgr = Codex_provider_models_manager_execution_semantics
+module Models = Codex_models
 
 let registry_count = 44
 let codex_provider_models_endpoint_execution_registry_count = registry_count
@@ -53,17 +55,40 @@ let models_endpoint_path = "/models"
 let fedramp_codex_base_url = "https://gov.chatgpt.com/backend-api/codex"
 let provider_catalog_body_limit_bytes = 1024 * 1024
 
+(* Api_mapped carries the HTTP status and the credentials-
+   rejected detail (RefreshTokenFailed / GatewayLoginRequired)
+   the models manager needs to invalidate a provider catalog;
+   dropping them would keep serving a catalog the upstream
+   manager discards. *)
 type codex_error =
   | Request_timeout
   | Invalid_request of string
   | Fatal of string
-  | Api_mapped of string
+  | Api_mapped of {
+      message : string;
+      status : int option;
+      credentials_rejected : bool;
+    }
 
 let codex_error_to_string = function
   | Request_timeout -> "request timed out"
   | Invalid_request message -> message
   | Fatal message -> "Fatal error: " ^ message
-  | Api_mapped message -> message
+  | Api_mapped { message; _ } -> message
+
+let has_prefix prefix text =
+  String.length text >= String.length prefix
+  && String.sub text 0 (String.length prefix) = prefix
+
+let api_mapped ?status message =
+  Api_mapped
+    {
+      message;
+      status;
+      credentials_rejected =
+        has_prefix "GatewayLoginRequired" message
+        || has_prefix "RefreshTokenFailed" message;
+    }
 
 (* ---------- catalog_dispatch_target ---------- *)
 
@@ -127,13 +152,31 @@ type redirect_policy = Default_redirect | Reject_redirect
 type models_transport_builder = {
   builder_redirect_policy : redirect_policy;
   builder_build :
-    factory:string -> request_url:string -> (AEP.transport, string) result;
+    factory:string ->
+    request_url:string ->
+    redirect_policy:redirect_policy ->
+    (AEP.transport, string) result;
 }
+
+(* Reject: no request logging, and a 3xx surfaces as an HTTP
+   error instead of being followed, so provider credentials
+   never reach a redirect target. *)
+let transport_rejecting_redirects transport =
+  let transport = AEP.transport_without_request_logging transport in
+  {
+    transport with
+    AEP.execute =
+      (fun req ->
+        match transport.AEP.execute req with
+        | Ok resp when resp.AEP.status >= 300 && resp.AEP.status < 400 ->
+            Error (AEP.http_error_of_response req resp)
+        | result -> result);
+  }
 
 let route_aware_transport_builder ?send redirect_policy =
   { builder_redirect_policy = redirect_policy;
     builder_build =
-      (fun ~factory:_ ~request_url:_ ->
+      (fun ~factory:_ ~request_url:_ ~redirect_policy ->
         let transport =
           match send with
           | Some send -> send
@@ -142,7 +185,7 @@ let route_aware_transport_builder ?send redirect_policy =
         Ok
           (match redirect_policy with
           | Default_redirect -> transport
-          | Reject_redirect -> AEP.transport_without_request_logging transport))
+          | Reject_redirect -> transport_rejecting_redirects transport))
   }
 
 (* ---------- telemetry ---------- *)
@@ -340,7 +383,10 @@ let openai_models_endpoint_new ?send ?transport_builder ?seams
     endpoint_gateway_manager = gateway_manager;
     endpoint_transport_builder =
       (match transport_builder with
-      | Some builder -> builder
+      | Some builder ->
+          (* The endpoint owns the redirect policy; an injected
+             builder builds for the policy it is handed. *)
+          { builder with builder_redirect_policy = redirect_policy }
       | None -> route_aware_transport_builder ?send redirect_policy);
     endpoint_runtime_auth = None;
     endpoint_select_runtime = select_runtime;
@@ -531,7 +577,7 @@ let fetch_models endpoint client_version factory =
     | None -> info.base_url
   in
   match resolve_request_auth endpoint destination with
-  | Error message -> Error (Api_mapped message)
+  | Error message -> Error (api_mapped message)
   | Ok resolved -> (
       let auth = resolved.E.credential in
       let metric_auth_mode =
@@ -549,11 +595,11 @@ let fetch_models endpoint client_version factory =
            "timer codex.remote_models.fetch_update.duration_ms auth_mode=%s"
            metric_auth_mode);
       match models_identity info auth with
-      | Error message -> Error (Api_mapped message)
+      | Error message -> Error (api_mapped message)
       | Ok identity -> (
           let auth_mode = Option.map E.auth_mode_debug auth in
           match C.resolve_api_provider info auth with
-          | Error message -> Error (Api_mapped message)
+          | Error message -> Error (api_mapped message)
           | Ok api_provider -> (
               let api_provider =
                 if
@@ -577,23 +623,23 @@ let fetch_models endpoint client_version factory =
                 else Ok api_provider
               in
               match api_provider with
-              | Error message -> Error (Api_mapped message)
+              | Error message -> Error (api_mapped message)
               | Ok api_provider -> (
                   match E.resolved_bind_http_client_factory resolved factory with
                   | Error error ->
-                      Error (Api_mapped (E.auth_error_message error))
+                      Error (api_mapped (E.auth_error_message error))
                   | Ok bound_factory -> (
                       match
                         E.resolved_validate_headers resolved
                           api_provider.headers
                       with
-                      | Error message -> Error (Api_mapped message)
+                      | Error message -> Error (api_mapped message)
                       | Ok () -> (
                           match
                             E.compose_auth info
                               endpoint.endpoint_gateway_manager resolved
                           with
-                          | Error message -> Error (Api_mapped message)
+                          | Error message -> Error (api_mapped message)
                           | Ok resolved -> (
                               let request_url =
                                 match info.model_catalog_url with
@@ -608,7 +654,7 @@ let fetch_models endpoint client_version factory =
                               match request_url with
                               | Error api_error ->
                                   Error
-                                    (Api_mapped
+                                    (api_mapped
                                        (AEP.api_error_to_string api_error))
                               | Ok request_url -> (
                                   match
@@ -616,7 +662,7 @@ let fetch_models endpoint client_version factory =
                                   with
                                   | Error error ->
                                       Error
-                                        (Api_mapped
+                                        (api_mapped
                                            (E.auth_error_message error))
                                   | Ok auth_headers ->
                                       let auth_header_name =
@@ -662,9 +708,13 @@ let fetch_models endpoint client_version factory =
                                         endpoint.endpoint_transport_builder
                                           .builder_build ~factory:bound_factory
                                           ~request_url
+                                          ~redirect_policy:
+                                            endpoint
+                                              .endpoint_transport_builder
+                                              .builder_redirect_policy
                                       with
                                       | Error message ->
-                                          Error (Api_mapped message)
+                                          Error (api_mapped message)
                                       | Ok transport ->
                                           let client =
                                             AEP.models_client_with_telemetry
@@ -710,7 +760,17 @@ let fetch_models endpoint client_version factory =
                                                 else api_error
                                               in
                                               Error
-                                                (Api_mapped
+                                                (api_mapped
+                                                   ?status:
+                                                     (match api_error with
+                                                     | AEP.Transport
+                                                         (AEP.Http_error
+                                                            { status; _ }) ->
+                                                         Some status
+                                                     | AEP.Api { status; _ }
+                                                       ->
+                                                         Some status
+                                                     | _ -> None)
                                                    (AEP.api_error_to_string
                                                       api_error))
                                           | Ok (models, etag) ->
@@ -835,3 +895,122 @@ let auth_requires_resolution endpoint =
   || endpoint.endpoint_seams.seam_needs_proactive_refresh ()
 
 let has_command_auth endpoint = Info.has_command_auth endpoint.endpoint_info
+
+(* ---------- ModelsEndpointClient impl + manager wiring ---------- *)
+
+(* OpenAiModelsEndpoint's ModelsEndpointClient impl: every
+   trait arm delegates to the endpoint entries above, with the
+   dynamic arms (identity, auth_requires_resolution,
+   uses_codex_backend, bundled_model_auth,
+   supports_tool_search_fallback, uses_api_key_auth) reading
+   the current credential per call.  The request-time factory
+   is bound here, as upstream binds it per list_models call. *)
+let auth_mode_of_debug = function
+  | "ApiKey" -> Some MMgr.Api_key
+  | "Chatgpt" -> Some MMgr.Chatgpt
+  | "ChatgptAuthTokens" -> Some MMgr.Chatgpt_auth_tokens
+  | "Headers" -> Some MMgr.Headers
+  | "AgentIdentity" -> Some MMgr.Agent_identity
+  | "PersonalAccessToken" -> Some MMgr.Personal_access_token
+  | "BedrockApiKey" -> Some MMgr.Bedrock_api_key
+  | "BedrockAccessKeys" -> Some MMgr.Bedrock_access_keys
+  | _ -> None
+
+let auth_mode_debug_of_manager = function
+  | MMgr.Api_key -> "ApiKey"
+  | MMgr.Chatgpt -> "Chatgpt"
+  | MMgr.Chatgpt_auth_tokens -> "ChatgptAuthTokens"
+  | MMgr.Headers -> "Headers"
+  | MMgr.Agent_identity -> "AgentIdentity"
+  | MMgr.Personal_access_token -> "PersonalAccessToken"
+  | MMgr.Bedrock_api_key -> "BedrockApiKey"
+  | MMgr.Bedrock_access_keys -> "BedrockAccessKeys"
+
+let fetch_error_of_codex_error = function
+  | Api_mapped { message; status; credentials_rejected } ->
+      {
+        MMgr.fetch_status = status;
+        fetch_credentials_rejected = credentials_rejected;
+        fetch_message = message;
+      }
+  | error ->
+      {
+        MMgr.fetch_status = None;
+        fetch_credentials_rejected = false;
+        fetch_message = codex_error_to_string error;
+      }
+
+let rec models_endpoint_client ?(factory = "ReqwestDefault") endpoint =
+  MMgr.make_endpoint_client
+    ~identity:(fun () -> endpoint_identity endpoint)
+    ~has_command_auth:(has_command_auth endpoint)
+    ~uses_codex_backend:(fun () -> models_endpoint_uses_codex_backend endpoint)
+    ~list_models:(fun client_version ->
+      match list_models endpoint client_version factory with
+      | Error error -> Error (fetch_error_of_codex_error error)
+      | Ok response -> (
+          match response.response_identity with
+          | None ->
+              Error
+                {
+                  MMgr.fetch_status = None;
+                  fetch_credentials_rejected = false;
+                  fetch_message = "model catalog identity unavailable";
+                }
+          | Some identity -> (
+              match
+                Models.models_response_of_json
+                  (J.obj [ ("models", J.arr response.response_models) ])
+              with
+              | Ok models ->
+                  Ok
+                    {
+                      MMgr.response_models = models;
+                      response_etag = response.response_etag;
+                      response_identity = identity;
+                    }
+              | Error message ->
+                  Error
+                    {
+                      MMgr.fetch_status = None;
+                      fetch_credentials_rejected = false;
+                      fetch_message = message;
+                    })))
+    ~for_originator:(fun originator ->
+      Option.map
+        (models_endpoint_client ~factory)
+        (for_originator endpoint (MMgr.originator_as_str originator)))
+    ~auth_requires_resolution:(fun () -> auth_requires_resolution endpoint)
+    ~bundled_model_auth:(fun () ->
+      Option.bind (bundled_model_auth endpoint) auth_mode_of_debug)
+    ~supports_tool_search_fallback:(fun () ->
+      supports_tool_search_fallback endpoint)
+    ~supports_api_key_models:(supports_api_key_models endpoint)
+    ~has_provider_api_key:(has_provider_api_key endpoint)
+    ~supports_gateway_catalog:(endpoint_supports_gateway_catalog endpoint)
+    ~uses_api_key_auth:(fun login ->
+      uses_api_key_auth endpoint
+        (Option.map auth_mode_debug_of_manager login))
+    ()
+
+let endpoint_auth_mode endpoint =
+  match endpoint.endpoint_auth_manager with
+  | Some manager -> (
+      match manager.E.auth_cached () with
+      | Some auth -> auth_mode_of_debug (E.auth_mode_debug auth)
+      | None -> None)
+  | None -> None
+
+(* OpenAiModelsManager::new / new_without_cache over this
+   endpoint; auth mode reads the endpoint's manager snapshot. *)
+let models_manager_new ~now ~client_version ?factory codex_home endpoint =
+  MMgr.manager_new ~now ~client_version codex_home
+    (models_endpoint_client ?factory endpoint)
+    ~auth_mode:(fun () -> endpoint_auth_mode endpoint)
+    ()
+
+let models_manager_new_without_cache ~now ~client_version ?factory endpoint =
+  MMgr.manager_new_without_cache ~now ~client_version
+    (models_endpoint_client ?factory endpoint)
+    ~auth_mode:(fun () -> endpoint_auth_mode endpoint)
+    ()

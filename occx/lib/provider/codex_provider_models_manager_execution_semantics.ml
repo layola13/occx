@@ -445,14 +445,18 @@ type models_endpoint_client = {
   endpoint_for_originator :
     model_catalog_originator -> models_endpoint_client option;
   endpoint_identity : unit -> string option;
-  endpoint_auth_requires_resolution : bool;
+  (* Dynamic upstream: auth_requires_resolution and
+     supports_tool_search_fallback read the current credential
+     on every call, so they are functions, not snapshots. *)
+  endpoint_auth_requires_resolution : unit -> bool;
   endpoint_has_command_auth : bool;
   endpoint_uses_codex_backend : unit -> bool;
   endpoint_bundled_model_auth : unit -> auth_mode option;
-  endpoint_supports_tool_search_fallback : bool;
+  endpoint_supports_tool_search_fallback : unit -> bool;
   endpoint_supports_api_key_models : bool;
   endpoint_has_provider_api_key : bool;
   endpoint_supports_gateway_catalog : bool;
+  endpoint_uses_api_key_auth : auth_mode option -> bool;
   endpoint_list_models :
     string -> (models_endpoint_response, fetch_error) result;
 }
@@ -462,11 +466,12 @@ type models_endpoint_client = {
    api-key/gateway catalog; uses_api_key_auth derives from the
    provider key or an ApiKey login. *)
 let make_endpoint_client ~identity ~has_command_auth ~uses_codex_backend
-    ~list_models ?for_originator ?(auth_requires_resolution = true)
+    ~list_models ?for_originator
+    ?(auth_requires_resolution = fun () -> true)
     ?(bundled_model_auth = fun () -> None)
-    ?(supports_tool_search_fallback = false)
+    ?(supports_tool_search_fallback = fun () -> false)
     ?(supports_api_key_models = false) ?(has_provider_api_key = false)
-    ?(supports_gateway_catalog = false) () =
+    ?(supports_gateway_catalog = false) ?uses_api_key_auth () =
   {
     endpoint_for_originator =
       Option.value for_originator ~default:(fun _ -> None);
@@ -479,11 +484,15 @@ let make_endpoint_client ~identity ~has_command_auth ~uses_codex_backend
     endpoint_supports_api_key_models = supports_api_key_models;
     endpoint_has_provider_api_key = has_provider_api_key;
     endpoint_supports_gateway_catalog = supports_gateway_catalog;
+    endpoint_uses_api_key_auth =
+      Option.value uses_api_key_auth
+        ~default:(fun login ->
+          has_provider_api_key || login = Some Api_key);
     endpoint_list_models = list_models;
   }
 
 let endpoint_uses_api_key_auth client login =
-  client.endpoint_has_provider_api_key || login = Some Api_key
+  client.endpoint_uses_api_key_auth login
 
 type refresh_strategy = M.refresh_strategy =
   | In_memory
@@ -999,7 +1008,7 @@ let refresh_available_models manager strategy =
       | Error error -> Error error)
 
 let needs_initialization manager =
-  if manager.endpoint_client.endpoint_auth_requires_resolution then true
+  if manager.endpoint_client.endpoint_auth_requires_resolution () then true
   else if api_key_discovery_disabled manager then false
   else if !(manager.read_lock_contended) then true
   else not (catalog_is_initialized manager !(manager.state))
@@ -1152,7 +1161,7 @@ let get_model_info manager model config =
   let resolved = construct_model_info model remote config in
   if
     resolved.origin = Synthetic_origin && config.MR.model_catalog = None
-    && manager.endpoint_client.endpoint_supports_tool_search_fallback
+    && manager.endpoint_client.endpoint_supports_tool_search_fallback ()
   then { resolved with model = { resolved.model with M.supports_search_tool = true } }
   else resolved
 
