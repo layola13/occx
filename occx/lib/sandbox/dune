@@ -159,7 +159,8 @@
   codex_sandbox_unit_test_host_blocked_constraints_semantics
   codex_sandbox_unit_test_proxy_env_hook_semantics
   codex_sandbox_unit_test_proxy_accept_audit_semantics
-  codex_sandbox_unit_test_proxy_config_certs_semantics)
+  codex_sandbox_unit_test_proxy_config_certs_semantics
+  codex_sandbox_unit_test_proxy_builder_lifecycle_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

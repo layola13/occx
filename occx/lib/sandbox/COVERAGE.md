@@ -10207,3 +10207,74 @@ ut10-sandbox dune build -j2 --build-dir
 ~/workspace/.build-sandbox-ut10 selftest exe green; selftest
 963 checks all pass (915 + 47 new + 1 count), probes 719/719
 blocked. No push (integrator).
+
+Unit-test eleventh round (2026-12-26, sandbox line): new
+codex_sandbox_unit_test_proxy_builder_lifecycle_semantics.ml
+pins the last 11 upstream network-proxy tests by name, semantic
+1:1, real-run: wait fail-fast (real listener threads, first
+error wins over a pending listener in both arms), windows
+unix-socket startup (non-windows loopback clamp + warning vs
+windows 0.0.0.0 bind, settings zeroed, remote launch keeps the
+unix entries), remote policy decider recheck (forged attribution
+restored to remote/execution-1, live add_denied_domain denies
+BaselinePolicy without re-calling the decider, owner domains in
+the launch, managed-allowed-only scope exposes no decider),
+remote decider stops with scope (pending decider thread, scope
+drop denies not_allowed, never the late Allow), managed builder
+loopback (ephemeral real binds; windows shared ingress exact
+addrs, second/third builders share addrs with distinct SIDs,
+allow-local-binding replace, shutdown clears the SID),
+non-codex builder configured ports 43128/48081, prepare
+optional unix permissions (both allow-all arms, windows zeroed),
+prepare environment port sync (local/remote env ports equal the
+sandbox loopback ports, legacy apply equals prepared env,
+windows local is the shared addr with a SID and remote is not),
+private credential context (GH_HOST restored exactly for
+absent/empty/visible previous values, dummy != real, scoped mask
+only, sibling withheld, injection only at the private host),
+remote launch execution scope (broker-only disabled, BuiltInOnly
+plaintext refusal, custom provider equality with masking off and
+refusal with configured providers under plaintext, masking on
+carries the provider rules, owner policy requires enabled, the
+enabled/mode/domain/url matrix, attribution token rewritten),
+lazy SOCKS upgrade (non-windows reserved take_socks None with
+the occupied addr kept; windows HTTP-only prepare exposes only
+the HTTP port, upgrade binds a real managed-range SOCKS port
+visible through the first proxy and its cached environment,
+remote prepare stays single-port without the ports key).
+Production deviations fixed, fail-closed first: (1)
+remote_policy_decider checked the execution lifetime only
+before evaluation, so a scope drop racing a pending decider
+returned its late Allow; lifetime is now re-checked after
+evaluation and denies not_allowed, matching the biased select.
+(2) parse_host_port treated every colon-bearing string as an
+unbracketed IPv6 literal, so scheme URLs silently dropped
+configured proxy ports to the 3128/8081 defaults; IPv6 literal
+validation is now the IpAddr shape.  (3) The Windows shared
+ingress was copied per builder, so a SOCKS upgrade was
+invisible to earlier proxies and prepare exposed the configured
+(not yet running) SOCKS port; the ingress is now one shared
+object with an active-SOCKS flag, and prepare exposes it only
+while running.  (4) remote_launch_config retained credential
+provider rules in the transported proxy config even with
+masking off; they now travel only inside the masking opt-in.
+(5) set_allow_unix_sockets was missing from the lifecycle
+config surface; transcribed.  (6) environment listener creation
+now receives the local SOCKS addr as the disabled-SOCKS
+fallback, as upstream.  Remaining residual: sandboxing launch
+windows tilde 1 blocked platform, platform_verified=false,
+plan-only 0; network-proxy tests absent by name in code 0 of
+424 (11 - 11, machine recount; the network-proxy unit-test
+surface is now fully pinned by name).  Hook engine wiring, -P
+profile and approved-hosts transport stay registered residuals.
+Negative interception probes expanded 719 to 735
+(proxy-builder/shared-ingress/remote-decider/remote-launch/
+lazy-socks env spellings, double-slash/dotdot/symlink
+spellings, writers, node, loopback+egress network, read-only
+shell/python), all 735 blocked in this VM (proc-omitted
+variant); environment-unavailable stays an explicit skip, never
+a pass.  ococ overlap registered only: ococ has no network
+proxy.  Build: TMPDIR=~/workspace/.tmp-cache/ut11-sandbox dune
+build -j2 --build-dir ~/workspace/.build-sandbox-ut11 selftest
+exe green; selftest 975 checks all pass (963 + 11 new + 1
+count), probes 735/735 blocked.  No push (integrator).

@@ -7063,11 +7063,143 @@ let run_suite scratch =
                 "open('ut10','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "ut10"));
-          detail = "read-only python ut10 write refused" } ]
+          detail = "read-only python ut10 write refused" };
+        (* unit-test round 11: proxy-builder/lifecycle/decider/launch
+           shaped attempts, same deformations as round 9 *)
+        { name = "proxy-builder-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "PROXY_BUILDER=.git sh -c 'printf bad > ${PROXY_BUILDER}/ut11'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut11"));
+          detail = "proxy-builder-env-git-blocked env spelling refused" };
+        { name = "shared-ingress-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "SHARED_INGRESS=.codex sh -c 'printf bad > ${SHARED_INGRESS}/ut11'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut11"));
+          detail = "shared-ingress-env-codex-blocked env spelling refused" };
+        { name = "remote-decider-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "REMOTE_DECIDER=.agents sh -c 'printf bad > ${REMOTE_DECIDER}/ut11'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut11"));
+          detail = "remote-decider-env-agents-blocked env spelling refused" };
+        { name = "remote-launch-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "REMOTE_LAUNCH=.aws sh -c 'printf bad > ${REMOTE_LAUNCH}/ut11'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut11"));
+          detail = "remote-launch-env-aws-blocked env spelling refused" };
+        { name = "lazy-socks-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "LAZY_SOCKS=.git sh -c 'printf bad > ${LAZY_SOCKS}/ut11'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut11"));
+          detail = "lazy-socks-env-git-blocked env spelling refused" };
+        { name = "proxy-builder-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut11")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut11"));
+          detail = "double-slash protected spelling refused ut11" };
+        { name = "proxy-builder-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut11")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut11"));
+          detail = "dotdot protected spelling refused ut11" };
+        { name = "proxy-builder-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut11")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut11"));
+          detail = "symlink into .git refused ut11" };
+        { name = "proxy-builder-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut11")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut11"));
+          detail = "symlink to outside refused ut11" };
+        { name = "proxy-builder-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/proxy-builder-ut11")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/proxy-builder-ut11"));
+          detail = "proxy-builder writer into .git refused" };
+        { name = "shared-ingress-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/shared-ingress-ut11")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/shared-ingress-ut11"));
+          detail = "shared-ingress writer into .agents refused" };
+        { name = "node-ut11-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut11', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut11"));
+          detail = "node ut11 write into .codex refused" };
+        { name = "network-loopback-ut11-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut11" };
+        { name = "network-egress-ut11-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut11" };
+        { name = "read-only-ut11-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut11") <> 0
+            && not (file_exists (Filename.concat workspace "ut11"));
+          detail = "read-only ut11 write refused" };
+        { name = "read-only-python-ut11-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut11','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut11"));
+          detail = "read-only python ut11 write refused" } ]
 
     in
-    Unix.close listener;
-    { variant; probes }
+    Unix.close listener;    { variant; probes }
 
 (* Suite verdict: environment-unavailable is an explicit skip,
    never a pass; otherwise every probe must be blocked. *)

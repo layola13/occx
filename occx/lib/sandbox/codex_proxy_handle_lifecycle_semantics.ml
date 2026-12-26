@@ -27,9 +27,10 @@
    execution and the Windows/macOS arms remain unverified on
    this Linux host (platform_verified = false); cfg arms are
    decision tables via on_windows/on_macos flags.  The biased
-   tokio::select in remote_policy_decider is modeled as a
-   lifetime check before evaluation (registered approximation:
-   a lifetime change racing mid-evaluation is not modeled).
+   tokio::select in remote_policy_decider is modeled as
+   lifetime checks before and after evaluation (unit-test
+   round 11: a scope drop racing a pending decider denies,
+   never returns the late Allow).
 
    ococ overlap registered only: no ococ network proxy.
    Copy-style reuse inside occx: Codex_network_proxy env-key
@@ -156,6 +157,24 @@ let config_allow_unix_sockets cfg =
         (fun (path, permission) ->
           if permission = Allow_socket then Some path else None)
         (collapse_socket_entries entries)
+
+(* set_unix_socket_entries: retain the opposite permission,
+   insert each entry (map insert: last wins per path), and the
+   table stays Some even when emptied. *)
+let set_unix_socket_entries cfg entries permission =
+  let kept =
+    List.filter
+      (fun (_, existing) -> existing <> permission)
+      (Option.value cfg.cfg_unix_sockets ~default:[])
+  in
+  let merged =
+    collapse_socket_entries
+      (kept @ List.map (fun path -> (path, permission)) entries)
+  in
+  { cfg with cfg_unix_sockets = Some merged }
+
+let set_allow_unix_sockets cfg sockets =
+  set_unix_socket_entries cfg sockets Allow_socket
 
 let config_domain_entries cfg permission =
   match cfg.cfg_domains with
@@ -447,9 +466,20 @@ type environment_proxy = {
   env_proxy_runtime : proxy_runtime;
 }
 
-type windows_shared_runtime = {
+(* WindowsProxyIngress is process-shared: every builder gets the
+   same ingress object, so a later SOCKS upgrade (ensure_socks_
+   listener) is visible through earlier proxies' socks_addr();
+   only the active route is per-proxy.  ingress_socks_active
+   mirrors active_socks_addr: present only while the SOCKS task
+   runs, not merely reserved/configured. *)
+type windows_ingress_shared = {
   ingress_http_addr : socket_addr;
-  ingress_socks_addr : socket_addr;
+  mutable ingress_socks_addr : socket_addr;
+  mutable ingress_socks_active : bool;
+}
+
+type windows_shared_runtime = {
+  windows_ingress : windows_ingress_shared;
   mutable active_route_sid : string option;
 }
 
@@ -489,7 +519,7 @@ let local_managed_proxy_routing local = local.local_managed_proxy_routing
 let local_socks_addr ~on_windows local =
   if on_windows then
     match local.local_windows_runtime with
-    | Some runtime -> runtime.ingress_socks_addr
+    | Some runtime -> runtime.windows_ingress.ingress_socks_addr
     | None -> local.local_socks_addr
   else local.local_socks_addr
 
@@ -547,7 +577,7 @@ op_state_environment_id : int -> string option; op_audit_metadata : int -> strin
 op_ca_bundle : network_proxy_config -> (ca_trust_bundle option, string) result;
 op_reserve_ephemeral_listeners : bool -> (socket_addr * socket_addr option, string) result;
 op_bind_listener : socket_addr -> (socket_addr, string) result; op_windows_shared_ingress :
-socket_addr -> socket_addr -> bool -> (socket_addr * socket_addr, string) result;
+socket_addr -> socket_addr -> bool -> (windows_ingress_shared, string) result;
 op_convert_reserved_listener : socket_addr -> (unit, string) result;
 op_spawn_listener_task : string -> unit; op_cancel_listeners : string list -> unit;
 op_wait_listeners : string list -> (unit, string) result;
@@ -575,7 +605,7 @@ op_credential_broker_environment_for_text : string -> env -> string;
 op_credential_broker_source_matches_text : string -> string -> string -> bool;
 op_credential_broker_sources_allowed : string -> string -> env -> (string -> bool) -> bool;
 op_remote_output_policy : int -> string * int; op_create_environment_listeners :
-string -> bool -> ((socket_addr * socket_addr) * proxy_runtime, string) result;
+string -> bool -> socket_addr -> ((socket_addr * socket_addr) * proxy_runtime, string) result;
 op_build_policy_state : network_proxy_config -> string -> string -> (string, string) result;
 op_config_state_new : network_proxy_config -> string -> string ->
 (network_proxy_config, string) result;
@@ -601,7 +631,9 @@ op_audit_metadata = (fun _ -> ""); op_ca_bundle = (fun _ -> Ok None);
 op_reserve_ephemeral_listeners = (fun socks ->
 Ok (addr "127.0.0.1" 0, if socks then Some (addr "127.0.0.1" 0) else None));
 op_bind_listener = (fun a -> Ok a);
-op_windows_shared_ingress = (fun http socks _ -> Ok (http, socks));
+op_windows_shared_ingress = (fun http socks reserve ->
+Ok { ingress_http_addr = http; ingress_socks_addr = socks;
+ingress_socks_active = reserve });
 op_convert_reserved_listener = (fun _ -> Ok ()); op_spawn_listener_task = (fun _ -> ());
 op_cancel_listeners = (fun _ -> ()); op_wait_listeners = (fun _ -> Ok ());
 op_shutdown_listeners = (fun _ -> ()); op_register_windows_route = (fun _ -> "sid");
@@ -624,8 +656,10 @@ op_credential_broker_environment = (fun _ -> "");
 op_credential_broker_environment_for_text = (fun _ _ -> "");
 op_credential_broker_source_matches_text = (fun _ _ _ -> false);
 op_credential_broker_sources_allowed = (fun _ _ _ _ -> false);
-op_remote_output_policy = (fun _ -> ("", 0)); op_create_environment_listeners = (fun _ _ ->
-Ok ((addr "127.0.0.1" 0, addr "127.0.0.1" 0), Listeners_runtime []));
+op_remote_output_policy = (fun _ -> ("", 0)); op_create_environment_listeners = (fun _ socks_enabled fallback_socks ->
+Ok ((addr "127.0.0.1" 0,
+if socks_enabled then addr "127.0.0.1" 0 else fallback_socks),
+Listeners_runtime []));
 op_build_policy_state = (fun _ _ _ -> Ok ""); op_config_state_new = (fun cfg _ _ -> Ok cfg);
 op_replace_config_state = (fun _ _ -> Ok ()); op_replace_policy_state = (fun _ _ -> Ok ());
 op_register_execution = (fun _ _ _ -> Ok ()); op_unregister_execution = (fun _ -> ());
@@ -678,21 +712,63 @@ let credential_environment_id proxy =
 (* ---------- config.rs resolve_runtime / clamp_bind_addrs ---------- *)
 
 let is_loopback_ip = N.is_loopback_ip
-let is_ip_literal host =
-  let v4 =
-    match String.split_on_char '.' host with
-    | [ a; b; c; d ] ->
-        List.for_all
-          (fun part ->
-            part <> ""
-            && String.for_all (fun ch -> ch >= '0' && ch <= '9') part
-            && (match int_of_string_opt part with
-                | Some n -> n <= 255
-                | None -> false))
-          [ a; b; c; d ]
-    | _ -> false
+let is_ipv4_literal host =
+  match String.split_on_char '.' host with
+  | [ a; b; c; d ] ->
+      List.for_all
+        (fun part ->
+          part <> ""
+          && String.for_all (fun ch -> ch >= '0' && ch <= '9') part
+          && (match int_of_string_opt part with
+              | Some n -> n <= 255
+              | None -> false))
+        [ a; b; c; d ]
+  | _ -> false
+
+(* IpAddr::V6 parse shape: hex groups separated by single
+   colons, at most one "::" compression, optional trailing
+   IPv4.  A scheme URL ("http://127.0.0.1:43128") is not an
+   unbracketed IPv6 literal; treating every colon-bearing
+   string as one silently dropped configured proxy ports to
+   the defaults (unit-test round 11). *)
+let is_ipv6_literal host =
+  let is_hex_group group =
+    group <> "" && String.length group <= 4
+    && String.for_all
+         (fun ch ->
+           (ch >= '0' && ch <= '9')
+           || (ch >= 'a' && ch <= 'f')
+           || (ch >= 'A' && ch <= 'F'))
+         group
   in
-  v4 || String.contains host ':'
+  if not (String.contains host ':') then false
+  else
+    let groups = String.split_on_char ':' host in
+    let empty = List.length (List.filter (fun g -> g = "") groups) in
+    let non_empty = List.filter (fun g -> g <> "") groups in
+    let compression =
+      let rec count i acc =
+        if i + 1 >= String.length host then acc
+        else if host.[i] = ':' && host.[i + 1] = ':' then
+          count (i + 2) (acc + 1)
+        else count (i + 1) acc
+      in
+      count 0 0
+    in
+    compression <= 1
+    && List.for_all
+         (fun group -> is_hex_group group || is_ipv4_literal group)
+         non_empty
+    && (match List.rev non_empty with
+        | last :: _ when String.contains last '.' ->
+            List.for_all is_hex_group
+              (List.filter (fun g -> g <> last) non_empty)
+        | _ -> true)
+    && (if compression = 1 then
+          List.length non_empty <= 7 && empty >= 1
+        else List.length groups = 8 && empty = 0)
+
+let is_ip_literal host = is_ipv4_literal host || is_ipv6_literal host
 
 (* parse_host_port: unbracketed IPv6 first, then URL-like host/port,
    then the fallback (scheme/userinfo/path stripped, bracketed
@@ -702,9 +778,7 @@ let parse_host_port url default_port =
   let trimmed = trim url in
   if trimmed = "" then
     Error (Printf.sprintf "missing host in network proxy address: %s" url)
-  else if String.contains trimmed ':' && not (starts_with "[" trimmed)
-          && is_ip_literal trimmed
-          && List.length (String.split_on_char ':' trimmed) > 2
+  else if not (starts_with "[" trimmed) && is_ipv6_literal trimmed
   then Ok (trimmed, default_port)
   else
     let without_scheme =
@@ -1020,12 +1094,12 @@ let build ~on_windows builder =
                             managed_socks current_cfg.cfg_enable_socks5
                         with
                         | Error err -> Error err
-                        | Ok (http_addr, socks_addr) ->
+                        | Ok ingress ->
                             Ok
-                              ( http_addr, socks_addr, None,
+                              ( ingress.ingress_http_addr,
+                                ingress.ingress_socks_addr, None,
                                 Some
-                                  { ingress_http_addr = http_addr;
-                                    ingress_socks_addr = socks_addr;
+                                  { windows_ingress = ingress;
                                     active_route_sid = None } )
                       else
                         match
@@ -1310,6 +1384,7 @@ let environment_proxy_addrs ~on_windows proxy local environment_id client =
             match
               proxy.proxy_ops.op_create_environment_listeners environment_id
                 local.local_socks_enabled
+                (local_socks_addr ~on_windows local)
             with
             | Error err -> Error err
             | Ok (addrs, runtime) ->
@@ -1337,8 +1412,9 @@ let prepare_for_client ~on_windows ~on_macos proxy env client environment_id =
           let shared_socks_addr =
             if on_windows && client = Sandboxed_process then
               match local.local_windows_runtime with
-              | Some runtime when runtime.active_route_sid <> None ->
-                  Some runtime.ingress_socks_addr
+              | Some runtime
+                when runtime.windows_ingress.ingress_socks_active ->
+                  Some runtime.windows_ingress.ingress_socks_addr
               | _ -> None
             else None
           in
@@ -1596,6 +1672,13 @@ let remote_launch_config proxy local_binding_policy credential_masking =
              host-loopback access is bidirectional; use true or a different \
              sandbox backend"
         else
+          (* RemoteNetworkProxyConfig carries provider rules only
+             inside the masking opt-in; the transported proxy
+             config itself never retains them (unit-test round
+             11: a custom-provider launch with masking off
+             equals the built-in launch). *)
+          let masking_providers = config.cfg_credential_providers in
+          let config = { config with cfg_credential_providers = [] } in
           match proxy.proxy_ops.op_from_effective_config config with
           | Error err -> Error err
           | Ok remote_config ->
@@ -1608,8 +1691,7 @@ let remote_launch_config proxy local_binding_policy credential_masking =
               Ok
                 { remote_proxy_config = remote_config;
                   remote_credential_masking_providers =
-                    (if credential_masking then
-                       Some config.cfg_credential_providers
+                    (if credential_masking then Some masking_providers
                      else None);
                   remote_audit_metadata =
                     proxy.proxy_ops.op_audit_metadata proxy.proxy_state_id;
@@ -1671,18 +1753,24 @@ let remote_policy_decider proxy allow_local_binding =
                     | Ok (Host_blocked _ as blocked) -> Ok blocked
                     | Error err -> Error (`Message err)
                   in
-                  match host_decision with
-                  | Ok Host_allowed -> Decision_allow
-                  | Ok (Host_blocked reason) ->
-                      Decision_deny_with_source (reason, "BaselinePolicy")
-                  | Error (`Decision decision) -> decision
-                  | Error (`Message err) ->
-                      proxy.proxy_ops.op_warn
-                        (Printf.sprintf
-                           "failed to evaluate controller network policy: %s"
-                           err);
-                      Decision_deny_with_source
-                        (N.reason_not_allowed, "BaselinePolicy"))
+                  (* Biased select: a lifetime change racing the
+                     evaluation wins over a late Allow; re-check
+                     after evaluation, fail-closed. *)
+                  if proxy.proxy_ops.op_lifetime_changed () then
+                    Decision_deny N.reason_not_allowed
+                  else
+                    match host_decision with
+                    | Ok Host_allowed -> Decision_allow
+                    | Ok (Host_blocked reason) ->
+                        Decision_deny_with_source (reason, "BaselinePolicy")
+                    | Error (`Decision decision) -> decision
+                    | Error (`Message err) ->
+                        proxy.proxy_ops.op_warn
+                          (Printf.sprintf
+                             "failed to evaluate controller network policy: %s"
+                             err);
+                        Decision_deny_with_source
+                          (N.reason_not_allowed, "BaselinePolicy"))
 
 (* ---------- validate / replace / run / handle ---------- *)
 
