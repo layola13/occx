@@ -164,6 +164,7 @@
   codex_appserver_unit_thread_resume_decode_semantics
   codex_appserver_unit_settings_value_semantics
   codex_appserver_unit_turn_input_value_semantics
+  codex_appserver_unit_remote_image_gate_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

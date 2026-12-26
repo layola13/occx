@@ -36,6 +36,8 @@ module Settings_value_wiring =
   Codex_appserver_unit_settings_value_semantics
 module Turn_input_value_wiring =
   Codex_appserver_unit_turn_input_value_semantics
+module Remote_image_wiring =
+  Codex_appserver_unit_remote_image_gate_semantics
 
 type config = {
   codex_home : string;
@@ -2481,6 +2483,19 @@ let handle_turn_start_decoded session id params =
                     ~default:""));
           ]
       | Some _thread
+        when Remote_image_wiring.tool_output_remote_image_error
+               (params_json params)
+             <> None ->
+          (* validate_response_item_image_urls on the
+             synthesized toolOutput item (round 8): after
+             environment resolution, before cwd/settings
+             overrides land or the turn executes *)
+          [
+            respond_error id
+              (R.invalid_request
+                 Remote_image_wiring.remote_image_url_error);
+          ]
+      | Some _thread
         when (match params with
               | Some json ->
                   J.find "permissions" json <> None
@@ -2775,6 +2790,18 @@ let turn_decode_gate decode params =
   | Error err ->
       Some (R.invalid_request ("Invalid request: " ^ err))
 
+(* Unit-test round 8: validate_user_input_image_urls runs at
+   the turn/start and turn/steer entry points, after params
+   decode and before load_thread -- a remote image rejects
+   even on an unknown thread and lands no sticky override. *)
+let remote_image_entry_gate params =
+  match
+    Remote_image_wiring.user_input_remote_image_error
+      (params_json params)
+  with
+  | Some message -> Some (R.invalid_request message)
+  | None -> None
+
 let handle_turn_start session id params =
   match
     turn_decode_gate
@@ -2782,7 +2809,10 @@ let handle_turn_start session id params =
       .turn_start_of_raw params
   with
   | Some err -> [ respond_error id err ]
-  | None -> handle_turn_start_decoded session id params
+  | None -> (
+      match remote_image_entry_gate params with
+      | Some err -> [ respond_error id err ]
+      | None -> handle_turn_start_decoded session id params)
 
 let handle_turn_steer session id params =
   match
@@ -2791,7 +2821,10 @@ let handle_turn_steer session id params =
       .turn_steer_of_raw params
   with
   | Some err -> [ respond_error id err ]
-  | None -> handle_turn_steer_decoded session id params
+  | None -> (
+      match remote_image_entry_gate params with
+      | Some err -> [ respond_error id err ]
+      | None -> handle_turn_steer_decoded session id params)
 
 let handle_turn_interrupt session id params =
   match

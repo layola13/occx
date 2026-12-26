@@ -38,6 +38,8 @@ module Catalog_list_wiring =
   Codex_appserver_catalog_list_production_wiring_semantics
 module Content_wiring =
   Codex_appserver_thread_content_production_wiring_semantics
+module Remote_image_wiring =
+  Codex_appserver_unit_remote_image_gate_semantics
 module Search_git_wiring =
   Codex_appserver_search_git_mcp_status_production_wiring_semantics
 module Provider_wiring =
@@ -6447,10 +6449,12 @@ let dispatch ctx id wire raw_params =
                                    J.opt_string next_cursor );
                                ]))))))
   | "thread/inject_items" -> (
-      (* thread_inject_items (deepening73): required
-         threadId/items array, load first, then each item
-         parses as a response item and remote image URLs
-         reject; direct-input gate outside agent mail. *)
+      (* thread_inject_items (deepening73, round 8): required
+         threadId/items array, load first, then every item
+         decodes as a response item (collect) and remote
+         image URLs reject across message and function/
+         custom tool output arms; direct-input gate outside
+         agent mail. *)
       match
         ( Content_wiring.required_string params "threadId",
           J.find "items" params )
@@ -6459,7 +6463,7 @@ let dispatch ctx id wire raw_params =
       | Ok _, None -> invalid id "missing field `items`"
       | Ok _, Some (J.Array items) ->
           with_thread ctx id params (fun thread ->
-              match Content_wiring.injected_items_error items with
+              match Remote_image_wiring.injected_items_error items with
               | Some message -> invalid id message
               | None ->
                   if direct_input_blocked thread then

@@ -9171,3 +9171,65 @@ one unrelated sigterm check flaked once and passed on rerun);
   (13 windows / 1 macOS native arms, 0 conversions).
 - Selftest: 1695 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut7-appserver).
+
+## Unit-test transcription round 8 (remote image gate)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms).  All 14 stay blocked,
+  none fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  app-server/src/image_url.rs,
+  request_processors/turn_processor.rs
+  (validate_user_input_image_urls,
+  validate_response_item_image_urls, parse_injected_items),
+  request_processors/thread_queue_processor.rs (queue
+  add/update, already wired), app-server-protocol
+  v2/turn.rs (UserInput/ImageReference arms) and
+  protocol/src/models.rs (ContentItem /
+  FunctionCallOutputContentItem / FunctionCallOutputBody)
+  into `codex_appserver_unit_remote_image_gate_semantics.ml`;
+  suite pin request_validation.rs
+  request_handlers_reject_remote_image_urls.  Lion
+  four-class: pure semantic = scheme predicate
+  (split_once ':' + eq_ignore_ascii_case http/https) and
+  gated-arm table; mock IO = in-process session probes;
+  blocked = live model execution behind a valid turn and
+  the 14 native census arms; implementation detail =
+  serde error positions inside injected-item decode.
+- Frozen first: 9 new checks, 5 passed pre-fix (blocked
+  registry, 3 pure arms, data/fileId not over-blocked), 4
+  production failures clustered fail-open: (1) turn/start
+  executed a remote (http/https) input image and landed
+  sticky cwd/sandbox overrides; (2) turn/steer accepted a
+  remote image (no-active wording) and both arms reported
+  thread-not-found before the image gate on an unknown
+  thread; (3) turn/start toolOutput content-item remote
+  image executed; (4) thread/inject_items accepted remote
+  images in function_call_output/custom_tool_call_output
+  arms and reported a remote message image before a
+  malformed later item (decode interleaved with
+  validation).  Fixed fail-closed with upstream guard
+  order: entry gate after params decode and before
+  load_thread on turn/start + turn/steer, toolOutput gate
+  after environment resolution and before cwd/settings
+  overrides, inject_items decode-all-then-validate across
+  message + function/custom output arms.  data:/file:/
+  blob:/httpfoo: schemes, fileId/file_id references, audio
+  URLs and localImage paths stay accepted.  The toolOutput
+  probe also exposed a params-table name collision: core
+  ImageReference/AudioReference (image_url/file_id,
+  audio_url/file_id) resolved to the v2/turn.rs types
+  (url/fileId), so every valid input_image/input_audio
+  content item false-rejected as an untagged-enum mismatch;
+  the core shapes are now registered as CoreImageReference/
+  CoreAudioReference and the ContentItem /
+  FunctionCallOutputContentItem flatten arms point at them.
+  Remaining:
+  dynamic-tool remote-image fallback stays in the dynamic
+  decision core; ococ overlap registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1704 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut8-appserver).

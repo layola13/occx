@@ -37639,6 +37639,252 @@ for line in sys.stdin:
            steer_mismatch_empty_tv
       && not (any_tv {|"result":{"turnId"|} steer_review_tv)));
 
+  (* unit-test round 8 (appserver): remote image URL gate --
+     turn/start + turn/steer input images reject before thread
+     load, toolOutput content images reject before sticky
+     overrides, inject_items output arms reject with
+     decode-first order; data:/fileId/audio/localImage arms
+     are not over-blocked *)
+  (let module M =
+     Codex_appserver.Codex_appserver_unit_remote_image_gate_semantics
+   in
+   let contains_ri needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_ri needle lines = List.exists (contains_ri needle) lines in
+   check "unit remote-image blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 6);
+   check
+     "unit remote-image scheme predicate http/https case-insensitive only"
+     (M.is_remote_image_url "http://example.com/x.png"
+      && M.is_remote_image_url "HTTP://example.com/x.png"
+      && M.is_remote_image_url "HtTpS:example.com/x.png"
+      && not (M.is_remote_image_url "data:image/png;base64,AA")
+      && not (M.is_remote_image_url "file:///tmp/x.png")
+      && not (M.is_remote_image_url "blob:https://example.com/x")
+      && not (M.is_remote_image_url "httpfoo://example.com/x.png")
+      && not (M.is_remote_image_url "example.com/x.png")
+      && not (M.is_remote_image_url ":https://example.com/x.png")
+      && not (M.is_remote_image_url ""));
+   check
+     "unit remote-image user-input arms image-inline only, fileId/audio/local pass"
+     ((match
+         J.parse
+           {|{"input":[{"type":"image","url":"https://example.com/x.png","detail":"high"}]}|}
+       with
+       | Ok params ->
+           M.user_input_remote_image_error params
+           = Some M.remote_image_url_error
+       | Error _ -> false)
+      && (match
+            J.parse
+              {|{"input":[{"type":"image","fileId":"file-1"},{"type":"audio","url":"https://example.com/x.mp3"},{"type":"localImage","path":"https://example.com/x.png"},{"type":"text","text":"https://example.com/x.png"}]}|}
+          with
+          | Ok params -> M.user_input_remote_image_error params = None
+          | Error _ -> false));
+   check
+     "unit remote-image toolOutput and injected output arms, decode-first order"
+     ((match
+         J.parse
+           {|{"input":[],"toolOutput":{"name":"f","output":[{"type":"input_image","image_url":"https://example.com/x.png"}]}}|}
+       with
+       | Ok params ->
+           M.tool_output_remote_image_error params
+           = Some M.remote_image_url_error
+       | Error _ -> false)
+      && (match
+            J.parse
+              {|{"input":[],"toolOutput":{"name":"f","output":[{"type":"input_image","file_id":"file-1"},{"type":"input_audio","audio_url":"https://example.com/x.mp3"}]}}|}
+          with
+          | Ok params -> M.tool_output_remote_image_error params = None
+          | Error _ -> false)
+      && (match
+            J.parse
+              {|[{"type":"function_call_output","call_id":"c1","output":[{"type":"input_image","image_url":"https://example.com/x.png"}]}]|}
+          with
+          | Ok (J.Array items) ->
+              M.injected_items_error items
+              = Some M.remote_image_url_error
+          | _ -> false)
+      && (match
+            J.parse
+              {|[{"type":"message","role":"user","content":[{"type":"input_image","image_url":"https://example.com/x.png"}]},42]|}
+          with
+          | Ok (J.Array items) ->
+              M.injected_items_error items
+              = Some
+                  "items[1] is not a valid response item: expected an \
+                   object"
+          | _ -> false)
+      && (match
+            J.parse
+              {|[{"type":"custom_tool_call_output","call_id":"c1","output":"https://example.com/x.png"},{"type":"reasoning","summary":[]}]|}
+          with
+          | Ok (J.Array items) -> M.injected_items_error items = None
+          | _ -> false));
+   let home_ri =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-ri-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_ri 0o755 with Unix.Unix_error _ -> ());
+   let session_ri =
+     S.create_session { S.default_config with codex_home = home_ri }
+   in
+   ignore
+     (feed session_ri
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-ri","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session_ri {|{"method":"initialized"}|});
+   let rpc_ri id method_ params =
+     feed session_ri
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let thread_id_ri lines =
+     let text = String.concat "\n" lines in
+     let marker = {|"thread":{"id":"|} in
+     let rec find i =
+       if i + String.length marker > String.length text then ""
+       else if String.sub text i (String.length marker) = marker then
+         let start = i + String.length marker in
+         let rec stop j =
+           if j >= String.length text || text.[j] = '"' then j
+           else stop (j + 1)
+         in
+         String.sub text start (stop start - start)
+       else find (i + 1)
+     in
+     find 0
+   in
+   let tid_ri =
+     thread_id_ri
+       (rpc_ri 10 "thread/start"
+          {|{"cwd":"/tmp","approvalPolicy":"untrusted","sandbox":"read-only"}|})
+   in
+   (* turn/start remote image: -32600 verbatim, no turn, and
+      sticky cwd/sandbox overrides do not land *)
+   let start_remote_ri =
+     rpc_ri 11 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","cwd":"/tmp/should-not-land-ri","sandboxPolicy":{"type":"dangerFullAccess"},"input":[{"type":"image","url":"HTTP://example.com/start.png","detail":"high"}]}|}
+          tid_ri)
+   in
+   let after_start_ri =
+     rpc_ri 12 "thread/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","model":"m-ri"}|} tid_ri)
+   in
+   check
+     "negative probe turn/start remote image rejects, no turn, sticky kept"
+     (any_ri {|"code":-32600|} start_remote_ri
+      && any_ri M.remote_image_url_error start_remote_ri
+      && not (any_ri {|"method":"turn/started"|} start_remote_ri)
+      && not (any_ri "should-not-land-ri" after_start_ri)
+      && any_ri {|"sandboxPolicy":{"type":"readOnly"|} after_start_ri);
+   (* image gate precedes thread load on start and steer *)
+   let start_unknown_ri =
+     rpc_ri 13 "turn/start"
+       {|{"threadId":"00000000-0000-4000-8000-000000000000","input":[{"type":"image","url":"https://example.com/x.png"}]}|}
+   in
+   let steer_unknown_ri =
+     rpc_ri 14 "turn/steer"
+       {|{"threadId":"00000000-0000-4000-8000-000000000000","expectedTurnId":"turn-x","input":[{"type":"image","url":"https://example.com/steer.png"}]}|}
+   in
+   let steer_remote_ri =
+     rpc_ri 15 "turn/steer"
+       (Printf.sprintf
+          {|{"threadId":"%s","expectedTurnId":"turn-x","input":[{"type":"image","url":"https://example.com/steer.png","detail":"high"}]}|}
+          tid_ri)
+   in
+   check
+     "negative probe turn/start+steer remote image precedes thread load"
+     (any_ri M.remote_image_url_error start_unknown_ri
+      && any_ri M.remote_image_url_error steer_unknown_ri
+      && any_ri M.remote_image_url_error steer_remote_ri
+      && not
+           (any_ri "thread not found"
+              (start_unknown_ri @ steer_unknown_ri))
+      && not (any_ri "no active turn to steer" steer_remote_ri));
+   (* toolOutput remote image rejects before sticky overrides;
+      environment resolution still precedes it *)
+   let tool_remote_ri =
+     rpc_ri 16 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","cwd":"/tmp/should-not-land-ri2","input":[],"toolOutput":{"name":"f","output":[{"type":"input_image","image_url":"https://example.com/tool.png"}]}}|}
+          tid_ri)
+   in
+   let tool_env_first_ri =
+     rpc_ri 17 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[],"environments":[{"environmentId":"nope","cwd":"/tmp"}],"toolOutput":{"name":"f","output":[{"type":"input_image","image_url":"https://example.com/tool.png"}]}}|}
+          tid_ri)
+   in
+   let after_tool_ri =
+     rpc_ri 18 "thread/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","model":"m-ri2"}|} tid_ri)
+   in
+   check
+     "negative probe turn/start toolOutput remote image rejects, env first"
+     (any_ri M.remote_image_url_error tool_remote_ri
+      && not (any_ri {|"method":"turn/started"|} tool_remote_ri)
+      && any_ri "unknown turn environment id" tool_env_first_ri
+      && not (any_ri M.remote_image_url_error tool_env_first_ri)
+      && not (any_ri "should-not-land-ri2" after_tool_ri));
+   (* inject_items: function/custom output arms reject,
+      malformed later item beats remote earlier item *)
+   let inject_fn_ri =
+     rpc_ri 19 "thread/inject_items"
+       (Printf.sprintf
+          {|{"threadId":"%s","items":[{"type":"function_call_output","call_id":"c1","output":[{"type":"input_image","image_url":"https://example.com/tool.png","detail":"high"}]}]}|}
+          tid_ri)
+   in
+   let inject_custom_ri =
+     rpc_ri 20 "thread/inject_items"
+       (Printf.sprintf
+          {|{"threadId":"%s","items":[{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_image","image_url":"http://example.com/tool.png"}]}]}|}
+          tid_ri)
+   in
+   let inject_order_ri =
+     rpc_ri 21 "thread/inject_items"
+       (Printf.sprintf
+          {|{"threadId":"%s","items":[{"type":"message","role":"user","content":[{"type":"input_image","image_url":"https://example.com/x.png"}]},42]}|}
+          tid_ri)
+   in
+   check
+     "negative probe inject_items output-arm remote images, decode-first"
+     (any_ri M.remote_image_url_error inject_fn_ri
+      && any_ri M.remote_image_url_error inject_custom_ri
+      && any_ri "items[1] is not a valid response item" inject_order_ri
+      && not (any_ri M.remote_image_url_error inject_order_ri));
+   (* data URL image and fileId image are not over-blocked *)
+   let start_data_ri =
+     rpc_ri 22 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"image","url":"data:image/png;base64,AA"}]}|}
+          tid_ri)
+   in
+   let inject_file_ri =
+     rpc_ri 23 "thread/inject_items"
+       (Printf.sprintf
+          {|{"threadId":"%s","items":[{"type":"function_call_output","call_id":"c1","output":[{"type":"input_image","file_id":"file-1"}]}]}|}
+          tid_ri)
+   in
+   let tool_data_ri =
+     rpc_ri 24 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[],"toolOutput":{"name":"f","output":[{"type":"input_image","image_url":"data:image/png;base64,AA"}]}}|}
+          tid_ri)
+   in
+   check "unit remote-image data URL and fileId arms execute"
+     (any_ri {|"result":{"turn"|} start_data_ri
+      && any_ri {|"result":{}|} inject_file_ri
+      && any_ri {|"result":{"turn"|} tool_data_ri));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
