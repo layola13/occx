@@ -376,39 +376,150 @@ let try_lock_dir dir =
           raise exn)
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
 
-(* janitor_cleanup: remove stale per-session dirs under temp_root.
-   Unix arm renames while locked, then closes and deletes, so
-   initializers cannot publish at the old path.  First error wins;
-   NotFound races are ignored. *)
-let janitor_cleanup ~temp_root =
-  match Sys.readdir temp_root with
-  | exception Sys_error _ -> Ok ()
-  | entries ->
+(* janitor_cleanup core (janitor_cleanup + try_lock_dir upstream):
+   remove stale per-session dirs under temp_root.  A dir is stale
+   only when its .lock can be exclusively locked; missing/held/
+   still-initializing locks keep the dir.  First error wins, but
+   cleanup keeps going after a lock or removal error on one entry;
+   NotFound races (another process removed the entry after it was
+   listed, or temp_root itself is gone) are ignored, every other
+   read_dir error propagates.  [acquire_lock] and [remove_stale]
+   are the platform arms: unix renames while locked then deletes,
+   windows closes the handle then remove_dir_all.  remove_stale
+   owns closing the lock fd. *)
+type lock_acquisition =
+  | Lock_acquired of Unix.file_descr
+  | Lock_unavailable (* missing, held, or owner still initializing *)
+
+type janitor_error = { janitor_message : string; janitor_not_found : bool }
+
+let janitor_error_of_unix = function
+  | Unix.Unix_error (Unix.ENOENT, _, _) ->
+      { janitor_message = Unix.error_message Unix.ENOENT;
+        janitor_not_found = true }
+  | Unix.Unix_error (err, _, _) ->
+      { janitor_message = Unix.error_message err; janitor_not_found = false }
+  | exn -> { janitor_message = Printexc.to_string exn; janitor_not_found = false }
+
+let janitor_cleanup_with ~acquire_lock ~remove_stale ~temp_root =
+  match Unix.opendir temp_root with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+  | exception exn -> Error (janitor_error_of_unix exn).janitor_message
+  | dir ->
+      let names = ref [] in
+      (try
+         while true do
+           let name = Unix.readdir dir in
+           if name <> "." && name <> ".." then names := name :: !names
+         done
+       with End_of_file -> ());
+      Unix.closedir dir;
       let first_error = ref None in
-      Array.iter
+      let record err =
+        if (not err.janitor_not_found) && !first_error = None then
+          first_error := Some err.janitor_message
+      in
+      List.iter
         (fun name ->
           let path = temp_root ^ "/" ^ name in
           try
-            if Sys.is_directory path then
-              match try_lock_dir path with
-              | None -> ()
-              | Some fd ->
-                  let retired =
-                    temp_root ^ "/.retired-" ^ string_of_int (Unix.getpid ())
-                    ^ "-" ^ name
-                  in
-                  Unix.rename path retired;
-                  Unix.close fd;
-                  remove_tree retired
-          with
-          | Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-          | Unix.Unix_error (err, _, _) ->
-              if !first_error = None then
-                first_error := Some (Unix.error_message err)
-          | Sys_error msg ->
-              if !first_error = None then first_error := Some msg)
-        entries;
+            (* DirEntry::file_type does not follow symlinks. *)
+            match (Unix.lstat path).Unix.st_kind with
+            | Unix.S_DIR -> (
+                match acquire_lock path with
+                | Error err -> record err
+                | Ok Lock_unavailable -> ()
+                | Ok (Lock_acquired fd) -> (
+                    match remove_stale path fd with
+                    | Ok () -> ()
+                    | Error err -> record err))
+            | _ -> ()
+          with exn -> record (janitor_error_of_unix exn))
+        !names;
       (match !first_error with None -> Ok () | Some e -> Error e)
+
+(* janitor_cleanup, unix arm: rename while locked so initializers
+   cannot publish at the old path, then close the lock before
+   deletion to avoid NFS silly rename. *)
+let janitor_cleanup ~temp_root =
+  janitor_cleanup_with ~temp_root
+    ~acquire_lock:(fun path ->
+      try
+        Ok
+          (match try_lock_dir path with
+          | Some fd -> Lock_acquired fd
+          | None -> Lock_unavailable)
+      with exn -> Error (janitor_error_of_unix exn))
+    ~remove_stale:(fun path fd ->
+      try
+        let name = Filename.basename path in
+        let retired =
+          temp_root ^ "/.retired-" ^ string_of_int (Unix.getpid ()) ^ "-"
+          ^ name
+        in
+        Unix.rename path retired;
+        Unix.close fd;
+        remove_tree retired;
+        Ok ()
+      with exn ->
+        (try Unix.close fd with Unix.Unix_error _ -> ());
+        Error (janitor_error_of_unix exn))
+
+(* Windows arm of try_lock_dir: the lock file is opened with
+   share_mode(0), so an owner that has merely opened .lock (not
+   yet locked it) makes the janitor's open fail with
+   ERROR_SHARING_VIOLATION; that dir is initializing and must be
+   skipped, never deleted and never an error.  A missing lock
+   file (ERROR_FILE_NOT_FOUND) likewise keeps the dir.  Any other
+   open error, and any try_lock error other than WouldBlock,
+   propagates.  [open_lock_exclusive] is the classified platform
+   seam (share_mode(0) open); the classification and the whole
+   cleanup flow above it are production logic. *)
+let windows_error_sharing_violation = 32
+let windows_error_file_not_found = 2
+
+type windows_lock_open =
+  | Windows_lock_opened of Unix.file_descr
+  | Windows_lock_open_failed of int (* raw OS error *)
+
+let janitor_cleanup_windows_with ~open_lock_exclusive ~try_lock
+    ~remove_dir_all ~temp_root =
+  janitor_cleanup_with ~temp_root
+    ~acquire_lock:(fun path ->
+      match open_lock_exclusive (path ^ "/" ^ lock_filename) with
+      | Windows_lock_open_failed code
+        when code = windows_error_sharing_violation
+             || code = windows_error_file_not_found ->
+          Ok Lock_unavailable
+      | Windows_lock_open_failed code ->
+          Error
+            {
+              janitor_message =
+                Printf.sprintf "failed to open lock file (os error %d)" code;
+              janitor_not_found = false;
+            }
+      | Windows_lock_opened fd -> (
+          match try_lock fd with
+          | Ok true -> Ok (Lock_acquired fd)
+          | Ok false ->
+              Unix.close fd;
+              Ok Lock_unavailable
+          | Error err ->
+              Unix.close fd;
+              Error err))
+    ~remove_stale:(fun path fd ->
+      (* No initializer had this lock file open, and new sessions
+         create their own directory.  Close the handle so Windows
+         can delete it, then remove_dir_all. *)
+      Unix.close fd;
+      remove_dir_all path)
+
+(* remove_dir_all as a janitor remove_stale result. *)
+let remove_dir_all_result path =
+  try
+    remove_tree path;
+    Ok ()
+  with exn -> Error (janitor_error_of_unix exn)
 
 (* prepare_aliases_in_home: $CODEX_HOME/tmp/arg0-<os>/codex-arg0*
    (0700 root), janitor first (warning on failure), .lock held for
@@ -532,9 +643,105 @@ let run_main_with_arg0_guard ~os guard ~current_exe main_fn =
       match guard with Some guard -> release_alias_guard guard | None -> ())
     (fun () -> main_fn paths)
 
-(* windows_batch_executable_path / batch alias body (windows arm of
-   prepare_aliases_in_home), transcribed for completeness. *)
+(* windows_batch_executable_path (windows arm of
+   prepare_aliases_in_home): the .bat alias must not embed the
+   absolute executable path when a relative one exists, because
+   cmd.exe reads batch files in the console code page and a
+   unicode profile path would be mangled; %~dp0 plus the path
+   relative to the alias directory is code-page independent.
+   Cross-volume (or otherwise prefix-incompatible) executables
+   have no relative form and fall back to the absolute path
+   verbatim.  This is pathdiff::diff_paths filtered to relative
+   results, with Windows prefix/component semantics. *)
+type windows_path_prefix =
+  | Windows_drive of char (* X:\ or X:/ *)
+  | Windows_unc of string * string (* \\server\share *)
+  | Windows_rooted (* \foo, current drive *)
+  | Windows_relative
+
+let windows_path_components path =
+  let len = String.length path in
+  let is_sep c = c = '\\' || c = '/' in
+  let prefix, rest =
+    if len >= 2 && is_sep path.[0] && is_sep path.[1] then
+      (* UNC: server and share are part of the prefix. *)
+      let parts =
+        String.split_on_char '\\' path
+        |> List.concat_map (String.split_on_char '/')
+        |> List.filter (fun p -> p <> "")
+      in
+      match parts with
+      | server :: share :: rest -> (Windows_unc (server, share), rest)
+      | _ -> (Windows_relative, parts)
+    else if
+      len >= 3
+      && ((path.[0] >= 'A' && path.[0] <= 'Z')
+         || (path.[0] >= 'a' && path.[0] <= 'z'))
+      && path.[1] = ':' && is_sep path.[2]
+    then
+      ( Windows_drive (Char.lowercase_ascii path.[0]),
+        String.sub path 3 (len - 3)
+        |> String.split_on_char '\\'
+        |> List.concat_map (String.split_on_char '/') )
+    else if len >= 1 && is_sep path.[0] then
+      ( Windows_rooted,
+        String.split_on_char '\\' path
+        |> List.concat_map (String.split_on_char '/') )
+    else
+      ( Windows_relative,
+        String.split_on_char '\\' path
+        |> List.concat_map (String.split_on_char '/') )
+  in
+  let normalized =
+    List.fold_left
+      (fun acc part ->
+        match part with
+        | "" | "." -> acc
+        | ".." -> (
+            match acc with
+            | [] -> if prefix = Windows_relative then [ ".." ] else []
+            | ".." :: _ -> ".." :: acc
+            | _ :: rest -> rest)
+        | _ -> part :: acc)
+      [] rest
+    |> List.rev
+  in
+  (prefix, normalized)
+
+let windows_prefix_equal a b =
+  match (a, b) with
+  | Windows_drive x, Windows_drive y -> x = y
+  | Windows_unc (s1, h1), Windows_unc (s2, h2) ->
+      String.lowercase_ascii s1 = String.lowercase_ascii s2
+      && String.lowercase_ascii h1 = String.lowercase_ascii h2
+  | Windows_rooted, Windows_rooted -> true
+  | Windows_relative, Windows_relative -> true
+  | _ -> false
+
+let windows_batch_executable_path ~executable ~alias_directory =
+  let exe_prefix, exe_parts = windows_path_components executable in
+  let alias_prefix, alias_parts = windows_path_components alias_directory in
+  if not (windows_prefix_equal exe_prefix alias_prefix) then executable
+  else
+    let rec common exe alias =
+      match (exe, alias) with
+      | e :: exe_rest, a :: alias_rest
+        when String.lowercase_ascii e = String.lowercase_ascii a ->
+          common exe_rest alias_rest
+      | _ -> (exe, alias)
+    in
+    let exe_rest, alias_rest = common exe_parts alias_parts in
+    let relative =
+      List.map (fun _ -> "..") alias_rest @ exe_rest |> String.concat "\\"
+    in
+    "%~dp0" ^ relative
+
+(* Batch alias body (windows arm of prepare_aliases_in_home). *)
 let windows_batch_alias_body ~exe =
   Printf.sprintf "@echo off\n\"%s\" %s %%*\n" exe codex_core_apply_patch_arg1
+
+let windows_batch_alias_body_for ~executable ~alias_directory =
+  windows_batch_alias_body
+    ~exe:(windows_batch_executable_path ~executable ~alias_directory)
 
 let thread_stack_size_bytes = 16 * 1024 * 1024 (* async-utils THREAD_STACK_SIZE_BYTES *)

@@ -12279,3 +12279,70 @@ cloud bootstrap too, never unrestricted.  selftest
 3,345 checks, 0 failures (dune -j 2, isolated build dir
 + TMPDIR under ~/workspace/.tmp-cache/ut12-cli).  ococ
 overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 13: platform residual (2026-12-27)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 436; remaining was 11, all registered
+platform/D-class in round 12.  Reclassification under lion
+classes: 9 of the 11 have a semantic core that runs for real
+on this host, so this round pins +9 executably in
+codex_cli_unit_platform_residual_probes (resident in
+selftest, negative neighbours pinned): arg0 windows batch
+alias 2/2 (unicode profile path reaches the executable via
+%~dp0-relative addressing with an ASCII-only batch body,
+cross-volume falls back to the absolute path verbatim),
+janitor windows arms 2/2 (removal error keeps the blocked
+helper, removes the stale dir, surfaces the error; open-lock
+sharing violation skips the initializing dir without error
+and a later cleanup removes it; access-denied errors and
+keeps, missing/would-block locks skip), pid_tracker 3/3
+remaining (list_child_pids includes a real spawned child,
+tracker collects spawned children and bash subshell
+descendants over the real /proc ppid graph, non-positive
+roots rejected, unrelated pids not collected), doctor
+windows_dev_drive 1/1 (system-volume flags carry no
+DEV_VOLUME via fixed-drive query and via
+ERROR_INVALID_PARAMETER, non-fixed drives are flags 0,
+unknown/no-root volumes are NotFound inspection errors, all
+check verdicts exact), main windows update resolution 1/1
+(relative PATH entries never resolve a cwd decoy for
+npm.cmd/pnpm.cmd/bun.exe, relative-only PATH gives the exact
+manual-update error, PATHEXT order pinned).  Cumulative
+pinned: 445 of 447; remaining 2 stay assertion-transcribed
+only.  Lion classes: A pure path/classification semantics,
+B mock-IO at the classified platform seams (share_mode(0)
+open, held-helper removal failure, DeviceIoControl outcome)
+with real filesystem fixtures, real PATH dirs and real
+spawned processes.  Blocked/D in cluster, not fake-pinned,
+needs stated: main interactive_tui_future_stays_bounded 1
+(D-class Rust future size, no OCaml counterpart), doctor
+blocked_probe_fixture 1 (ignored subprocess fixture by
+upstream design; the bounded-probe timeout case it serves is
+already pinned).  Skip count: 2 registered blocked/D, zero
+silent skips.  Native-arm residual stated, not hidden:
+cmd.exe batch execution, share_mode(0) open,
+DeviceIoControl/GetVolumePathNameW, kqueue/
+proc_listchildpids and PATHEXT batch-shim execution still
+need a Windows/macOS host to verify the platform arm itself.
+Missing production surface added: windows_batch_executable_
+path + batch body in codex_arg0, janitor cleanup core with
+windows arm classification, resolve_windows_update_command_
+from_path in codex_cli_effect_decisions, list_child_pids +
+pid_tracker (Linux /proc collector arm) in
+codex_cli_debug_sandbox_launch, codex_cli_doctor_windows_
+dev_drive (volume-flag classification + check verdicts).
+Deviations found and fixed (fail-open first):
+windows_update_path_entries accepted any PATH entry
+containing a later colon-backslash segment (e.g. a relative
+entry smuggling one) as absolute, letting a relative decoy
+reach the updater -- now drive-rooted/UNC/rooted only,
+drive-relative rejected; janitor_cleanup swallowed every
+read_dir error as Ok (upstream propagates non-NotFound) and
+followed symlinked dirs (upstream DirEntry::file_type does
+not) -- both fixed in the shared cleanup core; the batch
+alias could only embed the absolute executable path, the
+unicode-mangling shape the upstream test guards against.
+selftest 3,354 checks, 0 failures (dune -j 2, isolated build
+dir + TMPDIR under ~/workspace/.tmp-cache/ut13-cli).  ococ
+overlap: none found.  New-write share: 100%.

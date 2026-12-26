@@ -1291,11 +1291,28 @@ let run_daemon_update_action ~emit ~cli_executable source =
         Error (Unix.error_message err))
 
 (* resolve_windows_update_command_from_path: only absolute PATH
-   entries are consulted. *)
+   entries are consulted, so a project-local decoy reached
+   through a relative entry (or the cwd) can never be selected
+   for the updater.  Absolute means a drive-rooted path (X:\ or
+   X:/), a UNC path (\\server\share), or a rooted path (\foo);
+   drive-relative (X:foo) and plain relative entries are
+   rejected even when they contain a later colon-backslash segment.  A
+   leading "/" entry is the POSIX-shaped absolute form the
+   integrator passes on unix hosts. *)
+let windows_path_is_absolute path =
+  let len = String.length path in
+  let is_sep c = c = '\\' || c = '/' in
+  if len >= 2 && is_sep path.[0] && is_sep path.[1] then true
+  else if
+    len >= 3
+    && ((path.[0] >= 'A' && path.[0] <= 'Z')
+       || (path.[0] >= 'a' && path.[0] <= 'z'))
+    && path.[1] = ':' && is_sep path.[2]
+  then true
+  else len >= 1 && is_sep path.[0]
+
 let windows_update_path_entries path_env =
-  List.filter
-    (fun p -> starts_with ~prefix:"/" p || contains ~needle:":\\" p)
-    (String.split_on_char ';' path_env)
+  List.filter windows_path_is_absolute (String.split_on_char ';' path_env)
 
 let windows_update_no_absolute_path_message command =
   Printf.sprintf
@@ -1307,6 +1324,50 @@ let windows_update_not_found_message command =
   Printf.sprintf "could not find update command `%s` on PATH" command
 
 let windows_update_path_not_set_message = "PATH is not set"
+
+(* which_in_global over the absolute entries only: first entry
+   containing the command wins; a command without an extension
+   is tried with each PATHEXT extension in order.  No absolute
+   entries at all is the manual-update error; absolute entries
+   without the command is the not-found error. *)
+let windows_default_pathext = [ ".COM"; ".EXE"; ".BAT"; ".CMD" ]
+
+let resolve_windows_update_command_from_path ?(pathext = windows_default_pathext)
+    ~command ~path_env () =
+  let entries = windows_update_path_entries path_env in
+  if entries = [] then Error (windows_update_no_absolute_path_message command)
+  else
+    let has_extension =
+      match String.rindex_opt command '.' with
+      | Some i -> i > 0
+      | None -> false
+    in
+    let candidates =
+      if has_extension then [ command ]
+      else List.map (fun ext -> command ^ ext) pathext
+    in
+    let join entry name =
+      let sep =
+        if contains ~needle:"\\" entry then "\\" else "/"
+      in
+      if entry = "" then name
+      else if entry.[String.length entry - 1] = '\\'
+              || entry.[String.length entry - 1] = '/'
+      then entry ^ name
+      else entry ^ sep ^ name
+    in
+    let rec search = function
+      | [] -> Error (windows_update_not_found_message command)
+      | entry :: rest -> (
+          match
+            List.find_opt
+              (fun name -> Sys.file_exists (join entry name))
+              candidates
+          with
+          | Some name -> Ok (join entry name)
+          | None -> search rest)
+    in
+    search entries
 
 (* run_update_command *)
 type update_command_plan =

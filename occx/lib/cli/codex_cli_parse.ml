@@ -60,6 +60,7 @@ module Exec_jsonl_collector = Codex_cli_exec_jsonl_collector
 module Doctor_residual_checks = Codex_cli_doctor_residual_checks
 module Debug_sandbox_config = Codex_cli_debug_sandbox_config
 module Managed_network = Codex_cli_managed_network
+module Doctor_windows_dev_drive = Codex_cli_doctor_windows_dev_drive
 module Scan_registry_probe_bodies =
   Codex_cli_scan_registry_probe_bodies
 module Residual_semantics = Codex_cli_residual_semantics

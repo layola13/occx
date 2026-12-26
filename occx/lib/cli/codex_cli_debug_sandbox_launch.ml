@@ -608,9 +608,7 @@ let launch_strict_config = false
 
 
 (* debug_sandbox/pid_tracker.rs pid_is_alive: kill(pid, 0);
-   EPERM still means alive, pid <= 0 never is.  The kqueue /
-   proc_listchildpids tracker itself is macOS-only upstream
-   (cfg target_os = "macos" on its tests). *)
+   EPERM still means alive, pid <= 0 never is. *)
 let pid_is_alive pid =
   if pid <= 0 then false
   else
@@ -619,3 +617,159 @@ let pid_is_alive pid =
       true
     with Unix.Unix_error (Unix.EPERM, _, _) -> true
     | Unix.Unix_error _ -> false
+
+(* pid_tracker.rs list_child_pids / PidTracker: collect the
+   recursive descendants of a root pid, including short-lived
+   children and subshell descendants, until stop.  Upstream's
+   arm is macOS kqueue NOTE_FORK + proc_listchildpids; this is
+   the Linux arm of the same semantics over /proc: a collector
+   process polls the ppid graph (5 ms, far below the shortest
+   tracked lifetime in the upstream tests) and accumulates every
+   pid ever seen under the root, so exited children stay in the
+   result exactly as the kqueue seen-set keeps them.  A
+   non-positive root has no tracker; a collector that cannot
+   start degrades to the root alone, mirroring upstream's
+   kqueue-failure fallback (seen = {root}). *)
+let proc_parent_pid pid =
+  try
+    let ic = open_in (Printf.sprintf "/proc/%d/stat" pid) in
+    let line = input_line ic in
+    close_in ic;
+    (* comm is parenthesized and may contain spaces/parens; the
+       fields after the last ')' are state, ppid, ... *)
+    match String.rindex_opt line ')' with
+    | None -> None
+    | Some close_paren ->
+        let rest =
+          String.sub line (close_paren + 2)
+            (String.length line - close_paren - 2)
+        in
+        (match String.split_on_char ' ' rest with
+        | _state :: ppid :: _ -> int_of_string_opt ppid
+        | _ -> None)
+  with Sys_error _ | End_of_file -> None
+
+let list_child_pids parent =
+  if parent <= 0 then []
+  else
+    match Sys.readdir "/proc" with
+    | exception Sys_error _ -> []
+    | entries ->
+        Array.fold_left
+          (fun acc name ->
+            match int_of_string_opt name with
+            | Some pid when proc_parent_pid pid = Some parent -> pid :: acc
+            | _ -> acc)
+          [] entries
+        |> List.sort compare
+
+let collect_descendants root =
+  let seen = Hashtbl.create 64 in
+  let rec visit pid =
+    if pid > 0 && not (Hashtbl.mem seen pid) then (
+      Hashtbl.add seen pid ();
+      List.iter visit (list_child_pids pid))
+  in
+  visit root;
+  seen
+
+type pid_tracker = {
+  tracker_root : int;
+  tracker_collector : int option; (* collector pid *)
+  tracker_stop_write : Unix.file_descr option;
+  tracker_result_read : Unix.file_descr option;
+}
+
+let pid_tracker_new root_pid =
+  if root_pid <= 0 then None
+  else
+    try
+      let stop_read, stop_write = Unix.pipe () in
+      let result_read, result_write = Unix.pipe () in
+      match Unix.fork () with
+      | 0 ->
+          (* Collector: never return into the caller. *)
+          (try
+             Unix.close stop_write;
+             Unix.close result_read;
+             Unix.set_nonblock stop_read;
+             let seen = Hashtbl.create 64 in
+             let buffer = Bytes.create 1 in
+             let rec loop () =
+               Hashtbl.iter (fun pid () -> Hashtbl.replace seen pid ())
+                 (collect_descendants root_pid);
+               let stop =
+                 try Unix.read stop_read buffer 0 1 > 0
+                 with Unix.Unix_error (Unix.EAGAIN, _, _) -> false
+               in
+               if stop || Unix.getppid () = 1 then (
+                 Hashtbl.iter (fun pid () -> Hashtbl.replace seen pid ())
+                   (collect_descendants root_pid);
+                 let text =
+                   Hashtbl.fold (fun pid () acc -> pid :: acc) seen []
+                   |> List.sort compare
+                   |> List.map string_of_int |> String.concat ","
+                 in
+                 let bytes = Bytes.of_string text in
+                 let rec write_all offset =
+                   if offset < Bytes.length bytes then
+                     write_all
+                       (offset
+                       + Unix.write result_write bytes offset
+                           (Bytes.length bytes - offset))
+                 in
+                 write_all 0)
+               else (
+                 Unix.sleepf 0.005;
+                 loop ())
+             in
+             loop ()
+           with _ -> ());
+          Unix._exit 0
+      | collector ->
+          Unix.close stop_read;
+          Unix.close result_write;
+          Some
+            {
+              tracker_root = root_pid;
+              tracker_collector = Some collector;
+              tracker_stop_write = Some stop_write;
+              tracker_result_read = Some result_read;
+            }
+    with Unix.Unix_error _ ->
+      Some
+        {
+          tracker_root = root_pid;
+          tracker_collector = None;
+          tracker_stop_write = None;
+          tracker_result_read = None;
+        }
+
+let pid_tracker_stop tracker =
+  match
+    (tracker.tracker_collector, tracker.tracker_stop_write,
+     tracker.tracker_result_read)
+  with
+  | Some collector, Some stop_write, Some result_read ->
+      (try ignore (Unix.write stop_write (Bytes.of_string "x") 0 1)
+       with Unix.Unix_error _ -> ());
+      Unix.close stop_write;
+      let buffer = Buffer.create 256 in
+      let chunk = Bytes.create 4096 in
+      (try
+         while true do
+           let n = Unix.read result_read chunk 0 (Bytes.length chunk) in
+           if n = 0 then raise End_of_file;
+           Buffer.add_subbytes buffer chunk 0 n
+         done
+       with End_of_file | Unix.Unix_error _ -> ());
+      Unix.close result_read;
+      (try ignore (Unix.waitpid [] collector)
+       with Unix.Unix_error _ -> ());
+      let seen =
+        Buffer.contents buffer |> String.split_on_char ','
+        |> List.filter_map int_of_string_opt
+      in
+      if List.mem tracker.tracker_root seen then seen
+      else tracker.tracker_root :: seen
+  | _ -> [ tracker.tracker_root ]

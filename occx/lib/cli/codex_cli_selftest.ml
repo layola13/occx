@@ -3726,5 +3726,8 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit managed network probe: " ^ name) ok)
     (Codex_cli_unit_managed_network_probes.probes ());
+  List.iter
+    (fun (name, ok) -> check ("unit platform residual probe: " ^ name) ok)
+    (Codex_cli_unit_platform_residual_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
