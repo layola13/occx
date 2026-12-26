@@ -22774,6 +22774,249 @@ let () =
          | Ok _ -> false))
 
 
+
+module Body77 =
+  Codex_tools.Codex_body_let_explicit_disambiguation_semantics
+module Body77_core =
+  Codex_tools
+  .Codex_core_body_let_explicit_disambiguation_semantics
+module Body77_mcp =
+  Codex_tools
+  .Codex_mcp_body_let_explicit_disambiguation_semantics
+module Body77_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_let_explicit_disambiguation_semantics
+module Body77_tools =
+  Codex_tools
+  .Codex_tools_body_let_explicit_disambiguation_semantics
+
+let body77_all =
+  Body77_core.all_occurrences @ Body77_mcp.all_occurrences
+  @ Body77_rmcp.all_occurrences @ Body77_tools.all_occurrences
+
+let () =
+  check "body77 explicit disambiguation let bodied total 442"
+    (Body77_core.bodied_occurrences + Body77_mcp.bodied_occurrences
+     + Body77_rmcp.bodied_occurrences
+     + Body77_tools.bodied_occurrences = 442
+     && List.length body77_all = 442
+     && List.length Body77_core.all_occurrences = 105
+     && List.length Body77_mcp.all_occurrences = 111
+     && List.length Body77_rmcp.all_occurrences = 114
+     && List.length Body77_tools.all_occurrences = 112
+     && Body77.count_pattern_kind_agree body77_all = 442
+     && Body77.count_explicit_disambiguation body77_all = 442
+     && Body77.count_mutable body77_all = 71);
+  check "body77 family pattern context terminator totals"
+    (Body77.count_family_kind "arc-clone" body77_all = 257
+     && Body77.count_family_kind "turbofish" body77_all = 185
+     && Body77.count_family_kind "" body77_all = 0
+     && Body77.count_pattern_kind "ident" body77_all = 360
+     && Body77.count_pattern_kind "mut-ident" body77_all = 71
+     && Body77.count_pattern_kind "tuple" body77_all = 11
+     && Body77.count_context "after-semicolon" body77_all = 306
+     && Body77.count_context "block-head" body77_all = 108
+     && Body77.count_context "after-close-brace" body77_all = 28
+     && Body77.count_terminator "semicolon" body77_all = 442);
+  check "body77 clone shape totals"
+    (Body77.count_arc_clone body77_all = 257
+     && Body77.count_clone_argument_is_ref body77_all = 229
+     && Body77.count_leaf_name "clone" body77_all = 257
+     && Body77.count_path_segments 2 body77_all = 253
+     && Body77.count_path_segments 4 body77_all = 4
+     && Body77.count_argument_count 1 body77_all = 257);
+  check "body77 turbofish shape totals"
+    (Body77.count_turbofish_count 1 body77_all = 185
+     && Body77.count_turbofish_count 0 body77_all = 257
+     && Body77.count_turbofish_leaf "collect" body77_all = 123
+     && Body77.count_turbofish_leaf "IntoTransport" body77_all = 12
+     && Body77.count_turbofish_leaf "channel" body77_all = 8
+     && Body77.count_turbofish_leaf "HashMap" body77_all = 7
+     && Body77.count_turbofish_leaf "BTreeMap" body77_all = 6);
+  check "body77 scan totals"
+    (Body77.count_test_source body77_all = 252
+     && Body77.count_single_line body77_all = 322
+     && Body77.count_binding_name "recorded" body77_all = 14
+     && Body77.count_binding_name "session" body77_all = 13
+     && Body77.count_binding_name "inner" body77_all = 12
+     && Body77.count_binding_name "server" body77_all = 12
+     && Body77.count_closure_argument body77_all = 98
+     && List.fold_left
+          (fun acc o -> acc + Body77.question_count o)
+          0 body77_all
+        = 20
+     && List.fold_left
+          (fun acc o -> acc + Body77.await_count o)
+          0 body77_all
+        = 3);
+  check "body77 network approval clone semantics"
+    (match
+       Body77.find ~source:"core/src/tools/network_approval.rs"
+         ~line:1176 Body77_core.all_occurrences
+     with
+     | Some occ ->
+         Body77.pattern_kind occ = "ident"
+         && Body77.binding_name occ = "network_approval"
+         && Body77.family_kind occ = "arc-clone"
+         && Body77.callee_path occ = "Arc::clone"
+         && Body77.clone_argument_is_ref occ
+         && not (Body77.is_test_source occ)
+         && Body77.run ~check:Body77.is_explicit_disambiguation occ
+     | None -> false);
+  check "body77 execution gate clone semantics"
+    (match
+       Body77.find ~source:"core/src/tools/parallel.rs" ~line:916
+         Body77_core.all_occurrences
+     with
+     | Some occ ->
+         Body77.binding_name occ = "execution_gate"
+         && Body77.family_kind occ = "arc-clone"
+         && Body77.clone_argument_is_ref occ
+     | None -> false);
+  check "body77 environment sandboxes turbofish semantics"
+    (match
+       Body77.find ~source:"codex-mcp/src/mcp/mod.rs" ~line:247
+         Body77_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body77.binding_name occ = "environment_sandboxes"
+         && Body77.family_kind occ = "turbofish"
+         && Body77.turbofish_leaf occ = "collect"
+         && Body77.turbofish_count occ = 1
+         && not (Body77.is_arc_clone occ)
+     | None -> false);
+  check "body77 pinned credential store clone semantics"
+    (match
+       Body77.find ~source:"rmcp-client/src/rmcp_client.rs"
+         ~line:1831 Body77_rmcp.all_occurrences
+     with
+     | Some occ ->
+         Body77.binding_name occ = "pinned_credential_store"
+         && Body77.family_kind occ = "arc-clone"
+         && not (Body77.clone_argument_is_ref occ)
+     | None -> false);
+  check "body77 span totals"
+    (List.fold_left (fun acc o -> acc + Body77.span_lines o) 0 body77_all
+     = 1474
+     && List.fold_left
+          (fun acc o -> max acc (Body77.span_lines o))
+          0 body77_all
+        = 156);
+  (* Negative probes: the explicit-disambiguation
+     shape must actually constrain -- a discard, type-
+     ascribed or constructor pattern, a method-tail
+     [value.clone()], a bare [clone(value)], a non-
+     [Arc] [::clone] path, a multi-argument
+     [Arc::clone], a nested-only turbofish, a form
+     merely mentioned in a string, an [if let] head
+     and a let-else form are not this family; the
+     [Arc::clone] by-reference and by-value shapes,
+     the [std::sync::Arc::clone] path, the [mut] and
+     tuple turbofish shapes are.  A forbidden shape
+     slipping through as a value is the fail-open
+     this probe guards. *)
+  check "body77 negative probe shape rejected"
+    (let probe pattern_kind text =
+       { Body77.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body77.is_explicit_disambiguation
+          (probe "discard" "let _ = Arc::clone(&session);"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "typed"
+                "let x: Vec<u8> = items.collect::<Vec<_>>();"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "ctor" "let Some(x) = Arc::clone(&session);"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "ident" "let x = session.clone();"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "ident" "let x = clone(session);"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "ident" "let x = Rc::clone(&session);"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "ident" "let x = Arc::clone(&a, &b);"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "ident"
+                "let f = move || { items.collect::<Vec<_>>() };"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "ident"
+                "let x = \"Arc::clone(&session)\";"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "ident"
+                "let x = \"collect::<Vec<_>>()\";"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "ident"
+                "if let x = Arc::clone(&session) { }"))
+     && not
+          (Body77.is_explicit_disambiguation
+             (probe "tuple"
+                "let (tx, rx) = mpsc::channel::<u8>(2) else { return; };"))
+     && Body77.is_explicit_disambiguation
+          (probe "ident" "let gate = Arc::clone(&gate);")
+     && Body77.is_explicit_disambiguation
+          (probe "ident"
+             "let store = Arc::clone(pinned_store);")
+     && Body77.is_explicit_disambiguation
+          (probe "ident"
+             "let started = std::sync::Arc::clone(&started);")
+     && Body77.is_explicit_disambiguation
+          (probe "mut-ident"
+             "let mut items = iter.collect::<Vec<_>>();")
+     && Body77.is_explicit_disambiguation
+          (probe "tuple"
+             "let (tx, rx) = mpsc::channel::<u8>(2);")
+     && Body77.family_kind
+          (probe "tuple"
+             "let (tx, rx) = mpsc::channel::<u8>(2);")
+        = "turbofish"
+     && Body77.turbofish_leaf
+          (probe "mut-ident"
+             "let mut items = iter.collect::<Vec<_>>();")
+        = "collect");
+  check "body77 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body77 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body77-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

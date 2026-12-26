@@ -3,7 +3,8 @@
 Equivalent-deduction recensus (2026-12-26, user
 decision): old occurrence series sealed unchanged
 (64,250 total; 40,974 remaining after round 74,
-40,521 after round 75, 40,065 after round 76); new
+40,521 after round 75, 40,065 after round 76,
+39,623 after round 77); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -11,6 +12,192 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 77 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-76 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens and let families through the remaining
+path-call bindings of round 76, 40,065 remaining);
+this round bodies the next coherent family at the
+registered round size, the explicit-disambiguation
+let bindings rounds 75-76 expressly deferred --
+[let x = Arc::clone(&value);] reference-count
+construction (257, the [::clone] leaf excluded
+from both path-call rounds) and let bindings whose
+initializer carries a top-level turbofish
+[::<...>] explicit type argument (185, the
+turbofish path calls likewise excluded), 442
+occurrences.  Both forms spell out what inference
+or method resolution would otherwise leave
+implicit: [Arc::clone] names the reference-count
+construction instead of a deep [Clone] of the
+pointee, and a turbofish names the type a generic
+callee produces instead of letting the binding
+context infer it.  Neither form decides anything
+by itself: the clone shares exactly the allocation
+it was given and the turbofish only fixes the type
+of the value the callee already produced, so an
+absent session, gate, credential or sandbox entry
+is never defaulted into existence by the binding.
+Masked census as in round 30 (string/comment/
+char-literal masked for detection, original text
+kept for verbatim excerpts; 636 files, reproducing
+round 30's [let] 21,822, [if let] 1,036,
+[while let] 56 and [let mut] 2,851 exactly as
+census checks); if-let / while-let / let-chain
+heads excluded from this family as in earlier
+rounds, and a discard, type-ascribed or
+constructor pattern, a method-tail [value.clone()]
+(round 51), a bare [clone(value)], a non-[Arc]
+[::clone] path (none occurs), a turbofish nested
+only inside a closure, async block or argument
+list (25 further statement bindings, left to the
+closure/async families), a string merely
+mentioning either form and a let-else form are not
+this family.  The [Arc::clone] form occurs 257
+times as a statement binding and the top-level-
+turbofish form 185 times; none was already bodied
+in rounds 40-76 under another partition (checked
+by source and line against every earlier let
+registry), so this round bodies all 442 and no
+occurrence is deducted twice.  Patterns: plain
+identifier 360 (all 257 clones, 103 turbofish),
+[mut] identifier 71 and tuple 11 (turbofish only).
+Clone paths: [Arc::clone] 253,
+[std::sync::Arc::clone] 4; clone argument by
+reference 229, by value 28.  Turbofish leaves led
+by [collect] 123, [IntoTransport] 12, [channel] 8,
+[HashMap] 7, [BTreeMap] 6; exactly one top-level
+turbofish per turbofish binding.  Bound names led
+by [recorded] 14, [session] 13, [inner] 12,
+[server] 12.  Test-file 252, production-file 190;
+16 of 18 crates carry any: rmcp-client 114,
+codex-mcp 111, core/tools 81, code-mode-host 32,
+core/unified_exec 24, code-mode 15, git-utils 15,
+shell-command 15, code-mode-runtime 14, ext/goal
+5, tools 5, code-mode-protocol 3, file-watcher 3,
+execpolicy 2, file-search 2,
+exec-server-protocol 1 (apply-patch and
+file-system none).  Contexts: after [;] 306, block
+head after [{] 108, after [}] 28.  Terminator [;]
+throughout; 322 single-line, spans total 1,474
+lines, longest 156.  This round bodies all 442
+semantic 1:1 (source, line, end_line,
+pattern_kind, context, terminator, binding text
+verbatim with whitespace outside string literals
+collapsed and comments dropped, since collapsing
+would let a line comment swallow the following
+code; shared core
+codex_body_let_explicit_disambiguation_
+semantics.ml derives [pattern] / [binding_name] /
+[initializer_text], [pattern_kind] (agreeing with
+every registry field), [callee_path] / [leaf_name]
+/ [path_segments] / [argument_count] for an exact
+path call, [is_arc_clone] /
+[clone_argument_is_ref] /
+[has_top_level_turbofish] / [turbofish_count] /
+[turbofish_leaf] / [family_kind] /
+[is_explicit_disambiguation] / [question_count] /
+[await_count] / [has_closure_argument] on the
+bodied text, with string literals (raw strings
+included) masked before any bracket or turbofish
+scan so a parenthesis, comma or [::<] inside a
+string cannot move a boundary; host effects via
+run's check callback):
+
+- codex_core_body_let_explicit_disambiguation_
+  semantics.ml: core 105 (core/tools 81,
+  core/unified_exec 24).
+
+- codex_mcp_body_let_explicit_disambiguation_
+  semantics.ml: codex-mcp 111.
+
+- codex_rmcp_client_body_let_explicit_
+  disambiguation_semantics.ml: rmcp-client 114.
+
+- codex_tools_body_let_explicit_disambiguation_
+  semantics.ml: remaining crates 112
+  (code-mode-host 32, code-mode 15, git-utils 15,
+  shell-command 15, code-mode-runtime 14,
+  ext/goal 5, tools 5, code-mode-protocol 3,
+  file-watcher 3, execpolicy 2, file-search 2,
+  exec-server-protocol 1).
+
+Recount after this round: remaining explicit-
+disambiguation let bindings absent 0 of 442; body
+primary-lens remaining 39,623 of 64,250
+registered by lens (let 2,470, macro 11,181, if
+4,867, match 1,502, for-loop 1,233, while 117,
+loop 101, return 0, break 0, continue 0, [?]
+5,795, [.await] 6,995, async block 302, closure
+approx 5,012, unsafe block 48), plus the
+secondary expression lenses and the unpartitioned
+expression-statement layer from round 30.
+Equivalent-deduction caliber, synced not
+re-censused: of the 442 heads, 81 already lay
+inside earlier bodied spans and were already
+deducted there, so the true residual falls by at
+least the other 361 heads, from about 18,860 to
+at most about 18,499 before counting inner
+occurrences newly inside these spans (the bodied
+texts carry let 45 beyond the heads, macro 30,
+[if] 32, [match] 15, [?] 20, [.await] 3, [async]
+1, [return] 19, part already bodied or
+step-deducted; 11 of the inner lets were not yet
+bodied); true residual therefore about 18,460,
+with the assert 30-60 and closure 168
+uncertainties still visible, never allocated
+away.  Note the macro remainder still contains
+the assert-family occurrences already bodied as
+test assertion steps in earlier rounds, not
+subtracted in the old caliber; likewise the inner
+occurrences inside these 442 binding texts stay
+in their own lens remainders there.  Sampled
+decisions (network-approval handle
+[network_approval = Arc::clone(&network_approval)]
+in core/src/tools/network_approval.rs, sharing
+the one approval state, never a fresh unapproved
+or pre-approved copy; execution gate
+[execution_gate =
+Arc::clone(&runtime.parallel_execution)] in
+core/src/tools/parallel.rs, sharing the one
+parallel-execution gate so cloned handles cannot
+bypass its limit; pinned credential store
+[pinned_credential_store =
+Arc::clone(pinned_credential_store)] in
+rmcp-client/src/rmcp_client.rs, sharing the
+pinned store, never an unpinned fallback;
+environment sandboxes [collect::<HashMap<_, _>>()]
+in codex-mcp/src/mcp/mod.rs, collecting exactly
+the sandboxes given; absent-config clone
+[Arc::clone(current.config.as_ref().ok_or_else(
+..)?)] in codex-mcp/src/runtime/status.rs binding
+nothing when the config is absent) match the
+bodied texts and fail closed; no production
+deviation found this round.  Negative probes
+added: a discard, type-ascribed or constructor
+pattern, a method-tail [value.clone()], a bare
+[clone(value)], a non-[Arc] [::clone] path, a
+multi-argument [Arc::clone], a nested-only
+turbofish, a string merely mentioning either
+form, an [if let] head and a let-else form are
+rejected by [is_explicit_disambiguation], the
+[Arc::clone] by-reference and by-value shapes,
+the [std::sync::Arc::clone] path and the [mut]
+and tuple turbofish shapes are accepted, the
+production [policy_check] binds [Forbidden] for
+[rm -rf /some/important/folder] even under an
+allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error before
+the name is bound (sandbox/approval standing
+probes, resident in selftest).  ococ overlap:
+OCaml has no Rust [Arc::clone] / turbofish
+disambiguation surface to reuse; registered only,
+no replacement.  Selftest +13 checks added (2,018
+total).
 
 Completeness deepening round 76 (2026-12-26, tools
 line): body-level surface opened in round 30
