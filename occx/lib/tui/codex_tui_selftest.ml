@@ -5144,6 +5144,9 @@ let () =
   check "app event occurrence view routing composer submission surface"
     Codex_app_event_occurrence_view_routing_to_composer_submission_surface
     .app_event_view_routing_composer_submission_pin;
+  check "app event occurrence composer submission worktree browser surface"
+    Codex_app_event_occurrence_composer_submission_to_worktree_browser_surface
+    .app_event_composer_submission_worktree_browser_pin;
   check "app event occurrence census registry pins"
     Codex_app_event_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

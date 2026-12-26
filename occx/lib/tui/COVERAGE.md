@@ -8610,3 +8610,52 @@ untouched.  selftest +1 check (app event occurrence
 view routing composer submission surface; 634 checks
 ok).  ococ overlap registered only; no replacement.
 Only occx/lib/tui/ files changed; not pushed.
+
+### AppEvent occurrence round five, census closed (tui line, 2026-12-26)
+
+Completeness deepening round seventy-three.  Final chunk
+of the AppEvent occurrence census opened round sixty-nine
+(denominator 3,599 occurrences in 393 files across all
+391 variants, path-component order): occurrences
+2,801..3,599 embodied (src/chatwidget/tests/
+composer_submission.rs:942 AppEvent::SubmitThreadOp ..
+src/worktree_browser.rs:114
+AppEvent::ManagedWorktreesLoaded; struct-payload 445,
+tuple-payload 236, unit/reference 118; InsertHistoryCell
+84, RefreshThreadUsage 52, CodexOp 31) across 91 files
+in codex_app_event_occurrence_composer_submission_to_
+worktree_browser_surface (957 lines), each entry carrying
+source, line, variant, payload-form head character and
+trimmed source line.  Census registry pins updated:
+embodied 3,599 (393 files), residual 0 of 3,599; every
+one of the 391 variant heads exhausted; the AppEvent
+occurrence census sequence is closed and kept separate
+from the cleared inline-test, attribute and key-code
+sequences; no cross-track sums.  Any later census opens
+as a new caliber with its own sequence, not as residual
+of this one.
+
+Production deviations fixed in
+Codex_empty_goal_realtime_recourse_status_cd_surface
+against chatwidget/safety_recourse/metadata.rs:
+valid_text (lines 188-191) trimmed with OCaml String.trim
+(ASCII whitespace only) and bounded byte length where
+upstream uses Rust str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace) and
+chars().count(), so an NBSP-only label/prompt passed and
+an 80-char multibyte label was rejected; prompt
+uniqueness trimmed ASCII-only; the offered gate keyed
+labels by ASCII trim/lowercase where upstream uses
+trim().to_lowercase() (now Codex_nucleo_fold.fold_string
+after Unicode trim), trimmed the prompt ASCII-only
+before the 1,000-byte bound and !// prefix tests (an
+NBSP-prefixed "!ls" was offered), and its control test
+missed C1 controls (U+0080..U+009F, char::is_control)
+and the U+2028/U+2029 separators upstream rejects
+explicitly (lines 163-166).  Negative probes pin each.
+Working spinner, approval overlay and bottom-pane
+semantics untouched.  selftest +1 check (app event
+occurrence composer submission worktree browser surface;
+635 checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.

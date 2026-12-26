@@ -165,9 +165,23 @@ type recourse = {
   rc_suggestions : (string * string) list;
 }
 
+(* Upstream valid_text (metadata.rs lines 188-191):
+   Rust str::trim is Unicode White_Space, not OCaml
+   String.trim (ASCII only), and the bound is
+   chars().count(), not byte length. *)
+let trim = Codex_markdown_table_render.trim_whitespace
+
+let char_count text =
+  let count = ref 0 in
+  String.iter
+    (fun c ->
+      if Char.code c land 0xc0 <> 0x80 then incr count)
+    text;
+  !count
+
 let valid_text value ~max_chars =
-  let trimmed = String.trim value in
-  trimmed <> "" && String.length trimmed <= max_chars
+  let trimmed = trim value in
+  trimmed <> "" && char_count trimmed <= max_chars
 
 (* Without safety_recourse, only a schema-1 loading
    safety_block parses, with no recourse attached. *)
@@ -253,16 +267,43 @@ let recourse_concern_help = function
 let recourse_suggestion_hard_valid ~label ~prompt ~seen_prompts =
   valid_text label ~max_chars:80
   && valid_text prompt ~max_chars:2_000
-  && not (List.mem (String.trim prompt) seen_prompts)
+  && not (List.mem (trim prompt) seen_prompts)
+
+(* Upstream label gate (metadata.rs lines 163-166):
+   label.contains(char::is_control) is the Cc category
+   (U+0000..U+001F and U+007F..U+009F), plus explicit
+   U+2028/U+2029; label_key is trim().to_lowercase()
+   (Unicode), prompt is trim()ed before the byte bound
+   and prefix tests. *)
+let label_has_control_or_separator label =
+  let len = String.length label in
+  let rec go i =
+    if i >= len then false
+    else
+      let c = Char.code label.[i] in
+      if c < 0x20 || c = 0x7f then true
+      else if
+        c = 0xc2 && i + 1 < len
+        && Char.code label.[i + 1] >= 0x80
+        && Char.code label.[i + 1] <= 0x9f
+      then true
+      else if
+        c = 0xe2 && i + 2 < len
+        && Char.code label.[i + 1] = 0x80
+        && (Char.code label.[i + 2] = 0xa8
+            || Char.code label.[i + 2] = 0xa9)
+      then true
+      else go (i + 1)
+  in
+  go 0
 
 let recourse_suggestion_offered ~domain ~label ~prompt
     ~label_count ~is_reply_form ~has_tool_mention =
-  let label_key = String.lowercase_ascii (String.trim label) in
-  let prompt = String.trim prompt in
-  (not
-     (String.exists
-        (fun c -> c < ' ' || c = '\x7f')
-        label))
+  let label_key =
+    Codex_nucleo_fold.fold_string (trim label)
+  in
+  let prompt = trim prompt in
+  (not (label_has_control_or_separator label))
   && String.length prompt <= 1_000
   && not (String.starts_with ~prefix:"!" prompt)
   && not (String.starts_with ~prefix:"/" prompt)
