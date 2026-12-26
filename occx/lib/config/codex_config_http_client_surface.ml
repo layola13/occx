@@ -1581,3 +1581,46 @@ let request_try_clone request =
   if request.br_body = None || request.br_body_replayable then Some request
   else None
 
+
+(* ---------- client.rs trace_headers ---------- *)
+
+(* W3C TraceContext propagation of the current span:
+   traceparent 00-<32 hex trace id>-<16 hex span id>-<flags>,
+   plus tracestate when present.  An invalid span context
+   (zero or malformed ids) injects nothing, matching the
+   propagator skipping an invalid context. *)
+let is_hex_id length text =
+  String.length text = length
+  && String.for_all
+       (fun c ->
+         (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+         || (c >= 'A' && c <= 'F'))
+       text
+  && String.exists (fun c -> c <> '0') text
+
+let trace_headers_of_span_context ~trace_id ~span_id ~sampled
+    ~tracestate =
+  if not (is_hex_id 32 trace_id && is_hex_id 16 span_id) then []
+  else
+    let traceparent =
+      Printf.sprintf "00-%s-%s-%s"
+        (String.lowercase_ascii trace_id)
+        (String.lowercase_ascii span_id)
+        (if sampled then "01" else "00")
+    in
+    ("traceparent", traceparent)
+    ::
+    (match tracestate with
+     | Some state when state <> "" -> [ ("tracestate", state) ]
+     | _ -> [])
+
+let parse_traceparent value =
+  match String.split_on_char '-' value with
+  | [ "00"; trace_id; span_id; flags ]
+    when is_hex_id 32 trace_id && is_hex_id 16 span_id
+         && String.length flags = 2 ->
+      Some
+        ( String.lowercase_ascii trace_id,
+          String.lowercase_ascii span_id,
+          flags = "01" )
+  | _ -> None

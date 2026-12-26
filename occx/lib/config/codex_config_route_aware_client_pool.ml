@@ -274,17 +274,51 @@ let pool_check_socket_identity pool identity =
     pool.rp_socket_identity <- identity
   end
 
-let pool_remember_rustls pool origin route =
-  if not (List.mem route pool.rp_rustls_routes) then
-    pool.rp_rustls_routes <- pool.rp_rustls_routes @ [ route ];
-  if not (List.mem (origin, route) pool.rp_rustls_origins) then
-    pool.rp_rustls_origins <- pool.rp_rustls_origins @ [ (origin, route) ]
+(* RustlsClientCache::remember: https destinations only,
+   keyed by (lowercased host, port_or_known_default,
+   route) -- the origin text carries exactly that.  A
+   duplicate remember is a no-op (the first route client
+   is kept); a 17th destination evicts one existing
+   destination (HashSet order upstream, oldest here) and
+   drops its route client when no destination uses it. *)
+let pool_remember_rustls pool url route =
+  match parse_url_facts url with
+  | Some facts when facts.uf_scheme = "https" && facts.uf_host <> None ->
+      let destination = (url_origin facts, route) in
+      if not (List.mem destination pool.rp_rustls_origins) then begin
+        (if
+           List.length pool.rp_rustls_origins
+           >= Eff.max_cached_rustls_destinations
+         then
+           match pool.rp_rustls_origins with
+           | (evicted_origin, evicted_route) :: rest ->
+               pool.rp_rustls_origins <- rest;
+               if
+                 not
+                   (List.exists
+                      (fun (_origin, r) -> r = evicted_route)
+                      rest)
+               then
+                 pool.rp_rustls_routes <-
+                   List.filter
+                     (fun r -> r <> evicted_route)
+                     pool.rp_rustls_routes;
+               ignore evicted_origin
+           | [] -> ());
+        if not (List.mem route pool.rp_rustls_routes) then
+          pool.rp_rustls_routes <- pool.rp_rustls_routes @ [ route ];
+        pool.rp_rustls_origins <- pool.rp_rustls_origins @ [ destination ]
+      end
+  | _ -> ()
 
 let pool_requires_rustls pool url route =
   match parse_url_facts url with
-  | Some facts ->
+  | Some facts when facts.uf_scheme = "https" ->
       List.mem (url_origin facts, route) pool.rp_rustls_origins
-  | None -> false
+  | _ -> false
+
+let pool_rustls_client_for_route pool route =
+  List.mem route pool.rp_rustls_routes
 
 (* client_for_url_with_resolver decision order over injected
    resolve/build facts:
@@ -344,11 +378,14 @@ type hop_error_fact = {
   hf_status : int option;
 }
 
+(* The chain is the error source chain: (Display,
+   raw_os_error) per source, as the downcast walk sees. *)
 type hop_outcome =
   | Hop_response of int * header_map (* status, headers *)
-  | Hop_error of route_request_error * string list * hop_error_fact
+  | Hop_error of
+      route_request_error * (string * int option) list * hop_error_fact
   | Hop_connect_error of
-      route_request_error * string list * hop_error_fact
+      route_request_error * (string * int option) list * hop_error_fact
 
 (* Request diagnostics (client.rs TransportClient): in manual
    redirect mode only the final outcome is logged, against
@@ -551,7 +588,7 @@ let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
                                match outcome with
                                | Hop_connect_error (error, chain, _fact)
                                  when route_failure_class ~is_timeout:false
-                                        ~chain error
+                                        ~chain:(List.map fst chain) error
                                       = Some
                                           Live.Proxy_authentication_required
                                       && (match route with
@@ -809,6 +846,61 @@ let rustls_retry_gate pool ~backend ~url ~should_retry ~replay =
           `Return_error
         else `Retry
     | _ -> `Return_error
+
+(* retry_with_rustls本体 (execution.rs): gate order is
+   cache present (fallback enabled), replay present,
+   https, not already the rustls backend,
+   should_retry_with_rustls over the error source chain,
+   replay cloneable.  Any gate failure returns the
+   original error untouched; the retry's own outcome
+   propagates, and the destination is remembered only
+   after a successful retry response.  The chain is the
+   source chain only -- the request URL (which may carry
+   certificate markers in its path) never vetoes, so an
+   empty chain falls back to the without_url Display. *)
+let pool_rustls_retry_handler pool ~send replay route backend error chain =
+  let original =
+    Hop_error
+      ( error, chain,
+        { hf_is_timeout = route_request_error_is_timeout error;
+          hf_is_connect = route_request_error_is_connect error;
+          hf_status = route_request_error_status error } )
+  in
+  match replay with
+  | None -> original
+  | Some replay -> (
+      let chain =
+        if chain <> [] then chain
+        else
+          [ ( route_request_error_display
+                (route_request_error_without_url error),
+              None ) ]
+      in
+      if
+        (not pool.rp_tls_fallback_enabled)
+        || backend = Tls_rustls_fallback
+        || not
+             (Eff.should_retry_with_rustls
+                ~is_connect:(route_request_error_is_connect error)
+                ~is_timeout:(route_request_error_is_timeout error)
+                chain)
+      then original
+      else
+        match parse_url_facts replay.br_url with
+        | Some facts when facts.uf_scheme = "https" -> (
+            match request_try_clone replay with
+            | None -> original
+            | Some retry_request ->
+                let outcome =
+                  send retry_request route Tls_rustls_fallback
+                    (pool_follows_redirects_manually pool)
+                in
+                (match outcome with
+                 | Hop_response _ ->
+                     pool_remember_rustls pool replay.br_url route
+                 | Hop_error _ | Hop_connect_error _ -> ());
+                outcome)
+        | _ -> original)
 
 (* retry_windows_proxy gate: proxy route, cloneable replay,
    https only; pipe timeout maps to Timeout, other pipe errors

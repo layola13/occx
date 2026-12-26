@@ -233,3 +233,8 @@
  (name codex_config_strict_decode_unit_surface_test)
  (modules codex_config_strict_decode_unit_surface_test)
  (libraries codex_config unix str))
+
+(test
+ (name codex_config_tls_ca_unit_surface_test)
+ (modules codex_config_tls_ca_unit_surface_test)
+ (libraries codex_config unix str threads))

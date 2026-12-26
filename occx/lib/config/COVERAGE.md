@@ -12401,3 +12401,84 @@ http-client test surface (36 fns: TLS fallback, custom
 CA/native roots/windows TLS/ca-env, client trace headers)
 stays unopened as series; root consumers reading the newly
 retained fields is root wiring, not this line.
+
+## Unit-test transcription round 14: TLS fallback / custom CA / native roots / trace headers (2026-12-27)
+
+Scope note: prior series stay as their own calibers.  This
+round opens the remaining http-client surface:
+tls_backend_fallback_tests (7 fns),
+route_aware_tls_fallback_tests (8), custom_ca inline
+tests (5), custom_ca_tls_tests (1), native_roots_tests
+(2), windows_tls_tests (1), tests/ca_env.rs (10) and the
+client.rs trace-header test (1), transcribed in
+codex_config_tls_ca_unit_surface_test.ml: 35/35
+registered, 35 checks executed, 0 failures.  (The round-13
+long-tail note said 36; recount is 35.)  Lion four-class:
+pure semantic (negotiation recognition and certificate
+veto over the source chain, rustls cache bounds, CA env
+selection and PEM acceptance/hint wording, traceparent
+injection), mock IO (pool execution over injected hop
+outcomes with attempt/body/backend counts, real temp CA
+files read fresh per build, real threads coalescing one
+roots load), blocked sub-arms only (real
+rustls/native-tls/Schannel/platform-verifier handshakes:
+custom-intermediate hostname validation, Windows
+self-signed rejection, TLS 1.3 and intercepting-proxy
+posts, ca_env subprocess env isolation -- env injected,
+files real; the verdicts feeding them are pinned),
+implementation detail (which destination a full cache
+evicts, log layout beyond asserted substrings).  Negative
+probes resident, fail-open first: a certificate marker
+anywhere in the chain vetoes fallback, a cached rustls
+destination never retries against itself, a
+non-replayable body is never resent, empty/malformed CA
+never builds, custom CA never selects the Windows
+platform verifier, a panicking roots load never poisons
+later reads.
+
+Failure cluster frozen before fixing: the first build
+failed on the missing production bodies (no chain
+recognition, no retry handler, no fresh-file CA entry
+points, no coalescing loader, no trace headers), and
+reading the upstream assertions against the existing
+bodies showed the semantic deviations behind them.  One
+root per cluster, fixed in production, no assertion
+weakened: (1) negotiation recognition was single-message
+only, so a certificate veto in a source (or recognition
+in a source under a plain outer message, or the raw
+Schannel code) was misjudged; it now walks the
+(Display, raw_os_error) chain with veto-anywhere
+semantics, and should_retry adds is_connect/!is_timeout.
+(2) The pool rustls cache was unbounded, remembered http
+destinations, and never dropped unshared route clients;
+remember is now https-only, duplicate-no-op, bounded at
+16 with eviction dropping unshared routes.  (3) The
+transport execution rustls_retry was a stub returning
+the original error, so no native-TLS protocol failure
+ever recovered; pool_rustls_retry_handler implements
+retry_with_rustls (gate order, replay clone, remember
+only after a successful retry, URL text never vetoes)
+and the transport wires it.  (4) CA builds took injected
+file bytes, so replaced/emptied/removed bundles had no
+fresh-read semantics; env/bundle entry points now re-read
+the file per build.  (5) Native roots had only a
+decision table; the coalescing loader本体 now shares one
+in-flight load across threads, never reuses a completed
+load, recovers from a panicking load, and bypasses on
+SSL env presence.  (6) No trace-header injection existed;
+W3C traceparent/tracestate injection and extraction now
+live in the client surface, invalid contexts inject
+nothing.
+
+ococ overlap registration (registration only, no
+linking): ococ has no TLS backend fallback, custom-CA
+bundle selection, native-roots coalescing or traceparent
+injection.  Nothing verified to reuse.  No reuse was
+available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir): see round report.  Remaining
+in this series: 0 unregistered; blocked sub-arms above.
+Long tail, honestly: http-client test surface is now
+fully opened as series; root consumers do not yet call
+the trace-header or fresh-file CA bodies from this line.

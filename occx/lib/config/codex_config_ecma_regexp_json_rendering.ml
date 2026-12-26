@@ -2356,6 +2356,42 @@ and tls_negotiation_retryable message =
         "(os error -2146893054)"; "0x80090302" ]
 
 let schannel_protocol_version_error = -2146893054
+
+(* has_retryable_tls_error over the whole source chain:
+   each entry is (Display, raw_os_error).  A veto marker
+   in ANY source returns false immediately, even when an
+   outer source already recognized a negotiation failure;
+   recognition in any source otherwise sticks.  The raw
+   Schannel code recognizes without its formatted text. *)
+let has_retryable_tls_error_chain chain =
+  let rec walk recognized = function
+    | [] -> recognized
+    | (message, raw_os_error) :: rest ->
+        let message = String.lowercase_ascii message in
+        if
+          List.exists (contains_sub message)
+            [ "certificate"; "unknown issuer"; "unknown ca";
+              "untrusted"; "self signed"; "self-signed"; "hostname";
+              "expired"; "revoked" ]
+        then false
+        else
+          let recognized =
+            recognized
+            || raw_os_error = Some schannel_protocol_version_error
+            || List.exists (contains_sub message)
+                 [ "bad protocol version";
+                   "tlsv1 alert protocol version";
+                   "(os error -2146893054)"; "0x80090302" ]
+          in
+          walk recognized rest
+  in
+  walk false chain
+
+(* should_retry_with_rustls: connect-time only, never a
+   timeout, and the source chain must recognize. *)
+let should_retry_with_rustls ~is_connect ~is_timeout chain =
+  is_connect && not is_timeout && has_retryable_tls_error_chain chain
+
 let max_cached_rustls_destinations = 16
 let max_cached_routes = 16
 

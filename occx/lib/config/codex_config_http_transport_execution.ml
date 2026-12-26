@@ -1482,11 +1482,7 @@ let routed_draft_send rc draft =
                   ( error, [],
                     { P.hf_is_timeout = false; P.hf_is_connect = true;
                       P.hf_status = None } ))
-              ~rustls_retry:(fun _replay _route _backend error _chain ->
-                P.Hop_error
-                  ( error, [],
-                    { P.hf_is_timeout = false; P.hf_is_connect = false;
-                      P.hf_status = None } ))
+              ~rustls_retry:(P.pool_rustls_retry_handler pool ~send)
               ~redirect_next:(fun status built headers replay ->
                 P.redirect_next_request ~status ~request:built ~headers
                   ~replay)

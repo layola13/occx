@@ -684,9 +684,9 @@ type root_store = { rs_native : int; rs_added : int }
 (* build_rustls_root_store: clone native roots, then add
    each bundle certificate; first refusal =
    RegisterRustlsCertificate (1-based), warn log. *)
-let build_rustls_root_store ~native_count ~bundle ~file ~add =
+let build_rustls_root_store_ders ~native_count ~bundle ~file ~add =
   match bundle with
-  | None -> Ok ({ rs_native = native_count; rs_added = 0 }, [])
+  | None -> Ok (({ rs_native = native_count; rs_added = 0 }, []), [])
   | Some bundle -> (
       match load_certificates bundle file with
       | Error e -> Error e
@@ -694,8 +694,9 @@ let build_rustls_root_store ~native_count ~bundle ~file ~add =
           let rec fold index logs = function
             | [] ->
                 Ok
-                  ( { rs_native = native_count;
-                      rs_added = index - 1 },
+                  ( ( { rs_native = native_count;
+                        rs_added = index - 1 },
+                      outcome.po_certificates ),
                     logs )
             | der :: rest -> (
                 match add index der with
@@ -718,6 +719,11 @@ let build_rustls_root_store ~native_count ~bundle ~file ~add =
           in
           fold 1 outcome.po_logs outcome.po_certificates)
 
+let build_rustls_root_store ~native_count ~bundle ~file ~add =
+  match build_rustls_root_store_ders ~native_count ~bundle ~file ~add with
+  | Ok ((store, _ders), logs) -> Ok (store, logs)
+  | Error e -> Error e
+
 (* maybe_ vs always_: without a bundle maybe_ returns
    None (websocket callers keep the default connector)
    and never touches native roots; always_ builds the
@@ -727,6 +733,7 @@ let build_rustls_root_store ~native_count ~bundle ~file ~add =
    asserts). *)
 type rustls_config = {
   rc_store : root_store;
+  rc_bundle_ders : string list;
   rc_enable_sni : bool;
   rc_no_client_auth : bool;
 }
@@ -736,25 +743,27 @@ let maybe_build_rustls_config ~env ~native_count ~file ~add =
   | None -> Ok (None, [])
   | Some bundle -> (
       match
-        build_rustls_root_store ~native_count ~bundle:(Some bundle)
-          ~file ~add
+        build_rustls_root_store_ders ~native_count
+          ~bundle:(Some bundle) ~file ~add
       with
       | Error e -> Error e
-      | Ok (store, logs) ->
+      | Ok ((store, ders), logs) ->
           Ok
             ( Some
-                { rc_store = store; rc_enable_sni = true;
-                  rc_no_client_auth = true },
+                { rc_store = store; rc_bundle_ders = ders;
+                  rc_enable_sni = true; rc_no_client_auth = true },
               logs ))
 
 let build_rustls_config_always ~env ~native_count ~file ~add =
   let bundle = Effects.configured_ca_bundle env in
-  match build_rustls_root_store ~native_count ~bundle ~file ~add with
+  match
+    build_rustls_root_store_ders ~native_count ~bundle ~file ~add
+  with
   | Error e -> Error e
-  | Ok (store, logs) ->
+  | Ok ((store, ders), logs) ->
       Ok
-        ( { rc_store = store; rc_enable_sni = true;
-            rc_no_client_auth = true },
+        ( { rc_store = store; rc_bundle_ders = ders;
+            rc_enable_sni = true; rc_no_client_auth = true },
           logs )
 
 (* has_custom_trust re-issued over presence facts: empty
@@ -879,3 +888,114 @@ let live19_remaining_long_tail =
      SecTrustSettings bytes: platform capture, cfg-77";
     "integrator swap of Codex_config_ecma_regexp_json_rendering pem_blocks \
      / der_first_item_length call sites to this body" ]
+
+(* ---------- fresh file reads (custom_ca.rs entry points) ---------- *)
+
+(* Every build re-reads the bundle file: a replaced bundle
+   takes effect on the next build, an emptied one is
+   InvalidCaFile, a removed one is ReadCaFile.  Nothing
+   is cached between builds. *)
+let read_bundle_file bundle =
+  try
+    let ic = open_in_bin bundle.Effects.cab_path in
+    let contents =
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr ic)
+        (fun () -> really_input_string ic (in_channel_length ic))
+    in
+    Ok contents
+  with Sys_error message -> Error message
+
+let build_reqwest_client_from_env_files ~env ~register ~build ~no_proxy =
+  let file =
+    match Effects.configured_ca_bundle env with
+    | Some bundle -> read_bundle_file bundle
+    | None -> Ok ""
+  in
+  build_reqwest_client ~env ~file
+    { bf_register = register; bf_build = build; bf_no_proxy = no_proxy }
+
+let maybe_build_rustls_config_from_env_files ~env ~native_count ~add =
+  let file =
+    match Effects.configured_ca_bundle env with
+    | Some bundle -> read_bundle_file bundle
+    | None -> Ok ""
+  in
+  maybe_build_rustls_config ~env ~native_count ~file ~add
+
+let build_rustls_client_config_from_bundle ~native_count ~bundle ~add =
+  match
+    build_rustls_root_store_ders ~native_count ~bundle:(Some bundle)
+      ~file:(read_bundle_file bundle) ~add
+  with
+  | Error e -> Error e
+  | Ok ((store, ders), logs) ->
+      Ok
+        ( { rc_store = store; rc_bundle_ders = ders;
+            rc_enable_sni = true; rc_no_client_auth = true },
+          logs )
+
+(* ---------- native_roots coalescing loader本体 ---------- *)
+
+(* NativeRootsLoader::load: overlapping callers share one
+   in-flight load (the Weak<OnceLock> upgrade filtered on
+   still-empty); a completed load is never reused, even
+   while its result is alive; a panicking load leaves the
+   cell empty so later callers retry instead of reading a
+   poisoned store.  SSL_CERT_FILE/SSL_CERT_DIR presence
+   bypasses coalescing with a fresh load per call. *)
+type native_roots_cell = {
+  mutable nrc_state :
+    [ `Loading | `Done of root_store | `Failed ];
+}
+
+type native_roots_loader = {
+  nrl_mutex : Mutex.t;
+  nrl_cond : Condition.t;
+  mutable nrl_in_flight : native_roots_cell option;
+}
+
+let native_roots_loader_new () =
+  { nrl_mutex = Mutex.create (); nrl_cond = Condition.create ();
+    nrl_in_flight = None }
+
+let native_roots_load loader ~env load =
+  if native_roots_fresh_read env then load ()
+  else
+    let rec attempt () =
+      Mutex.lock loader.nrl_mutex;
+      match loader.nrl_in_flight with
+      | Some cell -> (
+          while cell.nrc_state = `Loading do
+            Condition.wait loader.nrl_cond loader.nrl_mutex
+          done;
+          match cell.nrc_state with
+          | `Done store ->
+              Mutex.unlock loader.nrl_mutex;
+              store
+          | `Failed | `Loading ->
+              (* The leader panicked: this caller retries as
+                 a fresh load rather than inheriting it. *)
+              Mutex.unlock loader.nrl_mutex;
+              attempt ())
+      | None ->
+          let cell = { nrc_state = `Loading } in
+          loader.nrl_in_flight <- Some cell;
+          Mutex.unlock loader.nrl_mutex;
+          (match load () with
+           | store ->
+               Mutex.lock loader.nrl_mutex;
+               cell.nrc_state <- `Done store;
+               loader.nrl_in_flight <- None;
+               Condition.broadcast loader.nrl_cond;
+               Mutex.unlock loader.nrl_mutex;
+               store
+           | exception exn ->
+               Mutex.lock loader.nrl_mutex;
+               cell.nrc_state <- `Failed;
+               loader.nrl_in_flight <- None;
+               Condition.broadcast loader.nrl_cond;
+               Mutex.unlock loader.nrl_mutex;
+               raise exn)
+    in
+    attempt ()
