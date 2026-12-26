@@ -566,5 +566,12 @@ let merged_environment overrides =
       | Some value -> env := (key, value) :: !env
       | None -> ())
     overrides;
+  (* unit round 14: non-inheritable vars are retained out
+     after the override merge, so neither inheritance nor
+     an explicit override can pass one to the child
+     (command_exec/process_exec processors). *)
   Array.of_list
-    (List.map (fun (key, value) -> key ^ "=" ^ value) !env)
+    (List.map
+       (fun (key, value) -> key ^ "=" ^ value)
+       (Codex_appserver_unit_command_exec_policy_semantics
+        .scrub_env_pairs !env))

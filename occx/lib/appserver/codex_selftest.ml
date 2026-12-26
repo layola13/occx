@@ -39138,6 +39138,275 @@ for line in sys.stdin:
       && any_di "ok-di" goal_v1_di
       && List.length thread_di.Store.turns = 3));
 
+  (* unit-test round 14: command/exec policy admission --
+     invalid sandboxPolicy / unknown permissionProfile
+     reject before execution, non-inheritable env vars
+     never reach the child (command/exec + process/spawn),
+     timeout expiration kills with 124 *)
+  (let module M =
+     Codex_appserver.Codex_appserver_unit_command_exec_policy_semantics
+   in
+   let contains_ce needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_ce needle lines = List.exists (contains_ce needle) lines in
+   check "unit command-exec blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 6
+      && M.invalid_request_error_code = -32600
+      && M.default_timeout_ms = 10_000
+      && M.timeout_exit_code = 124
+      && List.length M.non_inheritable_env_vars = 9
+      && List.length M.built_in_permission_profiles = 3);
+   check "unit command-exec policy pure arms"
+     (M.validate_sandbox_policy None = Ok ()
+      && M.validate_sandbox_policy
+           (Some
+              (J.Object
+                 [ ("type", J.String "readOnly");
+                   ("networkAccess", J.Bool false) ]))
+         = Ok ()
+      && M.validate_sandbox_policy
+           (Some
+              (J.Object
+                 [ ("type", J.String "workspaceWrite");
+                   ( "writableRoots",
+                     J.Array [ J.String "/tmp" ] ) ]))
+         = Ok ()
+      && (match
+            M.validate_sandbox_policy
+              (Some
+                 (J.Object
+                    [ ("type", J.String "workspaceWrite");
+                      ( "writableRoots",
+                        J.Array [ J.String "relative" ] ) ]))
+          with
+          | Error message ->
+              contains_ce
+                "invalid sandbox policy: writable root is not absolute: relative"
+                message
+          | Ok () -> false)
+      && M.validate_permission_profile ~config_profiles:[]
+           ":read-only"
+         = Ok ()
+      && M.validate_permission_profile
+           ~config_profiles:[ ("mine", Some ":workspace") ] "mine"
+         = Ok ()
+      && (match
+            M.validate_permission_profile ~config_profiles:[]
+              "nope-ce"
+          with
+          | Error message ->
+              contains_ce "invalid permission profile:" message
+          | Ok () -> false)
+      && M.is_non_inheritable_env_var "node_repl_auth_token"
+      && not (M.is_non_inheritable_env_var "PATH")
+      && M.scrub_env_pairs
+           [ ("NODE_REPL_AUTH_TOKEN", "x"); ("KEEP_CE", "y") ]
+         = [ ("KEEP_CE", "y") ]
+      && M.command_timeout_ms ~disable_timeout:false
+           ~timeout_ms:None
+         = Some 10_000
+      && M.command_timeout_ms ~disable_timeout:true
+           ~timeout_ms:None
+         = None
+      && M.process_timeout_ms (Some None) = None
+      && M.process_timeout_ms None = Some 10_000);
+   let home_ce =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-ce-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_ce 0o755 with Unix.Unix_error _ -> ());
+   let write_ce name text =
+     let oc = open_out (Filename.concat home_ce name) in
+     output_string oc text;
+     close_out oc
+   in
+   write_ce "config.toml"
+     "[permissions.mine-ce]\nextends = \":workspace\"\n\n\
+      [permissions.broken-ce]\nextends = \"undefined-ce\"\n";
+   let store_ce = Store.create () in
+   let ctx_ce =
+     Proc.create_context ~store:store_ce ~codex_home:home_ce
+       ~cwd:home_ce ~cli_version:"0.0"
+       ~default_model_provider:"openai" ~notify:(fun _ _ -> [])
+       ~mcp_registry:(Mcp_client.create_registry []) ()
+   in
+   let dispatch_ce wire params =
+     Proc.dispatch ctx_ce (R.Integer_id 98L) wire (Some params)
+     |> List.map (fun m -> J.to_string (R.message_to_json m))
+   in
+   let marker_ce = Filename.concat home_ce "marker-ce" in
+   let marker_cmd_ce =
+     J.Array
+       [ J.String "/bin/sh"; J.String "-c";
+         J.String ("touch " ^ marker_ce ^ "; printf ran-ce") ]
+   in
+   let exec_ce extra =
+     dispatch_ce "command/exec"
+       (J.Object (("command", marker_cmd_ce) :: extra))
+   in
+   let bad_type_ce =
+     exec_ce
+       [ ( "sandboxPolicy",
+           J.Object [ ("type", J.String "everythingCe") ] ) ]
+   in
+   let relative_root_ce =
+     exec_ce
+       [ ( "sandboxPolicy",
+           J.Object
+             [ ("type", J.String "workspaceWrite");
+               ("writableRoots", J.Array [ J.String "relative" ]) ] )
+       ]
+   in
+   let bad_network_ce =
+     exec_ce
+       [ ( "sandboxPolicy",
+           J.Object
+             [ ("type", J.String "readOnly");
+               ("networkAccess", J.String "yes") ] ) ]
+   in
+   check
+     "negative probe command-exec invalid sandboxPolicy rejects before execution"
+     (any_ce "invalid sandbox policy:" bad_type_ce
+      && any_ce "writable root is not absolute: relative"
+           relative_root_ce
+      && any_ce "invalid sandbox policy:" bad_network_ce
+      && not (Sys.file_exists marker_ce));
+   let unknown_profile_ce =
+     exec_ce [ ("permissionProfile", J.String "nope-ce") ]
+   in
+   let broken_profile_ce =
+     exec_ce [ ("permissionProfile", J.String "broken-ce") ]
+   in
+   let conflict_ce =
+     exec_ce
+       [ ( "sandboxPolicy",
+           J.Object [ ("type", J.String "readOnly") ] );
+         ("permissionProfile", J.String "nope-ce") ]
+   in
+   check
+     "negative probe command-exec unknown permissionProfile rejects, conflict beats profile load"
+     (any_ce "invalid permission profile:" unknown_profile_ce
+      && any_ce "invalid permission profile:" broken_profile_ce
+      && any_ce
+           "cannot be combined with `sandboxPolicy`"
+           conflict_ce
+      && not (Sys.file_exists marker_ce));
+   let builtin_profile_ce =
+     dispatch_ce "command/exec"
+       (J.Object
+          [ ( "command",
+              J.Array
+                [ J.String "/bin/sh"; J.String "-c";
+                  J.String "printf profile-ce" ] );
+            ("permissionProfile", J.String ":read-only") ])
+   in
+   let config_profile_ce =
+     dispatch_ce "command/exec"
+       (J.Object
+          [ ( "command",
+              J.Array
+                [ J.String "/bin/sh"; J.String "-c";
+                  J.String "printf mine-ce" ] );
+            ("permissionProfile", J.String "mine-ce") ])
+   in
+   let valid_policy_ce =
+     dispatch_ce "command/exec"
+       (J.Object
+          [ ( "command",
+              J.Array
+                [ J.String "/bin/sh"; J.String "-c";
+                  J.String "printf policy-ce" ] );
+            ( "sandboxPolicy",
+              J.Object
+                [ ("type", J.String "workspaceWrite");
+                  ("writableRoots", J.Array [ J.String home_ce ]);
+                  ("networkAccess", J.Bool false) ] ) ])
+   in
+   check
+     "command-exec built-in and config permission profiles and valid sandboxPolicy pass"
+     (any_ce "profile-ce" builtin_profile_ce
+      && any_ce "mine-ce" config_profile_ce
+      && any_ce "policy-ce" valid_policy_ce
+      && not (Sys.file_exists marker_ce));
+   let env_ce =
+     dispatch_ce "command/exec"
+       (J.Object
+          [ ( "command",
+              J.Array
+                [ J.String "/bin/sh"; J.String "-c";
+                  J.String
+                    "printf '%s|%s|%s|%s' \"$NODE_REPL_AUTH_TOKEN\" \
+                     \"$node_repl_auth_token\" \"$KEEP_CE\" \
+                     \"$CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS\""
+                ] );
+            ( "env",
+              J.Object
+                [ ("NODE_REPL_AUTH_TOKEN", J.String "secret-ce");
+                  ("node_repl_auth_token", J.String "secret2-ce");
+                  ("KEEP_CE", J.String "kept-ce");
+                  ( "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS",
+                    J.String "stale-ce" ) ] ) ])
+   in
+   check
+     "negative probe command-exec non-inheritable env scrubbed, apply-patch env injected"
+     (any_ce "||kept-ce|1" env_ce
+      && not (any_ce "secret-ce" env_ce)
+      && not (any_ce "stale-ce" env_ce));
+   let spawn_env_file_ce = Filename.concat home_ce "spawn-env-ce" in
+   let spawn_ce =
+     dispatch_ce "process/spawn"
+       (J.Object
+          [ ( "command",
+              J.Array
+                [ J.String "/bin/sh"; J.String "-c";
+                  J.String
+                    ("printf '%s|%s' \"$CODEX_GUARDIAN_DECISIONS_API_KEY\" \
+                      \"$KEEP_CE\" > " ^ spawn_env_file_ce) ] );
+            ("processHandle", J.String "ce-handle");
+            ("cwd", J.String home_ce);
+            ( "env",
+              J.Object
+                [ ( "CODEX_GUARDIAN_DECISIONS_API_KEY",
+                    J.String "guardian-ce" );
+                  ("KEEP_CE", J.String "kept2-ce") ] ) ])
+   in
+   ignore (Unix.select [] [] [] 0.3);
+   let spawn_env_ce =
+     try
+       let ic = open_in spawn_env_file_ce in
+       let text = input_line ic in
+       close_in ic;
+       text
+     with _ -> ""
+   in
+   ignore
+     (dispatch_ce "process/kill"
+        (J.Object [ ("processHandle", J.String "ce-handle") ]));
+   check
+     "negative probe process-spawn non-inheritable env scrubbed"
+     (spawn_env_ce = "|kept2-ce"
+      && not (any_ce "error" spawn_ce));
+   let timeout_ce =
+     dispatch_ce "command/exec"
+       (J.Object
+          [ ( "command",
+              J.Array
+                [ J.String "/bin/sh"; J.String "-c";
+                  J.String "printf before-ce; sleep 5" ] );
+            ("timeoutMs", J.int 50) ])
+   in
+   check "negative probe command-exec timeoutMs kills with exit 124"
+     (any_ce "\"exitCode\":124" timeout_ce
+      && any_ce "before-ce" timeout_ce));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

@@ -82,6 +82,8 @@ module Review_target_wiring =
   Codex_appserver_unit_review_target_semantics
 module Fork_boundary_wiring =
   Codex_appserver_unit_thread_fork_boundary_semantics
+module Command_policy_wiring =
+  Codex_appserver_unit_command_exec_policy_semantics
 
 
 type command_session = {
@@ -96,6 +98,7 @@ type command_session = {
   tty : bool;
   mutable size : (int * int) option;
   output_cap : int option;
+  deadline : float option;
 }
 
 type context = {
@@ -1252,7 +1255,7 @@ let fs_dispatch ctx id wire params =
    applied (deepening77): a cwd that cannot be entered or a
    spawn failure rejects instead of running in the server
    cwd with the inherited environment. *)
-let run_capture argv cwd env =
+let run_capture ?timeout_ms argv cwd env =
   let out_read, out_write = Unix.pipe () in
   let err_read, err_write = Unix.pipe () in
   List.iter Unix.set_close_on_exec
@@ -1280,27 +1283,90 @@ let run_capture argv cwd env =
   | Ok pid ->
       Unix.close out_write;
       Unix.close err_write;
-      let read_all fd =
-        let ic = Unix.in_channel_of_descr fd in
-        let buf = Buffer.create 4096 in
-        (try
-           while true do
-             Buffer.add_string buf (input_line ic);
-             Buffer.add_char buf '\n'
-           done
-         with End_of_file -> ());
-        Buffer.contents buf
+      Unix.set_nonblock out_read;
+      Unix.set_nonblock err_read;
+      let stdout_buf = Buffer.create 4096 in
+      let stderr_buf = Buffer.create 4096 in
+      let chunk = Bytes.create 8192 in
+      let deadline =
+        Option.map
+          (fun ms -> Unix.gettimeofday () +. (float_of_int ms /. 1000.))
+          timeout_ms
       in
-      let stdout = read_all out_read in
-      let stderr = read_all err_read in
-      let _, status = Unix.waitpid [] pid in
+      let timed_out = ref false in
+      let status = ref None in
+      let out_open = ref true in
+      let err_open = ref true in
+      let drain fd buf open_ref =
+        try
+          let n = Unix.read fd chunk 0 (Bytes.length chunk) in
+          if n = 0 then open_ref := false
+          else Buffer.add_subbytes buf chunk 0 n
+        with
+        | Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
+        | Unix.Unix_error _ -> open_ref := false
+      in
+      while !status = None || !out_open || !err_open do
+        (match !status with
+         | Some _ -> ()
+         | None -> (
+             match Unix.waitpid [ Unix.WNOHANG ] pid with
+             | 0, _ ->
+                 (match deadline with
+                  | Some limit
+                    when (not !timed_out)
+                         && Unix.gettimeofday () >= limit ->
+                      timed_out := true;
+                      (try Unix.kill pid Sys.sigterm with _ -> ())
+                  | _ -> ())
+             | _, st -> status := Some st
+             | exception Unix.Unix_error _ ->
+                 status := Some (Unix.WEXITED 0)));
+        let fds =
+          (if !out_open then [ out_read ] else [])
+          @ if !err_open then [ err_read ] else []
+        in
+        (match fds with
+         | [] ->
+             if !status = None then
+               ignore (Unix.select [] [] [] 0.005)
+         | _ -> (
+             match Unix.select fds [] [] 0.005 with
+             | ready, _, _ ->
+                 List.iter
+                   (fun fd ->
+                     if fd = out_read then
+                       drain out_read stdout_buf out_open
+                     else drain err_read stderr_buf err_open)
+                   ready
+             | exception Unix.Unix_error _ -> ()));
+        (* Once the child is reaped and both pipes drained
+           dry, EOF may never arrive if a grandchild holds
+           the write end; stop instead of hanging. *)
+        if !status <> None then begin
+          drain out_read stdout_buf out_open;
+          drain err_read stderr_buf err_open;
+          if not !timed_out then begin
+            out_open := false;
+            err_open := false
+          end
+        end
+      done;
+      (try Unix.close out_read with _ -> ());
+      (try Unix.close err_read with _ -> ());
       let exit_code =
-        match status with
-        | Unix.WEXITED n -> n
-        | Unix.WSIGNALED n -> 128 + n
-        | Unix.WSTOPPED n -> 128 + n
+        if !timed_out then Command_policy_wiring.timeout_exit_code
+        else
+          match !status with
+          | Some (Unix.WEXITED n) -> n
+          | Some (Unix.WSIGNALED n) -> 128 + n
+          | Some (Unix.WSTOPPED n) -> 128 + n
+          | None -> 0
       in
-      Ok (exit_code, stdout, stderr)
+      Ok
+        ( exit_code,
+          Buffer.contents stdout_buf,
+          Buffer.contents stderr_buf )
 
 (* Command/exec sessions (command_exec.rs, deep round): buffered
    execution captures; streamStdoutStderr emits
@@ -1383,6 +1449,10 @@ let finish_command_session ctx session exit_code =
     ]
 
 let poll_command_session ctx session =
+  (match session.deadline with
+   | Some limit when Unix.gettimeofday () >= limit ->
+       (try Unix.kill session.pid Sys.sigterm with _ -> ())
+   | _ -> ());
   match Unix.waitpid [ Unix.WNOHANG ] session.pid with
   | 0, _ -> None
   | _, status ->
@@ -1391,6 +1461,12 @@ let poll_command_session ctx session =
         | Unix.WEXITED n -> n
         | Unix.WSIGNALED n -> 128 + n
         | Unix.WSTOPPED n -> 128 + n
+      in
+      let exit_code =
+        match session.deadline with
+        | Some limit when Unix.gettimeofday () >= limit ->
+            Command_policy_wiring.timeout_exit_code
+        | _ -> exit_code
       in
       Some (finish_command_session ctx session exit_code)
   | exception Unix.Unix_error _ -> None
@@ -1415,11 +1491,35 @@ let command_dispatch ctx id wire params =
           match
             match Command_process_wiring.validate_command_exec input with
             | Error _ as err -> err
-            | Ok () ->
-                Sem.validate_start ~process_id ~tty ~stream_stdin
-                  ~stream_stdout_stderr:stream_output
-                  ~is_windows_sandbox:false
-                  ~output_bytes_cap_is_default:true
+            | Ok () -> (
+                (* unit round 14: sandboxPolicy /
+                   permissionProfile admission after the
+                   combination/timeout-sign checks and
+                   before spawn; an invalid policy or
+                   unknown profile never executes. *)
+                match
+                  ( Command_policy_wiring.validate_sandbox_policy
+                      (Command_policy_wiring
+                       .sandbox_policy_of_params params),
+                    match
+                      input.Command_process_wiring.permission_profile
+                    with
+                    | None -> Ok ()
+                    | Some profile ->
+                        Command_policy_wiring
+                        .validate_permission_profile
+                          ~config_profiles:
+                            (Command_policy_wiring
+                             .config_profiles_of_config
+                               (user_config_json ctx))
+                          profile )
+                with
+                | Error _ as err, _ | _, (Error _ as err) -> err
+                | Ok (), Ok () ->
+                    Sem.validate_start ~process_id ~tty ~stream_stdin
+                      ~stream_stdout_stderr:stream_output
+                      ~is_windows_sandbox:false
+                      ~output_bytes_cap_is_default:true)
           with
           | Error message -> invalid id message
           | Ok () ->
@@ -1451,13 +1551,34 @@ let command_dispatch ctx id wire params =
               Command_process_wiring.resolve_command_cwd
                 ~server_cwd:ctx.cwd input.Command_process_wiring.cwd
             in
+            let timeout_ms =
+              Command_policy_wiring.command_timeout_ms
+                ~disable_timeout:
+                  input.Command_process_wiring.disable_timeout
+                ~timeout_ms:input.Command_process_wiring.timeout_ms
+            in
             let spawn_env =
+              (* merged_environment scrubs non-inheritable
+                 vars; command/exec then injects the
+                 apply-patch env (unit round 14). *)
               Command_process_wiring.merged_environment
                 input.Command_process_wiring.env
+              |> Array.to_list
+              |> List.filter_map (fun entry ->
+                     match String.index_opt entry '=' with
+                     | Some i ->
+                         Some
+                           ( String.sub entry 0 i,
+                             String.sub entry (i + 1)
+                               (String.length entry - i - 1) )
+                     | None -> None)
+              |> Command_policy_wiring.inject_apply_patch_env
+              |> List.map (fun (key, value) -> key ^ "=" ^ value)
+              |> Array.of_list
             in
             if not stream_stdin then
               (* Buffered or output-streaming: run to completion. *)
-              (match run_capture argv resolved_cwd spawn_env with
+              (match run_capture ?timeout_ms argv resolved_cwd spawn_env with
               | Error message ->
                   [ respond_error id
                       (R.invalid_request
@@ -1487,6 +1608,7 @@ let command_dispatch ctx id wire params =
                       tty;
                       size = None;
                       output_cap;
+                      deadline = None;
                     }
                   in
                   output_delta_messages ctx fake_session
@@ -1564,6 +1686,12 @@ let command_dispatch ctx id wire params =
                       tty;
                       size = input.Command_process_wiring.size;
                       output_cap;
+                      deadline =
+                        Option.map
+                          (fun ms ->
+                            Unix.gettimeofday ()
+                            +. (float_of_int ms /. 1000.))
+                          timeout_ms;
                     }
                   in
                   Hashtbl.replace ctx.command_sessions process_id

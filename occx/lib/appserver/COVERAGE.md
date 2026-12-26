@@ -9496,3 +9496,70 @@ one unrelated sigterm check flaked once and passed on rerun);
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut13*;
   the update-loop socket check flaked in the frozen run
   under parallel load, green on re-run).
+
+## Unit-test transcription round 14 (command/exec policy admission)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host.  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  request_processors/command_exec_processor.rs (policy
+  combination, env merge then non-inheritable retain,
+  apply-patch env inject, timeout sign, permission-profile
+  load / sandbox-policy try_to_core admission before
+  spawn), process_exec_processor.rs (env retain, timeout
+  arms), app-server-protocol v2/permissions.rs
+  (SandboxPolicy variants, writable-root validation),
+  protocol shell_environment.rs (9 non-inheritable vars,
+  case-insensitive), protocol models.rs (built-in profile
+  ids), config permissions_toml.rs (entries + extends)
+  and core exec.rs / command_exec.rs (default timeout
+  10_000, timeout exit 124) into
+  `codex_appserver_unit_command_exec_policy_semantics.ml`.
+  Lion four-class: pure semantic = policy shape/type
+  validation, profile resolution, env scrub, timeout
+  resolution; mock IO = in-process dispatch probes
+  (marker command, child env, timeout kill); blocked =
+  live sandbox enforcement behind an admitted restrictive
+  policy (valid readOnly/workspaceWrite still runs
+  unsandboxed in this dispatch -- sandbox-track supply,
+  registered not fake-converted), managed-requirements
+  deny-read/allowed-profile admission, network-proxy
+  startup, process/spawn timeout kill (no poll loop in
+  this dispatch) and the 14 native census arms;
+  implementation detail = serde shape-error wording
+  beyond the upstream prefixes and the fresh user-config
+  read for [permissions.*] entries.
+- Frozen first: 8 new checks, 2 passed pre-fix (blocked
+  registry + pure arms), 6 production failures clustered
+  fail-open: (1) any sandboxPolicy object (unknown type,
+  relative writableRoots, wrong-typed networkAccess)
+  executed; (2) any permissionProfile string (unknown,
+  extends-undefined) executed; (3) non-inheritable env
+  vars passed through inheritance and explicit overrides
+  on command/exec and process/spawn, apply-patch env not
+  injected; (4) timeoutMs was validated but never
+  enforced (sleep ran to completion, exit 0).  Fixed
+  fail-closed with upstream guard order: combination /
+  size / cap / timeout-combo / timeout-sign checks, then
+  policy/profile admission, then spawn; env scrub inside
+  merged_environment (all spawn arms), apply-patch inject
+  on command/exec only; buffered capture now select-loops
+  both pipes with a deadline (default 10s unless
+  disableTimeout), kills on expiry and reports exit 124,
+  streaming sessions carry a deadline checked on poll.
+  Built-in (:read-only/:workspace/:danger-full-access)
+  and config-defined profiles and valid policies pass.
+  Remaining: restrictive-policy enforcement, managed
+  requirements and process/spawn timeout kill stay
+  behind the sandbox/core supply; ococ overlap
+  registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1747 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut14-appserver;
+  the update-loop socket check flaked in the frozen run
+  under parallel load, green on re-run).

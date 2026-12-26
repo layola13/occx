@@ -170,6 +170,7 @@
   codex_appserver_unit_review_target_semantics
   codex_appserver_unit_thread_fork_boundary_semantics
   codex_appserver_unit_direct_input_gate_arms_semantics
+  codex_appserver_unit_command_exec_policy_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 
