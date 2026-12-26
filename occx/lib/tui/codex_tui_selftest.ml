@@ -5160,6 +5160,9 @@ let () =
   check "widget layout occurrence analytics feedback view surface"
     Codex_widget_layout_occurrence_analytics_to_feedback_view_surface
     .widget_layout_analytics_feedback_view_pin;
+  check "widget layout occurrence feedback view config panel surface"
+    Codex_widget_layout_occurrence_feedback_view_to_config_panel_surface
+    .widget_layout_feedback_view_config_panel_pin;
   check "widget layout occurrence census registry pins"
     Codex_widget_layout_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

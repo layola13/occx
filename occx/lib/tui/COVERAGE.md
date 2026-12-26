@@ -8822,3 +8822,54 @@ semantics untouched.  selftest +2 checks (widget layout
 occurrence surface + census registry; 640 checks ok).
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Widget-layout occurrence round two (tui line, 2026-12-26)
+
+Completeness deepening round seventy-seven.  Second
+chunk of the widget-layout occurrence census opened
+round seventy-six (denominator 2,998 occurrences in
+443 files across 35 kind::head pairs, regex
+(?<![A-Za-z0-9_])(Line|Paragraph|Layout|Constraint|
+Rect|Block|Alignment)::([A-Za-z_]+) in .rs files under
+upstream codex-rs/tui at 52baeae, path-component
+order): occurrences 701..1,400 embodied
+(src/bottom_pane/feedback_view.rs:255 Line::from ..
+src/config_panel/config_panel_tests.rs:49 Rect::new;
+Rect 295, Line 293, Paragraph 63, Constraint 29,
+Layout 14, Block 6, Alignment 0; Rect::new 294,
+Line::from 262, Paragraph::new 63) across 104 files
+in codex_widget_layout_occurrence_feedback_view_to_
+config_panel_surface (885 lines), each entry carrying
+source, line, kind, head and trimmed source line.
+Census registry pins updated: embodied 1,400,
+residual 1,598 of 2,998; next occurrence
+src/config_panel/config_panel_tests.rs:257 Rect::new.
+Kept separate from the cleared inline-test, attribute,
+key-code, AppEvent and render-style sequences; no
+cross-track sums.
+
+Production deviation fixed in
+Codex_slash_dispatch_surface against
+chatwidget/slash_dispatch.rs lines 838, 949,
+1030/1058 and 1418-1420, plus chatwidget.rs lines
+185-188 (normalize_thread_name): all six args/name
+trims there are Rust str::trim (Unicode White_Space),
+where the replica used OCaml String.trim (ASCII
+whitespace only) -- prepared-args emptiness/value,
+/mcp login name emptiness/value, /rename name, live
+dispatch emptiness and queued trimmed_rest -- so an
+NBSP/ideographic-space-only /model argument was
+dispatched as a model name instead of falling through
+to the bare picker, Unicode padding survived in
+model/rename/mcp-login values, and an NBSP-only mcp
+login name started a login instead of the usage
+error.  Now all six use
+Codex_markdown_table_render.trim_whitespace.
+Negative probes pin empty-args fallthrough, padded
+model/rename values and the mcp login gate.  Working
+spinner, approval overlay and bottom-pane semantics
+untouched.  selftest +1 check (widget layout
+occurrence feedback view config panel surface; 641
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.

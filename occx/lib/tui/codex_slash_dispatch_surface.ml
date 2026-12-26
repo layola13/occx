@@ -702,7 +702,7 @@ let lowercase = String.lowercase_ascii
 
 let dispatch_prepared_command_with_args state host cmd prepared =
   let args = prepared.prepared_args in
-  let trimmed = String.trim args in
+  let trimmed = Codex_markdown_table_render.trim_whitespace args in
   if trimmed = "" then
     dispatch_command_from_source state host cmd
       prepared.prepared_source
@@ -759,12 +759,12 @@ let dispatch_prepared_command_with_args state host cmd prepared =
            (match String.index_opt trimmed ' ' with
             | Some i
               when lowercase (String.sub trimmed 0 i) = "login"
-                   && String.trim
+                   && Codex_markdown_table_render.trim_whitespace
                         (String.sub trimmed (i + 1)
                            (String.length trimmed - i - 1))
                       <> "" ->
                 let name =
-                  String.trim
+                  Codex_markdown_table_render.trim_whitespace
                     (String.sub trimmed (i + 1)
                        (String.length trimmed - i - 1))
                 in
@@ -796,7 +796,7 @@ let dispatch_prepared_command_with_args state host cmd prepared =
          | _ -> add_error state raw_usage)
      | "rename" ->
          emit state "counter:codex.thread.rename";
-         let name = String.trim args in
+         let name = Codex_markdown_table_render.trim_whitespace args in
          if name = "" then
            add_error state "Thread name cannot be empty."
          else emit state ("set_thread_name:" ^ name)
@@ -929,7 +929,7 @@ let dispatch_command_with_args state host
        ^ "' is disabled while a task is in progress.");
     emit state "request_redraw"
   end
-  else if String.trim args = "" then dispatch_command state host cmd
+  else if Codex_markdown_table_render.trim_whitespace args = "" then dispatch_command state host cmd
   else if cmd.command_name = "goal" then
     dispatch_prepared_command_with_args state host cmd
       { prepared_args = args;
@@ -1079,7 +1079,7 @@ let submit_queued_slash_prompt state host ~parse_slash_name
                   Drain_stop
                 end
                 else begin
-                  let trimmed_rest = String.trim rest in
+                  let trimmed_rest = Codex_markdown_table_render.trim_whitespace rest in
                   dispatch_prepared_command_with_args state host cmd
                     { prepared_args = trimmed_rest;
                       prepared_text_elements = [];
