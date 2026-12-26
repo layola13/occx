@@ -1507,3 +1507,31 @@ stay Partial, census verdicts unchanged 3,405 consistent
 file-search indexing, git timeouts/fsmonitor, MCP
 discovery, config reload fan-out and native windows/macOS
 arms stay behind these decisions.
+Deepening round 75 (blocked-arm re-audit + provider catalog
+production wiring; appserver round74 dispatch): re-audited
+the 14 blocked entries per arm against upstream cfg
+provenance; all stay blocked (13 windows / 1 macOS), none
+fake-converted, rescan criteria unchanged in the verdict
+registry (basis deepening66+67+68+69+70+71+72+73+74+75).
+Next wiring layer: the provider catalog production arms in
+`codex_appserver_provider_catalog_production_wiring_semantics.ml`
+-- modelProvider/list configured ids (OSS built-ins excluded)
+plus openai with requirements filter and sorted order,
+default pin > config > session, canChangeDefault, summary
+canEdit (builtin/bedrock-auth/requirements gates), openai
+baseUrl from openai_base_url, external-auth detection
+(credential URL, header tables, reserved names) with
+credential URLs never displayed, malformed config rejection;
+modelProvider/capabilities/read effective-provider
+capabilities (bedrock image off, web mantle-only, gcp both
+off); strict decode for skills/extraRoots/set,
+experimentalFeature/list and enablement/set (missing or
+wrong-typed entries reject instead of silent drops or empty
+success, no skills/changed broadcast on rejection).  Wired
+fail-closed in codex_processors.ml with resident negative
+probes.  Generic-note modules stay 0, all 300 inventory
+modules stay Partial, census verdicts unchanged 3,405
+consistent / 14 blocked (0 conversions, 0 real
+differences).  Live config layer stack (project/managed
+layers), provider auth backends and native windows/macOS
+arms stay behind these decisions.

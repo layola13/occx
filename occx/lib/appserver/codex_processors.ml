@@ -40,6 +40,8 @@ module Content_wiring =
   Codex_appserver_thread_content_production_wiring_semantics
 module Search_git_wiring =
   Codex_appserver_search_git_mcp_status_production_wiring_semantics
+module Provider_wiring =
+  Codex_appserver_provider_catalog_production_wiring_semantics
 
 
 type command_session = {
@@ -2417,6 +2419,17 @@ let patch_has_empty_value fields =
     (fun (_, value) -> value = Patch_value "")
     fields
 
+let requirements_json ctx =
+  match
+    Account_access.read_file_opt
+      (Filename.concat ctx.codex_home "requirements.toml")
+  with
+  | None -> J.Object []
+  | Some text -> (
+      match Config_origins.parse_toml text with
+      | Ok value -> value
+      | Error _ -> J.Object [])
+
 let provider_summary_json ctx provider_id =
   let config = user_config_json ctx in
   let configured = List.assoc_opt provider_id (configured_providers ctx) in
@@ -2430,8 +2443,16 @@ let provider_summary_json ctx provider_id =
       Native_wiring.provider_display_name provider_id
     else Option.value (field "name") ~default:provider_id
   in
+  (* summarize_provider (deepening75): openai shows the
+     effective openai_base_url, others their configured
+     base_url, and only when it is a safe endpoint. *)
   let base_url =
-    match field "base_url" with
+    let raw =
+      if provider_id = "openai" then
+        J.string_field "openai_base_url" config
+      else field "base_url"
+    in
+    match raw with
     | Some url when Native_wiring.valid_endpoint url -> J.String url
     | _ -> J.Null
   in
@@ -2465,14 +2486,11 @@ let provider_summary_json ctx provider_id =
           ]
     | _ ->
         let external_auth =
+          List.mem name Native_wiring.reserved_provider_names
+          ||
           match configured with
           | Some (J.Object fields) ->
-              List.exists
-                (fun key -> List.mem_assoc key fields)
-                [ "auth"; "gateway_oauth"; "aws";
-                  "experimental_bearer_token" ]
-              || List.assoc_opt "requires_openai_auth" fields
-                 = Some (J.Bool true)
+              Provider_wiring.has_external_auth_fields fields
           | _ -> false
         in
         let auth =
@@ -2495,12 +2513,29 @@ let provider_summary_json ctx provider_id =
         J.Object
           [ ("type", J.String "customGateway"); ("auth", auth) ]
   in
-  ignore config;
+  let requirements = requirements_json ctx in
+  let requirements_restricted =
+    Option.is_some (J.find "allowed_model_providers" requirements)
+    ||
+    match J.find "model_providers" requirements with
+    | Some (J.Object fields) -> List.mem_assoc provider_id fields
+    | _ -> false
+  in
+  let can_edit =
+    Provider_wiring.provider_can_edit ~provider_id
+      ~is_builtin:
+        (List.mem provider_id Native_wiring.builtin_provider_ids)
+      ~has_auth:
+        (match configured with
+         | Some (J.Object fields) -> List.mem_assoc "auth" fields
+         | _ -> false)
+      ~requirements_restricted
+  in
   J.Object
     [
       ("id", J.String provider_id);
       ("name", J.String name);
-      ("canEdit", J.Bool true);
+      ("canEdit", J.Bool can_edit);
       ("baseUrl", base_url);
       ("settings", settings);
     ]
@@ -6655,24 +6690,20 @@ let dispatch ctx id wire raw_params =
                         cwds) );
                ]))
   | "skills/extraRoots/set" -> (
-      (* extraRoots is Vec<AbsolutePathBuf>: a relative/tilde
-         root rejects -32600 before registration or the
-         skills/changed broadcast (deepening68) *)
-      let roots =
-        match J.find "extraRoots" params with
-        | Some (J.Array roots) ->
-            List.filter_map
-              (function J.String s -> Some s | _ -> None)
-              roots
-        | _ -> []
-      in
-      match Attachment_wiring.extra_roots_decision roots with
+      (* extraRoots is Vec<AbsolutePathBuf> (deepening68+75):
+         required, every entry a string, relative/tilde roots
+         reject -32600 -- all before registration or the
+         skills/changed broadcast. *)
+      match Provider_wiring.extra_roots_of_params params with
       | Error message -> invalid id message
-      | Ok roots ->
-          ctx.extra_skill_roots <- roots;
-          (* upstream skills_extra_roots_set_response emits
-             skills/changed on every set (catalog_processor.rs) *)
-          ctx.notify "skills/changed" (J.Object []) @ empty id)
+      | Ok roots -> (
+          match Attachment_wiring.extra_roots_decision roots with
+          | Error message -> invalid id message
+          | Ok roots ->
+              ctx.extra_skill_roots <- roots;
+              (* upstream skills_extra_roots_set_response emits
+                 skills/changed on every set (catalog_processor.rs) *)
+              ctx.notify "skills/changed" (J.Object []) @ empty id))
   | "skills/config/write" -> skills_config_write ctx id params
   | "hooks/list" -> (
       (* hooks_list_response (deepening72): threadId and
@@ -6958,8 +6989,26 @@ let dispatch ctx id wire raw_params =
          else explicit project/user config, else runtime
          enablement, else spec default (capability/feature/policy
          deepening). *)
+      (* strict decode (deepening75): wrong-typed threadId,
+         cursor, limit, names or compact reject instead of
+         being ignored. *)
       match
-        match str_field params "threadId" with
+        ( Provider_wiring.optional_string params "threadId",
+          Provider_wiring.optional_string params "cursor",
+          Provider_wiring.optional_u32 params "limit",
+          Provider_wiring.optional_string_list params "names",
+          Provider_wiring.optional_bool params "compact" )
+      with
+      | Error message, _, _, _, _
+      | _, Error message, _, _, _
+      | _, _, Error message, _, _
+      | _, _, _, Error message, _
+      | _, _, _, _, Error message ->
+          invalid id message
+      | Ok thread_id_opt, Ok cursor_opt, Ok limit_opt, Ok names_opt,
+        Ok compact_opt -> (
+      match
+        match thread_id_opt with
         | None -> Ok None
         | Some thread_id -> (
             match Store.find ctx.store thread_id with
@@ -6998,15 +7047,7 @@ let dispatch ctx id wire raw_params =
                 (Hashtbl.find_opt ctx.experimental spec.Catalog.key)
               ~default_enabled:spec.Catalog.default_enabled
           in
-          let names =
-            match J.find "names" params with
-            | Some (J.Array items) ->
-                Some
-                  (List.filter_map
-                     (function J.String s -> Some s | _ -> None)
-                     items)
-            | _ -> None
-          in
+          let names = names_opt in
           let data =
             List.filter
               (fun (spec : Catalog.feature_spec) ->
@@ -7019,11 +7060,10 @@ let dispatch ctx id wire raw_params =
           let effective_limit =
             min total
               (max 1
-                 (Option.value (int_field params "limit")
-                    ~default:total))
+                 (Option.value limit_opt ~default:total))
           in
           let start =
-            match str_field params "cursor" with
+            match cursor_opt with
             | None -> Ok 0
             | Some cursor -> (
                 match int_of_string_opt cursor with
@@ -7050,7 +7090,7 @@ let dispatch ctx id wire raw_params =
                   J.String (string_of_int (start + effective_limit))
                 else J.Null
               in
-              if bool_field params "compact" = Some true then
+              if compact_opt = Some true then
                 let states =
                   List.map
                     (fun (spec : Catalog.feature_spec) ->
@@ -7088,7 +7128,7 @@ let dispatch ctx id wire raw_params =
                                   ~enabled:(enabled_of spec) spec)
                               page) );
                        ("nextCursor", next_cursor);
-                     ]))
+                     ])))
   | "experimentalFeature/enablement/set" -> (
       (* config_processor set_experimental_feature_enablement:
          keep only canonical supported keys, validate the
@@ -7096,14 +7136,12 @@ let dispatch ctx id wire raw_params =
          config.toml rejects -32603 and stores nothing, so the
          write can be retried), merge named features into the
          runtime map, and return the filtered enablement. *)
-      let requested =
-        match J.find "enablement" params with
-        | Some (J.Object fields) ->
-            List.filter_map
-              (function k, J.Bool b -> Some (k, b) | _ -> None)
-              fields
-        | _ -> []
-      in
+      (* strict decode (deepening75): enablement is required
+         and every value a bool; malformed entries reject
+         instead of being dropped from the applied set. *)
+      match Provider_wiring.enablement_of_params params with
+      | Error message -> invalid id message
+      | Ok requested -> (
       let kept, _invalid =
         Capability_policy.filter_enablement
           ~canonical_known:(fun key ->
@@ -7146,24 +7184,104 @@ let dispatch ctx id wire raw_params =
                      (List.map
                         (fun (key, value) -> (key, J.Bool value))
                         kept) );
-               ]))
-  | "modelProvider/list" ->
-      ok id
-        (J.Object
-           [
-             ("data", J.Array []);
-             ("defaultProviderId", J.String ctx.default_model_provider);
-             ("canChangeDefault", J.Bool false);
-           ])
-  | "modelProvider/capabilities/read" ->
-      (* ProviderCapabilities::default: image_generation and
-         web_search both true (model-provider capabilities.rs) *)
-      ok id
-        (J.Object
-           [
-             ("imageGeneration", J.Bool true);
-             ("webSearch", J.Bool true);
-           ])
+               ])))
+  | "modelProvider/list" -> (
+      (* model_provider_list (deepening75): configured ids
+         (OSS built-ins excluded) plus openai, requirements
+         filter, sorted; default is pin > config > session;
+         a malformed config.toml rejects instead of listing
+         an empty catalog. *)
+      let config_text =
+        Account_access.read_file_opt
+          (Filename.concat ctx.codex_home "config.toml")
+      in
+      let config_valid =
+        match config_text with
+        | None -> true
+        | Some text -> (
+            match Config_origins.parse_toml text with
+            | Ok _ -> true
+            | Error _ -> false)
+      in
+      if not config_valid then
+        [
+          respond_error id
+            (R.internal_error
+               "failed to read providers: invalid config.toml");
+        ]
+      else
+        let requirements = requirements_json ctx in
+        let allowed =
+          match J.find "allowed_model_providers" requirements with
+          | Some (J.Array items) ->
+              Some
+                (List.filter_map
+                   (function J.String s -> Some s | _ -> None)
+                   items)
+          | _ -> None
+        in
+        let pinned = J.string_field "model_provider" requirements in
+        let ids =
+          Provider_wiring.provider_list_ids
+            ~configured_ids:(List.map fst (configured_providers ctx))
+            ~allowed
+        in
+        ok id
+          (J.Object
+             [
+               ( "data",
+                 J.Array (List.map (provider_summary_json ctx) ids) );
+               ( "defaultProviderId",
+                 J.String
+                   (Provider_wiring.default_provider_id ~pinned
+                      ~configured_default:
+                        (J.string_field "model_provider"
+                           (user_config_json ctx))
+                      ~session_default:ctx.default_model_provider) );
+               ( "canChangeDefault",
+                 J.Bool (Provider_wiring.can_change_default ~pinned) );
+             ]))
+  | "modelProvider/capabilities/read" -> (
+      (* model_provider_capabilities_read (deepening75):
+         capabilities of the effective provider (bedrock/gcp
+         disable image generation; web search mantle-only),
+         malformed config rejects instead of true/true. *)
+      let config_text =
+        Account_access.read_file_opt
+          (Filename.concat ctx.codex_home "config.toml")
+      in
+      let config_valid =
+        match config_text with
+        | None -> true
+        | Some text -> (
+            match Config_origins.parse_toml text with
+            | Ok _ -> true
+            | Error _ -> false)
+      in
+      if not config_valid then
+        [
+          respond_error id
+            (R.internal_error
+               "failed to reload config: invalid config.toml");
+        ]
+      else
+        let provider_id =
+          Provider_wiring.default_provider_id
+            ~pinned:
+              (J.string_field "model_provider" (requirements_json ctx))
+            ~configured_default:
+              (J.string_field "model_provider" (user_config_json ctx))
+            ~session_default:ctx.default_model_provider
+        in
+        let image_generation, web_search =
+          Provider_wiring.provider_capabilities provider_id
+        in
+        ok id
+          (J.Object
+             [
+               ("imageGeneration", J.Bool image_generation);
+               ("webSearch", J.Bool web_search);
+             ]))
   | "modelProvider/config/write" ->
       model_provider_config_write ctx id params
   | "modelProvider/default/set" ->

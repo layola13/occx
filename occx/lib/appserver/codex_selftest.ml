@@ -33081,6 +33081,223 @@ for line in sys.stdin:
       && any74 {|"result":{}|} stop_unknown_stream));
 
 
+
+  (* deepening round 75 (dispatch round 74): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); provider
+     catalog (modelProvider/list + capabilities/read) and
+     strict-decode sibling arms wired fail-closed with
+     resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_provider_catalog_production_wiring_semantics
+   in
+   let contains75 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any75 needle lines = List.exists (contains75 needle) lines in
+   check "deepening75 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 6);
+   check "provider list ids oss excluded, openai always, sorted, filtered"
+     (M.provider_list_ids
+        ~configured_ids:[ "zeta"; "ollama"; "lmstudio"; "alpha" ]
+        ~allowed:None
+      = [ "alpha"; "openai"; "zeta" ]
+      && M.provider_list_ids ~configured_ids:[ "zeta" ]
+           ~allowed:(Some [ "zeta" ])
+         = [ "zeta" ]
+      && M.provider_list_ids ~configured_ids:[] ~allowed:(Some [])
+         = []
+      && M.default_provider_id ~pinned:(Some "pin")
+           ~configured_default:(Some "cfg") ~session_default:"openai"
+         = "pin"
+      && M.can_change_default ~pinned:None
+      && not (M.can_change_default ~pinned:(Some "pin")));
+   check "provider can_edit builtin and requirements gates"
+     (not
+        (M.provider_can_edit ~provider_id:"openai" ~is_builtin:true
+           ~has_auth:false ~requirements_restricted:false)
+      && M.provider_can_edit ~provider_id:"gcp" ~is_builtin:true
+           ~has_auth:false ~requirements_restricted:false
+      && not
+           (M.provider_can_edit ~provider_id:"amazon-bedrock"
+              ~is_builtin:true ~has_auth:true
+              ~requirements_restricted:false)
+      && M.provider_can_edit ~provider_id:"custom" ~is_builtin:false
+           ~has_auth:false ~requirements_restricted:false
+      && not
+           (M.provider_can_edit ~provider_id:"custom" ~is_builtin:false
+              ~has_auth:false ~requirements_restricted:true));
+   check "provider capabilities bedrock mantle runtime gcp default"
+     (M.provider_capabilities "amazon-bedrock" = (false, true)
+      && M.provider_capabilities "amazon-bedrock-runtime"
+         = (false, false)
+      && M.provider_capabilities "gcp" = (false, false)
+      && M.provider_capabilities "openai" = (true, true)
+      && M.provider_capabilities "custom" = (true, true));
+   check "negative probe external auth credential url and header tables"
+     (M.has_external_auth_fields
+        [ ("base_url", J.String "https://user:pw@example.com/v1") ]
+      && M.has_external_auth_fields
+           [ ("base_url", J.String "https://example.com/v1?key=x") ]
+      && M.has_external_auth_fields
+           [ ("http_headers", J.Object [ ("x", J.String "y") ]) ]
+      && not
+           (M.has_external_auth_fields
+              [
+                ("base_url", J.String "https://example.com/v1");
+                ("http_headers", J.Object []);
+              ]));
+   check "negative probe strict decode extraRoots enablement feature list"
+     (M.extra_roots_of_params (J.Object [])
+      = Error "missing field `extraRoots`"
+      && (match
+            M.extra_roots_of_params
+              (J.Object [ ("extraRoots", J.Array [ J.Number "42" ]) ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && M.enablement_of_params (J.Object [])
+         = Error "missing field `enablement`"
+      && (match
+            M.enablement_of_params
+              (J.Object
+                 [ ("enablement", J.Object [ ("x", J.String "yes") ]) ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && M.optional_u32 (J.Object [ ("limit", J.Number "-1") ]) "limit"
+         = Error "invalid type for `limit`: expected u32");
+   let home75 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest75-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home75 0o755 with Unix.Unix_error _ -> ());
+   let write_file75 path text =
+     let oc = open_out path in
+     output_string oc text;
+     close_out oc
+   in
+   write_file75 (Filename.concat home75 "config.toml")
+     "model_provider = \"zeta\"\nopenai_base_url = \
+      \"https://api.example.com/v1\"\n\n[model_providers.zeta]\nname = \
+      \"Zeta\"\nbase_url = \"https://zeta.example.com/v1\"\nenv_key = \
+      \"ZETA_KEY\"\n\n[model_providers.ollama]\nname = \"Nope\"\n\n\
+      [model_providers.leaky]\nname = \"OpenAI\"\nbase_url = \
+      \"https://user:pw@leaky.example.com/v1\"\n";
+   let config75 = { S.default_config with codex_home = home75 } in
+   let session = S.create_session config75 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest75","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc75 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let list75 = rpc75 2 "modelProvider/list" {|{}|} in
+   check "modelProvider/list configured plus openai, default, canChange"
+     (any75 {|"id":"zeta"|} list75
+      && any75 {|"id":"openai"|} list75
+      && any75 {|"id":"leaky"|} list75
+      && not (any75 {|"id":"ollama"|} list75)
+      && any75 {|"defaultProviderId":"zeta"|} list75
+      && any75 {|"canChangeDefault":true|} list75
+      && any75 {|"baseUrl":"https://api.example.com/v1"|} list75
+      && any75 {|"baseUrl":"https://zeta.example.com/v1"|} list75
+      && any75 {|"envKey":"ZETA_KEY"|} list75
+      && any75 {|"mode":"externallyConfigured"|} list75
+      && not (any75 "user:pw" list75));
+   let caps75 = rpc75 3 "modelProvider/capabilities/read" {|{}|} in
+   write_file75 (Filename.concat home75 "config.toml")
+     "model_provider = \"amazon-bedrock-runtime\"\n";
+   let caps_bedrock =
+     rpc75 4 "modelProvider/capabilities/read" {|{}|}
+   in
+   write_file75 (Filename.concat home75 "config.toml")
+     "model_provider = \"gcp\"\n";
+   let caps_gcp = rpc75 5 "modelProvider/capabilities/read" {|{}|} in
+   check "capabilities/read effective provider, bedrock and gcp gated"
+     (any75 {|"imageGeneration":true|} caps75
+      && any75 {|"imageGeneration":false|} caps_bedrock
+      && any75 {|"webSearch":false|} caps_bedrock
+      && any75 {|"imageGeneration":false|} caps_gcp
+      && any75 {|"webSearch":false|} caps_gcp);
+   write_file75 (Filename.concat home75 "requirements.toml")
+     "model_provider = \"gcp\"\nallowed_model_providers = [\"gcp\"]\n";
+   let list_pinned = rpc75 6 "modelProvider/list" {|{}|} in
+   check "negative probe requirements pin filters list and locks default"
+     (any75 {|"defaultProviderId":"gcp"|} list_pinned
+      && any75 {|"canChangeDefault":false|} list_pinned
+      && not (any75 {|"id":"openai"|} list_pinned));
+   Sys.remove (Filename.concat home75 "requirements.toml");
+   write_file75 (Filename.concat home75 "config.toml") "[broken\n";
+   let list_broken = rpc75 7 "modelProvider/list" {|{}|} in
+   let caps_broken =
+     rpc75 8 "modelProvider/capabilities/read" {|{}|}
+   in
+   check "negative probe malformed config rejects list and capabilities"
+     (any75 "failed to read providers" list_broken
+      && not (any75 {|"data":|} list_broken)
+      && any75 "failed to reload config" caps_broken);
+   write_file75 (Filename.concat home75 "config.toml") "";
+   let roots_missing = rpc75 9 "skills/extraRoots/set" {|{}|} in
+   let roots_bad =
+     rpc75 10 "skills/extraRoots/set" {|{"extraRoots":[42]}|}
+   in
+   let roots_relative =
+     rpc75 11 "skills/extraRoots/set" {|{"extraRoots":["relative"]}|}
+   in
+   let roots_ok =
+     rpc75 12 "skills/extraRoots/set"
+       (Printf.sprintf {|{"extraRoots":["%s"]}|} home75)
+   in
+   check "negative probe extraRoots missing/bad/relative reject, no broadcast"
+     (any75 "missing field `extraRoots`" roots_missing
+      && any75 "expected path" roots_bad
+      && not (any75 "skills/changed" roots_missing)
+      && not (any75 "skills/changed" roots_bad)
+      && not (any75 {|"result":{}|} roots_relative)
+      && any75 "skills/changed" roots_ok);
+   let feature_bad_limit =
+     rpc75 13 "experimentalFeature/list" {|{"limit":-1}|}
+   in
+   let feature_bad_names =
+     rpc75 14 "experimentalFeature/list" {|{"names":[42]}|}
+   in
+   let feature_bad_compact =
+     rpc75 15 "experimentalFeature/list" {|{"compact":"yes"}|}
+   in
+   let feature_ok = rpc75 16 "experimentalFeature/list" {|{"limit":1}|} in
+   check "negative probe experimentalFeature/list strict decode"
+     (any75 "expected u32" feature_bad_limit
+      && any75 "expected a string" feature_bad_names
+      && any75 "expected a boolean" feature_bad_compact
+      && any75 {|"data":[|} feature_ok);
+   let enable_missing =
+     rpc75 17 "experimentalFeature/enablement/set" {|{}|}
+   in
+   let enable_bad =
+     rpc75 18 "experimentalFeature/enablement/set"
+       {|{"enablement":{"apps":"yes"}}|}
+   in
+   let enable_ok =
+     rpc75 19 "experimentalFeature/enablement/set"
+       {|{"enablement":{"memories":true}}|}
+   in
+   check "negative probe enablement/set missing and non-bool reject"
+     (any75 "missing field `enablement`" enable_missing
+      && any75 "expected a boolean" enable_bad
+      && any75 {|"memories":true|} enable_ok));
+
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
