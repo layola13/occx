@@ -5296,42 +5296,128 @@ let validate_field root (key, value) =
       | Some check -> check_value [ key ] check value
       | None -> Ok ())
 
-(* Duplicated cluster fields at the ConfigToml root (round 79:
-   the nested config-TOML structs plus projects /
-   forced_chatgpt_workspace_id; round 80: tools / audio /
-   realtime; round 81: agents / notice /
-   sandbox_workspace_write; round 82: analytics / feedback /
-   windows / tui; round 84: browser_use / computer_use)
-   are duplicate-field errors
-   before the second value decodes, as serde's generated
-   visitor does; previously both sightings were checked and
-   extraction kept the first.  An ill-typed first sighting
-   errors first.  Other root fields keep their existing
-   behaviour pending their own pins. *)
-let nested_config_root_fields =
+(* Duplicated known fields at the ConfigToml root are
+   duplicate-field errors before the second value decodes,
+   as the serde generated visitor for ConfigToml does (no
+   rename / alias / flatten at the root upstream, so the
+   known set is exactly the 109 declared fields below, in
+   declaration order; rounds 79-84 pinned the nested
+   clusters first, round 85 completes the root: every
+   other known field was previously checked twice and
+   extraction kept the first sighting, fail-open).  An
+   ill-typed first sighting errors first, in document
+   order; unknown keys stay ignored repeated. *)
+let config_toml_root_fields =
   [
-    "orchestrator";
-    "cloud";
-    "rollout_trace";
+    "model";
+    "daybreak";
+    "review_model";
+    "model_provider";
+    "model_context_window";
+    "model_auto_compact_token_limit";
+    "model_auto_compact_token_limit_scope";
+    "model_post_turn_compact_threshold_percent";
+    "approval_policy";
+    "approvals_reviewer";
     "auto_review";
-    "goals";
-    "ghost_snapshot";
-    "code_mode";
-    "responses";
-    "projects";
-    "forced_chatgpt_workspace_id";
-    "tools";
-    "audio";
-    "realtime";
-    "agents";
-    "notice";
-    "sandbox_workspace_write";
-    "analytics";
-    "feedback";
-    "windows";
-    "tui";
     "browser_use";
     "computer_use";
+    "shell_environment_policy";
+    "allow_login_shell";
+    "sandbox_mode";
+    "allow_symlinked_codex_home";
+    "sandbox_workspace_write";
+    "default_permissions";
+    "permissions";
+    "notify";
+    "instructions";
+    "developer_instructions";
+    "include_permissions_instructions";
+    "include_apps_instructions";
+    "include_collaboration_mode_instructions";
+    "include_environment_context";
+    "include_environment_context_time";
+    "model_instructions_file";
+    "compact_prompt";
+    "forced_chatgpt_workspace_id";
+    "forced_login_method";
+    "cli_auth_credentials_store";
+    "mcp_servers";
+    "mcp_enterprise_managed_auth";
+    "mcp_oauth_credentials_store";
+    "mcp_oauth_callback_port";
+    "mcp_oauth_callback_url";
+    "mcp_optional_startup_grace_ms";
+    "model_providers";
+    "project_doc_max_bytes";
+    "project_doc_fallback_filenames";
+    "tool_output_token_limit";
+    "background_terminal_max_timeout";
+    "thread_unload_delay_secs";
+    "js_repl_node_path";
+    "js_repl_node_module_dirs";
+    "profile";
+    "profiles";
+    "history";
+    "rollout_trace";
+    "sqlite_home";
+    "log_dir";
+    "file_opener";
+    "tui";
+    "hide_agent_reasoning";
+    "show_raw_agent_reasoning";
+    "model_reasoning_effort";
+    "plan_mode_reasoning_effort";
+    "model_reasoning_summary";
+    "model_verbosity";
+    "model_catalog_json";
+    "personality";
+    "service_tier";
+    "chatgpt_base_url";
+    "apps_mcp_product_sku";
+    "responses";
+    "responses_api_metadata";
+    "orchestrator";
+    "cloud";
+    "openai_base_url";
+    "audio";
+    "experimental_realtime_ws_base_url";
+    "experimental_realtime_webrtc_call_base_url";
+    "experimental_realtime_ws_model";
+    "realtime";
+    "experimental_realtime_ws_backend_prompt";
+    "experimental_realtime_ws_startup_context";
+    "experimental_realtime_start_instructions";
+    "experimental_thread_store_endpoint";
+    "experimental_thread_store";
+    "projects";
+    "web_search";
+    "tools";
+    "tool_suggest";
+    "code_mode";
+    "agents";
+    "goals";
+    "memories";
+    "skills";
+    "hooks";
+    "plugins";
+    "marketplaces";
+    "features";
+    "suppress_unstable_features_warning";
+    "ghost_snapshot";
+    "project_root_markers";
+    "check_for_update_on_startup";
+    "disable_paste_burst";
+    "analytics";
+    "feedback";
+    "apps";
+    "desktop";
+    "otel";
+    "windows";
+    "notice";
+    "experimental_compact_prompt_file";
+    "experimental_use_unified_exec_tool";
+    "oss_provider";
   ]
 
 let validate_fields_in_document_order root entries =
@@ -5339,7 +5425,7 @@ let validate_fields_in_document_order root entries =
     | [] -> Ok ()
     | (key, value) :: rest ->
         if
-          List.mem key nested_config_root_fields
+          List.mem key config_toml_root_fields
           && List.mem key seen
         then err [] (Printf.sprintf "duplicate field `%s`" key)
         else (

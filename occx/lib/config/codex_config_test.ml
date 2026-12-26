@@ -27263,5 +27263,322 @@ all "inv" (fun src -> err src = gateway_err)
             e.Ty.path = [] && e.Ty.message = "duplicate field `browser_use`"
         | Ok _ -> false));
 
+  check "round85 config root duplicate fields all known"
+    (let tbl entries = T.Table entries in
+     let s v = T.String v in
+     let b v = T.Boolean v in
+     let i v = T.Integer (Int64.of_int v) in
+     let arr v = T.Array v in
+     let valid_fields =
+       [
+          ("model", s "x");
+          ("daybreak", b true);
+          ("review_model", s "x");
+          ("model_provider", s "x");
+          ("model_context_window", i 1);
+          ("model_auto_compact_token_limit", i 1);
+          ("model_auto_compact_token_limit_scope", s "total");
+          ("model_post_turn_compact_threshold_percent", i 1);
+          ("approval_policy", s "never");
+          ("approvals_reviewer", s "user");
+          ("auto_review", tbl []);
+          ("browser_use", tbl []);
+          ("computer_use", tbl []);
+          ("shell_environment_policy", tbl []);
+          ("allow_login_shell", b true);
+          ("sandbox_mode", s "read-only");
+          ("allow_symlinked_codex_home", b true);
+          ("sandbox_workspace_write", tbl []);
+          ("default_permissions", s "x");
+          ("permissions", tbl []);
+          ("notify", arr []);
+          ("instructions", s "x");
+          ("developer_instructions", s "x");
+          ("include_permissions_instructions", b true);
+          ("include_apps_instructions", b true);
+          ("include_collaboration_mode_instructions", b true);
+          ("include_environment_context", b true);
+          ("include_environment_context_time", b true);
+          ("model_instructions_file", s "/tmp/x");
+          ("compact_prompt", s "x");
+          ("forced_chatgpt_workspace_id", s "ws-1");
+          ("forced_login_method", s "api");
+          ("cli_auth_credentials_store", s "file");
+          ("mcp_servers", tbl []);
+          ("mcp_enterprise_managed_auth", tbl [ ("idp", tbl [ ("issuer", s "i"); ("client_id", s "c") ]) ]);
+          ("mcp_oauth_credentials_store", s "auto");
+          ("mcp_oauth_callback_port", i 1);
+          ("mcp_oauth_callback_url", s "x");
+          ("mcp_optional_startup_grace_ms", i 1);
+          ("model_providers", tbl []);
+          ("project_doc_max_bytes", i 1);
+          ("project_doc_fallback_filenames", arr []);
+          ("tool_output_token_limit", i 1);
+          ("background_terminal_max_timeout", i 1);
+          ("thread_unload_delay_secs", i 1);
+          ("js_repl_node_path", s "/tmp/x");
+          ("js_repl_node_module_dirs", arr []);
+          ("profile", s "x");
+          ("profiles", tbl []);
+          ("history", tbl []);
+          ("rollout_trace", tbl []);
+          ("sqlite_home", s "/tmp/x");
+          ("log_dir", s "/tmp/x");
+          ("file_opener", s "none");
+          ("tui", tbl []);
+          ("hide_agent_reasoning", b true);
+          ("show_raw_agent_reasoning", b true);
+          ("model_reasoning_effort", s "low");
+          ("plan_mode_reasoning_effort", s "low");
+          ("model_reasoning_summary", s "auto");
+          ("model_verbosity", s "low");
+          ("model_catalog_json", s "/tmp/x");
+          ("personality", s "none");
+          ("service_tier", s "x");
+          ("chatgpt_base_url", s "x");
+          ("apps_mcp_product_sku", s "x");
+          ("responses", tbl []);
+          ("responses_api_metadata", tbl []);
+          ("orchestrator", tbl []);
+          ("cloud", tbl []);
+          ("openai_base_url", s "x");
+          ("audio", tbl []);
+          ("experimental_realtime_ws_base_url", s "x");
+          ("experimental_realtime_webrtc_call_base_url", s "x");
+          ("experimental_realtime_ws_model", s "x");
+          ("realtime", tbl []);
+          ("experimental_realtime_ws_backend_prompt", s "x");
+          ("experimental_realtime_ws_startup_context", s "x");
+          ("experimental_realtime_start_instructions", s "x");
+          ("experimental_thread_store_endpoint", s "x");
+          ("experimental_thread_store", tbl [ ("type", s "local") ]);
+          ("projects", tbl []);
+          ("web_search", s "live");
+          ("tools", tbl []);
+          ("tool_suggest", tbl []);
+          ("code_mode", tbl []);
+          ("agents", tbl []);
+          ("goals", tbl []);
+          ("memories", tbl []);
+          ("skills", tbl []);
+          ("hooks", tbl []);
+          ("plugins", tbl []);
+          ("marketplaces", tbl []);
+          ("features", tbl []);
+          ("suppress_unstable_features_warning", b true);
+          ("ghost_snapshot", tbl []);
+          ("project_root_markers", arr []);
+          ("check_for_update_on_startup", b true);
+          ("disable_paste_burst", b true);
+          ("analytics", tbl []);
+          ("feedback", tbl []);
+          ("apps", tbl []);
+          ("desktop", tbl []);
+          ("otel", tbl []);
+          ("windows", tbl []);
+          ("notice", tbl []);
+          ("experimental_compact_prompt_file", s "/tmp/x");
+          ("experimental_use_unified_exec_tool", b true);
+          ("oss_provider", s "x");
+       ]
+     in
+     (* the pinned table is exactly the production known set,
+        in upstream declaration order, 109 fields *)
+     List.map fst valid_fields = Ty.config_toml_root_fields
+     && List.length valid_fields = 109
+     (* every known field: a single valid sighting decodes, a
+        second sighting is duplicate-field at the root before
+        its (here ill-typed float) value decodes, and a second
+        valid sighting is duplicate-field too -- no first-wins
+        extraction for any root field *)
+     && List.for_all
+          (fun (field, value) ->
+            (match Ty.decode (tbl [ (field, value) ]) with
+             | Ok _ -> true
+             | Error _ -> false)
+            && (match
+                  Ty.decode (tbl [ (field, value); (field, T.Float 2.5) ])
+                with
+                | Error e ->
+                    e.Ty.path = []
+                    && e.Ty.message = "duplicate field `" ^ field ^ "`"
+                | Ok _ -> false)
+            && (match Ty.decode (tbl [ (field, value); (field, value) ]) with
+                | Error e ->
+                    e.Ty.path = []
+                    && e.Ty.message = "duplicate field `" ^ field ^ "`"
+                | Ok _ -> false))
+          valid_fields
+     (* security-relevant escalations cannot hide in a second
+        sighting *)
+     && (match
+           Ty.decode
+             (tbl
+                [
+                  ("sandbox_mode", s "read-only");
+                  ("sandbox_mode", s "danger-full-access");
+                ])
+         with
+         | Error e ->
+             e.Ty.path = []
+             && e.Ty.message = "duplicate field `sandbox_mode`"
+         | Ok _ -> false)
+     && (match
+           Ty.decode
+             (tbl
+                [
+                  ("approval_policy", s "never");
+                  ("approval_policy", s "on-request");
+                ])
+         with
+         | Error e ->
+             e.Ty.path = []
+             && e.Ty.message = "duplicate field `approval_policy`"
+         | Ok _ -> false)
+     && (match
+           Ty.decode (tbl [ ("model", s "a"); ("model", s "b") ])
+         with
+         | Error e ->
+             e.Ty.path = [] && e.Ty.message = "duplicate field `model`"
+         | Ok _ -> false));
+  check "round85 config root duplicate ill-typed first precedence"
+    (let tbl entries = T.Table entries in
+     let err_of entries =
+       match Ty.decode (tbl entries) with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     (* for every known field an ill-typed first sighting
+        (float: no root field is a float) errors with exactly
+        its single-sighting error, beating the duplicate *)
+     List.for_all
+       (fun field ->
+         let single = err_of [ (field, T.Float 2.5) ] in
+         single <> None
+         && err_of [ (field, T.Float 2.5); (field, T.Float 2.5) ] = single)
+       Ty.config_toml_root_fields
+     (* representative exact wordings for the first error *)
+     && err_of [ ("model", T.Integer 1L); ("model", T.String "x") ]
+        = Some
+            ( [ "model" ],
+              "invalid type: integer `1`, expected a string" )
+     && err_of [ ("daybreak", T.String "x"); ("daybreak", T.Boolean true) ]
+        = Some
+            ( [ "daybreak" ],
+              "invalid type: string \"x\", expected a boolean" )
+     && err_of
+          [
+            ("model_context_window", T.String "x");
+            ("model_context_window", T.Integer 1L);
+          ]
+        = Some
+            ( [ "model_context_window" ],
+              "invalid type: string \"x\", expected i64" )
+     && err_of
+          [ ("sandbox_mode", T.String "bogus"); ("sandbox_mode", T.String "read-only") ]
+        = Some
+            ( [ "sandbox_mode" ],
+              "unknown variant `bogus`, expected one of \
+               `read-only`, `workspace-write`, \
+               `danger-full-access`" )
+     && err_of
+          [ ("notify", T.Array [ T.Integer 1L ]); ("notify", T.Array []) ]
+        = Some
+            ( [ "notify" ],
+              "invalid type: integer `1`, expected a string" )
+     && err_of [ ("profiles", T.Integer 1L); ("profiles", tbl []) ]
+        = Some
+            ( [ "profiles" ],
+              "invalid type: integer `1`, expected a map" )
+     && err_of [ ("desktop", T.Integer 1L); ("desktop", tbl []) ]
+        = Some
+            ( [ "desktop" ],
+              "invalid type: integer `1`, expected a map" )
+     && err_of
+          [
+            ("model_reasoning_effort", T.String "");
+            ("model_reasoning_effort", T.String "low");
+          ]
+        = Some
+            ( [ "model_reasoning_effort" ],
+              "reasoning_effort must not be empty" ));
+  check "round85 config root duplicate document order unknown"
+    (let tbl entries = T.Table entries in
+     let err_of entries =
+       match Ty.decode (tbl entries) with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let ok entries =
+       match Ty.decode (tbl entries) with Ok _ -> true | Error _ -> false
+     in
+     (* unknown keys stay ignored repeated and ill-typed, also
+        between the two sightings of a known field *)
+     ok
+       [
+         ("future", T.Integer 1L);
+         ("future", T.Float 2.5);
+         ("model", T.String "x");
+       ]
+     && err_of
+          [
+            ("model", T.String "x");
+            ("future", T.Integer 1L);
+            ("future", T.Integer 2L);
+            ("model", T.String "y");
+          ]
+        = Some ([], "duplicate field `model`")
+     (* case and dotted spellings are unknown keys, not aliases *)
+     && ok
+          [
+            ("Model", T.Integer 1L);
+            ("Model", T.Integer 2L);
+            ("model", T.String "x");
+            ("tui.theme", T.Integer 1L);
+            ("tui.theme", T.Integer 2L);
+          ]
+     (* an earlier ill-typed field beats a later duplicate, and
+        an earlier duplicate beats a later ill-typed field *)
+     && err_of
+          [
+            ("daybreak", T.String "x");
+            ("model", T.String "a");
+            ("model", T.String "b");
+          ]
+        = Some
+            ( [ "daybreak" ],
+              "invalid type: string \"x\", expected a boolean" )
+     && err_of
+          [
+            ("model", T.String "a");
+            ("model", T.String "b");
+            ("daybreak", T.String "x");
+          ]
+        = Some ([], "duplicate field `model`")
+     (* triple sighting still reports the second; a duplicate
+        after a valid multi-field document reports at the root *)
+     && err_of
+          [
+            ("profile", T.String "a");
+            ("profile", T.String "b");
+            ("profile", T.String "c");
+          ]
+        = Some ([], "duplicate field `profile`")
+     && err_of
+          [
+            ("model", T.String "x");
+            ("sandbox_mode", T.String "read-only");
+            ("features", tbl []);
+            ("features", tbl [ ("shell_tool", T.Boolean true) ]);
+          ]
+        = Some ([], "duplicate field `features`")
+     && ok
+          [
+            ("model", T.String "x");
+            ("sandbox_mode", T.String "read-only");
+            ("features", tbl []);
+            ("future", T.Boolean true);
+          ]);
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

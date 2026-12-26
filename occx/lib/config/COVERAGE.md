@@ -11205,3 +11205,65 @@ fields outside the pinned clusters keep their existing
 checked-twice / first-wins extraction behaviour pending
 their own pins; schemars shapes stay with the schema
 track.
+
+## Completeness deepening round 85 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59,
+model-provider 47); remaining unregistered 0, blocked 0.
+Three new config_test check names (376 total).  No new file.
+
+Cluster: config/src/config_toml.rs ConfigToml root typed
+serde surface, completing the duplicate-field pins rounds
+79-84 started on the nested clusters.  Upstream has no
+rename / alias / flatten at the root, so the known set is
+exactly the 109 declared fields.  Exact pins in three new
+checks (~450 assertion arms: the pinned field table equals
+the production known set in upstream declaration order;
+every one of the 109 fields decodes a single valid sighting,
+reports duplicate-field at the root path before an ill-typed
+float second sighting decodes, and reports duplicate-field
+for a second valid sighting; security escalations in a
+second sighting -- sandbox_mode read-only then
+danger-full-access, approval_policy never then on-request,
+model first-wins -- all duplicate-field; for every field an
+ill-typed float first sighting errors with exactly its
+single-sighting path + message, beating the duplicate, with
+representative exact wordings for string / boolean / i64 /
+derive-enum unknown-variant / string-list element / map /
+empty reasoning_effort; unknown keys ignored repeated and
+ill-typed also between sightings, case and dotted spellings
+are unknown not aliases, earlier ill-typed beats later
+duplicate and earlier duplicate beats later ill-typed,
+triple sighting reports at the second, duplicate after a
+valid multi-field document).
+
+Production fix from the deepened pins: duplicated known
+fields at the ConfigToml root outside the round 79-84
+clusters (87 of 109 fields, incl. model, approval_policy,
+sandbox_mode, default_permissions, permissions, features,
+mcp_servers, model_providers, profiles, history,
+shell_environment_policy, hooks, plugins, marketplaces,
+apps, desktop, otel, forced_login_method and
+cli_auth_credentials_store) were checked twice and
+extracted first-wins instead of duplicate-field
+(fail-open: a second sandbox_mode / approval_policy /
+permissions sighting was silently dropped).  The root
+duplicate check now covers all 109 declared fields in
+declaration order; unknown keys stay ignored repeated.
+
+ococ overlap registration (registration only, no
+linking): ococ has no ConfigToml root struct surface.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2,
+separate build dir): config_test 376, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered, 0
+blocked.  Long tail, honestly: duplicated-field behaviour
+inside nested structs not yet exact-pinned stays with
+their clusters; schemars shapes stay with the schema
+track.
