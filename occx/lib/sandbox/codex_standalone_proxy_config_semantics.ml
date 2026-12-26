@@ -599,6 +599,10 @@ type network_proxy_config = {
   cfg_credential_broker_enabled_mitm : bool;
   cfg_credential_providers : (string * credential_provider_config) list;
   cfg_credential_broker_openai_host : string option;
+  (* CredentialBrokerContext (destination hints): not carried
+     by the standalone document, but part of the retained
+     broker-cache projection upstream. *)
+  cfg_credential_broker_context : (string * string) list;
   cfg_dangerously_allow_plaintext_credential_injection : bool;
   cfg_mitm_hooks : mitm_hook_config list;
 }
@@ -617,6 +621,7 @@ let default_network_proxy_config =
     cfg_credential_broker_enabled_mitm = false;
     cfg_credential_providers = [];
     cfg_credential_broker_openai_host = None;
+    cfg_credential_broker_context = [];
     cfg_dangerously_allow_plaintext_credential_injection = false;
     cfg_mitm_hooks = [] }
 let allow_local_binding config =
@@ -1868,12 +1873,29 @@ type 'broker remote_credential_broker_cache = {
   mutable cache_brokers : 'broker cached_credential_broker list;
 }
 let remote_broker_cache_new () = { cache_brokers = [] }
+(* The context is a HashMap upstream: canonicalize to sorted
+   last-wins pairs so map equality, not list order, keys the
+   cache.  Omitting it reused one command's broker (and its
+   destination mappings) for another destination context. *)
+let canonical_broker_context entries =
+  let rec insert acc = function
+    | [] -> acc
+    | (name, value) :: rest ->
+        insert
+          ((name, value)
+           :: List.filter (fun (other, _) -> other <> name) acc)
+          rest
+  in
+  List.sort compare (insert [] entries)
+
 let retained_broker_config config =
   { default_network_proxy_config with
     cfg_credential_broker = config.cfg_credential_broker;
     cfg_allow_local_binding = Some (allow_local_binding config);
     cfg_credential_broker_openai_host =
       config.cfg_credential_broker_openai_host;
+    cfg_credential_broker_context =
+      canonical_broker_context config.cfg_credential_broker_context;
     cfg_credential_providers = config.cfg_credential_providers }
 let broker_if_enabled ~create_broker ~configure_broker cache
     environment_id conversation_id config =

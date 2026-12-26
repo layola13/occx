@@ -9262,3 +9262,76 @@ selftest exe green; selftest 585 checks, all pass (580 + 5 new
 round-78 checks), interception probes 447/447 blocked.
 Remaining absent-by-name 0, guardian absent-by-name 0,
 plan-only 0.  No push (integrator).
+
+## Completeness deepening round 79: proxy brokered-tunnel/tcp-upstream/remote-config/native-certs boundary (2026-12-26)
+
+New codex_proxy_tunnel_upstream_remote_boundary_semantics.ml
+(semantic class name): brokered_tunnel.rs + tcp_upstream.rs +
+remote_config.rs + native_certs.rs re-embodied under upstream
+names, cross-checking the upstream-policy, upstream-connector,
+request-policy, standalone-config and launch-profile
+production copies: 52 bodies -- brokered peek_protocol 10,
+forward_http_request 10, tcp upstream 10, remote config 15,
+native certs 7.  52 negative/constraint probes, all pass;
+platform_verified = false.  Upstream allowances kept exactly,
+never tightened: unconfigured protocols stay opaque, a
+fragmented TLS record is not timed out once started, percent
+bytes in a request target are not validated, PRI * HTTP/2.0
+classifies as HTTP, an empty expected upgrade token matches a
+non-ASCII selected protocol, private IPs may use the TCP
+upstream when proxy_private_ips_via_upstream is set, a
+disabled remote proxy may carry MITM settings (only an
+external CA is refused while disabled), macOS/Windows
+certificate arms keep their trust filters.  Registered
+subset: rama Uri/HeaderValue validity, socket peer addresses,
+resolver and certificate-store contents enter as host inputs.
+
+Production fail-open deviations fixed: (1) the upstream-policy
+tunnel request-line check admitted any nonempty target, so
+Uri-junk spellings classified as brokered HTTP instead of
+staying opaque; a Uri-subset validator now gates it and the
+TLS match is the exact 5-byte header.  (2) Upgrade scans read
+non-ASCII header values as text where to_str fails upstream;
+connection/upgrade values are ignored when non-ASCII, a
+non-ASCII expected protocol propagates the to_str error, a
+non-ASCII selected protocol compares as empty.  (3) The
+connector HostWithPort parse trimmed whitespace, let
+int_of_string read hex/signed/underscored ports and admitted
+empty/bracketed-name/userinfo hosts as the trusted next hop;
+decimal ports and admissible hosts only, bracketed hosts must
+be IPv6.  Its peer self-tunnel check compared strings, so a
+v4-mapped target tunneled back into the v4 proxy peer; both
+sides compare to_canonical.  (4) The request-policy
+tcp-upstream parse admitted empty hosts and out-of-u16 ports
+and rendered the raw numeric spelling as CONNECT authority;
+the authority is the canonical IP rendering, bracketed for
+v6.  (5) The remote broker cache key omitted the destination
+context and keyed providers by name only, and the standalone
+retained projection had no context field at all, reusing one
+command's broker/mappings for another context or changed
+rules; both carry context plus full rules compared as maps,
+and disabled masking no longer transports providers.  (6) The
+upstream-policy Linux certificate directories listed an extra
+ca-trust directory (plus a duplicate) and missed
+/etc/security/certificates, widening the platform trust
+store; the table matches native_certs.rs exactly.
+
+Negative interception probes expanded 447 to 463 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): proxy
+brokered-tunnel/tcp-upstream/remote-config/native-certs shaped
+attempts -- tunnel/upgrade/h2c/tcp-upstream/remote-config/
+masking/broker-cache/native-certs/peek/self-tunnel env
+spellings, junk-uri and self-tunnel writers, node and
+read-only python -- on top of the round-49..78 four hundred
+forty-seven.  All 463 blocked in this VM;
+environment-unavailable stays an explicit skip, never a pass,
+and platform_verified stays false.  ococ overlap registered
+only: ococ has no network-proxy tunnel code to reuse.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox79/tmp dune build -j2
+--build-dir ~/workspace/.build-sandbox-r79 selftest exe green;
+selftest 590 checks, all pass (585 + 5 new round-79 checks),
+interception probes 463/463 blocked.  Remaining absent-by-name
+0, guardian absent-by-name 0, plan-only 0.  No push
+(integrator).

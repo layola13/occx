@@ -600,9 +600,38 @@ let serve client ops req = serve_with_jwt client ops req ~has_jwt:false
 (* ---- tcp_upstream.rs ---- *)
 type tcp_upstream_proxy = { endpoint : host_with_port }
 
-(* HostWithPort parse: host:port, [v6]:port; port required. *)
+(* HostWithPort parse: host:port, [v6]:port; port required.
+   Rama rejects surrounding whitespace, userinfo and junk
+   hosts, and its u16 port admits decimal digits only -- the
+   earlier copy trimmed, let int_of_string read hex/signed/
+   underscored ports, and admitted "[]:80" / "[name]:80" /
+   "user@host:80" spellings as the trusted next hop. *)
+let parse_decimal_port port_s =
+  let n = String.length port_s in
+  if n = 0 then None
+  else
+    let rec go i acc =
+      if i >= n then Some acc
+      else if port_s.[i] >= '0' && port_s.[i] <= '9' then
+        let acc = (acc * 10) + (Char.code port_s.[i] - 48) in
+        if acc > 65535 then None else go (i + 1) acc
+      else None
+    in
+    go 0 0
+
+let host_spelling_admissible host =
+  host <> ""
+  &&
+  let rec go i =
+    i >= String.length host
+    || (let c = host.[i] in
+        c > ' ' && c < '\127'
+        && not (contains_char "@/?#[]\\" c)
+        && go (i + 1))
+  in
+  go 0
+
 let parse_host_with_port raw =
-  let raw = trim raw in
   if starts_with ~prefix:"[" raw then
     match String.index_opt raw ']' with
     | Some j when j + 1 < String.length raw && raw.[j + 1] = ':' -> (
@@ -610,9 +639,12 @@ let parse_host_with_port raw =
         let port_s =
           String.sub raw (j + 2) (String.length raw - j - 2)
         in
-        match int_of_string_opt port_s with
-        | Some p when p >= 0 && p <= 65535 -> Ok { host; port = p }
-        | _ -> Error "invalid port")
+        match
+          (Sdp.numeric_host_address host, parse_decimal_port port_s)
+        with
+        | Some (Sdp.Ipv6 _), Some p -> Ok { host; port = p }
+        | Some (Sdp.Ipv6 _), None -> Error "invalid port"
+        | _ -> Error "invalid host with port")
     | _ -> Error "invalid host with port"
   else
     match String.rindex_opt raw ':' with
@@ -622,12 +654,13 @@ let parse_host_with_port raw =
         let port_s =
           String.sub raw (i + 1) (String.length raw - i - 1)
         in
-        if host = "" || contains_char host ':' then
-          Error "invalid host with port"
+        if not (host_spelling_admissible host)
+           || contains_char host ':'
+        then Error "invalid host with port"
         else
-          match int_of_string_opt port_s with
-          | Some p when p >= 0 && p <= 65535 -> Ok { host; port = p }
-          | _ -> Error "invalid port")
+          match parse_decimal_port port_s with
+          | Some p -> Ok { host; port = p }
+          | None -> Error "invalid port")
 
 let tcp_upstream_proxy_of_string raw =
   match parse_host_with_port raw with
@@ -719,11 +752,25 @@ let tcp_upstream_connect proxy ops target =
             | Ok (status, peer_ip, stream) ->
                 (* peer-IP loopback-into-proxy check precedes the
                    response status check upstream *)
+                (* ip.to_canonical() == peer.ip().to_canonical():
+                   v4-mapped spellings collapse to the v4 peer;
+                   a string compare let ::ffff:127.0.0.1 tunnel
+                   back into a 127.0.0.1 proxy peer. *)
+                let to_canonical = function
+                  | Sdp.Ipv6 [ 0; 0; 0; 0; 0; 0xFFFF; hi; lo ] ->
+                      Sdp.Ipv4
+                        (hi lsr 8, hi land 0xFF, lo lsr 8,
+                         lo land 0xFF)
+                  | ip -> ip
+                in
                 let peer_blocked =
                   if same_port then
                     match (target_ip, peer_ip) with
-                    | Some ip, Some peer ->
-                        Dm.normalize_host peer = ip_to_string ip
+                    | Some ip, Some peer -> (
+                        match Sdp.numeric_host_address peer with
+                        | Some peer_ip ->
+                            to_canonical ip = to_canonical peer_ip
+                        | None -> false)
                     | Some _, None -> true (* missing peer address *)
                     | None, _ -> false
                   else false

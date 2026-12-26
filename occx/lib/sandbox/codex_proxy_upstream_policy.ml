@@ -547,7 +547,7 @@ let credential_masking_debug ~enabled ~provider_count =
   Printf.sprintf
     "CredentialMaskingConfig { enabled: %b, \
      credential_provider_count: %d }"
-    enabled provider_count
+    enabled (max 0 provider_count)
 
 type remote_proxy_config = {
   remote_enabled : bool;
@@ -571,7 +571,7 @@ let remote_config_admissible ~enabled ~mitm ~credential_broker
     mitm_ca_present
     || (enabled
         && (mitm || credential_broker
-            || plaintext_credential_injection || mitm_hook_count > 0))
+            || plaintext_credential_injection || mitm_hook_count <> 0))
   then
     Error
       "remote exec-server network proxy does not support MITM, \
@@ -588,7 +588,12 @@ let remote_enable_credential_masking config providers =
 (* into_network_proxy_config: masking re-enables the broker on
    the executor with the transported provider rules. *)
 let remote_into_local_brokerage config =
-  (config.remote_masking_enabled, config.remote_masking_providers)
+  (* into_network_proxy_config only transports providers when
+     masking is enabled; disabled masking carries none, exactly
+     as deserialize_normalized discards them. *)
+  if config.remote_masking_enabled then
+    (true, config.remote_masking_providers)
+  else (false, [])
 
 (* RemoteCredentialBrokerCache key: environment, conversation
    and the retained broker-config projection must all match. *)
@@ -598,16 +603,41 @@ type remote_broker_cache_key = {
   cache_credential_broker : bool;
   cache_allow_local_binding : bool;
   cache_openai_host : string option;
-  cache_provider_names : string list;
+  (* Destination context and the full provider rules are part
+     of the retained projection upstream; keying on provider
+     names alone reused a broker across destination contexts
+     and across changed rules for the same provider name. *)
+  cache_context : (string * string) list;
+  cache_providers : (string * string) list;
 }
+
+(* CredentialBrokerContext is a HashMap and providers a
+   BTreeMap: equality is per-key last-wins, order-free. *)
+let canonical_cache_map entries =
+  let rec insert acc = function
+    | [] -> acc
+    | (name, value) :: rest ->
+        insert
+          ((name, value)
+           :: List.filter (fun (other, _) -> other <> name) acc)
+          rest
+  in
+  List.sort compare (insert [] entries)
+
+let canonical_remote_broker_cache_key key =
+  { key with
+    cache_context = canonical_cache_map key.cache_context;
+    cache_providers = canonical_cache_map key.cache_providers }
 
 let remote_broker_cache_lookup keys ~credential_broker_enabled key =
   if not credential_broker_enabled then None
   else
+    let key = canonical_remote_broker_cache_key key in
     let rec find index = function
       | [] -> None
       | candidate :: rest ->
-          if candidate = key then Some index
+          if canonical_remote_broker_cache_key candidate = key then
+            Some index
           else find (index + 1) rest
     in
     find 0 keys
@@ -671,10 +701,8 @@ let platform_certificate_files = function
 
 let platform_certificate_dirs = function
   | Cert_linux ->
-      [
-        "/etc/ssl/certs"; "/etc/pki/tls/certs";
-        "/etc/pki/ca-trust/extracted/pem"; "/etc/ssl/certs";
-      ]
+      [ "/etc/ssl/certs"; "/etc/pki/tls/certs";
+        "/etc/security/certificates" ]
   | Cert_freebsd -> [ "/etc/ssl/certs"; "/usr/local/share/certs" ]
   | Cert_netbsd -> [ "/etc/openssl/certs" ]
   | Cert_illumos | Cert_solaris -> [ "/etc/certs/CA" ]
@@ -714,7 +742,9 @@ let tunnel_prefix_timeout_ms = 250
 let tunnel_max_request_line = 8192
 
 let tls_record_prefix_complete prefix =
-  String.length prefix >= 5
+  (* upstream matches the exact 5-byte record header; the first
+     read is capped at 5, so a longer prefix is not a match. *)
+  String.length prefix = 5
   && prefix.[0] = '\022' && prefix.[1] = '\003'
   && prefix.[2] >= '\000' && prefix.[2] <= '\004'
 
@@ -742,6 +772,44 @@ let http_method_token_valid method_name =
 (* peek_protocol HTTP arm: CRLF request line, exactly three
    space-separated parts, valid method + URI target, HTTP/1.0,
    HTTP/1.1, or the PRI * HTTP/2.0 preface. *)
+(* rama Uri::from_str subset: no controls, space, fragment or
+   the RFC3986-excluded punctuation; a colon in the first
+   segment must introduce a valid scheme.  Percent bytes are
+   not validated by the http Uri parser and stay admissible. *)
+let tunnel_uri_target_valid target =
+  let n = String.length target in
+  n > 0
+  &&
+  let rec go i =
+    i >= n
+    || (let c = target.[i] in
+        c > ' ' && c < '\127'
+        && not (contains_char "\"<>\\^`{|}#" c)
+        && go (i + 1))
+  in
+  go 0
+  &&
+  (* A colon before any path/query delimiter introduces a
+     scheme or an authority host; an empty head (":443") is
+     neither.  Bracketed IPv6 heads carry their own colons. *)
+  if starts_with ~prefix:"[" target then
+    match String.index_opt target ']' with
+    | Some close -> close > 1
+    | None -> false
+  else
+    match String.index_opt target ':' with
+    | None -> true
+    | Some colon ->
+        let delim_before =
+          List.exists
+            (fun c ->
+              match String.index_opt target c with
+              | Some i -> i < colon
+              | None -> false)
+            [ '/'; '?' ]
+        in
+        delim_before || colon > 0
+
 let tunnel_http_request_line_valid prefix =
   match String.index_opt prefix '\n' with
   | None -> false
@@ -753,8 +821,7 @@ let tunnel_http_request_line_valid prefix =
         (match String.split_on_char ' ' line with
          | [ method_name; target; version ] ->
              http_method_token_valid method_name
-             && target <> ""
-             && not (contains_char target ' ')
+             && tunnel_uri_target_valid target
              && (version = "HTTP/1.0" || version = "HTTP/1.1"
                  || (method_name = "PRI" && target = "*"
                      && version = "HTTP/2.0"))
@@ -776,18 +843,29 @@ let classify_tunnel_prefix protocols prefix =
   else Tunnel_opaque
 
 (* forward_http_request upgrade decisions. *)
+(* HeaderValue::to_str fails on non-ASCII values; upstream
+   then ignores that value entirely. *)
+let header_value_is_ascii value =
+  let rec go i =
+    i >= String.length value
+    || (value.[i] < '\128' && go (i + 1))
+  in
+  go 0
+
 let connection_header_has_upgrade values =
   List.exists
     (fun value ->
-      List.exists
-        (fun token -> lower (trim token) = "upgrade")
-        (String.split_on_char ',' value))
+      header_value_is_ascii value
+      && List.exists
+           (fun token -> lower (trim token) = "upgrade")
+           (String.split_on_char ',' value))
     values
 
 let upgrade_header_has_h2c value =
-  List.exists
-    (fun protocol -> lower (trim protocol) = "h2c")
-    (String.split_on_char ',' value)
+  header_value_is_ascii value
+  && List.exists
+       (fun protocol -> lower (trim protocol) = "h2c")
+       (String.split_on_char ',' value)
 
 let tunnel_upgrade_connection_value ~h2c_settings_present =
   if h2c_settings_present then "upgrade, http2-settings"
@@ -799,6 +877,9 @@ let tunnel_response_upgrade_admissible ~status ~expected ~selected
   else
     match expected with
     | None -> Error "unsolicited HTTP tunnel upgrade"
+    | Some expected when not (header_value_is_ascii expected) ->
+        (* expected.to_str()? propagates *)
+        Error "failed to convert header to a str"
     | Some expected ->
         (match selected with
          | None -> Error "missing HTTP upgrade protocol"
@@ -807,7 +888,13 @@ let tunnel_response_upgrade_admissible ~status ~expected ~selected
                not
                  (List.exists
                     (fun protocol ->
-                      lower (trim protocol) = lower selected)
+                      lower (trim protocol)
+                      = lower
+                          (if header_value_is_ascii selected then
+                             selected
+                           else
+                             (* selected.to_str().unwrap_or_default() *)
+                             ""))
                     (String.split_on_char ',' expected))
              then Error "HTTP tunnel upgrade protocol mismatch"
              else if not downstream_present then

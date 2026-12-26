@@ -950,7 +950,11 @@ let transaction_evaluate_gate ~method_allowed ~allow_upstream_proxy
 let tcp_upstream_connect_timeout_seconds = 10
 
 let parse_tcp_upstream_proxy ~host ~port =
-  if port = 0 then Error "TCP upstream proxy port must be nonzero"
+  (* HostWithPort + the nonzero ensure: an empty host or a
+     port outside u16 never parses upstream. *)
+  if host = "" then Error "invalid host with port"
+  else if port < 0 || port > 65535 then Error "invalid port"
+  else if port = 0 then Error "TCP upstream proxy port must be nonzero"
   else Ok (host, port)
 
 type tcp_upstream_decision =
@@ -989,10 +993,21 @@ let tcp_upstream_decide ~allow_upstream_proxy ~proxy_host ~proxy_port
             Tcp_upstream_error
               "IP destination cannot use the TCP upstream proxy"
           else
+            (* HostWithPort::new(ip.into(), port): the authority
+               is the canonical IP rendering, bracketed for v6,
+               never the raw numeric spelling (0x08080808). *)
             Tcp_upstream_connect
               {
                 authority =
-                  Printf.sprintf "%s:%d" target_host target_port;
+                  (match ip with
+                   | Codex_seccomp_domain_policy.Ipv4 (a, b, c, d) ->
+                       Printf.sprintf "%d.%d.%d.%d:%d" a b c d
+                         target_port
+                   | Codex_seccomp_domain_policy.Ipv6 segs ->
+                       Printf.sprintf "[%s]:%d"
+                         (String.concat ":"
+                            (List.map (Printf.sprintf "%x") segs))
+                         target_port);
               }
       | None ->
           if

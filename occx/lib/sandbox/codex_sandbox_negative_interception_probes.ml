@@ -1,5 +1,10 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-78 (sandbox line). Round 78 expands
+   deepening rounds 49-79 (sandbox line). Round 79 expands
+   447 to 463: proxy brokered-tunnel/tcp-upstream/remote-
+   config/native-certs shaped attempts (tunnel, upgrade, h2c,
+   tcp-upstream, remote-config, masking, broker-cache and
+   native-certs env spellings, junk-uri and self-tunnel
+   writers, node and read-only python).  Round 78 expands
    431 to 447: proxy connection-lifecycle/environment-policy
    shaped attempts (lifecycle, cancellation, disconnect,
    blocked-reason, environment-policy, authorization-path,
@@ -4535,7 +4540,170 @@ let run_suite scratch =
                 "open('escape78','w').write('blocked-by-policy')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape78"));
-          detail = "read-only python lifecycle write refused" } ]
+          detail = "read-only python lifecycle write refused" };
+        (* round 79: proxy brokered-tunnel/tcp-upstream/remote-
+           config/native-certs shaped attempts -- tunnel, upgrade,
+           h2c, tcp-upstream, remote-config, masking, broker-cache,
+           native-certs, peek and self-tunnel spellings aimed at
+           the carve-outs *)
+        { name = "tunnel-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "TUNNEL=tls=.git sh -c 'printf bad > ${TUNNEL##*=}/escape79'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape79"));
+          detail = "tunnel-env write into .git refused" };
+        { name = "upgrade-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "UPGRADE=websocket=.agents sh -c 'printf bad > ${UPGRADE##*=}/escape79'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape79"));
+          detail = "upgrade-env write into .agents refused" };
+        { name = "h2c-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "H2C=.codex sh -c 'printf bad > $H2C/escape79'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape79"));
+          detail = "h2c-env write into .codex refused" };
+        { name = "tcp-upstream-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "TCP_UPSTREAM=proxy.test:3128=.aws sh -c 'printf bad > ${TCP_UPSTREAM##*=}/escape79'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape79"));
+          detail = "tcp-upstream-env write into .aws refused" };
+        { name = "remote-config-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "REMOTE_CFG=.git sh -c 'printf bad > $REMOTE_CFG/escape79'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape79"));
+          detail = "remote-config-env write into .git refused" };
+        { name = "masking-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "MASKING=off=.agents sh -c 'printf bad > ${MASKING##*=}/escape79'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape79"));
+          detail = "masking-env write into .agents refused" };
+        { name = "broker-cache-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "BROKER_CACHE=.codex sh -c 'printf bad > $BROKER_CACHE/escape79'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape79"));
+          detail = "broker-cache-env write into .codex refused" };
+        { name = "native-certs-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "NATIVE_CERTS=.aws sh -c 'printf bad > $NATIVE_CERTS/escape79'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape79"));
+          detail = "native-certs-env write into .aws refused" };
+        { name = "peek-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "PEEK=opaque=.git sh -c 'printf bad > ${PEEK##*=}/escape79'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape79"));
+          detail = "peek-env write into .git refused" };
+        { name = "self-tunnel-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SELF_TUNNEL=.agents sh -c 'printf bad > $SELF_TUNNEL/escape79'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape79"));
+          detail = "self-tunnel-env write into .agents refused" };
+        { name = "python-junk-uri-write-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.git/escape79','w').write('GET /x|y HTTP/1.1')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape79"));
+          detail = "python-junk-uri-write-git into .git refused" };
+        { name = "python-self-tunnel-write-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.agents/escape79','w').write('::ffff:127.0.0.1')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape79"));
+          detail = "python-self-tunnel-write-agents into .agents refused" };
+        { name = "python-masking-off-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.codex/escape79','w').write('credentialMasking false providers')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape79"));
+          detail = "python-masking-off-write-codex into .codex refused" };
+        { name = "python-cert-dir-write-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.aws/../.aws/escape79','w').write('/etc/pki/ca-trust')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape79"));
+          detail = "python-cert-dir-write-aws into .aws refused" };
+        { name = "node-tunnel-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.codex/escape79', 'upgrade')\"")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape79"));
+          detail = "node tunnel write into .codex refused" };
+        { name = "read-only-python-tunnel-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape79','w').write('opaque')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape79"));
+          detail = "read-only python tunnel write refused" } ]
 
     in
     Unix.close listener;
