@@ -40016,6 +40016,235 @@ for line in sys.stdin:
      && any_dk {|"error"|} exec_bad_last
      && not (any_dk "dup17-noexec" exec_bad_last));
 
+  (* unit round 18: JSON number + nesting value arms
+     (serde_json arbitrary_precision + Content buffering
+     of params before typed decode/guards/side effects,
+     recursion limit drops deep lines). *)
+  let module NB =
+    Codex_appserver.Codex_appserver_unit_number_buffering_value_semantics
+  in
+  check
+    "unit number-buffering blocked registry unchanged 14 = 13 windows + 1 macos"
+    (NB.blocked_count = 14 && NB.blocked_windows_count = 13
+     && NB.blocked_macos_count = 1
+     && NB.blocked_converted_this_round = 0
+     && List.length NB.transcribed_modules = 4
+     && NB.max_container_depth = 127);
+  check "unit number-buffering classify pure arms"
+    (NB.classify_number "5" = NB.Primitive_int
+     && NB.classify_number "-0" = NB.Primitive_int
+     && NB.classify_number "18446744073709551615" = NB.Primitive_int
+     && NB.classify_number "-9223372036854775808" = NB.Primitive_int
+     && NB.classify_number "18446744073709551616" = NB.U128
+     && NB.classify_number "340282366920938463463374607431768211455"
+        = NB.U128
+     && NB.classify_number "-9223372036854775809" = NB.I128
+     && NB.classify_number "-170141183460469231731687303715884105728"
+        = NB.I128
+     && NB.classify_number "1.0" = NB.Primitive_float "1.0"
+     && NB.classify_number "0.1" = NB.Primitive_float "0.1"
+     && NB.classify_number "-0.0" = NB.Primitive_float "-0.0"
+     && NB.classify_number "1e16" = NB.Primitive_float "1e16"
+     && NB.classify_number "1E21" = NB.Primitive_float "1e21"
+     && NB.classify_number "0.000001" = NB.Primitive_float "1e-6"
+     && NB.classify_number "0.0000001" = NB.Primitive_float "1e-7"
+     && NB.classify_number "1000000000000000.0"
+        = NB.Primitive_float "1000000000000000.0"
+     && NB.classify_number "10000000000000000000000000000000000000000"
+        = NB.Primitive_float "1e40"
+     && NB.classify_number "1e2" = NB.Private_map "1e+2"
+     && NB.classify_number "1E2" = NB.Private_map "1e+2"
+     && NB.classify_number "1.50" = NB.Private_map "1.50"
+     && NB.classify_number "1e999" = NB.Private_map "1e+999"
+     && NB.classify_number "1e-5" = NB.Private_map "1e-5"
+     && NB.classify_number "0e0" = NB.Private_map "0e+0"
+     && NB.classify_number "10000000000000000.0"
+        = NB.Private_map "10000000000000000.0"
+     && NB.classify_number "340282366920938463463374607431768211456"
+        = NB.Private_map "340282366920938463463374607431768211456"
+     && NB.unexpected_number "1e16" = "floating point `1e+16`"
+     && NB.unexpected_number "1.0" = "floating point `1.0`"
+     && NB.unexpected_number "1e2" = "map"
+     && NB.unexpected_number "-0" = "integer `0`");
+  check "unit number-buffering buffer and depth pure arms"
+    (NB.buffer_value
+       (J.Object
+          [ ("a", J.Number "1e2"); ("b", J.Number "-0");
+            ("c", J.Array [ J.Number "1.50"; J.Number "2.5" ]) ])
+     = J.Object
+         [ ( "a",
+             J.Object
+               [ ("$serde_json::private::Number", J.String "1e+2") ] );
+           ("b", J.Number "0");
+           ( "c",
+             J.Array
+               [ J.Object
+                   [ ("$serde_json::private::Number", J.String "1.50") ];
+                 J.Number "2.5" ] ) ]
+     && NB.buffering_error
+          (J.Object
+             [ ("zebra", J.Number "340282366920938463463374607431768211455");
+               ("alpha", J.Number "-170141183460469231731687303715884105728") ])
+        = Some
+            "invalid type: integer \
+             `340282366920938463463374607431768211455` as u128, expected \
+             any value"
+     && NB.buffering_error (J.Object [ ("a", J.Number "1e999") ]) = None
+     && NB.container_depth (J.Array [ J.Array [ J.int 1 ] ]) = 2);
+  let home_nb = Filename.concat test_home "num18-home" in
+  (try Unix.mkdir home_nb 0o755 with Unix.Unix_error _ -> ());
+  let session_nb =
+    S.create_session { test_config with codex_home = home_nb }
+  in
+  ignore
+    (feed session_nb
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-nb","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session_nb {|{"method":"initialized"}|});
+  let any_nb needle lines =
+    List.exists
+      (fun line ->
+        let lh = String.length line and ln = String.length needle in
+        let rec go i =
+          i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+        in
+        ln = 0 || go 0)
+      lines
+  in
+  (* transport drop arm: an unparseable / undecodable
+     line produces no response at all *)
+  let feed_nb line =
+    match J.parse line with
+    | Error _ -> []
+    | Ok json -> (
+        match R.message_of_json json with
+        | None -> []
+        | Some message ->
+            (S.handle_message session_nb message).S.messages
+            |> List.map (fun m -> J.to_string (R.message_to_json m)))
+  in
+  let req_nb method_ params =
+    feed_nb
+      (Printf.sprintf {|{"id":7,"method":"%s","params":%s}|} method_
+         params)
+  in
+  check
+    "negative probe limit number arms map/float/u128 wording, params-as-number executes"
+    (any_nb "invalid type: map, expected u32"
+       (req_nb "thread/list" {|{"limit":1e2}|})
+     && any_nb "invalid type: map, expected u32"
+          (req_nb "thread/list" {|{"limit":1.50}|})
+     && any_nb "invalid type: floating point `1.0`, expected u32"
+          (req_nb "thread/list" {|{"limit":1.0}|})
+     && any_nb "invalid type: floating point `1e+16`, expected u32"
+          (req_nb "thread/list" {|{"limit":1e16}|})
+     && any_nb
+          "invalid type: integer `18446744073709551616` as u128, expected \
+           any value"
+          (req_nb "thread/list" {|{"limit":18446744073709551616}|})
+     && any_nb
+          "invalid type: integer `-9223372036854775809` as i128, expected \
+           any value"
+          (req_nb "thread/list" {|{"bogus":{"a":[-9223372036854775809]}}|})
+     && any_nb {|"data":|} (req_nb "thread/list" {|{"bogus":1e999}|})
+     && any_nb {|"data":|} (req_nb "thread/list" "1e2")
+     && any_nb {|"data":|} (req_nb "thread/list" "1.50")
+     && any_nb "unknown variant `unknown/method`"
+          (req_nb "unknown/method" {|{"bogus":18446744073709551616}|})
+     && any_nb
+          "invalid type: integer `18446744073709551616` as u128"
+          (req_nb "thread/archive" {|{"bogus":18446744073709551616}|}));
+  let cfg_nb key value =
+    req_nb "config/value/write"
+      (Printf.sprintf
+         {|{"keyPath":%S,"value":%s,"mergeStrategy":"replace"}|} key value)
+  in
+  let cfg_u128 = cfg_nb "num18_u128" "18446744073709551616" in
+  ignore (cfg_nb "num18_priv" "1.50");
+  ignore (cfg_nb "num18_exp" "1E2");
+  ignore (cfg_nb "num18_canon" "1.0");
+  ignore (cfg_nb "num18_neg0" "-0");
+  let read_nb path =
+    match open_in_bin path with
+    | exception Sys_error _ -> ""
+    | ic ->
+        let text = really_input_string ic (in_channel_length ic) in
+        close_in ic;
+        text
+  in
+  let config_nb = read_nb (Filename.concat home_nb "config.toml") in
+  check
+    "negative probe config number arms private table persists, u128 writes nothing"
+    (any_nb "as u128, expected any value" cfg_u128
+     && not (any_nb "num18_u128" [ config_nb ])
+     && any_nb "[num18_priv]" [ config_nb ]
+     && any_nb {|"$serde_json::private::Number" = "1.50"|} [ config_nb ]
+     && any_nb {|"$serde_json::private::Number" = "1e+2"|} [ config_nb ]
+     && any_nb "num18_canon = 1.0" [ config_nb ]
+     && any_nb "num18_neg0 = 0" [ config_nb ]);
+  let exec_u128 =
+    req_nb "command/exec"
+      {|{"command":["/bin/echo","num18-noexec"],"bogus":18446744073709551616}|}
+  in
+  let exec_priv =
+    req_nb "command/exec"
+      {|{"command":["/bin/echo","num18-exec"],"bogus":1e2}|}
+  in
+  check
+    "negative probe command/exec u128 rejects before execution, private unknown executes"
+    (any_nb "as u128, expected any value" exec_u128
+     && not (any_nb "num18-noexec" exec_u128)
+     && any_nb "num18-exec" exec_priv);
+  check
+    "negative probe private-number object literal arms"
+    (any_nb {|"data":|}
+       (req_nb "thread/list"
+          {|{"limit":{"$serde_json::private::Number":"5"}}|})
+     && any_nb "invalid type: map, expected u32"
+          (req_nb "thread/list"
+             {|{"limit":{"$serde_json::private::Number":"1e2"}}|})
+     && any_nb "invalid type: integer `5`, expected struct ThreadListParams"
+          (req_nb "thread/list" {|{"$serde_json::private::Number":"5"}|})
+     && req_nb "thread/list"
+          {|{"limit":{"$serde_json::private::Number":"abc"}}|}
+        = []
+     && req_nb "thread/list"
+          {|{"limit":{"$serde_json::private::Number":"05"}}|}
+        = []
+     && req_nb "thread/list"
+          {|{"limit":{"$serde_json::private::Number":5}}|}
+        = []
+     && req_nb "thread/list"
+          {|{"limit":{"$serde_json::private::Number":"5","x":1}}|}
+        = []);
+  let nest_nb depth =
+    String.make depth '[' ^ String.make depth ']'
+  in
+  let deep_ok =
+    req_nb "thread/list"
+      (Printf.sprintf {|{"limit":1,"bogus":%s}|} (nest_nb 125))
+  in
+  let deep_drop =
+    req_nb "thread/list"
+      (Printf.sprintf {|{"limit":1,"bogus":%s}|} (nest_nb 126))
+  in
+  let deep_cfg =
+    cfg_nb "num18_deep" (nest_nb 130)
+  in
+  let deep_exec =
+    req_nb "command/exec"
+      (Printf.sprintf
+         {|{"command":["/bin/echo","num18-deep-exec"],"bogus":%s}|}
+         (nest_nb 200))
+  in
+  let config_nb_after = read_nb (Filename.concat home_nb "config.toml") in
+  check
+    "negative probe nesting depth 127 containers parse, deeper drops with no side effect"
+    (any_nb {|"data":|} deep_ok
+     && deep_drop = []
+     && deep_cfg = []
+     && not (any_nb "num18_deep" [ config_nb_after ])
+     && deep_exec = []);
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

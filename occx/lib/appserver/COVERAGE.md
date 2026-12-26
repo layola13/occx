@@ -9756,3 +9756,73 @@ one unrelated sigterm check flaked once and passed on rerun);
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut17-appserver;
   the update-loop socket check flaked in the frozen run
   under parallel load, green on re-run).
+
+## Unit-test transcription round 18 (number + nesting value arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host (cfg(windows) mod windows /
+  prepare-install windows module, cfg(windows) and
+  cfg(target_os = "windows") test arms, one
+  cfg(target_os = "macos") arm).  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  app-server-transport/Cargo.toml (serde_json
+  arbitrary_precision; preserve_order unified from tui),
+  transport/mod.rs (parse_incoming_message is
+  serde_json::from_str into JSONRPCMessage), rpc.rs
+  (params is Option<serde_json::Value>) and
+  app-server-protocol protocol/common.rs
+  (ClientRequest::try_from inserts the Value into a Map
+  and from_value decodes the internally-tagged enum, so
+  params is Content-buffered before typed decode), with
+  the buffering arms oracle-probed on the reference
+  binary, into
+  `codex_appserver_unit_number_buffering_value_semantics.ml`.
+  Lion four-class: pure semantic = number classification
+  (primitive int/float, private map, i128/u128 arms),
+  canonical float text, buffering error scan and
+  buffered-value materialization; mock IO = in-process
+  dispatch probes (thread/list limit/unknown-field/
+  params-as-number arms, config/value/write persistence,
+  command/exec side effect after rejection, literal
+  private-number object arms, deep-nesting drop);
+  blocked = live backends behind those arms, the
+  client-result response_from_result buffering arm and
+  the 14 native census arms; implementation detail =
+  shortest-float digits come from a precision search
+  over OCaml %e instead of ryu (last-digit ties may
+  differ) and the canonical-form test is the transcribed
+  rule, not serde_json parser internals.  ococ overlap:
+  lib/json.ml number-text preservation shape only,
+  registered.
+- Frozen first: 8 new checks, 3 passed pre-fix (blocked
+  registry + pure arms), 5 production failures clustered
+  fail-open: an i128/u128-range integer anywhere in
+  params (unknown field, nested, free-form) executed
+  instead of failing buffering, non-canonical numbers
+  (1e2, 1.50, 1e999) reached typed decode as floats and
+  persisted as plain numbers instead of the private
+  map, params-as-number rejected instead of decoding
+  as a one-unknown-field struct, a literal
+  private-number object was not recognized (and invalid
+  ones were not dropped), and nesting past 127
+  containers executed instead of dropping the line.
+  Fixed fail-closed: the parser caps container nesting
+  at 127 and recognizes/drops private-number objects,
+  decode_client_params runs the buffering scan after
+  the unknown-method tag and before typed decode, and
+  handlers read the buffered params value, so the
+  private table persists in config.toml (TOML rendering
+  now quotes non-bare keys so it re-parses) and a
+  rejected write/exec mutates nothing.  Remaining:
+  response_from_result buffering and ryu tie digits stay
+  registered behind these decisions.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1775 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut18-appserver;
+  baseline and frozen runs each showed only the known
+  update-loop socket flake / the 5 frozen failures).

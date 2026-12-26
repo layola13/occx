@@ -43,6 +43,7 @@
 module J = Codex_json
 module R = Codex_rpc
 module T = Codex_params_table
+module NB = Codex_appserver_unit_number_buffering_value_semantics
 
 (* ================= serde error wording ================= *)
 (* serde::de::Error messages as produced through
@@ -54,10 +55,11 @@ let unexpected = function
   | J.Null -> "unit value"
   | J.Bool b -> Printf.sprintf "boolean `%b`" b
   | J.Number text ->
-      if String.contains text '.' || String.contains text 'e'
-         || String.contains text 'E'
-      then Printf.sprintf "floating point `%s`" text
-      else Printf.sprintf "integer `%s`" text
+      (* arbitrary_precision buffering (unit round 18):
+         a non-canonical number is a private map in a
+         typed position, a canonical float keeps its
+         canonical wording *)
+      NB.unexpected_number text
   | J.String s -> Printf.sprintf "string \"%s\"" s
   | J.Array _ -> "sequence"
   | J.Object _ -> "map"
@@ -1099,10 +1101,16 @@ let unknown_method_error method_ =
 (* Deserialize one client request's params.  Presence semantics:
    Params_required missing -> missing field `params`;
    optional (Option<_> params or #[serde(default)] meta) missing
-   -> None (normalized null).  Returns the spec + normalized
-   params; the error string is the serde error (caller wraps). *)
+   -> None (normalized null).  Returns the spec, the normalized
+   params and the buffered params value the handler sees;
+   the error string is the serde error (caller wraps).
+   Buffering (unit round 18): the unknown-method tag is read
+   first, then the whole params tree is Content-buffered --
+   an i128/u128-range integer anywhere fails before typed
+   decode, and non-canonical numbers materialize as the
+   private-number object before guards or side effects. *)
 let decode_client_params wire (params : J.t option) :
-    (T.method_spec * J.t, string) result =
+    (T.method_spec * J.t * J.t option, string) result =
   match T.find_client_spec wire with
   | None ->
       Error
@@ -1115,13 +1123,18 @@ let decode_client_params wire (params : J.t option) :
           match spec.presence with
           | T.Params_required -> Error (missing_field "params")
           | T.Params_optional_implicit | T.Params_optional_default ->
-              Ok (spec, J.Null))
-      | Some J.Null when spec.presence = T.Params_required ->
-          Error (missing_field "params")
+              Ok (spec, J.Null, None))
       | Some json -> (
-          match decode spec.params json with
-          | Ok normalized -> Ok (spec, normalized)
-          | Error _ as err -> err))
+          match NB.buffering_error json with
+          | Some err -> Error err
+          | None ->
+              let buffered = NB.buffer_value json in
+              if json = J.Null && spec.presence = T.Params_required then
+                Error (missing_field "params")
+              else
+                match decode spec.params buffered with
+                | Ok normalized -> Ok (spec, normalized, Some buffered)
+                | Error _ as err -> err))
 
 (* ServerRequest params (outbound shape check) and
    response_from_result (inbound client result decode). *)

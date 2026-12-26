@@ -9,7 +9,13 @@
    JSONRPCMessage in app-server-transport/src/transport/mod.rs
    (parse_incoming_message).  Duplicate object keys keep the
    last value, matching serde_json::Value Map insert
-   (unit round 17). *)
+   (unit round 17).  Container nesting is capped at 127
+   (serde_json recursion limit drops deeper lines) and a
+   sole "$serde_json::private::Number" object with a valid
+   JSON number string parses as that number, while any
+   other private-key object fails the parse, matching
+   serde_json arbitrary_precision Value decoding
+   (unit round 18). *)
 
 type t =
   | Null
@@ -261,9 +267,56 @@ let parse text : (t, error) result =
     end
     else fail "invalid literal"
   in
+  (* JSON number grammar, for the arbitrary_precision
+     private-number object below: a sole
+     "$serde_json::private::Number" key whose string
+     value is a valid number parses as that number; any
+     other private-key object fails the whole Value
+     parse upstream, so the line is dropped. *)
+  let valid_number_text s =
+    let n = String.length s in
+    let digit i = i < n && s.[i] >= '0' && s.[i] <= '9' in
+    let rec digits i = if digit i then digits (i + 1) else i in
+    let i = if n > 0 && s.[0] = '-' then 1 else 0 in
+    let i =
+      if i < n && s.[i] = '0' then i + 1
+      else if digit i then digits i
+      else -1
+    in
+    let i =
+      if i < 0 then i
+      else if i < n && s.[i] = '.' then
+        if digit (i + 1) then digits (i + 1) else -1
+      else i
+    in
+    let i =
+      if i < 0 then i
+      else if i < n && (s.[i] = 'e' || s.[i] = 'E') then
+        let j =
+          if i + 1 < n && (s.[i + 1] = '+' || s.[i + 1] = '-') then i + 2
+          else i + 1
+        in
+        if digit j then digits j else -1
+      else i
+    in
+    i = n && n > 0
+  in
+  let object_of_fields fields =
+    if List.mem_assoc "$serde_json::private::Number" fields then
+      match fields with
+      | [ (_, String number) ] when valid_number_text number ->
+          Number number
+      | _ -> fail "invalid private number object"
+    else Object fields
+  in
   let rec parse_value depth =
-    if depth > 512 then fail "recursion limit exceeded";
     skip_ws ();
+    (* serde_json recursion limit: 127 nested containers
+       parse, the 128th fails and the line is dropped *)
+    (match peek () with
+    | Some ('{' | '[') when depth >= 127 ->
+        fail "recursion limit exceeded"
+    | _ -> ());
     match peek () with
     | None -> fail "unexpected end of input"
     | Some '{' ->
@@ -304,7 +357,7 @@ let parse text : (t, error) result =
                             rest
                         else dedupe ((k, v) :: acc) rest
                   in
-                  Object (dedupe [] fields)
+                  object_of_fields (dedupe [] fields)
               | _ -> fail "expected `,` or `}`"
             in
             members [])

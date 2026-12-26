@@ -860,6 +860,23 @@ let layers_json (layer : user_layer option) =
 
 type write_error = { code : string; message : string }
 
+(* TOML bare keys are [A-Za-z0-9_-]+; anything else
+   (the arbitrary_precision private-number key, dotted
+   or spaced keys) renders quoted so the written file
+   re-parses instead of being dropped on the next load. *)
+let toml_key key =
+  let bare =
+    String.length key > 0
+    && String.for_all
+         (fun c ->
+           (c >= 'A' && c <= 'Z')
+           || (c >= 'a' && c <= 'z')
+           || (c >= '0' && c <= '9')
+           || c = '_' || c = '-')
+         key
+  in
+  if bare then key else Printf.sprintf "%S" key
+
 let toml_of_json_value value =
   let rec render = function
     | J.String s -> Printf.sprintf "%S" s
@@ -872,7 +889,7 @@ let toml_of_json_value value =
         "{"
         ^ String.concat ", "
             (List.map
-               (fun (k, v) -> k ^ " = " ^ render v)
+               (fun (k, v) -> toml_key k ^ " = " ^ render v)
                fields)
         ^ "}"
   in
@@ -895,12 +912,12 @@ let render_toml value =
        of their own, matching the written form *)
     if path <> [] && (scalars <> [] || tables = []) then begin
       Buffer.add_string buf
-        ("[" ^ String.concat "." path ^ "]\n")
+        ("[" ^ String.concat "." (List.map toml_key path) ^ "]\n")
     end;
     List.iter
       (fun (k, v) ->
         Buffer.add_string buf
-          (k ^ " = " ^ toml_of_json_value v ^ "\n"))
+          (toml_key k ^ " = " ^ toml_of_json_value v ^ "\n"))
       scalars;
     List.iter
       (fun (k, v) ->

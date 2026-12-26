@@ -3103,14 +3103,16 @@ let handle_message session (message : R.message) : outcome =
                   respond_error id
                     (R.invalid_request ("Invalid request: " ^ err));
                 ]
-            | Ok (spec, normalized) ->
+            | Ok (spec, normalized, buffered) ->
+                (* handlers read the buffered params value
+                   (unit round 18), not the raw wire tree *)
                 if method_ = "initialize" then
-                  handle_initialize session id params
+                  handle_initialize session id buffered
                 else if session.initialized = None then
                   (* dispatch_initialized_client_request gate, verbatim *)
                   [ respond_error id (R.invalid_request "Not initialized") ]
                 else
-                  dispatch_initialized session id method_ params spec
+                  dispatch_initialized session id method_ buffered spec
                     normalized))
     | R.Notification { method_; params = _ } ->
         (* process_notification: log-only upstream.  The single
