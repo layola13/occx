@@ -12,6 +12,7 @@
   codex_event_payloads
   codex_items
   codex_protocol_types
+  codex_model_catalog_wire_validation
   codex_openai_models
   codex_rollout
   codex_history
@@ -153,6 +154,7 @@
   codex_protocol_event_unit_depth_probes
   codex_model_unit_depth_probes
   codex_permissions_unit_depth_probes
+  codex_openai_model_unit_depth_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

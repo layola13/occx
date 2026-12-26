@@ -4179,6 +4179,26 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcription round6 openai model depth: " ^ name) ok)
+    Codex_protocol.Codex_openai_model_unit_depth_probes.checks;
+  check "unit transcription round6 transcribed case count"
+    (Codex_protocol.Codex_openai_model_unit_depth_probes
+     .transcribed_case_count
+     = 42);
+  check "unit transcription round6 blocked case count"
+    (Codex_protocol.Codex_openai_model_unit_depth_probes.blocked_case_count
+     = 0);
+  check "unit transcription round6 check count"
+    (Codex_protocol.Codex_openai_model_unit_depth_probes.check_count = 18);
+  check "binary entry openai model depth gate intercepts forged messages"
+    (match
+       Entry.openai_model_depth_gate_entry
+         (J.Object [ ("slug", J.String "x") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry

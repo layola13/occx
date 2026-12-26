@@ -1168,9 +1168,21 @@ let is_rfc3339_timestamp v =
   let range i len lo hi =
     match num i len with Some x -> x >= lo && x <= hi | None -> false
   in
+  let leap =
+    match num 0 4 with
+    | Some y -> y mod 4 = 0 && (y mod 100 <> 0 || y mod 400 = 0)
+    | None -> false
+  in
+  let month_days =
+    match num 5 2 with
+    | Some (1 | 3 | 5 | 7 | 8 | 10 | 12) -> 31
+    | Some (4 | 6 | 9 | 11) -> 30
+    | Some 2 -> if leap then 29 else 28
+    | _ -> 0
+  in
   n >= 20
   && range 0 4 0 9999 && v.[4] = '-' && range 5 2 1 12 && v.[7] = '-'
-  && range 8 2 1 31
+  && range 8 2 1 month_days
   && (v.[10] = 'T' || v.[10] = 't')
   && range 11 2 0 23 && v.[13] = ':' && range 14 2 0 59 && v.[16] = ':'
   && range 17 2 0 60
@@ -1754,6 +1766,17 @@ let catalog_opt_object_r ctx j key =
   | None | Some J.Null | Some (J.Object _) -> Ok ()
   | Some _ -> Error (Printf.sprintf "%s.%s: expected object" ctx key)
 
+(* Strict interior validation (unit-test round 6): the
+   model_messages tree, access programs and guardian policy
+   are serde structs upstream, so wrong-typed/duplicated
+   known fields and missing required fields error instead
+   of being filled leniently by the total decoders. *)
+let catalog_interior_r j key validate =
+  match J.find key j with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Object _ as v) -> validate v
+  | Some _ -> Error (Printf.sprintf "model_info.%s: expected object" key)
+
 let catalog_selector_r ctx j key =
   (* deserialize_optional_model_selector: Option<String> on the
      wire, unknown strings degrade to None, other types error *)
@@ -1952,10 +1975,12 @@ let model_info_validate_r j =
           unit_of_r
             (Proto.default_opt_string_field_r "model_info" j
                "default_service_tier");
-          catalog_opt_object_r "model_info" j "available_access_programs";
+          catalog_interior_r j "available_access_programs"
+            Codex_model_catalog_wire_validation.access_programs_validate_r;
           catalog_nux_r "model_info" j;
           catalog_info_upgrade_r j;
-          catalog_opt_object_r "model_info" j "model_messages";
+          catalog_interior_r j "model_messages"
+            Codex_model_catalog_wire_validation.model_messages_validate_r;
           unit_of_r
             (Proto.default_opt_enum_field_r "model_info" j
                "skill_catalog_layout" (function
@@ -2050,7 +2075,8 @@ let model_info_validate_r j =
             (Proto.default_opt_bool_field_r "model_info" j "pathless_host_skills");
           catalog_opt_string_list_r "model_info" j
             "injected_additional_context_keys";
-          catalog_opt_object_r "model_info" j "guardian";
+          catalog_interior_r j "guardian"
+            Codex_model_catalog_wire_validation.guardian_policy_validate_r;
         ]
   | _ -> Error "model_info: expected object"
 
@@ -2099,7 +2125,8 @@ let model_preset_validate_r j =
           unit_of_r
             (Proto.default_opt_string_field_r "model_preset" j
                "default_service_tier");
-          catalog_opt_object_r "model_preset" j "available_access_programs";
+          catalog_interior_r j "available_access_programs"
+            Codex_model_catalog_wire_validation.access_programs_validate_r;
           unit_of_r (Proto.req_bool_field_r "model_preset" j "is_default");
           catalog_preset_upgrade_r j;
           unit_of_r (Proto.req_bool_field_r "model_preset" j "show_in_picker");
@@ -2258,11 +2285,23 @@ let model_info_of_json j =
 let model_resolved_context_window m =
   match m.context_window with Some _ as v -> v | None -> m.max_context_window
 
+let int64_saturating_mul a b =
+  if a = 0L || b = 0L then 0L
+  else if a > 0L && b > 0L && a > Int64.div Int64.max_int b then Int64.max_int
+  else if a < 0L && b < 0L && a < Int64.div Int64.max_int b then Int64.max_int
+  else if a > 0L && b < 0L && b < Int64.div Int64.min_int a then Int64.min_int
+  else if a < 0L && b > 0L && a < Int64.div Int64.min_int b then Int64.min_int
+  else Int64.mul a b
+
+(* upstream usable_context_window: saturating_mul, then /100 *)
 let model_usable_context_window m =
   match model_resolved_context_window m with
   | None -> None
   | Some w ->
-      Some (Int64.div (Int64.mul w m.effective_context_window_percent) 100L)
+      Some
+        (Int64.div
+           (int64_saturating_mul w m.effective_context_window_percent)
+           100L)
 
 let model_auto_compact_token_limit m =
   let context_limit =

@@ -263,10 +263,19 @@ let deserialize_model_infos_with_legacy_base_json json =
       let rec go acc = function
         | [] -> deserialize_model_infos_with_legacy_base (List.rev acc)
         | entry :: rest -> (
-            match model_info_of_json entry with
-            | Ok info ->
-                go ((J.opt_string entry "base_instructions", info) :: acc) rest
-            | Error _ as err -> err)
+            (* base_instructions is Option<CodexCachedStr>
+               upstream: a wrong-typed value errors even when
+               a canonical template is present. *)
+            match J.find "base_instructions" entry with
+            | Some (J.String _ | J.Null) | None -> (
+                match model_info_of_json entry with
+                | Ok info ->
+                    go
+                      ((J.opt_string entry "base_instructions", info) :: acc)
+                      rest
+                | Error _ as err -> err)
+            | Some _ ->
+                Error "model_info.base_instructions: expected string")
       in
       go [] entries
   | _ -> Error "model infos must be a JSON array"

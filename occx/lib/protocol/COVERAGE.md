@@ -12087,3 +12087,58 @@ pre-round total: 19 depth probes + 3 count pins + 1
 binary-entry gate; first run 3,849 ok / 2 FAIL as above,
 runs CPU-starved by concurrent tracks).  Remaining
 primary body occurrences 0 (unchanged).
+
+Unit-test surface round 6 (protocol line, denominator 399
+unchanged): assertion-depth re-verification of the next
+largest remaining named cluster,
+protocol/src/openai_models.rs (42 cases).  Every upstream
+assertion was re-read against the Dec-24 byte-surface pins;
+the sub-assertions and adversarial variants they did not
+cover are transcribed in
+codex_openai_model_unit_depth_probes.ml (18 checks, lion
+four-way: pure semantics 17, mock IO 0, blocked 0 in this
+cluster, implementation detail 1 -- CodexCachedStr pointer
+sharing, observable text identity already pinned).
+Fail-open probes: forged shell/selector spellings,
+wrong-typed and duplicated model_messages sections and
+interiors (approval/permission templates, tool messages,
+token-budget/guardian-v2/confirmation/plugin siblings),
+the request_permissions alias pair, persistent-budget
+u32/required-field bounds, access-program and guardian
+interiors (unknown strings degrade as upstream, wrong
+types error), legacy base_instructions type confusion,
+retirement_at calendar validity, context-window
+saturating arithmetic, service-tier exact matching.
+First run: 3,862 ok / 11 FAIL, frozen as eleven clusters,
+all real production gaps fixed in production bodies only:
+new codex_model_catalog_wire_validation.ml strict
+serde-shape validator for the model_messages tree,
+access programs and guardian policy wired into
+model_info/model_preset validation (unknown fields still
+preserved, intelligent_ui_instructions stays
+DefaultOnError); legacy base_instructions wrong type now
+errors even with a canonical template; retirement_at
+rejects non-calendar dates (Feb 30, Apr 31, non-leap
+Feb 29); usable_context_window saturates instead of
+wrapping.  One pin was mis-stated against upstream
+semantics and corrected (not weakened): guardian scope
+modes are Option, so an explicit null is None.  Wiring
+registry 12 points, every registered point has a caller,
+plus the openai_model_depth_gate sub-path re-exported
+from the binary protocol entry.  ococ overlap registered
+only; nothing reused.  Remaining depth tail: 124 named
+cases (166 - 42), plus the 1 macOS-blocked case from
+round 2 awaiting a native host; no denominator change,
+no cross-track sum.
+
+Selftest (unit-test round 6): TMPDIR=
+~/workspace/.tmp-cache/ut6-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut6-protocol/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+3,873 ok, 0 FAIL, "all self-checks passed" (+22 over the
+3,851 pre-round total: 18 depth probes + 3 count pins +
+1 binary-entry gate; first run 3,862 ok / 11 FAIL and
+second run 3,872 ok / 1 FAIL as above, runs CPU-starved
+by concurrent tracks).  Remaining primary body
+occurrences 0 (unchanged).

@@ -2230,3 +2230,7 @@ let model_depth_gate_entry =
 (* Permissions unit-depth gate (unit-test round 5 wiring). *)
 let permissions_depth_gate_entry =
   Codex_permissions_unit_depth_probes.permissions_depth_gate
+
+(* OpenAI-model unit-depth gate (unit-test round 6 wiring). *)
+let openai_model_depth_gate_entry =
+  Codex_openai_model_unit_depth_probes.openai_model_depth_gate
