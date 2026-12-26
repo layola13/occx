@@ -72,6 +72,15 @@ let rec normalize_specs specs json =
       let rec go acc = function
         | [] -> Ok (J.Object (List.rev acc))
         | spec :: rest -> (
+            (* serde derived structs error on duplicate known
+               fields; unknown fields stay ignored. *)
+            let occurrences =
+              List.length
+                (List.filter (fun (k, _) -> k = spec.fs_name) fields)
+            in
+            if occurrences > 1 then
+              Error ("duplicate field `" ^ spec.fs_name ^ "`")
+            else
             let present = List.assoc_opt spec.fs_name fields in
             let emit value = go ((spec.fs_name, value) :: acc) rest in
             let omit () = go acc rest in
@@ -89,21 +98,43 @@ let rec normalize_specs specs json =
             in
             match (spec.fs_kind, present) with
             | Required, None -> missing ()
+            | Required, Some J.Null ->
+                Error ("invalid type: null for " ^ spec.fs_name)
             | Required, Some value -> emit value
             | Optional_null, None -> emit J.Null
             | Optional_null, Some value -> emit value
             | Optional_skip, (None | Some J.Null) -> omit ()
             | Optional_skip, Some value -> emit value
             | Bool_default_skip_false, (None | Some (J.Bool false)) -> omit ()
-            | Bool_default_skip_false, Some value -> emit value
+            | Bool_default_skip_false, Some (J.Bool true as value) ->
+                emit value
+            | Bool_default_skip_false, Some _ ->
+                Error ("invalid type: expected bool for " ^ spec.fs_name)
             | Bool_default, None -> emit (J.Bool false)
-            | Bool_default, Some value -> emit value
+            | Bool_default, Some (J.Bool _ as value) -> emit value
+            | Bool_default, Some _ ->
+                Error ("invalid type: expected bool for " ^ spec.fs_name)
             | Default_value value, None -> emit value
+            (* A Null default marks a default-Option field, which
+               may be null; a vec / string / enum default is a
+               non-Option serde-default field, so a present
+               spelling must keep that shape (null included). *)
+            | Default_value J.Null, Some value -> emit value
+            | Default_value (J.Array _), Some (J.Array _ as value) ->
+                emit value
+            | Default_value (J.Array _), Some _ ->
+                Error ("invalid type: expected array for " ^ spec.fs_name)
+            | Default_value (J.String _), Some (J.String _ as value) ->
+                emit value
+            | Default_value (J.String _), Some _ ->
+                Error ("invalid type: expected string for " ^ spec.fs_name)
             | Default_value _, Some value -> emit value
             | Double_option_skip, None -> omit ()
             | Double_option_skip, Some value -> emit value
             | Vec_skip_empty, (None | Some (J.Array [])) -> omit ()
-            | Vec_skip_empty, Some value -> emit value
+            | Vec_skip_empty, Some (J.Array _ as value) -> emit value
+            | Vec_skip_empty, Some _ ->
+                Error ("invalid type: expected array for " ^ spec.fs_name)
             | Nested_required _, None -> missing ()
             | Nested_required inner, Some value ->
                 let* normalized = normalize_specs inner value in
@@ -378,6 +409,11 @@ let thread_turns_list_response_to_json =
    anything else fails both arms. *)
 let thread_items_list_cursor_of_json = function
   | J.String _ as value -> Ok value
+  | J.Object fields
+    when List.length (List.filter (fun (k, _) -> k = "type") fields) > 1
+         || List.length (List.filter (fun (k, _) -> k = "itemId") fields)
+            > 1 ->
+      Error "data did not match any variant of untagged enum"
   | J.Object _ as value -> (
       match (J.find "type" value, J.find "itemId" value) with
       | Some (J.String "item"), Some (J.String _) ->
@@ -501,6 +537,12 @@ let normalize_environments json =
   | Some _ -> Error "invalid type for environments"
 
 let thread_of_json json =
+  if
+    List.length
+      (List.filter (fun (k, _) -> k = "environments") (fields_of json))
+    > 1
+  then Error "duplicate field `environments`"
+  else
   (* environments handled separately; drop it from spec pass by
      pre-normalizing through a placeholder-free route: specs see
      it as nested_opt [] which would empty objects, so strip and

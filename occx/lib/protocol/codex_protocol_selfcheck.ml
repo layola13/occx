@@ -3844,6 +3844,24 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("app server v2 wire negative probe: " ^ name) ok)
+    Codex_protocol.Codex_app_server_v2_wire_negative_probes.checks;
+  check "app server v2 wire negative probe count"
+    (Codex_protocol.Codex_app_server_v2_wire_negative_probes.check_count
+     = 26);
+  check "binary entry app server v2 wire gate intercepts duplicate command"
+    (match
+       Entry.app_server_v2_wire_gate_entry
+         (J.Object
+            [
+              ("command", J.Array [ J.String "ls" ]);
+              ("command", J.Array [ J.String "rm" ]);
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry

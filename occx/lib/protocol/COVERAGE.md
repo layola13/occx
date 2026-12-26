@@ -10920,3 +10920,73 @@ a full /tmp tmpfs because TMPDIR was not passed to the exe and
 was rerun with TMPDIR under the cache, runs CPU-starved by
 concurrent tracks). Remaining primary body occurrences 0
 (unchanged).
+
+Round 76 (app-server v2 wire negative probes; primary
+occurrence already 0, unchanged): 26 new adversarial probes in
+the new sibling file
+codex_app_server_v2_wire_negative_probes.ml over the
+app-server v2 payload wire (protocol/v2 thread.rs /
+thread_data.rs / command_exec.rs / fs.rs / permissions.rs /
+config.rs: Turn, ThreadTurnsListParams, ThreadItemsListParams
++ untagged cursor, background terminals, ThreadResumeParams,
+ThreadListParams, CommandExec / ProcessSpawn params, Fs
+params + FsChangedNotification, command/permissions approval
+params+response, managed-hooks requirements, MCP oauth login
++ external-agent-config detect / migration), each triggered
+valid and adversarial through the main decode path of each
+codec, plus the app_server_v2_wire_gate sub-path re-exported
+from the binary protocol entry; wiring registry 18 points,
+every registered point has a caller. Round 75 closed the
+JSON-RPC envelope, but the round-15 v2 payload codecs were
+only exercised by positive surface semantics, so a forged v2
+wire was honoured. First run: 8 controls passed / 18 probes
+FAIL (probe driver over the built library; the full pre-fix
+selfcheck run was lost to a runtime restart that also dropped
+the OCaml toolchain layer, restored from the cached debs),
+all real deviations verified against upstream protocol/v2:
+duplicate known / nested / array-element / cursor-anchor /
+thread-environments fields first-spelling-won (serde derived
+structs error on duplicate fields), required fields forged
+to null kept (threadId / status / items / command / cwd /
+hooks vec / authorizationUrl / changedPaths / nested rows,
+and fs path null slipped the absolute-path validator which
+treats null as absent), bool-default fields accepted wrong
+types (deferImages string, tty number, recursive string),
+the vec-skip-empty memory field accepted a string, and
+serde-default vec / enum / string fields accepted null or
+wrong-typed spellings (connectors, Interrupt, itemsView,
+scope, kind). All now strict serde-form semantics in
+codex_app_server_v2_wire_codecs.ml: duplicate checks in
+normalize_specs / thread_items_list_cursor_of_json /
+thread_of_json, required-null rejection, bool / vec shape
+checks, and default-shape checks (a Null default marks a
+default-Option field that may be null; vec / string / enum
+defaults must keep their shape when present). Controls pin
+upstream defaults and degradations: no deny_unknown_fields
+on these structs (unknown and duplicate-unknown fields
+ignored), Option fields absent or null are None, bool-default
+false omitted, double-option spawn limits distinguish
+omitted / null / value, default-Option loginId may be absent
+or null, the untagged items cursor accepts an opaque string
+or the item anchor, the thread-list cwd filter accepts one
+or many with a double-option sectionId, and an empty resume
+path reads as None. Registered divergences, not probed as
+upstream-accept: required / optional inner types beyond
+null / bool / vec / default shape are not modelled by the
+field specs (a numeric threadId or string limit still
+decodes), and Thread is Serialize-only upstream so its
+duplicate-environments probe pins the typed-wire
+normalization, not an upstream Deserialize. Fail-open
+cluster closed: forged duplicate / null command-exec,
+fs-path and thread-scoped v2 wires on the main decode path.
+ococ overlap registered only; nothing reused.
+
+Selftest round 76: TMPDIR=~/workspace/.tmp-cache/protocol76
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol76/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,384 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,356 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix probe run 8 ok / 18 FAIL, exactly the
+deviations above, runs slowed by sqlite subprocess IO waits).
+Remaining primary body occurrences 0 (unchanged).
