@@ -510,7 +510,12 @@
   codex_core_body_let_explicit_disambiguation_semantics
   codex_mcp_body_let_explicit_disambiguation_semantics
   codex_rmcp_client_body_let_explicit_disambiguation_semantics
-  codex_tools_body_let_explicit_disambiguation_semantics)
+  codex_tools_body_let_explicit_disambiguation_semantics
+  codex_body_let_remaining_method_call_semantics
+  codex_core_body_let_remaining_method_call_semantics
+  codex_mcp_body_let_remaining_method_call_semantics
+  codex_rmcp_client_body_let_remaining_method_call_semantics
+  codex_tools_body_let_remaining_method_call_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

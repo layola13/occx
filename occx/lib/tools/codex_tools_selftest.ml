@@ -23017,6 +23017,276 @@ let () =
          | Error _ -> true
          | Ok _ -> false))
 
+
+
+
+module Body78 =
+  Codex_tools.Codex_body_let_remaining_method_call_semantics
+module Body78_core =
+  Codex_tools
+  .Codex_core_body_let_remaining_method_call_semantics
+module Body78_mcp =
+  Codex_tools
+  .Codex_mcp_body_let_remaining_method_call_semantics
+module Body78_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_let_remaining_method_call_semantics
+module Body78_tools =
+  Codex_tools
+  .Codex_tools_body_let_remaining_method_call_semantics
+
+let body78_all =
+  Body78_core.all_occurrences @ Body78_mcp.all_occurrences
+  @ Body78_rmcp.all_occurrences @ Body78_tools.all_occurrences
+
+let () =
+  check "body78 remaining method call let bodied total 441"
+    (Body78_core.bodied_occurrences + Body78_mcp.bodied_occurrences
+     + Body78_rmcp.bodied_occurrences
+     + Body78_tools.bodied_occurrences = 441
+     && List.length body78_all = 441
+     && List.length Body78_core.all_occurrences = 107
+     && List.length Body78_mcp.all_occurrences = 59
+     && List.length Body78_rmcp.all_occurrences = 69
+     && List.length Body78_tools.all_occurrences = 206
+     && Body78.count_pattern_kind_agree body78_all = 441
+     && Body78.count_remaining_method_call body78_all = 441
+     && Body78.count_mutable body78_all = 23);
+  check "body78 pattern context terminator totals"
+    (Body78.count_pattern_kind "ident" body78_all = 404
+     && Body78.count_pattern_kind "mut-ident" body78_all = 23
+     && Body78.count_pattern_kind "tuple" body78_all = 14
+     && Body78.count_context "after-semicolon" body78_all = 280
+     && Body78.count_context "block-head" body78_all = 110
+     && Body78.count_context "after-close-brace" body78_all = 49
+     && Body78.count_context "after-close-bracket" body78_all = 2
+     && Body78.count_terminator "semicolon" body78_all = 441);
+  check "body78 receiver fallible totals"
+    (Body78.count_fallible body78_all = 282
+     && Body78.count_receiver_kind "call" body78_all = 181
+     && Body78.count_receiver_kind "field" body78_all = 112
+     && Body78.count_receiver_kind "ident" body78_all = 99
+     && Body78.count_receiver_kind "paren" body78_all = 21
+     && Body78.count_receiver_kind "async-block" body78_all = 9
+     && Body78.count_receiver_kind "not" body78_all = 7
+     && Body78.count_receiver_kind "path" body78_all = 6
+     && Body78.count_receiver_kind "macro" body78_all = 3
+     && Body78.count_receiver_kind "index" body78_all = 2
+     && Body78.count_receiver_kind "fallible-place" body78_all = 1
+     && Body78.count_receiver_kind "other" body78_all = 0);
+  check "body78 argument leaf totals"
+    (Body78.count_argument_count 0 body78_all = 217
+     && Body78.count_argument_count 1 body78_all = 192
+     && Body78.count_argument_count 2 body78_all = 21
+     && Body78.count_argument_count 3 body78_all = 4
+     && Body78.count_leaf_name "output" body78_all = 72
+     && Body78.count_leaf_name "ok" body78_all = 29
+     && Body78.count_leaf_name "then" body78_all = 15
+     && Body78.count_leaf_name "get" body78_all = 14
+     && Body78.count_leaf_name "ready_mut" body78_all = 13);
+  check "body78 scan totals"
+    (Body78.count_test_source body78_all = 152
+     && Body78.count_single_line body78_all = 237
+     && Body78.count_binding_name "output" body78_all = 40
+     && Body78.count_binding_name "environment" body78_all = 13
+     && Body78.count_binding_name "replay" body78_all = 11
+     && Body78.count_binding_name "child" body78_all = 10
+     && Body78.count_closure_argument body78_all = 62
+     && List.fold_left
+          (fun acc o -> acc + Body78.question_count o)
+          0 body78_all
+        = 338
+     && List.fold_left
+          (fun acc o -> acc + Body78.await_count o)
+          0 body78_all
+        = 16);
+  check "body78 granted permissions semantics"
+    (match
+       Body78.find ~source:"core/src/tools/handlers/apply_patch.rs"
+         ~line:543 Body78_core.all_occurrences
+     with
+     | Some occ ->
+         Body78.pattern_kind occ = "ident"
+         && Body78.binding_name occ = "grants"
+         && Body78.leaf_name occ = "granted_permissions"
+         && Body78.receiver_kind occ = "field"
+         && Body78.argument_count occ = 1
+         && not (Body78.is_fallible occ)
+         && not (Body78.is_test_source occ)
+         && Body78.run ~check:Body78.is_remaining_method_call occ
+     | None -> false);
+  check "body78 resolve env fallible semantics"
+    (match
+       Body78.find
+         ~source:"core/src/tools/handlers/extension_tools.rs"
+         ~line:108 Body78_core.all_occurrences
+     with
+     | Some occ ->
+         Body78.binding_name occ = "env"
+         && Body78.leaf_name occ = "resolve_env"
+         && Body78.receiver_kind occ = "field"
+         && Body78.is_fallible occ
+     | None -> false);
+  check "body78 feature gate semantics"
+    (match
+       Body78.find
+         ~source:"core/src/tools/handlers/request_user_input.rs"
+         ~line:83 Body78_core.all_occurrences
+     with
+     | Some occ ->
+         Body78.binding_name occ = "verify"
+         && Body78.leaf_name occ = "enabled"
+         && Body78.receiver_kind occ = "field"
+         && not (Body78.is_fallible occ)
+     | None -> false);
+  check "body78 command output fallible semantics"
+    (match
+       Body78.find ~source:"git-utils/src/operations.rs" ~line:151
+         Body78_tools.all_occurrences
+     with
+     | Some occ ->
+         Body78.binding_name occ = "output"
+         && Body78.leaf_name occ = "output"
+         && Body78.receiver_kind occ = "ident"
+         && Body78.argument_count occ = 0
+         && Body78.is_fallible occ
+     | None -> false);
+  check "body78 span totals"
+    (List.fold_left (fun acc o -> acc + Body78.span_lines o) 0 body78_all
+     = 1526
+     && List.fold_left
+          (fun acc o -> max acc (Body78.span_lines o))
+          0 body78_all
+        = 68);
+  (* Negative probes: the remaining method-call shape
+     must actually constrain -- a discard, type-ascribed
+     or constructor pattern, a plain or path callee, a
+     macro callee, a string-literal receiver, a
+     top-level operator in or around the receiver, a
+     turbofish outer call, an [.await] tail, a double
+     [??], a form merely mentioned in a string, an
+     [if let] head and a let-else form are not this
+     family; the fallible, field-receiver, tuple,
+     parenthesized, unary-[!] and nested-[?] receiver
+     shapes are.  A forbidden shape slipping through
+     as a value -- a defaulted grant, a fabricated
+     environment, an empty command output -- is the
+     fail-open this probe guards. *)
+  check "body78 negative probe shape rejected"
+    (let probe pattern_kind text =
+       { Body78.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body78.is_remaining_method_call
+          (probe "discard" "let _ = command.output()?;"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "typed"
+                "let x: Output = command.output()?;"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ctor" "let Some(x) = command.output()?;"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident" "let x = output(command)?;"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident" "let x = Command::output(command)?;"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident" "let x = format!(\"{}\", command);"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident" "let x = \"cmd\".repeat(2);"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident"
+                "let x = a && b.then_some(c);"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident"
+                "let x = match action { _ => None }.unwrap_or_else(f);"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident" "let x = command.output()? + other;"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident"
+                "let x = items.collect::<Vec<_>>().len();"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident" "let x = client.send(request).await;"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident" "let x = command.output()??;"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident"
+                "let x = \"command.output()?\";"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "ident"
+                "if let x = command.output() { }"))
+     && not
+          (Body78.is_remaining_method_call
+             (probe "tuple"
+                "let (a, b) = pair.split_once(',') else { return; };"))
+     && Body78.is_remaining_method_call
+          (probe "ident" "let output = command.output()?;")
+     && Body78.is_remaining_method_call
+          (probe "ident"
+             "let grants = turn.granted_permissions(env_id);")
+     && Body78.is_remaining_method_call
+          (probe "tuple" "let (a, b) = pair.split_once(',')?;")
+     && Body78.is_remaining_method_call
+          (probe "ident" "let x = (a && b).then_some(c);")
+     && Body78.is_remaining_method_call
+          (probe "ident" "let allowed = !omitted.contains(flag);")
+     && Body78.is_remaining_method_call
+          (probe "ident" "let x = lookup(key)?.as_deref()?;")
+     && Body78.is_fallible
+          (probe "ident" "let output = command.output()?;")
+     && Body78.leaf_name
+          (probe "ident" "let output = command.output()?;")
+        = "output"
+     && Body78.receiver_kind
+          (probe "ident" "let allowed = !omitted.contains(flag);")
+        = "not");
+  check "body78 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body78 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body78-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

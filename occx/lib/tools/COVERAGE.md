@@ -4,7 +4,7 @@ Equivalent-deduction recensus (2026-12-26, user
 decision): old occurrence series sealed unchanged
 (64,250 total; 40,974 remaining after round 74,
 40,521 after round 75, 40,065 after round 76,
-39,623 after round 77); new
+39,623 after round 77, 39,182 after round 78); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -12,6 +12,194 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 78 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-77 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens and let families through the explicit-
+disambiguation bindings of round 77, 39,623
+remaining); this round bodies the next coherent
+family at the registered round size, the remaining
+method-call let bindings
+[let <pattern> = <receiver>.<method>(<args>);] and
+its fallible form [<receiver>.<method>(<args>)?;]
+-- the method-call bindings the earlier partitions
+expressly deferred: a fallible [?] tail on any
+receiver (the plain [recv.method(..)?] form rounds
+67-68 left as its own later family), a field, path,
+parenthesized, macro, async-block, index or
+unary-[!] receiver, and the zero-argument fallible
+tails the remaining zero-argument round excluded,
+441 occurrences.  The receiver evaluates first, in
+full, the method then runs on exactly that
+receiver, and the pattern binds only after the call
+completes; a fallible tail propagates the error
+before any name exists, so a failed
+[command.output()?], a missing environment from
+[resolve_env(..)?] or a denied feature gate can
+never leave a half-bound name or a default grant.
+Masked census as in round 30 (string/comment/
+char-literal masked for detection, original text
+kept for verbatim excerpts; 636 files, reproducing
+round 30's [let] 21,822, [if let] 1,036,
+[while let] 56 and [let mut] 2,851 exactly as
+census checks); if-let / while-let / let-chain
+heads excluded from this family as in earlier
+rounds, and a discard, type-ascribed, constructor
+or struct pattern, a plain or path callee, a macro
+callee, a string-literal receiver (48 further
+statement bindings), a receiver carrying a
+top-level operator (140, chiefly [match]/[if]
+scrutinees feeding a method tail), a turbofish in
+the receiver or outer call (27), an [.await] tail,
+a let-else form and a top-level operator around
+the call are not this family.  The shape occurs
+6,955 times as a statement binding; 6,514 were
+already bodied in rounds 40-77 under their
+receiver, pattern, combinator, extraction or
+explicit-disambiguation partitions, so this round
+bodies the remaining 441 and no occurrence is
+deducted twice (checked by source and line against
+every earlier let registry).  Patterns: plain
+identifier 404, [mut] identifier 23, tuple 14.
+Fallible tail 282, plain tail 159.  Receiver
+kinds: call 181, field 112, plain identifier 99,
+parenthesized 21, async-block 9, unary-[!] 7,
+path 6, macro 3, index 2, fallible-place 1.
+Argument counts: zero 217 (chiefly the fallible
+[output()?]), one 192, two 21, three 4, four 2,
+five 3, six 1, seven 1.  Method leaves led by
+[output] 72, [ok] 29, [then] 15, [get] 14,
+[ready_mut] 13, [join] 11, [filter] 10; bound
+names led by [output] 40, [environment] 13,
+[replay] 11, [child] 10.  Test-file 152,
+production-file 289; 17 of 18 crates carry any:
+core/tools 98, shell-command 82, rmcp-client 69,
+codex-mcp 59, git-utils 45, code-mode-host 18,
+ext/goal 13, code-mode-runtime 11, apply-patch 11,
+core/unified_exec 9, code-mode 7, tools 7,
+file-search 3, file-system 3, file-watcher 2,
+code-mode-protocol 2, exec-server-protocol 2
+(execpolicy none).  Contexts: after [;] 280,
+block head after [{] 110, after [}] 49, after []]
+2.  Terminator [;] throughout; 237 single-line,
+spans total 1,526 lines, longest 68.  This round
+bodies all 441 semantic 1:1 (source, line,
+end_line, pattern_kind, context, terminator,
+binding text verbatim with whitespace outside
+string literals collapsed and comments dropped,
+since collapsing would let a line comment swallow
+the following code; shared core
+codex_body_let_remaining_method_call_semantics.ml
+derives [pattern] / [binding_name] /
+[initializer_text], [pattern_kind] (agreeing with
+every registry field), [receiver_text] /
+[leaf_name] / [receiver_kind] / [argument_count] /
+[is_fallible] / [is_remaining_method_call] /
+[question_count] / [await_count] /
+[has_closure_argument] on the bodied text, with
+string literals (raw strings included) masked
+before any bracket scan so a parenthesis, comma or
+[?] inside a string cannot move a boundary; host
+effects via run's check callback):
+
+- codex_core_body_let_remaining_method_call_
+  semantics.ml: core 107 (core/tools 98,
+  core/unified_exec 9).
+
+- codex_mcp_body_let_remaining_method_call_
+  semantics.ml: codex-mcp 59.
+
+- codex_rmcp_client_body_let_remaining_method_call_
+  semantics.ml: rmcp-client 69.
+
+- codex_tools_body_let_remaining_method_call_
+  semantics.ml: remaining crates 206
+  (shell-command 82, git-utils 45, code-mode-host
+  18, ext/goal 13, code-mode-runtime 11,
+  apply-patch 11, code-mode 7, tools 7,
+  file-search 3, file-system 3, file-watcher 2,
+  code-mode-protocol 2, exec-server-protocol 2).
+
+Recount after this round: remaining method-call
+let bindings absent 0 of 441; body primary-lens
+remaining 39,182 of 64,250 registered by lens
+(let 2,029, macro 11,181, if 4,867, match 1,502,
+for-loop 1,233, while 117, loop 101, return 0,
+break 0, continue 0, [?] 5,795, [.await] 6,995,
+async block 302, closure approx 5,012, unsafe
+block 48), plus the secondary expression lenses
+and the unpartitioned expression-statement layer
+from round 30.  Equivalent-deduction caliber,
+synced not re-censused: of the 441 heads, 53
+already lay inside earlier bodied spans and were
+already deducted there, so the true residual
+falls by at least the other 388 heads, from about
+18,460 to at most about 18,072 before counting
+inner occurrences newly inside these spans; the
+bodied texts carry [?] 338, macro 42, [let] 34
+beyond the heads, [.await] 16, [if] 11, [async]
+11 and [match] 3, of which not already inside an
+earlier bodied span are [?] 311 (chiefly the
+fallible tails themselves), macro 32, [.await] 3,
+[if] 3, inner [let] 2 and [async] 2, part of the
+macro inner already bodied as predicate/error
+macro families; true residual therefore about
+17,730 (range about 17,700-18,072 by how much of
+the inner macro layer was already deducted), with
+the assert 30-60 and closure 168 uncertainties
+still visible, never allocated away.  Note the
+macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps
+in earlier rounds, not subtracted in the old
+caliber; likewise the inner occurrences inside
+these 441 binding texts stay in their own lens
+remainders there.  Sampled decisions (granted
+permissions [grants = tool_ctx.step_context.turn
+.granted_permissions(..)] in
+core/src/tools/handlers/apply_patch.rs, binding
+exactly the permissions the turn granted for that
+environment, never a wider default; resolved
+environment [env = invocation.step_context
+.environments.resolve_env(id.as_deref())?] in
+core/src/tools/handlers/extension_tools.rs,
+binding nothing when the environment is absent;
+feature gate [verify =
+turn.config.features.enabled(
+Feature::GuardianApproval)] in
+core/src/tools/handlers/request_user_input.rs,
+binding the configured verdict as read, a disabled
+feature staying disabled; command output [output =
+command.output()?] in git-utils/src/operations.rs,
+binding only a completed process output, a spawn
+failure propagating instead of an empty success)
+match the bodied texts and fail closed; no
+production deviation found this round.  Negative
+probes added: a discard, type-ascribed or
+constructor pattern, a plain or path callee, a
+macro callee, a string-literal receiver, a
+top-level operator in or around the receiver
+(including a [match] scrutinee), a turbofish outer
+call, an [.await] tail, a double [??], a form
+merely mentioned in a string, an [if let] head and
+a let-else form are rejected by
+[is_remaining_method_call], the fallible,
+field-receiver, tuple, parenthesized, unary-[!]
+and nested-[?] receiver shapes are accepted, the
+production [policy_check] binds [Forbidden] for
+[rm -rf /some/important/folder] even under an
+allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error before
+the name is bound (sandbox/approval standing
+probes, resident in selftest).  ococ overlap:
+OCaml method invocation is object dispatch with no
+Rust receiver-resolution or [?] propagation
+surface to reuse; registered only, no
+replacement.  Selftest +13 checks added (2,031
+total).
 
 Completeness deepening round 77 (2026-12-26, tools
 line): body-level surface opened in round 30
