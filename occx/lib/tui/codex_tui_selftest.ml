@@ -5169,6 +5169,9 @@ let () =
   check "widget layout occurrence markdown render transcript view surface"
     Codex_widget_layout_occurrence_markdown_render_to_transcript_view_surface
     .widget_layout_markdown_render_transcript_view_pin;
+  check "widget layout occurrence transcript view vt100 surface"
+    Codex_widget_layout_occurrence_transcript_view_to_vt100_surface
+    .widget_layout_transcript_view_vt100_pin;
   check "widget layout occurrence census registry pins"
     Codex_widget_layout_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

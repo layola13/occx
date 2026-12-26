@@ -107,7 +107,9 @@ let take_pending_steer steers client_id =
 (* A configured non-blank provider name wins over the id. *)
 let provider_display_name ~configured_name ~id =
   match configured_name with
-  | Some name when String.trim name <> "" -> name
+  | Some name
+    when Codex_markdown_table_render.trim_whitespace name <> "" ->
+      name
   | _ -> id
 
 let provider_error_message_plan = function
@@ -167,7 +169,9 @@ let show_review_commits_plan commits =
       commits )
 
 let show_review_custom_prompt_plan prompt =
-  let trimmed = String.trim prompt in
+  let trimmed =
+    Codex_markdown_table_render.trim_whitespace prompt
+  in
   if trimmed = "" then `Ignore_empty
   else `Review_custom trimmed
 

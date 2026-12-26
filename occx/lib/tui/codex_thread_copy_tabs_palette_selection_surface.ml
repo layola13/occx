@@ -146,7 +146,9 @@ let reasoning_text ~summary_text ~visibility ~content =
       ^ String.concat "\n\n" content
     else summary_text
   in
-  if String.trim text = "" then None else Some text
+  if Codex_markdown_table_render.trim_whitespace text = ""
+  then None
+  else Some text
 
 (* ---- transcript_view/copy_mode.rs ---- *)
 
@@ -238,16 +240,9 @@ let select_copy_response mode ~entry_exists ~text_len =
 let normalize_copy_text text =
   text
   |> String.split_on_char '\n'
-  |> List.map (fun line ->
-         let rec trim_end i =
-           if i > 0
-              && (line.[i - 1] = ' ' || line.[i - 1] = '\t'
-                  || line.[i - 1] = '\r')
-           then trim_end (i - 1)
-           else i
-         in
-         String.sub line 0 (trim_end (String.length line)))
-  |> String.concat "\n" |> String.trim
+  |> List.map Codex_markdown_table_render.trim_end_whitespace
+  |> String.concat "\n"
+  |> Codex_markdown_table_render.trim_whitespace
 
 let take_matching_code codes ~displayed =
   let displayed = normalize_copy_text displayed in

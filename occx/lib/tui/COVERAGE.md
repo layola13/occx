@@ -8968,3 +8968,53 @@ bottom-pane semantics untouched.  selftest +1 check
 view surface; 643 checks ok).  ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Widget-layout occurrence round five, closed (tui line, 2026-12-26)
+
+Completeness deepening round eighty.  Fifth and
+final chunk of the widget-layout occurrence census
+opened round seventy-six (denominator 2,998
+occurrences in 443 files across 35 kind::head pairs,
+regex (?<![A-Za-z0-9_])(Line|Paragraph|Layout|
+Constraint|Rect|Block|Alignment)::([A-Za-z_]+) in
+.rs files under upstream codex-rs/tui at 52baeae,
+path-component order): occurrences 2,801..2,998
+embodied (src/transcript_view/text_tests.rs:179
+Rect::new .. tests/suite/vt100_live_commit.rs:10
+Rect::new; Rect 112, Line 78, Paragraph 8;
+Rect::new 103, Line::from 75, Paragraph::new 8)
+across 25 files in
+codex_widget_layout_occurrence_transcript_view_to_
+vt100_surface (332 lines), each entry carrying
+source, line, kind, head and trimmed source line.
+Census registry pins updated: embodied 2,998,
+residual 0 of 2,998; sequence closed.  Kept separate
+from the cleared inline-test, attribute, key-code,
+AppEvent and render-style sequences; no cross-track
+sums.
+
+Production deviations fixed, all Rust str::trim /
+trim_end (Unicode White_Space) where the replica
+used OCaml String.trim / ASCII trim_end, now
+Codex_markdown_table_render.trim_whitespace /
+trim_end_whitespace: (1)
+Codex_thread_copy_tabs_palette_selection_surface
+against thread_transcript.rs line 355 and
+transcript_view/copy_mode.rs lines 349-356 -- an
+NBSP/ideographic-space-only reasoning text produced
+a cell instead of dropping, and copy-mode matching
+kept Unicode padding.  (2)
+Codex_warnings_hooks_queue_provider_review_surface
+against chatwidget/provider_error.rs line 12 and
+chatwidget/review_popups.rs lines 148-153 -- an
+NBSP-only configured provider name shadowed the
+provider id, and an NBSP-only custom review prompt
+started a review instead of being ignored.  Negative
+probes pin each, including padded-but-nonblank
+values staying verbatim where upstream keeps them.
+Working spinner, approval overlay and bottom-pane
+semantics untouched.  selftest +1 check (widget
+layout occurrence transcript view vt100 surface; 644
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
