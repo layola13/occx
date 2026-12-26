@@ -781,6 +781,50 @@ type credential_broker_context = env
 let context_from_env env = env
 let context_debug _context = "CredentialBrokerContext(<redacted>)"
 
+(* std::env::var fails on a non-unicode value, so capture drops
+   such a process-env hint instead of retaining raw bytes as a
+   destination.  Overrides are HashMap<String, String> upstream
+   and always unicode, so only the process-env arm is checked.
+   Round 12 unit-test pin
+   credential_broker_context_accepts_non_unicode_environment
+   caught the retained-bytes deviation. *)
+let is_valid_utf8 s =
+  let n = String.length s in
+  let cont i = i < n && Char.code s.[i] land 0xC0 = 0x80 in
+  let rec go i =
+    if i >= n then true
+    else
+      let c = Char.code s.[i] in
+      if c < 0x80 then go (i + 1)
+      else if c >= 0xC2 && c <= 0xDF then cont (i + 1) && go (i + 2)
+      else if c = 0xE0 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0xA0
+        && Char.code s.[i + 1] <= 0xBF
+        && cont (i + 2) && go (i + 3)
+      else if (c >= 0xE1 && c <= 0xEC) || c = 0xEE || c = 0xEF then
+        cont (i + 1) && cont (i + 2) && go (i + 3)
+      else if c = 0xED then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x80
+        && Char.code s.[i + 1] <= 0x9F
+        && cont (i + 2) && go (i + 3)
+      else if c = 0xF0 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x90
+        && Char.code s.[i + 1] <= 0xBF
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c >= 0xF1 && c <= 0xF3 then
+        cont (i + 1) && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c = 0xF4 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x80
+        && Char.code s.[i + 1] <= 0x8F
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else false
+  in
+  go 0
+
 (* capture: provider context keys chained with configured
    url_prefix_from_env keys; overrides win over process env
    (injected lookup); absent keys dropped, duplicates collapse
@@ -796,7 +840,10 @@ let capture_context ~on_windows ~configured_url_prefix_keys ~overrides
       let value =
         match env_value ~on_windows overrides key with
         | Some _ as found -> found
-        | None -> process_env key
+        | None -> (
+            match process_env key with
+            | Some value when is_valid_utf8 value -> Some value
+            | _ -> None)
       in
       match value with
       | None -> acc

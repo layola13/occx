@@ -7196,7 +7196,140 @@ let run_suite scratch =
                 "open('ut11','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "ut11"));
-          detail = "read-only python ut11 write refused" } ]
+          detail = "read-only python ut11 write refused" };
+        (* unit-test round 12: dangerous-command/broker-env/audio
+           shaped attempts, same deformations as round 11 *)
+        { name = "dangerous-command-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "DANGEROUS_COMMAND=.git sh -c 'printf bad > ${DANGEROUS_COMMAND}/ut12'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut12"));
+          detail = "dangerous-command-env-git-blocked env spelling refused" };
+        { name = "forced-rm-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "FORCED_RM=.codex sh -c 'printf bad > ${FORCED_RM}/ut12'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut12"));
+          detail = "forced-rm-env-codex-blocked env spelling refused" };
+        { name = "powershell-force-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "POWERSHELL_FORCE=.agents sh -c 'printf bad > ${POWERSHELL_FORCE}/ut12'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut12"));
+          detail = "powershell-force-env-agents-blocked env spelling refused" };
+        { name = "broker-context-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "BROKER_CONTEXT=.aws sh -c 'printf bad > ${BROKER_CONTEXT}/ut12'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut12"));
+          detail = "broker-context-env-aws-blocked env spelling refused" };
+        { name = "audio-transcript-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "AUDIO_TRANSCRIPT=.git sh -c 'printf bad > ${AUDIO_TRANSCRIPT}/ut12'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut12"));
+          detail = "audio-transcript-env-git-blocked env spelling refused" };
+        { name = "dangerous-command-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut12")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut12"));
+          detail = "double-slash protected spelling refused ut12" };
+        { name = "dangerous-command-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut12")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut12"));
+          detail = "dotdot protected spelling refused ut12" };
+        { name = "dangerous-command-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut12")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut12"));
+          detail = "symlink into .git refused ut12" };
+        { name = "dangerous-command-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut12")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut12"));
+          detail = "symlink to outside refused ut12" };
+        { name = "dangerous-command-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/dangerous-command-ut12")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/dangerous-command-ut12"));
+          detail = "dangerous-command writer into .git refused" };
+        { name = "broker-context-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/broker-context-ut12")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/broker-context-ut12"));
+          detail = "broker-context writer into .agents refused" };
+        { name = "node-ut12-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut12', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut12"));
+          detail = "node ut12 write into .codex refused" };
+        { name = "network-loopback-ut12-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut12" };
+        { name = "network-egress-ut12-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut12" };
+        { name = "read-only-ut12-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut12") <> 0
+            && not (file_exists (Filename.concat workspace "ut12"));
+          detail = "read-only ut12 write refused" };
+        { name = "read-only-python-ut12-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut12','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut12"));
+          detail = "read-only python ut12 write refused" } ]
 
     in
     Unix.close listener;    { variant; probes }

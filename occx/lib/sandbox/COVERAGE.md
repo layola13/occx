@@ -10278,3 +10278,56 @@ proxy.  Build: TMPDIR=~/workspace/.tmp-cache/ut11-sandbox dune
 build -j2 --build-dir ~/workspace/.build-sandbox-ut11 selftest
 exe green; selftest 975 checks all pass (963 + 11 new + 1
 count), probes 735/735 blocked.  No push (integrator).
+
+Unit-test twelfth round (2026-12-27, sandbox line): machine
+recount first -- network-proxy has 426 unique upstream test
+names, the round-11 series count of 424 missed two config.rs
+credential-broker environment tests; new
+codex_sandbox_unit_test_dangerous_command_semantics.ml pins 50
+upstream tests by name, semantic 1:1, real-run: network-proxy
+config 2 (ambiguous GH_HOST/gh_host case-conflict disables
+brokerage on the windows decision arm, MITM restored off,
+remote projection exactly the pre-broker one, non-windows arm
+keeps brokerage and remote projection refused; non-unicode
+process environment in a real forked child, broker stays
+enabled), shell-command command_safety 47
+(is_dangerous_command.rs 7: rm -rf/-f, forced variants incl.
+sudo/env wrappers, wrapper depth 8 ForcedRm vs 9 fail-closed
+Other, complex shell syntax incl. substitution/trap/for-loop,
+non-forced/non-literal not dangerous, direct PowerShell words
+Other on windows and None on host; windows_dangerous_commands.rs
+40: Start-Process URL spellings incl. mixed case and trailing
+semicolon, cmd start/del/erase/rd/rmdir force+recursive+quiet
+arms, chained/concatenated operators, quoted/title start,
+browser/explorer GUI launch, Remove-Item/ri/rm -Force segment
+rules incl. block/brackets/comma/no-space chain, benign
+separate-command -Force not flagged; every windows case also
+asserts the guardian composition agrees), guardian-context
+audio_transcripts 1 (budget omission visible with call label,
+empty silence ignored; guardian-context absent-by-name now 0).
+Production deviation fixed, fail-closed: capture_context
+retained a non-UTF-8 process-env GH_HOST byte string as a
+trusted destination hint; std::env::var fails on non-unicode,
+so the process-env arm now drops non-UTF-8 values (overrides
+are unicode by type upstream, untouched).  First full run
+froze the failure list at exactly that 1 of 1026 checks.
+Remaining residual: sandboxing launch windows tilde 1 blocked
+platform, windows-sandbox-rs 128 absent by name blocked
+platform (pure subsets not fake-converted), platform_verified
+= false, plan-only 0; network-proxy absent by name 0 of 426,
+command_safety absent by name 0 of 47; shell-command
+bash.rs 23 / parse_command.rs 83 / powershell.rs 9 absent by
+name registered as the tools line surface, not claimed.  Hook
+engine wiring, -P profile and approved-hosts transport stay
+registered residuals.  Negative interception probes expanded
+735 to 751 (dangerous-command/forced-rm/powershell-force/
+broker-context/audio-transcript env spellings, double-slash/
+dotdot/symlink spellings, writers, node, loopback+egress
+network, read-only shell/python), all 751 blocked in this VM
+(proc-omitted variant); environment-unavailable stays an
+explicit skip, never a pass.  ococ overlap registered only:
+ococ has no dangerous-command classifier or network proxy.
+Build: TMPDIR=~/workspace/.tmp-cache/ut12-sandbox dune build
+-j2 --build-dir ~/workspace/.build-sandbox-ut12 selftest exe
+green; selftest 1026 checks all pass (975 + 50 new + 1 count),
+probes 751/751 blocked.  No push (integrator).
