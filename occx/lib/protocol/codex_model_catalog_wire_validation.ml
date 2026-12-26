@@ -167,6 +167,17 @@ let multi_agent_tool_spec =
       "get_channels"; "list_threads"; "search_posts"; "read_thread";
       "read_post"; "subscribe"; "unsubscribe"; "post" ]
 
+let incremental_tool_messages_spec =
+  opt_strings
+    [ "tool_update_hint"; "removed_tools_header";
+      "removed_namespaces_header";
+      "added_direct_tool_namespaces_header";
+      "removed_direct_tool_namespaces_header";
+      "deferred_tools_exec_header"; "deferred_tools_search_header";
+      "namespace_instructions_prefix";
+      "namespace_instructions_cleared"; "exec_tools_update_hint";
+      "exec_tools_removed_definitions_header" ]
+
 let tool_messages_spec =
   [ field "history"
       (Opt_object
@@ -180,17 +191,7 @@ let tool_messages_spec =
     field "context_management"
       (Opt_object
          (tool_section_spec [] [ "new_context"; "get_context_remaining" ]));
-    field "incremental_tools"
-      (Opt_object
-         (opt_strings
-            [ "tool_update_hint"; "removed_tools_header";
-              "removed_namespaces_header";
-              "added_direct_tool_namespaces_header";
-              "removed_direct_tool_namespaces_header";
-              "deferred_tools_exec_header"; "deferred_tools_search_header";
-              "namespace_instructions_prefix";
-              "namespace_instructions_cleared"; "exec_tools_update_hint";
-              "exec_tools_removed_definitions_header" ]));
+    field "incremental_tools" (Opt_object incremental_tool_messages_spec);
     field "functions_namespace_functions_description_prefixes"
       Opt_string_map;
     field "description_prefix_budget_bytes" Opt_usize;
@@ -330,6 +331,18 @@ let access_programs_validate_r json =
     [ field "cyber" Req_string_list;
       field "daybreak_availability" Default_string ]
     json
+
+(* Direct GuardianV2ModelConfig / IncrementalToolMessages
+   deserialize (guardian_v2.rs / incremental_tools.rs,
+   unit-test round 10): the same specs the catalog interiors
+   use, applied to the object itself, so a forged interior
+   errors instead of fabricating or clearing review policy
+   or tool notices through the total decoders. *)
+let guardian_v2_validate_r json =
+  validate_object "guardian_v2" guardian_v2_spec json
+
+let incremental_tool_messages_validate_r json =
+  validate_object "incremental_tools" incremental_tool_messages_spec json
 
 (* GuardianModelPolicy: scope modes are Option<serde(other)
    enum>, other_tools/unscored_action are defaulted

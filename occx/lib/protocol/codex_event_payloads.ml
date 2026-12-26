@@ -462,16 +462,36 @@ let codex_error_info_of_json = function
           Error "codex_error_info: struct variant requires an object payload"
       | _unknown_future_tag -> Ok Err_other)
   | J.Object [ (tag, body) ] -> (
-      (* Known payloads stay strict: http_status_code must be null or
-         a u16 when present (missing Option field = None); unknown
-         fields inside the payload are ignored (no deny_unknown). *)
+      (* Known payloads stay strict (unit-test round 10): the
+         payload is a derive struct, so a non-object payload
+         and a duplicated known field error instead of
+         resolving first-wins or as an absent Option;
+         http_status_code must be null or a u16 when present
+         (missing Option field = None); unknown fields inside
+         the payload are ignored (no deny_unknown). *)
+      let duplicate_known name =
+        match body with
+        | J.Object fields ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1
+        | _ -> false
+      in
+      let payload_is_object =
+        match body with J.Object _ -> true | _ -> false
+      in
       let code_result =
-        match J.find "http_status_code" body with
-        | None | Some J.Null -> Ok None
-        | Some v -> (
-            match J.as_int64 v with
-            | Some i when i >= 0L && i <= 65535L -> Ok (Some i)
-            | _ -> Error "codex_error_info: http_status_code must be a u16 or null")
+        if not payload_is_object then
+          Error "codex_error_info: struct variant payload must be an object"
+        else if duplicate_known "http_status_code" then
+          Error "codex_error_info: duplicate field `http_status_code`"
+        else
+          match J.find "http_status_code" body with
+          | None | Some J.Null -> Ok None
+          | Some v -> (
+              match J.as_int64 v with
+              | Some i when i >= 0L && i <= 65535L -> Ok (Some i)
+              | _ ->
+                  Error
+                    "codex_error_info: http_status_code must be a u16 or null")
       in
       let with_code make =
         match code_result with Ok code -> Ok (make code) | Error e -> Error e
@@ -489,12 +509,17 @@ let codex_error_info_of_json = function
           with_code (fun code ->
               Err_response_too_many_failed_attempts { http_status_code = code })
       | "active_turn_not_steerable" -> (
-          match
-            Option.bind (J.opt_string body "turn_kind")
-              non_steerable_turn_kind_of_string
-          with
-          | Some turn_kind -> Ok (Err_active_turn_not_steerable { turn_kind })
-          | None -> Error "codex_error_info: bad turn_kind")
+          if not payload_is_object then
+            Error "codex_error_info: struct variant payload must be an object"
+          else if duplicate_known "turn_kind" then
+            Error "codex_error_info: duplicate field `turn_kind`"
+          else
+            match
+              Option.bind (J.opt_string body "turn_kind")
+                non_steerable_turn_kind_of_string
+            with
+            | Some turn_kind -> Ok (Err_active_turn_not_steerable { turn_kind })
+            | None -> Error "codex_error_info: bad turn_kind")
       (* {"other": payload} is rejected upstream (the probe excludes
          "other" and the unit variant rejects a payload); a unit
          variant with a payload is likewise invalid. Only a truly
@@ -3899,9 +3924,36 @@ let format_review_findings_block findings selection =
        | None ->
            lines :=
              !lines @ [ Printf.sprintf "- %s \xe2\x80\x94 %s" title location ]);
+      (* Rust str::lines (unit-test round 10): an empty body
+         has no lines, a trailing newline adds none, and a
+         CR is stripped only as part of a CRLF terminator --
+         a lone trailing CR on the final line stays. *)
+      let body_lines =
+        if item.rf_body = "" then []
+        else
+          let terminated =
+            item.rf_body.[String.length item.rf_body - 1] = '\n'
+          in
+          let parts = String.split_on_char '\n' item.rf_body in
+          let parts =
+            if terminated then
+              match List.rev parts with
+              | "" :: rest -> List.rev rest
+              | _ -> parts
+            else parts
+          in
+          let last = List.length parts - 1 in
+          List.mapi
+            (fun idx line ->
+              let n = String.length line in
+              if (terminated || idx < last) && n > 0 && line.[n - 1] = '\r'
+              then String.sub line 0 (n - 1)
+              else line)
+            parts
+      in
       List.iter
         (fun body_line -> lines := !lines @ [ "  " ^ body_line ])
-        (String.split_on_char '\n' item.rf_body))
+        body_lines)
     findings;
   String.concat "\n" !lines
 

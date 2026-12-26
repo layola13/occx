@@ -138,9 +138,15 @@ let transcript_format_of_string = function
   | s ->
       Error (Printf.sprintf "unknown variant `%s`, expected `line` or `json`" s)
 
-(* num_format.rs format_with_separators (en-US grouping) *)
+(* num_format.rs format_with_separators (en-US grouping).
+   Int64.min_int has no positive counterpart, so strip the
+   sign from the rendered digits instead of taking abs. *)
 let format_with_separators n =
-  let s = Int64.to_string (Int64.abs n) in
+  let rendered = Int64.to_string n in
+  let s =
+    if n < 0L then String.sub rendered 1 (String.length rendered - 1)
+    else rendered
+  in
   let len = String.length s in
   let buf = Buffer.create (len + (len / 3)) in
   if n < 0L then Buffer.add_char buf '-';
@@ -174,6 +180,48 @@ let tool_name_with_default_namespace t =
 let tool_name_qualified t =
   if tool_name_is_default_namespace t then t.name
   else t.namespace ^ t.name
+
+(* Ord for ToolName (tool_name.rs): plain names key as
+   (name, None), namespaced as (namespace, Some name); the
+   empty namespace models None here. *)
+let tool_name_compare a b =
+  let key t =
+    if t.namespace = "" then (t.name, None) else (t.namespace, Some t.name)
+  in
+  compare (key a) (key b)
+
+(* Strict serde form (unit-test round 10): ToolName is a plain
+   derive struct -- name is a required String, namespace is
+   Option<String> (missing/null = None, modelled as ""),
+   duplicated known fields error, unknown fields ignored.
+   Both fields serialize always (no skip_serializing_if). *)
+let tool_name_to_json t =
+  J.obj
+    [
+      ("name", J.some (J.String t.name));
+      ( "namespace",
+        J.some (if t.namespace = "" then J.Null else J.String t.namespace) );
+    ]
+
+let tool_name_of_json_result j =
+  match j with
+  | J.Object fields ->
+      let occurrences name =
+        List.filter_map
+          (fun (k, v) -> if k = name then Some v else None)
+          fields
+      in
+      (match (occurrences "name", occurrences "namespace") with
+       | _ :: _ :: _, _ -> Error "ToolName: duplicate field `name`"
+       | _, _ :: _ :: _ -> Error "ToolName: duplicate field `namespace`"
+       | [], _ -> Error "ToolName: missing field `name`"
+       | [ J.String name ], [] -> Ok { namespace = ""; name }
+       | [ J.String name ], [ J.Null ] -> Ok { namespace = ""; name }
+       | [ J.String name ], [ J.String namespace ] -> Ok { namespace; name }
+       | [ J.String _ ], [ _ ] ->
+           Error "ToolName.namespace: expected string or null"
+       | [ _ ], _ -> Error "ToolName.name: expected string")
+  | _ -> Error "ToolName: expected object"
 
 (* agent_path.rs: AgentPath, serde try_from/into String.
    /root[/segment...] or exactly /morpheus; segments are

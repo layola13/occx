@@ -1506,6 +1506,25 @@ let model_access_programs_of_json_result j =
   | Error _ as err -> err
   | Ok () -> Ok (model_access_programs_of_json j)
 
+(* Direct GuardianV2ModelConfig / IncrementalToolMessages
+   deserialize (guardian_v2.rs / incremental_tools.rs,
+   unit-test round 10): strict serde shape validated before
+   the total decoders fill fields, so wrong-typed or
+   duplicated known fields error instead of fabricating a
+   zero limit, an empty instruction, or a cleared notice. *)
+let guardian_v2_model_config_of_json_result j =
+  match Codex_model_catalog_wire_validation.guardian_v2_validate_r j with
+  | Error _ as err -> err
+  | Ok () -> Ok (guardian_v2_model_config_of_json j)
+
+let incremental_tool_messages_of_json_result j =
+  match
+    Codex_model_catalog_wire_validation
+    .incremental_tool_messages_validate_r j
+  with
+  | Error _ as err -> err
+  | Ok () -> Ok (incremental_tool_messages_of_json j)
+
 type saved_daybreak_choice = Saved_unset | Saved_on | Saved_off
 
 let saved_daybreak_choice_of_bool = function

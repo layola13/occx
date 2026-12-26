@@ -12351,3 +12351,63 @@ the exe under the same TMPDIR; full protocol selfcheck:
 1 binary-entry gate; first run 3,950 ok / 6 FAIL as
 above, runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 10 (protocol line, denominator 399
+unchanged): the assertion-depth tail cleared in round 9, so
+this round opens the strict-serde / absent-wire surface of
+the protocol-crate production files carrying zero upstream
+unit tests and not already absent-wire probed (agent_error,
+codex_error_info, memory_citation, response_usage,
+security_risk, tool_name, guardian_v2, incremental_tools,
+mcp_content, parse_command, sandbox, review_format,
+num_format): 0 upstream cases transcribed (these files have
+none), 24 checks in codex_zero_test_wire_unit_depth_probes.ml
+(lion four-way: pure semantics 24, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+unknown error classifications degrading to Other must never
+swallow a known variant's malformed payload, duplicated
+known fields must never resolve first-wins, forged
+guardian/incremental catalog interiors must never fabricate
+or clear review policy or tool notices, malformed MCP
+resource blocks must never project as valid resources, a
+forged security-risk timestamp must never enter the
+snapshot, and tool identity must never be forged by
+duplication or wrong-typed interiors.  First run: compile
+froze on the missing strict codecs, then 3,983 ok / 1 FAIL;
+one pin was mis-stated against upstream rendering and
+corrected (serde_json renders an f64 score of 2 as 2.0, not
+2).  The rest were real production gaps fixed in production
+bodies only: CodexErrorInfo struct-variant payloads now
+require an object and reject duplicated http_status_code /
+turn_kind; SecurityRiskScore sampled_at is chrono RFC 3339
+strict (real calendar date, in-range fields and offset,
+digit fractions) instead of shape-only; MCP resource_link
+(flattened Resource) and resource (untagged ResourceContent,
+Text before Blob) interiors are validated instead of any
+block projecting as a resource; review body rendering
+follows Rust str::lines (empty/trailing-newline bodies add
+no line, CR stripped only as CRLF); format_with_separators
+handles Int64.min_int.  Strict direct-deserialize result
+codecs were added where only total decoders existed
+(guardian_v2_model_config_of_json_result and
+incremental_tool_messages_of_json_result over the catalog
+wire-validation specs, tool_name_of_json_result /
+tool_name_to_json / tool_name_compare in the auxiliary
+types).  Wiring registry 16 points, every registered point
+has a caller, plus the zero_test_wire_depth_gate sub-path
+re-exported from the binary protocol entry.  ococ overlap
+registered only; nothing reused.  Remaining: depth tail 0
+named cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.
+
+Selftest (unit-test round 10): TMPDIR=
+~/workspace/.tmp-cache/ut10-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut10-protocol/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+3,984 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,956 pre-round total: 24 depth probes + 3 count pins +
+1 binary-entry gate; first run 3,983 ok / 1 FAIL as above,
+runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

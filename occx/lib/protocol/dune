@@ -158,6 +158,7 @@
   codex_credential_config_unit_depth_probes
   codex_executed_target_unit_depth_probes
   codex_remaining_tail_unit_depth_probes
+  codex_zero_test_wire_unit_depth_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

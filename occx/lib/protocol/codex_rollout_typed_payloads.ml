@@ -200,25 +200,67 @@ type security_risk_score = {
   srs_sampled_at : string option;
 }
 
+(* chrono DateTime<Utc> deserialize (unit-test round 10):
+   YYYY-MM-DDTHH:MM:SS[.frac](Z|+-HH:MM[:SS]) with a real
+   calendar date and in-range fields; the earlier shape-only
+   check accepted month 99, forged offsets and non-digit
+   fractions into the snapshot.  Same acceptance as the
+   rfc3339_valid transcribed for turn metadata, plus the
+   space separator chrono's RFC 3339 parser allows. *)
 let rfc3339_utc_valid s =
-  (* YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM) *)
   let n = String.length s in
   let digit i = i < n && s.[i] >= '0' && s.[i] <= '9' in
-  let digits from count =
-    let rec go i = i >= from + count || (digit i && go (i + 1)) in
-    go from
+  let num i len =
+    let rec go k acc =
+      if k = len then Some acc
+      else if digit (i + k) then go (k + 1) ((acc * 10) + Char.code s.[i + k] - 48)
+      else None
+    in
+    go 0 0
   in
-  n >= 20 && digits 0 4 && s.[4] = '-' && digits 5 2 && s.[7] = '-'
-  && digits 8 2 && (s.[10] = 'T' || s.[10] = 't' || s.[10] = ' ')
-  && digits 11 2 && s.[13] = ':' && digits 14 2 && s.[16] = ':'
-  && digits 17 2
-  &&
-  let rest = String.sub s 19 (n - 19) in
-  rest = "Z" || rest = "z"
-  || (String.length rest >= 6
-      && (rest.[0] = '+' || rest.[0] = '-')
-      && String.length rest = 6 && rest.[3] = ':')
-  || (String.length rest > 2 && rest.[0] = '.')
+  if n < 20 then false
+  else
+    match (num 0 4, num 5 2, num 8 2, num 11 2, num 14 2, num 17 2) with
+    | Some year, Some month, Some day, Some hour, Some minute, Some second
+      when s.[4] = '-' && s.[7] = '-'
+           && (s.[10] = 'T' || s.[10] = 't' || s.[10] = ' ')
+           && s.[13] = ':' && s.[16] = ':' ->
+        let leap = year mod 4 = 0 && (year mod 100 <> 0 || year mod 400 = 0) in
+        let days_in_month =
+          match month with
+          | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+          | 4 | 6 | 9 | 11 -> 30
+          | 2 -> if leap then 29 else 28
+          | _ -> 0
+        in
+        if
+          month < 1 || month > 12 || day < 1 || day > days_in_month
+          || hour > 23 || minute > 59 || second > 60
+        then false
+        else
+          let i = ref 19 in
+          if !i < n && s.[!i] = '.' then (
+            incr i;
+            let start = !i in
+            while !i < n && digit !i do
+              incr i
+            done;
+            if !i = start then i := -1);
+          if !i < 0 || !i >= n then false
+          else if s.[!i] = 'Z' || s.[!i] = 'z' then !i = n - 1
+          else if s.[!i] = '+' || s.[!i] = '-' then
+            (!i + 6 = n || (!i + 9 = n && s.[!i + 6] = ':'))
+            && s.[!i + 3] = ':'
+            && (match (num (!i + 1) 2, num (!i + 4) 2) with
+                | Some h, Some m ->
+                    h <= 23 && m <= 59
+                    && (!i + 6 = n
+                        || (match num (!i + 7) 2 with
+                            | Some sec -> sec <= 59
+                            | None -> false))
+                | _ -> false)
+          else false
+    | _ -> false
 
 let security_risk_score_of_json j =
   let* fields = fields_of j in

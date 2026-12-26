@@ -1286,6 +1286,63 @@ let mcp_media_mime block =
   | Some _, _ | _, Some _ ->
       Error "invalid type for `mimeType`, expected a string"
 
+(* ResourceLink flattens mcp::Resource and Resource carries
+   an untagged ResourceContent (unit-test round 10): both
+   arms validate their interiors instead of projecting any
+   forged block as a valid resource.  Resource: name/uri
+   required Strings, description/mimeType/title Option
+   String, size Option<i64>, icons Option<Vec<Value>>,
+   annotations/_meta opaque Values, duplicated known fields
+   error.  ResourceContent: Text{uri, mimeType?, text,
+   _meta?} tried before Blob{uri, mimeType?, blob, _meta?},
+   so a block carrying both text and blob is Text. *)
+let mcp_opt_string_ok block name =
+  match J.find name block with
+  | None | Some J.Null | Some (J.String _) -> true
+  | Some _ -> false
+
+let mcp_resource_link_valid block =
+  let known =
+    [ "annotations"; "description"; "mimeType"; "name"; "size"; "title";
+      "uri"; "icons"; "_meta" ]
+  in
+  (not (mcp_block_duplicate block known))
+  && (match J.find "name" block with Some (J.String _) -> true | _ -> false)
+  && (match J.find "uri" block with Some (J.String _) -> true | _ -> false)
+  && mcp_opt_string_ok block "description"
+  && mcp_opt_string_ok block "mimeType"
+  && mcp_opt_string_ok block "title"
+  && (match J.find "size" block with
+      | None | Some J.Null -> true
+      | Some v -> (
+          match J.as_int64 v with
+          | Some _ -> (
+              match v with
+              | J.Number text ->
+                  not
+                    (String.contains text '.' || String.contains text 'e'
+                    || String.contains text 'E')
+              | _ -> false)
+          | None -> false))
+  && (match J.find "icons" block with
+      | None | Some J.Null | Some (J.Array _) -> true
+      | Some _ -> false)
+
+let mcp_resource_content_valid block =
+  match J.find "resource" block with
+  | Some (J.Object _ as resource) ->
+      let arm payload =
+        (match J.find "uri" resource with
+         | Some (J.String _) -> true
+         | _ -> false)
+        && mcp_opt_string_ok resource "mimeType"
+        && (match J.find payload resource with
+            | Some (J.String _) -> true
+            | _ -> false)
+      in
+      arm "text" || arm "blob"
+  | _ -> false
+
 let from_content_block block =
   let meta = J.find "_meta" block in
   let meta_bool key =
@@ -1338,8 +1395,13 @@ let from_content_block block =
       | Some data, Ok mime ->
           Ok (Mcp_audio (mcp_media_data_url data mime))
       | None, Ok _ -> Error "missing data")
-  | Some ("resource_link" | "resource") ->
-      Ok (Mcp_text (J.to_string block))
+  | Some "resource_link" ->
+      if mcp_resource_link_valid block then Ok (Mcp_text (J.to_string block))
+      else Error "invalid resource_link block"
+  | Some "resource" ->
+      if mcp_resource_content_valid block then
+        Ok (Mcp_text (J.to_string block))
+      else Error "invalid resource block"
   | _ -> Error "unknown MCP content type"
 
 type function_call_output_content_item =

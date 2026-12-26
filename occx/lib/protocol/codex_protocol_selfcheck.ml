@@ -4264,6 +4264,26 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcription round10 zero-test wire depth: " ^ name) ok)
+    Codex_protocol.Codex_zero_test_wire_unit_depth_probes.checks;
+  check "unit transcription round10 transcribed case count"
+    (Codex_protocol.Codex_zero_test_wire_unit_depth_probes
+     .transcribed_case_count
+     = 0);
+  check "unit transcription round10 blocked case count"
+    (Codex_protocol.Codex_zero_test_wire_unit_depth_probes.blocked_case_count
+     = 0);
+  check "unit transcription round10 check count"
+    (Codex_protocol.Codex_zero_test_wire_unit_depth_probes.check_count = 24);
+  check "binary entry zero-test wire depth gate rejects forged tool name"
+    (match
+       Entry.zero_test_wire_depth_gate_entry
+         (J.Object [ ("name", J.String "a"); ("name", J.String "b") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry

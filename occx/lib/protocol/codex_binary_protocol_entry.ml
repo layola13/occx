@@ -2246,3 +2246,7 @@ let executed_target_depth_gate_entry =
 (* Remaining-tail unit-depth gate (unit-test round 9 wiring). *)
 let remaining_tail_depth_gate_entry =
   Codex_remaining_tail_unit_depth_probes.remaining_tail_depth_gate
+
+(* Zero-test-wire unit-depth gate (unit-test round 10 wiring). *)
+let zero_test_wire_depth_gate_entry =
+  Codex_zero_test_wire_unit_depth_probes.zero_test_wire_depth_gate
