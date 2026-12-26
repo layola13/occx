@@ -567,3 +567,8 @@
  (name codex_tools_selftest)
  (modules codex_tools_selftest)
  (libraries codex_tools unix))
+
+(test
+ (name codex_tools_upstream_unit_test_selftest)
+ (modules codex_tools_upstream_unit_test_selftest)
+ (libraries codex_tools unix))

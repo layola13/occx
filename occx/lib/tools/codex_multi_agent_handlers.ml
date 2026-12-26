@@ -292,6 +292,7 @@ type host = {
   sender_thread_id : string;
   session_depth : int;
   agent_max_depth : int;
+  selected_environment_count : int;
   (* prepare_agent_spawn_config: role/model/effort resolution *)
   prepare_spawn :
     role_name:string option ->
@@ -367,6 +368,33 @@ let handle_spawn_v1 host ~call_id payload =
           | Error _ as e -> e
           | Ok input_items ->
               let prompt = render_input_preview input_items in
+              let fork_context_early =
+                match opt_bool json "fork_context" with
+                | Some value -> value
+                | None -> false
+              in
+              if fork_context_early && role_name <> None then
+                Error
+                  (Registry.Respond_to_model
+                     "Full-history forked agents inherit the parent \
+                      agent type; omit agent_type, or spawn without \
+                      a full-history fork.")
+              else if
+                host.selected_environment_count <> 1
+                && List.exists
+                     (fun item ->
+                       match Json.member "type" item with
+                       | Some
+                           (Json.String ("local_image" | "local_audio")) ->
+                           true
+                       | _ -> false)
+                     input_items
+              then
+                Error
+                  (Registry.Respond_to_model
+                     "Local attachments require exactly one selected \
+                      environment.")
+              else
               let child_depth = next_thread_spawn_depth host.session_depth in
               if exceeds_thread_spawn_depth_limit child_depth host.agent_max_depth
               then Error (Registry.Respond_to_model depth_limit_message)
@@ -963,6 +991,45 @@ let v1_registry_handlers host ~call_id ~spawn_options ~wait_options =
       (handle_close_v1 host ~call_id);
   ]
 
+
+(* serde deny_unknown_fields on every v2 argument struct:
+   legacy fields (items, interrupt) are rejected, never
+   silently ignored. *)
+let reject_unknown_fields json allowed =
+  match json with
+  | Json.Object fields -> (
+      match
+        List.find_opt (fun (name, _) -> not (List.mem name allowed)) fields
+      with
+      | Some (name, _) ->
+          Error
+            (Registry.Respond_to_model
+               (Printf.sprintf
+                  "failed to parse function arguments: unknown field \
+                   `%s`"
+                  name))
+      | None -> Ok ())
+  | _ -> Ok ()
+
+let validate_agent_name name =
+  if name = "" then Error "agent_name must not be empty"
+  else if name = "root" then Error "agent_name `root` is reserved"
+  else if name = "." || name = ".." then
+    Error (Printf.sprintf "agent_name `%s` is reserved" name)
+  else if String.contains name '/' then
+    Error "agent_name must not contain `/`"
+  else if
+    not
+      (String.for_all
+         (fun c ->
+           (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '_')
+         name)
+  then
+    Error
+      "agent_name must use only lowercase letters, digits, and \
+       underscores"
+  else Ok ()
+
 (* ---- v2 surface (feature multi_agent_v2, default off) ---- *)
 
 type message_delivery_mode = Queue_only | Trigger_turn
@@ -1005,40 +1072,49 @@ let handle_message_tool_v2 host ~source ~mode payload =
       match parse_arguments arguments with
       | Error _ as e -> e
       | Ok json -> (
-          match (opt_string json "target", opt_string json "message") with
-          | Some target, Some message -> (
-              match message_content message with
-              | Error _ as e -> e
-              | Ok message -> (
-                  match host.resolve_agent_target target with
+          match reject_unknown_fields json [ "target"; "message" ] with
+          | Error _ as e -> e
+          | Ok () -> (
+              match (opt_string json "target", opt_string json "message") with
+              | Some target, Some message -> (
+                  match message_content message with
                   | Error _ as e -> e
-                  | Ok receiver_thread_id -> (
-                      match
-                        host.send_message ~target:receiver_thread_id
-                          ~message:(agent_message_from_tool ~source message)
-                          ~mode
-                      with
-                      | Error error ->
-                          Error
-                            (Registry.Respond_to_model
-                               (Multi.collab_v2_agent_error receiver_thread_id
-                                  error))
-                      | Ok metadata -> (
-                          match metadata.agent_path with
-                          | None ->
+                  | Ok message -> (
+                      match host.resolve_agent_target target with
+                      | Error _ as e -> e
+                      | Ok receiver_thread_id -> (
+                          match
+                            host.send_message ~target:receiver_thread_id
+                              ~message:
+                                (agent_message_from_tool ~source message)
+                              ~mode
+                          with
+                          | Error error ->
                               Error
                                 (Registry.Respond_to_model
-                                   "target agent is missing an agent_path")
-                          | Some agent_path ->
-                              host.emit_activity
-                                ~agent_thread_id:receiver_thread_id ~agent_path;
-                              Ok { Registry.text = ""; success = Some true; content_items = None }))))
-          | _ ->
-              Error
-                (Registry.Respond_to_model
-                   "failed to parse function arguments: missing field")))
+                                   (Multi.collab_v2_agent_error
+                                      receiver_thread_id error))
+                          | Ok metadata -> (
+                              match metadata.agent_path with
+                              | None ->
+                                  Error
+                                    (Registry.Respond_to_model
+                                       "target agent is missing an \
+                                        agent_path")
+                              | Some agent_path ->
+                                  host.emit_activity
+                                    ~agent_thread_id:receiver_thread_id
+                                    ~agent_path;
+                                  Ok
+                                    { Registry.text = "";
+                                      success = Some true;
+                                      content_items = None }))))
+              | _ ->
+                  Error
+                    (Registry.Respond_to_model
+                       "failed to parse function arguments: missing \
+                        field"))))
 
-(* v2 wait: mailbox activity, not per-agent status *)
 type v2_wait_options = {
   min_timeout_ms : int;
   max_timeout_ms : int;
@@ -1051,43 +1127,45 @@ let handle_wait_v2 host ~options payload =
   | Ok arguments -> (
       match parse_arguments arguments with
       | Error _ as e -> e
-      | Ok json ->
-          let requested = opt_int json "timeout_ms" in
-          (match requested with
-           | Some ms when ms > options.max_timeout_ms ->
-               Error
-                 (Registry.Respond_to_model
-                    (Printf.sprintf "timeout_ms must be at most %d"
-                       options.max_timeout_ms))
-           | _ ->
-               let timeout_ms =
-                 match requested with
-                 | Some ms -> max ms options.min_timeout_ms
-                 | None -> options.default_timeout_ms
-               in
-               let outcome = host.wait_activity ~timeout_ms in
-               let message =
-                 match outcome with
-                 | `Mailbox -> "Wait completed."
-                 | `Steered -> "Wait interrupted by new input."
-                 | `Timed_out -> "Wait timed out."
-               in
-               let message =
-                 match requested with
-                 | Some requested when requested < timeout_ms ->
-                     Printf.sprintf
-                       "%s\n\nRequested timeout of %dms was clamped to the \
-                        minimum of %dms."
-                       message requested timeout_ms
-                 | _ -> message
-               in
-               Ok
-                 (wait_output_of_json
-                    (Json.Object
-                       [
-                         ("message", Json.String message);
-                         ("timed_out", Json.Bool (outcome = `Timed_out));
-                       ]))))
+      | Ok json -> (
+          match reject_unknown_fields json [ "timeout_ms" ] with
+          | Error _ as e -> e
+          | Ok () ->
+              let requested = opt_int json "timeout_ms" in
+              (match requested with
+               | Some ms when ms > options.max_timeout_ms ->
+                   Error
+                     (Registry.Respond_to_model
+                        (Printf.sprintf "timeout_ms must be at most %d"
+                           options.max_timeout_ms))
+               | _ ->
+                   let timeout_ms =
+                     match requested with
+                     | Some ms -> max ms options.min_timeout_ms
+                     | None -> options.default_timeout_ms
+                   in
+                   let outcome = host.wait_activity ~timeout_ms in
+                   let message =
+                     match outcome with
+                     | `Mailbox -> "Wait completed."
+                     | `Steered -> "Wait interrupted by new input."
+                     | `Timed_out -> "Wait timed out."
+                   in
+                   let message =
+                     match requested with
+                     | Some requested when requested < timeout_ms ->
+                         Printf.sprintf
+                           "%s\n\nRequested timeout of %dms was \
+                            clamped to the minimum of %dms."
+                           message requested timeout_ms
+                     | _ -> message
+                   in
+                   Ok
+                     (wait_output_of_json
+                        (Json.Object
+                           [ ("message", Json.String message);
+                             ( "timed_out",
+                               Json.Bool (outcome = `Timed_out) ) ])))))
 
 let handle_list_agents_v2 host payload =
   match function_arguments payload with
@@ -1095,26 +1173,26 @@ let handle_list_agents_v2 host payload =
   | Ok arguments -> (
       match parse_arguments arguments with
       | Error _ as e -> e
-      | Ok json ->
-          let agents =
-            host.list_agents ~path_prefix:(opt_string json "path_prefix")
-          in
-          Ok
-            (output_of_json "list_agents"
-               (Json.Object
-                  [
-                    ( "agents",
-                      Json.Array
-                        (List.map
-                           (fun (agent_name, status) ->
-                             Json.Object
-                               [
-                                 ("agent_name", Json.String agent_name);
-                                 ( "agent_status",
-                                   agent_status_to_json status );
-                               ])
-                           agents) );
-                  ])))
+      | Ok json -> (
+          match reject_unknown_fields json [ "path_prefix" ] with
+          | Error _ as e -> e
+          | Ok () ->
+              let agents =
+                host.list_agents
+                  ~path_prefix:(opt_string json "path_prefix")
+              in
+              Ok
+                (output_of_json "list_agents"
+                   (Json.Object
+                      [ ( "agents",
+                          Json.Array
+                            (List.map
+                               (fun (agent_name, status) ->
+                                 Json.Object
+                                   [ ("agent_name", Json.String agent_name);
+                                     ( "agent_status",
+                                       agent_status_to_json status ) ])
+                               agents) ) ]))))
 
 let handle_interrupt_v2 host payload =
   match function_arguments payload with
@@ -1123,26 +1201,181 @@ let handle_interrupt_v2 host payload =
       match parse_arguments arguments with
       | Error _ as e -> e
       | Ok json -> (
-          match opt_string json "target" with
-          | None ->
-              Error
-                (Registry.Respond_to_model
-                   "failed to parse function arguments: missing field `target`")
-          | Some target -> (
-              match host.resolve_agent_target target with
-              | Error _ as e -> e
-              | Ok receiver_thread_id -> (
-                  match host.interrupt_agent receiver_thread_id with
-                  | Error error ->
-                      Error
-                        (Registry.Respond_to_model
-                           (Multi.collab_v2_agent_error receiver_thread_id
-                              error))
-                  | Ok previous_status ->
-                      Ok
-                        (output_of_json "interrupt_agent"
-                           (Json.Object
-                              [
-                                ( "previous_status",
-                                  agent_status_to_json previous_status );
-                              ]))))))
+          match reject_unknown_fields json [ "target" ] with
+          | Error _ as e -> e
+          | Ok () -> (
+              match opt_string json "target" with
+              | None ->
+                  Error
+                    (Registry.Respond_to_model
+                       "failed to parse function arguments: missing \
+                        field `target`")
+              | Some target -> (
+                  match host.resolve_agent_target target with
+                  | Error _ as e -> e
+                  | Ok receiver_thread_id -> (
+                      match host.interrupt_agent receiver_thread_id with
+                      | Error error ->
+                          Error
+                            (Registry.Respond_to_model
+                               (Multi.collab_v2_agent_error
+                                  receiver_thread_id error))
+                      | Ok previous_status ->
+                          Ok
+                            (output_of_json "interrupt_agent"
+                               (Json.Object
+                                  [ ( "previous_status",
+                                      agent_status_to_json
+                                        previous_status ) ])))))))
+
+(* ---- v2 spawn_agent (multi_agents_v2/spawn.rs) ---- *)
+
+type fork_mode = No_fork | Full_history_fork
+
+type v2_spawn_outcome = {
+  spawn_thread_id : string;
+  spawn_task_name : string;
+  spawn_nickname : string option;
+  spawn_status : agent_status;
+}
+
+type v2_spawn_host = {
+  expose_spawn_environment_ids : bool;
+  hide_spawn_agent_metadata : bool;
+  spawn_v2 :
+    task_name:string ->
+    message:agent_message ->
+    fork_mode:fork_mode option ->
+    agent_type:string option ->
+    model:string option ->
+    reasoning_effort:string option ->
+    service_tier:string option ->
+    environment_ids:string list option ->
+    (v2_spawn_outcome, string) result;
+}
+
+(* SpawnAgentArgs::fork_mode: legacy fork_context is
+   rejected outright; fork_turns defaults to all, none
+   disables the fork, a positive count is accepted as
+   full-history (legacy), anything else is rejected. *)
+let v2_fork_mode json =
+  if Json.member "fork_context" json <> None then
+    Error
+      (Registry.Respond_to_model
+         "fork_context is not supported in MultiAgentV2; use \
+          fork_turns instead")
+  else
+    let fork_turns =
+      match opt_string json "fork_turns" with
+      | Some value when String.trim value <> "" -> String.trim value
+      | _ -> "all"
+    in
+    let lower = String.lowercase_ascii fork_turns in
+    if lower = "none" then Ok None
+    else if
+      lower = "all"
+      || (fork_turns <> ""
+          && String.for_all (fun c -> c >= '0' && c <= '9') fork_turns
+          && int_of_string_opt fork_turns <> Some 0)
+    then Ok (Some Full_history_fork)
+    else
+      Error
+        (Registry.Respond_to_model "fork_turns must be `none` or `all`")
+
+let handle_spawn_v2 host ~source payload =
+  match function_arguments payload with
+  | Error _ as e -> e
+  | Ok arguments -> (
+      match parse_arguments arguments with
+      | Error _ as e -> e
+      | Ok json -> (
+          match
+            reject_unknown_fields json
+              [ "message"; "task_name"; "agent_type"; "model";
+                "reasoning_effort"; "service_tier"; "environment_ids";
+                "fork_turns"; "fork_context" ]
+          with
+          | Error _ as e -> e
+          | Ok () -> (
+              match
+                (opt_string json "message", opt_string json "task_name")
+              with
+              | None, _ ->
+                  Error
+                    (Registry.Respond_to_model
+                       "failed to parse function arguments: missing \
+                        field `message`")
+              | _, None ->
+                  Error
+                    (Registry.Respond_to_model
+                       "failed to parse function arguments: missing \
+                        field `task_name`")
+              | Some message, Some task_name -> (
+                  let environment_ids =
+                    match Json.member "environment_ids" json with
+                    | Some (Json.Array items) ->
+                        Some
+                          (List.filter_map
+                             (function
+                               | Json.String s -> Some s | _ -> None)
+                             items)
+                    | Some _ -> Some []
+                    | None -> None
+                  in
+                  if
+                    environment_ids <> None
+                    && not host.expose_spawn_environment_ids
+                  then
+                    Error
+                      (Registry.Respond_to_model
+                         "environment_ids is disabled")
+                  else
+                    match v2_fork_mode json with
+                    | Error _ as e -> e
+                    | Ok fork_mode -> (
+                        match message_content message with
+                        | Error _ as e -> e
+                        | Ok message -> (
+                            match validate_agent_name task_name with
+                            | Error message ->
+                                Error (Registry.Respond_to_model message)
+                            | Ok () -> (
+                                match
+                                  host.spawn_v2 ~task_name
+                                    ~message:
+                                      (agent_message_from_tool ~source
+                                         message)
+                                    ~fork_mode
+                                    ~agent_type:
+                                      (opt_string json "agent_type")
+                                    ~model:(opt_string json "model")
+                                    ~reasoning_effort:
+                                      (opt_string json "reasoning_effort")
+                                    ~service_tier:
+                                      (opt_string json "service_tier")
+                                    ~environment_ids
+                                with
+                                | Error message ->
+                                    Error
+                                      (Registry.Respond_to_model message)
+                                | Ok outcome ->
+                                    Ok
+                                      (output_of_json "spawn_agent"
+                                         (Json.Object
+                                            (("task_name",
+                                              Json.String
+                                                outcome.spawn_task_name)
+                                             ::
+                                             if
+                                               host
+                                                 .hide_spawn_agent_metadata
+                                             then []
+                                             else
+                                               [ ( "nickname",
+                                                   match
+                                                     outcome.spawn_nickname
+                                                   with
+                                                   | Some nickname ->
+                                                       Json.String nickname
+                                                   | None -> Json.Null )
+                                               ]))))))))))

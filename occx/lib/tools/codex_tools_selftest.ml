@@ -504,10 +504,14 @@ let () =
        ~allow_login_shell:false
        { (exec_args "echo hi" false) with Exec.shell = Some "/nonexistent/sh" }
    with
-   | Error (Exec.Create_process message) ->
-       check "spawn failure create-process"
-         (contains message "No such file or directory (os error 2)")
-   | _ -> check "spawn failure shape" false);
+   (* upstream get_shell_by_model_provided_path: the model
+      path selects only the shell type; the executable is
+      rediscovered, so a nonexistent sh path still runs *)
+   | Ok output ->
+       check "model shell path rediscovered by type"
+         (contains output.Exec.raw_output "hi")
+   | Error e ->
+       check ("spawn failure shape: " ^ Exec.exec_error_to_string e) false);
   (match
      Exec.run_exec_command manager ~cwd:(Sys.getcwd ())
        ~allow_login_shell:false
@@ -9213,7 +9217,7 @@ let () =
   let uuid = "123e4567-e89b-12d3-a456-426614174000" in
   let host ?(depth = 0) ?(max_depth = 1) () : H.host =
     { H.sender_thread_id = uuid; session_depth = depth;
-      agent_max_depth = max_depth;
+      agent_max_depth = max_depth; selected_environment_count = 1;
       prepare_spawn =
         (fun ~role_name ~model:_ ~reasoning_effort:_
              ~service_tier:_ ~fork_context:_ -> Ok role_name);

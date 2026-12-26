@@ -2277,3 +2277,118 @@ effect (tracing::warn on invalid catalog parameters) is
 not represented; the fallback state semantics are pinned.
 Selftest 2204/2204 (one transient watch failure under
 multi-track load, green on rerun).
+
+## Unit-test surface second round (tools, 2026-12-26)
+
+Denominator unchanged at 327 registered cases.  This round
+truly runs 90 previously unpinned named upstream cases
+against the production bodies in this partition (semantic
+1:1, assertions upstream-verbatim; deviations fixed in
+code, never by weakening assertions), in the new
+codex_tools_upstream_unit_test_selftest (91/91, the extra
+check being a resident negative probe).  Named-case pinned
+rises to 311/327; 16 named cases remain, frozen in the
+clusters below.  Caliber note: the round-87 figure
+226 pinned included 5 synthetic/strengthening checks that
+are not distinct named upstream cases, so 226 + 90 does
+not equal the named-case total; both calibers are kept
+separate here, no cross-track sums.
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| goal accounting (ext/goal/tests/accounting.rs) | 7 | pure semantic | 一致 after fix 1 |
+| goal steering (ext/goal/tests/steering.rs) | 2 | pure semantic | 一致 |
+| goal backend (goal_extension_backend.rs) | 18 | mock IO (store/runtime/accounting composed, host callbacks mocked) | 一致 after fix 2 |
+| mcp handler post payload | 1 | pure semantic | 一致 |
+| unified_exec shell/path/login | 6 | mock IO (real login bash for PATH-prepend cases, mock discovery) | 一致 after fix 3 |
+| unified_exec hook cwd/payload/telemetry | 9 | pure semantic | 一致 after fix 3 |
+| multi_agents v1 host cases | 12 | mock IO | 一致 after fix 4 |
+| multi_agents v2 spawn/message/list/wait/interrupt | 35 | pure semantic + mock IO | 一致 after fix 4 |
+
+Fixes (tools partition only):
+1. Goal_accounting was missing record_item and
+   interrupt_turn entirely (empty-final/activity and
+   deferred empty-response evaluation unreachable);
+   transcribed from accounting.rs.
+2. update_thread_goal preserved budget_limited against
+   every status except complete; upstream preserves it
+   only against paused/blocked, so usage-limit after
+   budget-limit now lands (state goals.rs CASE).
+3. Unified exec: get_command, derive_exec_args_with_path_
+   prepends, post_tool_use payload, pre_tool_use cwd
+   (selected-environment resolution, remote never replaces
+   host hook cwd), write_stdin pre-payload skip and the
+   shell_snapshot_mode telemetry tag were missing;
+   transcribed.  Fail-open fix: spawn_session executed the
+   model-provided shell string as a path; it now selects
+   only the shell type and rediscovers the executable
+   (matching type reuses the session executable), per
+   get_shell_by_model_provided_path.  The one pre-existing
+   selftest assertion that pinned the old execute-as-given
+   behavior was updated to the upstream semantics.
+4. Multi-agent: the v2 spawn_agent handler was missing
+   (fork_turns/fork_context/environment_ids/task_name
+   validation, hidden-metadata result shape); every v2
+   argument struct now rejects unknown fields (legacy
+   items/interrupt were silently ignored); v1 spawn now
+   rejects fork_context+agent_type and local attachments
+   under multiple selected environments in the handler
+   instead of relying on the host; collab spawn limit
+   error carries the upstream detail; list_agents omits
+   closed agents, resolves relative prefixes and sorts;
+   interrupt gate rejects the root target; agent
+   reference resolution (uuid/absolute/relative) added.
+
+Resident negative probes (sandbox/approval fail-open
+priority): model shell path is never executed as given
+(marker-file probe); login shell rejected when the
+selected environment disallows it; fork+agent_type,
+legacy fork_context/items/interrupt fields, invalid
+fork_turns and invalid task names all rejected; local
+attachments rejected under multiple environments;
+interrupt of root/self rejected; foreign wait targets
+hidden from events; depth limit on resume; goal
+budget/usage-limit status transitions cannot be
+smuggled past terminal states.  Prior round-87 probes
+(execpolicy forbidden, apply_patch fail-closed, encrypted
+MCP argument, image-detail sanitize) unchanged and green.
+
+Remaining 16 named cases, frozen by cluster (not
+fake-pinned):
+- blocked / root supply (1): goal_tools_hidden_for_
+  review_subagents -- needs the root to map review
+  session source to goals_enabled=false; the tools-side
+  flag effect is already pinned.
+- blocked / host integration, fail-open priority (2):
+  exec_command_reuses_foreign_windows_grant (remote
+  environment + granted permissions + patch interception
+  composition lives in root preparation) and
+  spawn_agent_reapplies_runtime_sandbox_after_role_config
+  (child-config + sandbox profile reapplication is root
+  composition; registered, not converted).
+- mock IO but root child-config composition (9):
+  explorer role/approval preservation, the five
+  service-tier inheritance cases, build_agent_spawn_
+  config, child thread-routing inheritance,
+  build_agent_resume_config.
+- mock IO, mailbox/residency host (3): followup
+  completion notification, interrupted-turn no-notify,
+  cascade close/resume subtree residency.
+- implementation detail (1): mcp code-mode definitions
+  cached lazily (cache identity/laziness, not observable
+  semantics).
+
+Wiring gaps registered, not fake-wired: the v2
+multi-agent handlers have no registry caller yet
+(assembly registers v1 only; root must supply the v2
+host and version selection), and the unified-exec
+hook payload/cwd/telemetry functions have no registry
+caller yet (spawn shell resolution is wired through
+spawn_session).
+
+Selftest: codex_tools_selftest 2204/2204 and
+codex_tools_upstream_unit_test_selftest 91/91, both
+dune -j 2, no regression.  ococ overlap: none in the new
+surface (opencode has no goal accounting, execpolicy
+amend, agent-path or shell PATH-prepend surface to
+reuse); registered only.

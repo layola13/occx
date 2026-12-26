@@ -127,13 +127,34 @@ let agent_status_of registry agent_id =
   | Some (_, _, status) -> status
   | None -> Not_found
 
-let list_agents registry ~prefix =
+(* list_agents (control.rs): relative prefixes resolve
+   against the caller's path (root by default); closed
+   (shutdown/not-found) agents are not live and are omitted,
+   interrupted residents stay; sorted by path then id. *)
+let list_agents ?(caller_path = "/root") registry ~prefix =
+  let resolved_prefix =
+    match prefix with
+    | None -> None
+    | Some prefix ->
+        if prefix <> "" && prefix.[0] = '/' then Some prefix
+        else Some (caller_path ^ "/" ^ prefix)
+  in
   registry.agents
-  |> List.filter (fun (_, meta, _) ->
-         match prefix with
+  |> List.filter (fun (_, meta, status) ->
+         status <> Shutdown && status <> Not_found
+         &&
+         match resolved_prefix with
          | None -> true
          | Some prefix ->
              agent_matches_prefix ~agent_path:meta.agent_path ~prefix)
+  |> List.sort (fun (id_a, meta_a, _) (id_b, meta_b, _) ->
+         match
+           compare
+             (Option.value meta_a.agent_path ~default:"")
+             (Option.value meta_b.agent_path ~default:"")
+         with
+         | 0 -> compare id_a id_b
+         | order -> order)
   |> List.map (fun (_, meta, status) -> (meta, status))
 
 let child_agent_paths registry ~parent_thread_id =
@@ -317,8 +338,10 @@ let subagent_limit residency ~configured =
 
 (* ---- interrupt / completion ---- *)
 
-let interrupt_gate ~caller_id ~target_id ~target_has_path =
-  if caller_id = target_id then
+let interrupt_gate ~caller_id ~target_id ~target_has_path
+    ~target_is_root =
+  if target_is_root then Error "root is not a spawned agent"
+  else if caller_id = target_id then
     Error
       "an agent cannot interrupt itself; return your result and let \
        the parent interrupt you if needed"
@@ -409,6 +432,32 @@ let resolve_target registry = function
       | [ (id, _, _) ] -> Ok id
       | [] -> Error (Printf.sprintf "agent not found: %s" nickname)
       | _ -> Error (Printf.sprintf "agent nickname is ambiguous: %s" nickname))
+
+
+(* resolve_agent_target: a UUID names a thread directly;
+   /root and absolute paths name by path; a relative
+   reference resolves under the caller's path.  Absence is
+   an error, never a guess. *)
+let is_uuid_shape s =
+  String.length s = 36
+  && List.for_all
+       (fun i ->
+         let c = s.[i] in
+         if List.mem i [ 8; 13; 18; 23 ] then c = '-'
+         else
+           (c >= '0' && c <= '9')
+           || (c >= 'a' && c <= 'f')
+           || (c >= 'A' && c <= 'F'))
+       (List.init 36 Fun.id)
+
+let resolve_agent_reference registry ~caller_path target =
+  if is_uuid_shape target then resolve_target registry (By_id target)
+  else
+    let path =
+      if target <> "" && target.[0] = '/' then target
+      else caller_path ^ "/" ^ target
+    in
+    resolve_target registry (By_path path)
 
 (* Resume: agent tree resumes parent-first from rollout; a
    child whose parent edge is missing resumes as orphan only

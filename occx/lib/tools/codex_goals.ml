@@ -203,9 +203,13 @@ let update_thread_goal store thread_id update ~now_ms =
             | None -> goal.status
           in
           let status =
-            if goal_status_is_terminal goal.status
-               && requested_status <> Complete
-               && goal.status = Budget_limited
+            (* state goals.rs: budget_limited is preserved
+               only against pause/block; usage-limit and
+               complete still land *)
+            if
+              goal.status = Budget_limited
+              && (requested_status = Paused
+                  || requested_status = Blocked)
             then Budget_limited
             else
               status_after_budget_limit requested_status

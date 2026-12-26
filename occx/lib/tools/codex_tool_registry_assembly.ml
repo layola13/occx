@@ -1483,6 +1483,7 @@ let unavailable_multi_agent_host : Multi_agent_handlers.host =
     sender_thread_id = "";
     session_depth = 0;
     agent_max_depth = 1;
+    selected_environment_count = 1;
     prepare_spawn =
       (fun ~role_name:_ ~model:_ ~reasoning_effort:_ ~service_tier:_
            ~fork_context:_ -> Ok None);

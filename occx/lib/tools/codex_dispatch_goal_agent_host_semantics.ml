@@ -825,6 +825,55 @@ module Goal_accounting = struct
                 Some goal_id
               else None))
 
+  type turn_item =
+    | Agent_message of {
+        texts : string list;
+        has_questions : bool;
+        phase_is_final_answer_or_none : bool;
+      }
+    | Reasoning of string list
+    | Other_item
+
+  (* record_item (accounting.rs:175): a whitespace-only final
+     answer is an empty final, not activity; any other item
+     kind is activity.  Activity resets the empty streak. *)
+  let record_item st turn_id item =
+    match find_turn st turn_id with
+    | None -> ()
+    | Some turn ->
+        (match item with
+         | Agent_message message ->
+             let has_text =
+               List.exists
+                 (fun text -> trim_ascii text <> "")
+                 message.texts
+             in
+             turn.has_activity <-
+               turn.has_activity || has_text
+               || message.has_questions;
+             turn.empty_final <-
+               turn.empty_final
+               || ((not has_text)
+                   && message.phase_is_final_answer_or_none)
+         | Reasoning summary_text ->
+             turn.has_activity <-
+               turn.has_activity
+               || List.exists
+                    (fun text -> trim_ascii text <> "")
+                    summary_text
+         | Other_item -> turn.has_activity <- true);
+        if turn.has_activity then st.consecutive_empty_turns <- 0
+
+  (* interrupt_turn (accounting.rs:478): interrupting the
+     current turn defers empty-response evaluation to idle;
+     interrupting any other turn drops it. *)
+  let interrupt_turn st turn_id =
+    if st.current_turn_id = Some turn_id then (
+      st.current_turn_id <- None;
+      st.interrupted_turn_id <- Some turn_id)
+    else
+      st.turns <- List.filter (fun (id, _) -> id <> turn_id) st.turns
+
   (* mark_goal_continuation (accounting.rs:218) *)
   let mark_goal_continuation st turn_id =
     st.automatic_goal_turn_id <- Some turn_id

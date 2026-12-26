@@ -489,9 +489,13 @@ let collab_spawn_error = function
       "collab manager unavailable"
   | Unsupported_operation message -> message
   | Other_error err -> Printf.sprintf "collab spawn failed: %s" err
-  | Agent_limit_reached | Invalid_request _ | Thread_not_found _
-  | Internal_agent_died ->
-      "collab spawn failed"
+  | Agent_limit_reached ->
+      "collab spawn failed: agent thread limit reached"
+  | Invalid_request message ->
+      Printf.sprintf "collab spawn failed: %s" message
+  | Thread_not_found id ->
+      Printf.sprintf "collab spawn failed: agent with id %s not found" id
+  | Internal_agent_died -> "collab spawn failed"
 
 let collab_spawn_failure_reason = function
   | Agent_limit_reached -> "limit_reached"

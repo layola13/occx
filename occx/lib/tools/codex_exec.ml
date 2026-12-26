@@ -1531,6 +1531,232 @@ let resolve_login_shell ~allow_login_shell args =
   | Some b -> Ok b
   | None -> Ok allow_login_shell
 
+
+module Spawn_env = Codex_shell_spawn_environment
+module Shell_effect = Codex_shell_snapshot_effect
+
+(* ShellInvocation (core/src/shell.rs) *)
+type shell_invocation = {
+  invocation_shell : Shell_effect.shell;
+  use_login_shell : bool;
+}
+
+let shell_is_posix_login invocation =
+  invocation.use_login_shell
+  && (match invocation.invocation_shell.shell_type with
+      | Spawn_env.Shell_bash | Spawn_env.Shell_zsh
+      | Spawn_env.Shell_sh ->
+          true
+      | Spawn_env.Shell_powershell | Spawn_env.Shell_cmd -> false)
+
+(* shlex::try_quote: safe words stay bare, everything else is
+   single-quoted with embedded quotes escaped. *)
+let shlex_quote text =
+  let safe c =
+    (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+    || String.contains "_@%+=:,./-" c
+  in
+  if text <> "" && String.for_all safe text then text
+  else
+    "'"
+    ^ String.concat "'\\''" (String.split_on_char '\'' text)
+    ^ "'"
+
+let percent_decode text =
+  let hex c =
+    if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+    else if c >= 'a' && c <= 'f' then Char.code c - Char.code 'a' + 10
+    else if c >= 'A' && c <= 'F' then Char.code c - Char.code 'A' + 10
+    else -1
+  in
+  let buf = Buffer.create (String.length text) in
+  let rec go i =
+    if i < String.length text then
+      if
+        text.[i] = '%' && i + 2 < String.length text
+        && hex text.[i + 1] >= 0 && hex text.[i + 2] >= 0
+      then (
+        Buffer.add_char buf
+          (Char.chr ((hex text.[i + 1] * 16) + hex text.[i + 2]));
+        go (i + 3))
+      else (
+        Buffer.add_char buf text.[i];
+        go (i + 1))
+  in
+  go 0;
+  Buffer.contents buf
+
+(* PathUri convention/native projection for the path-prepend
+   setup: a Windows-drive URI is not POSIX; anything else
+   under file:// is. *)
+let path_uri_native_posix uri =
+  let prefix = "file://" in
+  if
+    String.length uri < String.length prefix
+    || String.sub uri 0 (String.length prefix) <> prefix
+  then None
+  else
+    let path =
+      percent_decode
+        (String.sub uri (String.length prefix)
+           (String.length uri - String.length prefix))
+    in
+    let is_drive =
+      String.length path >= 3
+      && path.[0] = '/'
+      && ((path.[1] >= 'a' && path.[1] <= 'z')
+          || (path.[1] >= 'A' && path.[1] <= 'Z'))
+      && path.[2] = ':'
+    in
+    if is_drive then None else Some path
+
+(* derive_exec_args_with_path_prepends (core/src/shell.rs):
+   restore executor directories to PATH after login startup,
+   without duplicating entries and without letting a
+   read-only PATH kill the login shell.  None keeps the
+   original arguments. *)
+let derive_exec_args_with_path_prepends invocation ~command ~paths =
+  if not (shell_is_posix_login invocation) || paths = [] then None
+  else
+    let rec setup acc = function
+      | [] -> Some acc
+      | uri :: rest -> (
+          match path_uri_native_posix uri with
+          | None -> None
+          | Some path ->
+              if String.contains path ':' then None
+              else
+                let quoted = shlex_quote path in
+                setup
+                  (Printf.sprintf
+                     "case \":${PATH-}:\" in *:%s:*) export PATH ;; \
+                      *) if (export PATH=) 2>/dev/null; then \
+                      export PATH=%s${PATH:+:\"$PATH\"}; fi ;; esac"
+                     quoted quoted
+                   :: acc)
+                  rest)
+    in
+    (* paths are visited in reverse upstream so the executor
+       order is retained; [setup] consing over the original
+       order yields the same sequence *)
+    match setup [] paths with
+    | None -> None
+    | Some parts ->
+        let setup = String.concat "; " parts in
+        let setup =
+          if String.contains setup '\n' then
+            let escaped =
+              setup
+              |> String.split_on_char '\\'
+              |> String.concat "\\\\"
+              |> String.split_on_char '\n'
+              |> String.concat "\\n"
+            in
+            Printf.sprintf "eval \"$(command -p printf '%%b' %s)\""
+              (shlex_quote escaped)
+          else setup
+        in
+        Some
+          (Shell_effect.derive_exec_args invocation.invocation_shell
+             ~login:invocation.use_login_shell
+             (setup ^ "; " ^ command))
+
+(* get_command (handlers/unified_exec.rs): explicit login
+   under a disallowing config/environment is rejected; a
+   requested shell only selects a type -- the executable is
+   rediscovered by the host, never executed as given; a
+   matching type reuses the selected executable. *)
+let get_command args ~session_shell ~allow_login_shell ~discover =
+  match resolve_login_shell ~allow_login_shell args with
+  | Error _ ->
+      Error
+        "login shell is disabled by config; omit `login` or set it \
+         to false."
+  | Ok use_login_shell ->
+      let shell =
+        match args.shell with
+        | Some requested
+          when Spawn_env.detect_shell_type ~windows:false requested
+               <> Some session_shell.Shell_effect.shell_type ->
+            let found =
+              Spawn_env.shell_by_model_path ~windows:false requested
+                discover
+            in
+            { Shell_effect.shell_type = found.Spawn_env.shell_type;
+              shell_path = found.Spawn_env.shell_path }
+        | _ -> session_shell
+      in
+      Ok
+        ( Shell_effect.derive_exec_args shell ~login:use_login_shell
+            args.cmd,
+          { invocation_shell = shell; use_login_shell } )
+
+(* Host discovery over the real filesystem (shell_detect.rs
+   get_shell): user shell, then PATH, then fallbacks. *)
+let discover_shell shell_type =
+  let binary = Spawn_env.shell_binary_name shell_type in
+  let which_result =
+    match Sys.getenv_opt "PATH" with
+    | None -> None
+    | Some path ->
+        String.split_on_char ':' path
+        |> List.find_map (fun dir ->
+               let candidate =
+                 if dir = "" then binary
+                 else Filename.concat dir binary
+               in
+               if Sys.file_exists candidate then Some candidate
+               else None)
+  in
+  let existing =
+    Spawn_env.shell_fallback_paths ~windows:false shell_type
+    |> List.filter Sys.file_exists
+  in
+  let user_shell_path = Sys.getenv_opt "SHELL" in
+  let existing =
+    match user_shell_path with
+    | Some path when Sys.file_exists path -> path :: existing
+    | _ -> existing
+  in
+  match
+    Spawn_env.get_shell_path ~windows:false shell_type
+      { Spawn_env.user_shell_path; which_result;
+        existing_fallbacks = existing }
+  with
+  | Some shell_path -> Some { Spawn_env.shell_type; shell_path }
+  | None -> None
+
+let session_shell () =
+  let path = default_shell () in
+  match Spawn_env.detect_shell_type ~windows:false path with
+  | Some shell_type -> { Shell_effect.shell_type; shell_path = path }
+  | None ->
+      { Shell_effect.shell_type = Spawn_env.Shell_sh;
+        shell_path = "/bin/sh" }
+
+(* Spawn wiring: the model-provided shell string is never
+   executed as a path (see get_command). *)
+let resolve_spawn_shell args ~use_login_shell =
+  let session = session_shell () in
+  let shell =
+    match args.shell with
+    | Some requested
+      when Spawn_env.detect_shell_type ~windows:false requested
+           <> Some session.Shell_effect.shell_type ->
+        let found =
+          Spawn_env.shell_by_model_path ~windows:false requested
+            discover_shell
+        in
+        { Shell_effect.shell_type = found.Spawn_env.shell_type;
+          shell_path = found.Spawn_env.shell_path }
+    | _ -> session
+  in
+  ( shell.Shell_effect.shell_path,
+    Shell_effect.derive_exec_args shell ~login:use_login_shell
+      args.cmd )
+
 let spawn_session manager ~cwd ~allow_login_shell ~prefix ~call_id
     ~environment_id args =
   if args.cmd = "" then Error Missing_command_line
@@ -1538,8 +1764,8 @@ let spawn_session manager ~cwd ~allow_login_shell ~prefix ~call_id
     match resolve_login_shell ~allow_login_shell args with
     | Error e -> Error e
     | Ok use_login_shell -> (
-        let shell =
-          match args.shell with Some s -> s | None -> default_shell ()
+        let shell, shell_args =
+          resolve_spawn_shell args ~use_login_shell
         in
         let workdir =
           match args.workdir with
@@ -1550,9 +1776,7 @@ let spawn_session manager ~cwd ~allow_login_shell ~prefix ~call_id
         try
           let argv =
             Array.of_list
-              (prefix
-              @ (if use_login_shell then [ shell; "-lc"; args.cmd ]
-                 else [ shell; "-c"; args.cmd ]))
+              (prefix @ shell_args)
           in
           let prog = match prefix with p :: _ -> p | [] -> shell in
           let env = apply_unified_exec_env (Unix.environment ()) in
@@ -2176,6 +2400,196 @@ let exec_pre_tool_use_payload arguments =
   | Ok args ->
       Some ("bash", Json.Object [ ("command", Json.String args.cmd) ])
   | Error _ -> None
+
+
+(* write_stdin has no pre-tool hook payload. *)
+let write_stdin_pre_tool_use_payload _arguments = None
+
+(* PostToolUse payload (handlers/unified_exec.rs +
+   context.rs ExecCommandToolOutput): a still-running
+   session (process_id present) or a missing hook command
+   yields no payload; the tool use id is the original exec
+   call id, so write_stdin completion reports against it. *)
+type post_tool_use_payload = {
+  post_tool_cwd : string option;
+  post_tool_name : string;
+  post_tool_use_id : string;
+  post_parent_tool_use_id : string option;
+  post_tool_input : Json.t;
+  post_tool_response : Json.t;
+}
+
+let exec_post_tool_use_payload ~call_id ?committed_tool (output : exec_output) =
+  match output.hook_command with
+  | None -> None
+  | Some _ when output.process_id <> None -> None
+  | Some command ->
+      let tool_use_id =
+        if output.event_call_id = "" then call_id
+        else output.event_call_id
+      in
+      let requested = Trunc.Tokens (resolve_max_tokens output.max_output_tokens) in
+      let policy =
+        if
+          Trunc.byte_budget requested
+          < Trunc.byte_budget output.truncation_policy
+        then requested
+        else output.truncation_policy
+      in
+      Some
+        { post_tool_cwd = output.tool_cwd;
+          post_tool_name =
+            (match committed_tool with
+             | Some name -> name
+             | None -> "bash");
+          post_tool_use_id = tool_use_id;
+          post_parent_tool_use_id =
+            (match committed_tool with
+             | Some _ -> Some call_id
+             | None -> None);
+          post_tool_input =
+            Json.Object [ ("command", Json.String command) ];
+          post_tool_response =
+            Json.String (truncated_output_with_policy output policy) }
+
+(* shell_snapshot_mode_tag: configured cohort, v2 wins. *)
+let shell_snapshot_mode_tag ~v1_enabled ~v2_enabled =
+  ( "shell_snapshot_mode",
+    if v2_enabled then "v2"
+    else if v1_enabled then "v1"
+    else "disabled" )
+
+(* pre_tool_use_cwd: resolve workdir against the selected
+   environment; remote environments never replace the host
+   hook cwd.  Environment selection errors are
+   respond-to-model with upstream wording. *)
+type exec_environment = {
+  environment_id : string;
+  environment_cwd_uri : string;
+  environment_is_remote : bool;
+}
+
+let path_uri_join base_uri path =
+  if String.contains path '\000' then
+    Error
+      (Printf.sprintf "invalid file URI path: %s" path)
+  else if path = "" then Ok base_uri
+  else
+    let windows_drive =
+      String.length path >= 2
+      && ((path.[0] >= 'a' && path.[0] <= 'z')
+          || (path.[0] >= 'A' && path.[0] <= 'Z'))
+      && path.[1] = ':'
+    in
+    if windows_drive then
+      let rest =
+        String.sub path 2 (String.length path - 2)
+        |> String.split_on_char '\\' |> String.concat "/"
+      in
+      let rest =
+        if rest = "" || rest.[0] <> '/' then "/" ^ rest else rest
+      in
+      Ok
+        (Printf.sprintf "file:///%c:%s" path.[0]
+           (let segments =
+              String.split_on_char '/' rest
+              |> List.filter (fun s -> s <> "" && s <> ".")
+            in
+            match segments with
+            | [] -> "/"
+            | _ -> "/" ^ String.concat "/" segments))
+    else if path.[0] = '/' then Ok ("file://" ^ path)
+    else
+      let base =
+        let prefix = "file://" in
+        if
+          String.length base_uri >= String.length prefix
+          && String.sub base_uri 0 (String.length prefix) = prefix
+        then
+          String.sub base_uri (String.length prefix)
+            (String.length base_uri - String.length prefix)
+        else base_uri
+      in
+      let base_segments =
+        String.split_on_char '/' base
+        |> List.filter (fun s -> s <> "")
+      in
+      let path_segments =
+        path |> String.split_on_char '\\' |> String.concat "/"
+        |> String.split_on_char '/'
+      in
+      let rec normalize acc = function
+        | [] -> List.rev acc
+        | ("" | ".") :: rest -> normalize acc rest
+        | ".." :: rest -> (
+            match acc with
+            | _ :: tail -> normalize tail rest
+            | [] -> normalize [] rest)
+        | segment :: rest -> normalize (segment :: acc) rest
+      in
+      (* a Windows-drive base keeps its drive segment pinned *)
+      let pinned, base_rest =
+        match base_segments with
+        | drive :: rest
+          when String.length drive = 2 && drive.[1] = ':' ->
+            ([ drive ], rest)
+        | _ -> ([], base_segments)
+      in
+      let segments =
+        pinned @ normalize (List.rev base_rest) path_segments
+      in
+      Ok ("file:///" ^ String.concat "/" segments)
+
+let exec_pre_tool_use_cwd ~environments arguments =
+  match Json.of_string arguments with
+  | Error err -> Error (parse_arguments_error err)
+  | Ok json -> (
+      match
+        ( opt_string_field json "environment_id",
+          opt_string_field json "workdir" )
+      with
+      | Error err, _ | _, Error err -> Error err
+      | Ok environment_id, Ok workdir -> (
+          let selected =
+            match environment_id with
+            | Some id -> (
+                match
+                  List.find_opt
+                    (fun env -> env.environment_id = id)
+                    environments
+                with
+                | Some env -> Ok env
+                | None ->
+                    Error
+                      (Printf.sprintf
+                         "unknown turn environment id `%s`" id))
+            | None -> (
+                match environments with
+                | [] ->
+                    Error
+                      "No execution environment is selected for \
+                       this turn."
+                | [ only ] -> Ok only
+                | _ ->
+                    Error
+                      "environment_id is required when multiple \
+                       environments are selected.")
+          in
+          match selected with
+          | Error _ as e -> e
+          | Ok env -> (
+              let resolved =
+                match workdir with
+                | Some dir when dir <> "" ->
+                    path_uri_join env.environment_cwd_uri dir
+                | _ -> Ok env.environment_cwd_uri
+              in
+              match resolved with
+              | Error _ as e -> e
+              | Ok cwd ->
+                  Ok
+                    (if env.environment_is_remote then None
+                     else Some cwd))))
 
 type exec_command_lifetime = Interactive | One_shot
 
