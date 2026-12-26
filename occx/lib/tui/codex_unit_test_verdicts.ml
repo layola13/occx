@@ -1118,3 +1118,73 @@ let chatwidget_composer_side_registry_pin =
   && List.length chatwidget_composer_side_clusters = 2
   && registered_total_after_chatwidget_composer_side = 1_033
   && residual_after_chatwidget_composer_side = 6_374
+
+(* ---- twelfth expansion: chatwidget history replay +
+   status previews + thread usage + status command
+   (tui line, 2026-12-27) ----
+   Census chunk = history_replay 37 +
+   status_surface_previews 23 + thread_usage 21 +
+   status_command 20 = 101, classified in
+   codex_unit_test_chatwidget_history_status_census:
+   pure semantic 71, mock IO 6 (hostname / billing-refresh
+   / remote-auth harness), snapshot golden 24, platform
+   blocked 0 (no windows/macOS cfg arm in this chunk).
+   Census alone does not reduce the residual.
+   Executable pins this round: 101 in
+   codex_unit_test_chatwidget_history_status_checks,
+   fail-open first: replayed review/delegated/explicit/
+   nested prompts never seed composer history, retryable
+   replay keeps Working, thread-closed replay never
+   exits, stale billing/status replies rejected whole,
+   transient zero usage never erases fresh credits,
+   settlement waits for every selected surface, and
+   account/thread change dismisses status and rejects
+   its in-flight refresh.  Snapshot entries pinned on
+   state/wording only; golden format stays frozen, not
+   fake-cleared.  Registered 1,033 -> 1,134, residual
+   6,374 -> 6,273; no cross-track sums.  New production
+   state machine codex_chatwidget_history_status_state,
+   reusing Codex_status_card cost/credit formatting
+   (verified identical to upstream).  No true difference
+   found in reused production code this round
+   (assertions not weakened); the missing executable
+   surface was the history-replay/status decision layer
+   itself, now transcribed.  ococ overlap registered
+   only; no replacement. *)
+
+let chatwidget_history_status_clusters =
+  [ { upstream_file = "src/chatwidget/tests/history_replay.rs";
+      upstream_tests = 37; verdict = Consistent;
+      occx_check = "unit chatwidget history status";
+      note = "non-user replay no seed; retryable keeps Working" };
+    { upstream_file =
+        "src/chatwidget/tests/status_surface_previews.rs";
+      upstream_tests = 23; verdict = Consistent;
+      occx_check = "unit chatwidget history status";
+      note = "live wins hardcoded; unavailable items omitted" };
+    { upstream_file = "src/chatwidget/thread_usage_tests.rs";
+      upstream_tests = 21; verdict = Consistent;
+      occx_check = "unit chatwidget history status";
+      note = "stale reply rejected; transient zero preserved" };
+    { upstream_file = "src/chatwidget/tests/status_command_tests.rs";
+      upstream_tests = 20; verdict = Consistent;
+      occx_check = "unit chatwidget history status";
+      note = "immediate render; change dismisses modal" } ]
+
+let chatwidget_history_status_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_history_status_clusters
+
+let registered_total_after_chatwidget_history_status =
+  registered_total_after_chatwidget_composer_side
+  + chatwidget_history_status_mapped_tests
+
+let residual_after_chatwidget_history_status =
+  upstream_denominator
+  - registered_total_after_chatwidget_history_status
+
+let chatwidget_history_status_registry_pin =
+  chatwidget_history_status_mapped_tests = 101
+  && List.length chatwidget_history_status_clusters = 4
+  && registered_total_after_chatwidget_history_status = 1_134
+  && residual_after_chatwidget_history_status = 6_273

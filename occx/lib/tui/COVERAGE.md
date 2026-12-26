@@ -10029,3 +10029,54 @@ files changed; not pushed.
 selftest 1591 checks ok (1488 baseline + 101 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface twelfth expansion (tui line, 2026-12-27)
+
+Main-path chunk after chatwidget composer submission +
+side: history_replay 37 + status_surface_previews 23 +
+thread_usage 21 + status_command 20 = 101 of 7,407,
+classified in
+codex_unit_test_chatwidget_history_status_census:
+pure semantic 71, mock IO 6 (hostname / billing-refresh /
+remote-auth harness), snapshot golden 24, platform
+blocked 0 (no windows/macOS cfg arm in this chunk; the
+D:\ path arm is a plain string).  Census alone does not
+reduce the residual.  Executable semantic pins this
+round: 101 in
+codex_unit_test_chatwidget_history_status_checks,
+fail-open first: replayed review/delegated/explicit/
+nested prompts never seed composer history, failed turns
+preserve overload warnings between retries, retryable
+replay keeps Working with no history insert, thread-
+closed replay never exits the TUI, reasoning raw hidden
+unless enabled, MCP stays Calling until completion,
+stale billing/status replies rejected whole (replacement
+widget, rolling quota, account update), transient zero
+cost/credits never erase fresh estimates, settlement
+waits for every selected surface and requires a request
+started after turn completion, bounded retry/settlement
+polling stops, deselect cancels polling but preserves
+the status cache, and account/thread change dismisses
+the status modal and rejects its in-flight refresh.
+Snapshot entries pinned on state/wording only (lion D);
+golden format stays frozen, not fake-cleared.
+Registered 1,033 -> 1,134, residual 6,374 -> 6,273; no
+cross-track sums.  New production state machine
+codex_chatwidget_history_status_state, reusing
+Codex_status_card cost/credit formatting (verified
+identical to upstream status/thread_usage.rs, incl.
+sub-cent and negative-None arms).  No true difference
+found in reused production code this round (assertions
+not weakened); the missing executable surface was the
+history-replay/status decision layer itself, now
+transcribed.  Journey criteria: empty/error states via
+stream-error Idle, unavailable rate-limit/USD omission
+and unsupported-plan omission pins; overlay gate via
+status-modal dismiss/copy/shortcut pins; Working header
+pinned in-process, PTY spinner/overlay frame pins remain
+the first-expansion set, none re-counted.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
+selftest 1694 checks ok (1591 baseline + 101 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).
