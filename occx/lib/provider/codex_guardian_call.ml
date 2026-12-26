@@ -65,7 +65,13 @@ type assessment = {
    outcome/rationale are Option (absent or null); a present
    non-null value of the wrong shape fails the whole parse, as
    serde does. p_deny is an untyped Value (ignored when
-   probability prompting is off). *)
+   probability prompting is off).  The serde derive also
+   rejects a non-object payload and any duplicated known
+   field (including p_deny and an escaped spelling of a known
+   key); unknown fields, duplicated or not, are ignored.
+   Duplicated outcome/risk/p_deny must never resolve
+   last-wins: a deny followed by an allow is a parse failure,
+   not an allow. *)
 type assessment_payload = {
   p_risk_level : risk_level option;
   p_user_authorization : user_authorization option;
@@ -75,6 +81,21 @@ type assessment_payload = {
 }
 
 let payload_of_json json =
+  let known_fields =
+    [ "risk_level"; "user_authorization"; "outcome"; "p_deny"; "rationale" ]
+  in
+  let duplicate =
+    match json with
+    | J.Obj fields ->
+        List.find_opt
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          known_fields
+    | _ -> None
+  in
+  match (json, duplicate) with
+  | J.Obj _, Some name -> Error ("duplicate field `" ^ name ^ "`")
+  | J.Obj _, None ->
   let opt_field name parse =
     match J.get name json with
     | None | Some J.Null -> Ok None
@@ -108,6 +129,7 @@ let payload_of_json json =
       p_deny = J.get "p_deny" json;
       p_rationale;
     }
+  | _ -> Error "invalid type: expected struct GuardianAssessmentPayload"
 
 (* parse_guardian_assessment: strict JSON first, then the
    outermost {...} slice of a prose wrapper. *)
@@ -144,12 +166,16 @@ let parse_guardian_assessment text deny_threshold_basis_points =
            else
              let p_deny =
                match payload.p_deny with
-               | Some (J.Num raw) ->
-                   (* Value::as_u64: unsigned integer only *)
-                   (match int_of_string_opt raw with
-                    | Some n when n >= 0 && n <= 100 -> Some n
+               | Some value ->
+                   (* Value::as_u64 then filter <= 100: -0 is
+                      u64 zero; fractions, exponents, negatives
+                      and above-u64 spellings are absent *)
+                   (match J.as_u64 value with
+                    | Some n
+                      when Int64.unsigned_compare n 100L <= 0 ->
+                        Some (Int64.to_int n)
                     | _ -> None)
-               | _ -> None
+               | None -> None
              in
              (match p_deny with
               | None ->

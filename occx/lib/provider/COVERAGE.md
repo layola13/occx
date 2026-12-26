@@ -9624,3 +9624,53 @@ claimed). Overlap registered only: the strict StoredToken
 decode from the oauth-session round and the oauth-source
 identity decode in Codex_auth_modes; nothing replaced.
 ococ overlap unchanged.
+
+## Completeness deepening round 81: guardian assessment wire strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_guardian_assessment_wire_strictness_execution_semantics
+576) executes the guardian assessment serde/wire strictness
+surface earlier rounds left fail-open — ext/guardian-reviewer
+assessment.rs GuardianAssessmentPayload derive decode
+(risk_level/user_authorization/outcome/rationale Option
+fields, p_deny untyped Value with default, lowercase
+protocol enums, strict JSON then outermost-brace prose
+slice, scored threshold over Value::as_u64 p_deny filtered
+to 0..=100, Unicode-trim rationale defaulting), the output
+schema and contract/tool prompts, and codex-api
+guardian_assessment.rs metadata decode over an
+already-parsed Value. 155 registry entries. Production
+deviations fixed: duplicated known payload fields resolved
+last-wins, so a deny followed by an allow allowed and a
+duplicated p_deny picked the later score (now any
+duplicated known field, escaped spelling included, fails
+the parse); a non-object payload decoded as empty claims,
+which also suppressed the prose-slice fallback after a
+non-object prefix; p_deny read through OCaml integer
+spelling instead of Value::as_u64 (-0 is u64 zero,
+fractions/exponents/above-u64 absent). Upstream leniency
+preserved: unknown fields duplicated or not are ignored,
+missing/null Option fields default, p_deny of any shape is
+ignored unscored, one prose-wrapped object is recovered,
+and the metadata assessment keeps Value-map semantics
+where duplicated keys collapse last-wins, verified
+agreeing across the Codex_sse, Codex_api_endpoints and
+census copies. DEMO web_search/default tool supply and
+the permissions bridge untouched. Missing remains 0: no
+registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider81 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r81
+(provider selftest target) passes; codex_provider_selftest
+723 ok lines, all self-checks passed (1 new: guardian
+assessment wire strictness unscored/wrapper/scored/
+rationale/metadata/schema). Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; payload decode failure wording stays the local
+wording instead of the upstream serde error text, and the
+host-side verdict-tool argument decode that carries an
+assessment object is not in the provider partition
+(registered, not silently claimed). Overlap registered
+only: the three metadata assessment copies above; nothing
+replaced. ococ overlap unchanged.

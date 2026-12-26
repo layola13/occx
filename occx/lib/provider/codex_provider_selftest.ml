@@ -18934,6 +18934,22 @@ let () =
        X.probes;
      X.production_agrees () && X.registry_count = 150);
 
+  check "r81 guardian assessment wire strictness execution"
+    (let module X =
+       P.Codex_provider_guardian_assessment_wire_strictness_execution_semantics
+     in
+     let module G = P.Codex_guardian_call in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     (match
+        G.parse_guardian_assessment
+          "{\"outcome\":\"deny\",\"outcome\":\"allow\"}" None
+      with
+      | Error _ -> true
+      | Ok _ -> false)
+     && X.production_agrees () && X.registry_count = 155);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
