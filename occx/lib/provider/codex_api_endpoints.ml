@@ -303,7 +303,14 @@ let image_metadata_of_raw raw =
       when List.for_all
              (fun (_, v) -> fits_image_metadata_depth v 1)
              fields ->
-        fields
+        (* serde_json Map duplicate keys: last value wins
+           (round 74); key order stays insertion order instead
+           of upstream sorted order (registered). *)
+        List.fold_left
+          (fun acc (k, v) ->
+            (k, v) :: List.filter (fun (n, _) -> n <> k) acc)
+          [] fields
+        |> List.rev
     | _ -> []
 
 let image_metadata_of_json = function
@@ -367,9 +374,16 @@ let image_response_of_json j =
         let created =
           match List.assoc_opt "created" fields with
           | Some (J.Num n) -> (
-              match Int64.of_string_opt n with
-              | Some v when v >= 0L -> Some v
-              | _ -> None)
+              (* serde_json u64 spelling (round 74): plain
+                 decimal only, no sign/leading-zero/hex/
+                 underscore forms Int64.of_string_opt accepts. *)
+              let len = String.length n in
+              if
+                len = 0
+                || (len > 1 && n.[0] = '0')
+                || not (String.for_all (fun c -> c >= '0' && c <= '9') n)
+              then None
+              else Int64.of_string_opt n)
           | _ -> None
         in
         let background =

@@ -9283,3 +9283,46 @@ duplicate-field reading (registered, not silently
 claimed). Overlap registered only: the analytics arm
 above and the RateLimitSnapshot shaping in Codex_retry;
 nothing replaced. ococ overlap unchanged.
+
+## Completeness deepening round 74: api files/search/images strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_api_files_media_strictness_execution_semantics
+803) executes the codex-api files/search/images serde
+strictness surface earlier rounds left partly fail-open —
+files.rs CreateFileResponse/DownloadLinkResponse, search.rs
+SearchCommands with every operation (query/open/click/find/
+screenshot/finance/weather/sports/time), SearchSettings/
+filters/image-settings/approximate-location, the untagged
+ExternalWebAccess, SearchResponse, and images.rs GifOptions
+plus ImageResponse/ImageData with the independent
+image_metadata deserialize_with. 146 registry entries.
+Production deviations fixed: SearchResponse required the
+encrypted_output key serde derive defaults to None (the
+memories shaping copy already had this right); u64 fields
+accepted OCaml number spellings (hex, underscore, leading
+zero, leading plus) in the search operations/settings,
+download file_size_bytes, and image created; image_metadata
+duplicate keys were kept instead of serde_json Map
+last-wins; and GifOptions had no decoder (added with u32
+range and plain-decimal spelling; the schemars ranges stay
+schema hints, not decode gates). DEMO web_search/default
+tool supply and the permissions bridge untouched. Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider74 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r74
+(provider selftest target) passes; codex_provider_selftest
+716 ok lines, all self-checks passed (1 new: api files
+media strictness create/download/query/ops/commands/
+settings/location/access/response/image/gif). Remaining
+shallow surface: 0 registered functions run through the
+generic engine; struct/enum field types remain Codex_json.t
+at the JSON boundary; u64 fields above i64 max are rejected
+by the int64 representation, image_metadata keys keep
+insertion order instead of upstream sorted Map order, and
+SearchRequest/SearchInput stay serialize-only as upstream
+(registered, not silently claimed). Overlap registered
+only: the search shaping copies in the memories/search/
+safety and guardian/timing/headers execution semantics
+modules; nothing replaced. ococ overlap unchanged.

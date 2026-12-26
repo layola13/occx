@@ -18839,6 +18839,19 @@ let () =
           (B.account_entry_of_json (J.obj [ ("id", J.str "a1") ]))
      && X.production_agrees () && X.registry_count = 148);
 
+  check "r74 api files media strictness execution"
+    (let module X =
+       P.Codex_provider_api_files_media_strictness_execution_semantics
+     in
+     let module B = P.Codex_provider_api_files_media_execution_semantics in
+     let module J = P.Codex_json in
+     Result.is_ok
+       (B.search_response_of_json (J.obj [ ("output", J.str "only") ]))
+     && Result.is_error
+          (B.gif_options_of_json
+             (J.obj [ ("frame_count", J.Num "4294967296") ]))
+     && X.production_agrees () && X.registry_count = 146);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

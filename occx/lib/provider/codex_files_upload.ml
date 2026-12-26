@@ -320,9 +320,19 @@ let download_link_response_of_json j =
         match List.assoc_opt "file_size_bytes" fields with
         | None | Some J.Null -> Ok None
         | Some (J.Num n) -> (
-            match Int64.of_string_opt n with
-            | Some v when v >= 0L -> Ok (Some v)
-            | _ -> Error ())
+            (* serde_json u64 spelling (round 74): plain decimal
+               only, no sign/leading-zero/hex/underscore forms
+               Int64.of_string_opt accepts. *)
+            let len = String.length n in
+            if
+              len = 0
+              || (len > 1 && n.[0] = '0')
+              || not (String.for_all (fun c -> c >= '0' && c <= '9') n)
+            then Error ()
+            else
+              match Int64.of_string_opt n with
+              | Some v -> Ok (Some v)
+              | None -> Error ())
         | Some _ -> Error ()
       in
       match

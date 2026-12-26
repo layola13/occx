@@ -112,13 +112,27 @@ let req_string fields name =
   | Some (J.Str v) -> Ok v
   | _ -> Error ()
 
+(* serde_json u64 spelling: plain decimal, no sign, no leading
+   zero unless the value is exactly zero, no hex/underscore/
+   exponent/fraction forms OCaml's Int64.of_string_opt accepts.
+   Values above i64 max stay rejected by the int64
+   representation (registered). *)
+let u64_of_spelling n =
+  let len = String.length n in
+  if
+    len = 0
+    || (len > 1 && n.[0] = '0')
+    || not (String.for_all (fun c -> c >= '0' && c <= '9') n)
+  then None
+  else Int64.of_string_opt n
+
 let opt_u64 fields name =
   match List.assoc_opt name fields with
   | None | Some J.Null -> Ok None
   | Some (J.Num n) -> (
-      match Int64.of_string_opt n with
-      | Some v when v >= 0L -> Ok (Some v)
-      | _ -> Error ())
+      match u64_of_spelling n with
+      | Some v -> Ok (Some v)
+      | None -> Error ())
   | Some _ -> Error ()
 
 let req_u64 fields name =
@@ -1434,15 +1448,15 @@ type search_response = {
 }
 
 (* SearchResponse strict: encrypted_output Option<String>
-   (required field, may be null), output String, results
-   Option<Vec<Value>> default opaque. *)
+   (serde derive defaults a missing Option to None, round 74),
+   output String, results Option<Vec<Value>> default opaque. *)
 let search_response_of_json j =
   match fields_of j with
   | Some fields
     when not (dup_known fields [ "encrypted_output"; "output"; "results" ]) ->
       let encrypted =
         match List.assoc_opt "encrypted_output" fields with
-        | Some J.Null -> Ok None
+        | None | Some J.Null -> Ok None
         | Some (J.Str v) -> Ok (Some v)
         | _ -> Error ()
       in
@@ -1559,3 +1573,28 @@ type image_response = AE.image_response = {
 let image_response_of_json = AE.image_response_of_json
 let image_metadata_of_raw = AE.image_metadata_of_raw
 let fits_image_metadata_depth = AE.fits_image_metadata_depth
+
+(* GifOptions Deserialize (images.rs, round 74): frame_count /
+   frame_duration_ms Option<u32>; a missing Option defaults to
+   None under serde derive, null is None, duplicate known
+   fields fail, unknown fields are ignored, and the u32 range
+   plus plain-decimal spelling are enforced (the schemars
+   2-16 / 20-2000 ranges are schema hints, not decode gates). *)
+let gif_options_of_json j =
+  match fields_of j with
+  | Some fields
+    when not (dup_known fields [ "frame_count"; "frame_duration_ms" ]) ->
+      let opt_u32 name =
+        match List.assoc_opt name fields with
+        | None | Some J.Null -> Ok None
+        | Some (J.Num n) -> (
+            match u64_of_spelling n with
+            | Some v when v <= 4294967295L -> Ok (Some (Int64.to_int v))
+            | _ -> Error ())
+        | Some _ -> Error ()
+      in
+      (match (opt_u32 "frame_count", opt_u32 "frame_duration_ms") with
+      | Ok frame_count, Ok frame_duration_ms ->
+          Ok { frame_count; frame_duration_ms }
+      | _ -> Error ())
+  | _ -> Error ()
