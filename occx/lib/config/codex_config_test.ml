@@ -25364,5 +25364,650 @@ all "inv" (fun src -> err src = gateway_err)
             ( [ "tui"; "theme" ],
               "invalid type: integer `1`, expected a string" ));
 
+
+  check "round83 tui struct enums decode wording"
+    (let module U = Codex_config.Codex_config_tui_toml in
+     let module A = Codex_config.Codex_config_tui_auxiliary_toml in
+     let module Mode = Codex_config.Codex_config_mode_enums_toml in
+     let module TuiMod = Codex_config.Codex_config_tui in
+     let table entries = T.Table entries in
+     (* empty table: serde defaults, not the derived Default *)
+     U.decode_tui (table []) = Ok U.serde_default_tui
+     && U.serde_default_tui <> U.default_tui
+     && U.default_tui.U.tu_animations = false
+     && U.serde_default_tui.U.tu_animations = true
+     && U.serde_default_tui.U.tu_show_tooltips = true
+     && U.serde_default_tui.U.tu_question_esc_back = true
+     && U.serde_default_tui.U.tu_status_line_use_colors = true
+     && U.serde_default_tui.U.tu_vim_mode_default = false
+     && U.serde_default_tui.U.tu_copy_on_select = U.Copy_auto
+     && U.serde_default_tui.U.tu_pet_anchor = U.Pet_composer
+     && U.serde_default_tui.U.tu_alternate_screen = U.Alt_auto
+     && U.serde_default_tui.U.tu_theme = None
+     && U.serde_default_tui.U.tu_keymap = U.default_tui_keymap
+     && List.length U.default_tui_keymap = 12
+     (* full table incl. flatten keys, nested maps, customs *)
+     && (match
+           U.decode_tui
+             (table
+                [
+                  ("theme", T.Datetime ("dark", T.Local_date));
+                  ("notifications", T.Array [ T.String "foo" ]);
+                  ( "default_hosts",
+                    table
+                      [
+                        ( "proj",
+                          table
+                            [
+                              ("user", T.String "host-a");
+                              ("user", T.String "host-b");
+                            ] );
+                        ("proj", table [ ("other", T.String "host-c") ]);
+                      ] );
+                  ("animations", T.Boolean false);
+                  ("screen_reader_detection_done", T.Boolean true);
+                  ("effects", table [ ("shimmer", T.Boolean false) ]);
+                  ("rendering", table [ ("math", T.Boolean false) ]);
+                  ("max_conversation_width", T.Integer 20L);
+                  ("sidebar_width_percent", T.Integer 0L);
+                  ("mouse_scroll_speed", T.Integer 2L);
+                  ("copy_on_select", T.String "never");
+                  ("right_click_paste", T.String "on");
+                  ("alternate_screen", T.String "never");
+                  ( "status_line",
+                    T.Array
+                      [ T.String "model"; T.Datetime ("2026-01-02", T.Local_date) ] );
+                  ("status_line_provider", T.String "default");
+                  ("pet", T.String "cat");
+                  ("pet_anchor", T.String "screen-bottom");
+                  ("session_picker_view", T.String "comfortable");
+                  ("agents_overview_grouping", T.String "status");
+                  ("resume_cwd", T.String "session");
+                  ( "keymap",
+                    table
+                      [
+                        ( "global",
+                          table
+                            [
+                              ("open_transcript", T.String "shift-control-escape");
+                              ("bogus_action", T.Integer 1L);
+                            ] );
+                        ("bogus_context", T.Integer 1L);
+                      ] );
+                  ( "presets",
+                    table [ ("1", table [ ("input", T.String "hi") ]) ] );
+                  ( "model_availability_nux",
+                    table [ ("gpt-foo", T.Integer 2L) ] );
+                  ("terminal_resize_reflow_max_rows", T.Integer 0L);
+                  ("bogus", T.Integer 1L);
+                  ("bogus", T.String "x");
+                ])
+         with
+        | Ok config ->
+            config.U.tu_theme = Some "dark"
+            && config.U.tu_notification_settings.A.tns_notifications
+               = A.Custom [ "foo" ]
+            && config.U.tu_default_hosts
+               = [ ("proj", [ ("other", "host-c") ]) ]
+            && config.U.tu_animations = false
+            && config.U.tu_screen_reader_detection_done = Some true
+            && config.U.tu_effects.TuiMod.shimmer = false
+            && config.U.tu_effects.TuiMod.starfield = true
+            && config.U.tu_rendering.TuiMod.math = false
+            && config.U.tu_max_conversation_width = Some 20L
+            && config.U.tu_sidebar_width_percent = Some 0L
+            && config.U.tu_mouse_scroll_speed = Some 2.0
+            && config.U.tu_copy_on_select = U.Copy_never
+            && config.U.tu_right_click_paste = U.Paste_on
+            && config.U.tu_alternate_screen = U.Alt_never
+            && config.U.tu_status_line = Some [ "model"; "2026-01-02" ]
+            && config.U.tu_status_line_provider
+               = Some (A.Builtin A.Builtin_default)
+            && config.U.tu_pet_anchor = U.Pet_screen_bottom
+            && config.U.tu_session_picker_view = Some Mode.Comfortable
+            && config.U.tu_agents_overview_grouping = Mode.Grouping_status
+            && config.U.tu_resume_cwd = Some Mode.Resume_session
+            && List.assoc_opt "global" config.U.tu_keymap
+               = Some [ ("open_transcript", TuiMod.One "ctrl-shift-esc") ]
+            && config.U.tu_quick_dials
+               = [ ("1", { A.qd_input = "hi"; qd_label = None }) ]
+            && config.U.tu_terminal_resize_reflow_max_rows = Some 0L
+        | Error _ -> false)
+     (* shape / scalar wordings *)
+     && U.decode_tui (T.Integer 1L)
+        = Error "invalid type: integer `1`, expected struct Tui"
+     && U.decode_tui (table [ ("animations", T.String "yes") ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && U.decode_tui (table [ ("theme", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a string"
+     && U.decode_tui (table [ ("status_line", T.String "x") ])
+        = Error "invalid type: string \"x\", expected a sequence"
+     && U.decode_tui
+          (table [ ("status_line", T.Array [ T.String "a"; T.Integer 1L ]) ])
+        = Error "invalid type: integer `1`, expected a string"
+     && U.decode_tui (table [ ("default_hosts", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a map"
+     && U.decode_tui
+          (table [ ("default_hosts", table [ ("p", T.Integer 1L) ]) ])
+        = Error "invalid type: integer `1`, expected a map"
+     && U.decode_tui
+          (table
+             [
+               ( "default_hosts",
+                 table [ ("p", table [ ("u", T.Integer 1L) ]) ] );
+             ])
+        = Error "invalid type: integer `1`, expected a string"
+     (* custom width / scroll / width-percent edges *)
+     && U.decode_tui (table [ ("max_conversation_width", T.Integer 19L) ])
+        = Error "tui.max_conversation_width must be at least 20 columns"
+     && (U.decode_tui (table [ ("max_conversation_width", T.Integer 65535L) ])
+         |> Result.is_ok)
+     && U.decode_tui (table [ ("max_conversation_width", T.Integer 65536L) ])
+        = Error "invalid value: integer `65536`, expected u16"
+     && U.decode_tui (table [ ("max_conversation_width", T.Integer (-1L)) ])
+        = Error "invalid value: integer `-1`, expected u16"
+     && U.decode_tui (table [ ("max_conversation_width", T.Float 80.0) ])
+        = Error "invalid type: floating point `80`, expected u16"
+     && (U.decode_tui (table [ ("sidebar_width_percent", T.Integer 100L) ])
+         |> Result.is_ok)
+     && U.decode_tui (table [ ("sidebar_width_percent", T.Integer 256L) ])
+        = Error "invalid value: integer `256`, expected u8"
+     && U.decode_tui (table [ ("sidebar_width_percent", T.Integer (-1L)) ])
+        = Error "invalid value: integer `-1`, expected u8"
+     && (U.decode_tui (table [ ("mouse_scroll_speed", T.Float 0.5) ])
+         |> Result.is_ok)
+     && U.decode_tui (table [ ("mouse_scroll_speed", T.Float 0.0) ])
+        = Error "tui.mouse_scroll_speed must be a finite positive number"
+     && U.decode_tui (table [ ("mouse_scroll_speed", T.Float Float.infinity) ])
+        = Error "tui.mouse_scroll_speed must be a finite positive number"
+     && U.decode_tui (table [ ("mouse_scroll_speed", T.String "fast") ])
+        = Error "invalid type: string \"fast\", expected f64"
+     && U.decode_tui
+          (table [ ("terminal_resize_reflow_max_rows", T.Integer (-1L)) ])
+        = Error "invalid value: integer `-1`, expected usize"
+     (* the four derive enums *)
+     && U.decode_tui_pet_anchor (T.String "screen-bottom")
+        = Ok U.Pet_screen_bottom
+     && U.decode_tui_pet_anchor (T.Datetime ("composer", T.Local_date))
+        = Ok U.Pet_composer
+     && U.decode_tui_pet_anchor (T.String "screen_bottom")
+        = Error
+            "unknown variant `screen_bottom`, expected `composer` or \
+             `screen-bottom`"
+     && U.decode_tui_pet_anchor (T.Integer 1L)
+        = Error "invalid type: integer `1`, expected enum TuiPetAnchor"
+     && U.decode_right_click_paste (T.String "off") = Ok U.Paste_off
+     && U.decode_right_click_paste (T.String "always")
+        = Error
+            "unknown variant `always`, expected one of `auto`, `on`, `off`"
+     && U.decode_copy_on_select (T.String "always") = Ok U.Copy_always
+     && U.decode_copy_on_select (T.Boolean true)
+        = Error "invalid type: boolean `true`, expected enum CopyOnSelect"
+     && U.decode_alt_screen_mode (T.String "always") = Ok U.Alt_always
+     && U.decode_alt_screen_mode (T.String "bogus")
+        = Error
+            "unknown variant `bogus`, expected one of `auto`, `always`, \
+             `never`"
+     && U.alt_screen_mode_display U.Alt_never = "never"
+     && U.default_tui_pet_anchor = U.Pet_composer
+     && U.default_right_click_paste = U.Paste_auto
+     && U.default_copy_on_select = U.Copy_auto
+     && U.default_alt_screen_mode = U.Alt_auto
+     (* duplicated known fields, ill-typed first wins *)
+     && U.decode_tui
+          (table [ ("theme", T.String "a"); ("theme", T.Integer 1L) ])
+        = Error "duplicate field `theme`"
+     && U.decode_tui
+          (table [ ("theme", T.Integer 1L); ("theme", T.String "a") ])
+        = Error "invalid type: integer `1`, expected a string"
+     && U.decode_tui
+          (table
+             [ ("animations", T.Boolean true); ("animations", T.Boolean false) ])
+        = Error "duplicate field `animations`"
+     (* flatten buffering: direct error beats buffered, however
+        interleaved; duplicated notification key in second pass *)
+     && U.decode_tui
+          (table
+             [
+               ("notification_method", T.String "bogus");
+               ("theme", T.Integer 1L);
+             ])
+        = Error "invalid type: integer `1`, expected a string"
+     && U.decode_tui
+          (table
+             [
+               ("notifications", T.Boolean true);
+               ("notifications", T.Boolean false);
+             ])
+        = Error "duplicate field `notifications`"
+     && U.decode_tui (table [ ("notification_method", T.String "bogus") ])
+        = Error
+            "unknown variant `bogus`, expected one of `auto`, `osc9`, \
+             `osc777`, `bel`"
+     (* ProfileTui *)
+     && U.decode_profile_tui (table []) = Ok U.default_profile_tui
+     && U.decode_profile_tui
+          (table
+             [
+               ("session_picker_view", T.String "comfortable");
+               ("theme", T.Integer 1L);
+               ("theme", T.String "x");
+             ])
+        = Ok { U.pt_session_picker_view = Some Mode.Comfortable }
+     && U.decode_profile_tui
+          (table
+             [
+               ("session_picker_view", T.String "dense");
+               ("session_picker_view", T.String "comfortable");
+             ])
+        = Error "duplicate field `session_picker_view`"
+     && U.decode_profile_tui (T.String "x")
+        = Error "invalid type: string \"x\", expected struct ProfileTui");
+
+  check "round83 tui keymap encode debug"
+    (let module U = Codex_config.Codex_config_tui_toml in
+     let module A = Codex_config.Codex_config_tui_auxiliary_toml in
+     let module TuiMod = Codex_config.Codex_config_tui in
+     let table entries = T.Table entries in
+     (* keymap decode: One / Many / empty-unbind / unknown ignored *)
+     (match
+        U.decode_tui_keymap
+          (table
+             [
+               ( "chat",
+                 table
+                   [
+                     ( "scroll_up",
+                       T.Array [ T.String "ctrl-a"; T.String "escape" ] );
+                   ] );
+               ( "global",
+                 table
+                   [
+                     ("open_transcript", T.Array []);
+                     ("bogus_action", T.Integer 1L);
+                     ("bogus_action", T.String "x");
+                   ] );
+               ("bogus_context", T.Integer 1L);
+               ("bogus_context", T.String "x");
+             ])
+      with
+     | Ok keymap ->
+         List.map fst keymap = List.map fst TuiMod.keymap_contexts
+         && List.assoc_opt "global" keymap
+            = Some [ ("open_transcript", TuiMod.Many []) ]
+         && (match List.assoc_opt "chat" keymap with
+            | Some [ (_, TuiMod.Many [ "ctrl-a"; "esc" ]) ] -> true
+            | _ -> false)
+         && List.assoc_opt "pager" keymap = Some []
+     | Error _ -> false)
+     && U.decode_tui_keymap (T.Integer 1L)
+        = Error "invalid type: integer `1`, expected struct TuiKeymap"
+     && U.decode_tui_keymap (table [ ("global", T.Integer 1L) ])
+        = Error
+            "invalid type: integer `1`, expected struct TuiGlobalKeymap"
+     && U.decode_tui_keymap
+          (table [ ("global", table []); ("global", T.Integer 1L) ])
+        = Error "duplicate field `global`"
+     && U.decode_tui_keymap
+          (table [ ("global", T.Integer 1L); ("global", table []) ])
+        = Error
+            "invalid type: integer `1`, expected struct TuiGlobalKeymap"
+     && U.decode_tui_keymap
+          (table
+             [
+               ( "global",
+                 table
+                   [
+                     ("open_transcript", T.String "ctrl-a");
+                     ("open_transcript", T.Integer 1L);
+                   ] );
+             ])
+        = Error "duplicate field `open_transcript`"
+     && U.decode_tui_keymap
+          (table
+             [
+               ( "global",
+                 table
+                   [
+                     ("open_transcript", T.Integer 1L);
+                     ("open_transcript", T.String "ctrl-a");
+                   ] );
+             ])
+        = Error
+            "invalid type: integer `1`, expected a keybinding string or a \
+             list of keybinding strings"
+     (* encode: declaration order, flatten slot, None skipping,
+        materialized maps / structs / keymap contexts *)
+     && (match U.encode_tui U.serde_default_tui with
+        | T.Table entries ->
+            List.map fst entries
+            = [
+                "default_hosts";
+                "default_cloud_environments";
+                "notifications";
+                "notification_method";
+                "notification_condition";
+                "animations";
+                "effects";
+                "rendering";
+                "show_tooltips";
+                "show_server_version_notice";
+                "auto_recap";
+                "recap_2026_seen";
+                "vim_mode_default";
+                "question_esc_back";
+                "raw_output_mode";
+                "fullscreen_transcript";
+                "collapse_turn_details";
+                "copy_on_select";
+                "copy_on_select_clear_selection";
+                "right_click_paste";
+                "alternate_screen";
+                "status_line_use_colors";
+                "pet_anchor";
+                "agents_overview_grouping";
+                "close_command_center_on_chat_switch";
+                "keymap";
+                "presets";
+                "model_availability_nux";
+              ]
+            && List.assoc_opt "animations" entries = Some (T.Boolean true)
+            && (match List.assoc_opt "keymap" entries with
+               | Some (T.Table contexts) ->
+                   List.map fst contexts
+                   = List.map fst TuiMod.keymap_contexts
+                   && List.for_all
+                        (fun (_, v) -> v = table [])
+                        contexts
+               | _ -> false)
+        | _ -> false)
+     && U.decode_tui (U.encode_tui U.serde_default_tui)
+        = Ok U.serde_default_tui
+     && (match
+           U.decode_tui
+             (table
+                [
+                  ("theme", T.String "dark");
+                  ("mouse_scroll_speed", T.Float 1.5);
+                  ("status_line_provider", T.String "default");
+                  ( "keymap",
+                    table
+                      [
+                        ( "global",
+                          table [ ("open_transcript", T.String "ctrl-a") ] );
+                      ] );
+                ])
+         with
+        | Ok config ->
+            U.decode_tui (U.encode_tui config) = Ok config
+            && (match U.encode_tui config with
+               | T.Table entries ->
+                   List.assoc_opt "theme" entries = Some (T.String "dark")
+                   && List.assoc_opt "mouse_scroll_speed" entries
+                      = Some (T.Float 1.5)
+                   && List.assoc_opt "status_line_provider" entries
+                      = Some (T.String "default")
+               | _ -> false)
+        | Error _ -> false)
+     && U.encode_profile_tui U.default_profile_tui = table []
+     && U.decode_profile_tui
+          (U.encode_profile_tui
+             {
+               U.pt_session_picker_view =
+                 Some
+                   Codex_config.Codex_config_mode_enums_toml.Comfortable;
+             })
+        = Ok
+            {
+              U.pt_session_picker_view =
+                Some Codex_config.Codex_config_mode_enums_toml.Comfortable;
+            }
+     (* derived Debug *)
+     && U.tui_pet_anchor_debug U.Pet_screen_bottom = "ScreenBottom"
+     && U.right_click_paste_debug U.Paste_on = "On"
+     && U.copy_on_select_debug U.Copy_never = "Never"
+     && U.alt_screen_mode_debug U.Alt_always = "Always"
+     && U.keybindings_spec_debug (TuiMod.One "ctrl-a")
+        = "One(KeybindingSpec(\"ctrl-a\"))"
+     && U.keybindings_spec_debug (TuiMod.Many [ "ctrl-a"; "esc" ])
+        = "Many([KeybindingSpec(\"ctrl-a\"), KeybindingSpec(\"esc\")])"
+     && U.profile_tui_debug U.default_profile_tui
+        = "ProfileTui { session_picker_view: None }"
+     && (let debug = U.tui_debug U.serde_default_tui in
+         let prefix =
+           "Tui { default_hosts: {}, default_cloud_environments: {}, \
+            notification_settings: TuiNotificationSettings { \
+            notifications: Enabled(true), method: Auto, condition: \
+            Unfocused }, animations: true, \
+            screen_reader_detection_done: None, effects: TuiEffects { \
+            starfield: true"
+         in
+         String.length debug > String.length prefix
+         && String.sub debug 0 (String.length prefix) = prefix
+)
+     && (match
+           U.decode_tui
+             (table
+                [
+                  ("mouse_scroll_speed", T.Integer 2L);
+                  ("theme", T.String "dark");
+                  ( "keymap",
+                    table
+                      [
+                        ( "global",
+                          table [ ("open_transcript", T.String "ctrl-a") ] );
+                      ] );
+                ])
+         with
+        | Ok config ->
+            let debug = U.tui_debug config in
+            let contains needle =
+              let rec go i =
+                i + String.length needle <= String.length debug
+                && (String.sub debug i (String.length needle) = needle
+                   || go (i + 1))
+              in
+              go 0
+            in
+            contains "mouse_scroll_speed: Some(2.0)"
+            && contains "theme: Some(\"dark\")"
+            && contains
+                 "open_transcript: Some(One(KeybindingSpec(\"ctrl-a\")))"
+            && contains "keymap: TuiKeymap { global: TuiGlobalKeymap {"
+        | Error _ -> false)
+     && A.encode_status_line_selection (A.Builtin A.Builtin_default)
+        = T.String "default");
+
+  check "round83 tui wiring extractor strictness"
+    (let table entries = T.Table entries in
+     let err entries =
+       match Ty.decode (table entries) with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let ok entries =
+       match Ty.decode (table entries) with Ok _ -> true | Error _ -> false
+     in
+     (* valid full tui document *)
+     ok
+       [
+         ( "tui",
+           table
+             [
+               ( "default_hosts",
+                 table [ ("proj", table [ ("user", T.String "host") ]) ] );
+               ("animations", T.Boolean false);
+               ("max_conversation_width", T.Integer 80L);
+               ("sidebar_width_percent", T.Integer 100L);
+               ("mouse_scroll_speed", T.Integer 2L);
+               ("copy_on_select", T.String "always");
+               ("right_click_paste", T.String "off");
+               ("alternate_screen", T.String "always");
+               ("pet_anchor", T.String "screen-bottom");
+               ( "keymap",
+                 table
+                   [
+                     ( "global",
+                       table [ ("open_transcript", T.String "ctrl-a") ] );
+                     ("bogus_context", T.Integer 1L);
+                     ("bogus_context", T.String "x");
+                   ] );
+               ("bogus", T.Integer 1L);
+               ("bogus", T.String "x");
+             ] );
+       ]
+     (* duplicated known keymap context / action (round-83 fix),
+        before the second value; ill-typed first wins *)
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ( "keymap",
+                    table
+                      [
+                        ("global", table []);
+                        ("global", T.Integer 1L);
+                      ] );
+                ] );
+          ]
+        = Some ([ "tui"; "keymap" ], "duplicate field `global`")
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ( "keymap",
+                    table
+                      [
+                        ("global", T.Integer 1L);
+                        ("global", table []);
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "tui"; "keymap"; "global" ],
+              "invalid type: integer `1`, expected struct TuiGlobalKeymap" )
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ( "keymap",
+                    table
+                      [
+                        ( "global",
+                          table
+                            [
+                              ("open_transcript", T.String "ctrl-a");
+                              ("open_transcript", T.Integer 1L);
+                            ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ([ "tui"; "keymap"; "global" ], "duplicate field `open_transcript`")
+     && ok
+          [
+            ( "tui",
+              table
+                [
+                  ( "keymap",
+                    table
+                      [
+                        ( "global",
+                          table
+                            [
+                              ("bogus_action", T.Integer 1L);
+                              ("bogus_action", T.String "x");
+                            ] );
+                      ] );
+                ] );
+          ]
+     (* per-field path + message pins *)
+     && err [ ("tui", table [ ("max_conversation_width", T.Integer 19L) ]) ]
+        = Some
+            ( [ "tui"; "max_conversation_width" ],
+              "tui.max_conversation_width must be at least 20 columns" )
+     && err [ ("tui", table [ ("mouse_scroll_speed", T.Float 0.0) ]) ]
+        = Some
+            ( [ "tui"; "mouse_scroll_speed" ],
+              "tui.mouse_scroll_speed must be a finite positive number" )
+     && err [ ("tui", table [ ("pet_anchor", T.String "bogus") ]) ]
+        = Some
+            ( [ "tui"; "pet_anchor" ],
+              "unknown variant `bogus`, expected `composer` or \
+               `screen-bottom`" )
+     && err [ ("tui", table [ ("alternate_screen", T.Integer 1L) ]) ]
+        = Some
+            ( [ "tui"; "alternate_screen" ],
+              "invalid type: integer `1`, expected enum AltScreenMode" )
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ( "default_hosts",
+                    table [ ("proj", table [ ("user", T.Integer 1L) ]) ] );
+                ] );
+          ]
+        = Some
+            ( [ "tui"; "default_hosts"; "proj"; "user" ],
+              "invalid type: integer `1`, expected a string" )
+     && err
+          [
+            ( "tui",
+              table [ ("theme", T.String "a"); ("theme", T.String "b") ] );
+          ]
+        = Some ([ "tui" ], "duplicate field `theme`")
+     (* flatten: direct error beats buffered notification error *)
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ("notification_method", T.String "bogus");
+                  ("theme", T.Integer 1L);
+                ] );
+          ]
+        = Some
+            ( [ "tui"; "theme" ],
+              "invalid type: integer `1`, expected a string" )
+     (* profile tui: only session_picker_view shape-checked *)
+     && ok
+          [
+            ( "profiles",
+              table
+                [
+                  ( "work",
+                    table
+                      [
+                        ( "tui",
+                          table
+                            [
+                              ("session_picker_view", T.String "dense");
+                              ("theme", T.Integer 1L);
+                            ] );
+                      ] );
+                ] );
+          ]
+     && err
+          [
+            ( "profiles",
+              table
+                [
+                  ( "work",
+                    table
+                      [
+                        ( "tui",
+                          table [ ("session_picker_view", T.String "bogus") ]
+                        );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "profiles"; "work"; "tui"; "session_picker_view" ],
+              "unknown variant `bogus`, expected `comfortable` or `dense`" ));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

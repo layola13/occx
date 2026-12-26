@@ -11050,3 +11050,85 @@ duplicated ConfigToml root fields outside the pinned
 clusters keep their existing checked-twice / first-wins
 extraction behaviour pending their own pins; schemars
 shapes stay with the schema track.
+
+## Completeness deepening round 83 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59,
+model-provider 47); remaining unregistered 0, blocked 0.
+Three new config_test check names (369 total).  One new
+semantic file (codex_config_tui_toml.ml, 845 lines).
+
+Cluster: config/src/types.rs Tui / TuiPetAnchor /
+RightClickPaste / CopyOnSelect plus
+protocol/src/config_types.rs AltScreenMode,
+config/src/tui_keymap.rs TuiKeymap + the twelve context
+structs and config/src/profile_toml.rs ProfileTui typed
+serde surface (previously only the generic field-check
+table; the Tui struct itself was round 82's long tail).
+Exact pins in three new checks (~140 assertion arms: empty
+table decodes the serde defaults, which differ from the
+derived Default on the eight default_true fields; full
+table incl. flattened notification keys, nested
+default_hosts BTreeMap last-wins with every sighting
+decoded, datetime theme / status_line element spellings,
+materialized effects / rendering / keymap / presets / nux;
+shape and scalar wordings; max_conversation_width u16
+range before the at-least-20 custom wording,
+sidebar_width_percent 0/100 decoding (schemars range is
+schema-only) with u8 edges, mouse_scroll_speed integer
+widening and finite-positive wording, usize reflow rows;
+the four derive enums incl. kebab-case screen-bottom,
+datetime spellings, unknown-variant and expected-enum
+wordings, AltScreenMode Display and all four Defaults;
+duplicated known fields with ill-typed-first precedence;
+flatten buffering (a direct theme error beats an earlier
+buffered notification_method error, duplicated
+notifications in the second pass); ProfileTui empty /
+full / duplicate / shape; keymap One / Many / empty-unbind
+normalization, unknown context/action ignored repeated,
+duplicated known context/action before the second value
+with ill-typed-first precedence, context struct wording;
+encode declaration order with the flattened keys in the
+notification_settings slot, None skipping, all twelve
+keymap contexts materializing, decode/encode round-trips;
+derived Debug for the enums, KeybindingsSpec, ProfileTui
+and Tui incl. Some(2.0) float and the keymap action
+listing; wiring through Ty.decode for the valid full tui
+document, per-field path + message pins, the flatten
+precedence and profiles.*.tui session_picker_view).
+
+Production fixes from the deepened pins: duplicated known
+keymap contexts and duplicated known actions inside a
+context were checked twice and passed silently in the
+FKeymap field check instead of duplicate-field before the
+second value (unknown contexts/actions stay ignored
+repeated, ill-typed first sightings still error first).
+The typed decode/encode/Debug/Default/Display bodies had
+no exact struct-level bodies; all added in the new file
+with upstream semantics, reusing the round-59 effects /
+rendering / mouse-scroll bodies, the round-73 mode enums,
+the round-82 notification-settings / quick-dial / nux /
+status-line-selection bodies and the existing keybinding
+normalization.
+
+ococ overlap registration (registration only, no
+linking): ococ has no Tui config-TOML struct surface.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2,
+separate build dir): config_test 369, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered, 0
+blocked.  Long tail, honestly: the single-digit preset
+slot rule and runtime keymap resolution stay with their
+consumers; a datetime keybinding spelling keeps the
+existing string-or-list wording (the deserialize_any
+datetime arm is not separately pinned); duplicated
+ConfigToml root fields outside the pinned clusters keep
+their existing checked-twice / first-wins extraction
+behaviour pending their own pins; schemars shapes stay
+with the schema track.

@@ -3643,51 +3643,84 @@ and check_value path check value =
          contexts and unknown actions are ignored upstream
          (oracle-probed: keymap.global.quit = 1 and a bogus
          context both load), while a known context with a
-         non-table value reports its struct name *)
-      check_map_values path contexts (fun context v ->
-          match List.assoc_opt context Codex_config_tui.keymap_contexts with
-          | None -> Ok ()
-          | Some struct_name -> (
-              match v with
-              | T.Table actions ->
-                  check_map_values (path @ [ context ]) actions
-                    (fun action binding ->
-                      if
-                        not
-                          (List.mem action
-                             (Codex_config_tui.keymap_actions context))
-                      then Ok ()
-                      else
-                        let binding_path = path @ [ context; action ] in
-                        let check_binding s =
-                          match
-                            Codex_config_tui.normalize_keybinding_spec s
-                          with
-                          | Ok _ -> Ok ()
-                          | Error message -> err binding_path message
+         non-table value reports its struct name.  Round 83: a
+         duplicated known context or known action is a
+         duplicate-field error before its second value decodes
+         (previously both sightings were checked and passed
+         silently); duplicated unknown contexts/actions stay
+         ignored, and an ill-typed first sighting errors first. *)
+      let rec check_contexts seen = function
+        | [] -> Ok ()
+        | (context, v) :: rest -> (
+            match
+              List.assoc_opt context Codex_config_tui.keymap_contexts
+            with
+            | None -> check_contexts seen rest
+            | Some struct_name ->
+                if List.mem context seen then
+                  err path (Printf.sprintf "duplicate field `%s`" context)
+                else
+                  let* () =
+                    match v with
+                    | T.Table actions ->
+                        let rec check_actions seen_actions = function
+                          | [] -> Ok ()
+                          | (action, binding) :: rest_actions ->
+                              if
+                                not
+                                  (List.mem action
+                                     (Codex_config_tui.keymap_actions
+                                        context))
+                              then check_actions seen_actions rest_actions
+                              else if List.mem action seen_actions then
+                                err (path @ [ context ])
+                                  (Printf.sprintf "duplicate field `%s`"
+                                     action)
+                              else
+                                let* () =
+                                  let binding_path =
+                                    path @ [ context; action ]
+                                  in
+                                  let check_binding s =
+                                    match
+                                      Codex_config_tui
+                                      .normalize_keybinding_spec s
+                                    with
+                                    | Ok _ -> Ok ()
+                                    | Error message ->
+                                        err binding_path message
+                                  in
+                                  match binding with
+                                  | T.String s -> check_binding s
+                                  | T.Array xs ->
+                                      let rec go = function
+                                        | [] -> Ok ()
+                                        | T.String s :: rest -> (
+                                            match check_binding s with
+                                            | Ok () -> go rest
+                                            | Error _ as e -> e)
+                                        | other :: _ ->
+                                            invalid_type binding_path other
+                                              "a keybinding string or a \
+                                               list of keybinding strings"
+                                      in
+                                      go xs
+                                  | other ->
+                                      invalid_type binding_path other
+                                        "a keybinding string or a list of \
+                                         keybinding strings"
+                                in
+                                check_actions (action :: seen_actions)
+                                  rest_actions
                         in
-                        match binding with
-                        | T.String s -> check_binding s
-                        | T.Array xs ->
-                            let rec go = function
-                              | [] -> Ok ()
-                              | T.String s :: rest -> (
-                                  match check_binding s with
-                                  | Ok () -> go rest
-                                  | Error _ as e -> e)
-                              | other :: _ ->
-                                  invalid_type binding_path other
-                                    "a keybinding string or a list of \
-                                     keybinding strings"
-                            in
-                            go xs
-                        | other ->
-                            invalid_type binding_path other
-                              "a keybinding string or a list of \
-                               keybinding strings")
-              | other ->
-                  invalid_type (path @ [ context ]) other
-                    ("struct " ^ struct_name)))
+                        check_actions [] actions
+                    | other ->
+                        invalid_type (path @ [ context ]) other
+                          ("struct " ^ struct_name)
+                  in
+                  check_contexts (context :: seen) rest)
+      in
+      check_contexts [] contexts
   | FKeymap, v -> invalid_type path v "struct TuiKeymap"
   | FReasoningEffort, T.String "" ->
       err path "reasoning_effort must not be empty"
