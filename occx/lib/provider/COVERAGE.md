@@ -9389,3 +9389,49 @@ instead of splicing at raw spans like the bridge copy
 only: the three decode_usage copies and two
 with_tool_results copies above; nothing replaced. ococ
 overlap unchanged.
+
+## Completeness deepening round 76: sse responses strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_sse_responses_strictness_execution_semantics
+629) executes the codex-api sse/responses.rs serde strictness
+surface earlier rounds left partly fail-open —
+ResponsesStreamEvent from_str decode (duplicate known field
+fails the event, unknown ignored, Option<String>/Option<i64>
+typed fields, deserialize_present_value present-null arms),
+ResponseCompleted/ResponseCompletedUsage from_value decode
+(id required, usage/end_turn/usage_metadata.amount shapes
+gate the Completed decode, present details require
+cached_tokens/reasoning_tokens, cache_write_tokens defaults
+only when absent, codex_rollout_budget_units must be a JSON
+number), and engine_timing u32/f64 spelling. 193 registry
+entries. Production deviations fixed: duplicate known stream
+fields read last-wins; summary/content index, usage counters
+and engine u32 accepted OCaml number spellings (hex,
+underscore, plus, leading zeros) and engine measurements
+accepted hex-float/underscore/nan forms; usage details
+masked missing/wrong counters to 0 in Codex_sse (the
+responses-stream copy shared the spelling and budget-units
+gaps); a bad usage/usage_metadata/end_turn shape still
+emitted Completed with the field dropped, usage_metadata
+unknown fields passed through, and a non-object non-null
+response was silently ignored instead of the upstream Stream
+error. DEMO web_search/default tool supply and the
+permissions bridge untouched. Missing remains 0: no registry
+entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider76 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r76
+(provider selftest target) passes; codex_provider_selftest
+718 ok lines, all self-checks passed (1 new: sse responses
+strictness dup/index/string/present/usage/completed/timing/
+copy). Remaining shallow surface: 0 registered functions run
+through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; token_usage does not carry
+codex_rollout_budget_units (shape validated, value dropped),
+usage_metadata keeps only present amount/metadata keys
+instead of the full serialized struct, and the Stream error
+text stays the local missing-id wording (registered, not
+silently claimed). Overlap registered only: the two usage
+copies above and the bridge Completed shaping; nothing
+replaced. ococ overlap unchanged.

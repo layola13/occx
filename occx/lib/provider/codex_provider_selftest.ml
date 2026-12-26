@@ -18861,6 +18861,25 @@ let () =
      && AE.parse_usd_nanos "12.50" = Some 12_500_000_000L
      && X.production_agrees () && X.registry_count = 168);
 
+  check "r76 sse responses strictness execution"
+    (let module X =
+       P.Codex_provider_sse_responses_strictness_execution_semantics
+     in
+     let module S = P.Codex_sse in
+     let module J = P.Codex_json in
+     S.stream_event_of_json
+       (J.obj
+          [ ("type", J.str "x"); ("delta", J.str "a");
+            ("delta", J.str "b") ])
+     = None
+     && S.usage_of_json
+          (J.obj
+             [ ("input_tokens", J.Num "1"); ("output_tokens", J.Num "1");
+               ("total_tokens", J.Num "2");
+               ("input_tokens_details", J.obj []) ])
+        = None
+     && X.production_agrees () && X.registry_count = 193);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

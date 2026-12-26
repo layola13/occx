@@ -178,7 +178,69 @@ type stream_event = {
    any present value, with null collapsing to None except the
    present-value fields (response/response_id/daybreak_recovery/
    safety_buffering), where Some Null stays present. *)
+(* Plain JSON integer spelling only: serde_json numbers never
+   carry OCaml hex/underscore/plus/leading-zero forms, and an
+   i64 field rejects fraction/exponent spellings. *)
+let plain_i64_of_num n =
+  let len = String.length n in
+  let start = if len > 0 && n.[0] = '-' then 1 else 0 in
+  let digits_ok =
+    len > start
+    && (n.[start] <> '0' || len = start + 1)
+    &&
+    let rec go i =
+      i >= len || (n.[i] >= '0' && n.[i] <= '9' && go (i + 1))
+    in
+    go start
+  in
+  if digits_ok then Int64.of_string_opt n else None
+
+let json_number_spelling_ok n =
+  (* JSON number grammar: int part, optional fraction/exponent *)
+  let len = String.length n in
+  let digit i = i < len && n.[i] >= '0' && n.[i] <= '9' in
+  let rec digits i = if digit i then digits (i + 1) else i in
+  let i = if len > 0 && n.[0] = '-' then 1 else 0 in
+  let i =
+    if i < len && n.[i] = '0' then i + 1
+    else if digit i then digits i
+    else -1
+  in
+  let i =
+    if i >= 0 && i < len && n.[i] = '.' then
+      let j = digits (i + 1) in
+      if j > i + 1 then j else -1
+    else i
+  in
+  let i =
+    if i >= 0 && i < len && (n.[i] = 'e' || n.[i] = 'E') then
+      let j = if i + 1 < len && (n.[i + 1] = '+' || n.[i + 1] = '-') then i + 2 else i + 1 in
+      let k = digits j in
+      if k > j then k else -1
+    else i
+  in
+  i = len && len > 0
+
 let stream_event_of_json j =
+  (* from_str derive: a duplicate known field fails the whole
+     event; unknown fields (even duplicated) are ignored. *)
+  let known =
+    [ "type"; "headers"; "metadata"; "timing_metrics"; "response";
+      "response_id"; "daybreak_recovery"; "error"; "item"; "item_id";
+      "call_id"; "delta"; "text"; "summary_index"; "content_index";
+      "safety_buffering" ]
+  in
+  let duplicate_known =
+    match j with
+    | J.Obj fields ->
+        List.exists
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          known
+    | _ -> false
+  in
+  if duplicate_known then None
+  else
   let opt_string name =
     match J.get name j with
     | None | Some J.Null -> Some None
@@ -189,7 +251,7 @@ let stream_event_of_json j =
     match J.get name j with
     | None | Some J.Null -> Some None
     | Some (J.Num n) -> (
-        match Int64.of_string_opt n with
+        match plain_i64_of_num n with
         | Some v -> Some (Some v)
         | None -> None)
     | Some _ -> None
@@ -441,13 +503,15 @@ let metadata_events ev safety =
     ]
 
 let json_float = function
-  | J.Num n -> float_of_string_opt n
+  | J.Num n when json_number_spelling_ok n -> float_of_string_opt n
   | _ -> None
 
 let parse_engine_completed path =
   match
     ( J.get_string "scope" path,
-      J.get_int64 "num_engine_calls" path,
+      (match J.get "num_engine_calls" path with
+       | Some (J.Num n) -> plain_i64_of_num n
+       | _ -> None),
       Option.bind (J.get "engine_iapi_total_ms" path) json_float,
       Option.bind (J.get "sampling_and_stream_total_ms" path) json_float )
   with
@@ -488,7 +552,7 @@ let parse_engine_pre_visible value =
       in
       let u32 = function
         | `Value (J.Num n) -> (
-            match Int64.of_string_opt n with
+            match plain_i64_of_num n with
             | Some v when v >= 0L && v <= 4294967295L -> Some v
             | _ -> None)
         | _ -> None
@@ -679,39 +743,76 @@ let resolved_cyber_program ~response ~envelope_id =
         | Some s -> cyber_access_program_of_string s
         | None -> None)
 
+(* ResponseCompletedUsage derive, decoded from_value upstream:
+   duplicate keys have already collapsed last-wins in the Value
+   map, so J.get last-wins matches; but a present details object
+   requires its counter (cached_tokens/reasoning_tokens), a
+   present cache_write_tokens must be an i64 (null fails, only
+   absence defaults), codex_rollout_budget_units must be a JSON
+   number when present non-null, and every counter is a plain
+   JSON i64 spelling.  Any violation fails the whole usage
+   decode instead of masking counters to 0. *)
 let usage_of_json usage =
+  let req_i64 name json =
+    match J.get name json with
+    | Some (J.Num n) -> plain_i64_of_num n
+    | _ -> None
+  in
+  let details name =
+    match J.get name usage with
+    | None | Some J.Null -> Some None
+    | Some (J.Obj _ as d) -> Some (Some d)
+    | Some _ -> None
+  in
+  let budget_ok =
+    match J.get "codex_rollout_budget_units" usage with
+    | None | Some J.Null -> true
+    | Some (J.Num n) -> json_number_spelling_ok n
+    | Some _ -> false
+  in
   match
-    ( J.get_int64 "input_tokens" usage,
-      J.get_int64 "output_tokens" usage,
-      J.get_int64 "total_tokens" usage )
+    ( usage,
+      req_i64 "input_tokens" usage,
+      req_i64 "output_tokens" usage,
+      req_i64 "total_tokens" usage,
+      details "input_tokens_details",
+      details "output_tokens_details" )
   with
-  | Some input_tokens, Some output_tokens, Some total_tokens ->
-      let details = J.get "input_tokens_details" usage in
-      let cached_input_tokens =
-        match details with
-        | Some d -> Option.value (J.get_int64 "cached_tokens" d) ~default:0L
-        | None -> 0L
+  | J.Obj _, Some input_tokens, Some output_tokens, Some total_tokens,
+    Some input_details, Some output_details
+    when budget_ok ->
+      let cached_cache_write =
+        match input_details with
+        | None -> Some (0L, 0L)
+        | Some d -> (
+            let cache_write =
+              match J.get "cache_write_tokens" d with
+              | None -> Some 0L
+              | Some (J.Num n) -> plain_i64_of_num n
+              | Some _ -> None
+            in
+            match (req_i64 "cached_tokens" d, cache_write) with
+            | Some cached, Some write -> Some (cached, write)
+            | _ -> None)
       in
-      let cache_write_input_tokens =
-        match details with
-        | Some d ->
-            Option.value (J.get_int64 "cache_write_tokens" d) ~default:0L
-        | None -> 0L
+      let reasoning =
+        match output_details with
+        | None -> Some 0L
+        | Some d -> req_i64 "reasoning_tokens" d
       in
-      let reasoning_output_tokens =
-        match J.get "output_tokens_details" usage with
-        | Some d -> Option.value (J.get_int64 "reasoning_tokens" d) ~default:0L
-        | None -> 0L
-      in
-      Some
-        {
-          input_tokens;
-          cached_input_tokens;
-          cache_write_input_tokens;
-          output_tokens;
-          reasoning_output_tokens;
-          total_tokens;
-        }
+      (match (cached_cache_write, reasoning) with
+       | Some (cached_input_tokens, cache_write_input_tokens),
+         Some reasoning_output_tokens ->
+           Some
+             {
+               input_tokens;
+               cached_input_tokens;
+               cache_write_input_tokens;
+               output_tokens;
+               reasoning_output_tokens;
+               total_tokens;
+             }
+       | _ -> None)
   | _ -> None
 
 (* process_responses_event: Ok (Some event) / Ok None (ignored) /
@@ -798,10 +899,65 @@ let process_event ev =
                  | None -> None);
              })
       else
+        (* ResponseCompleted derive from_value: a present
+           non-null response that is not a valid object (bad id,
+           usage, usage_metadata.amount, or end_turn shape)
+           fails the whole decode as a Stream error; only a
+           missing/null response is ignored. *)
         match ev.response with
+        | None | Some J.Null -> Ok None
         | Some (J.Obj _ as response) -> (
-            match J.get_string "id" response with
-            | Some response_id ->
+            let usage_field = J.get "usage" response in
+            let token_usage =
+              match usage_field with
+              | None | Some J.Null -> Some None
+              | Some usage -> Option.map Option.some (usage_of_json usage)
+            in
+            let metadata_field = J.get "usage_metadata" response in
+            let usage_metadata_shape =
+              match metadata_field with
+              | None | Some J.Null -> Some None
+              | Some (J.Obj _ as m) -> (
+                  match J.get "amount" m with
+                  | None | Some J.Null | Some (J.Str _) ->
+                      Some
+                        (Some
+                           (J.obj
+                              (List.filter_map
+                                 (fun name ->
+                                   Option.map
+                                     (fun v -> (name, v))
+                                     (J.get name m))
+                                 [ "amount"; "metadata" ])))
+                  | Some _ -> None)
+              | Some _ -> None
+            in
+            let end_turn_shape =
+              match J.get "end_turn" response with
+              | None | Some J.Null -> Some None
+              | Some (J.Bool b) -> Some (Some b)
+              | Some _ -> None
+            in
+            match
+              ( J.get_string "id" response,
+                token_usage,
+                usage_metadata_shape,
+                end_turn_shape )
+            with
+            | Some response_id, Some token_usage, Some usage_metadata,
+              Some end_turn ->
+                let usage_metadata =
+                  match usage_field with
+                  | Some usage when usage <> J.Null ->
+                      let base =
+                        match usage_metadata with
+                        | Some (J.Obj fields) ->
+                            List.remove_assoc "metadata" fields
+                        | _ -> []
+                      in
+                      Some (J.obj (base @ [ ("metadata", usage) ]))
+                  | _ -> usage_metadata
+                in
                 Ok
                   (Some
                      (Completed
@@ -812,40 +968,21 @@ let process_event ev =
                             resolved_cyber_program ~response
                               ~envelope_id:ev.response_id;
                           engine_timing = None;
-                          token_usage =
-                            (match J.get "usage" response with
-                            | Some usage -> usage_of_json usage
-                            | None -> None);
-                          (* usage_metadata.metadata = raw usage
-                             object when non-null (upstream) *)
-                          usage_metadata =
-                            (match J.get "usage_metadata" response with
-                            | Some (J.Obj fields) -> (
-                                match J.get "usage" response with
-                                | Some usage when usage <> J.Null ->
-                                    Some
-                                      (J.obj
-                                         (("metadata", usage)
-                                         :: List.remove_assoc "metadata"
-                                              fields))
-                                | _ -> Some (J.obj fields))
-                            | other -> (
-                                match J.get "usage" response with
-                                | Some usage when usage <> J.Null ->
-                                    Some
-                                      (J.obj [ ("metadata", usage) ])
-                                | _ -> other));
+                          token_usage;
+                          usage_metadata;
                           reasoning_removals =
                             reasoning_removals response;
                           end_turn =
-                            (if interrupted then Some false
-                             else J.get_bool "end_turn" response);
+                            (if interrupted then Some false else end_turn);
                         }))
-            | None ->
+            | _ ->
                 Error
                   (Codex_api_error.Stream
                      "failed to parse ResponseCompleted: missing id"))
-        | _ -> Ok None)
+        | Some _ ->
+            Error
+              (Codex_api_error.Stream
+                 "failed to parse ResponseCompleted: missing id"))
   | "response.output_item.added" -> (
       match ev.item with
       | Some item -> Ok (Some (Output_item_added item))

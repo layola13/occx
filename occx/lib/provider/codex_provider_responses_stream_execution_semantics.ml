@@ -212,7 +212,7 @@ let turn_state_set cell value =
 
 let strict_i64 json name =
   match J.get name json with
-  | Some (J.Num n) -> Int64.of_string_opt n
+  | Some (J.Num n) -> S.plain_i64_of_num n
   | _ -> None
 
 let usage_of_json_strict usage =
@@ -257,14 +257,20 @@ let usage_of_json_strict usage =
               | Some d -> (
                   match J.get name d with
                   | None -> required
-                  | Some (J.Num n) -> Int64.of_string_opt n = None
+                  | Some (J.Num n) -> S.plain_i64_of_num n = None
                   | Some _ -> true)
             in
             bad input_details "cached_tokens" true
             || bad input_details "cache_write_tokens" false
             || bad output_details "reasoning_tokens" true
           in
-          if bad_detail then None
+          let bad_budget =
+            match J.get "codex_rollout_budget_units" usage with
+            | None | Some J.Null -> false
+            | Some (J.Num n) -> not (S.json_number_spelling_ok n)
+            | Some _ -> true
+          in
+          if bad_detail || bad_budget then None
           else
             Some
               {
