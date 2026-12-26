@@ -36,6 +36,7 @@ type attribution_error =
   | Attribution_frame_timed_out
   | Attribution_unknown_token
   | Attribution_environment_mismatch
+  | Attribution_truncated_frame
 
 let attribution_error_message = function
   | Attribution_empty_connection -> "empty proxy connection"
@@ -49,10 +50,15 @@ let attribution_error_message = function
   | Attribution_unknown_token -> "unknown network proxy attribution token"
   | Attribution_environment_mismatch ->
       "network proxy attribution environment mismatch"
+  (* read_exact EOF inside the frame: io UnexpectedEof with the
+     std "failed to fill whole buffer" wording (round 80: a
+     truncated frame read as InvalidData here). *)
+  | Attribution_truncated_frame -> "failed to fill whole buffer"
 
 (* io::ErrorKind projection of each failure. *)
 let attribution_error_kind = function
-  | Attribution_empty_connection -> "unexpected_eof"
+  | Attribution_empty_connection | Attribution_truncated_frame ->
+      "unexpected_eof"
   | Attribution_invalid_frame | Attribution_invalid_token_length
   | Attribution_token_not_utf8 ->
       "invalid_data"
@@ -122,10 +128,18 @@ let read_attribution_token ~peeked ~timed_out =
   if String.length peeked = 0 then Error Attribution_empty_connection
   else if peeked.[0] <> attribution_frame_magic.[0] then Ok (None, 0)
   else if timed_out then Error Attribution_frame_timed_out
-  else if String.length peeked < 8
-          || String.sub peeked 0 8 <> attribution_frame_magic
-  then Error Attribution_invalid_frame
-  else if String.length peeked < 10 then Error Attribution_invalid_frame
+  else if String.length peeked < 8 then
+    (* A short prefix that still matches the magic so far is a
+       truncated frame (read_exact EOF); a diverging byte is
+       the invalid-frame arm. *)
+    if String.sub attribution_frame_magic 0 (String.length peeked)
+       = peeked
+    then Error Attribution_truncated_frame
+    else Error Attribution_invalid_frame
+  else if String.sub peeked 0 8 <> attribution_frame_magic then
+    Error Attribution_invalid_frame
+  else if String.length peeked < 10 then
+    Error Attribution_truncated_frame
   else
     let token_len =
       (Char.code peeked.[8] lsl 8) lor Char.code peeked.[9]
@@ -133,7 +147,7 @@ let read_attribution_token ~peeked ~timed_out =
     if not (attribution_token_length_valid token_len) then
       Error Attribution_invalid_token_length
     else if String.length peeked < 10 + token_len then
-      Error Attribution_invalid_frame
+      Error Attribution_truncated_frame
     else
       let token = String.sub peeked 10 token_len in
       if not (is_valid_utf8 token) then Error Attribution_token_not_utf8
@@ -150,10 +164,12 @@ type execution_attribution = {
 type attribution_registry = {
   by_token : (string, execution_attribution) Hashtbl.t;
   base_environment_id : string option;
+  base_execution_id : string option;
 }
 
-let attribution_registry_create ?base_environment_id () =
-  { by_token = Hashtbl.create 8; base_environment_id }
+let attribution_registry_create ?base_environment_id ?base_execution_id
+    () =
+  { by_token = Hashtbl.create 8; base_environment_id; base_execution_id }
 
 (* register_execution: a token may be registered once. *)
 let register_execution registry ~token ~environment_id ~execution_id =
@@ -205,14 +221,15 @@ let for_execution_token registry ~token =
         }
 
 (* for_environment_id: no file credentials, environment falls back
-   to the base state's. *)
+   to the base state's; the base execution id is retained
+   (..self.clone() upstream, round 80: this copy dropped it). *)
 let for_environment_id registry ~environment_id =
   {
     bound_environment_id =
       (match environment_id with
        | Some _ as e -> e
        | None -> registry.base_environment_id);
-    bound_execution_id = None;
+    bound_execution_id = registry.base_execution_id;
     bound_file_credentials = None;
   }
 

@@ -9335,3 +9335,67 @@ selftest 590 checks, all pass (585 + 5 new round-79 checks),
 interception probes 463/463 blocked.  Remaining absent-by-name
 0, guardian absent-by-name 0, plan-only 0.  No push
 (integrator).
+
+## Completeness deepening round 80: proxy state-constraints/attribution/secret-substitution boundary (2026-12-26)
+
+New codex_proxy_state_attribution_secret_boundary_semantics.ml
+(semantic class name): state.rs + attribution.rs +
+secret_substitution.rs (+ policy.rs DomainPattern constraint
+algebra, config.rs effective entries) re-embodied under
+upstream names, cross-checking the state-secret-context,
+attribution, config-dial-policy and seccomp-domain-policy
+production copies: 52 bodies -- state build/validate 18,
+attribution 14, secret substitution 20.  52 negative/
+constraint probes, all pass; platform_verified = false.
+Upstream allowances kept exactly, never tightened: a
+brokerage-created proxy gets the global allowlist only when
+neither config nor constraints name allowed domains, allowlist
+expansion tolerates required entries overridden by config
+denials, an absent attribution frame binds the environment
+state, identity content-encoding supports body substitution,
+placeholders may be any opaque ASCII.  Registered subset:
+rama Uri/HeaderValue validity, IDNA/punycode, stream timing
+and secret-store contents enter as host inputs; HashSet
+missing-entry order is sorted here.
+
+Production fail-open deviations fixed: (1) the
+seccomp-domain-policy constraint pattern parse only
+normalized, so junk subdomains (space, slash, ends-in-number
+spellings) read as inside a managed apex allowlist where
+UrlHost::parse fails upstream and the domain collapses to
+empty; it now mirrors parse_domain_for_constraints (bracket
+unwrap, wildcard/percent verbatim, WHATWG IPv4, bracketed
+IPv6 display, forbidden host code points fail to empty).
+(2) The config-dial-policy domain_entries filtered raw
+entries, so an allow+deny duplicate pattern appeared in
+allowed_domains and entered the allow set and managed
+constraint comparison as allowed; it now reads
+effective_entries (deny wins, first-seen order).  (3) Its
+allow_unix_sockets filtered the raw list, so an allow+deny
+duplicate path still read as allowed where upstream entries
+is a BTreeMap; last write wins per exact path, sorted
+iteration.  (4) Attribution truncated frames read as
+InvalidData where read_exact EOF is UnexpectedEof, and
+for_environment_id dropped the base execution id retained
+upstream; both fixed.
+
+Negative interception probes expanded 463 to 479 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): proxy
+state-constraints/attribution/secret-substitution shaped
+attempts -- constraint/managed-allowlist/deny-wins/socket-
+collapse/attribution/placeholder/substitution/secret-source/
+brokerage env spellings, junk-subdomain, truncated-frame,
+duplicate-deny and placeholder writers, node and read-only
+python -- on top of the round-49..79 four hundred sixty-three.
+All 479 blocked in this VM; environment-unavailable stays an
+explicit skip, never a pass, and platform_verified stays
+false.  ococ overlap registered only: ococ has no
+network-proxy state/attribution/substitution code to reuse.
+Build: TMPDIR=~/workspace/.tmp-cache/sandbox80/tmp dune build
+-j2 --build-dir ~/workspace/.build-sandbox-r80 selftest exe
+green; selftest 595 checks, all pass (590 + 5 new round-80
+checks), interception probes 479/479 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

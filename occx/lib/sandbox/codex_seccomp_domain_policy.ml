@@ -459,16 +459,88 @@ let is_strict_subdomain child parent =
   normalize_domain child <> normalize_domain parent
   && is_subdomain_or_equal child parent
 
+(* policy.rs parse_domain_for_constraints (round 80: this copy
+   only normalized, so a junk spelling like "foo bar.example.com"
+   or "a/b.example.com" read as a subdomain of a managed
+   **.example.com pattern and passed the constraint subset check
+   where UrlHost::parse fails upstream and the domain collapses
+   to empty; bracketed IPv6 also never matched its unbracketed
+   spelling).  Trim, strip trailing dots, unwrap brackets,
+   keep */?/% spellings verbatim, otherwise the UrlHost subset:
+   WHATWG IPv4 (an ends-in-number host that is not a valid IPv4
+   spelling fails), IPv6 literal, forbidden host code points
+   fail to empty, else the lowercased domain. *)
+let parse_domain_for_constraints domain =
+  let domain = trim_trailing_dots (E.trim domain) in
+  if domain = "" then ""
+  else
+    let host =
+      if
+        String.length domain >= 2
+        && domain.[0] = '['
+        && domain.[String.length domain - 1] = ']'
+      then String.sub domain 1 (String.length domain - 2)
+      else domain
+    in
+    if
+      String.contains host '*' || String.contains host '?'
+      || String.contains host '%'
+    then domain
+    else
+      match parse_whatwg_ipv4 host with
+      | Some (a, b, c, d) -> Printf.sprintf "%d.%d.%d.%d" a b c d
+      | None -> (
+          match D.parse_ip_addr host with
+          (* UrlHost Display brackets IPv6 literals. *)
+          | Some (D.Ipv6_addr segs) ->
+              "[" ^ D.ipv6_to_string segs ^ "]"
+          | Some ip -> D.ip_to_string ip
+          | None ->
+              let last_label =
+                match List.rev (String.split_on_char '.' host) with
+                | last :: _ -> last
+                | [] -> ""
+              in
+              let ends_in_number =
+                last_label <> ""
+                && (String.for_all
+                      (fun ch -> ch >= '0' && ch <= '9')
+                      last_label
+                    || (String.length last_label >= 2
+                        && last_label.[0] = '0'
+                        && (last_label.[1] = 'x' || last_label.[1] = 'X')
+                        && String.for_all
+                             (fun ch ->
+                               (ch >= '0' && ch <= '9')
+                               || (ch >= 'a' && ch <= 'f')
+                               || (ch >= 'A' && ch <= 'F'))
+                             (String.sub last_label 2
+                                (String.length last_label - 2))))
+              in
+              if
+                ends_in_number
+                || String.exists
+                     (fun ch ->
+                       List.mem ch
+                         [ '\000'; '\t'; '\n'; '\r'; ' '; '#'; '/';
+                           ':'; '<'; '>'; '?'; '@'; '['; '\\'; ']';
+                           '^'; '|' ])
+                     host
+              then ""
+              else String.lowercase_ascii host)
+
 let parse_domain_pattern_for_constraints input =
   let input = E.trim input in
   if input = "" then Exact_domain ""
   else if String.length input >= 3 && String.sub input 0 3 = "**." then
     Apex_and_subdomains
-      (normalize_domain (String.sub input 3 (String.length input - 3)))
+      (parse_domain_for_constraints
+         (String.sub input 3 (String.length input - 3)))
   else if String.length input >= 2 && String.sub input 0 2 = "*." then
     Subdomains_only
-      (normalize_domain (String.sub input 2 (String.length input - 2)))
-  else Exact_domain (normalize_domain input)
+      (parse_domain_for_constraints
+         (String.sub input 2 (String.length input - 2)))
+  else Exact_domain (parse_domain_for_constraints input)
 
 let domain_pattern_allows pattern candidate =
   match (pattern, candidate) with

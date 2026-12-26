@@ -165,12 +165,35 @@ let domain_entries cfg permission =
   match cfg.cfg_domains with
   | None -> None
   | Some entries ->
+      (* config.rs domain_entries reads effective_entries
+         (round 80: this copy filtered raw entries, so an
+         allow+deny duplicate pattern appeared in
+         allowed_domains and entered the allow set /
+         constraint comparison as allowed): exact-pattern
+         duplicates collapse to the max permission, deny wins
+         in either order, first-seen order. *)
+      let order =
+        List.fold_left
+          (fun acc e ->
+            if List.mem e.entry_pattern acc then acc
+            else acc @ [ e.entry_pattern ])
+          [] entries
+      in
       let selected =
         List.filter_map
-          (fun e ->
-            if e.entry_permission = permission then Some e.entry_pattern
-            else None)
-          entries
+          (fun pattern ->
+            let effective =
+              if
+                List.exists
+                  (fun e ->
+                    e.entry_pattern = pattern
+                    && e.entry_permission = Deny_domain)
+                  entries
+              then Deny_domain
+              else Allow_domain
+            in
+            if effective = permission then Some pattern else None)
+          order
       in
       if selected = [] then None else Some selected
 let allowed_domains cfg = domain_entries cfg Allow_domain
@@ -179,10 +202,20 @@ let allow_unix_sockets cfg =
   match cfg.cfg_unix_sockets with
   | None -> []
   | Some entries ->
+      (* Upstream entries is a BTreeMap (round 80: this copy
+         filtered the raw list, so an allow+deny duplicate path
+         still read as allowed): last write wins per exact
+         path, iteration in sorted path order. *)
+      let collapsed =
+        List.fold_left
+          (fun acc (path, permission) ->
+            (path, permission) :: List.remove_assoc path acc)
+          [] entries
+      in
       List.filter_map
         (fun (path, permission) ->
           if permission = Allow_socket then Some path else None)
-        entries
+        (List.sort (fun (a, _) (b, _) -> String.compare a b) collapsed)
 let upsert_domain_permission cfg host permission normalize =
   let entries = match cfg.cfg_domains with Some e -> e | None -> [] in
   let normalized_host = normalize host in

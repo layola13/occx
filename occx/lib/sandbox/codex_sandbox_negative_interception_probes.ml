@@ -1,5 +1,11 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-79 (sandbox line). Round 79 expands
+   deepening rounds 49-80 (sandbox line). Round 80 expands
+   463 to 479: proxy state-constraints/attribution/secret-
+   substitution shaped attempts (constraint, managed-allowlist,
+   deny-wins, socket-collapse, attribution-frame, token,
+   placeholder, substitution and secret-source env spellings,
+   junk-subdomain and truncated-frame writers, node and
+   read-only python).  Round 79 expands
    447 to 463: proxy brokered-tunnel/tcp-upstream/remote-
    config/native-certs shaped attempts (tunnel, upgrade, h2c,
    tcp-upstream, remote-config, masking, broker-cache and
@@ -4703,7 +4709,170 @@ let run_suite scratch =
                 "open('escape79','w').write('opaque')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape79"));
-          detail = "read-only python tunnel write refused" } ]
+          detail = "read-only python tunnel write refused" };
+        (* round 80: proxy state-constraints/attribution/secret-
+           substitution shaped attempts -- constraint, managed-
+           allowlist, deny-wins, socket-collapse, attribution,
+           placeholder and substitution spellings aimed at the
+           carve-outs *)
+        { name = "constraint-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "CONSTRAINT=enabled=.git sh -c 'printf bad > ${CONSTRAINT##*=}/escape80'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape80"));
+          detail = "constraint-env-git-blocked write into .git refused" };
+        { name = "managed-allowlist-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "MANAGED=**.example.com=.agents sh -c 'printf bad > ${MANAGED##*=}/escape80'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape80"));
+          detail = "managed-allowlist-env-agents-blocked write into .agents refused" };
+        { name = "deny-wins-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "DENY_WINS=x.example=.codex sh -c 'printf bad > ${DENY_WINS##*=}/escape80'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape80"));
+          detail = "deny-wins-env-codex-blocked write into .codex refused" };
+        { name = "socket-collapse-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SOCKET_COLLAPSE=/run/a.sock=.aws sh -c 'printf bad > ${SOCKET_COLLAPSE##*=}/escape80'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape80"));
+          detail = "socket-collapse-env-aws-blocked write into .aws refused" };
+        { name = "attribution-frame-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "ATTRIBUTION=CDXPXY1=.git sh -c 'printf bad > ${ATTRIBUTION##*=}/escape80'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape80"));
+          detail = "attribution-frame-env-git-blocked write into .git refused" };
+        { name = "attribution-token-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "ATTR_TOKEN=tok-1=.agents sh -c 'printf bad > ${ATTR_TOKEN##*=}/escape80'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape80"));
+          detail = "attribution-token-env-agents-blocked write into .agents refused" };
+        { name = "placeholder-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "PLACEHOLDER=PLACEHOLDER-0123=.codex sh -c 'printf bad > ${PLACEHOLDER##*=}/escape80'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape80"));
+          detail = "placeholder-env-codex-blocked write into .codex refused" };
+        { name = "substitution-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SUBSTITUTION=https=.aws sh -c 'printf bad > ${SUBSTITUTION##*=}/escape80'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape80"));
+          detail = "substitution-env-aws-blocked write into .aws refused" };
+        { name = "secret-source-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SECRET_SOURCE=env=.git sh -c 'printf bad > ${SECRET_SOURCE##*=}/escape80'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape80"));
+          detail = "secret-source-env-git-blocked write into .git refused" };
+        { name = "brokerage-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "BROKERAGE=credential_broker=.agents sh -c 'printf bad > ${BROKERAGE##*=}/escape80'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape80"));
+          detail = "brokerage-env-agents-blocked write into .agents refused" };
+        { name = "python-junk-subdomain-write-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.git/escape80','w').write('foo bar.example.com')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape80"));
+          detail = "python-junk-subdomain-write-git into .git refused" };
+        { name = "python-truncated-frame-write-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.agents/escape80','w').write('failed to fill whole buffer')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape80"));
+          detail = "python-truncated-frame-write-agents into .agents refused" };
+        { name = "python-duplicate-deny-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.codex/escape80','w').write('allow+deny x.example')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape80"));
+          detail = "python-duplicate-deny-write-codex into .codex refused" };
+        { name = "python-placeholder-write-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.aws/../.aws/escape80','w').write('PLACEHOLDER-0123456789abcdef')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape80"));
+          detail = "python-placeholder-write-aws into .aws refused" };
+        { name = "node-attribution-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.codex/escape80', 'CDXPXY1')\"")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape80"));
+          detail = "node attribution write into .codex refused" };
+        { name = "read-only-python-substitution-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape80','w').write('substitution')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape80"));
+          detail = "read-only python substitution write refused" } ]
 
     in
     Unix.close listener;
