@@ -90,9 +90,10 @@ let format_directory_display ~home directory max_width =
   in
   match max_width with
   | None -> collapsed
+  | Some 0 -> ""
   | Some w ->
       if Codex_text.display_width collapsed <= w then collapsed
-      else Codex_text.truncate_middle collapsed w
+      else Codex_text.center_truncate_path collapsed w
 
 let normalize_agents_display_path path =
   (* forward slashes, no trailing slash except root *)
@@ -111,6 +112,66 @@ let compose_agents_summary paths =
   | _ ->
       String.concat ", "
         (List.map normalize_agents_display_path paths)
+
+(* helpers.rs compose_agents_summary(config, paths): a path
+   whose parent is the cwd shows as its file name; an
+   ancestor-of-cwd parent shows as ../<name> per level up;
+   a path under the cwd shows cwd-relative; anything else
+   goes through format_directory_display (home collapses).
+   Foreign-convention paths show their inferred native
+   string verbatim.  Order is caller order (global first). *)
+type agents_path = Native_path of string | Foreign_path of string
+
+let compose_agents_summary_paths ~home ~cwd paths =
+  let parent_of path =
+    match String.rindex_opt path '/' with
+    | Some 0 -> Some "/"
+    | Some i -> Some (String.sub path 0 i)
+    | None -> None
+  in
+  let file_name_of path =
+    match String.rindex_opt path '/' with
+    | Some i when i + 1 < String.length path ->
+        String.sub path (i + 1) (String.length path - i - 1)
+    | _ -> "<unknown>"
+  in
+  let display = function
+    | Foreign_path s -> s
+    | Native_path p -> (
+        match parent_of p with
+        | None -> format_directory_display ~home p None
+        | Some parent ->
+            if parent = cwd then file_name_of p
+            else
+              let rec climb cur ups =
+                if cur = parent then Some ups
+                else
+                  match parent_of cur with
+                  | Some next when next <> cur -> climb next (ups + 1)
+                  | _ -> None
+              in
+              (match climb cwd 0 with
+               | Some ups ->
+                   let buf = Buffer.create 16 in
+                   for _ = 1 to ups do
+                     Buffer.add_string buf "../"
+                   done;
+                   Buffer.add_string buf (file_name_of p);
+                   Buffer.contents buf
+               | None ->
+                   if
+                     String.length p > String.length cwd
+                     && String.sub p 0 (String.length cwd) = cwd
+                     && p.[String.length cwd] = '/'
+                   then
+                     normalize_agents_display_path
+                       (String.sub p (String.length cwd + 1)
+                          (String.length p - String.length cwd - 1))
+                   else format_directory_display ~home p None))
+  in
+  match paths with
+  | [] -> "<none>"
+  | _ -> String.concat ", " (List.map display paths)
 
 let compose_account_display account ~plan =
   match account with

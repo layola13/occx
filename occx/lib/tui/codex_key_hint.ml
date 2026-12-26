@@ -133,6 +133,25 @@ let is_plain_text_key_event ev =
 (* has_ctrl_or_alt (non-Windows: AltGr never applies). *)
 let has_ctrl_or_alt (m : Codex_key.modifiers) = m.ctrl || m.alt
 
+(* key_hint.rs KeyBinding::is_press / KeyBindingListExt:
+   both sides normalize (shifted letters, raw C0 chords,
+   ctrl-5 = ctrl-]); Release never presses, Repeat does. *)
+type key_event_kind = Press | Repeat | Release
+
+let is_press binding event kind =
+  kind <> Release
+  && Codex_key.normalize_event binding = Codex_key.normalize_event event
+
+let bindings_is_pressed bindings event kind =
+  List.exists (fun b -> is_press b event kind) bindings
+
+let ctrl_alt code =
+  { Codex_key.code;
+    modifiers =
+      { Codex_key.no_mods with ctrl = true; alt = true } }
+
+let shift code = Codex_key.with_shift code
+
 (* key_hint.rs MODIFIER_LABELS under cfg(test)/macOS:
    compact symbols, glued without '+', order ctrl shift
    alt super.  The Linux labels above stay the runtime

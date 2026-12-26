@@ -1560,7 +1560,7 @@ let () =
      = "\x1b]9;Turn complete\x07"
      && Codex_terminal.notify_sequence Codex_terminal.Osc777
           ~title:"Codex" "Turn complete"
-        = "\x1b]777;notify;Codex;Turn complete\x07"
+        = "\x1b]777;notify;Codex;Turn complete\x1b\\"
      && Codex_terminal.notify_sequence Codex_terminal.Bel
           ~title:"Codex" "Turn complete"
         = "\x07");
@@ -5201,6 +5201,43 @@ let () =
     .path_additional_dirs_job_control_pin;
   check "path occurrence census registry pins"
     Codex_path_occurrence_census_registry.census_pins_hold;
+  check "unit expansion clock format"
+    Codex_unit_test_expansion_checks.clock_pin;
+  check "unit expansion motion reduced"
+    Codex_unit_test_expansion_checks.motion_pin;
+  check "unit expansion scroll state"
+    Codex_unit_test_expansion_checks.scroll_pin;
+  check "unit expansion goal display"
+    Codex_unit_test_expansion_checks.goal_pin;
+  check "unit expansion status state"
+    Codex_unit_test_expansion_checks.status_state_pin;
+  check "unit expansion width"
+    Codex_unit_test_expansion_checks.width_pin;
+  check "unit expansion terminal title"
+    Codex_unit_test_expansion_checks.terminal_title_pin;
+  check "unit expansion osc notifications"
+    Codex_unit_test_expansion_checks.osc_pin;
+  check "unit expansion status helpers"
+    Codex_unit_test_expansion_checks.status_helpers_pin;
+  check "unit expansion key hint"
+    Codex_unit_test_expansion_checks.key_hint_pin;
+  check "unit expansion live wrap"
+    Codex_unit_test_expansion_checks.live_wrap_pin;
+  check "unit expansion additional dirs"
+    Codex_unit_test_expansion_checks.additional_dirs_pin;
+  check "unit expansion exec command"
+    Codex_unit_test_expansion_checks.exec_command_pin;
+  check "journey empty error state"
+    Codex_unit_test_expansion_checks.journey_empty_error_pin;
+  check "journey approval bottom stable"
+    Codex_unit_test_expansion_checks
+    .journey_approval_bottom_stable_pin;
+  check "journey working spinner frames"
+    Codex_unit_test_expansion_checks.journey_spinner_frames_pin;
+  check "journey option3 session decision"
+    Codex_unit_test_expansion_checks.journey_option3_session_pin;
+  check "unit test verdicts expansion registry"
+    Codex_unit_test_verdicts.expansion_registry_pin;
   List.iter
     (fun (name, ok) -> check ("unit-test transcription " ^ name) ok)
     Codex_clock_thread_link_hint_checks.all_checks;

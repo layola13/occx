@@ -9395,3 +9395,46 @@ surface + census registry; 654 checks ok in total
 for the round).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Unit-test surface expansion (tui line, 2026-12-26)
+
+Denominator 7,407 tests in 717 files (#[test] 4,225 +
+#[tokio::test...] 3,182 over codex-rs/tui at 52baeae).
+Registered 61 -> 131 (parallel cluster +11 landed
+first; this round +63 gross across 13 clusters, 4
+clock_format overlapping it, net +59), residual 7,276; no cross-track sums.  Pins in
+codex_unit_test_expansion_checks (semantic 1:1, form not
+copied): clock_format 4, motion 2, scroll_state 2,
+goal_display 2, status_state 2, width 5, terminal_title
+6, notifications/osc 5, status/helpers 7, key_hint 12,
+live_wrap 6, additional_dirs 6, exec_command 4.
+Consistent: clock/motion/scroll/goal/title/live_wrap/
+additional_dirs/exec_command.  True differences fixed:
+OSC777 ST terminator + control/semicolon sanitization +
+max-body ellipsis truncation (codex_terminal);
+usable_content_width + ambiguous-promotion/cluster
+physical_row_count_mode (codex_unicode_width);
+compose_agents_summary cwd/home/foreign relativization +
+format_directory_display max_width=0 (codex_status_card);
+guardian aggregate + retry-header take-once surface
+(codex_status_indicator_surface); is_press/
+bindings_is_pressed/ctrl_alt surface (codex_key_hint).
+Exclusions / long-tail truncation: tests/suite vt100/PTY
+64 with PTY+differential routes, 1,890 assert_snapshot!
+call sites with the golden census, tokio app/chatwidget
+integration residual registered by category in
+codex_unit_test_verdicts (not enumerated), windows/macos
+cfg arms not fake-mapped on Linux.  Closed completeness
+occurrence sequences not re-counted.
+Journey criteria pinned in-process: empty state composer
+anchor + no approval rows, error state esc-cancel queue
+clear, approval overlay bottom-anchored and frame-stable
+across re-renders with no Working row, Working spinner
+10-frame 100ms cycle + delay blank + reduced static,
+option-3 = Accept_for_session decision; PTY harness
+probe verified empty composer, overlay, option 3 and
+second-turn no-ask (Working row not captured: mock turn
+is instant, spinner pinned in-process).  selftest +18
+checks this round (654 -> 672 before parallel lines).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

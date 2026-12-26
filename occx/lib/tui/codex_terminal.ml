@@ -113,9 +113,48 @@ let mark_drawn _lim ~now_ms = { last_draw_ms = Some now_ms }
 type notification_method = Auto | Osc9 | Osc777 | Bel
 
 let bel_sequence = "\x07"
-let osc9_sequence message = "\x1b]9;" ^ message ^ "\x07"
-let osc777_sequence ~title message =
-  "\x1b]777;notify;" ^ title ^ ";" ^ message ^ "\x07"
+
+(* notifications/osc.rs PostNotification::write_ansi: control
+   chars become spaces (never terminate/escape the OSC body);
+   for OSC 777 an ASCII ';' would delimit fields, so it is
+   widened to the fullwidth semicolon.  A body longer than
+   max_body_bytes truncates at a char boundary leaving room
+   for the ellipsis, which is appended. *)
+let sanitize_notification_body ~osc777 ~max_body_bytes message =
+  let buf = Buffer.create (String.length message) in
+  List.iter
+    (fun cp ->
+      if osc777 && cp = Char.code ';' then
+        Buffer.add_string buf "\xef\xbc\x9b" (* fullwidth ; *)
+      else if cp < 0x20 || (cp >= 0x7F && cp < 0xA0) then
+        Buffer.add_char buf ' '
+      else Codex_fuzzy_match.encode_cp buf cp)
+    (Codex_fuzzy_match.codepoints message);
+  let body = Buffer.contents buf in
+  if String.length body <= max_body_bytes then body
+  else
+    let budget = max 0 (max_body_bytes - 3) in
+    let rec floor_boundary i =
+      if i <= 0 then 0
+      else if i >= String.length body then String.length body
+      else if Char.code body.[i] land 0xC0 = 0x80 then
+        floor_boundary (i - 1)
+      else i
+    in
+    String.sub body 0 (floor_boundary budget)
+    ^ "\xe2\x80\xa6" (* ellipsis *)
+
+let osc9_sequence ?(max_body_bytes = max_int) message =
+  "\x1b]9;"
+  ^ sanitize_notification_body ~osc777:false ~max_body_bytes message
+  ^ "\x07"
+
+(* OSC 777 terminates with ST (ESC backslash), not BEL;
+   upstream title is fixed "Codex" at the call site. *)
+let osc777_sequence ?(max_body_bytes = max_int) ~title message =
+  "\x1b]777;notify;" ^ title ^ ";"
+  ^ sanitize_notification_body ~osc777:true ~max_body_bytes message
+  ^ "\x1b\\"
 
 (* tmux passthrough wrapping (notifications/osc.rs): DCS
    tmux; <esc doubled> ST *)
@@ -157,7 +196,7 @@ let auto_method () =
   then Osc9
   else Bel
 
-let notify_sequence ?in_tmux method_ ~title message =
+let notify_sequence ?in_tmux ?max_body_bytes method_ ~title message =
   let in_tmux =
     match in_tmux with
     | Some v -> v
@@ -167,8 +206,8 @@ let notify_sequence ?in_tmux method_ ~title message =
   let seq =
     match method_ with
     | Bel -> bel_sequence
-    | Osc9 | Auto -> osc9_sequence message
-    | Osc777 -> osc777_sequence ~title message
+    | Osc9 | Auto -> osc9_sequence ?max_body_bytes message
+    | Osc777 -> osc777_sequence ?max_body_bytes ~title message
   in
   if in_tmux && method_ <> Bel then wrap_tmux seq else seq
 

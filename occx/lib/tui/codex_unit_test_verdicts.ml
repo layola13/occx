@@ -126,3 +126,127 @@ let mapped_tests =
 
 let count verdict =
   List.length (List.filter (fun c -> c.verdict = verdict) clusters)
+
+(* ---- expansion round (tui line, 2026-12-26) ----
+   Denominator: 7,407 tests in 717 files (#[test] 4,225 +
+   #[tokio::test...] 3,182, attribute regex over .rs under
+   codex-rs/tui at 52baeae).  Registered before this round:
+   61.  A parallel tui cluster then registered 11 more
+   (clock/line-truncation/user-prompt/footer-hint/
+   thread-links/key-hint-label, commit 78ce0a9c).  This
+   round maps 63 across 13 clusters (pins in
+   codex_unit_test_expansion_checks), of which the 4
+   clock_format tests overlap that parallel cluster, so
+   net new registration is 59; registered total 131,
+   residual 7,276.  No cross-track sums; journey pins are
+   occx criteria outside this denominator.
+   Exclusions / long-tail truncation registration (the
+   residual is registered by category, not enumerated):
+   tests/suite vt100/PTY 64 tests stay with the PTY +
+   differential routes; 1,890 assert_snapshot! call sites
+   stay with the golden/snapshot census; tokio async
+   app/chatwidget integration tests stay with their
+   feature surfaces until a pure cluster is selected;
+   platform-native arms (windows/macos cfg) are not
+   fake-mapped on this Linux host.  Completeness
+   occurrence censuses (attribute/key-code/AppEvent/
+   render-style/widget-layout/buffer-text/time/path) are
+   closed sequences and are not re-counted here. *)
+
+let expansion_clusters =
+  [ { upstream_file = "src/clock_format_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit expansion clock format";
+      note =
+        "locale precedence, C/POSIX 24h, strftime and \
+         native pattern parsers; glibc nl_langinfo arm \
+         platform-excluded" };
+    { upstream_file = "src/motion.rs"; upstream_tests = 2;
+      verdict = Consistent;
+      occx_check = "unit expansion motion reduced";
+      note = "reduced-motion indicator fallback + plain shimmer" };
+    { upstream_file = "src/bottom_pane/scroll_state.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit expansion scroll state";
+      note = "wrap navigation, page/jump clamping, visibility" };
+    { upstream_file = "src/goal_display.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit expansion goal display";
+      note = "compact elapsed + usage summary" };
+    { upstream_file = "src/chatwidget/status_state.rs";
+      upstream_tests = 2; verdict = True_diff_fixed;
+      occx_check = "unit expansion status state";
+      note =
+        "no executable guardian-aggregate / retry-header \
+         surface; added to codex_status_indicator_surface" };
+    { upstream_file = "src/width.rs"; upstream_tests = 5;
+      verdict = True_diff_fixed;
+      occx_check = "unit expansion width";
+      note =
+        "usable_content_width missing and physical rows \
+         lacked ambiguous promotion / cluster straddle; \
+         added physical_row_count_mode" };
+    { upstream_file = "src/terminal_title.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit expansion terminal title";
+      note =
+        "sanitize, invisible-format strip, 240-char \
+         truncation, OSC0 BEL, ASCII screen title" };
+    { upstream_file = "src/notifications/osc.rs";
+      upstream_tests = 5; verdict = True_diff_fixed;
+      occx_check = "unit expansion osc notifications";
+      note =
+        "OSC777 ended BEL not ST, control chars and ';' \
+         unsanitized, no max-body ellipsis truncation" };
+    { upstream_file = "src/status/helpers.rs";
+      upstream_tests = 7; verdict = True_diff_fixed;
+      occx_check = "unit expansion status helpers";
+      note =
+        "compose_agents_summary lacked cwd/home/foreign \
+         relativization; format_directory_display lacked \
+         max_width=0 empty" };
+    { upstream_file = "src/key_hint.rs";
+      upstream_tests = 12; verdict = True_diff_fixed;
+      occx_check = "unit expansion key hint";
+      note =
+        "is_press/bindings_is_pressed/ctrl_alt had no \
+         executable surface in codex_key_hint" };
+    { upstream_file = "src/live_wrap.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit expansion live wrap";
+      note =
+        "hard wrap, emoji/CJK, sound-mark grapheme, \
+         fragmentation invariance, newline, rewrap" };
+    { upstream_file = "src/additional_dirs.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit expansion additional dirs";
+      note = "add-dir warning gate per permission profile" };
+    { upstream_file = "src/exec_command.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit expansion exec command";
+      note =
+        "escape, bash/zsh -lc strip, split round-trip, \
+         windows path preserved" } ]
+
+let upstream_denominator = 7_407
+let upstream_files = 717
+let registered_before_expansion = 61
+let expansion_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    expansion_clusters
+
+let parallel_registered = 11
+let overlap_with_parallel = 4
+
+let registered_total =
+  registered_before_expansion + parallel_registered
+  + expansion_mapped_tests - overlap_with_parallel
+
+let residual_tests = upstream_denominator - registered_total
+
+let expansion_registry_pin =
+  mapped_tests = registered_before_expansion
+  && expansion_mapped_tests = 63
+  && registered_total = 131
+  && residual_tests = 7_276
+  && List.length expansion_clusters = 13

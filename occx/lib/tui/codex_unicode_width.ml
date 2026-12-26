@@ -762,3 +762,64 @@ let physical_row_count s width =
       (codepoints s);
     !rows
   end
+
+(* width.rs usable_content_width: strict-positive contract;
+   reserved columns exhausting the width yield None, never
+   a zero-width content area. *)
+let usable_content_width total_width reserved_cols =
+  let remaining = total_width - reserved_cols in
+  if remaining > 0 then Some remaining else None
+
+let usable_content_width_u16 = usable_content_width
+
+(* width.rs physical_row_count with an ambiguous-width mode:
+   grapheme clusters are the unit (a halfwidth sound-mark
+   cluster straddles the edge without a gap); a promoted or
+   first-char-wide cluster wider than one cell leaves the
+   last column unused when it would start there. *)
+(* Minimal extended-cluster grouping for row counting:
+   a base codepoint absorbs following zero-width marks,
+   halfwidth sound marks and ZWJ-joined codepoints. *)
+let clusters s =
+  let rec go acc current = function
+    | [] -> List.rev (match current with [] -> acc | _ -> current :: acc)
+    | cp :: rest ->
+        let joins =
+          current <> []
+          && (char_width cp = Some 0 || cp = 0xFF9E || cp = 0xFF9F
+              || cp = 0x200D
+              || (match current with 0x200D :: _ -> true | _ -> false))
+        in
+        if joins then go acc (cp :: current) rest
+        else
+          go
+            (match current with [] -> acc | _ -> current :: acc)
+            [ cp ] rest
+  in
+  List.map List.rev (go [] [] (codepoints s))
+
+let physical_row_count_mode mode s wrap_width =
+  if wrap_width <= 0 then 1
+  else
+    let cells = ref 0 in
+    List.iter
+      (fun cps ->
+        let first = match cps with [] -> 0 | cp :: _ -> cp in
+        let cluster_width =
+          List.fold_left
+            (fun acc cp ->
+              acc
+              + (match char_width cp with Some w -> w | None -> 0)
+              + if cp = 0xFF9E || cp = 0xFF9F then 1 else 0)
+            0 cps
+        in
+        let promoted = widens mode first && cluster_width = 1 in
+        let width = if promoted then 2 else cluster_width in
+        if
+          width > 1 && wrap_width > 1
+          && !cells mod wrap_width = wrap_width - 1
+          && (promoted || char_width first = Some 2)
+        then incr cells;
+        cells := !cells + width)
+      (clusters s);
+    max 1 ((!cells + wrap_width - 1) / wrap_width)

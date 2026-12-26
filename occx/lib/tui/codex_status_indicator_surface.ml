@@ -272,3 +272,62 @@ let wrapped_details_lines widget width =
             in
             List.rev ([ dim (truncate_ellipsis text width) ] :: rest)
       else lines
+
+(* chatwidget/status_state.rs: pending guardian reviews
+   aggregate into one status snapshot (single review keeps
+   its detail verbatim at max 1 line; parallel reviews list
+   up to three bullet details plus a "+N more" tail at max
+   4 lines); start_or_update replaces an existing id in
+   place, finish reports whether an entry was removed.
+   The retry header is remembered once (first wins) and
+   taken once. *)
+type guardian_status = {
+  guardian_header : string;
+  guardian_details : string option;
+  guardian_details_max_lines : int;
+}
+
+type pending_guardian_reviews = (string * string) list
+
+let guardian_start_or_update entries id detail =
+  if List.exists (fun (existing, _) -> existing = id) entries then
+    List.map
+      (fun (existing, old) ->
+        if existing = id then (existing, detail) else (existing, old))
+      entries
+  else entries @ [ (id, detail) ]
+
+let guardian_finish entries id =
+  let kept = List.filter (fun (existing, _) -> existing <> id) entries in
+  (kept, List.length kept <> List.length entries)
+
+let guardian_status_indicator_state entries =
+  match entries with
+  | [] -> None
+  | [ (_, detail) ] ->
+      Some
+        { guardian_header = "Reviewing approval request";
+          guardian_details = Some detail;
+          guardian_details_max_lines = 1 }
+  | _ ->
+      let shown =
+        List.filteri (fun i _ -> i < 3) entries
+        |> List.map (fun (_, detail) -> "\xe2\x80\xa2 " ^ detail)
+      in
+      let remaining = List.length entries - 3 in
+      let lines =
+        if remaining > 0 then
+          shown @ [ Printf.sprintf "+%d more" remaining ]
+        else shown
+      in
+      Some
+        { guardian_header =
+            Printf.sprintf "Reviewing %d approval requests"
+              (List.length entries);
+          guardian_details = Some (String.concat "\n" lines);
+          guardian_details_max_lines = 4 }
+
+let remember_retry_status_header remembered current_header =
+  match remembered with Some _ -> remembered | None -> Some current_header
+
+let take_retry_status_header remembered = (remembered, None)
