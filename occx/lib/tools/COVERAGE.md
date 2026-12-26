@@ -2,7 +2,8 @@
 
 Equivalent-deduction recensus (2026-12-26, user
 decision): old occurrence series sealed unchanged
-(64,250 total; 40,974 remaining after round 74); new
+(64,250 total; 40,974 remaining after round 74,
+40,521 after round 75); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -10,6 +11,181 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 75 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-74 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens and let families through the remaining
+zero-argument method-call bindings of round 74,
+40,974 remaining); this round bodies the next
+coherent family at the registered round size, the
+single-argument path-call let bindings
+[let x = Path::callee(arg);] binding a plain
+identifier -- one qualified-path callee (at least
+one [::]), exactly one argument (a trailing comma
+does not make a second, and two string arguments
+are two, never one masked comma), no turbofish,
+no method chain, fallible or [.await] tail, and
+the [::clone] leaf excluded as its own later
+family (the path form [Arc::clone(&value)] is
+reference-count construction, distinct from the
+clone-tail [recv.clone()] bindings of round 51),
+453 occurrences.  The single argument evaluates
+first, in full, the path callee then runs, and
+the plain name binds only after the call
+completes, so a taken invocation id, a downgraded
+session handle or a spawned shutdown task cannot
+be observed half-bound, and an absent grant or
+exposure is decided inside the callee, never
+defaulted by the binding.  Masked census as in
+round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim
+excerpts; 636 files, reproducing round 30's [let]
+21,822, [if let] 1,036, [while let] 56 and
+[let mut] 2,851 exactly as census checks);
+if-let / while-let / let-chain heads excluded
+from this family as in earlier rounds, and a
+[mut], tuple, struct, discard or type-ascribed
+pattern, a bare-identifier callee, a macro
+callee, a zero- or multi-argument path call, a
+turbofish path call, a [::clone] leaf, a method
+chain, a fallible [?] tail, an [.await] tail, a
+let-else form and a top-level operator expression
+around the call are not this family.  The shape
+occurs 1,429 times as a statement binding; 976
+were already bodied in rounds 40-74 under their
+pattern, constructor, combinator or
+message-extraction partitions, so this round
+bodies the remaining 453 and no occurrence is
+deducted twice (checked by source and line
+against every earlier let registry; the [::clone]
+form occurs a further 257 times, none yet bodied,
+and stays its own family, as do the patterned and
+multi-argument path-call bindings).  Patterns:
+plain identifier 453 throughout.  Callee leaves
+led by [spawn] 98, [allow_any] 52, [for_test]
+35, [make_mut] 23, [downgrade] 20, [plain] 18,
+[keyring] 15; bound names led by
+[approval_policy] 26, [permission_profile] 26,
+[step_context] 20, [provider] 19, [step] 14.
+Path segments: two 395, three 52, four 3, five
+3.  Test-file 338, production-file 115; 15 of 18
+crates carry any: core/tools 146, codex-mcp 123,
+rmcp-client 70, code-mode-runtime 32,
+code-mode-host 29, core/unified_exec 15, tools
+9, code-mode 8, ext/goal 5, git-utils 5,
+exec-server-protocol 3, file-watcher 3,
+code-mode-protocol 2, file-search 2, apply-patch
+1 (shell-command, execpolicy and file-system
+none).  Contexts: after [;] 338, block head after
+[{] 99, after [}] 16.  Terminator [;] throughout;
+297 single-line, spans total 1,627 lines, longest
+59.  This round bodies all 453 semantic 1:1
+(source, line, end_line, pattern_kind, context,
+terminator, binding text verbatim with whitespace
+outside string literals collapsed and comments
+dropped, since collapsing would let a line comment
+swallow the following code; shared core
+codex_body_let_single_arg_path_call_semantics.ml
+derives [pattern] / [binding_name] /
+[initializer_text], [pattern_kind] (agreeing with
+every registry field), [callee_path] / [leaf_name]
+/ [path_segments] / [argument_count] /
+[is_single_arg_path_call] / [question_count] /
+[await_count] / [has_closure_argument] on the
+bodied text, with string literals (raw strings
+included) masked to an [S] placeholder before any
+bracket or comma scan so a parenthesis, comma or
+[?] inside a string cannot move the argument
+boundary; host effects via run's check callback):
+
+- codex_core_body_let_single_arg_path_call_
+  semantics.ml: core 161 (core/tools 146,
+  core/unified_exec 15).
+
+- codex_mcp_body_let_single_arg_path_call_
+  semantics.ml: codex-mcp 123.
+
+- codex_rmcp_client_body_let_single_arg_path_call_
+  semantics.ml: rmcp-client 70.
+
+- codex_tools_body_let_single_arg_path_call_
+  semantics.ml: remaining crates 99
+  (code-mode-runtime 32, code-mode-host 29, tools
+  9, code-mode 8, ext/goal 5, git-utils 5,
+  exec-server-protocol 3, file-watcher 3,
+  code-mode-protocol 2, file-search 2, apply-patch
+  1).
+
+Recount after this round: remaining
+single-argument non-[clone] path-call plain-
+identifier bindings absent 0 of 453; body
+primary-lens remaining 40,521 of 64,250
+registered by lens (let 3,368, macro 11,181, if
+4,867, match 1,502, for-loop 1,233, while 117,
+loop 101, return 0, break 0, continue 0, [?]
+5,795, [.await] 6,995, async block 302, closure
+approx 5,012, unsafe block 48), plus the
+secondary expression lenses and the unpartitioned
+expression-statement layer from round 30.
+Equivalent-deduction caliber, synced not
+re-censused: of the 453 heads, 25 already lay
+inside earlier bodied spans and were already
+deducted there, so the true residual falls by at
+least the other 428 heads, from about 19,800 to
+at most about 19,372 before counting inner
+occurrences newly inside these spans (the bodied
+texts carry [.await] 87, [async] 77, macro 55,
+inner [let] 53, [?] 22, [if] 8, [match] 5,
+[for] 3, [while] 2, part already bodied or
+step-deducted); true residual therefore about
+19,300, with the assert 30-60 and closure 168
+uncertainties still visible, never allocated
+away.  Note the macro remainder still contains
+the assert-family occurrences already bodied as
+test assertion steps in earlier rounds, not
+subtracted in the old caliber; likewise the inner
+occurrences inside these 453 binding texts stay
+in their own lens remainders there.  Sampled
+decisions (taken invocation id
+[invocation_id = std::mem::take(&mut
+call.invocation_id)] in grpc_session/callbacks.rs,
+consuming the id exactly once and leaving the
+empty default behind so a replayed callback cannot
+bind it twice; downgraded session handle
+[session = Arc::downgrade(self)] in
+grpc/routing.rs, binding a weak handle that never
+keeps the session alive past shutdown; plain tool
+name [name = ToolName::plain(
+LIST_AGENT_MODELS_TOOL_NAME)] in router.rs,
+binding exactly the constant name with no
+namespace invented) match the bodied texts; no
+production deviation found this round.  Negative
+probes added: a [mut], tuple, discard or
+type-ascribed pattern, a bare-identifier or macro
+callee, a zero- or multi-argument path call (two
+string arguments counted two), a turbofish path
+call, a [::clone] leaf, a method chain, a
+fallible [?] tail, an [.await] tail, a top-level
+operator around the call, a let-else form and a
+string merely mentioning a path call are rejected
+by [is_single_arg_path_call], the plain,
+trailing-comma, string-argument and [async move]
+spawn shapes are accepted, the production
+[policy_check] binds [Forbidden] for
+[rm -rf /some/important/folder] even under an
+allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error before
+the name is bound (sandbox/approval standing
+probes, resident in selftest).  ococ overlap:
+OCaml qualified calls are module-path applications
+with no Rust associated-function / path-resolution
+surface to reuse; registered only, no
+replacement.  Selftest +11 checks added (1,993
+total).
 
 Completeness deepening round 74 (2026-12-26, tools
 line): body-level surface opened in round 30

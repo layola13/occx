@@ -22284,6 +22284,257 @@ let () =
          | Ok _ -> false))
 
 
+module Body75 =
+  Codex_tools.Codex_body_let_single_arg_path_call_semantics
+module Body75_core =
+  Codex_tools
+  .Codex_core_body_let_single_arg_path_call_semantics
+module Body75_mcp =
+  Codex_tools
+  .Codex_mcp_body_let_single_arg_path_call_semantics
+module Body75_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_let_single_arg_path_call_semantics
+module Body75_tools =
+  Codex_tools
+  .Codex_tools_body_let_single_arg_path_call_semantics
+
+let body75_all =
+  Body75_core.all_occurrences @ Body75_mcp.all_occurrences
+  @ Body75_rmcp.all_occurrences @ Body75_tools.all_occurrences
+
+let () =
+  check "body75 single arg path call let bodied total 453"
+    (Body75_core.bodied_occurrences + Body75_mcp.bodied_occurrences
+     + Body75_rmcp.bodied_occurrences
+     + Body75_tools.bodied_occurrences = 453
+     && List.length body75_all = 453
+     && List.length Body75_core.all_occurrences = 161
+     && List.length Body75_mcp.all_occurrences = 123
+     && List.length Body75_rmcp.all_occurrences = 70
+     && List.length Body75_tools.all_occurrences = 99
+     && Body75.count_pattern_kind_agree body75_all = 453
+     && Body75.count_single_arg_path_call body75_all = 453
+     && Body75.count_mutable body75_all = 0);
+  check "body75 pattern context terminator totals"
+    (Body75.count_pattern_kind "ident" body75_all = 453
+     && Body75.count_context "after-semicolon" body75_all = 338
+     && Body75.count_context "block-head" body75_all = 99
+     && Body75.count_context "after-close-brace" body75_all = 16
+     && Body75.count_terminator "semicolon" body75_all = 453);
+  check "body75 path segment totals"
+    (Body75.count_path_segments 2 body75_all = 395
+     && Body75.count_path_segments 3 body75_all = 52
+     && Body75.count_path_segments 4 body75_all = 3
+     && Body75.count_path_segments 5 body75_all = 3);
+  check "body75 scan totals"
+    (Body75.count_test_source body75_all = 338
+     && Body75.count_single_line body75_all = 297
+     && Body75.count_binding_name "approval_policy" body75_all = 26
+     && Body75.count_binding_name "permission_profile" body75_all
+        = 26
+     && Body75.count_binding_name "step_context" body75_all = 20
+     && Body75.count_leaf_name "spawn" body75_all = 98
+     && Body75.count_leaf_name "allow_any" body75_all = 52
+     && Body75.count_leaf_name "for_test" body75_all = 35
+     && Body75.count_leaf_name "make_mut" body75_all = 23
+     && Body75.count_leaf_name "downgrade" body75_all = 20
+     && Body75.count_leaf_name "clone" body75_all = 0
+     && Body75.count_closure_argument body75_all = 84
+     && List.fold_left
+          (fun acc o -> acc + Body75.question_count o)
+          0 body75_all
+        = 22
+     && List.fold_left
+          (fun acc o -> acc + Body75.await_count o)
+          0 body75_all
+        = 87);
+  check "body75 taken invocation id semantics"
+    (match
+       Body75.find
+         ~source:"code-mode/src/grpc_session/callbacks.rs" ~line:182
+         Body75_tools.all_occurrences
+     with
+     | Some occ ->
+         Body75.pattern_kind occ = "ident"
+         && Body75.binding_name occ = "invocation_id"
+         && Body75.callee_path occ = "std::mem::take"
+         && Body75.leaf_name occ = "take"
+         && Body75.path_segments occ = 3
+         && Body75.argument_count occ = 1
+         && not (Body75.is_test_source occ)
+         && Body75.run ~check:Body75.is_single_arg_path_call occ
+     | None -> false);
+  check "body75 downgraded session semantics"
+    (match
+       Body75.find ~source:"code-mode-host/src/grpc/routing.rs"
+         ~line:53 Body75_tools.all_occurrences
+     with
+     | Some occ ->
+         Body75.binding_name occ = "session"
+         && Body75.callee_path occ = "Arc::downgrade"
+         && Body75.leaf_name occ = "downgrade"
+     | None -> false);
+  check "body75 plain tool name semantics"
+    (match
+       Body75.find ~source:"core/src/tools/router.rs" ~line:213
+         Body75_core.all_occurrences
+     with
+     | Some occ ->
+         Body75.binding_name occ = "name"
+         && Body75.callee_path occ = "ToolName::plain"
+         && Body75.leaf_name occ = "plain"
+         && Body75.argument_count occ = 1
+     | None -> false);
+  check "body75 span totals"
+    (List.fold_left (fun acc o -> acc + Body75.span_lines o) 0 body75_all
+     = 1627
+     && List.fold_left
+          (fun acc o -> max acc (Body75.span_lines o))
+          0 body75_all
+        = 59);
+  (* Negative probes: the single-argument path-call
+     shape must actually constrain -- a [mut], tuple,
+     discard or type-ascribed pattern, a bare-
+     identifier or macro callee, a zero- or multi-
+     argument path call (two string arguments are
+     two, never one masked comma), a turbofish path
+     call, a [::clone] leaf, a method chain, a
+     fallible [?] tail, an [.await] tail, a top-level
+     operator around the call, a let-else form and a
+     string merely mentioning a path call are not
+     this family; the plain, trailing-comma, string-
+     argument and [async move] spawn shapes are.  A
+     forbidden shape slipping through as a value is
+     the fail-open this probe guards. *)
+  check "body75 negative probe shape rejected"
+    (let probe pattern_kind text =
+       { Body75.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body75.is_single_arg_path_call
+          (probe "mut-ident" "let mut session = Arc::downgrade(self);"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "tuple"
+                "let (sender, receiver) = mpsc::channel(2);"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "discard" "let _ = tokio::spawn(task);"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "typed"
+                "let session: Weak<_> = Arc::downgrade(self);"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident" "let session = downgrade(self);"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident" "let session = downgrade!(self);"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident" "let session = Arc::downgrade();"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident"
+                "let key = McpServerKey::in_environment(\"remote\", \"docs\");"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident"
+                "let key = McpServerKey::in_environment(&env, \"docs\");"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident"
+                "let items = Vec::with_capacity::<u8>(4);"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident" "let session = Arc::clone(&session);"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident"
+                "let session = Arc::downgrade(self).upgrade();"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident" "let value = std::env::var(\"KEY\")?;"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident" "let task = tokio::spawn(fut).await;"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident"
+                "let allowed = ready && Constrained::allow_any(policy);"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident"
+                "let Some(session) = Arc::downgrade(self) else { return };"))
+     && not
+          (Body75.is_single_arg_path_call
+             (probe "ident"
+                "let msg = \"Arc::downgrade(self)\";"))
+     && Body75.is_single_arg_path_call
+          (probe "ident" "let session = Arc::downgrade(self);")
+     && Body75.is_single_arg_path_call
+          (probe "ident"
+             "let invocation_id = std::mem::take(&mut call.invocation_id);")
+     && Body75.is_single_arg_path_call
+          (probe "ident" "let name = ToolName::plain(\"lookup\",);")
+     && Body75.is_single_arg_path_call
+          (probe "ident"
+             "let task = tokio::spawn(async move { run().await });")
+     && Body75.argument_count
+          (probe "ident"
+             "let key = McpServerKey::in_environment(\"remote\", \"docs\");")
+        = 2
+     && Body75.leaf_name
+          (probe "ident" "let session = Arc::downgrade(self);")
+        = "downgrade");
+  (* Sandbox/approval constraint probe (standing,
+     tied to this family's approval-policy and
+     permission-profile bindings): a forbidden prefix
+     rule must deny the destructive command even when
+     the heuristic callback allows everything -- the
+     evaluation binds [Forbidden], never an allow the
+     heuristic tried to grant; likewise the production
+     directory check yields its value only on success,
+     and a missing directory is an error before any
+     name is bound.  A forbidden command or path
+     slipping through as a value is the fail-open this
+     probe guards. *)
+  check "body75 negative probe forbidden policy check denies"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body75 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body75-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
