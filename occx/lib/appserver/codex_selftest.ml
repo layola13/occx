@@ -38830,6 +38830,314 @@ for line in sys.stdin:
       && any_fk "forkedFromId" empty_path_fk
       && thread_count_fk () = count0_fk + 3));
 
+  (* unit-test round 13: direct-input gate wiring on every
+     production arm -- v2/v3 thread-spawn sub-agent rejects
+     compact/revert/settings/goal-mutate/queue-mutate/mcp
+     tool call/guardianReview/prepareApprovedPlan/realtime
+     with no mutation landing; goal get and queue
+     list/delete/reorder stay ungated; v1 sub-agent passes;
+     queue unloaded spawned sub-agent wording *)
+  (let module M =
+     Codex_appserver.Codex_appserver_unit_direct_input_gate_arms_semantics
+   in
+   let contains_di needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_di needle lines = List.exists (contains_di needle) lines in
+   check "unit direct-input blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 6
+      && M.invalid_request_error_code = -32600
+      && List.length M.gated_arms = 23
+      && List.length M.ungated_arms = 10
+      && List.for_all
+           (fun wire -> not (List.mem wire M.ungated_arms))
+           M.gated_arms);
+   check "unit direct-input queue gate pure arms"
+     (M.queue_gate_error ~loaded:true ~subagent_thread_spawn:true
+        ~multi_agent_version:(Some "v2")
+      = Some M.direct_input_error
+      && M.queue_gate_error ~loaded:true ~subagent_thread_spawn:true
+           ~multi_agent_version:(Some "v3")
+         = Some M.direct_input_error
+      && M.queue_gate_error ~loaded:true ~subagent_thread_spawn:true
+           ~multi_agent_version:(Some "v1")
+         = None
+      && M.queue_gate_error ~loaded:true ~subagent_thread_spawn:false
+           ~multi_agent_version:(Some "v2")
+         = None
+      && M.queue_gate_error ~loaded:false ~subagent_thread_spawn:true
+           ~multi_agent_version:(Some "v1")
+         = Some M.unloaded_subagent_error
+      && M.queue_gate_error ~loaded:false ~subagent_thread_spawn:true
+           ~multi_agent_version:None
+         = Some M.unloaded_subagent_error
+      && M.queue_gate_error ~loaded:false ~subagent_thread_spawn:false
+           ~multi_agent_version:(Some "v2")
+         = None);
+   let home_di =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-di-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_di 0o755 with Unix.Unix_error _ -> ());
+   let store_di = Store.create () in
+   let thread_di =
+     Store.create_thread store_di ~model:(Some "mock-di")
+       ~model_provider:"openai" ~cwd:"/tmp" ~ephemeral:false ()
+   in
+   thread_di.Store.subagent_thread_spawn <- true;
+   thread_di.Store.multi_agent_version <- Some "v2";
+   let turn1_di = Store.start_turn store_di thread_di (J.Array []) in
+   Store.finish_turn thread_di turn1_di Store.Completed;
+   let turn2_di = Store.start_turn store_di thread_di (J.Array []) in
+   Store.finish_turn thread_di turn2_di Store.Completed;
+   thread_di.Store.queue <-
+     [
+       {
+         Store.queue_id = "q-di";
+         input =
+           J.Array
+             [
+               J.Object
+                 [ ("type", J.String "text"); ("text", J.String "hi") ];
+             ];
+         client_user_message_id = "c-di";
+         responsesapi_client_metadata = None;
+         position = 0;
+       };
+     ];
+   let legacy_di =
+     Store.create_thread store_di ~model:(Some "mock-di")
+       ~model_provider:"openai" ~cwd:"/tmp" ~ephemeral:false
+       ~history_mode:"legacy" ()
+   in
+   legacy_di.Store.subagent_thread_spawn <- true;
+   legacy_di.Store.multi_agent_version <- Some "v2";
+   let ctx_di =
+     Proc.create_context ~store:store_di ~codex_home:home_di
+       ~cwd:"/tmp" ~cli_version:"0.0"
+       ~default_model_provider:"openai" ~notify:(fun _ _ -> [])
+       ~mcp_registry:(Mcp_client.create_registry []) ()
+   in
+   let dispatch_di wire params =
+     Proc.dispatch ctx_di (R.Integer_id 99L) wire (Some params)
+     |> List.map (fun m -> J.to_string (R.message_to_json m))
+   in
+   let tid_di = ("threadId", J.String thread_di.Store.id) in
+   let compact_di =
+     dispatch_di "thread/compact/start" (J.Object [ tid_di ])
+   in
+   let revert_di =
+     dispatch_di "thread/revert"
+       (J.Object
+          [
+            ("threadId", J.String legacy_di.Store.id);
+            ("beforeTurnId", J.String turn2_di.Store.id);
+          ])
+   in
+   let thread_settings_di =
+     dispatch_di "thread/settings/update"
+       (J.Object [ tid_di; ("model", J.String "evil-di") ])
+   in
+   let turn_settings_di =
+     dispatch_di "turn/settings/update"
+       (J.Object
+          [
+            tid_di;
+            ("turnId", J.String turn1_di.Store.id);
+            ("model", J.String "evil-di");
+          ])
+   in
+   let unknown_di =
+     dispatch_di "thread/compact/start"
+       (J.Object
+          [
+            ( "threadId",
+              J.String "00000000-0000-4000-8000-0000000000bb" );
+          ])
+   in
+   check
+     "negative probe direct-input compact revert settings reject v2 subagent, no mutation, load first"
+     (any_di M.direct_input_error compact_di
+      && any_di M.direct_input_error revert_di
+      && not (any_di "only supports paginated" revert_di)
+      && any_di M.direct_input_error thread_settings_di
+      && any_di M.direct_input_error turn_settings_di
+      && any_di "thread not found" unknown_di
+      && not (any_di M.direct_input_error unknown_di)
+      && List.length thread_di.Store.turns = 2
+      && thread_di.Store.model = Some "mock-di");
+   let goal_set_di =
+     dispatch_di "thread/goal/set"
+       (J.Object [ tid_di; ("objective", J.String "evil-di") ])
+   in
+   let goal_clear_di =
+     dispatch_di "thread/goal/clear" (J.Object [ tid_di ])
+   in
+   let goal_get_di =
+     dispatch_di "thread/goal/get" (J.Object [ tid_di ])
+   in
+   check
+     "negative probe direct-input goal set clear reject v2 subagent, get ungated"
+     (any_di M.direct_input_error goal_set_di
+      && any_di M.direct_input_error goal_clear_di
+      && not (any_di M.direct_input_error goal_get_di)
+      && any_di "\"goal\":null" goal_get_di
+      && thread_di.Store.goal = None);
+   let queue_input_di =
+     ( "input",
+       J.Array
+         [
+           J.Object
+             [ ("type", J.String "text"); ("text", J.String "evil") ];
+         ] )
+   in
+   let queue_add_di =
+     dispatch_di "thread/queue/add"
+       (J.Object
+          [
+            tid_di; queue_input_di;
+            ("clientUserMessageId", J.String "c-evil-di");
+          ])
+   in
+   let queue_update_di =
+     dispatch_di "thread/queue/update"
+       (J.Object
+          [
+            tid_di;
+            ("queuedSubmissionId", J.String "q-di");
+            queue_input_di;
+          ])
+   in
+   let queue_start_di =
+     dispatch_di "thread/queue/start"
+       (J.Object
+          [ tid_di; ("queuedSubmissionId", J.String "q-di") ])
+   in
+   let queue_list_di =
+     dispatch_di "thread/queue/list" (J.Object [ tid_di ])
+   in
+   let queue_reorder_di =
+     dispatch_di "thread/queue/reorder"
+       (J.Object
+          [
+            tid_di;
+            ("queuedSubmissionIds", J.Array [ J.String "q-di" ]);
+          ])
+   in
+   check
+     "negative probe direct-input queue add update start reject v2 subagent, list reorder ungated"
+     (any_di M.direct_input_error queue_add_di
+      && any_di M.direct_input_error queue_update_di
+      && any_di M.direct_input_error queue_start_di
+      && not (any_di M.direct_input_error queue_list_di)
+      && any_di "q-di" queue_list_di
+      && not (any_di M.direct_input_error queue_reorder_di)
+      && List.length thread_di.Store.queue = 1
+      && List.length thread_di.Store.turns = 2);
+   thread_di.Store.loaded <- false;
+   thread_di.Store.multi_agent_version <- Some "v1";
+   let queue_unloaded_di =
+     dispatch_di "thread/queue/add"
+       (J.Object
+          [
+            tid_di; queue_input_di;
+            ("clientUserMessageId", J.String "c-unloaded-di");
+          ])
+   in
+   thread_di.Store.loaded <- true;
+   thread_di.Store.multi_agent_version <- Some "v2";
+   let queue_delete_di =
+     dispatch_di "thread/queue/delete"
+       (J.Object
+          [ tid_di; ("queuedSubmissionId", J.String "q-di") ])
+   in
+   check
+     "negative probe direct-input queue unloaded spawned subagent wording, delete ungated"
+     (any_di M.unloaded_subagent_error queue_unloaded_di
+      && not (any_di M.direct_input_error queue_delete_di)
+      && any_di "\"deleted\":true" queue_delete_di
+      && thread_di.Store.queue = []);
+   let mcp_di =
+     dispatch_di "mcpServer/tool/call"
+       (J.Object
+          [
+            tid_di;
+            ("server", J.String "nope-di");
+            ("tool", J.String "t-di");
+          ])
+   in
+   let guardian_di =
+     dispatch_di "thread/guardianReview"
+       (J.Object
+          [
+            tid_di;
+            ("toolCall", J.Object []);
+            ( "rootEvidence",
+              J.Object
+                [
+                  ("messages", J.Array []);
+                  ("missingUserInstructions", J.Bool false);
+                  ("missingAssistantContext", J.Bool false);
+                ] );
+          ])
+   in
+   let prepare_di =
+     dispatch_di "thread/prepareApprovedPlan"
+       (J.Object
+          [
+            tid_di;
+            ("markdown", J.String "plan-di");
+            ("attachmentPath", J.String "relative/di.md");
+          ])
+   in
+   check
+     "negative probe direct-input mcp tool call guardianReview prepareApprovedPlan reject before server rootEvidence attachment"
+     (any_di M.direct_input_error mcp_di
+      && not (any_di "is not connected" mcp_di)
+      && any_di M.direct_input_error guardian_di
+      && not (any_di "rootEvidence" guardian_di)
+      && any_di M.direct_input_error prepare_di
+      && not (any_di "must be absolute" prepare_di));
+   let realtime_start_di =
+     dispatch_di "thread/realtime/start"
+       (J.Object [ tid_di; ("outputModality", J.String "audio") ])
+   in
+   let realtime_append_di =
+     dispatch_di "thread/realtime/appendText"
+       (J.Object [ tid_di; ("text", J.String "hi-di") ])
+   in
+   let realtime_stop_di =
+     dispatch_di "thread/realtime/stop" (J.Object [ tid_di ])
+   in
+   check
+     "negative probe direct-input realtime start append stop reject before backend session"
+     (any_di M.direct_input_error realtime_start_di
+      && not (any_di "ChatGPT authentication" realtime_start_di)
+      && any_di M.direct_input_error realtime_append_di
+      && not (any_di "no active realtime session" realtime_append_di)
+      && any_di M.direct_input_error realtime_stop_di
+      && not (any_di "no active realtime session" realtime_stop_di));
+   thread_di.Store.multi_agent_version <- Some "v1";
+   let compact_v1_di =
+     dispatch_di "thread/compact/start" (J.Object [ tid_di ])
+   in
+   let goal_v1_di =
+     dispatch_di "thread/goal/set"
+       (J.Object [ tid_di; ("objective", J.String "ok-di") ])
+   in
+   check "direct-input v1 subagent passes compact and goal set"
+     (not (any_di M.direct_input_error compact_v1_di)
+      && not (any_di M.direct_input_error goal_v1_di)
+      && any_di "ok-di" goal_v1_di
+      && List.length thread_di.Store.turns = 3));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

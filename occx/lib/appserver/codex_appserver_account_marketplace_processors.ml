@@ -1076,6 +1076,11 @@ type env = {
   cwd : string;
   cli_version : string;
   thread_exists : string -> bool;
+  (* Direct-input gate predicate supplied by codex_processors
+     (unit round 13): true for a v2/v3 thread-spawn
+     sub-agent, whose guardianReview / prepareApprovedPlan /
+     realtime arms reject after the load. *)
+  thread_direct_input_blocked : string -> bool;
   (* Effective feature resolution supplied by codex_processors
      (requirement > explicit config > runtime enablement >
      spec default); unit round 9 gates read it instead of
@@ -2552,6 +2557,14 @@ let dispatch env state wire params : dispatch_result =
           | Some thread_id ->
               if not (env.thread_exists thread_id) then
             no_notify (invalid (Printf.sprintf "thread not found: %s" thread_id))
+          else if env.thread_direct_input_blocked thread_id then
+            (* prepare_realtime_conversation_thread (unit
+               round 13): direct-input gate after load,
+               before the backend start *)
+            no_notify
+              (invalid
+                 Codex_appserver_unit_direct_input_gate_arms_semantics
+                 .direct_input_error)
           else
             no_notify
               (invalid
@@ -2574,7 +2587,18 @@ let dispatch env state wire params : dispatch_result =
       match str params "threadId" with
       | None -> no_notify (missing "threadId")
       | Some thread_id ->
-          if not (Hashtbl.mem state.realtime_sessions thread_id) then
+          if not (env.thread_exists thread_id) then
+            (* prepare_realtime_conversation_thread (unit
+               round 13): load, then direct-input gate,
+               before the session check *)
+            no_notify
+              (invalid (Printf.sprintf "thread not found: %s" thread_id))
+          else if env.thread_direct_input_blocked thread_id then
+            no_notify
+              (invalid
+                 Codex_appserver_unit_direct_input_gate_arms_semantics
+                 .direct_input_error)
+          else if not (Hashtbl.mem state.realtime_sessions thread_id) then
             let action =
               match wire with
               | "thread/realtime/appendAudio" -> "append realtime conversation audio"
@@ -3144,6 +3168,14 @@ let dispatch env state wire params : dispatch_result =
           if not (env.thread_exists thread_id) then
             no_notify
               (invalid (Printf.sprintf "thread not found: %s" thread_id))
+          else if env.thread_direct_input_blocked thread_id then
+            (* thread_guardian_review (unit round 13):
+               direct-input gate after load, before the
+               provider check / rootEvidence rejection *)
+            no_notify
+              (invalid
+                 Codex_appserver_unit_direct_input_gate_arms_semantics
+                 .direct_input_error)
           else if Option.is_some root_evidence then
             no_notify
               (invalid
@@ -3162,6 +3194,14 @@ let dispatch env state wire params : dispatch_result =
             no_notify
               (invalid
                  (Printf.sprintf "thread not found: %s" thread_id))
+          else if env.thread_direct_input_blocked thread_id then
+            (* thread_prepare_approved_plan (unit round 13):
+               direct-input gate after load, before the
+               markdown cap / attachmentPath check *)
+            no_notify
+              (invalid
+                 Codex_appserver_unit_direct_input_gate_arms_semantics
+                 .direct_input_error)
           else if
             String.length markdown
             > Account_wiring.max_user_input_text_chars

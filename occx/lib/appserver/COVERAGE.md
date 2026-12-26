@@ -9441,3 +9441,58 @@ one unrelated sigterm check flaked once and passed on rerun);
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut12-appserver;
   the update-loop socket check flaked under parallel load
   in the frozen and early fix runs, green on re-run).
+
+## Unit-test transcription round 13 (direct-input gate arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host.  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  request_processors/thread_input.rs
+  (can_accept_direct_input / ensure_direct_input_allowed),
+  thread_processor.rs (revert/compact/shellCommand/
+  approveGuardianDeniedAction), turn_processor.rs
+  (turn start/steer, guardianReview, prepareApprovedPlan,
+  thread/turn settings update, inject_items,
+  prepare_realtime_conversation_thread behind realtime
+  start/append/stop, review_start),
+  thread_goal_processor.rs (GoalAccess::Mutate gates goal
+  set/clear, Read leaves get ungated),
+  thread_queue_processor.rs (add/update/start gate,
+  list/delete/reorder ungated, unloaded spawned
+  sub-agent wording) and mcp_processor.rs (tool/call
+  gates after load, before server lookup) into
+  `codex_appserver_unit_direct_input_gate_arms_semantics.ml`.
+  Lion four-class: pure semantic = gated/ungated arm
+  tables (23/10), queue gate predicate and wording;
+  mock IO = direct processor dispatch probes; blocked =
+  live execution behind a passing gate and the 14 native
+  census arms; implementation detail = the
+  account-marketplace env supply of the blocked predicate
+  and queue unloaded detection via the store loaded flag.
+- Frozen first: 9 new checks, 2 passed pre-fix (blocked
+  registry, pure queue gate), 7 production failures
+  clustered fail-open: the gate was wired only on
+  turn/start, turn/steer, review/start, inject_items,
+  shellCommand and approveGuardianDeniedAction, so a
+  v2 thread-spawn sub-agent could compact, revert,
+  update thread/turn settings, set/clear goals, add/
+  update/start queue items (incl. unloaded), call MCP
+  tools, guardianReview, prepareApprovedPlan and start/
+  append/stop realtime.  Fixed fail-closed with upstream
+  guard order (load, then gate, then
+  ephemeral/paginated/environment/server/rootEvidence/
+  markdown/session checks; queue after ephemeral/
+  archived); goal get and queue list/delete/reorder
+  stay ungated, v1 sub-agent passes.  Remaining: live
+  execution behind a passing gate stays behind these
+  decisions; ococ overlap registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1739 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut13*;
+  the update-loop socket check flaked in the frozen run
+  under parallel load, green on re-run).

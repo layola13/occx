@@ -40,6 +40,8 @@ module Content_wiring =
   Codex_appserver_thread_content_production_wiring_semantics
 module Remote_image_wiring =
   Codex_appserver_unit_remote_image_gate_semantics
+module Direct_input_gate_wiring =
+  Codex_appserver_unit_direct_input_gate_arms_semantics
 module Search_git_wiring =
   Codex_appserver_search_git_mcp_status_production_wiring_semantics
 module Provider_wiring =
@@ -618,10 +620,12 @@ let catalog_thread ctx thread_id =
       | None ->
           Error (Printf.sprintf "thread not found: %s" normalized))
 
-(* ensure_direct_input_allowed (deepening73): a thread
-   spawned as a subagent rejects direct input arms
-   (shellCommand, inject_items outside agent mail,
-   approveGuardianDeniedAction). *)
+(* ensure_direct_input_allowed (deepening73, unit round
+   13): a thread spawned as a subagent rejects direct
+   input arms -- every gated wire in
+   Direct_input_gate_wiring.gated_arms runs this after the
+   thread load; goal get and queue list/delete/reorder
+   stay ungated upstream. *)
 let direct_input_blocked (thread : Store.thread) =
   (* thread_input.rs can_accept_direct_input: only a
      thread-spawn sub-agent on the v2 runtime (v2 | v3)
@@ -3911,7 +3915,12 @@ let dispatch ctx id wire raw_params =
                    (normalized_thread_id
                       input.Queue_goal_wiring.goal_thread_id))
           | Some thread ->
-              if thread.Store.ephemeral then
+              (* GoalAccess::Mutate (unit round 13): direct-input
+                 gate before the ephemeral check; goal get is
+                 Read and stays ungated *)
+              if direct_input_blocked thread then
+                invalid id Native_wiring.direct_input_subagent_error
+              else if thread.Store.ephemeral then
                 invalid id (ephemeral_goal_error thread)
               else
                 let objective =
@@ -4099,7 +4108,12 @@ let dispatch ctx id wire raw_params =
                 (Printf.sprintf "thread not found: %s"
                    (normalized_thread_id thread_id))
           | Some thread ->
-              if thread.Store.ephemeral then
+              (* GoalAccess::Mutate (unit round 13): direct-input
+                 gate before the ephemeral check; goal get is
+                 Read and stays ungated *)
+              if direct_input_blocked thread then
+                invalid id Native_wiring.direct_input_subagent_error
+              else if thread.Store.ephemeral then
                 invalid id (ephemeral_goal_error thread)
               else
                 let cleared = thread.Store.goal <> None in
@@ -4203,6 +4217,31 @@ let dispatch ctx id wire raw_params =
                     (Printf.sprintf
                        "session %s is archived. Run `codex unarchive %s` to unarchive it first."
                        thread_id thread_id)
+              | Some thread
+                when (wire = "thread/queue/add"
+                     || wire = "thread/queue/update"
+                     || wire = "thread/queue/start")
+                     && Direct_input_gate_wiring.queue_gate_error
+                          ~loaded:thread.Store.loaded
+                          ~subagent_thread_spawn:
+                            thread.Store.subagent_thread_spawn
+                          ~multi_agent_version:
+                            thread.Store.multi_agent_version
+                        <> None ->
+                  (* thread_queue_processor (unit round 13):
+                     add/update/start gate after require_thread
+                     (ephemeral/archived first); list/delete/
+                     reorder ungated; unloaded spawned
+                     sub-agent wording *)
+                  invalid id
+                    (Option.value
+                       (Direct_input_gate_wiring.queue_gate_error
+                          ~loaded:thread.Store.loaded
+                          ~subagent_thread_spawn:
+                            thread.Store.subagent_thread_spawn
+                          ~multi_agent_version:
+                            thread.Store.multi_agent_version)
+                       ~default:"")
               | Some thread -> (
                   match wire with
                   | "thread/queue/add" -> (
@@ -4912,6 +4951,12 @@ let dispatch ctx id wire raw_params =
               | None ->
                   invalid id
                     (Printf.sprintf "thread not found: %s" thread_id)
+              | Some thread when direct_input_blocked thread ->
+                  (* thread_settings_update_inner (unit round
+                     13): direct-input gate after load, before
+                     cwd/environment resolution *)
+                  invalid id
+                    Native_wiring.direct_input_subagent_error
               | Some thread ->
                   let present name =
                     match J.find name params with
@@ -5225,6 +5270,12 @@ let dispatch ctx id wire raw_params =
                   invalid id
                     (Printf.sprintf "thread not found: %s"
                        (normalized_thread_id thread_id))
+              | Some thread when direct_input_blocked thread ->
+                  (* turn_settings_update (unit round 13):
+                     direct-input gate after load, before
+                     environment resolution *)
+                  invalid id
+                    Native_wiring.direct_input_subagent_error
               | Some thread -> (
                   match
                     Resume_decode_wiring.environments_gate_error
@@ -6628,6 +6679,13 @@ let dispatch ctx id wire raw_params =
           | Some message -> invalid id message
           | None ->
               with_thread ctx id params (fun thread ->
+                  (* thread_compact_start_inner (unit round 13):
+                     direct-input gate after load, before the
+                     provider check / Op::Compact submit *)
+                  if direct_input_blocked thread then
+                    invalid id
+                      Native_wiring.direct_input_subagent_error
+                  else
                   let module Sem = Permissions_history.Processors_semantics in
                   let state =
                     Option.value
@@ -6792,8 +6850,12 @@ let dispatch ctx id wire raw_params =
              shutdown drain (status notLoaded), receipt retire
              when firstUnread lies in the reverted suffix, store
              truncation before beforeTurnId, reload (status idle);
-             response carries itemsBackwardsCursor *)
-          if thread.Store.ephemeral then
+             response carries itemsBackwardsCursor;
+             direct-input gate after load, before the
+             ephemeral/paginated guards (unit round 13) *)
+          if direct_input_blocked thread then
+            invalid id Native_wiring.direct_input_subagent_error
+          else if thread.Store.ephemeral then
             invalid id
               "ephemeral threads do not support thread/revert"
           else if thread.Store.history_mode <> "paginated" then
@@ -8481,6 +8543,11 @@ let dispatch ctx id wire raw_params =
               invalid id
                 (Printf.sprintf "thread not found: %s"
                    (normalized_thread_id p.Unit_mcp_wiring.thread_id))
+          | Some thread when direct_input_blocked thread ->
+              (* call_mcp_server_tool (unit round 13):
+                 direct-input gate after load, before the
+                 server lookup / tool execution *)
+              invalid id Native_wiring.direct_input_subagent_error
           | Some _ -> (
           match
             Hashtbl.find_opt ctx.mcp_registry.Mcp_client.clients p.Unit_mcp_wiring.server
@@ -9478,6 +9545,11 @@ let dispatch ctx id wire raw_params =
           cli_version = ctx.cli_version;
           thread_exists =
             (fun thread_id -> Option.is_some (Store.find ctx.store thread_id));
+          thread_direct_input_blocked =
+            (fun thread_id ->
+              match Store.find ctx.store thread_id with
+              | Some thread -> direct_input_blocked thread
+              | None -> false);
           feature_enabled = feature_enabled ctx;
           mcp_servers =
             List.map
