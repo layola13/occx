@@ -1030,21 +1030,27 @@ type request_user_input_cell = {
   interrupted : bool;
 }
 
-(* Answer split: "user_note: <text>" suffix becomes the note
-   (request_user_input.rs split_request_user_input_answer). *)
-let split_answer raw =
+(* Answer split (request_user_input.rs
+   split_request_user_input_answer, lines 200-213): per
+   entry, an exact "user_note: " prefix becomes the note
+   (last such entry wins, note text untrimmed); every
+   other entry is an option verbatim.  A marker occurring
+   mid-entry does not split. *)
+let split_answer answers =
   let marker = "user_note: " in
-  let ml = String.length marker and hl = String.length raw in
-  let rec find i =
-    if i + ml > hl then None
-    else if String.sub raw i ml = marker then Some i
-    else find (i + 1)
-  in
-  match find 0 with
-  | None -> (raw, None)
-  | Some i ->
-      ( String.trim (String.sub raw 0 i),
-        Some (String.sub raw (i + ml) (hl - i - ml)) )
+  let ml = String.length marker in
+  List.fold_left
+    (fun (options, note) entry ->
+      if
+        String.length entry >= ml
+        && String.sub entry 0 ml = marker
+      then
+        ( options,
+          Some
+            (String.sub entry ml
+               (String.length entry - ml)) )
+      else (options @ [ entry ], note))
+    ([], None) answers
 
 let request_user_input_lines c =
   let total = List.length c.questions in
@@ -1065,15 +1071,24 @@ let request_user_input_lines c =
          ("  ↳ " ^ q.question)
          :: (match q.answers with
              | [] -> [ "      (unanswered)" ]
+             | _answers when q.secret ->
+                 (* upstream: one masked line, no
+                    options/note (lines 83-89, 155-157) *)
+                 [ "      answer: ******" ]
              | answers ->
+                 let options, derived_note =
+                   split_answer answers
+                 in
                  List.map
-                   (fun a ->
-                     "      answer: "
-                     ^ if q.secret then "******" else a)
-                   answers)
-         @ (match q.note with
-            | Some n -> [ "      note: " ^ n ]
-            | None -> []))
+                   (fun a -> "      answer: " ^ a)
+                   options
+                 @ (match
+                      (match derived_note with
+                       | Some _ -> derived_note
+                       | None -> q.note)
+                    with
+                    | Some n -> [ "      note: " ^ n ]
+                    | None -> [])))
        c.questions
 
 (* ---- search.rs ---- *)

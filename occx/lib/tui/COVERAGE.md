@@ -8764,3 +8764,61 @@ occurrence spoken artifacts wrapping surface; 638
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Widget-layout occurrence round one, new census (tui line, 2026-12-26)
+
+Completeness deepening round seventy-six.  New caliber
+opened after the render-style occurrence census closed,
+kept as its own sequence and not spliced onto the closed
+inline-test, attribute, key-code, AppEvent or render-style
+curves; this is the widget construction / layout surface
+the render-style census explicitly excluded: every textual
+occurrence matching regex
+(?<![A-Za-z0-9_])(Line|Paragraph|Layout|Constraint|Rect|
+Block|Alignment)::([A-Za-z_]+) in .rs files under upstream
+codex-rs/tui (src + tests) at 52baeae, ordered by path
+components, then line, then column.  Denominator 2,998
+occurrences in 443 files across 35 kind::head pairs
+(Line 1,510, Rect 1,094, Paragraph 221, Constraint 79,
+Layout 57, Alignment 25, Block 12).  Exclusions:
+Style/Span/Modifier/Color heads (closed render-style
+sequence), method-chain widget styling/layout without a
+named head, and widget values built without a named head;
+comment/string matches and same-named local types (diff
+Line::Insert, Layout::text) count (textual caliber).
+First chunk embodied occurrences 1..700
+(src/analytics/activity_chart.rs:96 Line::default ..
+src/bottom_pane/feedback_view.rs:254 Line::from; Line 327,
+Rect 290, Paragraph 39, Constraint 29, Layout 11, Block 4,
+Alignment 0; Rect::new 270, Line::from 268,
+Line::default 56) across 139 files in
+codex_widget_layout_occurrence_analytics_to_feedback_view_
+surface (845 lines), each entry carrying source, line,
+kind, head and trimmed source line, with the head ledger
+in codex_widget_layout_occurrence_census_registry.
+Embodied 700, residual 2,298 of 2,998; next occurrence
+src/bottom_pane/feedback_view.rs:255 Line::from.
+No cross-track sums.
+
+Production deviation fixed in
+Codex_history_cell_variants against
+history_cell/request_user_input.rs lines 200-213 and
+83-118/155-176: split_request_user_input_answer splits
+per answer entry (exact "user_note: " prefix becomes the
+note, last wins, untrimmed; other entries are options
+verbatim) and a secret question renders one masked line
+with no options/note.  The replica searched for the marker
+as a suffix inside one string, trimmed with OCaml
+String.trim, never applied the split in
+request_user_input_lines (user_note rendered as an answer)
+and masked once per answer.  Now split_answer takes the
+entry list, lines apply it (pre-separated note field still
+renders when no user_note entry is present), secret
+renders one masked line.  Negative probes pin
+suffix-marker non-splitting, untrimmed note, last-note-
+wins, Unicode padding verbatim and secret masking.
+Working spinner, approval overlay and bottom-pane
+semantics untouched.  selftest +2 checks (widget layout
+occurrence surface + census registry; 640 checks ok).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
