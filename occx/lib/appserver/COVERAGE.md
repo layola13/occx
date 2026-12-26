@@ -9888,3 +9888,61 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 1785 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver-ut19;
   frozen run showed only the 3 frozen failures).
+
+## Unit-test transcription round 20 (duplicate envelope field arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host (cfg(windows) mod windows /
+  prepare-install windows module, cfg(windows) and
+  cfg(target_os = "windows") test arms, one
+  cfg(target_os = "macos") arm).  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  app-server-protocol/src/rpc.rs (known fields of the four
+  JSONRPCMessage variant structs and JSONRPCErrorError),
+  protocol/src/protocol.rs (W3cTraceContext
+  traceparent/tracestate) and serde derive Deserialize
+  (a duplicated known field is a duplicate-field error
+  for that struct; unknown fields are skipped, so
+  duplicated unknown fields never block a variant), into
+  `codex_appserver_unit_duplicate_envelope_field_semantics.ml`,
+  closing the envelope arm registered as implementation
+  detail in round 17.  Lion four-class: pure semantic =
+  known-field tables, duplicate predicate and classify
+  arms; mock IO = in-process dispatch probes through the
+  production transport parse entry (fs/writeFile,
+  command/exec, config/value/write and thread/list side
+  effects and response presence after a fall-through,
+  initialized arms, params-inner last-wins persistence);
+  blocked = live backends behind those arms, the MCP
+  client envelope duplicate arms behind rmcp, and the 14
+  native census arms; implementation detail = none new.
+  ococ overlap: lib/json.ml accessor shape only,
+  registered.
+- Frozen first: 7 new checks, 4 passed pre-fix (blocked
+  registry, duplicate unknown/result/error keeps Request,
+  silent response/error arms, params-inner last-wins), 3
+  production failures clustered fail-open (plus the known
+  update-loop socket flake): a duplicated id/trace/
+  traceparent executed and answered where upstream falls
+  through to the log-only Notification, and a duplicated
+  method/params executed where upstream drops the line,
+  because the parser collapsed every object last-wins
+  before envelope decode.  Fixed fail-closed: envelope
+  entry parses (transport, live processors, test client)
+  preserve object members, classify fails only the
+  variant whose known field is duplicated (trace/error
+  inner structs included, escaped key spellings count),
+  and params/result/data/trace Value subtrees are
+  normalized last-wins before typed decode, guards and
+  side effects, so round-17 params behavior is unchanged.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1792 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut20-appserver;
+  frozen run showed the 3 frozen failures plus the known
+  update-loop socket flake, which also flaked once
+  post-fix and passed on rerun).

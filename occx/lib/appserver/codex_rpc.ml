@@ -131,6 +131,16 @@ let message_to_json = function
    (parse_incoming_message logs "Failed to deserialize
    JSONRPCMessage: {err}" and returns None). *)
 module EF = Codex_appserver_unit_envelope_fallthrough_value_semantics
+module DK = Codex_appserver_unit_duplicate_key_value_semantics
+
+(* Envelope parse preserves members for duplicate
+   struct arms (unit round 20); Value subtrees are
+   serde_json::Value maps, last value wins (round 17),
+   normalized before typed decode/guards/side effects. *)
+let value_field key json =
+  match J.find key json with
+  | Some v -> Some (DK.normalize_value v)
+  | None -> None
 
 let message_of_json json =
   let id =
@@ -145,13 +155,13 @@ let message_of_json json =
            {
              id;
              method_;
-             params = J.find "params" json;
-             trace = J.find "trace" json;
+             params = value_field "params" json;
+             trace = value_field "trace" json;
            })
   | EF.Notification, _, Some method_ ->
-      Some (Notification { method_; params = J.find "params" json })
+      Some (Notification { method_; params = value_field "params" json })
   | EF.Response, Some id, _ -> (
-      match J.find "result" json with
+      match value_field "result" json with
       | Some result -> Some (Response { id; result })
       | None -> None)
   | EF.Error_message, Some id, _ -> (
@@ -170,7 +180,7 @@ let message_of_json json =
               in
               Some
                 (Error_message
-                   { id; error = { code; message; data = J.find "data" e } })
+                   { id; error = { code; message; data = value_field "data" e } })
           | _ -> None)
       | _ -> None)
   | _ -> None

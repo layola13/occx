@@ -191,7 +191,11 @@ let valid_utf8 text =
   in
   go 0
 
-let parse text : (t, error) result =
+(* [preserve_duplicates] keeps every object member so
+   envelope struct decode can fail a duplicated known
+   field per variant (unit round 20); the plain [parse]
+   is the serde_json::Value shape (last value wins). *)
+let parse_gen preserve_duplicates text : (t, error) result =
   let len = String.length text in
   let pos = ref 0 in
   let fail message = raise (Parse_error { message; offset = !pos }) in
@@ -404,21 +408,26 @@ let parse text : (t, error) result =
                   (* serde_json::Value object (unit round 17):
                      a duplicated key keeps the LAST value,
                      at its first-occurrence position; the
-                     shadowed value never reaches decode. *)
+                     shadowed value never reaches decode.
+                     Envelope parse (unit round 20) preserves
+                     members so struct decode sees duplicates;
+                     Value subtrees are normalized there. *)
                   let fields = List.rev ((key, value) :: acc) in
-                  let rec dedupe acc = function
-                    | [] -> List.rev acc
-                    | (k, v) :: rest ->
-                        if List.mem_assoc k acc then
-                          dedupe
-                            (List.map
-                               (fun (k', v') ->
-                                 if k' = k then (k', v) else (k', v'))
-                               acc)
-                            rest
-                        else dedupe ((k, v) :: acc) rest
-                  in
-                  object_of_fields (dedupe [] fields)
+                  if preserve_duplicates then object_of_fields fields
+                  else
+                    let rec dedupe acc = function
+                      | [] -> List.rev acc
+                      | (k, v) :: rest ->
+                          if List.mem_assoc k acc then
+                            dedupe
+                              (List.map
+                                 (fun (k', v') ->
+                                   if k' = k then (k', v) else (k', v'))
+                                 acc)
+                              rest
+                          else dedupe ((k, v) :: acc) rest
+                    in
+                    object_of_fields (dedupe [] fields)
               | _ -> fail "expected `,` or `}`"
             in
             members [])
@@ -457,3 +466,9 @@ let parse text : (t, error) result =
     if !pos <> len then fail "trailing characters";
     Ok value
   with Parse_error e -> Error e
+
+let parse text = parse_gen false text
+
+(* Envelope entry parse: members preserved for the
+   duplicate-known-field struct arms (unit round 20). *)
+let parse_preserving_duplicates text = parse_gen true text

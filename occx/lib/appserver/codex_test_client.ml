@@ -1223,7 +1223,7 @@ let read_jsonrpc_message_step (raw : string) : read_step =
   let trimmed = String.trim raw in
   if String.equal trimmed "" then Read_skip_empty
   else
-    match J.parse trimmed with
+    match J.parse_preserving_duplicates trimmed with
     | Error _ -> Read_error read_payload_not_json_context
     | Ok value -> (
         match R.message_of_json value with

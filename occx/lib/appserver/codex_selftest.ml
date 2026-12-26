@@ -40512,6 +40512,209 @@ for line in sys.stdin:
      && feed_ef {|{"id":7,"method":"initialized","trace":123}|} = []
      && feed_ef {|{"id":true,"method":"initialized"}|} = []);
 
+  (* unit round 20: duplicate envelope struct fields
+     (serde derive duplicate known field fails that
+     variant; unknown duplicates skipped; params-inner
+     duplicates stay Value last-wins).  Probes go
+     through the production transport parse entry. *)
+  let module DE =
+    Codex_appserver.Codex_appserver_unit_duplicate_envelope_field_semantics
+  in
+  check
+    "unit duplicate-envelope blocked registry unchanged 14 = 13 windows + 1 macos"
+    (DE.blocked_count = 14 && DE.blocked_windows_count = 13
+     && DE.blocked_macos_count = 1
+     && DE.blocked_converted_this_round = 0
+     && List.length DE.transcribed_modules = 4
+     && DE.request_known_fields = [ "id"; "method"; "params"; "trace" ]
+     && DE.notification_known_fields = [ "method"; "params" ]
+     && DE.response_known_fields = [ "id"; "result" ]
+     && DE.error_known_fields = [ "error"; "id" ]);
+  let dup_obj fields = J.Object fields in
+  check "unit duplicate-envelope classify pure arms"
+    (DE.classify_envelope
+       (dup_obj
+          [ ("id", J.int 1); ("id", J.int 2);
+            ("method", J.String "thread/list") ])
+     = EF.Notification
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1); ("method", J.String "thread/list");
+               ("trace", J.Null); ("trace", J.Null) ])
+        = EF.Notification
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1); ("method", J.String "thread/list");
+               ("method", J.String "thread/list") ])
+        = EF.Dropped
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1); ("method", J.String "thread/list");
+               ("method", J.String "thread/list"); ("result", J.Null) ])
+        = EF.Response
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1); ("method", J.String "thread/list");
+               ("params", J.Null); ("params", J.Null) ])
+        = EF.Dropped
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1); ("method", J.String "thread/list");
+               ("result", J.int 1); ("result", J.int 2) ])
+        = EF.Request
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1); ("method", J.String "thread/list");
+               ("error", J.Null); ("error", J.Null) ])
+        = EF.Request
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1); ("result", J.int 1); ("result", J.int 2) ])
+        = EF.Dropped
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1);
+               ( "error",
+                 dup_obj
+                   [ ("code", J.int (-1)); ("code", J.int (-2));
+                     ("message", J.String "m") ] ) ])
+        = EF.Dropped
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1);
+               ( "error",
+                 dup_obj
+                   [ ("code", J.int (-1)); ("message", J.String "m");
+                     ("x", J.int 1); ("x", J.int 2) ] ) ])
+        = EF.Error_message
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1); ("method", J.String "thread/list");
+               ( "trace",
+                 dup_obj
+                   [ ("traceparent", J.String "a");
+                     ("traceparent", J.String "b") ] ) ])
+        = EF.Notification
+     && DE.classify_envelope
+          (dup_obj
+             [ ("id", J.int 1); ("method", J.String "thread/list");
+               ("x", J.int 1); ("x", J.int 2) ])
+        = EF.Request
+     && DE.has_duplicate_known_field DE.request_known_fields
+          (dup_obj [ ("id", J.int 1); ("id", J.int 2) ])
+     && not
+          (DE.has_duplicate_known_field DE.notification_known_fields
+             (dup_obj [ ("id", J.int 1); ("id", J.int 2) ])));
+  let home_de = Filename.concat test_home "dup20-home" in
+  (try Unix.mkdir home_de 0o755 with Unix.Unix_error _ -> ());
+  let session_de =
+    S.create_session { test_config with codex_home = home_de }
+  in
+  ignore
+    (feed session_de
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-de","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session_de {|{"method":"initialized"}|});
+  let any_de needle lines =
+    List.exists
+      (fun line ->
+        let lh = String.length line and ln = String.length needle in
+        let rec go i =
+          i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+        in
+        ln = 0 || go 0)
+      lines
+  in
+  (* production transport parse entry: a line failing
+     every variant (or falling to Notification) yields
+     no response *)
+  let feed_de line =
+    match Transport.parse_incoming line with
+    | None -> []
+    | Some message ->
+        (S.handle_message session_de message).S.messages
+        |> List.map (fun m -> J.to_string (R.message_to_json m))
+  in
+  let file_de = Filename.concat home_de "dup20.txt" in
+  check
+    "negative probe duplicate id/trace falls to notification, executes nothing"
+    (feed_de
+       (Printf.sprintf
+          {|{"id":7,"id":8,"method":"fs/writeFile","params":{"path":%S,"dataBase64":"aGVsbG8="}}|}
+          file_de)
+     = []
+     && not (Sys.file_exists file_de)
+     && feed_de {|{"id":7,"i\u0064":8,"method":"thread/list","params":{}}|}
+        = []
+     && feed_de
+          {|{"id":7,"method":"command/exec","params":{"command":["/bin/echo","dup20-noexec"]},"trace":null,"trace":null}|}
+        = []
+     && feed_de
+          {|{"id":7,"method":"thread/list","params":{},"trace":{"traceparent":"a","traceparent":"b"}}|}
+        = []);
+  check
+    "negative probe duplicate method/params drops, executes nothing"
+    (feed_de
+       (Printf.sprintf
+          {|{"id":7,"method":"fs/writeFile","method":"fs/writeFile","params":{"path":%S,"dataBase64":"aGVsbG8="}}|}
+          file_de)
+     = []
+     && feed_de
+          (Printf.sprintf
+             {|{"id":7,"method":"fs/writeFile","params":{"path":%S,"dataBase64":"aGVsbG8="},"params":{"path":%S,"dataBase64":"aGVsbG8="}}|}
+             file_de file_de)
+        = []
+     && not (Sys.file_exists file_de)
+     && feed_de {|{"id":7,"method":"initialized","method":"initialized"}|}
+        = []
+     && feed_de {|{"id":7,"id":8,"method":"initialized"}|} = []);
+  check
+    "duplicate unknown/result/error fields keep request and execute"
+    (any_de {|"data":|}
+       (feed_de {|{"id":7,"method":"thread/list","params":{},"x":1,"x":2}|})
+     && any_de {|"data":|}
+          (feed_de
+             {|{"id":7,"method":"thread/list","params":{},"result":1,"result":2}|})
+     && any_de {|"data":|}
+          (feed_de
+             {|{"id":7,"method":"thread/list","params":{},"error":null,"error":null}|})
+     && any_de {|"data":|}
+          (feed_de
+             {|{"id":7,"method":"thread/list","params":{},"trace":{"x":1,"x":2}}|}));
+  check
+    "negative probe duplicate result/error-object arms consume or drop silently"
+    (feed_de {|{"id":7,"result":1,"result":2}|} = []
+     && feed_de
+          {|{"id":7,"error":{"code":-1,"code":-2,"message":"m"}}|}
+        = []
+     && feed_de
+          {|{"id":7,"error":{"code":-1,"message":"m","data":1,"data":2}}|}
+        = []
+     && feed_de {|{"id":7,"error":{"code":-1,"message":"m","x":1,"x":2}}|}
+        = []
+     && feed_de {|{"id":7,"result":{"a":1,"a":2}}|} = []);
+  let cfg_de =
+    feed_de
+      {|{"id":7,"method":"config/value/write","params":{"keyPath":"dup20_key","value":{"a":"first20","a":"second20"},"mergeStrategy":"replace"}}|}
+  in
+  let read_de path =
+    match open_in_bin path with
+    | exception Sys_error _ -> ""
+    | ic ->
+        let text = really_input_string ic (in_channel_length ic) in
+        close_in ic;
+        text
+  in
+  let config_de = read_de (Filename.concat home_de "config.toml") in
+  check
+    "params-inner duplicates stay last-wins through preserving parse"
+    (any_de {|"data":|}
+       (feed_de
+          {|{"id":7,"method":"thread/list","params":{"limit":"bad","limit":1}}|})
+     && cfg_de <> []
+     && not (any_de {|"error"|} cfg_de)
+     && any_de "second20" [ config_de ]
+     && not (any_de "first20" [ config_de ]));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

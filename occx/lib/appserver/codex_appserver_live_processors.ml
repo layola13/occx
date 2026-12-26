@@ -207,7 +207,7 @@ module Stdio_live = struct
      ("Failed to deserialize JSONRPCMessage: {err}") and line dropped
      (None -> reader continues, connection stays open). *)
   let parse_incoming_message line =
-    match J.parse line with
+    match J.parse_preserving_duplicates line with
     | Error _ -> None
     | Ok json -> R.message_of_json json
 

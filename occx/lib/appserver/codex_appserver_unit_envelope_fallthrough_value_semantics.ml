@@ -114,18 +114,35 @@ let request_id_valid = function
 let trace_valid = function
   | None | Some J.Null -> true
   | Some (J.Object fields) ->
-      List.for_all
-        (fun (key, value) ->
-          if key = "traceparent" || key = "tracestate" then
-            match value with J.String _ | J.Null -> true | _ -> false
-          else true)
-        fields
+      (* duplicate known trace field fails the struct
+         (unit round 20); unknown duplicates skipped *)
+      let count key =
+        List.fold_left
+          (fun n (k, _) -> if k = key then n + 1 else n)
+          0 fields
+      in
+      count "traceparent" <= 1 && count "tracestate" <= 1
+      && List.for_all
+           (fun (key, value) ->
+             if key = "traceparent" || key = "tracestate" then
+               match value with J.String _ | J.Null -> true | _ -> false
+             else true)
+           fields
   | Some _ -> false
 
 (* JSONRPCErrorError: code i64, message String, data
    any Value or absent; unknown fields ignored. *)
 let error_object_valid = function
-  | J.Object _ as e ->
+  | J.Object fields as e ->
+      (* duplicate code/data/message fails the struct
+         (unit round 20); unknown duplicates skipped *)
+      let count key =
+        List.fold_left
+          (fun n (k, _) -> if k = key then n + 1 else n)
+          0 fields
+      in
+      count "code" <= 1 && count "data" <= 1 && count "message" <= 1
+      &&
       (match J.find "code" e with
       | Some (J.Number text) -> (
           try
@@ -163,12 +180,30 @@ let classify_envelope json =
         | Some (J.String _) -> true
         | _ -> false
       in
-      if id_valid && method_valid && trace_valid (J.find "trace" json)
+      (* duplicate known field fails that variant only
+         (unit round 20, serde derive struct decode);
+         duplicated unknown fields are skipped *)
+      let count key =
+        match json with
+        | J.Object fields ->
+            List.fold_left
+              (fun n (k, _) -> if k = key then n + 1 else n)
+              0 fields
+        | _ -> 0
+      in
+      let no_dup keys = List.for_all (fun k -> count k <= 1) keys in
+      if
+        id_valid && method_valid && trace_valid (J.find "trace" json)
+        && no_dup [ "id"; "method"; "params"; "trace" ]
       then Request
-      else if method_valid then Notification
-      else if id_valid && J.find "result" json <> None then Response
+      else if method_valid && no_dup [ "method"; "params" ] then
+        Notification
       else if
-        id_valid
+        id_valid && J.find "result" json <> None
+        && no_dup [ "id"; "result" ]
+      then Response
+      else if
+        id_valid && no_dup [ "error"; "id" ]
         &&
         match J.find "error" json with
         | Some e -> error_object_valid e

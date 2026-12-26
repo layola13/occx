@@ -121,7 +121,7 @@ type handler = R.message -> R.message list
 
 (* parse_incoming_message: undecodable payloads are dropped. *)
 let parse_incoming payload =
-  match J.parse payload with
+  match J.parse_preserving_duplicates payload with
   | Error _ -> None
   | Ok json -> R.message_of_json json
 
