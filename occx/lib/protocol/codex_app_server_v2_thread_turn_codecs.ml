@@ -27,6 +27,8 @@ module J = Codex_json
 module W = Codex_app_server_v2_wire_codecs
 module Path_uri = Codex_path_uri
 module Policy = Codex_app_server_v2_exec_policy_mcp_codecs
+module Proto = Codex_protocol_types
+module Models = Codex_models
 
 let ( let* ) = Result.bind
 
@@ -178,36 +180,10 @@ let normalize_btree_map_field json name value_ok =
       else Error ("invalid type for " ^ name ^ ", expected a map")
   | Some _ -> Error ("invalid type for " ^ name ^ ", expected a map")
 
-(* AskForApproval (shared.rs, kebab-case): the granular
-   struct variant keeps snake_case field names; the core
-   on-failure alias is not part of the app-server wire. *)
-let validate_ask_for_approval_value = function
-  | J.String ("untrusted" | "on-request" | "never") -> Ok ()
-  | J.Object [ ("granular", granular) ] ->
-      let* () =
-        check_no_duplicates granular
-          [ "sandbox_approval"; "rules"; "skill_approval";
-            "request_permissions"; "mcp_elicitations" ]
-      in
-      let req_bool name =
-        match J.find name granular with
-        | Some (J.Bool _) -> Ok ()
-        | Some _ ->
-            Error ("invalid type for " ^ name ^ ", expected a boolean")
-        | None -> Error ("missing field `" ^ name ^ "`")
-      in
-      let def_bool name =
-        match J.find name granular with
-        | None | Some (J.Bool _) -> Ok ()
-        | Some _ ->
-            Error ("invalid type for " ^ name ^ ", expected a boolean")
-      in
-      validate_all
-        [ req_bool "sandbox_approval"; req_bool "rules";
-          def_bool "skill_approval"; def_bool "request_permissions";
-          req_bool "mcp_elicitations" ]
-  | J.String other -> Error ("unknown variant `" ^ other ^ "`")
-  | _ -> Error "invalid type for approvalPolicy"
+(* AskForApproval / ApprovalsReviewer validators live in the
+   v2 wire codecs (unit-test round 17) so the thread lifecycle
+   params and the responses share one strict form. *)
+let validate_ask_for_approval_value = W.validate_ask_for_approval_value
 
 let validate_opt_ask_for_approval_field json name =
   match J.find name json with
@@ -222,17 +198,8 @@ let validate_opt_sandbox_field json name =
   | None | Some J.Null -> Ok ()
   | Some value -> validate_sandbox_value value
 
-(* ApprovalsReviewer: guardian_subagent is a deserialize
-   alias; serialization always emits auto_review. *)
-let normalize_approvals_reviewer_field json name =
-  match J.find name json with
-  | None | Some J.Null -> Ok json
-  | Some (J.String "guardian_subagent") ->
-      Ok (set_field json name (J.String "auto_review"))
-  | Some (J.String ("user" | "auto_review")) -> Ok json
-  | Some (J.String other) -> Error ("unknown variant `" ^ other ^ "`")
-  | Some _ ->
-      Error ("invalid type for " ^ name ^ ", expected a string")
+let normalize_approvals_reviewer_field =
+  W.normalize_approvals_reviewer_field
 
 let normalize_active_permission_profile_field json =
   match J.find "activePermissionProfile" json with
@@ -675,12 +642,109 @@ let normalize_environments_field json =
 
 (* ---- thread/turn start + settings update params ---- *)
 
+(* Unit-test round 17: dynamicTools deserialize through
+   normalize_dynamic_tool_specs upstream (canonical and legacy
+   flat formats, never mixed), so a forged tool spec must
+   error instead of being kept as typed wire; the normalized
+   canonical form is what renders. *)
+let normalize_dynamic_tools_field json =
+  match J.find "dynamicTools" json with
+  | None | Some J.Null -> Ok json
+  | Some (J.Array values) -> (
+      match Proto.normalize_dynamic_tool_specs values with
+      | Ok specs ->
+          Ok
+            (set_field json "dynamicTools"
+               (J.Array (List.map Proto.dynamic_tool_spec_to_json specs)))
+      | Error e -> Error e)
+  | Some _ -> Error "invalid type for dynamicTools, expected a sequence"
+
+(* SelectedCapabilityRoot (capabilities.rs): id plus the
+   internally tagged environment location; a forged root must
+   not select capabilities from a fabricated environment. *)
+let normalize_selected_capability_roots_field json =
+  let root_of_json = function
+    | J.Object _ as root ->
+        let* () = check_no_duplicates root [ "id"; "location" ] in
+        let* () = validate_req_string_field root "id" in
+        (match J.find "location" root with
+         | Some (J.Object _ as location) ->
+             let* () =
+               check_no_duplicates location
+                 [ "type"; "environmentId"; "path" ]
+             in
+             let* () =
+               match J.find "type" location with
+               | Some (J.String "environment") -> Ok ()
+               | Some (J.String other) ->
+                   Error ("unknown variant `" ^ other ^ "`")
+               | Some _ -> Error "invalid type for type, expected a string"
+               | None -> Error "missing field `type`"
+             in
+             let* () =
+               validate_req_string_field location "environmentId"
+             in
+             let* () = validate_req_string_field location "path" in
+             Ok
+               (J.Object
+                  [ ("id", Option.get (J.find "id" root));
+                    ( "location",
+                      J.Object
+                        [ ("type", J.String "environment");
+                          ( "environmentId",
+                            Option.get
+                              (J.find "environmentId" location) );
+                          ("path", Option.get (J.find "path" location)) ]
+                    ) ])
+         | Some _ -> Error "invalid type for location, expected struct"
+         | None -> Error "missing field `location`")
+    | _ -> Error "invalid type for selectedCapabilityRoots, expected struct"
+  in
+  match J.find "selectedCapabilityRoots" json with
+  | None | Some J.Null -> Ok json
+  | Some (J.Array roots) ->
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | root :: rest ->
+            let* normalized = root_of_json root in
+            go (normalized :: acc) rest
+      in
+      let* normalized = go [] roots in
+      Ok (set_field json "selectedCapabilityRoots" (J.Array normalized))
+  | Some _ ->
+      Error "invalid type for selectedCapabilityRoots, expected a sequence"
+
 let thread_start_params_of_json json =
   let* normalized = W.thread_start_params_of_json json in
   let* () = validate_multi_agent_mode normalized in
-  normalize_environments_field (normalize_multi_agent_mode_field normalized)
+  let* normalized =
+    normalize_environments_field
+      (normalize_multi_agent_mode_field normalized)
+  in
+  let* normalized = normalize_dynamic_tools_field normalized in
+  normalize_selected_capability_roots_field normalized
 
 let thread_start_params_to_json = thread_start_params_of_json
+
+(* ThreadResumeParams history is Vec<ResponseItem>: every item
+   must decode through the strict ResponseItem form, so a
+   forged history cannot fabricate a resumed conversation. *)
+let thread_resume_params_of_json json =
+  let* normalized = W.thread_resume_params_of_json json in
+  match J.find "history" normalized with
+  | None | Some J.Null -> Ok normalized
+  | Some (J.Array items) ->
+      let rec go = function
+        | [] -> Ok normalized
+        | item :: rest -> (
+            match Models.response_item_of_json item with
+            | Ok _ -> go rest
+            | Error e -> Error e)
+      in
+      go items
+  | Some _ -> Error "invalid type for history, expected a sequence"
+
+let thread_resume_params_to_json = thread_resume_params_of_json
 
 let turn_start_params_of_json json =
   let* normalized = W.turn_start_params_of_json json in

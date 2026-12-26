@@ -33,17 +33,22 @@
    its normalized wire rendering (Option fields render null
    unless skip_serializing_if, bool defaults skip when false,
    serde defaults fill on decode, unknown fields are dropped as
-   serde ignores them). Scope-only variants whose params bodies
-   the tests do not serialize keep their params object as typed
-   wire (Pass_object); their method/scope/experimental arms are
-   transcribed exactly. Serialization scope reads the key field
-   from normalized params, matching the macro field paths.
+   serde ignores them). The eleven client variants that used to
+   keep their params object as unvalidated typed wire
+   (Pass_object) delegate to the strict v2 params codecs since
+   unit-test round 17, so a forged approvalPolicy / sandbox /
+   identity field errors on the main decode path; their
+   method/scope/experimental arms are transcribed exactly.
+   Serialization scope reads the key field from normalized
+   params, matching the macro field paths.
    ococ overlap (registered only, per standing rule): ococ has no
    codex app-server common envelope surface; nothing reused. *)
 
 module J = Codex_json
 module W = Codex_app_server_v2_wire_codecs
 module Mcp_wire = Codex_app_server_v2_exec_policy_mcp_codecs
+module Thread_turn = Codex_app_server_v2_thread_turn_codecs
+module Plugin = Codex_app_server_v2_item_plugin_codecs
 
 let ( let* ) = Result.bind
 
@@ -487,7 +492,6 @@ type params_kind =
   | Flatten_tagged_params of
       field_spec list * string * (string * field_spec list) list
   | Custom_params of (J.t -> (J.t, string) result)
-  | Pass_object
 
 type definition = {
   def_variant : string;
@@ -507,12 +511,15 @@ let define variant method_ params scope experimental =
 let client_definitions =
   [ define "Initialize" "initialize" (Object_specs initialize_specs)
       Scope_none Exp_none;
-    define "ThreadStart" "thread/start" Pass_object Scope_none
+    define "ThreadStart" "thread/start"
+      (Custom_params Thread_turn.thread_start_params_of_json) Scope_none
       Exp_inspect_granular_approval;
-    define "ThreadResume" "thread/resume" Pass_object
+    define "ThreadResume" "thread/resume"
+      (Custom_params Thread_turn.thread_resume_params_of_json)
       (Scope_thread_or_path ("threadId", "path"))
       Exp_inspect_granular_approval;
-    define "ThreadFork" "thread/fork" Pass_object
+    define "ThreadFork" "thread/fork"
+      (Custom_params W.thread_fork_params_of_json)
       (Scope_thread_or_path ("threadId", "path"))
       Exp_inspect_granular_approval;
     define "ThreadArchive" "thread/archive"
@@ -554,9 +561,11 @@ let client_definitions =
       (Object_specs [ req "threadId"; req "processId" ])
       (Scope_thread "threadId")
       (Exp_reason "thread/backgroundTerminals/terminate");
-    define "ThreadTurnsList" "thread/turns/list" Pass_object Scope_none
+    define "ThreadTurnsList" "thread/turns/list"
+      (Custom_params W.thread_turns_list_params_of_json) Scope_none
       Exp_none;
-    define "ThreadItemsList" "thread/items/list" Pass_object Scope_none
+    define "ThreadItemsList" "thread/items/list"
+      (Custom_params W.thread_items_list_params_of_json) Scope_none
       Exp_none;
     define "SkillsList" "skills/list"
       (Object_specs
@@ -573,10 +582,13 @@ let client_definitions =
     define "MarketplaceRemove" "marketplace/remove"
       (Object_specs [ req "marketplaceName" ]) (Scope_global "config")
       Exp_none;
-    define "PluginList" "plugin/list" Pass_object Scope_none Exp_none;
-    define "PluginInstalled" "plugin/installed" Pass_object Scope_none
+    define "PluginList" "plugin/list"
+      (Custom_params Plugin.plugin_list_params_of_json) Scope_none Exp_none;
+    define "PluginInstalled" "plugin/installed"
+      (Custom_params Plugin.plugin_installed_params_of_json) Scope_none
       Exp_none;
-    define "PluginRead" "plugin/read" Pass_object Scope_none Exp_none;
+    define "PluginRead" "plugin/read"
+      (Custom_params Plugin.plugin_read_params_of_json) Scope_none Exp_none;
     define "AppsRead" "app/read"
       (Object_specs
          [ req "appIds"; opt "threadId"; bool_skip "includeTools" ])
@@ -595,7 +607,8 @@ let client_definitions =
     define "FsWatch" "fs/watch"
       (Object_specs [ req "watchId"; req "path" ])
       (Scope_fs_watch "watchId") Exp_none;
-    define "PluginInstall" "plugin/install" Pass_object
+    define "PluginInstall" "plugin/install"
+      (Custom_params Plugin.plugin_install_params_of_json)
       (Scope_global "config") Exp_none;
     define "PluginUninstall" "plugin/uninstall"
       (Object_specs [ req "pluginId" ]) (Scope_global "config") Exp_none;
@@ -651,9 +664,11 @@ let client_definitions =
            opt "connectTimeoutMs";
            opt "skills" ])
       (Scope_global "environment") (Exp_reason "environment/add");
-    define "McpServerOauthLogin" "mcpServer/oauth/login" Pass_object
+    define "McpServerOauthLogin" "mcpServer/oauth/login"
+      (Custom_params Mcp_wire.mcp_server_oauth_login_params_of_json)
       (Scope_mcp_oauth "name") Exp_none;
-    define "McpResourceRead" "mcpServer/resource/read" Pass_object
+    define "McpResourceRead" "mcpServer/resource/read"
+      (Custom_params Mcp_wire.mcp_resource_read_params_of_json)
       (Scope_optional_thread "threadId") Exp_none;
     define "LoginAccount" "account/login/start"
       (Tagged_params ("type", login_account_variants))
@@ -1265,11 +1280,7 @@ let normalize_params kind params =
   | Custom_params decode, Some json ->
       let* normalized = decode json in
       Ok (Some normalized)
-  | Pass_object, None -> Error "missing field `params`"
-  | Pass_object, Some (J.Object _ as json) -> Ok (Some json)
-  | Pass_object, Some J.Null ->
-      Error "invalid type: null, expected struct"
-  | Pass_object, Some _ -> Error "invalid type, expected struct"
+
 
 (* ---- client request ---- *)
 

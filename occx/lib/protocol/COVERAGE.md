@@ -12759,3 +12759,71 @@ the exe under the same TMPDIR; full protocol selfcheck:
 1 binary-entry gate; runs CPU/IO-starved by concurrent
 tracks).  Remaining primary body occurrences 0
 (unchanged).
+
+Unit-test surface round 17 (protocol line, denominator 399
+unchanged): client-request Pass_object params wire
+strictness cluster after the depth tail stayed at 0 named
+cases -- the eleven client_request_definitions! variants
+(protocol/common.rs) whose envelope params were still
+Pass_object (thread/start, thread/resume, thread/fork,
+thread/turns/list, thread/items/list, plugin/list,
+plugin/installed, plugin/read, plugin/install,
+mcpServer/oauth/login, mcpServer/resource/read): 0
+upstream cases transcribed (these envelope arms have none
+of their own), 28 checks in
+codex_client_request_pass_object_wire_strict_unit_depth_probes.ml
+(lion four-way: pure semantics 28, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+a forged thread/start approvalPolicy (near-miss, on-failure
+alias, malformed granular) or sandbox (camelCase
+dangerFullAccess is the SandboxPolicy tag, not a mode)
+must never decode, a resume/fork with no threadId, a
+plugin/install with no pluginName, an oauth login with no
+server name and a resource read with no server/uri must
+never decode, and duplicate known fields must never
+first-win.  First run: 4,175 ok / 24 FAIL, all in the new
+surface, frozen as thread-lifecycle, list, plugin, mcp and
+envelope-render clusters.  All were real production gaps
+fixed in production bodies only: the envelope now delegates
+all eleven variants to the strict v2 params codecs
+(Pass_object removed); the thread lifecycle specs gained
+present-field typing (approvalPolicy granular form,
+kebab SandboxMode, reviewer alias rendering auto_review,
+personality/historyMode/sessionStartSource closed enums,
+scalar/config/roots typing) in the wire codecs with the
+validators split into
+codex_app_server_v2_strict_field_validators.ml at the
+2000-line cap; dynamicTools decode through
+normalize_dynamic_tool_specs (canonical/legacy, never
+mixed), selectedCapabilityRoots and resume history items
+(ResponseItem) are typed in the thread/turn codecs;
+turns/items list params gained threadId/cursor/limit-u32/
+deferOutput typing; plugin params already strict beside
+the envelope are now reached on the main path; MCP oauth
+login and resource read params are new strict codecs
+(scopes/timeoutSecs skip-when-absent, _meta map, target
+linkId required-nullable).  Wiring registry 3 points, every
+registered point has a caller, plus the
+client_request_pass_object_wire_strict_depth_gate sub-path
+re-exported from the binary protocol entry.  ococ overlap
+registered only; nothing reused.  Remaining: depth tail 0
+named cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.  Registered residual: the envelope still
+defines only the 56 client variants the common.rs surface
+exercises of upstream's 200 (the rest reject as unknown
+variants -- fail-closed, appserver dispatch owns the full
+method table); Object_specs client variants still lack
+present-field inner typing beyond presence/defaults/
+duplicates.
+
+Selftest (unit-test round 17): TMPDIR=
+~/workspace/.tmp-cache/ut17-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut17-protocol-build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+4,199 ok, 0 FAIL, "all self-checks passed" (+32 over the
+4,167 pre-round total: 28 depth probes + 3 count pins +
+1 binary-entry gate; first run 4,175 ok / 24 FAIL as
+above; runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

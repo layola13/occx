@@ -210,6 +210,26 @@ let empty_path_as_none = function
   | Some (J.String _ as value) -> Ok (Some value)
   | Some _ -> Error "invalid type, expected a path string"
 
+(* Strict field validators live in their own module (split
+   out at the 2000-line cap, unit-test round 17); aliased here
+   so W.* stays the reachable surface. *)
+module Strict = Codex_app_server_v2_strict_field_validators
+
+let validate_no_duplicate_fields = Strict.validate_no_duplicate_fields
+let validate_all = Strict.validate_all
+let set_field = Strict.set_field
+let check_req_string_field = Strict.check_req_string_field
+let check_opt_string_field = Strict.check_opt_string_field
+let check_opt_bool_field = Strict.check_opt_bool_field
+let check_opt_string_array_field = Strict.check_opt_string_array_field
+let check_opt_map_field = Strict.check_opt_map_field
+let check_opt_array_field = Strict.check_opt_array_field
+let check_opt_u32_field = Strict.check_opt_u32_field
+let validate_ask_for_approval_value = Strict.validate_ask_for_approval_value
+let check_opt_ask_for_approval_field = Strict.check_opt_ask_for_approval_field
+let sandbox_mode_variants = Strict.sandbox_mode_variants
+let normalize_approvals_reviewer_field = Strict.normalize_approvals_reviewer_field
+
 (* ---- scalar label enums ---- *)
 
 type thread_source =
@@ -379,9 +399,14 @@ let thread_turns_list_params_specs =
 let thread_turns_list_params_of_json json =
   let* normalized = normalize_specs thread_turns_list_params_specs json in
   let* () =
-    validate_enum_field normalized "sortDirection" sort_direction_variants
+    validate_all
+      [ check_req_string_field normalized "threadId";
+        check_opt_string_field normalized "cursor";
+        check_opt_u32_field normalized "limit";
+        validate_enum_field normalized "sortDirection"
+          sort_direction_variants;
+        validate_enum_field normalized "itemsView" turn_items_view_variants ]
   in
-  let* () = validate_enum_field normalized "itemsView" turn_items_view_variants in
   Ok normalized
 
 let thread_turns_list_params_to_json = thread_turns_list_params_of_json
@@ -436,12 +461,41 @@ let thread_items_list_params_specs =
     opt "sortDirection";
     opt_skip "deferOutput" ]
 
+(* ThreadItemOutputDeferral: bool-default fields, duplicate
+   known fields error as in any serde derived struct. *)
+let normalize_defer_output_field json =
+  match J.find "deferOutput" json with
+  | None | Some J.Null -> Ok json
+  | Some (J.Object _ as defer) ->
+      let* () =
+        validate_no_duplicate_fields defer
+          [ "commandExecution"; "mcpToolCall" ]
+      in
+      let bool_skip_field name =
+        match J.find name defer with
+        | None | Some (J.Bool false) -> Ok []
+        | Some (J.Bool true) -> Ok [ (name, J.Bool true) ]
+        | Some _ ->
+            Error ("invalid type for " ^ name ^ ", expected a boolean")
+      in
+      let* command_execution = bool_skip_field "commandExecution" in
+      let* mcp_tool_call = bool_skip_field "mcpToolCall" in
+      Ok
+        (set_field json "deferOutput"
+           (J.Object (command_execution @ mcp_tool_call)))
+  | Some _ -> Error "invalid type for deferOutput, expected struct"
+
 let thread_items_list_params_of_json json =
   let* normalized = normalize_specs thread_items_list_params_specs json in
   let* () =
-    validate_enum_field normalized "sortDirection" sort_direction_variants
+    validate_all
+      [ check_req_string_field normalized "threadId";
+        check_opt_string_field normalized "turnId";
+        check_opt_u32_field normalized "limit";
+        validate_enum_field normalized "sortDirection"
+          sort_direction_variants ]
   in
-  Ok normalized
+  normalize_defer_output_field normalized
 
 let thread_items_list_params_to_json = thread_items_list_params_of_json
 
@@ -608,6 +662,33 @@ let thread_resume_response_to_json = thread_resume_response_of_json
 
 let service_tier_double_option name = double_opt name
 
+(* Unit-test round 17: present-field typing shared by the
+   thread start/resume/fork params (v2/thread.rs).  The specs
+   above only check presence/defaults/duplicates; a forged
+   approvalPolicy, sandbox mode, reviewer, personality or
+   scalar identity must error here, on the main decode path,
+   instead of being kept as typed wire.  Nested dynamicTools /
+   environments / selectedCapabilityRoots / history items are
+   validated one layer up (thread/turn codecs), where their
+   typed codecs live. *)
+let personality_variants = [ "none"; "friendly"; "pragmatic" ]
+
+let validate_thread_lifecycle_common normalized =
+  validate_all
+    [ check_opt_bool_field normalized "useSearchMcp";
+      check_opt_string_field normalized "model";
+      check_opt_string_field normalized "modelProvider";
+      check_opt_string_field normalized "serviceTier";
+      check_opt_string_field normalized "cwd";
+      check_opt_string_array_field normalized "runtimeWorkspaceRoots";
+      check_opt_ask_for_approval_field normalized "approvalPolicy";
+      validate_enum_field normalized "sandbox" sandbox_mode_variants;
+      check_opt_string_field normalized "permissions";
+      check_opt_map_field normalized "config";
+      check_opt_string_field normalized "baseInstructions";
+      check_opt_string_field normalized "developerInstructions";
+      validate_enum_field normalized "personality" personality_variants ]
+
 let thread_resume_params_specs =
   [ opt "useSearchMcp";
     req "threadId";
@@ -632,10 +713,24 @@ let thread_resume_params_specs =
 
 let thread_resume_params_of_json json =
   let* normalized = normalize_specs thread_resume_params_specs json in
+  let* () =
+    validate_all
+      [ check_req_string_field normalized "threadId";
+        check_opt_array_field normalized "history";
+        validate_thread_lifecycle_common normalized ]
+  in
+  let* normalized =
+    normalize_approvals_reviewer_field normalized "approvalsReviewer"
+  in
   match J.find "initialTurnsPage" normalized with
   | Some (J.Object _ as page) ->
-      let* () = validate_enum_field page "sortDirection" sort_direction_variants in
-      let* () = validate_enum_field page "itemsView" turn_items_view_variants in
+      let* () =
+        validate_all
+          [ check_opt_u32_field page "limit";
+            validate_enum_field page "sortDirection"
+              sort_direction_variants;
+            validate_enum_field page "itemsView" turn_items_view_variants ]
+      in
       Ok normalized
   | _ -> Ok normalized
 
@@ -675,7 +770,24 @@ let thread_start_params_specs =
     bool_skip "experimentalRawEvents" ]
 
 let thread_start_params_of_json json =
-  normalize_specs thread_start_params_specs json
+  let* normalized = normalize_specs thread_start_params_specs json in
+  let* () =
+    validate_all
+      [ validate_thread_lifecycle_common normalized;
+        check_opt_string_field normalized "serviceName";
+        check_opt_bool_field normalized "ephemeral";
+        validate_enum_field normalized "historyMode"
+          [ "legacy"; "paginated" ];
+        validate_enum_field normalized "sessionStartSource"
+          [ "startup"; "clear" ];
+        check_opt_string_field normalized "threadSource";
+        check_opt_string_field normalized "projectId";
+        check_opt_bool_field normalized "daybreakEnabled";
+        check_opt_bool_field normalized
+          "daybreakProgramPropagationEnrolled";
+        check_opt_string_field normalized "mockExperimentalField" ]
+  in
+  normalize_approvals_reviewer_field normalized "approvalsReviewer"
 
 let thread_start_params_to_json = thread_start_params_of_json
 
@@ -706,7 +818,16 @@ let thread_fork_params_specs =
     bool_skip "deferGoalContinuation" ]
 
 let thread_fork_params_of_json json =
-  normalize_specs thread_fork_params_specs json
+  let* normalized = normalize_specs thread_fork_params_specs json in
+  let* () =
+    validate_all
+      [ check_req_string_field normalized "threadId";
+        check_opt_string_field normalized "lastTurnId";
+        check_opt_string_field normalized "beforeTurnId";
+        check_opt_string_field normalized "threadSource";
+        validate_thread_lifecycle_common normalized ]
+  in
+  normalize_approvals_reviewer_field normalized "approvalsReviewer"
 
 let thread_fork_params_to_json = thread_fork_params_of_json
 
@@ -1025,19 +1146,6 @@ let core_legacy_read_write_roots permissions =
    present field; upstream serde does, and on the permission
    approval surface a wrong-typed field must error instead of
    being dropped to None/absent (fail-open). *)
-let validate_no_duplicate_fields json names =
-  match json with
-  | J.Object fields -> (
-      match
-        List.find_opt
-          (fun name ->
-            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
-          names
-      with
-      | Some name -> Error ("duplicate field `" ^ name ^ "`")
-      | None -> Ok ())
-  | _ -> Ok ()
-
 let validate_req_string_field json name =
   match J.find name json with
   | Some (J.String _) -> Ok ()

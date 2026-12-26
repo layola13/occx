@@ -1434,6 +1434,87 @@ let mcp_server_status_updated_server_notification json =
           ("params", params) ])
     (mcp_server_status_updated_notification_of_json json)
 
+(* ---- MCP client-request params (unit-test round 17) ----
+   McpServerOauthLoginParams / McpResourceReadParams
+   (protocol/v2/mcp.rs): the envelope previously kept these
+   as Pass_object, so a login with no server name and a
+   resource read with no server/uri decoded as valid
+   requests.  scopes / timeoutSecs are default +
+   skip_serializing_if Option::is_none; _meta is an
+   Option<Map>; the read target linkId is required-nullable
+   (deserialize_with Option::deserialize), so omitting it is
+   an error while null explicitly requests no-auth access. *)
+let mcp_server_oauth_login_params_specs =
+  [ W.req "name";
+    W.opt "environmentId";
+    W.opt "threadId";
+    W.opt "clientRegistration";
+    W.opt_skip "scopes";
+    W.opt_skip "timeoutSecs" ]
+
+let mcp_server_oauth_login_params_of_json json =
+  let* normalized =
+    W.normalize_specs mcp_server_oauth_login_params_specs json
+  in
+  let* () = req_string_shape normalized "name" in
+  let* () = opt_string_shape normalized "environmentId" in
+  let* () = opt_string_shape normalized "threadId" in
+  let* () =
+    W.validate_enum_field normalized "clientRegistration"
+      [ "auto"; "cimd"; "dcr" ]
+  in
+  let* () = opt_string_list_shape normalized "scopes" in
+  let* () =
+    opt_int_shape normalized "timeoutSecs" ~min:Int64.min_int
+      ~max:Int64.max_int
+  in
+  Ok normalized
+
+let mcp_server_oauth_login_params_to_json =
+  mcp_server_oauth_login_params_of_json
+
+let mcp_resource_read_target_specs =
+  [ W.req "connectorId";
+    W.custom "linkId" (function
+      | None -> Error "missing field `linkId`"
+      | Some J.Null -> Ok (Some J.Null)
+      | Some (J.String _ as value) -> Ok (Some value)
+      | Some _ -> Error "invalid type for linkId, expected a string") ]
+
+let mcp_resource_read_params_specs =
+  [ W.opt "_meta";
+    W.opt "threadId";
+    W.opt "originCallId";
+    W.req "server";
+    W.opt "environmentId";
+    W.req "uri";
+    W.opt "connectorId";
+    W.nested_opt "target" mcp_resource_read_target_specs ]
+
+let mcp_resource_read_params_of_json json =
+  let* normalized =
+    W.normalize_specs mcp_resource_read_params_specs json
+  in
+  let* () =
+    match J.find "_meta" normalized with
+    | None | Some J.Null | Some (J.Object _) -> Ok ()
+    | Some _ -> Error "invalid type for _meta, expected a map"
+  in
+  let* () = opt_string_shape normalized "threadId" in
+  let* () = opt_string_shape normalized "originCallId" in
+  let* () = req_string_shape normalized "server" in
+  let* () = opt_string_shape normalized "environmentId" in
+  let* () = req_string_shape normalized "uri" in
+  let* () = opt_string_shape normalized "connectorId" in
+  let* () =
+    match J.find "target" normalized with
+    | Some (J.Object _ as target) -> req_string_shape target "connectorId"
+    | _ -> Ok ()
+  in
+  Ok normalized
+
+let mcp_resource_read_params_to_json = mcp_resource_read_params_of_json
+
 (* ---- guardian approval review ---- *)
 
 let guardian_approval_review_specs =

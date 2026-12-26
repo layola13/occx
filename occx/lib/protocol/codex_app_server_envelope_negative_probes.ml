@@ -28,13 +28,13 @@
    requestedSchema) may be null, unit / nullable params accept
    absent or null, string and negative integer request ids are
    valid, and wire roundtrip holds. Registered divergences,
-   not probed as upstream-accept: scope-only Pass_object
-   params bodies are kept as typed wire without field
-   validation (round 13), required-field inner types beyond
-   null / bool / vec shape are not modelled by the field
-   specs, and i64 request ids above the OCaml int range error
-   (int storage). ococ overlap registered only; nothing
-   reused. *)
+   not probed as upstream-accept: required-field inner types
+   beyond null / bool / vec shape are not modelled by the
+   field specs for the Object_specs variants, and i64 request
+   ids above the OCaml int range error (int storage). The
+   former scope-only Pass_object params bodies (round 13) are
+   strict since unit-test round 17. ococ overlap registered
+   only; nothing reused. *)
 
 module J = Codex_json
 module C = Codex_app_server_common_envelope_codecs
