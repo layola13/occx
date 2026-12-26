@@ -12148,3 +12148,54 @@ fixed without loosening assertions.  selftest 3,313
 checks, 0 failures (dune -j 2, isolated build dir + TMPDIR
 under ~/workspace/.tmp-cache/ut10-cli).  ococ overlap:
 none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 11: debug_sandbox config + cloud bootstrap (2026-12-26)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 405; remaining was 42.  This round pins
++11 executably in codex_cli_unit_debug_sandbox_probes
+(resident in selftest, negative neighbours + parameter
+differentials pinned): debug_sandbox.rs 9/9 (active
+permission profiles honored over legacy reference,
+config-profile loader overrides, explicit legacy
+sandbox_mode, legacy default read-only with ambient
+sandbox_mode not inherited, explicit built-in :workspace
+entries preserved, explicit cloud-managed profile with
+network enabled and requirements verbatim, cloud profile
+ignored by default under Ignore, explicit named profile,
+explicit cwd), debug_sandbox/cloud_config_tests 2/2
+(managed profile fetched only when local application
+network policy allows the backend: denied phase errors
+with the exact destination-denied message and zero
+requests reach the real localhost server, allowed phase
+fetches over a real socket with bearer + account headers,
+applies the profile and writes the bundle cache with
+identity + requirements; sandbox state skips cloud
+bootstrap without resolving CODEX_HOME).  Cumulative
+pinned: 416 of 447; remaining 31 stay assertion-
+transcribed only.  Lion classes: B mock-IO at classified
+config seams with real filesystem fixtures (config.toml,
+profile config, requirements.toml, auth.json, bundle
+cache) and a real socket; A pure policy resolution.
+Registered discrepancy: the remaining cluster sizes
+(mcp 7, login 5, main 5, platform 9, logs_client 2,
+daemon 1, exec tracing 2, blocked_probe_fixture 1) sum
+to 32, one over 447 - 416; the round-10 enumeration
+already summed one over its remainder, so one cluster
+is over-counted by 1 -- flagged for re-census, not
+silently adjusted.  Missing production surface added:
+codex_cli_debug_sandbox_config (TOML reader for the
+config surface, named/built-in profile resolution with
+extends chains, legacy projection, two-pass legacy
+read-only pin, managed requirements apply/ignore,
+application-network destination verdicts, cloud bundle
+bootstrap gate + real HTTP fetch + cache write; HTTPS
+bundle fetch classifies as a load error until the
+provider-track TLS client is wired, never plaintext
+downgrade).  No production deviation found in existing
+surface (it was absent, not wrong); fail-open sweep
+clean: unknown profile, extends cycle and malformed
+TOML are hard errors, denial precedes any connection.
+selftest 3,325 checks, 0 failures (dune -j 2, isolated
+build dir + TMPDIR under ~/workspace/.tmp-cache/ut11-cli).
+ococ overlap: none found.  New-write share: 100%.
