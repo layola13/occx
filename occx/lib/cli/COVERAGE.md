@@ -11270,3 +11270,93 @@ live-test surface); helper context data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Names and line spans only, no fixture values.
+
+## Completeness deepening round 82: live-test helper adjacency/position spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; rounds
+20/22/24/26-81 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment,
+trailing-comma, semicolon, colon, equals, pipe,
+ampersand, exclamation, angle-bracket, sigil,
+underscore, self/Self, mut, path-separator, dot,
+comma, paren-group, brace-group, keyword,
+arithmetic/residual-glyph, string-literal,
+format-placeholder, identifier-vocabulary,
+punctuation-vocabulary, usage/reachability,
+signature and definition-context surfaces, but where
+each helper sits among its neighbours -- ordinal in
+file, gap to previous/next helper or file edge,
+attribute/doc lines attached directly above, and
+the kind of item immediately before and after -- was
+never one spine.  Deepened in
+codex_cli_live_test_helper_adjacency_surface (1,597
+lines, typed slot/domain variants, wired into
+codex_cli_parse and the cli selftest goldens;
+selftest 2,824 checks, 0 failures, dune build
+-j 2, isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/cli82).  Row set and order
+equal the round-81 context rows exactly (141
+helpers, 55 async, 39 files).  The registered
+spine: 846 entries, six per helper -- Ordinal_in_
+file, Prev_gap, Next_gap, Attachment,
+Preceding_item, Following_item, 141 each.  Helpers
+per file: 13 files define one, 12 define two,
+widest plugin_cli.rs 27 then mcp_login/seatbelt 9;
+39 first, 39 last, 13 sole.  102 consecutive pairs,
+64 separated by exactly one blank line, one
+overlapping pair (nested Drop inside
+worktree_start_and_fork, gap -790 kept negative as
+containment, not clamped); disjoint inner gaps
+4,771 lines, widest 706; edge gaps prev 3,180 /
+next 9,704 in total.  Attachment: 124 bare, 17
+carry 26 lines -- 10 cfg attributes (only head
+attached to a helper) and 16 doc lines.  Preceding
+item closing_brace 102, use 20, impl 12, const 6,
+type 1; following fn 64 (always the next helper),
+attribute 45 (tokio::test 29, test 10, cfg 6),
+closing_brace 12, file_end 11, doc_comment 5,
+struct 2, const 1, comment 1.  Async 330 entries,
+sync 516; domains integration 570/95, exec 192/32,
+support 54/9, doctor 30/5.  Parameter differential
+probes added to codex_cli_sandbox_argument_probes
+(22 probes), oracle-probed against
+0.164.0-alpha.9 (parse errors and help only, no
+inference): help exec/app-server/remote-control/
+mcp get/exec resume, exec output-schema and color
+missing/invalid, root color unexpected, model/-m/
+add-dir/image missing, exec ephemeral/json/skip-
+git-repo-check duplicate, review base/commit/title
+missing and uncommitted-base conflict, mcp add/
+remove required and list extra, plugin list extra
+and marketplace remove required, features enable
+required and disable extra, remote-control bogus,
+sandbox permission-profile missing, completion
+extra, queue thread/message duplicate, resume
+include-non-interactive duplicate against fork
+unexpected (resume-only upstream too), root search
+duplicate, login with-api-key extra, debug models
+bogus, app-server listen missing, mcp get named
+bogus, features list bogus.  No true production
+deviation found and no new version drift observed
+(plugin marketplace upgrade extra is a runtime
+path, not parse surface, and was not pinned); the
+already-masked apply/cloud oracle-only subcommands
+were not re-probed.  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper adjacency data is
+upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Names and line positions only, no fixture values.

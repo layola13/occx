@@ -3153,4 +3153,156 @@ let probes () =
       is_error_with [ "mcp"; "get"; "--bogus" ]
         "error: unexpected argument '--bogus' found" );
 
+
+    (* round 82 parameter differential probes, oracle
+       0.164.0-alpha.9 parse errors/help only *)
+    ( "help exec and app server wording",
+      help_contains [ "help"; "exec" ]
+        "Usage: codex exec [OPTIONS] [PROMPT]"
+      && help_contains [ "help"; "app-server" ]
+           "Usage: codex app-server [OPTIONS] [COMMAND]" );
+    ( "help remote control and mcp get wording",
+      help_contains [ "help"; "remote-control" ]
+        "Usage: codex remote-control [OPTIONS] [COMMAND]"
+      && help_contains [ "help"; "mcp"; "get" ]
+           "Usage: codex mcp get [OPTIONS] <NAME>" );
+    ( "exec output schema missing and color invalid \
+       wording",
+      is_error_with [ "exec"; "--output-schema" ]
+        "error: a value is required for \
+         '--output-schema <FILE>' but none was supplied"
+      && is_error_with [ "exec"; "--color"; "bogus" ]
+           "error: invalid value 'bogus' for \
+            '--color <COLOR>'" );
+    ( "root color unexpected and model missing wording",
+      is_error_with [ "--color"; "bogus" ]
+        "error: unexpected argument '--color' found"
+      && is_error_with [ "--model" ]
+           "error: a value is required for \
+            '--model <MODEL>' but none was supplied" );
+    ( "short model and add dir missing wording",
+      is_error_with [ "-m" ]
+        "error: a value is required for '--model <MODEL>' \
+         but none was supplied"
+      && is_error_with [ "--add-dir" ]
+           "error: a value is required for \
+            '--add-dir <DIR>' but none was supplied" );
+    ( "image missing and exec ephemeral duplicate \
+       wording",
+      is_error_with [ "--image" ]
+        "error: a value is required for \
+         '--image <FILE>...' but none was supplied"
+      && is_error_with
+           [ "exec"; "--ephemeral"; "--ephemeral" ]
+           "error: the argument '--ephemeral' cannot be \
+            used multiple times" );
+    ( "review base and commit missing wording",
+      is_error_with [ "review"; "--base" ]
+        "error: a value is required for '--base <BRANCH>' \
+         but none was supplied"
+      && is_error_with [ "review"; "--commit" ]
+           "error: a value is required for \
+            '--commit <SHA>' but none was supplied" );
+    ( "review title missing and mcp add required \
+       wording",
+      is_error_with [ "review"; "--title" ]
+        "error: a value is required for \
+         '--title <TITLE>' but none was supplied"
+      && is_error_with [ "mcp"; "add" ] "<NAME>" );
+    ( "mcp remove required and list extra wording",
+      is_error_with [ "mcp"; "remove" ] "<NAME>"
+      && is_error_with [ "mcp"; "list"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "plugin list extra and marketplace remove \
+       required wording",
+      is_error_with [ "plugin"; "list"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with
+           [ "plugin"; "marketplace"; "remove" ]
+           "<MARKETPLACE_NAME>" );
+    ( "features enable required and disable extra \
+       wording",
+      is_error_with [ "features"; "enable" ] "<FEATURE>"
+      && is_error_with
+           [ "features"; "disable"; "a"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "remote control bogus and sandbox permission \
+       profile missing wording",
+      is_error_with [ "remote-control"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "sandbox"; "--permission-profile" ]
+           "error: a value is required for \
+            '--permission-profile <NAME>' but none was \
+            supplied" );
+    ( "completion extra and queue thread duplicate \
+       wording",
+      is_error_with [ "completion"; "bash"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with
+           [ "queue"; "--thread"; "a"; "--thread"; "b";
+             "--message"; "x" ]
+           "error: the argument '--thread <THREAD>' \
+            cannot be used multiple times" );
+    ( "resume include non interactive duplicate and \
+       fork unexpected wording",
+      is_error_with
+        [ "resume"; "--include-non-interactive";
+          "--include-non-interactive" ]
+        "error: the argument \
+         '--include-non-interactive' cannot be used \
+         multiple times"
+      && is_error_with
+           [ "fork"; "--include-non-interactive" ]
+           "error: unexpected argument \
+            '--include-non-interactive' found" );
+    ( "exec json and root search duplicate wording",
+      is_error_with [ "exec"; "--json"; "--json" ]
+        "error: the argument '--json' cannot be used \
+         multiple times"
+      && is_error_with [ "--search"; "--search" ]
+           "error: the argument '--search' cannot be used \
+            multiple times" );
+    ( "login with api key extra and debug models bogus \
+       wording",
+      is_error_with [ "login"; "--with-api-key"; "extra" ]
+        "error: unrecognized subcommand 'extra'"
+      && is_error_with [ "debug"; "models"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "app server listen missing and exec skip git \
+       duplicate wording",
+      is_error_with [ "app-server"; "--listen" ]
+        "error: a value is required for '--listen <URL>' \
+         but none was supplied"
+      && is_error_with
+           [ "exec"; "--skip-git-repo-check";
+             "--skip-git-repo-check" ]
+           "error: the argument \
+            '--skip-git-repo-check' cannot be used \
+            multiple times" );
+    ( "mcp get named bogus and features list bogus \
+       wording",
+      is_error_with [ "mcp"; "get"; "a"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "features"; "list"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "help exec resume wording",
+      help_contains [ "help"; "exec"; "resume" ]
+        "Usage: codex exec resume [OPTIONS] [SESSION_ID] \
+         [PROMPT]" );
+    ( "exec color missing wording",
+      is_error_with [ "exec"; "--color" ]
+        "error: a value is required for '--color <COLOR>' \
+         but none was supplied" );
+    ( "review uncommitted with base conflict wording",
+      is_error_with
+        [ "review"; "--uncommitted"; "--base"; "main" ]
+        "error: the argument '--uncommitted' cannot be \
+         used with '--base <BRANCH>'" );
+    ( "queue message duplicate wording",
+      is_error_with
+        [ "queue"; "--thread"; "a"; "--message"; "x";
+          "--message"; "y" ]
+        "error: the argument '--message <TEXT>' cannot \
+         be used multiple times" );
+
   ]

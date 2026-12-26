@@ -223,6 +223,8 @@ module Live_test_helper_signature_surface =
   Codex_cli_live_test_helper_signature_surface
 module Live_test_helper_context_surface =
   Codex_cli_live_test_helper_context_surface
+module Live_test_helper_adjacency_surface =
+  Codex_cli_live_test_helper_adjacency_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

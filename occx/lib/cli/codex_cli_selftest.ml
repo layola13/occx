@@ -3650,6 +3650,13 @@ let () =
     (Live_test_helper_context_surface
      .live_helper_context_goldens_check ());
   List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper adjacency surface: " ^ name)
+        ok)
+    (Live_test_helper_adjacency_surface
+     .live_helper_adjacency_goldens_check ());
+  List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
