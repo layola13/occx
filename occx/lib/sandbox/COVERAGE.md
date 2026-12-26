@@ -10662,3 +10662,49 @@ TMPDIR=~/workspace/.tmp-cache/ut18-sandbox dune build -j2
 --build-dir ~/workspace/.tmp-cache/ut18-sandbox-build selftest
 exe green; selftest 1235 checks all pass (1203 + 31 new + 1
 count), probes 847/847 blocked.  No push (integrator).
+
+Unit-test nineteenth round (2026-12-27, sandbox line): machine
+recount first -- network-proxy absent by name 0 of 426 (round
+12), hooks crate 176 absent by name after round 18.  New
+production codex_hook_dispatcher_selection.ml transcribes the
+synchronous dispatcher-selection core of upstream
+hooks engine/dispatcher.rs + engine/matcher.rs +
+events/common.rs (HookMatcher all/exact-pipe/regex with a real
+backtracking regex evaluator, alias-once selection,
+matcher-ignoring events, scope/labels, timing gate,
+executor-handler completion rule, failure policy); new
+codex_sandbox_unit_test_hook_dispatcher_semantics.ml pins all
+11 dispatcher tests plus all 11 events/common matcher tests by
+name (22), semantic 1:1, real-run: lion A pure-semantic
+(duplicate stop handlers kept, interrupt/user-prompt matchers
+ignored, overlapping session-start matchers, compact trigger,
+pre/post tool-name matching, star, alternation, aliases match
+once per handler, declaration order; omitted/star/empty
+match-all, pipe alternatives, exact-not-prefix, regex
+characters, MCP wildcards, anchored regex, invalid regex
+rejected, unsupported events ignore matchers, supported
+events keep matchers).  Negative probes resident in-module:
+invalid/unsupported regex rejected fail-closed never
+match-all, exact/regex never match missing input, other-event
+handler never selected, classes/counts/case-flag, failure
+policy blocks only failed opt-in preserving diagnostics,
+scope/labels/timing/executor gate, common text helpers.  No
+pre-existing production deviation found; the dispatcher core
+was missing and added, assertions untouched.  Remaining
+residual: sandboxing launch windows tilde 1 blocked platform,
+windows-sandbox-rs 3 absent by name blocked platform, hooks
+crate 154 absent by name registered (runner/events/schema
+clusters; host execution wiring stays with owning line), -P
+profile wiring and approved-hosts decider/remote transport
+registered residuals, platform_verified = false, plan-only 0.
+Negative interception probes expanded 847 to 863
+(hook-dispatcher/matcher/selection/alias/failure-policy env
+spellings, double-slash/dotdot/symlink spellings, writers,
+node, loopback+egress network, read-only shell/python), all
+863 blocked in this VM (proc-omitted variant);
+environment-unavailable stays an explicit skip, never a pass.
+ococ overlap registered only: ococ has no hook engine.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox-ut19 dune build -j 2
+--build-dir ~/workspace/.tmp-cache/sandbox-ut19-build selftest
+exe green; selftest 1266 checks all pass (1235 + 30 new + 1
+count), probes 863/863 blocked.  No push (integrator).

@@ -170,7 +170,9 @@
   codex_sandbox_unit_test_approved_host_hook_semantics
   codex_sandbox_unit_test_network_approval_async_semantics
   codex_hook_discovery_trust
-  codex_sandbox_unit_test_hook_discovery_semantics)
+  codex_sandbox_unit_test_hook_discovery_semantics
+  codex_hook_dispatcher_selection
+  codex_sandbox_unit_test_hook_dispatcher_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
