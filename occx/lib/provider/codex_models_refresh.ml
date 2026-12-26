@@ -64,7 +64,13 @@ type models_manager_config = {
 
 type catalog_selection = Bundled_catalog | Provider_catalog
 
-type model_origin = Bundled_origin | Provider_origin | Unknown_origin
+(* ModelOrigin (protocol openai_models.rs): Unknown_origin is
+   the synthetic fallback metadata origin. *)
+type model_origin =
+  | Bundled_origin
+  | Provider_origin
+  | Explicit_config_origin
+  | Unknown_origin
 
 (* ---------- cache load/store (cache.rs, manager.rs) ---------- *)
 
@@ -134,10 +140,16 @@ let header_get headers name =
     (fun (k, v) -> if String.lowercase_ascii k = name then Some v else None)
     headers
 
-let fetch_models_with ~send ~base_url ~client_version ~headers ~identity =
+(* Typed sender seam: the endpoint/auth layer reports
+   RefreshTokenFailed / GatewayLoginRequired as a typed
+   fetch_error (credentials_rejected), exactly as upstream
+   list_models returns CodexErr details; a plain transport
+   string error is never a credential rejection. *)
+let fetch_models_with_typed ~send ~base_url ~client_version ~headers ~identity
+    =
   let url = M.models_request_url ~base_url ~client_version in
   match send { T.meth = "GET"; url; headers; body = None } with
-  | Error msg -> Error { status = None; message = msg; credentials_rejected = false }
+  | Error fetch_error -> Error fetch_error
   | Ok resp ->
       if resp.T.status >= 200 && resp.T.status < 300 then
         match J.of_string resp.T.body with
@@ -175,6 +187,15 @@ let fetch_models_with ~send ~base_url ~client_version ~headers ~identity =
                 resp.T.status;
             credentials_rejected = false;
           }
+
+let fetch_models_with ~send ~base_url ~client_version ~headers ~identity =
+  fetch_models_with_typed
+    ~send:(fun request ->
+      Result.map_error
+        (fun message ->
+          { status = None; message; credentials_rejected = false })
+        (send request))
+    ~base_url ~client_version ~headers ~identity
 
 let fetch_models ~base_url ~client_version ~headers ~identity =
   fetch_models_with ~send:T.Sqrequest_transport.send ~base_url ~client_version
@@ -224,6 +245,11 @@ type manager = {
   uses_codex_backend : unit -> bool;
   has_chatgpt_account : unit -> bool;
   cache_enabled : bool;
+  skip_bundled_seed : bool;
+  (* bundled_model_auth: (uses_codex_backend, has_chatgpt_account)
+     of the auth that may recover bundled metadata, if any. *)
+  bundled_model_auth : unit -> (bool * bool) option;
+  supports_tool_search_fallback : bool;
   mutable api_key_discovery_enabled : bool;
   mutable entry : M.models_cache_entry;
   mutable initialized : bool;
@@ -236,7 +262,9 @@ let create_manager ~codex_home ~source ~supports_gateway ~remote_only_auth
     ~identity ?(supports_api_key_models = false) ?(has_command_auth = false)
     ?(uses_api_key_auth = fun () -> false)
     ?(uses_codex_backend = fun () -> true) ?has_chatgpt_account
-    ?(cache_enabled = true) ?(api_key_discovery_enabled = true) () =
+    ?(cache_enabled = true) ?(api_key_discovery_enabled = true)
+    ?(skip_bundled_seed = false) ?(bundled_model_auth = fun () -> None)
+    ?(supports_tool_search_fallback = false) () =
   {
     codex_home;
     source;
@@ -252,14 +280,30 @@ let create_manager ~codex_home ~source ~supports_gateway ~remote_only_auth
       | Some f -> f
       | None -> fun () -> remote_only_auth);
     cache_enabled;
+    skip_bundled_seed;
+    bundled_model_auth;
+    supports_tool_search_fallback;
     api_key_discovery_enabled;
+    (* Bundled seed (with_settings): the initial entry carries
+       the endpoint identity and the bundled catalog (cleared
+       for an explicit provider catalog or skip_bundled_seed),
+       so etag baselines and snapshot selection see the same
+       identity upstream does before any refresh. *)
     entry =
       {
-        M.fetched_at = 0.0;
+        M.fetched_at = Unix.gettimeofday ();
         etag = None;
         client_version = None;
-        identity = None;
-        models = [];
+        identity = identity ();
+        models =
+          (match source with
+          | Explicit_provider_catalog -> []
+          | Default_catalog ->
+              if skip_bundled_seed then []
+              else
+                match M.bundled_models () with
+                | Ok models -> models
+                | Error _ -> []);
       };
     initialized = false;
     provider_model_ids = [];
@@ -331,6 +375,19 @@ let fresh_provider_catalog manager =
       if age < 0.0 || age > float_of_int M.default_model_cache_ttl_seconds
       then None
       else Some catalog
+
+let fresh_provider_models manager =
+  Option.map
+    (fun catalog -> catalog.refreshed_models)
+    (fresh_provider_catalog manager)
+
+(* refreshed_model_catalog: the current provider response, if
+   its identity is still current; a disk-cache reload is not a
+   fresh provider response and never populates this. *)
+let refreshed_model_catalog manager =
+  Option.map
+    (fun catalog -> catalog.refreshed_models)
+    (current_provider_catalog manager)
 
 let apply_remote_models manager entry =
   if entry.M.identity <> manager.identity () then false
@@ -452,11 +509,11 @@ let outcome manager source =
    bundled unless credentials were rejected. Success carries
    the endpoint-reported identity: a mismatch with the current
    identity discards the result without storing or applying. *)
-let fetch_and_update manager ~send ~base_url ~client_version ~headers =
+let fetch_and_update_typed manager ~send ~base_url ~client_version ~headers =
   let request_identity = manager.identity () in
   let identity = Option.value request_identity ~default:"" in
   match
-    fetch_models_with ~send ~base_url ~client_version ~headers ~identity
+    fetch_models_with_typed ~send ~base_url ~client_version ~headers ~identity
   with
   | Ok resp ->
       if Some resp.identity <> manager.identity () then
@@ -519,9 +576,19 @@ let fetch_and_update manager ~send ~base_url ~client_version ~headers =
    initialized under the current identity; when refresh is not
    supported for this provider/auth, Online serves the
    snapshot and the cache-aware modes only try the cache. *)
+let fetch_and_update manager ~send ~base_url ~client_version ~headers =
+  fetch_and_update_typed manager
+    ~send:(fun request ->
+      Result.map_error
+        (fun message ->
+          { status = None; message; credentials_rejected = false })
+        (send request))
+    ~base_url ~client_version ~headers
+
 type catalog_load_mode = Initialize | Refresh of M.refresh_strategy
 
-let load_catalog_with manager ~send ~mode ~base_url ~client_version ~headers =
+let load_catalog_with_typed manager ~send ~mode ~base_url ~client_version
+    ~headers =
   if api_key_discovery_disabled manager then Ok (outcome manager `Disabled)
   else if mode = Initialize && catalog_is_initialized manager then
     Ok (outcome manager `In_memory)
@@ -542,9 +609,25 @@ let load_catalog_with manager ~send ~mode ~base_url ~client_version ~headers =
     | Initialize | Refresh M.Online_if_uncached ->
         if try_load_cache manager ~client_version then
           Ok (outcome manager `Cache)
-        else fetch_and_update manager ~send ~base_url ~client_version ~headers
+        else
+          fetch_and_update_typed manager ~send ~base_url ~client_version
+            ~headers
     | Refresh M.Online ->
-        fetch_and_update manager ~send ~base_url ~client_version ~headers
+        fetch_and_update_typed manager ~send ~base_url ~client_version ~headers
+
+let typed_send send request =
+  Result.map_error
+    (fun message -> { status = None; message; credentials_rejected = false })
+    (send request)
+
+let load_catalog_with manager ~send ~mode ~base_url ~client_version ~headers =
+  load_catalog_with_typed manager ~send:(typed_send send) ~mode ~base_url
+    ~client_version ~headers
+
+let refresh_available_models_with_typed manager ~send ~strategy ~base_url
+    ~client_version ~headers =
+  load_catalog_with_typed manager ~send ~mode:(Refresh strategy) ~base_url
+    ~client_version ~headers
 
 let refresh_available_models_with manager ~send ~strategy ~base_url
     ~client_version ~headers =
@@ -559,6 +642,11 @@ let refresh_available_models manager ~strategy ~base_url ~client_version
 let initialize_catalog_with manager ~send ~base_url ~client_version ~headers =
   load_catalog_with manager ~send ~mode:Initialize ~base_url ~client_version
     ~headers
+
+let initialize_catalog_with_typed manager ~send ~base_url ~client_version
+    ~headers =
+  load_catalog_with_typed manager ~send ~mode:Initialize ~base_url
+    ~client_version ~headers
 
 (* refresh_ttl (cache.rs FileModelsCache): renew freshness only
    when version, identity and etag all match the stored entry,

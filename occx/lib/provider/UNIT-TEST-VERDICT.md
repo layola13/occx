@@ -715,3 +715,85 @@ Selftest: dune build -j 2 green; full provider selftest
 746 ok checks, all self-checks passed, including the new
 unit surface round six registry check; no previously
 passing check flipped.
+
+## Round seven expansion (2026-12-26, provider unit surface)
+
+Denominator unchanged 1,254. Registered 423 -> 473 (+50 new
+cases pinned in codex_provider_models_manager_unit_surface.ml,
+registry_count 50). Remaining unregistered: 781, same
+exclusion classes as round six. No cross-track sums.
+
+Cluster: models-manager catalog main path — manager_tests.rs
+remainder (42 of 48; namespaced-suffix 3, priority sort,
+build_available_models and bundled round-trip were registered
+in round one) plus api_key_discovery_tests (3),
+cache_identity_tests (2) and catalog_origin_tests (3). Lion
+four-class split: pure semantic 14 (static default/info,
+origin selection, access-program matching), mock IO 36
+(tempdir file cache + typed mock endpoint queue driving the
+production manager load/refresh/etag/invalidate entries),
+blocked arms only: catalog lookup metric tuples and the
+try-lock busy row (process-wide metrics/lock surface; catalog
+behavior and outcome sources pin here), implementation
+detail 0. Harness adaptations, assertions unchanged: the
+injected in-memory cache becomes the file cache (TTL renewal
+therefore pins file semantics past half-TTL; zero-TTL drops
+pin via an expired entry), and auth modes are the manager's
+endpoint predicates.
+
+First real run: all 50 probes passed, baseline 746 ok checks
+unchanged, no assertion weakened. True-difference roots found
+and fixed in production before the run (fail-open first:
+another identity's catalog and rejected credentials):
+
+- R22 bundled seed identity missing: create_manager seeded an
+  empty entry with no identity, so snapshot selection and etag
+  baselines saw no endpoint identity before the first refresh
+  (a catalog-etag hint against the seed could not classify as
+  mismatch, and the seeded catalog was only a fallback). The
+  entry now seeds the endpoint identity and the bundled
+  catalog, cleared for explicit provider catalogs and
+  skip_bundled_seed, matching with_settings/with_provider_
+  catalog.
+- R23 credentials-rejected fetch errors had no producer:
+  fetch_error.credentials_rejected existed but every producer
+  set it false, so RefreshTokenFailed/GatewayLoginRequired
+  from the endpoint/auth layer could never invalidate an
+  authoritative catalog (only HTTP 401/403 could). Added the
+  typed sender seam (fetch_models_with_typed,
+  fetch_and_update_typed, load/refresh/initialize _typed);
+  plain transport string errors remain never credential
+  rejections.
+- R24 manager-level get_model_info/catalog origins unassembled:
+  construct/origin/matching pieces existed but no production
+  entry applied selection, explicit-catalog exact-only
+  matching, bundled recovery gating (omitted bundled slug
+  stays synthetic without bundled auth; unknown ChatGPT slug
+  inherits bundled-default metadata as synthetic) or the
+  tool-search fallback. Added manager_get_model_info,
+  manager_catalog_with_origins, manager_list_models,
+  manager_confirms_access_programs and static get/list in
+  codex_gateway_discovery, fresh/refreshed catalog accessors
+  in codex_models_refresh, and the Explicit_config_origin
+  model origin (static catalogs could not record their
+  supplied origin).
+
+Negative probes permanent in the same checks: another
+identity's cached catalog is never served and survives a
+failed discovery untouched, access rejection (401/403/
+refresh-token/gateway-login) invalidates snapshot and cache
+until a successful refresh while timeout/429/503/404/
+malformed/login-in-progress preserve snapshot, freshness,
+etag and cache, discovery opt-out hides fetched and cached
+catalogs and blocks fetches, explicit catalogs match exact
+ids only, model-etag hints for bundled/absent/namespaced slugs
+never fetch, matching etag cannot renew another identity's
+or version's cache entry. Wiring: every probe drives
+production entries (refresh/initialize typed load, snapshot,
+etag hints, cache store/load/TTL, manager/static get_model_
+info and origins), not local models. Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+747 ok checks, all self-checks passed, including the new
+unit surface round seven registry check; no previously
+passing check flipped.

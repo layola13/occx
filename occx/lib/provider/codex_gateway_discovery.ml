@@ -2674,6 +2674,125 @@ let static_catalog manager =
 let static_confirms_access_programs manager model =
   matches_access_programs manager.static_models model
 
+let static_get_model_info manager slug config =
+  construct_model_info_from_candidates
+    ~base_instructions:bundled_base_instructions slug manager.static_models
+    manager.static_origin config
+
+let static_list_models manager ~uses_codex_backend =
+  build_available_models manager.static_models ~uses_codex_backend
+
+(* OpenAiModelsManager assembled entries (manager.rs):
+   selection is discovery-disabled, else current snapshot only
+   under its own identity, else the bundled/empty fallback. *)
+let manager_selection (manager : MR.manager) =
+  if MR.api_key_discovery_disabled manager then Selection_discovery_disabled
+  else
+    match (manager.MR.entry.M.identity, manager.MR.identity ()) with
+    | Some id, Some current when id = current -> Selection_current_snapshot
+    | _ -> Selection_fallback
+
+let manager_catalog_with_origins (manager : MR.manager) =
+  model_catalog_with_origins ~selection:(manager_selection manager)
+    ~provider_model_ids:manager.MR.provider_model_ids
+    (MR.snapshot_models manager)
+
+let manager_list_models (manager : MR.manager) ~uses_codex_backend =
+  build_available_models (MR.snapshot_models manager) ~uses_codex_backend
+
+let manager_confirms_access_programs (manager : MR.manager) model =
+  match MR.fresh_provider_catalog manager with
+  | Some catalog -> matches_access_programs catalog.MR.refreshed_models model
+  | None -> false
+
+(* get_model_info: exact-only matching for an explicit provider
+   catalog, longest-prefix/namespaced matching otherwise;
+   bundled recovery only when the endpoint supplies bundled
+   auth and no explicit model_catalog override is configured
+   (an omitted bundled slug stays synthetic without it, an
+   unknown ChatGPT slug inherits the bundled default's
+   metadata as synthetic); synthetic metadata gains search
+   tool support only under the tool-search fallback. *)
+let manager_get_model_info (manager : MR.manager) slug
+    (config : MR.models_manager_config) =
+  let selection = manager_selection manager in
+  let snapshot = MR.snapshot_models manager in
+  let found =
+    match manager.MR.source with
+    | MR.Explicit_provider_catalog ->
+        List.find_opt (fun (m : M.model_info) -> m.slug = slug) snapshot
+    | MR.Default_catalog -> find_model_from_candidates slug snapshot
+  in
+  let remote =
+    match found with
+    | Some model ->
+        Some
+          {
+            catalog_model_info = model;
+            catalog_model_origin =
+              model_origin ~selection
+                ~provider_model_ids:manager.provider_model_ids model.slug;
+          }
+    | None ->
+        if
+          config.MR.model_catalog <> None || manager.MR.skip_bundled_seed
+          || manager.MR.source <> MR.Default_catalog
+        then None
+        else
+          match manager.MR.bundled_model_auth () with
+          | None -> None
+          | Some (uses_codex_backend, has_chatgpt_account) -> (
+              let bundled = MR.fallback_models manager in
+              match
+                List.find_opt (fun (m : M.model_info) -> m.slug = slug) bundled
+              with
+              | Some entry ->
+                  if uses_codex_backend || entry.M.supported_in_api then
+                    Some
+                      {
+                        catalog_model_info = entry;
+                        catalog_model_origin = MR.Bundled_origin;
+                      }
+                  else None
+              | None ->
+                  if not has_chatgpt_account then None
+                  else
+                    let visible =
+                      List.filter
+                        (fun (m : M.model_info) -> m.visibility = M.List)
+                        bundled
+                    in
+                    match
+                      List.fold_left
+                        (fun best (m : M.model_info) ->
+                          match best with
+                          | Some current when current.M.priority <= m.priority
+                            ->
+                              best
+                          | _ -> Some m)
+                        None visible
+                    with
+                    | None -> None
+                    | Some default ->
+                        Some
+                          {
+                            catalog_model_info =
+                              { default with M.display_name = slug };
+                            catalog_model_origin = MR.Unknown_origin;
+                          })
+  in
+  let resolved = construct_model_info_bundled slug remote config in
+  if
+    resolved.catalog_model_origin = MR.Unknown_origin
+    && config.MR.model_catalog = None && manager.MR.supports_tool_search_fallback
+  then
+    {
+      resolved with
+      catalog_model_info =
+        { resolved.catalog_model_info with M.supports_search_tool = true };
+    }
+  else resolved
+
 (* collaboration_mode_presets.rs: Plan (medium reasoning) then
    Default (no reasoning override), developer instructions
    from the bundled model messages. *)
