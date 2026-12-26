@@ -9876,3 +9876,47 @@ Build: TMPDIR=~/workspace/.tmp-cache/sandbox-ut3/tmp dune
 build -j2 --build-dir ~/workspace/.build-sandbox-ut3 selftest
 exe green; selftest 718 checks all pass, probes 607/607
 blocked. No push (integrator).
+
+Unit-test fourth round (2026-12-26, sandbox line): new
+codex_sandbox_unit_test_bridge_mask_semantics.ml pins the 9
+residual-registry cases left by round 3 by name, semantic 1:1,
+real-run (11 checks; the two linux_run_main base cases were
+already counted selected, only their 4 test_case expansions were
+residual): linux_run_main extra 4 (detects_proc_mount_failures
+second destination, ignores_unrelated_mount_errors expansions
+2-4, both production matcher twins), bwrap extra 2
+(missing_denials_share_one_visible_mask both arms: one shared
+555 tmpfs + remount-ro mask at the missing parent, no child
+mask, parent not materialized on the host), proxy_routing live
+bridge 2 (real loopback SO_LINGER-zero reset on either side
+releases the single bridge permit while the idle peer stays
+open and returns an error; upload failure drains the pending
+response before erroring), manager extra 1
+(self_helper_tracks_gate_changes_after_unlink: gate-off and
+external launcher untouched with zero seal attempts, first
+EMFILE-class seal stays pending, retry seals, sealed fd still
+reads the original bundle after unlink/replace and is not
+inherited by a child shell, gate-off again restores the
+original command). Remaining residual: sandboxing launch
+windows tilde 1 blocked platform, platform_verified=false,
+plan-only 0.
+Production deviation fixed: the managed-proxy copy pump was a
+single select loop that shut both sockets down immediately on
+any copy error and swallowed the error, truncating a pending
+response on upload failure; it is now upstream's two
+copy_and_shutdown threads (destination write shutdown, peer
+signal, 1s flush grace on error before both-sides shutdown so
+a stalled peer still releases the permit, copy error returned
+with the download error winning).
+Negative interception probes expanded 607 to 623
+(proc-mount/bridge-reset/upload-drain/missing-denial/self-helper
+env spellings, double-slash/dotdot/symlink spellings, writers,
+node, loopback+egress network, read-only shell/python), all
+623 blocked in this VM (proc-omitted variant);
+environment-unavailable stays an explicit skip, never a pass.
+ococ overlap registered only: ococ has no managed-proxy bridge
+copy pump, missing-denial mask planner or self-helper gate.
+Build: TMPDIR=~/workspace/.tmp-cache/sandbox-ut4/tmp dune build
+-j2 --build-dir ~/workspace/.build-sandbox-ut4 selftest exe
+green; selftest 730 checks all pass, probes 623/623 blocked.
+No push (integrator).

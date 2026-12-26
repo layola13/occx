@@ -31,10 +31,9 @@
    fallback arm (shared table); fd-pressure isolation between
    routes is therefore weaker than upstream's primary arm.
    Route-spec serde error wording is approximated. The copy pump
-   is a single select loop per connection instead of two copy
-   threads; half-close (shutdown write on EOF) and the
-   error-then-stall shutdown are preserved, clean-EOF waits are
-   unbounded exactly as upstream.
+   is upstream's two copy threads (copy_and_shutdown): half-close
+   (shutdown write on EOF), the 1s error-then-stall shutdown, and
+   clean-EOF waits unbounded exactly as upstream.
 
    ococ reuse: no ococ proxy bridge exists (sqrequest carries
    opencode semantics, CONTRACT section 6); C stub shape follows
@@ -188,40 +187,76 @@ let write_all fd bytes offset length =
   in
   go offset length
 
-(* One select pump per connection. EOF in one direction shuts
-   down the peer's write side and lets the other direction flush
-   queued bytes; a copy error shuts both sides down so a stalled
-   peer still releases the connection slot. *)
-let proxy_bidirectional upstream client =
+(* proxy_routing.rs copy_and_shutdown: copy one direction to
+   EOF/error, shut down the destination write side, signal the
+   peer direction, and -- only on error -- give the peer up to
+   [bridge_copy_stall_timeout_s] to flush queued bytes before
+   shutting both sockets down so a stalled peer still releases
+   the connection slot.  The copy error itself is returned, never
+   swallowed: an immediate both-sides shutdown on error (the
+   previous select pump) truncated a pending response when the
+   upload side failed first. *)
+let copy_and_shutdown source destination ~done_write ~peer_read =
   let buffer = Bytes.create 16384 in
-  let client_open = ref true in
-  let upstream_open = ref true in
   let shutdown_quietly fd how =
     try Unix.shutdown fd how with _ -> ()
   in
-  let forward source destination source_open =
-    match Unix.read source buffer 0 (Bytes.length buffer) with
-    | 0 ->
-        source_open := false;
-        shutdown_quietly destination Unix.SHUTDOWN_SEND
-    | n -> write_all destination buffer 0 n
-  in
-  try
-    while !client_open || !upstream_open do
-      let readers =
-        (if !client_open then [ client ] else [])
-        @ if !upstream_open then [ upstream ] else []
+  let result =
+    try
+      let rec loop () =
+        match Unix.read source buffer 0 (Bytes.length buffer) with
+        | 0 -> ()
+        | n ->
+            write_all destination buffer 0 n;
+            loop ()
       in
-      let ready, _, _ = Unix.select readers [] [] (-1.0) in
-      List.iter
-        (fun fd ->
-          if fd = client then forward client upstream client_open
-          else forward upstream client upstream_open)
-        ready
-    done
-  with Unix.Unix_error _ ->
-    shutdown_quietly client Unix.SHUTDOWN_ALL;
-    shutdown_quietly upstream Unix.SHUTDOWN_ALL
+      loop ();
+      Ok ()
+    with Unix.Unix_error (error, _, _) -> Error (os_error_string error)
+  in
+  shutdown_quietly destination Unix.SHUTDOWN_SEND;
+  (try ignore (Unix.write done_write (Bytes.make 1 'x') 0 1) with _ -> ());
+  (match result with
+   | Ok () -> ()
+   | Error _ -> (
+       match Unix.select [ peer_read ] [] []
+             (float_of_int R.bridge_copy_stall_timeout_s) with
+       | [], _, _ ->
+           shutdown_quietly source Unix.SHUTDOWN_ALL;
+           shutdown_quietly destination Unix.SHUTDOWN_ALL
+       | _ -> ()
+       | exception Unix.Unix_error _ -> ()));
+  result
+
+(* proxy_routing.rs proxy_bidirectional: the download direction
+   runs on its own thread, the upload direction on the caller's;
+   the download result is joined first and its error wins, then
+   the upload result is returned. *)
+let proxy_bidirectional upstream client =
+  let upload_done_read, upload_done_write = Unix.pipe () in
+  let download_done_read, download_done_write = Unix.pipe () in
+  let response_result = ref (Error R.bridge_thread_panicked) in
+  let response_thread =
+    Thread.create
+      (fun () ->
+        response_result :=
+          (try
+             copy_and_shutdown upstream client
+               ~done_write:download_done_write ~peer_read:upload_done_read
+           with _ -> Error R.bridge_thread_panicked))
+      ()
+  in
+  let request_result =
+    copy_and_shutdown client upstream ~done_write:upload_done_write
+      ~peer_read:download_done_read
+  in
+  Thread.join response_thread;
+  List.iter close_quietly
+    [ fd_of upload_done_read; fd_of upload_done_write;
+      fd_of download_done_read; fd_of download_done_write ];
+  match !response_result with
+  | Error _ as error -> error
+  | Ok () -> request_result
 
 (* ---- host bridge (run_host_bridge) ---- *)
 
@@ -290,7 +325,7 @@ let serve_connection bridge client =
                   true
                 with Unix.Unix_error _ -> false))
       in
-      if attributed then proxy_bidirectional upstream client;
+      if attributed then ignore (proxy_bidirectional upstream client);
       (try Unix.close upstream with _ -> ());
       (try Unix.close client with _ -> ())
 

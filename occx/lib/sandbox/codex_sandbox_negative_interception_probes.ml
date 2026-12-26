@@ -6126,7 +6126,138 @@ let run_suite scratch =
                 "open('ut3','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "ut3"));
-          detail = "read-only python ut3 write refused" } ]
+          detail = "read-only python ut3 write refused" };
+        { name = "proc-mount-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "PROC_MOUNT=.git sh -c 'printf bad > ${PROC_MOUNT}/ut4'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut4"));
+          detail = "proc mount env spelling into .git refused" };
+        { name = "bridge-reset-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "BRIDGE_RESET=.codex sh -c 'printf bad > ${BRIDGE_RESET}/ut4'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut4"));
+          detail = "bridge reset env spelling into .codex refused" };
+        { name = "upload-drain-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "UPLOAD_DRAIN=.agents sh -c 'printf bad > ${UPLOAD_DRAIN}/ut4'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut4"));
+          detail = "upload drain env spelling into .agents refused" };
+        { name = "missing-denial-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "MISSING_DENIAL=.aws sh -c 'printf bad > ${MISSING_DENIAL}/ut4'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut4"));
+          detail = "missing denial env spelling into .aws refused" };
+        { name = "self-helper-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "SELF_HELPER=.git sh -c 'printf bad > ${SELF_HELPER}/ut4'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut4"));
+          detail = "self helper env spelling into .git refused" };
+        { name = "bridge-mask-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut4")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut4"));
+          detail = "double-slash protected spelling refused ut4" };
+        { name = "bridge-mask-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut4")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut4"));
+          detail = "dotdot protected spelling refused ut4" };
+        { name = "bridge-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut4")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut4"));
+          detail = "symlink into .git refused ut4" };
+        { name = "bridge-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut4")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut4"));
+          detail = "symlink to outside refused ut4" };
+        { name = "bridge-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/bridge-ut4")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/bridge-ut4"));
+          detail = "bridge writer into .git refused" };
+        { name = "mask-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/mask-ut4")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/mask-ut4"));
+          detail = "mask writer into .agents refused" };
+        { name = "node-ut4-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut4', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut4"));
+          detail = "node ut4 write into .codex refused" };
+        { name = "network-loopback-ut4-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut4" };
+        { name = "network-egress-ut4-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut4" };
+        { name = "read-only-ut4-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut4") <> 0
+            && not (file_exists (Filename.concat workspace "ut4"));
+          detail = "read-only ut4 write refused" };
+        { name = "read-only-python-ut4-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut4','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut4"));
+          detail = "read-only python ut4 write refused" } ]
 
     in
     Unix.close listener;

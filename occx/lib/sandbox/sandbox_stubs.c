@@ -1025,3 +1025,14 @@ CAMLprim value caml_codex_memfd_unsealed(value name, value bytes) {
   caml_failwith("memfd_unsealed: Linux only");
 #endif
 }
+
+/* proxy_routing_tests.rs fixture: SO_LINGER with a zero timeout,
+ * so closing the peer sends RST instead of FIN. */
+CAMLprim value caml_codex_set_linger_zero(value fd) {
+  CAMLparam1(fd);
+  struct linger linger_opt = { 1, 0 };
+  if (setsockopt(Int_val(fd), SOL_SOCKET, SO_LINGER, &linger_opt,
+                 sizeof(linger_opt)) < 0)
+    uerror("setsockopt(SO_LINGER)", Nothing);
+  CAMLreturn(Val_unit);
+}
