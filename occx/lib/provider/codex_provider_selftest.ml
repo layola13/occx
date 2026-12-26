@@ -18967,6 +18967,29 @@ let () =
       | Error _ -> false)
      && X.production_agrees () && X.registry_count = 160);
 
+  check "r83 workload identity wire strictness execution"
+    (let module X =
+       P.Codex_provider_workload_identity_wire_strictness_execution_semantics
+     in
+     let module W = P.Codex_workload_identity in
+     let module J = P.Codex_json in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     (match
+        J.of_string
+          "{\"access_token\":\"tok\",\"access_token\":\"other\",\
+           \"expires_in\":600,\"issued_token_type\":\
+           \"urn:ietf:params:oauth:token-type:access_token\",\
+           \"token_type\":\"bearer\",\"chatgpt_account_id\":\"acct\",\
+           \"chatgpt_account_user_id\":\"au\",\"scope\":\"openid\",\
+           \"user_id\":\"u1\"}"
+      with
+      | Ok json -> (
+          match W.token_of_response json with Error _ -> true | Ok _ -> false)
+      | Error _ -> false)
+     && X.production_agrees () && X.registry_count = 186);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

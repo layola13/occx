@@ -9728,3 +9728,57 @@ instead of the upstream serde error text, and seq_id/usize
 values above the OCaml range saturate. Overlap registered
 only: the appserver partition copies of the enroll/pairing
 field lists; nothing replaced. ococ overlap unchanged.
+
+## Completeness deepening round 83: workload identity wire strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_workload_identity_wire_strictness_execution_semantics
+742) executes the workload-identity wire serde strictness
+surface earlier rounds left fail-open — exchange.rs
+TokenExchangeResponse (required access_token/expires_in u64/
+issued_token_type/token_type, wif_product enum with serde
+default, flatten metadata Value re-decoded as
+ChatgptTokenMetadata/ApiTokenMetadata), exchange/grant.rs
+GrantResponse (Option expires_at u64, broker/partner/chatgpt
+strings, scope/resource/refresh/id Option<IgnoredAny>,
+wif_product Option enum) plus its JWT Header/Claims derives,
+and spiffe.rs JwtClaims with untagged Audience. 186 registry
+entries. Production deviations fixed in
+Codex_workload_identity: wrong-typed Option fields were
+silently masked as absent (claims scope/nbf/platform_iss,
+grant expires_at/broker endpoints/issuers/chatgpt account),
+so a scoped or misdirected grant still passed; duplicated
+known fields resolved last-wins outside one global
+decode_object list that also rejected unknown-field
+duplicates and flatten-metadata duplicates upstream collapses
+last-wins through the Value map (now per-shape strictness);
+a null scope/resource read as present instead of
+Option<IgnoredAny> absent; ASCII-only trim accepted
+Unicode-whitespace-only access tokens, metadata, plan type,
+claims scope, SPIFFE audience and workspace id; the SPIFFE
+audience array accepted non-string elements beside a match;
+expires_in/iat/exp/nbf read through OCaml integer spelling
+(now Value::as_u64, -0 is zero, above-u64 fails, above int64
+range saturates). Upstream leniency preserved: unknown
+fields duplicated or not are ignored, Option fields may be
+absent or null, metadata duplicates collapse last-wins, a
+present scope/resource of any shape decodes (the grant
+journey rejects it), empty strings decode where only
+presence is checked later. DEMO web_search/default tool
+supply and the permissions bridge untouched. Missing remains
+0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider83 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r83
+(provider selftest target) passes; codex_provider_selftest
+725 ok lines, all self-checks passed (1 new: workload
+identity wire strictness exchange/metadata/grant/header/
+claims/spiffe/journey). Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; decode failure wording stays the local
+Invalid_exchange_response instead of the upstream serde error
+text, and u64 values above the OCaml int64 range saturate
+(registered, not silently claimed). Overlap registered only:
+the census workload copies of the exchange field lists;
+nothing replaced. ococ overlap unchanged.

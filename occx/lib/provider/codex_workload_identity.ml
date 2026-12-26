@@ -41,6 +41,67 @@ let unicode_trim text =
   let stop = scan start start in
   if stop <= start then "" else String.sub text start (stop - start)
 
+(* Serde derive strictness for the workload-identity wire shapes
+   (exchange.rs TokenExchangeResponse, exchange/grant.rs
+   GrantResponse/Header/Claims, spiffe.rs JwtClaims): a
+   non-object payload fails; a duplicated known field fails
+   instead of resolving last-wins through J.get; a required
+   field of the wrong type fails; an Option field may be absent
+   or null but a present wrong-typed value fails instead of
+   being masked as absent; Option<IgnoredAny> is present for
+   any non-null value.  Unknown fields, duplicated or not, are
+   ignored, as serde ignores them.  u64 fields read through
+   Value::as_u64 (-0 is zero; negatives, fractions, exponents
+   and above-u64 spellings fail) and saturate above the OCaml
+   int64 range instead of wrapping.  The one exception is the
+   exchange response flatten metadata: it lands in a
+   serde_json::Value map, so duplicated metadata keys collapse
+   last-wins before the metadata struct decode. *)
+let wire_fields = function J.Obj fields -> Some fields | _ -> None
+
+let wire_values name fields =
+  List.filter_map (fun (k, v) -> if k = name then Some v else None) fields
+
+let wire_required_string fields name =
+  match wire_values name fields with [ J.Str s ] -> Some s | _ -> None
+
+let wire_optional_string fields name =
+  match wire_values name fields with
+  | [] | [ J.Null ] -> Some None
+  | [ J.Str s ] -> Some (Some s)
+  | _ -> None
+
+let wire_saturate_u64 value =
+  if Int64.unsigned_compare value Int64.max_int > 0 then Int64.max_int
+  else value
+
+let wire_required_u64 fields name =
+  match wire_values name fields with
+  | [ value ] -> Option.map wire_saturate_u64 (J.as_u64 value)
+  | _ -> None
+
+let wire_optional_u64 fields name =
+  match wire_values name fields with
+  | [] | [ J.Null ] -> Some None
+  | [ value ] ->
+      Option.map (fun n -> Some (wire_saturate_u64 n)) (J.as_u64 value)
+  | _ -> None
+
+(* Option<IgnoredAny>: Some true when present and non-null. *)
+let wire_optional_ignored fields name =
+  match wire_values name fields with
+  | [] | [ J.Null ] -> Some false
+  | [ _ ] -> Some true
+  | _ -> None
+
+(* Option<WorkloadIdentityProduct> (snake_case chatgpt/api). *)
+let wire_optional_product fields name =
+  match wire_values name fields with
+  | [] | [ J.Null ] -> Some None
+  | [ J.Str ("chatgpt" as product) ] | [ J.Str ("api" as product) ] ->
+      Some (Some product)
+  | _ -> None
+
 let max_assertion_bytes = 16 * 1024
 let access_token_type = "urn:ietf:params:oauth:token-type:access_token"
 let jwt_bearer_grant_type = "urn:ietf:params:oauth:grant-type:jwt-bearer"
@@ -235,7 +296,7 @@ let spiffe_api_create ~endpoint ~audience ~spiffe_id =
       socket_path = "" || Filename.is_relative socket_path
       || String.contains socket_path '\x00'
     then Error Invalid_spiffe_endpoint
-    else if String.trim audience = "" || String.contains audience '\x00' then
+    else if unicode_trim audience = "" || String.contains audience '\x00' then
       Error Invalid_spiffe_audience
     else
       match spiffe_id with
@@ -356,20 +417,39 @@ let select_spiffe_assertion api svids =
                   match J.of_string bytes with
                   | Error _ -> Error Invalid_assertion
                   | Ok claims -> (
-                      match J.get_string "sub" claims with
+                      (* JwtClaims derive: sub String and aud untagged
+                         String / Vec<String>, duplicated known
+                         fields fail, a non-string audience element
+                         fails the whole decode. *)
+                      let decoded =
+                        match wire_fields claims with
+                        | None -> None
+                        | Some fields -> (
+                            match
+                              ( wire_required_string fields "sub",
+                                wire_values "aud" fields )
+                            with
+                            | Some sub, [ J.Str a ] -> Some (sub, [ a ])
+                            | Some sub, [ J.Arr items ] ->
+                                let rec strings acc = function
+                                  | [] -> Some (List.rev acc)
+                                  | J.Str a :: rest ->
+                                      strings (a :: acc) rest
+                                  | _ -> None
+                                in
+                                Option.map
+                                  (fun audiences -> (sub, audiences))
+                                  (strings [] items)
+                            | _ -> None)
+                      in
+                      match decoded with
                       | None -> Error Invalid_assertion
-                      | Some sub ->
+                      | Some (sub, audiences) ->
                           if not (validate_spiffe_id sub) then
                             Error Invalid_assertion
                           else
                             let audience_matches =
-                              match J.get "aud" claims with
-                              | Some (J.Str a) -> a = api.audience
-                              | Some (J.Arr items) ->
-                                  List.exists
-                                    (fun item -> item = J.Str api.audience)
-                                    items
-                              | _ -> false
+                              List.mem api.audience audiences
                             in
                             if
                               (not audience_matches)
@@ -731,113 +811,125 @@ let decode_object bytes =
     done;
     String.sub bytes !i (String.length bytes - !i)
   in
+  (* Upstream decode_object: the payload must start an object;
+     per-shape serde strictness (duplicated known fields,
+     wrong-typed Option fields) is enforced by each shape
+     decoder below, since the known-field set differs per
+     shape and unknown duplicates are ignored. *)
   if trimmed = "" || trimmed.[0] <> '{' then Error Invalid_exchange_response
   else
     match J.of_string bytes with
-    | Ok (J.Obj fields as j) ->
-        (* serde struct decoding rejects duplicate known fields *)
-        let known =
-          [ "access_token"; "expires_in"; "issued_token_type"; "token_type";
-            "wif_product"; "typ"; "alg"; "iss"; "sub"; "aud"; "jti";
-            "scope"; "resource"; "nbf"; "iat"; "exp"; "platform_iss";
-            "expires_at"; "broker_token_endpoint"; "broker_issuer";
-            "partner_issuer"; "chatgpt_account_id"; "refresh_token";
-            "id_token" ]
-        in
-        if
-          List.exists
-            (fun key ->
-              List.length (List.filter (fun (k, _) -> k = key) fields) > 1)
-            known
-        then Error Invalid_exchange_response
-        else Ok j
-    | Ok j -> Ok j
+    | Ok (J.Obj _ as j) -> Ok j
+    | Ok _ -> Error Invalid_exchange_response
     | Error _ -> Error Invalid_exchange_response
 
+(* Flatten metadata lands in a serde_json::Value map upstream,
+   so duplicated metadata keys collapse last-wins (J.get) before
+   the ChatgptTokenMetadata / ApiTokenMetadata decode; the
+   named TokenExchangeResponse fields themselves are strict. *)
 let non_empty_opt = function
-  | Some s when String.trim s <> "" -> Some s
+  | Some s when unicode_trim s <> "" -> Some s
   | _ -> None
 
 let token_of_response j =
-  match
-    ( J.get_string "access_token" j, J.get_int64 "expires_in" j,
-      J.get_string "issued_token_type" j, J.get_string "token_type" j )
-  with
-  | Some access_token, Some expires_in, Some issued, Some token_type ->
-      if
-        String.trim access_token = ""
-        || issued <> access_token_type
-        || String.lowercase_ascii token_type <> "bearer"
-        || expires_in <= 0L
-        || expires_in > Int64.of_int max_access_token_lifetime_seconds
-      then Error Invalid_exchange_response
-      else
-        let product =
-          match J.get "wif_product" j with
-          | None -> "chatgpt"
-          | Some (J.Str product) -> product
-          | Some _ -> ""
-        in
-        (match product with
-         | "chatgpt" -> (
-             match
-               ( non_empty_opt (J.get_string "chatgpt_account_id" j),
-                 non_empty_opt (J.get_string "chatgpt_account_user_id" j),
-                 non_empty_opt (J.get_string "scope" j),
-                 non_empty_opt (J.get_string "user_id" j) )
-             with
-             | Some account, Some account_user, Some scope, Some user_id ->
-                 let plan =
-                   match J.get "chatgpt_plan_type" j with
-                   | None | Some J.Null -> None
-                   | Some (J.Str plan) -> Some plan
-                   | Some _ -> Some ""
-                 in
-                 if
-                   match plan with
-                   | Some p -> String.trim p = ""
-                   | None -> false
-                 then Error Invalid_exchange_response
-                 else
-                   Ok
-                     {
-                       access_token;
-                       expires_in;
-                       metadata =
-                         Chatgpt_meta
-                           {
-                             chatgpt_account_id = account;
-                             chatgpt_account_user_id = account_user;
-                             chatgpt_plan_type = plan;
-                             scope;
-                             user_id;
-                           };
-                       version = 0;
-                     }
-             | _ -> Error Invalid_exchange_response)
-         | "api" -> (
-             match
-               ( non_empty_opt (J.get_string "api_organization_id" j),
-                 non_empty_opt (J.get_string "api_project_id" j),
-                 non_empty_opt (J.get_string "user_id" j) )
-             with
-             | Some org, Some project, Some user_id ->
-                 Ok
-                   {
-                     access_token;
-                     expires_in;
-                     metadata =
-                       Api_meta
-                         {
-                           api_organization_id = org;
-                           api_project_id = project;
-                           api_user_id = user_id;
-                         };
-                     version = 0;
-                   }
-             | _ -> Error Invalid_exchange_response)
-         | _ -> Error Invalid_exchange_response)
-  | _ -> Error Invalid_exchange_response
+  match wire_fields j with
+  | None -> Error Invalid_exchange_response
+  | Some fields -> (
+      (* wif_product carries #[serde(default)]: absent means
+         chatgpt, but a present null / wrong spelling / duplicate
+         fails the enum decode. *)
+      let product =
+        match wire_values "wif_product" fields with
+        | [] -> Some "chatgpt"
+        | [ J.Str ("chatgpt" as product) ] | [ J.Str ("api" as product) ] ->
+            Some product
+        | _ -> None
+      in
+      match
+        ( wire_required_string fields "access_token",
+          wire_required_u64 fields "expires_in",
+          wire_required_string fields "issued_token_type",
+          wire_required_string fields "token_type",
+          product )
+      with
+      | Some access_token, Some expires_in, Some issued, Some token_type,
+        Some product ->
+          if
+            unicode_trim access_token = ""
+            || issued <> access_token_type
+            || String.lowercase_ascii token_type <> "bearer"
+            || expires_in <= 0L
+            || expires_in > Int64.of_int max_access_token_lifetime_seconds
+          then Error Invalid_exchange_response
+          else if product = "chatgpt" then (
+            match
+              ( non_empty_opt (J.get_string "chatgpt_account_id" j),
+                non_empty_opt (J.get_string "chatgpt_account_user_id" j),
+                non_empty_opt (J.get_string "scope" j),
+                non_empty_opt (J.get_string "user_id" j) )
+            with
+            | Some account, Some account_user, Some scope, Some user_id -> (
+                (* chatgpt_plan_type is Option<String> in the
+                   metadata decode: absent/null default, a
+                   wrong-typed value fails, a present blank
+                   fails validation. *)
+                match J.get "chatgpt_plan_type" j with
+                | None | Some J.Null ->
+                    Ok
+                      {
+                        access_token;
+                        expires_in;
+                        metadata =
+                          Chatgpt_meta
+                            {
+                              chatgpt_account_id = account;
+                              chatgpt_account_user_id = account_user;
+                              chatgpt_plan_type = None;
+                              scope;
+                              user_id;
+                            };
+                        version = 0;
+                      }
+                | Some (J.Str plan) when unicode_trim plan <> "" ->
+                    Ok
+                      {
+                        access_token;
+                        expires_in;
+                        metadata =
+                          Chatgpt_meta
+                            {
+                              chatgpt_account_id = account;
+                              chatgpt_account_user_id = account_user;
+                              chatgpt_plan_type = Some plan;
+                              scope;
+                              user_id;
+                            };
+                        version = 0;
+                      }
+                | Some _ -> Error Invalid_exchange_response)
+            | _ -> Error Invalid_exchange_response)
+          else (
+            match
+              ( non_empty_opt (J.get_string "api_organization_id" j),
+                non_empty_opt (J.get_string "api_project_id" j),
+                non_empty_opt (J.get_string "user_id" j) )
+            with
+            | Some org, Some project, Some user_id ->
+                Ok
+                  {
+                    access_token;
+                    expires_in;
+                    metadata =
+                      Api_meta
+                        {
+                          api_organization_id = org;
+                          api_project_id = project;
+                          api_user_id = user_id;
+                        };
+                    version = 0;
+                  }
+            | _ -> Error Invalid_exchange_response)
+      | _ -> Error Invalid_exchange_response)
 
 let post_form ~send ~url ~body =
   match
@@ -1044,19 +1136,81 @@ let valid_window ~iat ~exp ~expires_in ~now =
   lead <= 5L && exp > now && expires_in > 0L
   && (let ttl = Int64.sub exp iat in ttl >= expires_in && ttl <= 60L)
 
+type grant_response = {
+  grant_access_token : string;
+  grant_issued_token_type : string;
+  grant_token_type : string;
+  grant_expires_in : int64;
+  grant_expires_at : int64 option;
+  grant_broker_token_endpoint : string option;
+  grant_broker_issuer : string option;
+  grant_has_scope : bool;
+  grant_has_resource : bool;
+  grant_partner_issuer : string option;
+  grant_chatgpt_account_id : string option;
+  grant_wif_product : string option;
+  grant_has_refresh_token : bool;
+  grant_has_id_token : bool;
+}
+
+(* GrantResponse derive decode: every Option field is typed, so
+   a present wrong-typed value fails instead of being masked as
+   absent, and a duplicated known field fails. *)
+let grant_response_of_json j =
+  match wire_fields j with
+  | None -> None
+  | Some fields -> (
+      match
+        ( wire_required_string fields "access_token",
+          wire_required_string fields "issued_token_type",
+          wire_required_string fields "token_type",
+          wire_required_u64 fields "expires_in",
+          wire_optional_u64 fields "expires_at",
+          wire_optional_string fields "broker_token_endpoint",
+          wire_optional_string fields "broker_issuer",
+          wire_optional_ignored fields "scope",
+          wire_optional_ignored fields "resource",
+          wire_optional_string fields "partner_issuer",
+          wire_optional_string fields "chatgpt_account_id",
+          wire_optional_product fields "wif_product",
+          wire_optional_ignored fields "refresh_token",
+          wire_optional_ignored fields "id_token" )
+      with
+      | ( Some grant_access_token, Some grant_issued_token_type,
+          Some grant_token_type, Some grant_expires_in, Some grant_expires_at,
+          Some grant_broker_token_endpoint, Some grant_broker_issuer,
+          Some grant_has_scope, Some grant_has_resource,
+          Some grant_partner_issuer, Some grant_chatgpt_account_id,
+          Some grant_wif_product, Some grant_has_refresh_token,
+          Some grant_has_id_token ) ->
+          Some
+            {
+              grant_access_token;
+              grant_issued_token_type;
+              grant_token_type;
+              grant_expires_in;
+              grant_expires_at;
+              grant_broker_token_endpoint;
+              grant_broker_issuer;
+              grant_has_scope;
+              grant_has_resource;
+              grant_partner_issuer;
+              grant_chatgpt_account_id;
+              grant_wif_product;
+              grant_has_refresh_token;
+              grant_has_id_token;
+            }
+      | _ -> None)
+
 let grant_response_claims ?(now = Int64.of_float (Unix.gettimeofday ())) j =
-  match
-    ( J.get_string "access_token" j, J.get_string "issued_token_type" j,
-      J.get_string "token_type" j, J.get_int64 "expires_in" j )
-  with
-  | Some access_token, Some issued, Some token_type, Some expires_in ->
-      let present key =
-        match J.get key j with None | Some J.Null -> false | Some _ -> true
-      in
+  match grant_response_of_json j with
+  | None -> Error Invalid_exchange_response
+  | Some response ->
+      let access_token = response.grant_access_token in
       if
-        issued <> wag_token_type
-        || String.lowercase_ascii token_type <> "n_a"
-        || present "refresh_token" || present "id_token"
+        response.grant_issued_token_type <> wag_token_type
+        || String.lowercase_ascii response.grant_token_type <> "n_a"
+        || response.grant_has_refresh_token || response.grant_has_id_token
         || String.length access_token > 16 * 1024
       then Error Invalid_exchange_response
       else
@@ -1072,25 +1226,49 @@ let grant_response_claims ?(now = Int64.of_float (Unix.gettimeofday ())) j =
              in
              match (decode_part header_b64, decode_part claims_b64) with
              | Some header, Some claims_j -> (
-                 match
-                   ( J.get_string "typ" header, J.get_string "alg" header,
-                     J.get_string "iss" claims_j, J.get_string "sub" claims_j,
-                     J.get_string "aud" claims_j, J.get_string "jti" claims_j,
-                     J.get_int64 "iat" claims_j, J.get_int64 "exp" claims_j )
-                 with
-                 | ( Some typ, Some alg, Some iss, Some sub, Some aud, Some jti,
-                     Some iat, Some exp ) ->
-                     let claims =
-                       {
-                         iss; sub; aud; jti;
-                         scope = J.get_string "scope" claims_j;
-                         has_resource = J.get "resource" claims_j <> None;
-                         nbf = J.get_int64 "nbf" claims_j;
-                         iat; exp;
-                         platform_iss = J.get_string "platform_iss" claims_j;
-                       }
-                     in
-                     let expires_at = J.get_int64 "expires_at" j in
+                 (* Header / Claims derive decodes: Option scope,
+                    nbf and platform_iss are typed, resource is
+                    Option<IgnoredAny> (null is absent), iat/exp
+                    are u64. *)
+                 let decoded =
+                   match (wire_fields header, wire_fields claims_j) with
+                   | Some header_fields, Some claims_fields -> (
+                       match
+                         ( wire_required_string header_fields "typ",
+                           wire_required_string header_fields "alg",
+                           wire_required_string claims_fields "iss",
+                           wire_required_string claims_fields "sub",
+                           wire_required_string claims_fields "aud",
+                           wire_required_string claims_fields "jti",
+                           wire_optional_string claims_fields "scope",
+                           wire_optional_ignored claims_fields "resource",
+                           wire_optional_u64 claims_fields "nbf",
+                           wire_required_u64 claims_fields "iat",
+                           wire_required_u64 claims_fields "exp",
+                           wire_optional_string claims_fields "platform_iss" )
+                       with
+                       | ( Some typ, Some alg, Some iss, Some sub, Some aud,
+                           Some jti, Some scope, Some has_resource, Some nbf,
+                           Some iat, Some exp, Some platform_iss ) ->
+                           Some
+                             ( typ, alg,
+                               {
+                                 iss;
+                                 sub;
+                                 aud;
+                                 jti;
+                                 scope;
+                                 has_resource;
+                                 nbf;
+                                 iat;
+                                 exp;
+                                 platform_iss;
+                               } )
+                       | _ -> None)
+                   | _ -> None
+                 in
+                 match decoded with
+                 | Some (typ, alg, claims) ->
                      if
                        signature = ""
                        || (match U.base64url_decode signature with
@@ -1101,25 +1279,29 @@ let grant_response_claims ?(now = Int64.of_float (Unix.gettimeofday ())) j =
                              || String.lowercase_ascii typ
                                 = "application/oauth-wag+jwt")
                        || not (List.mem alg [ "ES256"; "RS256"; "PS256" ])
-                       || iss = "" || sub = "" || aud = "" || jti = ""
+                       || claims.iss = "" || claims.sub = ""
+                       || claims.aud = "" || claims.jti = ""
                        || (match claims.scope with
-                           | Some s -> String.trim s = ""
+                           | Some s -> unicode_trim s = ""
                            | None -> false)
                        || (match claims.nbf with
                            | Some nbf -> nbf > now
                            | None -> false)
-                       || not (valid_window ~iat ~exp ~expires_in ~now)
-                       || Option.value expires_at ~default:exp <> exp
+                       || not
+                            (valid_window ~iat:claims.iat ~exp:claims.exp
+                               ~expires_in:response.grant_expires_in ~now)
+                       || Option.value response.grant_expires_at
+                            ~default:claims.exp
+                          <> claims.exp
                      then Error Invalid_exchange_response
                      else Ok (access_token, claims)
-                 | _ -> Error Invalid_exchange_response)
+                 | None -> Error Invalid_exchange_response)
              | _ -> Error Invalid_exchange_response)
          | _ -> Error Invalid_exchange_response)
-  | _ -> Error Invalid_exchange_response
 
 let workload_grant ~send ~(config : config) ~token_url route =
   if
-    String.trim route.workspace_id = ""
+    unicode_trim route.workspace_id = ""
     || route.federation_rule_id <> config.federation_rule_id
     || route.broker_issuer = route.partner_issuer
     || route.platform_issuer = route.broker_issuer
@@ -1161,11 +1343,17 @@ let workload_grant ~send ~(config : config) ~token_url route =
                     match post_form ~send ~url:token_url ~body with
                     | Error e -> Error e
                     | Ok first -> (
-                        match grant_response_claims first with
-                        | Error e -> Error e
-                        | Ok (first_token, platform) ->
+                        match
+                          ( grant_response_claims first,
+                            grant_response_of_json first )
+                        with
+                        | Error e, _ -> Error e
+                        | Ok _, None -> Error Invalid_exchange_response
+                        | Ok (first_token, platform), Some first_response ->
                             let advertised_ok =
-                              match J.get_string "broker_token_endpoint" first with
+                              match
+                                first_response.grant_broker_token_endpoint
+                              with
                               | None -> true
                               | Some advertised -> (
                                   match parse advertised with
@@ -1174,20 +1362,24 @@ let workload_grant ~send ~(config : config) ~token_url route =
                             in
                             if
                               (not advertised_ok)
-                              || J.get_string "wif_product" first <> Some "chatgpt"
-                              || J.get_int64 "expires_at" first <> Some platform.exp
-                              || J.get_string "chatgpt_account_id" first
+                              || first_response.grant_wif_product
+                                 <> Some "chatgpt"
+                              || first_response.grant_expires_at
+                                 <> Some platform.exp
+                              || first_response.grant_chatgpt_account_id
                                  <> Some route.workspace_id
                               || platform.iss <> route.platform_issuer
                               || platform.aud <> route.broker_issuer
-                              || J.get "scope" first <> None
-                              || J.get "resource" first <> None
-                              || (match J.get_string "broker_issuer" first with
-                                  | Some issuer -> issuer <> route.broker_issuer
+                              || first_response.grant_has_scope
+                              || first_response.grant_has_resource
+                              || (match first_response.grant_broker_issuer with
+                                  | Some issuer ->
+                                      issuer <> route.broker_issuer
                                   | None -> false)
                               || platform.scope <> None || platform.has_resource
-                              || (match J.get_string "partner_issuer" first with
-                                  | Some issuer -> issuer <> route.partner_issuer
+                              || (match first_response.grant_partner_issuer with
+                                  | Some issuer ->
+                                      issuer <> route.partner_issuer
                                   | None -> false)
                             then Error Invalid_exchange_response
                             else
