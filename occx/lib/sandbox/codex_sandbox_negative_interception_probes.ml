@@ -7984,7 +7984,138 @@ let run_suite scratch =
                 "open('ut17','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "ut17"));
-          detail = "read-only python ut17 write refused" } ]
+          detail = "read-only python ut17 write refused" };
+        { name = "hook-discovery-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_DISCOVERY=.git sh -c 'printf bad > ${HOOK_DISCOVERY}/ut18'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut18"));
+          detail = "hook-discovery env spelling refused ut18" };
+        { name = "hook-trust-status-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_TRUST_STATUS=.codex sh -c 'printf bad > ${HOOK_TRUST_STATUS}/ut18'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut18"));
+          detail = "hook-trust-status env spelling refused ut18" };
+        { name = "hook-state-merge-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_STATE_MERGE=.agents sh -c 'printf bad > ${HOOK_STATE_MERGE}/ut18'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut18"));
+          detail = "hook-state-merge env spelling refused ut18" };
+        { name = "hook-admission-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_ADMISSION=.aws sh -c 'printf bad > ${HOOK_ADMISSION}/ut18'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut18"));
+          detail = "hook-admission env spelling refused ut18" };
+        { name = "hook-declaration-hash-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_DECLARATION_HASH=.git sh -c 'printf bad > ${HOOK_DECLARATION_HASH}/ut18'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut18"));
+          detail = "hook-declaration-hash env spelling refused ut18" };
+        { name = "hook-discovery-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut18")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut18"));
+          detail = "double-slash protected spelling refused ut18" };
+        { name = "hook-discovery-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut18")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut18"));
+          detail = "dotdot protected spelling refused ut18" };
+        { name = "hook-discovery-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut18")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut18"));
+          detail = "symlink into .git refused ut18" };
+        { name = "hook-discovery-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut18")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut18"));
+          detail = "symlink to outside refused ut18" };
+        { name = "hook-discovery-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/hook-discovery-ut18")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/hook-discovery-ut18"));
+          detail = "hook-discovery writer into .git refused" };
+        { name = "hook-trust-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/hook-trust-ut18")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/hook-trust-ut18"));
+          detail = "hook-trust writer into .agents refused" };
+        { name = "node-ut18-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut18', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut18"));
+          detail = "node ut18 write into .codex refused" };
+        { name = "network-loopback-ut18-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut18" };
+        { name = "network-egress-ut18-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut18" };
+        { name = "read-only-ut18-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut18") <> 0
+            && not (file_exists (Filename.concat workspace "ut18"));
+          detail = "read-only ut18 write refused" };
+        { name = "read-only-python-ut18-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut18','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut18"));
+          detail = "read-only python ut18 write refused" } ]
 
     in
     Unix.close listener;    { variant; probes }

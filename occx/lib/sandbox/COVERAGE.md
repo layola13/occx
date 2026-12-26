@@ -10618,3 +10618,47 @@ TMPDIR=~/workspace/.tmp-cache/ut17-sandbox dune build -j2
 --build-dir ~/workspace/.tmp-cache/ut17-sandbox-build selftest
 exe green; selftest 1203 checks all pass (1192 + 10 new + 1
 count), probes 831/831 blocked.  No push (integrator).
+
+Unit-test eighteenth round (2026-12-27, sandbox line): machine
+recount first -- network-proxy absent by name 0 of 426 (round
+12), hooks crate 201 unique upstream test names with 0 present
+by name in occx/lib.  New production codex_hook_discovery_trust.ml
+(922 lines) transcribes the synchronous discovery/trust core of
+upstream hooks engine/discovery.rs + config_rules.rs; new
+codex_sandbox_unit_test_hook_discovery_semantics.ml pins all 21
+discovery tests plus all 4 config_rules tests by name (25),
+semantic 1:1, real-run: lion A pure-semantic (hook state only
+from user/session-flag layers merged field-by-field, malformed
+entries/events ignored, composite requirement source primary,
+enterprise synthetic path XML escaping, MCP template/target
+listing, SessionEnd MCP skip, Interrupt MCP timeout clamp,
+failure-policy and workspace-roots normalization + trust-hash
+sensitivity, additionalContextLimit retain/hash/clamp/ignore
+arms, matcher drop/keep/star rules, SessionEnd/Interrupt
+timeout normalization + async arms, trust-bypass admission and
+disabled respect, malformed TOML state, windows command
+override by parameter, layer-source metadata), B mockable IO
+(hook-trust marker retention in selftest).  Negative probes
+resident in-module: untrusted/modified handlers listed but
+never admitted, project/system layers cannot write hook state,
+plugin fingerprint error skips visibly, empty command/prompt/
+async-block skipped, required load failures gate startup.  No
+pre-existing production deviation found; the discovery core was
+missing and added, assertions untouched.  Remaining residual:
+sandboxing launch windows tilde 1 blocked platform,
+windows-sandbox-rs 3 absent by name blocked platform, hooks
+crate 176 absent by name registered (runner/dispatcher/events
+clusters; host wiring stays with owning line), -P profile
+wiring and approved-hosts decider/remote transport registered
+residuals, platform_verified = false, plan-only 0.  Negative
+interception probes expanded 831 to 847 (hook-discovery/
+trust-status/state-merge/admission/declaration-hash env
+spellings, double-slash/dotdot/symlink spellings, writers,
+node, loopback+egress network, read-only shell/python), all
+847 blocked in this VM (proc-omitted variant);
+environment-unavailable stays an explicit skip, never a pass.
+ococ overlap registered only: ococ has no hook engine.  Build:
+TMPDIR=~/workspace/.tmp-cache/ut18-sandbox dune build -j2
+--build-dir ~/workspace/.tmp-cache/ut18-sandbox-build selftest
+exe green; selftest 1235 checks all pass (1203 + 31 new + 1
+count), probes 847/847 blocked.  No push (integrator).
