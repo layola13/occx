@@ -242,20 +242,17 @@ type app_server_join_outcome =
   | Joined_error of string
   | Join_failed of string
 
+(* anyhow Display is the outermost context only; the cause
+   stays in the error chain and is not appended (unit test
+   foreground_start_wait_reports_app_server_exit_before_ready
+   asserts the exact context for a failed task). *)
 let foreground_app_server_exited_before_ready = function
-  | Joined_ok ->
+  | Joined_ok | Joined_error _ ->
       "foreground app-server exited before remote control became \
        ready"
-  | Joined_error err ->
-      Printf.sprintf
-        "foreground app-server exited before remote control became \
-         ready: %s"
-        err
-  | Join_failed err ->
-      Printf.sprintf
-        "foreground app-server task failed before remote control \
-         became ready: %s"
-        err
+  | Join_failed _ ->
+      "foreground app-server task failed before remote control \
+       became ready"
 
 (* wait_for_foreground_remote_control_start select arms,
    in declaration order: ready, app-server exit, stop. *)
@@ -324,14 +321,12 @@ type foreground_wait_event =
 let foreground_wait_outcome = function
   | Wait_stop_signal -> Ok ()
   | Wait_app_server_exited Joined_ok -> Ok ()
-  | Wait_app_server_exited (Joined_error err) ->
-      Error
-        (Printf.sprintf
-           "foreground app-server exited with an error: %s" err)
-  | Wait_app_server_exited (Join_failed err) ->
-      Error
-        (Printf.sprintf
-           "foreground app-server task failed to join: %s" err)
+  (* context-only Display, as above: .context(...) layers do
+     not append the cause *)
+  | Wait_app_server_exited (Joined_error _) ->
+      Error "foreground app-server exited with an error"
+  | Wait_app_server_exited (Join_failed _) ->
+      Error "foreground app-server task failed to join"
 
 (* wait_for_foreground_remote_control_ready: enable on
    the socket with the shared connect timeout/retry. *)

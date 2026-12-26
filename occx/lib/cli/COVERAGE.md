@@ -11686,3 +11686,36 @@ Oracle 0.164.0-alpha.9 vs source 52baeae drift remains
 registered drift, not a true difference.  ococ
 overlap: none found (no codex doctor surface in
 ococ), registration only.  New-write share: 100%.
+
+## Unit-test surface expansion round 2: pure-semantic clusters (2026-12-26)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 69.  This round pins +37 executably in
+codex_cli_unit_pure_semantic_probes (resident in selftest,
+negative neighbours pinned): remote_control_cmd 11/11
+(8 pure: human start messages/lines, daemon identity
+lines, foreground/daemon start JSON, daemon JSON
+unstartable rejection, pairing human/JSON/missing-code;
+3 mock-IO tokio foreground-wait races as classified
+outcomes), doctor/title 8/8, doctor/security 6/6,
+doctor/progress 4/4, sandbox_setup 5/5, logs_client 3/5.
+Cumulative pinned: 106 of 447; remaining 341 stay
+assertion-transcribed only.  Lion classes: pure semantics
+34, mock-IO 3, blocked 2 (logs_client direct_db pair needs
+resolve_sqlite_config state-DB wiring, protocol track,
+plus non-UTF8 OsString argv; not fake-pinned),
+implementation-detail snapshot cases stay registered.
+Deviation found and fixed (fail-open first): foreground
+app-server exit errors appended the cause to the anyhow
+context; upstream Display is the outermost context only,
+asserted exactly by
+foreground_start_wait_reports_app_server_exit_before_ready.
+Fixed in codex_cli_remote_control_foreground
+(exited-before-ready and wait-foreground arms); no other
+consumer pinned the appended form.  Missing production
+surface added: rc_daemon_lifecycle_json in
+codex_cli_effect_decisions (LifecycleOutput field order,
+backend/pid/cliVersion/appServerVersion skip-None,
+managedCodexVersion null-allowed) so the daemon start
+JSON case runs production semantics.  ococ overlap: none
+found.  New-write share: 100%.

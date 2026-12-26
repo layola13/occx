@@ -2081,6 +2081,44 @@ let rc_start_json_foreground summary =
 let rc_start_json_daemon ~daemon_json summary =
   rc_start_json ~mode:"daemon" ~daemon_json:(Some daemon_json) summary
 
+(* Daemon lifecycle object nested in daemon-mode start JSON
+   (app-server-daemon LifecycleOutput Serialize): declaration
+   order, backend/pid/cliVersion/appServerVersion skipped
+   when None, managedCodexVersion always present (null
+   allowed). *)
+type rc_daemon_lifecycle = {
+  daemon_status : string;
+  daemon_backend : string option;
+  daemon_pid : int option;
+  daemon_managed_codex_path : string;
+  daemon_managed_codex_version : string option;
+  daemon_socket_path : string;
+  daemon_cli_version : string option;
+  daemon_app_server_version : string option;
+}
+
+let rc_daemon_lifecycle_json d =
+  JObj
+    ([ ("status", JStr d.daemon_status) ]
+    @ (match d.daemon_backend with
+       | Some backend -> [ ("backend", JStr backend) ]
+       | None -> [])
+    @ (match d.daemon_pid with
+       | Some pid -> [ ("pid", JInt pid) ]
+       | None -> [])
+    @ [
+        ("managedCodexPath", JStr d.daemon_managed_codex_path);
+        ("managedCodexVersion", opt_json d.daemon_managed_codex_version);
+        ("socketPath", JStr d.daemon_socket_path);
+      ]
+    @ (match d.daemon_cli_version with
+       | Some v -> [ ("cliVersion", JStr v) ]
+       | None -> [])
+    @
+    match d.daemon_app_server_version with
+    | Some v -> [ ("appServerVersion", JStr v) ]
+    | None -> [])
+
 (* ensure_remote_control_startable gates both human and JSON
    start output (foreground JSON checks after the mode branch;
    daemon output checks before either rendering). *)
