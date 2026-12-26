@@ -12249,3 +12249,96 @@ fallback, custom CA/native roots/windows TLS/ca-env,
 client trace headers) stays unopened as series; root
 consumers do not yet call the transport execution bodies
 from this line.
+
+## Unit-test transcription round 12: route-aware pool / policy / redirect (2026-12-27)
+
+Scope note: the 640-case registry and the features (53),
+home/keyring/secrets (28), path-crates (57), utils (46),
+string/template (38), remaining-utils (58), plugin-archive
+(25), install-context/diagnostics/headers-helper (20),
+http-identity (22), outbound-proxy (30) and transport (28)
+series stay as their own calibers.  This round opens the
+route-aware pool slice claimed by this partition:
+route_aware_client_pool_tests (24 fns),
+route_aware_policy_tests (4), route_aware_redirect_tests
+(4) and route_aware_redirect_integration_tests (1),
+transcribed in codex_config_route_pool_unit_surface_test.ml:
+33/33 registered, 33 checks executed, 0 failures.  The rest
+of http-client (TLS fallback 8+7, custom-CA/native-roots/
+windows-TLS/ca-env 19, client trace headers 1) is not in
+this series and is not claimed here.  Lion four-class: pure
+semantic (redirect method/body/referer/credential-origin
+rules, failure classification, builder Debug redaction,
+route cache bounds), mock IO (real loopback TCP and
+unix-socket fixtures through the production pool execution,
+HTTP/1.1 exchange, request builder and policy bodies; env
+injected for the CA arms instead of subprocess isolation),
+blocked sub-arms only (real rustls/native-tls handshake as
+oracle -- the untrusted-certificate verdict and its failure
+classification are pinned, a TLS client execution body is
+what a full arm needs; tokio executor identity -- deadline
+covering route selection, queued construction and redirect
+hops and revocation cancelling route selection are pinned
+over the production clock/permit facts, eight-way queued
+concurrency is the executor's; reqwest as wire oracle -- the
+exact request line/headers/body it produces are pinned),
+implementation detail (header order through the wire text
+both clients produce, log layout beyond the asserted
+substrings/absences/completion count).  Negative probes
+resident, fail-open first: credentials and sensitive-marked
+headers never cross origins in either protection arm, URL
+auth is built once and stripped cross-origin,
+proxy-authorization never reaches a unix socket or survives
+a route change, an unavailable or revoked policy never
+opens a socket, unsupported redirect schemes and redirect
+overflow are errors, disabled logging exposes no
+request/response secret, an untrusted certificate is a TLS
+failure never a downgrade.
+
+Failure cluster frozen before fixing: the first build
+failed on the missing production bodies (request-builder
+query/bearer/json/body-stream/debug and draft-carrying
+send, pool_with_builder/without_redirects/for_unix_socket/
+with_account_binding, redirect tracking, unix-socket
+execution with listener-identity eviction, CONNECT tunnel
+exchange, without_url), and reading the upstream
+assertions against the existing bodies showed the semantic
+deviations behind them.  One root per cluster, fixed in
+production, no assertion weakened: (1) pool_execute took a
+frozen now_ms snapshot, so route selection, queued
+construction and later redirect hops spent nothing from
+the request deadline; it now takes a clock and the
+deadline discards a hop that overruns it.  (2) The hop
+permit was never re-checked, so an account change during
+redirect route selection still sent the next hop
+(fail-open); revocation now cancels before the socket and
+after the hop.  (3) A ReqwestDefault routed client returned
+the 302 instead of following it, because the per-route
+client never executed with transport redirect following;
+manual and non-manual dispatch are now distinct, and a
+no-redirect pool still returns the redirect response.
+(4) An https proxy CONNECT was refused without contacting
+the proxy, so a 407 challenge could not classify; the
+CONNECT exchange now runs and a tunnel 407 is a connect
+failure carrying its status, while a 200 tunnel is refused
+rather than downgraded to plaintext.  (5) RequestBuilder
+header() inserted instead of appending and the builder
+carried no draft, so header precedence, sensitive marks
+and replayability were lost on the routed path; it now
+carries the draft with append/extend/query/bearer/json/
+body-stream semantics.  (6) Wire serialization duplicated
+an explicit content-length on streamed bodies.
+
+ococ overlap registration (registration only, no
+linking): ococ has no route-aware pool, network-policy
+permit lifecycle or redirect credential rules.  Nothing
+verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir): see round report.  Remaining
+in this series: 0 unregistered; blocked sub-arms above.
+Long tail, honestly: the remaining http-client test
+surface (36 fns: TLS fallback, custom CA/native roots/
+windows TLS/ca-env, client trace headers) stays unopened
+as series; root consumers do not yet call the builder/
+unix-socket bodies from this line.

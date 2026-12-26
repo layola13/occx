@@ -223,3 +223,8 @@
  (name codex_config_transport_unit_surface_test)
  (modules codex_config_transport_unit_surface_test)
  (libraries codex_config unix str threads))
+
+(test
+ (name codex_config_route_pool_unit_surface_test)
+ (modules codex_config_route_pool_unit_surface_test)
+ (libraries codex_config unix str threads))

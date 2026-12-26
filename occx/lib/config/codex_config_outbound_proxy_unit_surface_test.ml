@@ -410,7 +410,7 @@ let execute_pool ?(env = env_of []) ?(log_buffer = ref "")
   in
   let result =
     P.pool_execute pool ~policy:P.network_policy_unmanaged ~draft
-      ~now_ms:0
+      ~now_ms:(fun () -> 0)
       ~resolve_route:(resolve_route_of_env env pool.P.rp_policy)
       ~socket_identity:None ~build ~send
       ~windows_retry:(fun _replay _route _backend error ->

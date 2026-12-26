@@ -80,6 +80,34 @@ let route_request_error_is_connect = function
   | Rr_request error -> error.rhe_is_connect
   | _ -> false
 
+(* without_url: the request URL (and any secret it carries)
+   leaves the error Display; classification facts stay. *)
+let route_request_error_without_url = function
+  | Rr_request error ->
+      let message =
+        match error.rhe_url with
+        | None -> error.rhe_message
+        | Some url ->
+            let marker = " for url (" ^ url ^ ")" in
+            let rec strip i =
+              if i + String.length marker <= String.length error.rhe_message
+              then
+                if String.sub error.rhe_message i (String.length marker)
+                   = marker
+                then
+                  String.sub error.rhe_message 0 i
+                  ^ String.sub error.rhe_message
+                      (i + String.length marker)
+                      (String.length error.rhe_message - i
+                       - String.length marker)
+                else strip (i + 1)
+              else error.rhe_message
+            in
+            strip 0
+      in
+      Rr_request { error with rhe_message = message; rhe_url = None }
+  | other -> other
+
 (* ReqwestTransport::map_route_aware_error: without_url first,
    then the variant mapping in the transport decisions body. *)
 let transport_error_of_route_request_error error =
@@ -155,6 +183,7 @@ type route_pool = {
   mutable rp_next_client_id : int;
   mutable rp_rustls_routes : Live.outbound_proxy_route list;
   mutable rp_rustls_origins : (string * Live.outbound_proxy_route) list;
+  rp_redirect_observed : bool ref option;
 }
 
 let route_pool_new policy =
@@ -165,7 +194,7 @@ let route_pool_new policy =
     rp_default_headers = hm_empty; rp_request_logging = true;
     rp_clients = [];
     rp_socket_identity = None; rp_next_client_id = 1; rp_rustls_routes = [];
-    rp_rustls_origins = [] }
+    rp_rustls_origins = []; rp_redirect_observed = None }
 
 let pool_with_outbound_proxy_policy pool policy = { pool with rp_policy = policy }
 let pool_with_direct_proxy pool = { pool with rp_direct_proxy = true }
@@ -186,6 +215,15 @@ let pool_with_default_headers pool headers =
    the request/response diagnostics are suppressed. *)
 let pool_without_request_logging pool =
   { pool with rp_request_logging = false }
+
+let pool_without_redirects pool = { pool with rp_follows_redirects = false }
+
+(* with_redirect_tracking: the flag is set as soon as a
+   redirect response will be followed, before the scheme /
+   count / same-origin gates and before any proxy retry of
+   the next hop (execution.rs). *)
+let pool_with_redirect_tracking pool observed =
+  { pool with rp_redirect_observed = Some observed }
 
 let pool_for_unix_socket pool path =
   { pool with
@@ -407,8 +445,19 @@ let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
     ?(log = fun _event -> ()) () =
   let manual = pool_follows_redirects_manually pool in
   let emit event = if pool.rp_request_logging then log event in
+  (* The deadline is a clock, not a snapshot: route
+     selection, queued client construction and every
+     redirect hop spend from the same budget
+     (timeout_at(deadline, hop) upstream), and the permit
+     wraps the whole hop, so revocation during route
+     selection cancels before a socket opens. *)
   let deadline_ms =
-    Option.map (fun t -> now_ms + t) draft.rd_timeout_ms
+    Option.map (fun t -> now_ms () + t) draft.rd_timeout_ms
+  in
+  let deadline_exceeded () =
+    match deadline_ms with
+    | Some deadline -> now_ms () >= deadline
+    | None -> false
   in
   match parse_url_facts draft.rd_url with
   | None -> Error (Rr_build ("invalid URL: " ^ draft.rd_url))
@@ -427,13 +476,25 @@ let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
             | Some current_url -> (
                 match policy_acquire policy current_url_text current_url with
                 | Error denied -> Error (Rr_policy denied)
-                | Ok _permit -> (
+                | Ok permit -> (
                     match
                       pool_client_for_url pool ~url:current_url_text
                         ~resolve_route ~socket_identity ~build
                     with
                     | Error e -> Error (Rr_route e)
                     | Ok (route, _client, backend) ->
+                        if deadline_exceeded () then Error Rr_timeout
+                        else if
+                          (match permit_check permit with
+                           | Error _ -> true
+                           | Ok () -> false)
+                        then
+                          Error
+                            (Rr_policy
+                               (match permit_check permit with
+                                | Error denied -> denied
+                                | Ok () -> Denied_revoked))
+                        else
                         let request, draft_headers =
                           match (request_opt, draft_headers) with
                           | _, Some headers ->
@@ -469,7 +530,8 @@ let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
                           | _ -> request
                         in
                         (match
-                           set_remaining_timeout ~now_ms ~deadline_ms request
+                           set_remaining_timeout ~now_ms:(now_ms ())
+                             ~deadline_ms request
                          with
                          | Error _ as e -> e
                          | Ok request ->
@@ -504,7 +566,23 @@ let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
                                      chain
                                | other -> other
                              in
-                             (match outcome with
+                             (match
+                                if deadline_exceeded () then
+                                  Hop_error
+                                    ( Rr_timeout, [],
+                                      { hf_is_timeout = true;
+                                        hf_is_connect = false;
+                                        hf_status = None } )
+                                else
+                                  match permit_check permit with
+                                  | Error denied ->
+                                      Hop_error
+                                        ( Rr_policy denied, [],
+                                          { hf_is_timeout = false;
+                                            hf_is_connect = false;
+                                            hf_status = None } )
+                                  | Ok () -> outcome
+                              with
                               | Hop_error (error, _, fact)
                               | Hop_connect_error (error, _, fact) ->
                                   (match error with
@@ -554,6 +632,10 @@ let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
                                               version = request.br_version });
                                        Ok (status, headers)
                                    | Some next_request -> (
+                                       (match pool.rp_redirect_observed with
+                                        | Some observed ->
+                                            observed := true
+                                        | None -> ());
                                        match
                                          parse_url_facts next_request.br_url
                                        with
@@ -862,8 +944,10 @@ let http_serialize_request wire =
     wire.hw_headers;
   (match wire.hw_body with
    | Some body when not wire.hw_chunked ->
-       Buffer.add_string buf
-         ("content-length: " ^ string_of_int (String.length body) ^ "\r\n")
+       if not (hm_contains wire.hw_headers "content-length") then
+         Buffer.add_string buf
+           ("content-length: " ^ string_of_int (String.length body)
+            ^ "\r\n")
    | _ ->
        if wire.hw_chunked then
          Buffer.add_string buf "transfer-encoding: chunked\r\n");

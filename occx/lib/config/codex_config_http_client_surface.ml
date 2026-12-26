@@ -1399,6 +1399,7 @@ type request_draft = {
   rd_headers : header_update list;
   rd_body : string option;
   rd_body_replayable : bool;
+  rd_body_streaming : bool;
   rd_private_body : bool;
   rd_same_origin_redirects_only : bool;
   rd_timeout_ms : int option;
@@ -1408,7 +1409,8 @@ type request_draft = {
 let draft_from_request ~method_ ~url ~headers ~body =
   { rd_method = method_; rd_url = url;
     rd_headers = [ Replace_headers headers ]; rd_body = body;
-    rd_body_replayable = true; rd_private_body = false;
+    rd_body_replayable = true; rd_body_streaming = false;
+    rd_private_body = false;
     rd_same_origin_redirects_only = false; rd_timeout_ms = None;
     rd_version = "HTTP/1.1" }
 
@@ -1447,6 +1449,7 @@ type built_request = {
   br_headers : header_map;
   br_body : string option;
   br_body_replayable : bool;
+  br_body_streaming : bool;
   br_timeout_ms : int option;
   br_version : string;
 }
@@ -1565,6 +1568,7 @@ let draft_build draft =
   in
   { br_method = draft.rd_method; br_url = draft.rd_url; br_headers = headers;
     br_body = draft.rd_body; br_body_replayable = draft.rd_body_replayable;
+    br_body_streaming = draft.rd_body_streaming;
     br_timeout_ms = draft.rd_timeout_ms; br_version = draft.rd_version }
 
 (* prevent_body_redirects: wrapping the body as a stream keeps

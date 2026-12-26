@@ -342,9 +342,88 @@ let http1_exchange client ~route ~timeout_ms (request : P.built_request) =
           (hop_error ~url ~is_connect:false ~is_timeout:false ~status:None
              "builder error: URL has no host")
       else if tunnel then
-        Error
-          (hop_error ~url ~is_connect:true ~is_timeout:false ~status:None
-             "proxy CONNECT tunnel is not available in this transport")
+        (* CONNECT to the proxy first: a 407 answer is a
+           connect failure carrying its status (an origin 407
+           is a response, a tunnel 407 is not); a 200 would
+           need the injected TLS layer, which this transport
+           refuses rather than downgrading to plaintext. *)
+        (match
+           client.h1_connect ~host:target_host ~port:target_port
+             ~timeout_ms
+         with
+         | Error message ->
+             Error
+               (hop_error ~url ~is_connect:true ~is_timeout:false
+                  ~status:None message)
+         | Ok conn ->
+             let reader = reader_new conn in
+             let authority =
+               Option.value facts.P.uf_host ~default:""
+               ^ ":"
+               ^ string_of_int
+                   (Option.value (P.url_port_or_known_default facts)
+                      ~default:443)
+             in
+             let wire =
+               P.http_serialize_request
+                 { P.hw_method = "CONNECT";
+                   P.hw_target = authority;
+                   P.hw_headers =
+                     (match P.header_value authority with
+                      | Some value ->
+                          P.hm_append P.hm_empty "host" value
+                      | None -> P.hm_empty);
+                   P.hw_body = None; P.hw_chunked = false }
+             in
+             (match conn.bc_write wire with
+              | Error message ->
+                  conn.bc_close ();
+                  Error
+                    (hop_error ~url ~is_connect:true ~is_timeout:false
+                       ~status:None message)
+              | Ok () ->
+                  let rec lines acc =
+                    match reader_read_line reader ~timeout_ms with
+                    | Ok (Some "") -> Ok (List.rev acc)
+                    | Ok (Some line) -> lines (line :: acc)
+                    | Ok None ->
+                        Error "connection closed before message completed"
+                    | Error Conn_timeout -> Error "operation timed out"
+                    | Error (Conn_failed message) -> Error message
+                  in
+                  (match lines [] with
+                   | Error message ->
+                       conn.bc_close ();
+                       Error
+                         (hop_error ~url ~is_connect:true
+                            ~is_timeout:(message = "operation timed out")
+                            ~status:None message)
+                   | Ok head_lines -> (
+                       match
+                         P.http_parse_response_head
+                           ~request_method:"CONNECT"
+                           (String.concat "\n" head_lines)
+                       with
+                       | Error message ->
+                           conn.bc_close ();
+                           Error
+                             (hop_error ~url ~is_connect:true
+                                ~is_timeout:false ~status:None message)
+                       | Ok head ->
+                           conn.bc_close ();
+                           Error
+                             (hop_error ~url ~is_connect:true
+                                ~is_timeout:false
+                                ~status:(Some head.P.hr_status)
+                                (if head.P.hr_status = 407 then
+                                   "tunnel error: proxy authorization \
+                                    required"
+                                 else if head.P.hr_status = 200 then
+                                   "proxy CONNECT tunnel TLS is not \
+                                    available in this transport"
+                                 else
+                                   "proxy CONNECT failed with status "
+                                   ^ string_of_int head.P.hr_status))))))
       else
         let pool_key =
           Printf.sprintf "%s://%s:%d" facts.P.uf_scheme target_host
@@ -401,7 +480,11 @@ let http1_exchange client ~route ~timeout_ms (request : P.built_request) =
                     P.http_request_target ~via_proxy ~connect:false facts;
                   P.hw_headers = headers;
                   P.hw_body = request.P.br_body;
-                  P.hw_chunked = false }
+                  P.hw_chunked =
+                    request.P.br_body_streaming
+                    && not
+                         (P.hm_contains request.P.br_headers
+                            "content-length") }
             in
             (match reader.r_conn.bc_write wire with
              | Error message ->
@@ -543,6 +626,7 @@ type routed_client = {
   rc_env : string -> string option;
   rc_log : log_sink;
   rc_now_ms : unit -> int;
+  rc_last_socket_identity : (int * int * int * int) option ref;
 }
 
 type http_client = { hc_backend : backend }
@@ -610,8 +694,76 @@ let factory_with_network_policy factory policy =
 
 let factory_network_policy factory = factory.f_network_policy
 
+let factory_with_sensitive_header_protection factory =
+  { factory with
+    f_live = Live.factory_with_sensitive_header_protection factory.f_live }
+
+let factory_with_system_proxy_fallback factory =
+  { factory with
+    f_live = Live.factory_with_system_proxy_fallback factory.f_live }
+
+(* Unix-socket byte connection: the socket path replaces
+   host/port entirely (for_unix_socket upstream); identity
+   is dev/ino/ctime so a replaced listener is observable. *)
+let unix_socket_connect path ~host:_ ~port:_ ~timeout_ms:_ =
+  let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  try
+    Unix.connect fd (Unix.ADDR_UNIX path);
+    let closed = ref false in
+    Ok
+      { bc_id = 0;
+        bc_read =
+          (fun ~timeout_ms ~max_bytes ->
+            let timeout =
+              match timeout_ms with
+              | Some ms -> float_of_int ms /. 1000.0
+              | None -> 5.0
+            in
+            let ready, _, _ = Unix.select [ fd ] [] [] timeout in
+            if ready = [] then Error Conn_timeout
+            else
+              let chunk = Bytes.create max_bytes in
+              try
+                let n = Unix.read fd chunk 0 max_bytes in
+                Ok (Bytes.sub_string chunk 0 n)
+              with Unix.Unix_error (error, _, _) ->
+                Error (Conn_failed (Unix.error_message error)));
+        bc_write =
+          (fun data ->
+            try
+              let bytes = Bytes.of_string data in
+              let rec go offset =
+                if offset < Bytes.length bytes then
+                  go
+                    (offset
+                     + Unix.write fd bytes offset
+                         (Bytes.length bytes - offset))
+              in
+              go 0;
+              Ok ()
+            with Unix.Unix_error (error, _, _) ->
+              Error (Unix.error_message error));
+        bc_close =
+          (fun () ->
+            if not !closed then begin
+              closed := true;
+              try Unix.close fd with _ -> ()
+            end) }
+  with Unix.Unix_error (error, _, _) ->
+    (try Unix.close fd with _ -> ());
+    Error (Unix.error_message error)
+
+let unix_socket_identity path =
+  try
+    let stat = Unix.stat path in
+    let ctime = stat.Unix.st_ctime in
+    Some
+      ( stat.Unix.st_dev, stat.Unix.st_ino, int_of_float ctime,
+        int_of_float ((ctime -. floor ctime) *. 1e9) )
+  with _ -> None
+
 let routed_client_of_factory factory ~default_headers ~request_logging
-    ~follow_redirects =
+    ~follow_redirects ?redirect_observed ?unix_socket () =
   let pool = P.route_pool_new factory.f_live.Live.outbound_proxy_policy in
   let pool =
     { pool with
@@ -621,18 +773,45 @@ let routed_client_of_factory factory ~default_headers ~request_logging
         factory.f_live.Live.protect_sensitive_headers;
       P.rp_default_headers = default_headers;
       P.rp_request_logging = request_logging;
-      P.rp_follows_redirects = follow_redirects }
+      P.rp_follows_redirects = follow_redirects;
+      P.rp_redirect_observed = redirect_observed }
+  in
+  let pool, connect =
+    match unix_socket with
+    | Some path -> (P.pool_for_unix_socket pool path, unix_socket_connect path)
+    | None -> (pool, factory.f_connect)
   in
   { rc_pool = ref pool;
     rc_policy = factory.f_network_policy;
-    rc_h1 = http1_client_new factory.f_connect;
+    rc_h1 = http1_client_new connect;
     rc_env = factory.f_env;
     rc_log = factory.f_log;
-    rc_now_ms = factory.f_now_ms }
+    rc_now_ms = factory.f_now_ms;
+    rc_last_socket_identity = ref None }
+
+let pool_without_redirects factory _route_class =
+  routed_client_of_factory factory ~default_headers:P.hm_empty
+    ~request_logging:true ~follow_redirects:false ()
+
+let pool_without_request_logging factory _route_class =
+  routed_client_of_factory factory ~default_headers:P.hm_empty
+    ~request_logging:false ~follow_redirects:true ()
+
+let pool_for_unix_socket factory _route_class path =
+  routed_client_of_factory factory ~default_headers:P.hm_empty
+    ~request_logging:true ~follow_redirects:false ~unix_socket:path ()
+
+(* with_account_binding: the bound pool shares routing and
+   connections; only the authorizing policy changes, and a
+   binding from another account/controller is refused. *)
+let pool_with_account_binding routed credentials =
+  match P.policy_with_account_binding routed.rc_policy credentials with
+  | None -> None
+  | Some policy -> Some { routed with rc_policy = policy }
 
 let pool_new factory _route_class =
   routed_client_of_factory factory ~default_headers:P.hm_empty
-    ~request_logging:true ~follow_redirects:true
+    ~request_logging:true ~follow_redirects:true ()
 
 let pool_into_client routed = { hc_backend = Routed routed }
 
@@ -720,6 +899,9 @@ type client_builder = {
   cb_follow_redirects : bool;
   cb_connect_timeout_ms : int option;
   cb_reuse_fallback : bool ref option;
+  cb_redirect_tracking : bool ref option;
+  cb_rustls_tls : bool;
+  cb_unix_socket : string option;
 }
 
 let client_builder_new =
@@ -727,7 +909,10 @@ let client_builder_new =
     cb_logging = true;
     cb_follow_redirects = true;
     cb_connect_timeout_ms = None;
-    cb_reuse_fallback = None }
+    cb_reuse_fallback = None;
+    cb_redirect_tracking = None;
+    cb_rustls_tls = false;
+    cb_unix_socket = None }
 
 let builder_default_headers builder headers =
   { builder with cb_default_headers = Some headers }
@@ -740,6 +925,38 @@ let builder_without_redirects builder =
 
 let builder_connect_timeout_ms builder timeout =
   { builder with cb_connect_timeout_ms = Some timeout }
+
+let builder_with_redirect_tracking builder observed =
+  { builder with cb_redirect_tracking = Some observed }
+
+let builder_with_rustls_tls builder = { builder with cb_rustls_tls = true }
+
+let builder_for_unix_socket builder path =
+  { builder with cb_unix_socket = Some path }
+
+(* with_builder: every builder setting lands on the pool
+   (default headers, logging, redirect posture/tracking,
+   unix socket); routing and policy stay the factory's. *)
+let pool_with_builder factory _route_class builder =
+  routed_client_of_factory factory
+    ~default_headers:
+      (Option.value builder.cb_default_headers ~default:P.hm_empty)
+    ~request_logging:builder.cb_logging
+    ~follow_redirects:builder.cb_follow_redirects
+    ?redirect_observed:builder.cb_redirect_tracking
+    ?unix_socket:builder.cb_unix_socket ()
+
+(* TransportClient Debug: logging posture only, never the
+   default header values. *)
+let http_client_debug client =
+  match client.hc_backend with
+  | Direct tc ->
+      Printf.sprintf "TransportClient { request_logging: %s, .. }"
+        (if tc.tc_logging then "Enabled" else "Disabled")
+  | Routed rc ->
+      Printf.sprintf "TransportClient { request_logging: %s, .. }"
+        (if (!(rc.rc_pool)).P.rp_request_logging then "Enabled"
+         else "Disabled")
 
 type sender_config = {
   sc_connect : connect_fn;
@@ -806,7 +1023,8 @@ let builder_build_respecting_outbound_proxy_policy builder factory url
             ~default_headers:
               (Option.value builder.cb_default_headers ~default:P.hm_empty)
             ~request_logging:builder.cb_logging
-            ~follow_redirects:builder.cb_follow_redirects))
+            ~follow_redirects:builder.cb_follow_redirects
+            ?redirect_observed:builder.cb_redirect_tracking ()))
   else
     let route = resolve_factory_route factory url in
     match Live.configure_builder_decision ~route_class route with
@@ -824,24 +1042,172 @@ type builder_response = {
   brp_bytes : unit -> (string, CB.transport_error) result;
 }
 
+(* The builder carries a RequestDraft (header updates in
+   order, URL authentication deferred to build) or the
+   construction error; every update on an errored builder
+   keeps the first error, and Debug never shows the URL. *)
 type request_builder = {
   rb_client : http_client;
-  rb_method : string;
-  rb_url : string;
-  rb_headers : P.header_map;
+  rb_draft : (P.request_draft, string) result;
 }
 
 let client_request client method_ url =
-  { rb_client = client; rb_method = method_; rb_url = url;
-    rb_headers = P.hm_empty }
+  let draft =
+    match P.parse_url_facts url with
+    | Some _ ->
+        Ok
+          (P.draft_from_request ~method_ ~url ~headers:P.hm_empty
+             ~body:None)
+    | None -> Error ("builder error: invalid URL: " ^ url)
+  in
+  { rb_client = client; rb_draft = draft }
 
 let client_get client url = client_request client "GET" url
 
+let request_builder_debug builder =
+  let method_ =
+    match builder.rb_draft with
+    | Ok draft -> "Some(" ^ draft.P.rd_method ^ ")"
+    | Error _ -> "None"
+  in
+  Printf.sprintf
+    "RequestBuilder { method: %s, url: \"<redacted>\", .. }" method_
+
+let request_builder_map builder update =
+  match builder.rb_draft with
+  | Error _ -> builder
+  | Ok draft -> { builder with rb_draft = update draft }
+
+let request_builder_protects_sensitive_headers builder =
+  match builder.rb_client.hc_backend with
+  | Routed rc -> (!(rc.rc_pool)).P.rp_protects_sensitive
+  | Direct _ -> false
+
+let request_builder_same_origin_redirects_only builder =
+  if not (request_builder_protects_sensitive_headers builder) then
+    { builder with
+      rb_draft =
+        Error "same-origin redirects require sensitive header protection" }
+  else
+    request_builder_map builder (fun draft ->
+        Ok { draft with P.rd_same_origin_redirects_only = true })
+
+let request_builder_headers builder headers =
+  request_builder_map builder (fun draft ->
+      Ok (P.draft_extend_headers draft headers))
+
+let request_builder_header_value builder name value =
+  if not (P.header_name_valid name) then
+    { builder with rb_draft = Error ("builder error: invalid header name") }
+  else
+    request_builder_map builder (fun draft ->
+        Ok (P.draft_append_header draft (P.lower name) value))
+
 let request_builder_header builder name value =
   match P.header_value value with
-  | Some v ->
-      { builder with rb_headers = P.hm_insert builder.rb_headers name v }
-  | None -> builder
+  | Some v -> request_builder_header_value builder name v
+  | None ->
+      { builder with
+        rb_draft = Error "builder error: invalid header value" }
+
+let request_builder_bearer_auth builder token =
+  match P.header_value ~sensitive:true ("Bearer " ^ token) with
+  | Some v -> request_builder_header_value builder "authorization" v
+  | None ->
+      { builder with
+        rb_draft = Error "builder error: invalid header value" }
+
+let request_builder_timeout_ms builder timeout =
+  request_builder_map builder (fun draft ->
+      Ok { draft with P.rd_timeout_ms = Some timeout })
+
+let request_builder_version builder version =
+  request_builder_map builder (fun draft ->
+      Ok { draft with P.rd_version = version })
+
+let request_builder_json builder value =
+  request_builder_map builder (fun draft ->
+      let has_content_type =
+        List.exists
+          (function
+            | P.Replace_headers headers ->
+                P.hm_contains headers "content-type"
+            | P.Append_header (name, _) -> name = "content-type")
+          draft.P.rd_headers
+      in
+      let draft =
+        if has_content_type then draft
+        else
+          match P.header_value "application/json" with
+          | Some v -> P.draft_append_header draft "content-type" v
+          | None -> draft
+      in
+      Ok
+        { draft with
+          P.rd_body = Some (Body.json_value_canonical_string value);
+          P.rd_body_replayable = true; P.rd_body_streaming = false })
+
+(* serde_urlencoded query pairs appended to the URL query:
+   space is +, everything outside the unreserved set is
+   percent-encoded. *)
+let form_urlencode text =
+  let buf = Buffer.create (String.length text) in
+  String.iter
+    (fun c ->
+      if
+        (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c = '*' || c = '-' || c = '.' || c = '_'
+      then Buffer.add_char buf c
+      else if c = ' ' then Buffer.add_char buf '+'
+      else Buffer.add_string buf (Printf.sprintf "%%%02X" (Char.code c)))
+    text;
+  Buffer.contents buf
+
+let request_builder_query builder pairs =
+  if pairs = [] then builder
+  else
+    request_builder_map builder (fun draft ->
+        let encoded =
+          String.concat "&"
+            (List.map
+               (fun (name, value) ->
+                 form_urlencode name ^ "=" ^ form_urlencode value)
+               pairs)
+        in
+        let url = draft.P.rd_url in
+        let base, fragment =
+          match String.index_opt url '#' with
+          | Some i ->
+              ( String.sub url 0 i,
+                String.sub url i (String.length url - i) )
+          | None -> (url, "")
+        in
+        let separator =
+          if P.contains_sub base "?" then
+            if P.ends_with base "?" || P.ends_with base "&" then ""
+            else "&"
+          else "?"
+        in
+        Ok { draft with P.rd_url = base ^ separator ^ encoded ^ fragment })
+
+let request_builder_body builder body =
+  request_builder_map builder (fun draft ->
+      Ok
+        { draft with
+          P.rd_body = Some body; P.rd_body_replayable = true;
+          P.rd_body_streaming = false })
+
+(* body_stream: chunks concatenate on the wire, but the
+   body cannot replay, so redirects/retries cannot resend
+   it; an explicit content-length stays the framing. *)
+let request_builder_body_stream builder chunks =
+  request_builder_map builder (fun draft ->
+      Ok
+        { draft with
+          P.rd_body = Some (String.concat "" chunks);
+          P.rd_body_replayable = false; P.rd_body_streaming = true })
 
 (* ---------- charset decoding (reqwest text()) ---------- *)
 
@@ -1009,6 +1375,138 @@ let compress_zstd ~log bytes =
        (String.length bytes) (String.length compressed));
   Ok compressed
 
+
+(* Routed draft execution shared by the transport and the
+   request builder: pool execution over the HTTP/1.1
+   exchange, capturing the final hop's stream.  A replaced
+   unix listener evicts pooled connections before the hop,
+   so the same pool reaches the replacement socket. *)
+let routed_draft_send rc draft =
+  match P.parse_url_facts draft.P.rd_url with
+  | None -> Error (P.Rr_build ("invalid URL: " ^ draft.P.rd_url))
+  | Some facts -> (
+      match P.policy_acquire rc.rc_policy draft.P.rd_url facts with
+      | Error denied -> Error (P.Rr_policy denied)
+      | Ok permit ->
+          let pool = !(rc.rc_pool) in
+          let socket_identity =
+            match pool.P.rp_unix_socket with
+            | Some path ->
+                let identity = unix_socket_identity path in
+                if identity <> !(rc.rc_last_socket_identity) then begin
+                  List.iter
+                    (fun (_key, reader) -> reader.r_conn.bc_close ())
+                    !(rc.rc_h1.h1_pool);
+                  rc.rc_h1.h1_pool := []
+                end;
+                rc.rc_last_socket_identity := identity;
+                identity
+            | None -> None
+          in
+          let captured = ref None in
+          let send built route _backend manual =
+            (match !captured with
+             | Some previous -> previous.rs_close ()
+             | None -> ());
+            captured := None;
+            (* Manual mode: one hop, the pool re-resolves.
+               Otherwise the per-route client executes with
+               transport redirect following (ReqwestDefault
+               preserves it; a no-redirect pool returns the
+               redirect response). *)
+            match
+              if manual then
+                http1_exchange rc.rc_h1 ~route
+                  ~timeout_ms:built.P.br_timeout_ms built
+              else
+                http1_send_following rc.rc_h1 ~route
+                  ~follow_redirects:pool.P.rp_follows_redirects
+                  ~timeout_ms:built.P.br_timeout_ms built
+            with
+            | Ok response ->
+                captured := Some response;
+                let headers =
+                  List.filter_map
+                    (fun (name, value) ->
+                      Option.map
+                        (fun v -> { P.he_name = name; P.he_value = v })
+                        (P.header_value value))
+                    response.rs_headers
+                in
+                P.Hop_response (response.rs_status, headers)
+            | Error hop ->
+                let error =
+                  P.Rr_request
+                    { P.rhe_message = hop.hop_fact.Body.he_display;
+                      P.rhe_status = hop.hop_status;
+                      P.rhe_is_connect = hop.hop_fact.Body.he_is_connect;
+                      P.rhe_is_timeout = hop.hop_fact.Body.he_is_timeout;
+                      P.rhe_url = hop.hop_fact.Body.he_url }
+                in
+                let fact =
+                  { P.hf_is_timeout = hop.hop_fact.Body.he_is_timeout;
+                    P.hf_is_connect = hop.hop_fact.Body.he_is_connect;
+                    P.hf_status = hop.hop_status }
+                in
+                if hop.hop_fact.Body.he_is_connect then
+                  P.Hop_connect_error (error, [], fact)
+                else P.Hop_error (error, [], fact)
+          in
+          let result =
+            P.pool_execute pool ~policy:rc.rc_policy ~draft
+              ~now_ms:rc.rc_now_ms
+              ~resolve_route:(fun url ->
+                Ok
+                  (Live.resolve_proxy_route ~env:rc.rc_env
+                     ~policy:pool.P.rp_policy
+                     ~resolve_system:(fun resolution_url origin ->
+                       Live.resolve_system_proxy_global
+                         ~sha256_hex:
+                           Codex_config_layer_stack_state.sha256_hex
+                         ~resolve_platform:
+                           Live.resolve_platform_system_proxy_linux
+                         resolution_url origin)
+                     url))
+              ~socket_identity
+              ~build:(fun _decision route ->
+                match
+                  Live.configure_builder_decision
+                    ~route_class:Live.Route_api route
+                with
+                | Ok _ -> Ok ()
+                | Error error ->
+                    Error (Live.build_route_aware_error_to_string error))
+              ~send
+              ~windows_retry:(fun _replay _route _backend error ->
+                P.Hop_error
+                  ( error, [],
+                    { P.hf_is_timeout = false; P.hf_is_connect = true;
+                      P.hf_status = None } ))
+              ~rustls_retry:(fun _replay _route _backend error _chain ->
+                P.Hop_error
+                  ( error, [],
+                    { P.hf_is_timeout = false; P.hf_is_connect = false;
+                      P.hf_status = None } ))
+              ~redirect_next:(fun status built headers replay ->
+                P.redirect_next_request ~status ~request:built ~headers
+                  ~replay)
+              ~log:(fun event ->
+                rc.rc_log
+                  ("DEBUG codex_http_client::client: "
+                   ^ P.request_log_event_to_string event))
+              ()
+          in
+          (match (result, !captured) with
+           | Ok _, Some response -> Ok (response, permit)
+           | Ok _, None ->
+               Error
+                 (P.Rr_build "route-aware send produced no response")
+           | Error error, _ ->
+               (match !captured with
+                | Some response -> response.rs_close ()
+                | None -> ());
+               Error error))
+
 (* send(): prepare the wire body, build the draft (URL
    authentication included), then dispatch direct (default
    headers + private-body redirect prevention + completion
@@ -1092,129 +1590,10 @@ let transport_send transport (request : Body.http_request) ~deadline_ms =
                        hop.hop_fact.Body.he_display);
                 Error (Body.map_http_error hop.hop_fact))
        | Routed rc -> (
-           match P.parse_url_facts request.Body.rq_url with
-           | None ->
-               Error
-                 (CB.Transport_build
-                    ("invalid URL: " ^ request.Body.rq_url))
-           | Some facts -> (
-               match
-                 P.policy_acquire rc.rc_policy request.Body.rq_url facts
-               with
-               | Error denied ->
-                   let denied =
-                     match denied with
-                     | P.Denied_unavailable -> CB.Policy_unavailable
-                     | P.Denied_destination -> CB.Policy_destination
-                     | P.Denied_revoked -> CB.Policy_revoked
-                     | P.Denied_unsupported_transport ->
-                         CB.Policy_unsupported_transport
-                   in
-                   Error (CB.Transport_policy denied)
-               | Ok permit ->
-                   let captured = ref None in
-                   let send built route _backend manual =
-                     (match !captured with
-                      | Some previous -> previous.rs_close ()
-                      | None -> ());
-                     captured := None;
-                     match
-                       http1_exchange rc.rc_h1 ~route
-                         ~timeout_ms:built.P.br_timeout_ms built
-                     with
-                     | Ok response ->
-                         captured := Some response;
-                         let headers =
-                           List.filter_map
-                             (fun (name, value) ->
-                               Option.map
-                                 (fun v ->
-                                   { P.he_name = name; P.he_value = v })
-                                 (P.header_value value))
-                             response.rs_headers
-                         in
-                         ignore manual;
-                         P.Hop_response (response.rs_status, headers)
-                     | Error hop ->
-                         let error =
-                           P.Rr_request
-                             { P.rhe_message = hop.hop_fact.Body.he_display;
-                               P.rhe_status = hop.hop_status;
-                               P.rhe_is_connect =
-                                 hop.hop_fact.Body.he_is_connect;
-                               P.rhe_is_timeout =
-                                 hop.hop_fact.Body.he_is_timeout;
-                               P.rhe_url = hop.hop_fact.Body.he_url }
-                         in
-                         let fact =
-                           { P.hf_is_timeout =
-                               hop.hop_fact.Body.he_is_timeout;
-                             P.hf_is_connect =
-                               hop.hop_fact.Body.he_is_connect;
-                             P.hf_status = hop.hop_status }
-                         in
-                         if hop.hop_fact.Body.he_is_connect then
-                           P.Hop_connect_error (error, [], fact)
-                         else P.Hop_error (error, [], fact)
-                   in
-                   let pool = !(rc.rc_pool) in
-                   let result =
-                     P.pool_execute pool ~policy:rc.rc_policy ~draft
-                       ~now_ms:(rc.rc_now_ms ())
-                       ~resolve_route:(fun url ->
-                         Ok
-                           (Live.resolve_proxy_route ~env:rc.rc_env
-                              ~policy:pool.P.rp_policy
-                              ~resolve_system:(fun resolution_url origin ->
-                                Live.resolve_system_proxy_global
-                                  ~sha256_hex:
-                                    Codex_config_layer_stack_state.sha256_hex
-                                  ~resolve_platform:
-                                    Live.resolve_platform_system_proxy_linux
-                                  resolution_url origin)
-                              url))
-                       ~socket_identity:None
-                       ~build:(fun _decision route ->
-                         match
-                           Live.configure_builder_decision
-                             ~route_class:Live.Route_api route
-                         with
-                         | Ok _ -> Ok ()
-                         | Error error ->
-                             Error
-                               (Live.build_route_aware_error_to_string error))
-                       ~send
-                       ~windows_retry:(fun _replay _route _backend error ->
-                         P.Hop_error
-                           ( error, [],
-                             { P.hf_is_timeout = false;
-                               P.hf_is_connect = true; P.hf_status = None } ))
-                       ~rustls_retry:
-                         (fun _replay _route _backend error _chain ->
-                           P.Hop_error
-                             ( error, [],
-                               { P.hf_is_timeout = false;
-                                 P.hf_is_connect = false;
-                                 P.hf_status = None } ))
-                       ~redirect_next:(fun status built headers replay ->
-                         P.redirect_next_request ~status ~request:built
-                           ~headers ~replay)
-                       ~log:(fun event ->
-                         rc.rc_log
-                           ("DEBUG codex_http_client::client: "
-                            ^ P.request_log_event_to_string event))
-                       ()
-                   in
-                   (match (result, !captured) with
-                    | Ok _, Some response -> Ok (response, Ok permit)
-                    | Ok _, None ->
-                        Error (network_error "route-aware send produced no response")
-                    | Error error, _ ->
-                        (match !captured with
-                         | Some response -> response.rs_close ()
-                         | None -> ());
-                        Error
-                          (P.transport_error_of_route_request_error error)))))
+           match routed_draft_send rc draft with
+           | Ok (response, permit) -> Ok (response, Ok permit)
+           | Error error ->
+               Error (P.transport_error_of_route_request_error error)))
 
 let transport_trace_request transport (request : Body.http_request) =
   if http_client_request_logging_enabled transport.tr_client then
@@ -1464,33 +1843,89 @@ let transport_stream_with_deadline transport (request : Body.http_request)
 let transport_stream transport request =
   transport_stream_with_deadline transport request None
 
-(* RequestBuilder::send over the same client bodies. *)
-let request_builder_send ~log ~now ~now_ms builder =
-  let transport =
-    transport_from_http_client ~log ~now ~now_ms builder.rb_client
-  in
-  let request =
-    { (Body.http_request_new builder.rb_method builder.rb_url) with
-      Body.rq_headers = headers_of_pool builder.rb_headers }
-  in
-  match transport_send transport request ~deadline_ms:None with
-  | Error _ as e -> e
-  | Ok (response, permit_result) -> (
-      match permit_result with
-      | Error _ ->
-          response.rs_close ();
-          Error (CB.Transport_policy CB.Policy_revoked)
-      | Ok permit -> (
+(* RequestBuilder::send over the same client bodies:
+   routed drafts go through pool execution untouched
+   (sensitive marks, replayability and same-origin posture
+   survive); direct drafts build once with default headers
+   and transport redirect following. *)
+let request_builder_send ~log ~now:_ ~now_ms:_ builder =
+  match builder.rb_draft with
+  | Error message -> Error (CB.Transport_build message)
+  | Ok draft -> (
+      let finish response permit =
+        let transport =
+          { tr_client = builder.rb_client; tr_log = log;
+            tr_now = (fun () -> 0.0); tr_now_ms = (fun () -> 0) }
+        in
+        match
+          wrap_stream transport ~permit ~limit:None
+            ~body_deadline_ms:None response
+        with
+        | Error _ as e -> e
+        | Ok stream ->
+            Ok
+              { brp_status = response.rs_status;
+                brp_headers = response.rs_headers;
+                brp_bytes = (fun () -> collect_stream stream) }
+      in
+      match builder.rb_client.hc_backend with
+      | Routed rc -> (
+          match routed_draft_send rc draft with
+          | Ok (response, permit) -> finish response permit
+          | Error error ->
+              Error (P.transport_error_of_route_request_error error))
+      | Direct tc -> (
+          let built = P.draft_build draft in
+          let built =
+            { built with
+              P.br_headers =
+                P.apply_default_headers built.P.br_headers
+                  tc.tc_default_headers }
+          in
+          let built =
+            if draft.P.rd_private_body then
+              P.prevent_body_redirects built
+            else built
+          in
           match
-            wrap_stream transport ~permit ~limit:None
-              ~body_deadline_ms:None response
+            http1_send_following tc.tc_h1 ~route:tc.tc_route
+              ~follow_redirects:tc.tc_follow_redirects
+              ~timeout_ms:draft.P.rd_timeout_ms built
           with
-          | Error _ as e -> e
-          | Ok stream ->
-              Ok
-                { brp_status = response.rs_status;
-                  brp_headers = response.rs_headers;
-                  brp_bytes = (fun () -> collect_stream stream) }))
+          | Error hop -> Error (Body.map_http_error hop.hop_fact)
+          | Ok response ->
+              if tc.tc_logging then
+                tc.tc_log
+                  (Printf.sprintf
+                     "DEBUG codex_http_client::client: method=%s url=%s \
+                      status=%d headers={%s} version=%s Request completed"
+                     draft.P.rd_method draft.P.rd_url response.rs_status
+                     (String.concat ", "
+                        (List.map
+                           (fun (name, value) ->
+                             Printf.sprintf "%s: %s" name value)
+                           response.rs_headers))
+                     response.rs_version);
+              (match
+                 P.policy_acquire P.network_policy_unmanaged draft.P.rd_url
+                   (Option.value (P.parse_url_facts draft.P.rd_url)
+                      ~default:
+                        { P.uf_scheme = ""; P.uf_username = "";
+                          P.uf_password = None; P.uf_host = None;
+                          P.uf_port = None; P.uf_path = "/";
+                          P.uf_query = None })
+               with
+               | Ok permit -> finish response permit
+               | Error denied ->
+                   response.rs_close ();
+                   Error
+                     (CB.Transport_policy
+                        (match denied with
+                         | P.Denied_unavailable -> CB.Policy_unavailable
+                         | P.Denied_destination -> CB.Policy_destination
+                         | P.Denied_revoked -> CB.Policy_revoked
+                         | P.Denied_unsupported_transport ->
+                             CB.Policy_unsupported_transport)))))
 
 (* ---------- request / body Debug shapes ---------- *)
 
