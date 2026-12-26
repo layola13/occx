@@ -11132,3 +11132,76 @@ ConfigToml root fields outside the pinned clusters keep
 their existing checked-twice / first-wins extraction
 behaviour pending their own pins; schemars shapes stay
 with the schema track.
+
+## Completeness deepening round 84 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59,
+model-provider 47); remaining unregistered 0, blocked 0.
+Four new config_test check names (373 total).  No new file:
+the typed bodies already lived in
+codex_config_extensions.ml (round 56) and
+codex_config_browser_computer_requirements.ml (round 61);
+this round exact-pins their wiring and the arms those
+rounds dropped.
+
+Cluster: config/src/browser_use.rs BrowserUseConfigToml /
+BrowserUseOriginPolicyConfigToml plus
+config/src/computer_use.rs ComputerUseConfigToml /
+ComputerUseMacosConfigToml / ComputerUseWindowsConfigToml /
+ComputerUseWindowsExeConfigToml and the requirements twins'
+shared scalar arms.  Exact pins in four new checks (~165
+assertion arms: empty and materialized-empty tables /
+maps / lists; full tables with origins / bundle_ids /
+aumids sorted and exe order kept; duplicated map keys at
+origins / bundle_ids / aumids with every sighting decoded
+and last-wins; unknown keys ignored repeated and ill-typed
+at every level incl. requirements-only spellings;
+duplicated known fields at every struct before the second
+value with ill-typed-first precedence; exe required-field
+missing order with present-field errors beating missing;
+shape wordings for every struct, map, sequence, boolean,
+string and derive-enum field incl. float / array / table /
+datetime spellings; encode declaration order with None
+skipping, empty collections materializing and hand-built
+BTreeMaps sorting; derived Debug with hand-built maps
+sorting; decode/encode round-trips; wiring through
+Ty.decode for the valid full cluster document, per-field
+path + message pins, duplicated browser_use / computer_use
+root fields before the second value with ill-typed-first
+precedence, duplicated inner fields at the struct path,
+duplicate map sightings both checked at the entry path,
+exe missing / ill-typed at the exes path, and the
+requirements twins' datetime and sorted-Debug arms).
+
+Production fixes from the deepened pins: duplicated
+browser_use / computer_use fields at the ConfigToml root
+were checked twice and extracted first-wins instead of
+duplicate-field (fail-open); a duplicated origins key kept
+both sightings in the typed decode instead of BTreeMap
+last-wins (encode then emitted the key twice); the shared
+bc_string decoder rejected a TOML datetime spelling for
+the exe / request-header String fields; the
+BrowserUseAccessApprovalLifetimeToml decoder worded a
+datetime as an invalid type instead of an unknown variant;
+and encode / Debug of hand-built origins / bundle_ids /
+aumids maps kept insertion order instead of BTreeMap
+sorted order (config and requirements Debug alike).
+
+ococ overlap registration (registration only, no
+linking): ococ has no browser-use / computer-use
+config-TOML struct surface.  Nothing verified to reuse.
+No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2,
+separate build dir): config_test 373, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered, 0
+blocked.  Long tail, honestly: duplicated ConfigToml root
+fields outside the pinned clusters keep their existing
+checked-twice / first-wins extraction behaviour pending
+their own pins; schemars shapes stay with the schema
+track.

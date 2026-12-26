@@ -41,7 +41,9 @@ let access_approval_lifetime_debug = function
   | Thread -> "Thread"
 
 let decode_access_approval_lifetime = function
-  | T.String s -> (
+  (* derive enum: a TOML datetime deserializes as its string
+     spelling (round 84) *)
+  | T.String s | T.Datetime (s, _) -> (
       match access_approval_lifetime_of_string s with
       | Some v -> Ok v
       | None ->
@@ -421,7 +423,7 @@ let debug_browser_use_requirements (r : browser_use_requirements) =
                 (fun (origin, policy) ->
                   T.rust_debug_string origin ^ ": "
                   ^ debug_browser_origin_policy_requirements policy)
-                origins)
+                (Ext.bc_sorted origins))
          ^ "}")
        r.origins)
 
@@ -430,7 +432,7 @@ let debug_allow_deny_map entries =
   ^ String.concat ", "
       (List.map
          (fun (k, v) -> T.rust_debug_string k ^ ": " ^ Ext.allow_deny_debug v)
-         entries)
+         (Ext.bc_sorted entries))
   ^ "}"
 
 let debug_computer_use_windows_exe_requirement

@@ -5301,7 +5301,8 @@ let validate_field root (key, value) =
    forced_chatgpt_workspace_id; round 80: tools / audio /
    realtime; round 81: agents / notice /
    sandbox_workspace_write; round 82: analytics / feedback /
-   windows / tui) are duplicate-field errors
+   windows / tui; round 84: browser_use / computer_use)
+   are duplicate-field errors
    before the second value decodes, as serde's generated
    visitor does; previously both sightings were checked and
    extraction kept the first.  An ill-typed first sighting
@@ -5329,6 +5330,8 @@ let nested_config_root_fields =
     "feedback";
     "windows";
     "tui";
+    "browser_use";
+    "computer_use";
   ]
 
 let validate_fields_in_document_order root entries =

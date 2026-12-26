@@ -904,8 +904,16 @@ let bc_bool = function
   | v -> bc_invalid v "a boolean"
 
 let bc_string = function
-  | T.String s -> Ok s
+  (* a TOML datetime deserializes as its string spelling
+     into a String field upstream (round 84: the exe /
+     request-header string fields rejected it) *)
+  | T.String s | T.Datetime (s, _) -> Ok s
   | v -> bc_invalid v "a string"
+
+(* BTreeMap canonical order for encode / Debug of a
+   hand-built map value (round 84) *)
+let bc_sorted entries =
+  List.sort (fun (a, _) (b, _) -> String.compare a b) entries
 
 (* Document-order struct decode: [fields] maps a known field
    name to its value decoder (returning the updated record);
@@ -987,7 +995,13 @@ let decode_browser_use_config value =
                           let* policy =
                             decode_browser_origin_policy_config policy
                           in
-                          go ((origin, policy) :: acc) rest
+                          (* BTreeMap: every sighting decodes,
+                             the last wins (round 84: both
+                             sightings were kept) *)
+                          go
+                            ((origin, policy)
+                            :: List.filter (fun (k, _) -> k <> origin) acc)
+                            rest
                     in
                     go [] entries
                 | v -> bc_invalid v "a map")
@@ -1119,7 +1133,7 @@ let browser_use_config_to_value (c : browser_use_config) =
             (List.map
                (fun (origin, policy) ->
                  (origin, browser_origin_policy_config_to_value policy))
-               origins))
+               (bc_sorted origins)))
         c.origins)
 
 let computer_use_config_to_value (c : computer_use_config) =
@@ -1127,7 +1141,7 @@ let computer_use_config_to_value (c : computer_use_config) =
     T.Table
       (List.map
          (fun (k, v) -> (k, T.String (allow_deny_to_string v)))
-         entries)
+         (bc_sorted entries))
   in
   T.Table
     (bc_encode_opt "default_app_access"
@@ -1190,7 +1204,7 @@ let browser_use_config_debug (c : browser_use_config) =
                 (fun (origin, policy) ->
                   T.rust_debug_string origin ^ ": "
                   ^ browser_origin_policy_config_debug policy)
-                origins)
+                (bc_sorted origins))
          ^ "}")
        c.origins)
 
@@ -1211,7 +1225,7 @@ let computer_use_config_debug (c : computer_use_config) =
         (List.map
            (fun (k, v) ->
              T.rust_debug_string k ^ ": " ^ allow_deny_debug v)
-           entries)
+           (bc_sorted entries))
     ^ "}"
   in
   Printf.sprintf

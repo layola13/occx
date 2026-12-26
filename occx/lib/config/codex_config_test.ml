@@ -26009,5 +26009,1259 @@ all "inv" (fun src -> err src = gateway_err)
             ( [ "profiles"; "work"; "tui"; "session_picker_view" ],
               "unknown variant `bogus`, expected `comfortable` or `dense`" ));
 
+  check "round84 browser use config exact pins"
+    (let tbl entries = T.Table entries in
+     let decode v = Ext.decode_browser_use_config v in
+     let policy a d u f =
+       {
+         Ext.access = a;
+         downloads = d;
+         uploads = u;
+         full_cdp_access = f;
+       }
+     in
+     let allow = Some Ext.Allow and deny = Some Ext.Deny in
+     (* empty / materialized empty sub-tables *)
+     decode (tbl []) = Ok Ext.default_browser_use_config
+     && decode
+          (tbl
+             [
+               ("default_origin_policy", tbl []);
+               ("origins", tbl []);
+             ])
+        = Ok
+            {
+              Ext.allow_history_access = None;
+              default_origin_policy =
+                Some Ext.default_browser_origin_policy_config;
+              origins = Some [];
+            }
+     (* full table, origins sorted, every policy field *)
+     && decode
+          (tbl
+             [
+               ( "origins",
+                 tbl
+                   [
+                     ("https://b.test", tbl [ ("access", T.String "deny") ]);
+                     ( "https://a.test",
+                       tbl
+                         [
+                           ("access", T.String "allow");
+                           ("downloads", T.String "deny");
+                           ("uploads", T.String "allow");
+                           ("full_cdp_access", T.String "deny");
+                         ] );
+                   ] );
+               ("allow_history_access", T.Boolean false);
+               ( "default_origin_policy",
+                 tbl
+                   [
+                     ("full_cdp_access", T.String "allow");
+                     ("uploads", T.String "deny");
+                     ("downloads", T.String "allow");
+                     ("access", T.String "deny");
+                   ] );
+             ])
+        = Ok
+            {
+              Ext.allow_history_access = Some false;
+              default_origin_policy = Some (policy deny allow deny allow);
+              origins =
+                Some
+                  [
+                    ("https://a.test", policy allow deny allow deny);
+                    ("https://b.test", policy deny None None None);
+                  ];
+            }
+     (* origins duplicate key: every sighting decodes, last wins *)
+     && decode
+          (tbl
+             [
+               ( "origins",
+                 tbl
+                   [
+                     ("https://a.test", tbl [ ("access", T.String "allow") ]);
+                     ("https://a.test", tbl [ ("access", T.String "deny") ]);
+                   ] );
+             ])
+        = Ok
+            {
+              Ext.default_browser_use_config with
+              origins = Some [ ("https://a.test", policy deny None None None) ];
+            }
+     && decode
+          (tbl
+             [
+               ( "origins",
+                 tbl
+                   [
+                     ("https://a.test", tbl [ ("access", T.String "bogus") ]);
+                     ("https://a.test", tbl [ ("access", T.String "deny") ]);
+                   ] );
+             ])
+        = Error "unknown variant `bogus`, expected `allow` or `deny`"
+     && decode
+          (tbl
+             [
+               ( "origins",
+                 tbl
+                   [
+                     ("https://a.test", tbl [ ("access", T.String "allow") ]);
+                     ("https://a.test", T.Integer 1L);
+                   ] );
+             ])
+        = Error
+            "invalid type: integer `1`, expected struct \
+             BrowserUseOriginPolicyConfigToml"
+     (* unknown keys ignored repeated / ill-typed at every level,
+        requirements-only spellings included *)
+     && decode
+          (tbl
+             [
+               ("allow_webmcp", T.Integer 1L);
+               ("allow_webmcp", T.String "x");
+               ( "default_origin_policy",
+                 tbl
+                   [
+                     ("auto_review", T.String "bogus");
+                     ("auto_review", T.Integer 1L);
+                     ("persistent_approval", T.String "x");
+                     ("access_approval_lifetime", T.Integer 1L);
+                   ] );
+               ( "origins",
+                 tbl
+                   [
+                     ( "https://a.test",
+                       tbl [ ("auto_review", T.Integer 1L) ] );
+                   ] );
+             ])
+        = Ok
+            {
+              Ext.default_browser_use_config with
+              default_origin_policy =
+                Some Ext.default_browser_origin_policy_config;
+              origins =
+                Some
+                  [
+                    ( "https://a.test",
+                      Ext.default_browser_origin_policy_config );
+                  ];
+            }
+     (* duplicated known fields before the second value,
+        ill-typed first sighting errors first *)
+     && decode
+          (tbl
+             [
+               ("allow_history_access", T.Boolean true);
+               ("allow_history_access", T.String "x");
+             ])
+        = Error "duplicate field `allow_history_access`"
+     && decode
+          (tbl
+             [
+               ("allow_history_access", T.String "x");
+               ("allow_history_access", T.Boolean true);
+             ])
+        = Error "invalid type: string \"x\", expected a boolean"
+     && decode
+          (tbl
+             [
+               ("default_origin_policy", tbl []);
+               ("default_origin_policy", T.Integer 1L);
+             ])
+        = Error "duplicate field `default_origin_policy`"
+     && decode (tbl [ ("origins", tbl []); ("origins", T.Integer 1L) ])
+        = Error "duplicate field `origins`"
+     && Ext.decode_browser_origin_policy_config
+          (tbl
+             [
+               ("downloads", T.String "allow");
+               ("downloads", T.Integer 1L);
+             ])
+        = Error "duplicate field `downloads`"
+     && Ext.decode_browser_origin_policy_config
+          (tbl
+             [
+               ("uploads", T.String "bogus");
+               ("uploads", T.String "allow");
+             ])
+        = Error "unknown variant `bogus`, expected `allow` or `deny`"
+     && Ext.decode_browser_origin_policy_config
+          (tbl
+             [
+               ("full_cdp_access", T.String "deny");
+               ("full_cdp_access", T.String "allow");
+             ])
+        = Error "duplicate field `full_cdp_access`"
+     (* shape wordings *)
+     && decode (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct BrowserUseConfigToml"
+     && decode (T.Array [])
+        = Error "invalid type: sequence, expected struct BrowserUseConfigToml"
+     && decode (tbl [ ("allow_history_access", T.Float 1.5) ])
+        = Error "invalid type: floating point `1.5`, expected a boolean"
+     && decode (tbl [ ("allow_history_access", T.Array []) ])
+        = Error "invalid type: sequence, expected a boolean"
+     && decode (tbl [ ("allow_history_access", tbl []) ])
+        = Error "invalid type: map, expected a boolean"
+     && decode (parse_exn "allow_history_access=1979-05-27\n")
+        = Error "invalid type: string \"1979-05-27\", expected a boolean"
+     && decode (tbl [ ("default_origin_policy", T.Array []) ])
+        = Error
+            "invalid type: sequence, expected struct \
+             BrowserUseOriginPolicyConfigToml"
+     && decode (tbl [ ("origins", T.Array []) ])
+        = Error "invalid type: sequence, expected a map"
+     && decode (tbl [ ("origins", T.Boolean true) ])
+        = Error "invalid type: boolean `true`, expected a map"
+     && Ext.decode_browser_origin_policy_config (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected struct \
+             BrowserUseOriginPolicyConfigToml"
+     && Ext.decode_browser_origin_policy_config
+          (tbl [ ("access", T.Float 1.5) ])
+        = Error
+            "invalid type: floating point `1.5`, expected enum \
+             AllowDenyRequirementToml"
+     && Ext.decode_browser_origin_policy_config
+          (tbl [ ("access", T.Array []) ])
+        = Error
+            "invalid type: sequence, expected enum AllowDenyRequirementToml"
+     && Ext.decode_browser_origin_policy_config
+          (tbl [ ("access", tbl []) ])
+        = Error "invalid type: map, expected enum AllowDenyRequirementToml"
+     && Ext.decode_browser_origin_policy_config
+          (parse_exn "access=1979-05-27\n")
+        = Error
+            "unknown variant `1979-05-27`, expected `allow` or `deny`"
+     && Ext.decode_browser_origin_policy_config
+          (tbl [ ("access", T.String "") ])
+        = Error "unknown variant ``, expected `allow` or `deny`"
+     (* document order across fields *)
+     && decode
+          (tbl
+             [
+               ("origins", T.Integer 1L);
+               ("allow_history_access", T.String "x");
+             ])
+        = Error "invalid type: integer `1`, expected a map"
+     (* encode: declaration order, None skipping, empty maps
+        materialize, hand-built origins sort (BTreeMap) *)
+     && Ext.browser_use_config_to_value
+          {
+            Ext.allow_history_access = Some true;
+            default_origin_policy = Some (policy allow None deny None);
+            origins =
+              Some
+                [
+                  ("https://b.test", policy deny None None None);
+                  ("https://a.test", policy allow None None None);
+                ];
+          }
+        = tbl
+            [
+              ("allow_history_access", T.Boolean true);
+              ( "default_origin_policy",
+                tbl
+                  [
+                    ("access", T.String "allow");
+                    ("uploads", T.String "deny");
+                  ] );
+              ( "origins",
+                tbl
+                  [
+                    ( "https://a.test",
+                      tbl [ ("access", T.String "allow") ] );
+                    ( "https://b.test",
+                      tbl [ ("access", T.String "deny") ] );
+                  ] );
+            ]
+     && Ext.browser_use_config_to_value
+          {
+            Ext.default_browser_use_config with
+            origins = Some [];
+            default_origin_policy =
+              Some Ext.default_browser_origin_policy_config;
+          }
+        = tbl [ ("default_origin_policy", tbl []); ("origins", tbl []) ]
+     && Ext.browser_use_config_to_value Ext.default_browser_use_config
+        = tbl []
+     (* Debug: derived, hand-built origins sort *)
+     && Ext.browser_use_config_debug
+          {
+            Ext.allow_history_access = None;
+            default_origin_policy = None;
+            origins =
+              Some
+                [
+                  ("https://b.test", policy deny None None None);
+                  ("https://a.test", policy allow None None None);
+                ];
+          }
+        = "BrowserUseConfigToml { allow_history_access: None, \
+           default_origin_policy: None, origins: \
+           Some({\"https://a.test\": BrowserUseOriginPolicyConfigToml { \
+           access: Some(Allow), downloads: None, uploads: None, \
+           full_cdp_access: None }, \"https://b.test\": \
+           BrowserUseOriginPolicyConfigToml { access: Some(Deny), \
+           downloads: None, uploads: None, full_cdp_access: None }}) }"
+     && Ext.browser_origin_policy_config_debug
+          Ext.default_browser_origin_policy_config
+        = "BrowserUseOriginPolicyConfigToml { access: None, downloads: \
+           None, uploads: None, full_cdp_access: None }"
+     (* decode/encode round-trip *)
+     && (match
+           decode
+             (parse_exn
+                "allow_history_access=true\n[origins.'https://a.test']\naccess='allow'\n")
+         with
+        | Ok c -> decode (Ext.browser_use_config_to_value c) = Ok c
+        | Error _ -> false));
+  check "round84 computer use config exact pins"
+    (let tbl entries = T.Table entries in
+     let decode v = Ext.decode_computer_use_config v in
+     let exe p q b a =
+       {
+         Ext.publisher_name = p;
+         product_name = q;
+         binary_name = b;
+         exe_access = a;
+       }
+     in
+     (* empty / materialized empty sub-tables and collections *)
+     decode (tbl []) = Ok Ext.default_computer_use_config
+     && decode
+          (tbl
+             [
+               ("macos", tbl [ ("bundle_ids", tbl []) ]);
+               ( "windows",
+                 tbl [ ("aumids", tbl []); ("exes", T.Array []) ] );
+             ])
+        = Ok
+            {
+              Ext.default_app_access = None;
+              macos = Some { Ext.bundle_ids = Some [] };
+              windows = Some { Ext.aumids = Some []; exes = Some [] };
+            }
+     (* full table; maps sorted, exe order kept *)
+     && decode
+          (tbl
+             [
+               ( "windows",
+                 tbl
+                   [
+                     ( "exes",
+                       T.Array
+                         [
+                           tbl
+                             [
+                               ("access", T.String "deny");
+                               ("product_name", T.String "q2");
+                               ("publisher_name", T.String "p2");
+                             ];
+                           tbl
+                             [
+                               ("publisher_name", T.String "p1");
+                               ("product_name", T.String "q1");
+                               ("binary_name", T.String "b1.exe");
+                               ("access", T.String "allow");
+                             ];
+                         ] );
+                     ( "aumids",
+                       tbl
+                         [
+                           ("z!App", T.String "allow");
+                           ("a!App", T.String "deny");
+                         ] );
+                   ] );
+               ( "macos",
+                 tbl
+                   [
+                     ( "bundle_ids",
+                       tbl
+                         [
+                           ("z.app", T.String "deny");
+                           ("a.app", T.String "allow");
+                         ] );
+                   ] );
+               ("default_app_access", T.String "allow");
+             ])
+        = Ok
+            {
+              Ext.default_app_access = Some Ext.Allow;
+              macos =
+                Some
+                  {
+                    Ext.bundle_ids =
+                      Some [ ("a.app", Ext.Allow); ("z.app", Ext.Deny) ];
+                  };
+              windows =
+                Some
+                  {
+                    Ext.aumids =
+                      Some [ ("a!App", Ext.Deny); ("z!App", Ext.Allow) ];
+                    exes =
+                      Some
+                        [
+                          exe "p2" "q2" None Ext.Deny;
+                          exe "p1" "q1" (Some "b1.exe") Ext.Allow;
+                        ];
+                  };
+            }
+     (* map duplicate keys: every sighting decodes, last wins *)
+     && decode
+          (tbl
+             [
+               ( "macos",
+                 tbl
+                   [
+                     ( "bundle_ids",
+                       tbl
+                         [
+                           ("a.app", T.String "allow");
+                           ("a.app", T.String "deny");
+                         ] );
+                   ] );
+             ])
+        = Ok
+            {
+              Ext.default_computer_use_config with
+              macos = Some { Ext.bundle_ids = Some [ ("a.app", Ext.Deny) ] };
+            }
+     && decode
+          (tbl
+             [
+               ( "windows",
+                 tbl
+                   [
+                     ( "aumids",
+                       tbl
+                         [
+                           ("a!App", T.String "bogus");
+                           ("a!App", T.String "deny");
+                         ] );
+                   ] );
+             ])
+        = Error "unknown variant `bogus`, expected `allow` or `deny`"
+     && decode
+          (tbl
+             [
+               ( "macos",
+                 tbl
+                   [
+                     ( "bundle_ids",
+                       tbl
+                         [
+                           ("a.app", T.String "allow");
+                           ("a.app", T.Integer 1L);
+                         ] );
+                   ] );
+             ])
+        = Error
+            "invalid type: integer `1`, expected enum \
+             AllowDenyRequirementToml"
+     (* exe string fields accept a datetime spelling *)
+     && Ext.decode_computer_use_windows_exe_config
+          (parse_exn
+             "publisher_name=1979-05-27\nproduct_name=1980-01-01\nbinary_name=1981-02-03\naccess='allow'\n")
+        = Ok (exe "1979-05-27" "1980-01-01" (Some "1981-02-03") Ext.Allow)
+     (* unknown keys ignored repeated / ill-typed at every level *)
+     && decode
+          (tbl
+             [
+               ("allow_locked_computer_use", T.String "x");
+               ("allow_locked_computer_use", T.Integer 1L);
+               ("allow_persistent_approval", T.String "x");
+               ("macos", tbl [ ("future", T.Integer 1L) ]);
+               ( "windows",
+                 tbl
+                   [
+                     ("future", T.Integer 1L);
+                     ( "exes",
+                       T.Array
+                         [
+                           tbl
+                             [
+                               ("publisher_name", T.String "p");
+                               ("product_name", T.String "q");
+                               ("access", T.String "allow");
+                               ("future", T.Integer 1L);
+                               ("future", T.String "x");
+                             ];
+                         ] );
+                   ] );
+             ])
+        = Ok
+            {
+              Ext.default_computer_use_config with
+              macos = Some { Ext.bundle_ids = None };
+              windows =
+                Some
+                  {
+                    Ext.aumids = None;
+                    exes = Some [ exe "p" "q" None Ext.Allow ];
+                  };
+            }
+     (* duplicated known fields before the second value *)
+     && decode
+          (tbl
+             [
+               ("default_app_access", T.String "allow");
+               ("default_app_access", T.Integer 1L);
+             ])
+        = Error "duplicate field `default_app_access`"
+     && decode
+          (tbl
+             [
+               ("default_app_access", T.String "bogus");
+               ("default_app_access", T.String "allow");
+             ])
+        = Error "unknown variant `bogus`, expected `allow` or `deny`"
+     && decode (tbl [ ("macos", tbl []); ("macos", T.Integer 1L) ])
+        = Error "duplicate field `macos`"
+     && decode (tbl [ ("windows", tbl []); ("windows", T.Integer 1L) ])
+        = Error "duplicate field `windows`"
+     && decode
+          (tbl
+             [
+               ( "macos",
+                 tbl [ ("bundle_ids", tbl []); ("bundle_ids", T.Integer 1L) ] );
+             ])
+        = Error "duplicate field `bundle_ids`"
+     && decode
+          (tbl
+             [
+               ( "windows",
+                 tbl [ ("aumids", tbl []); ("aumids", T.Integer 1L) ] );
+             ])
+        = Error "duplicate field `aumids`"
+     && decode
+          (tbl
+             [
+               ( "windows",
+                 tbl [ ("exes", T.Array []); ("exes", T.Integer 1L) ] );
+             ])
+        = Error "duplicate field `exes`"
+     && Ext.decode_computer_use_windows_exe_config
+          (tbl
+             [
+               ("product_name", T.String "q");
+               ("product_name", T.Integer 1L);
+             ])
+        = Error "duplicate field `product_name`"
+     && Ext.decode_computer_use_windows_exe_config
+          (tbl
+             [
+               ("binary_name", T.String "b");
+               ("binary_name", T.Integer 1L);
+             ])
+        = Error "duplicate field `binary_name`"
+     && Ext.decode_computer_use_windows_exe_config
+          (tbl [ ("access", T.String "allow"); ("access", T.Integer 1L) ])
+        = Error "duplicate field `access`"
+     (* missing required in declaration order; present errors win *)
+     && Ext.decode_computer_use_windows_exe_config (tbl [])
+        = Error "missing field `publisher_name`"
+     && Ext.decode_computer_use_windows_exe_config
+          (tbl [ ("access", T.String "allow") ])
+        = Error "missing field `publisher_name`"
+     && Ext.decode_computer_use_windows_exe_config
+          (tbl [ ("publisher_name", T.String "p") ])
+        = Error "missing field `product_name`"
+     && Ext.decode_computer_use_windows_exe_config
+          (tbl
+             [
+               ("publisher_name", T.String "p");
+               ("product_name", T.String "q");
+               ("binary_name", T.Integer 1L);
+             ])
+        = Error "invalid type: integer `1`, expected a string"
+     && Ext.decode_computer_use_windows_exe_config
+          (tbl [ ("publisher_name", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a string"
+     (* shape wordings *)
+     && decode (T.Array [])
+        = Error
+            "invalid type: sequence, expected struct ComputerUseConfigToml"
+     && decode (tbl [ ("macos", T.Array []) ])
+        = Error
+            "invalid type: sequence, expected struct \
+             ComputerUseMacosConfigToml"
+     && decode (tbl [ ("windows", T.String "x") ])
+        = Error
+            "invalid type: string \"x\", expected struct \
+             ComputerUseWindowsConfigToml"
+     && decode (tbl [ ("macos", tbl [ ("bundle_ids", T.Array []) ]) ])
+        = Error "invalid type: sequence, expected a map"
+     && decode (tbl [ ("windows", tbl [ ("aumids", T.Boolean true) ]) ])
+        = Error "invalid type: boolean `true`, expected a map"
+     && decode (tbl [ ("windows", tbl [ ("exes", tbl []) ]) ])
+        = Error "invalid type: map, expected a sequence"
+     && decode
+          (tbl [ ("windows", tbl [ ("exes", T.Array [ T.Integer 1L ]) ]) ])
+        = Error
+            "invalid type: integer `1`, expected struct \
+             ComputerUseWindowsExeConfigToml"
+     && decode (parse_exn "default_app_access=1979-05-27\n")
+        = Error
+            "unknown variant `1979-05-27`, expected `allow` or `deny`"
+     && Ext.decode_computer_use_windows_exe_config (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             ComputerUseWindowsExeConfigToml"
+     && Ext.decode_computer_use_windows_exe_config
+          (tbl
+             [
+               ("publisher_name", T.Array []);
+               ("product_name", T.String "q");
+               ("access", T.String "allow");
+             ])
+        = Error "invalid type: sequence, expected a string"
+     (* encode: declaration order, None skipping, hand-built
+        maps sort, empty collections materialize *)
+     && Ext.computer_use_config_to_value
+          {
+            Ext.default_app_access = Some Ext.Deny;
+            macos =
+              Some
+                {
+                  Ext.bundle_ids =
+                    Some [ ("z.app", Ext.Allow); ("a.app", Ext.Deny) ];
+                };
+            windows =
+              Some
+                {
+                  Ext.aumids =
+                    Some [ ("z!App", Ext.Deny); ("a!App", Ext.Allow) ];
+                  exes = Some [ exe "p" "q" None Ext.Allow ];
+                };
+          }
+        = tbl
+            [
+              ("default_app_access", T.String "deny");
+              ( "macos",
+                tbl
+                  [
+                    ( "bundle_ids",
+                      tbl
+                        [
+                          ("a.app", T.String "deny");
+                          ("z.app", T.String "allow");
+                        ] );
+                  ] );
+              ( "windows",
+                tbl
+                  [
+                    ( "aumids",
+                      tbl
+                        [
+                          ("a!App", T.String "allow");
+                          ("z!App", T.String "deny");
+                        ] );
+                    ( "exes",
+                      T.Array
+                        [
+                          tbl
+                            [
+                              ("publisher_name", T.String "p");
+                              ("product_name", T.String "q");
+                              ("access", T.String "allow");
+                            ];
+                        ] );
+                  ] );
+            ]
+     && Ext.computer_use_config_to_value
+          {
+            Ext.default_computer_use_config with
+            macos = Some { Ext.bundle_ids = Some [] };
+            windows = Some { Ext.aumids = Some []; exes = Some [] };
+          }
+        = tbl
+            [
+              ("macos", tbl [ ("bundle_ids", tbl []) ]);
+              ( "windows",
+                tbl [ ("aumids", tbl []); ("exes", T.Array []) ] );
+            ]
+     && Ext.computer_use_config_to_value Ext.default_computer_use_config
+        = tbl []
+     (* Debug: derived, hand-built maps sort *)
+     && Ext.computer_use_config_debug
+          {
+            Ext.default_app_access = None;
+            macos =
+              Some
+                {
+                  Ext.bundle_ids =
+                    Some [ ("z.app", Ext.Allow); ("a.app", Ext.Deny) ];
+                };
+            windows =
+              Some
+                {
+                  Ext.aumids =
+                    Some [ ("z!App", Ext.Deny); ("a!App", Ext.Allow) ];
+                  exes = Some [];
+                };
+          }
+        = "ComputerUseConfigToml { default_app_access: None, macos: \
+           Some(ComputerUseMacosConfigToml { bundle_ids: \
+           Some({\"a.app\": Deny, \"z.app\": Allow}) }), windows: \
+           Some(ComputerUseWindowsConfigToml { aumids: Some({\"a!App\": \
+           Allow, \"z!App\": Deny}), exes: Some([]) }) }"
+     && Ext.computer_use_windows_exe_config_debug
+          (exe "p" "q" (Some "b.exe") Ext.Deny)
+        = "ComputerUseWindowsExeConfigToml { publisher_name: \"p\", \
+           product_name: \"q\", binary_name: Some(\"b.exe\"), access: \
+           Deny }"
+     (* decode/encode round-trip *)
+     && (match
+           decode
+             (parse_exn
+                "default_app_access='deny'\n[[windows.exes]]\npublisher_name='p'\nproduct_name='q'\naccess='allow'\n")
+         with
+        | Ok c -> decode (Ext.computer_use_config_to_value c) = Ok c
+        | Error _ -> false));
+  check "round84 browser computer wiring extractor strictness"
+    (let tbl entries = T.Table entries in
+     let err entries =
+       match Ty.decode (tbl entries) with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let ok entries =
+       match Ty.decode (tbl entries) with Ok _ -> true | Error _ -> false
+     in
+     (* valid full cluster document, unknown keys ignored *)
+     ok
+       [
+         ( "browser_use",
+           tbl
+             [
+               ("allow_history_access", T.Boolean true);
+               ("allow_webmcp", T.Integer 1L);
+               ( "default_origin_policy",
+                 tbl [ ("access", T.String "deny") ] );
+               ( "origins",
+                 tbl
+                   [
+                     ( "https://a.test",
+                       tbl [ ("downloads", T.String "allow") ] );
+                   ] );
+             ] );
+         ( "computer_use",
+           tbl
+             [
+               ("default_app_access", T.String "deny");
+               ( "macos",
+                 tbl
+                   [
+                     ( "bundle_ids",
+                       tbl [ ("a.app", T.String "allow") ] );
+                   ] );
+               ( "windows",
+                 tbl
+                   [
+                     ( "exes",
+                       T.Array
+                         [
+                           tbl
+                             [
+                               ("publisher_name", T.String "p");
+                               ("product_name", T.String "q");
+                               ("access", T.String "allow");
+                             ]
+                         ] );
+                   ] );
+             ] );
+       ]
+     (* duplicated root fields before the second value;
+        ill-typed first sighting errors first *)
+     && err
+          [
+            ("browser_use", tbl []);
+            ("browser_use", T.Integer 1L);
+          ]
+        = Some ([], "duplicate field `browser_use`")
+     && err
+          [
+            ("browser_use", T.Integer 1L);
+            ("browser_use", tbl []);
+          ]
+        = Some
+            ( [ "browser_use" ],
+              "invalid type: integer `1`, expected struct \
+               BrowserUseConfigToml" )
+     && err
+          [
+            ("computer_use", tbl []);
+            ("computer_use", T.Integer 1L);
+          ]
+        = Some ([], "duplicate field `computer_use`")
+     && err
+          [
+            ( "computer_use",
+              tbl [ ("default_app_access", T.String "bogus") ] );
+            ("computer_use", tbl []);
+          ]
+        = Some
+            ( [ "computer_use"; "default_app_access" ],
+              "unknown variant `bogus`, expected `allow` or `deny`" )
+     (* per-field path + message pins *)
+     && err
+          [
+            ( "browser_use",
+              tbl [ ("allow_history_access", T.String "x") ] );
+          ]
+        = Some
+            ( [ "browser_use"; "allow_history_access" ],
+              "invalid type: string \"x\", expected a boolean" )
+     && err
+          [
+            ( "browser_use",
+              tbl
+                [
+                  ( "default_origin_policy",
+                    tbl [ ("access", T.String "bogus") ] );
+                ] );
+          ]
+        = Some
+            ( [ "browser_use"; "default_origin_policy"; "access" ],
+              "unknown variant `bogus`, expected `allow` or `deny`" )
+     && err [ ("browser_use", tbl [ ("origins", T.String "x") ]) ]
+        = Some
+            ( [ "browser_use"; "origins" ],
+              "invalid type: string \"x\", expected a map" )
+     && err
+          [
+            ( "browser_use",
+              tbl
+                [
+                  ( "origins",
+                    tbl [ ("https://a.test", T.String "allow") ] );
+                ] );
+          ]
+        = Some
+            ( [ "browser_use"; "origins"; "https://a.test" ],
+              "invalid type: string \"allow\", expected struct \
+               BrowserUseOriginPolicyConfigToml" )
+     && err
+          [
+            ( "browser_use",
+              tbl
+                [
+                  ( "origins",
+                    tbl
+                      [
+                        ( "https://a.test",
+                          tbl [ ("access", T.Integer 1L) ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "browser_use"; "origins"; "https://a.test"; "access" ],
+              "invalid type: integer `1`, expected enum \
+               AllowDenyRequirementToml" )
+     (* duplicated known fields inside, at the struct path *)
+     && err
+          [
+            ( "browser_use",
+              tbl
+                [
+                  ("allow_history_access", T.Boolean true);
+                  ("allow_history_access", T.String "x");
+                ] );
+          ]
+        = Some ([ "browser_use" ], "duplicate field `allow_history_access`")
+     && err
+          [
+            ( "computer_use",
+              tbl [ ("macos", tbl []); ("macos", T.Integer 1L) ] );
+          ]
+        = Some ([ "computer_use" ], "duplicate field `macos`")
+     && err
+          [
+            ( "computer_use",
+              tbl
+                [
+                  ( "windows",
+                    tbl
+                      [
+                        ( "exes",
+                          T.Array
+                            [
+                              tbl
+                                [
+                                  ("publisher_name", T.String "p");
+                                  ("publisher_name", T.Integer 1L);
+                                  ("product_name", T.String "q");
+                                  ("access", T.String "allow");
+                                ]
+                            ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "computer_use"; "windows"; "exes" ],
+              "duplicate field `publisher_name`" )
+     (* origins / bundle_ids duplicate sightings both checked *)
+     && err
+          [
+            ( "browser_use",
+              tbl
+                [
+                  ( "origins",
+                    tbl
+                      [
+                        ( "https://a.test",
+                          tbl [ ("access", T.String "bogus") ] );
+                        ( "https://a.test",
+                          tbl [ ("access", T.String "allow") ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "browser_use"; "origins"; "https://a.test"; "access" ],
+              "unknown variant `bogus`, expected `allow` or `deny`" )
+     && ok
+          [
+            ( "browser_use",
+              tbl
+                [
+                  ( "origins",
+                    tbl
+                      [
+                        ( "https://a.test",
+                          tbl [ ("access", T.String "allow") ] );
+                        ( "https://a.test",
+                          tbl [ ("access", T.String "deny") ] );
+                      ] );
+                ] );
+          ]
+     && err
+          [
+            ( "computer_use",
+              tbl
+                [
+                  ( "macos",
+                    tbl
+                      [
+                        ( "bundle_ids",
+                          tbl
+                            [
+                              ("a.app", T.String "allow");
+                              ("a.app", T.String "bogus");
+                            ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "computer_use"; "macos"; "bundle_ids"; "a.app" ],
+              "unknown variant `bogus`, expected `allow` or `deny`" )
+     && err
+          [
+            ( "computer_use",
+              tbl [ ("default_app_access", T.Integer 1L) ] );
+          ]
+        = Some
+            ( [ "computer_use"; "default_app_access" ],
+              "invalid type: integer `1`, expected enum \
+               AllowDenyRequirementToml" )
+     && err [ ("computer_use", tbl [ ("macos", T.String "x") ]) ]
+        = Some
+            ( [ "computer_use"; "macos" ],
+              "invalid type: string \"x\", expected struct \
+               ComputerUseMacosConfigToml" )
+     && err
+          [
+            ( "computer_use",
+              tbl
+                [
+                  ( "windows",
+                    tbl [ ("aumids", tbl [ ("a!App", T.Integer 1L) ]) ] );
+                ] );
+          ]
+        = Some
+            ( [ "computer_use"; "windows"; "aumids"; "a!App" ],
+              "invalid type: integer `1`, expected enum \
+               AllowDenyRequirementToml" )
+     && err
+          [
+            ( "computer_use",
+              tbl
+                [
+                  ( "windows",
+                    tbl
+                      [
+                        ( "exes",
+                          T.Array
+                            [
+                              tbl
+                                [
+                                  ("product_name", T.String "q");
+                                  ("access", T.String "allow");
+                                ]
+                            ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "computer_use"; "windows"; "exes" ],
+              "missing field `publisher_name`" )
+     && err
+          [
+            ( "computer_use",
+              tbl
+                [
+                  ( "windows",
+                    tbl
+                      [
+                        ( "exes",
+                          T.Array
+                            [
+                              tbl
+                                [
+                                  ("publisher_name", T.Integer 1L);
+                                ]
+                            ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "computer_use"; "windows"; "exes"; "publisher_name" ],
+              "invalid type: integer `1`, expected a string" )
+     (* exe datetime strings load through the wiring too *)
+     && ok
+          [
+            ( "computer_use",
+              tbl
+                [
+                  ( "windows",
+                    tbl
+                      [
+                        ( "exes",
+                          T.Array
+                            [
+                              tbl
+                                [
+                                  ( "publisher_name",
+                                    T.Datetime ("1979-05-27", T.Local_date) );
+                                  ("product_name", T.String "q");
+                                  ("access", T.String "allow");
+                                ]
+                            ] );
+                      ] );
+                ] );
+          ]
+     (* requirements twins: datetime arms + sorted Debug *)
+     && Bcr.decode_access_approval_lifetime
+          (T.Datetime ("1979-05-27", T.Local_date))
+        = Error
+            "unknown variant `1979-05-27`, expected `turn` or `thread`"
+     && Bcr.decode_access_approval_lifetime (T.String "turn")
+        = Ok Bcr.Turn
+     && Bcr.decode_access_approval_lifetime (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected enum \
+             BrowserUseAccessApprovalLifetimeToml"
+     && Bcr.decode_request_header
+          (parse_exn "name=1979-05-27\nvalue=1980-01-01\n")
+        = Ok { Bcr.name = "1979-05-27"; value = "1980-01-01" }
+     && Bcr.decode_computer_use_windows_exe_requirement
+          (parse_exn
+             "publisher_name=1979-05-27\nproduct_name='q'\naccess='deny'\n")
+        = Ok
+            {
+              Bcr.publisher_name = "1979-05-27";
+              product_name = "q";
+              binary_name = None;
+              exe_access = Bcr.Deny;
+            }
+     && Bcr.debug_browser_use_requirements
+          {
+            Bcr.default_browser_use_requirements with
+            origins =
+              Some
+                [
+                  ( "https://b.test",
+                    Bcr.default_browser_origin_policy_requirements );
+                  ( "https://a.test",
+                    Bcr.default_browser_origin_policy_requirements );
+                ];
+          }
+        = "BrowserUseRequirementsToml { extension: None, allow_webmcp: \
+           None, bypass_network_sandbox_policy: None, \
+           allow_history_access: None, disable_auto_review: None, \
+           allow_global_persistent_approval: None, \
+           default_origin_policy: None, origins: \
+           Some({\"https://a.test\": BrowserUseOriginPolicyToml { \
+           access: None, downloads: None, uploads: None, \
+           full_cdp_access: None, auto_review: None, \
+           persistent_approval: None, access_approval_lifetime: None \
+           }, \"https://b.test\": BrowserUseOriginPolicyToml { access: \
+           None, downloads: None, uploads: None, full_cdp_access: \
+           None, auto_review: None, persistent_approval: None, \
+           access_approval_lifetime: None }}) }"
+     && Bcr.debug_computer_use_requirements
+          {
+            Bcr.default_computer_use_requirements with
+            macos =
+              Some
+                {
+                  Bcr.bundle_ids =
+                    Some [ ("z.app", Bcr.Allow); ("a.app", Bcr.Deny) ];
+                };
+          }
+        = "ComputerUseRequirementsToml { allow_locked_computer_use: \
+           None, allow_persistent_approval: None, default_app_access: \
+           None, macos: Some(ComputerUseMacosRequirementsToml { \
+           bundle_ids: Some({\"a.app\": Deny, \"z.app\": Allow}) }), \
+           windows: None }");
+  check "round84 browser computer scalar matrix"
+    (let tbl entries = T.Table entries in
+     (* every policy field x every non-string shape *)
+     List.for_all
+       (fun field ->
+         List.for_all
+           (fun (value, wording) ->
+             Ext.decode_browser_origin_policy_config (tbl [ (field, value) ])
+             = Error wording)
+           [
+             ( T.Integer 2L,
+               "invalid type: integer `2`, expected enum \
+                AllowDenyRequirementToml" );
+             ( T.Boolean false,
+               "invalid type: boolean `false`, expected enum \
+                AllowDenyRequirementToml" );
+             ( T.Float 2.5,
+               "invalid type: floating point `2.5`, expected enum \
+                AllowDenyRequirementToml" );
+             ( T.Array [],
+               "invalid type: sequence, expected enum \
+                AllowDenyRequirementToml" );
+             ( tbl [],
+               "invalid type: map, expected enum AllowDenyRequirementToml" );
+           ])
+       [ "access"; "downloads"; "uploads"; "full_cdp_access" ]
+     (* every policy field decodes both variants *)
+     && List.for_all
+          (fun field ->
+            match
+              ( Ext.decode_browser_origin_policy_config
+                  (tbl [ (field, T.String "allow") ]),
+                Ext.decode_browser_origin_policy_config
+                  (tbl [ (field, T.String "deny") ]) )
+            with
+            | Ok a, Ok d -> a <> d
+            | _ -> false)
+          [ "access"; "downloads"; "uploads"; "full_cdp_access" ]
+     (* exe string fields x shapes, access shapes *)
+     && List.for_all
+          (fun field ->
+            List.for_all
+              (fun (value, wording) ->
+                Ext.decode_computer_use_windows_exe_config
+                  (tbl
+                     [
+                       ("publisher_name", T.String "p");
+                       ("product_name", T.String "q");
+                       ("access", T.String "allow");
+                       (field, value);
+                     ])
+                = Error wording)
+              [
+                (T.Integer 2L, "invalid type: integer `2`, expected a string");
+                ( T.Boolean true,
+                  "invalid type: boolean `true`, expected a string" );
+                ( T.Float 2.5,
+                  "invalid type: floating point `2.5`, expected a string" );
+                (T.Array [], "invalid type: sequence, expected a string");
+                (tbl [], "invalid type: map, expected a string");
+              ])
+          [ "binary_name" ]
+     && List.for_all
+          (fun (value, wording) ->
+            Ext.decode_computer_use_windows_exe_config
+              (tbl
+                 [
+                   ("publisher_name", value);
+                   ("product_name", T.String "q");
+                   ("access", T.String "allow");
+                 ])
+            = Error wording
+            && Ext.decode_computer_use_windows_exe_config
+                 (tbl
+                    [
+                      ("publisher_name", T.String "p");
+                      ("product_name", value);
+                      ("access", T.String "allow");
+                    ])
+               = Error wording)
+          [
+            (T.Integer 2L, "invalid type: integer `2`, expected a string");
+            (T.Boolean true, "invalid type: boolean `true`, expected a string");
+            ( T.Float 2.5,
+              "invalid type: floating point `2.5`, expected a string" );
+            (T.Array [], "invalid type: sequence, expected a string");
+            (tbl [], "invalid type: map, expected a string");
+          ]
+     (* top-level shapes for both structs *)
+     && List.for_all
+          (fun (value, wording) ->
+            Ext.decode_browser_use_config value
+            = Error (wording ^ "struct BrowserUseConfigToml")
+            && Ext.decode_computer_use_config value
+               = Error (wording ^ "struct ComputerUseConfigToml"))
+          [
+            (T.String "x", "invalid type: string \"x\", expected ");
+            (T.Integer 2L, "invalid type: integer `2`, expected ");
+            (T.Boolean true, "invalid type: boolean `true`, expected ");
+            (T.Float 2.5, "invalid type: floating point `2.5`, expected ");
+            (T.Array [], "invalid type: sequence, expected ");
+            ( T.Datetime ("1979-05-27", T.Local_date),
+              "invalid type: string \"1979-05-27\", expected " );
+          ]
+     (* allow/deny encode + debug spellings *)
+     && Ext.allow_deny_to_string Ext.Allow = "allow"
+     && Ext.allow_deny_to_string Ext.Deny = "deny"
+     && Ext.allow_deny_debug Ext.Allow = "Allow"
+     && Ext.allow_deny_debug Ext.Deny = "Deny"
+     && Ext.bc_allow_deny (T.String "allow") = Ok Ext.Allow
+     && Ext.bc_allow_deny (T.String "deny") = Ok Ext.Deny
+     && Ext.bc_allow_deny (T.String "Allow")
+        = Error "unknown variant `Allow`, expected `allow` or `deny`"
+     && Ext.bc_string (T.Datetime ("1979-05-27", T.Local_date))
+        = Ok "1979-05-27"
+     && Ext.bc_string (T.Integer 1L)
+        = Error "invalid type: integer `1`, expected a string"
+     (* wiring: root shapes + duplicate-after-unknown *)
+     && (match Ty.decode (tbl [ ("browser_use", T.Array []) ]) with
+        | Error e ->
+            e.Ty.path = [ "browser_use" ]
+            && e.Ty.message
+               = "invalid type: sequence, expected struct \
+                  BrowserUseConfigToml"
+        | Ok _ -> false)
+     && (match Ty.decode (tbl [ ("computer_use", T.String "x") ]) with
+        | Error e ->
+            e.Ty.path = [ "computer_use" ]
+            && e.Ty.message
+               = "invalid type: string \"x\", expected struct \
+                  ComputerUseConfigToml"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (tbl
+                [
+                  ("future", T.Integer 1L);
+                  ("browser_use", tbl []);
+                  ("future", T.Integer 2L);
+                  ("browser_use", tbl []);
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [] && e.Ty.message = "duplicate field `browser_use`"
+        | Ok _ -> false));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
