@@ -175,6 +175,7 @@
   codex_appserver_unit_thread_list_cursor_value_semantics
   codex_appserver_unit_duplicate_key_value_semantics
   codex_appserver_unit_number_buffering_value_semantics
+  codex_appserver_unit_envelope_fallthrough_value_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

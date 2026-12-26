@@ -15,7 +15,9 @@
    JSON number string parses as that number, while any
    other private-key object fails the parse, matching
    serde_json arbitrary_precision Value decoding
-   (unit round 18). *)
+   (unit round 18).  Raw input must be valid UTF-8
+   (upstream stdin lines() yields String, so invalid
+   bytes never reach serde_json; unit round 19). *)
 
 type t =
   | Null
@@ -129,6 +131,65 @@ let add_utf8 buf cp =
     Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
     Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
   end
+
+(* Strict UTF-8 validity (unit round 19): rejects
+   overlong forms, UTF-8-encoded surrogates, code
+   points above U+10FFFF, truncated sequences and
+   lone continuation bytes. *)
+(* RFC 3629 / Unicode scalar validity: rejects overlong
+   forms, UTF-8-encoded surrogates, code points above
+   U+10FFFF, truncated sequences and lone continuation
+   bytes -- the set Rust String / serde_json accept. *)
+let valid_utf8 text =
+  let len = String.length text in
+  let byte i = Char.code text.[i] in
+  let continuation i = i < len && byte i land 0xC0 = 0x80 in
+  let rec go i =
+    if i >= len then true
+    else
+      let b = byte i in
+      if b < 0x80 then go (i + 1)
+      else if b >= 0xC2 && b <= 0xDF then
+        continuation (i + 1) && go (i + 2)
+      else if b = 0xE0 then
+        i + 1 < len
+        && byte (i + 1) >= 0xA0
+        && byte (i + 1) <= 0xBF
+        && continuation (i + 2)
+        && go (i + 3)
+      else if b >= 0xE1 && b <= 0xEC then
+        continuation (i + 1) && continuation (i + 2) && go (i + 3)
+      else if b = 0xED then
+        (* exclude surrogates U+D800..U+DFFF *)
+        i + 1 < len
+        && byte (i + 1) >= 0x80
+        && byte (i + 1) <= 0x9F
+        && continuation (i + 2)
+        && go (i + 3)
+      else if b >= 0xEE && b <= 0xEF then
+        continuation (i + 1) && continuation (i + 2) && go (i + 3)
+      else if b = 0xF0 then
+        i + 1 < len
+        && byte (i + 1) >= 0x90
+        && byte (i + 1) <= 0xBF
+        && continuation (i + 2)
+        && continuation (i + 3)
+        && go (i + 4)
+      else if b >= 0xF1 && b <= 0xF3 then
+        continuation (i + 1)
+        && continuation (i + 2)
+        && continuation (i + 3)
+        && go (i + 4)
+      else if b = 0xF4 then
+        i + 1 < len
+        && byte (i + 1) >= 0x80
+        && byte (i + 1) <= 0x8F
+        && continuation (i + 2)
+        && continuation (i + 3)
+        && go (i + 4)
+      else false
+  in
+  go 0
 
 let parse text : (t, error) result =
   let len = String.length text in
@@ -390,6 +451,7 @@ let parse text : (t, error) result =
     | Some c -> fail (Printf.sprintf "unexpected character `%c`" c)
   in
   try
+    if not (valid_utf8 text) then fail "invalid utf-8";
     let value = parse_value 0 in
     skip_ws ();
     if !pos <> len then fail "trailing characters";

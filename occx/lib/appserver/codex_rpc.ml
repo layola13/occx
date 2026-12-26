@@ -118,55 +118,59 @@ let message_to_json = function
       J.Object
         [ ("error", error_to_json error); ("id", request_id_to_json id) ]
 
-(* Untagged decode in upstream variant order: a value with id+method
-   is a Request, method alone a Notification, id+result a Response,
-   id+error an Error.  Returns None when serde would fail every
+(* Untagged decode in upstream variant order (unit
+   round 19): Request, Notification, Response, Error,
+   first variant whose required fields decode wins.
+   A malformed trace or an id that is neither string
+   nor i64 fails only the Request variant, so a
+   string-method line falls through to the log-only
+   Notification (no execution, no response); a
+   non-string method can still decode as Response or
+   Error.  Returns None when serde would fail every
    variant; the transport then drops the line
    (parse_incoming_message logs "Failed to deserialize
    JSONRPCMessage: {err}" and returns None). *)
+module EF = Codex_appserver_unit_envelope_fallthrough_value_semantics
+
 let message_of_json json =
-  match json with
-  | J.Object _ -> (
-      let id =
-        match J.find "id" json with
-        | Some v -> request_id_of_json v
-        | None -> None
-      in
-      let method_ = J.string_field "method" json in
-      match (id, method_) with
-      | Some id, Some method_ ->
-          Some
-            (Request
-               {
-                 id;
-                 method_;
-                 params = J.find "params" json;
-                 trace = J.find "trace" json;
-               })
-      | None, Some method_ ->
-          Some (Notification { method_; params = J.find "params" json })
-      | Some id, None -> (
-          match J.find "result" json with
-          | Some result -> Some (Response { id; result })
-          | None -> (
-              match J.find "error" json with
-              | Some (J.Object _ as e) -> (
-                  match (J.find "code" e, J.string_field "message" e) with
-                  | Some (J.Number code), Some message -> (
-                      try
-                        Some
-                          (Error_message
-                             {
-                               id;
-                               error =
-                                 {
-                                   code = int_of_string code;
-                                   message;
-                                   data = J.find "data" e;
-                                 };
-                             })
-                      with _ -> None)
-                  | _ -> None)
-              | _ -> None))
-      | None, None -> None)
+  let id =
+    match J.find "id" json with
+    | Some v -> request_id_of_json v
+    | None -> None
+  in
+  match (EF.classify_envelope json, id, J.string_field "method" json) with
+  | EF.Request, Some id, Some method_ ->
+      Some
+        (Request
+           {
+             id;
+             method_;
+             params = J.find "params" json;
+             trace = J.find "trace" json;
+           })
+  | EF.Notification, _, Some method_ ->
+      Some (Notification { method_; params = J.find "params" json })
+  | EF.Response, Some id, _ -> (
+      match J.find "result" json with
+      | Some result -> Some (Response { id; result })
+      | None -> None)
+  | EF.Error_message, Some id, _ -> (
+      match J.find "error" json with
+      | Some (J.Object _ as e) -> (
+          match (J.find "code" e, J.string_field "message" e) with
+          | Some (J.Number code), Some message ->
+              let code =
+                try int_of_string code
+                with _ ->
+                  (* i64 code outside OCaml int range:
+                     clamp (implementation detail) *)
+                  if String.length code > 0 && code.[0] = '-' then
+                    min_int
+                  else max_int
+              in
+              Some
+                (Error_message
+                   { id; error = { code; message; data = J.find "data" e } })
+          | _ -> None)
+      | _ -> None)
   | _ -> None

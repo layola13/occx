@@ -9826,3 +9826,65 @@ one unrelated sigterm check flaked once and passed on rerun);
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut18-appserver;
   baseline and frozen runs each showed only the known
   update-loop socket flake / the 5 frozen failures).
+
+## Unit-test transcription round 19 (envelope fall-through + utf8 arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host (cfg(windows) mod windows /
+  prepare-install windows module, cfg(windows) and
+  cfg(target_os = "windows") test arms, one
+  cfg(target_os = "macos") arm).  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  app-server-protocol/src/rpc.rs (untagged JSONRPCMessage
+  Request/Notification/Response/Error in declaration
+  order, RequestId String|i64, trace Option<W3cTraceContext>,
+  unknown envelope fields ignored), protocol/src/protocol.rs
+  (W3cTraceContext traceparent/tracestate Option<String>
+  default), app-server-transport transport/mod.rs
+  (parse_incoming_message drops a line failing every
+  variant; process_notification is log-only) and
+  transport/stdio.rs (stdin lines() yields String, invalid
+  UTF-8 never reaches serde_json) into
+  `codex_appserver_unit_envelope_fallthrough_value_semantics.ml`.
+  Lion four-class: pure semantic = classify/trace/id/error/
+  utf8 decisions; mock IO = in-process dispatch probes
+  (fs/writeFile, command/exec, config/value/write side
+  effects after a fall-through, thread/list response
+  presence, initialized arms, multibyte config
+  persistence); blocked = live backends behind those arms,
+  the stdio reader breaking the connection on an
+  invalid-UTF-8 line (here the line drops, connection
+  survives), the private-number object as a literal id
+  and the 14 native census arms; implementation detail =
+  duplicate envelope fields collapse last-wins (round 17
+  registered) and an i64 error code outside OCaml int
+  range clamps.  ococ overlap: lib/json.ml accessor shape
+  only, registered.
+- Frozen first: 10 new checks, 7 passed pre-fix (blocked
+  registry, pure arms, valid-trace, invalid-id,
+  non-string-method and parse-drop pins), 3 production
+  failures clustered fail-open: a malformed trace was
+  ignored and the request executed and answered where
+  upstream falls through to the log-only Notification
+  (fs/writeFile wrote, command/exec ran, initialized
+  errored), and invalid UTF-8 bytes in string values/keys
+  were accepted and persisted where upstream never
+  delivers the line; the persistence probe also exposed
+  TOML string rendering via OCaml %S (non-ASCII/control
+  bytes as octal escapes, invalid TOML, value lost on
+  next load).  Fixed fail-closed: message_of_json now
+  decodes by the transcribed untagged classify decision,
+  the JSON parser rejects invalid UTF-8 before decode,
+  and TOML basic strings render UTF-8 verbatim with TOML
+  escapes only.  Remaining: stdio break-on-invalid-UTF-8
+  and literal private-number id stay registered behind
+  these decisions.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1785 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver-ut19;
+  frozen run showed only the 3 frozen failures).

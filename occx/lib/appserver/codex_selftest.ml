@@ -40245,6 +40245,273 @@ for line in sys.stdin:
      && not (any_nb "num18_deep" [ config_nb_after ])
      && deep_exec = []);
 
+
+  (* unit round 19: envelope untagged fall-through +
+     raw string byte arms (malformed trace / invalid id
+     decode as log-only Notification, non-string method
+     can still be Response/Error, invalid UTF-8 drops). *)
+  let module EF =
+    Codex_appserver.Codex_appserver_unit_envelope_fallthrough_value_semantics
+  in
+  check
+    "unit envelope-fallthrough blocked registry unchanged 14 = 13 windows + 1 macos"
+    (EF.blocked_count = 14 && EF.blocked_windows_count = 13
+     && EF.blocked_macos_count = 1
+     && EF.blocked_converted_this_round = 0
+     && List.length EF.transcribed_modules = 4);
+  check "unit envelope-fallthrough classify pure arms"
+    (EF.classify_envelope
+       (parse_exn {|{"id":1,"method":"thread/list"}|})
+     = EF.Request
+     && EF.classify_envelope
+          (parse_exn
+             {|{"id":1,"method":"thread/list","trace":{"traceparent":"00-abc"}}|})
+        = EF.Request
+     && EF.classify_envelope
+          (parse_exn {|{"id":1,"method":"thread/list","trace":null}|})
+        = EF.Request
+     && EF.classify_envelope
+          (parse_exn
+             {|{"id":1,"method":"thread/list","trace":{"extra":[1]}}|})
+        = EF.Request
+     && EF.classify_envelope
+          (parse_exn {|{"id":1,"method":"thread/list","trace":123}|})
+        = EF.Notification
+     && EF.classify_envelope
+          (parse_exn
+             {|{"id":1,"method":"thread/list","trace":{"traceparent":123}}|})
+        = EF.Notification
+     && EF.classify_envelope
+          (parse_exn
+             {|{"id":1,"method":"thread/list","trace":{"tracestate":true}}|})
+        = EF.Notification
+     && EF.classify_envelope
+          (parse_exn {|{"id":true,"method":"thread/list"}|})
+        = EF.Notification
+     && EF.classify_envelope
+          (parse_exn {|{"id":null,"method":"thread/list"}|})
+        = EF.Notification
+     && EF.classify_envelope
+          (parse_exn {|{"id":1.0,"method":"thread/list"}|})
+        = EF.Notification
+     && EF.classify_envelope
+          (parse_exn {|{"id":9223372036854775808,"method":"thread/list"}|})
+        = EF.Notification
+     && EF.classify_envelope
+          (parse_exn {|{"id":9223372036854775807,"method":"thread/list"}|})
+        = EF.Request
+     && EF.classify_envelope
+          (parse_exn {|{"id":-9223372036854775808,"method":"thread/list"}|})
+        = EF.Request
+     && EF.classify_envelope
+          (parse_exn {|{"id":"abc","method":"thread/list","jsonrpc":"2.0"}|})
+        = EF.Request
+     && EF.classify_envelope (parse_exn {|{"method":"initialized"}|})
+        = EF.Notification
+     && EF.classify_envelope
+          (parse_exn {|{"id":1,"method":123,"result":null}|})
+        = EF.Response
+     && EF.classify_envelope
+          (parse_exn
+             {|{"id":1,"method":123,"error":{"code":-1,"message":"m"}}|})
+        = EF.Error_message
+     && EF.classify_envelope
+          (parse_exn
+             {|{"id":1,"result":{},"error":{"code":"x","message":2}}|})
+        = EF.Response
+     && EF.classify_envelope
+          (parse_exn {|{"id":1,"error":{"code":1.0,"message":"m"}}|})
+        = EF.Dropped
+     && EF.classify_envelope
+          (parse_exn {|{"id":1,"error":{"code":1}}|})
+        = EF.Dropped
+     && EF.classify_envelope (parse_exn {|{"id":1,"method":123}|})
+        = EF.Dropped
+     && EF.classify_envelope
+          (parse_exn {|{"id":18446744073709551615,"result":{}}|})
+        = EF.Dropped
+     && EF.classify_envelope (parse_exn {|[]|}) = EF.Dropped
+     && EF.classify_envelope (parse_exn {|"thread/list"|}) = EF.Dropped);
+  check "unit envelope-fallthrough utf8 pure arms"
+    (EF.valid_utf8 "plain ascii"
+     && EF.valid_utf8 "caf\xc3\xa9"
+     && EF.valid_utf8 "\xe4\xb8\xad\xe6\x96\x87"
+     && EF.valid_utf8 "\xf0\x9f\xa6\xa1"
+     && EF.valid_utf8 "\xef\xbb\xbf"
+     && not (EF.valid_utf8 "\xff")
+     && not (EF.valid_utf8 "\x80")
+     && not (EF.valid_utf8 "\xc0\x80")
+     && not (EF.valid_utf8 "\xc1\xbf")
+     && not (EF.valid_utf8 "\xe0\x80\x80")
+     && not (EF.valid_utf8 "\xed\xa0\x80")
+     && not (EF.valid_utf8 "\xed\xbf\xbf")
+     && not (EF.valid_utf8 "\xf4\x90\x80\x80")
+     && not (EF.valid_utf8 "\xf5\x80\x80\x80")
+     && not (EF.valid_utf8 "\xe4\xb8")
+     && not (EF.valid_utf8 "ok\xc3"));
+  let home_ef = Filename.concat test_home "env19-home" in
+  (try Unix.mkdir home_ef 0o755 with Unix.Unix_error _ -> ());
+  let session_ef =
+    S.create_session { test_config with codex_home = home_ef }
+  in
+  ignore
+    (feed session_ef
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-ef","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session_ef {|{"method":"initialized"}|});
+  let any_ef needle lines =
+    List.exists
+      (fun line ->
+        let lh = String.length line and ln = String.length needle in
+        let rec go i =
+          i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+        in
+        ln = 0 || go 0)
+      lines
+  in
+  (* transport drop arm: unparseable / undecodable line
+     produces no response at all *)
+  let feed_ef line =
+    match J.parse line with
+    | Error _ -> []
+    | Ok json -> (
+        match R.message_of_json json with
+        | None -> []
+        | Some message ->
+            (S.handle_message session_ef message).S.messages
+            |> List.map (fun m -> J.to_string (R.message_to_json m)))
+  in
+  let file_ef = Filename.concat home_ef "env19.txt" in
+  let bad_trace_write =
+    feed_ef
+      (Printf.sprintf
+         {|{"id":7,"method":"fs/writeFile","params":{"path":%S,"dataBase64":"aGVsbG8="},"trace":{"traceparent":123}}|}
+         file_ef)
+  in
+  let bad_trace_exec =
+    feed_ef
+      {|{"id":7,"method":"command/exec","params":{"command":["/bin/echo","env19-noexec"]},"trace":"x"}|}
+  in
+  let bad_trace_list =
+    feed_ef
+      {|{"id":7,"method":"thread/list","params":{},"trace":{"tracestate":[1]}}|}
+  in
+  check
+    "negative probe malformed trace falls to notification, executes and answers nothing"
+    (bad_trace_write = [] && bad_trace_exec = [] && bad_trace_list = []
+     && not (Sys.file_exists file_ef));
+  let good_trace_write =
+    feed_ef
+      (Printf.sprintf
+         {|{"id":7,"method":"fs/writeFile","params":{"path":%S,"dataBase64":"aGVsbG8="},"trace":{"traceparent":"00-abc-def-01","tracestate":null,"extra":1}}|}
+         file_ef)
+  in
+  check "valid trace arms stay request and execute"
+    (good_trace_write <> []
+     && not (any_ef {|"error"|} good_trace_write)
+     && Sys.file_exists file_ef
+     && any_ef {|"data":|}
+          (feed_ef
+             {|{"id":7,"method":"thread/list","params":{},"trace":null}|})
+     && any_ef {|"data":|}
+          (feed_ef
+             {|{"id":7,"method":"thread/list","params":{},"trace":{}}|}));
+  let file_ef2 = Filename.concat home_ef "env19-b.txt" in
+  let invalid_id_write =
+    feed_ef
+      (Printf.sprintf
+         {|{"id":9223372036854775808,"method":"fs/writeFile","params":{"path":%S,"dataBase64":"aGVsbG8="}}|}
+         file_ef2)
+  in
+  check
+    "negative probe invalid id falls to notification, boundary and string ids answer"
+    (invalid_id_write = []
+     && not (Sys.file_exists file_ef2)
+     && feed_ef {|{"id":1.0,"method":"thread/list","params":{}}|} = []
+     && feed_ef {|{"id":null,"method":"thread/list","params":{}}|} = []
+     && feed_ef {|{"id":[1],"method":"thread/list","params":{}}|} = []
+     && any_ef {|"id":9223372036854775807|}
+          (feed_ef
+             {|{"id":9223372036854775807,"method":"thread/list","params":{}}|})
+     && any_ef {|"id":-9223372036854775808|}
+          (feed_ef
+             {|{"id":-9223372036854775808,"method":"thread/list","params":{}}|})
+     && any_ef {|"id":"env19-id"|}
+          (feed_ef
+             {|{"id":"env19-id","method":"thread/list","params":{}}|}));
+  check
+    "negative probe non-string method response/error arms consume, malformed drops"
+    (feed_ef {|{"id":7,"method":123,"result":{"ok":true}}|} = []
+     && feed_ef
+          {|{"id":7,"method":123,"error":{"code":-1,"message":"m"}}|}
+        = []
+     && feed_ef {|{"id":7,"method":123}|} = []
+     && feed_ef {|{"id":7,"error":{"code":"x","message":"m"}}|} = []
+     && feed_ef {|{"id":7,"error":{"code":1}}|} = []
+     && feed_ef {|{"id":18446744073709551615,"result":{}}|} = []);
+  let cfg_ef value =
+    feed_ef
+      (Printf.sprintf
+         {|{"id":7,"method":"config/value/write","params":{"keyPath":"env19_key","value":%s,"mergeStrategy":"replace"}}|}
+         value)
+  in
+  let read_ef path =
+    match open_in_bin path with
+    | exception Sys_error _ -> ""
+    | ic ->
+        let text = really_input_string ic (in_channel_length ic) in
+        close_in ic;
+        text
+  in
+  let bad_utf8_cfg = cfg_ef "\"bad\xffvalue\"" in
+  let bad_utf8_key =
+    feed_ef
+      "{\"id\":7,\"method\":\"thread/list\",\"params\":{\"\xff\":1}}"
+  in
+  let bad_utf8_overlong = cfg_ef "\"\xc0\x80\"" in
+  let bad_utf8_surrogate = cfg_ef "\"\xed\xa0\x80\"" in
+  let config_before_ef =
+    read_ef (Filename.concat home_ef "config.toml")
+  in
+  let good_utf8_cfg = cfg_ef "\"caf\xc3\xa9-\xf0\x9f\xa6\xa1\"" in
+  let good_escape_cfg =
+    feed_ef
+      {|{"id":7,"method":"config/value/write","params":{"keyPath":"env19_esc","value":"\ud83e\udda1","mergeStrategy":"replace"}}|}
+  in
+  let config_ef = read_ef (Filename.concat home_ef "config.toml") in
+  check
+    "negative probe invalid utf8 drops with no persistence, multibyte persists"
+    (bad_utf8_cfg = [] && bad_utf8_key = [] && bad_utf8_overlong = []
+     && bad_utf8_surrogate = []
+     && not (any_ef "env19_key" [ config_before_ef ])
+     && good_utf8_cfg <> []
+     && not (any_ef {|"error"|} good_utf8_cfg)
+     && good_escape_cfg <> []
+     && any_ef "caf\xc3\xa9-\xf0\x9f\xa6\xa1" [ config_ef ]
+     && any_ef "\xf0\x9f\xa6\xa1" [ config_ef ]);
+  check
+    "negative probe bom lone-surrogate control invalid-escape trailing arms drop"
+    (feed_ef "\xef\xbb\xbf{\"id\":7,\"method\":\"thread/list\"}" = []
+     && feed_ef
+          {|{"id":7,"method":"thread/list","params":{"searchTerm":"\ud800"}}|}
+        = []
+     && feed_ef
+          {|{"id":7,"method":"thread/list","params":{"searchTerm":"\udc00"}}|}
+        = []
+     && feed_ef
+          "{\"id\":7,\"method\":\"thread/list\",\"params\":{\"searchTerm\":\"a\x01b\"}}"
+        = []
+     && feed_ef
+          {|{"id":7,"method":"thread/list","params":{"searchTerm":"\x41"}}|}
+        = []
+     && feed_ef {|{"id":7,"method":"thread/list"} garbage|} = []
+     && feed_ef {|{"id":7,"method":"thread/list",}|} = []);
+  check
+    "negative probe initialized request errors, fall-through initialized silent"
+    (any_ef {|"error"|}
+       (feed_ef {|{"id":7,"method":"initialized"}|})
+     && feed_ef {|{"id":7,"method":"initialized","trace":123}|} = []
+     && feed_ef {|{"id":true,"method":"initialized"}|} = []);
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

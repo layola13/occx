@@ -864,7 +864,7 @@ type write_error = { code : string; message : string }
    (the arbitrary_precision private-number key, dotted
    or spaced keys) renders quoted so the written file
    re-parses instead of being dropped on the next load. *)
-let toml_key key =
+let rec toml_key key =
   let bare =
     String.length key > 0
     && String.for_all
@@ -875,11 +875,38 @@ let toml_key key =
            || c = '_' || c = '-')
          key
   in
-  if bare then key else Printf.sprintf "%S" key
+  if bare then key else toml_string key
+
+(* TOML basic-string rendering (unit round 19): UTF-8
+   bytes pass through verbatim (upstream toml_edit
+   writes the string as-is); only quote, backslash and
+   control characters escape, as TOML escapes -- the
+   previous OCaml %S form wrote non-ASCII/control
+   bytes as octal escapes, which is not valid TOML
+   and lost the value on the next load. *)
+and toml_string s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\b' -> Buffer.add_string buf "\\b"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\012' -> Buffer.add_string buf "\\f"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | c when Char.code c < 0x20 || Char.code c = 0x7F ->
+          Buffer.add_string buf (Printf.sprintf "\\u%04X" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
 
 let toml_of_json_value value =
   let rec render = function
-    | J.String s -> Printf.sprintf "%S" s
+    | J.String s -> toml_string s
     | J.Bool b -> string_of_bool b
     | J.Number n -> n
     | J.Null -> "null"
