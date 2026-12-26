@@ -11360,3 +11360,61 @@ live-test surface); helper adjacency data is
 upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Names and line positions only, no fixture values.
+
+## Completeness deepening round 83: live-test helper name-morphology spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; rounds
+20/22/24/26-82 transcribed the helper definitions,
+imports, attributes, helper-body surfaces, usage,
+signature, definition context and adjacency, but the
+helper name itself was only ever a row label.  This
+round deepens that surface in
+codex_cli_live_test_helper_name_surface (1,336 lines,
+typed kind/domain variants, wired into codex_cli_parse
+and the cli selftest goldens; selftest 2,854 checks,
+0 failures, dune build -j 2, isolated build dir +
+TMPDIR under ~/workspace/.tmp-cache/cli83).  Row set
+and order equal the round-82 adjacency rows exactly
+(141 helpers, 55 async, 39 files; every name
+re-verified against the upstream fn line at 52baeae).
+The registered spine: 698 entries -- Segment 416,
+Name_length 141, Duplicate_name 141.  114 distinct
+names; 10 names repeat (codex_command 13, new 5,
+command 4, drop 3, six names twice), 37 rows share a
+name with another helper.  Segment counts per name
+1x25, 2x37, 3x38, 4x24, 5x6, 6x3, 7x6, 8x1, 9x1;
+197 distinct segments (command 27, marketplace 20,
+codex 14, run 12, with 11); first segment codex 14,
+run 12, assert 10; last segment command 25.  Name
+lengths total 2,814 chars, shortest new (3), longest
+65; no name carries a digit.  Async 280 entries,
+sync 418; domains integration 485/95, exec 165/32,
+support 30/9, doctor 18/5.  Parameter differential
+probes added to codex_cli_sandbox_argument_probes
+(22 probes), oracle-probed against 0.164.0-alpha.9
+(parse errors and help only, no inference): help mcp
+add/remove/list, plugin marketplace/add/list, features
+enable/disable/list, debug models/prompt-input,
+app-server daemon, remote-control start/stop, login
+status, queue; mcp add env/bearer-token-env-var
+missing, plugin add/remove required, features disable
+required, debug models extra, exec review commit/title
+missing and uncommitted-commit conflict, review base
+duplicate, remote-control stop and login status extra,
+exec/root -C missing, exec add-dir and queue
+thread/message missing, resume/fork cd missing, exec
+resume image missing (FILE, not FILE...), sandbox
+sandbox-state-json missing, queue bogus, exec/root oss
+duplicate, exec full-auto unexpected, debug
+prompt-input bogus, completion bogus invalid, doctor
+bogus.  No true production deviation found and no new
+version drift observed; runtime paths (plugin
+marketplace upgrade, sandbox setup) were not pinned.
+Remaining untranscribed cli surface: none known; live
+replay of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper name data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Names only, no fixture values.

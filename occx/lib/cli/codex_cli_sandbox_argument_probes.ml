@@ -3305,4 +3305,155 @@ let probes () =
         "error: the argument '--message <TEXT>' cannot \
          be used multiple times" );
 
+    (* round 83 parameter differential probes, oracle
+       0.164.0-alpha.9 parse errors/help only *)
+    ( "help mcp add and remove wording",
+      help_contains [ "help"; "mcp"; "add" ]
+        "Usage: codex mcp add [OPTIONS] <NAME> \
+         (--url <URL> | -- <COMMAND>...)"
+      && help_contains [ "help"; "mcp"; "remove" ]
+           "Usage: codex mcp remove [OPTIONS] <NAME>" );
+    ( "help mcp list and plugin marketplace wording",
+      help_contains [ "help"; "mcp"; "list" ]
+        "Usage: codex mcp list [OPTIONS]"
+      && help_contains [ "help"; "plugin"; "marketplace" ]
+           "Usage: codex plugin marketplace [OPTIONS] \
+            <COMMAND>" );
+    ( "help plugin add and list wording",
+      help_contains [ "help"; "plugin"; "add" ]
+        "Usage: codex plugin add [OPTIONS] \
+         <PLUGIN[@MARKETPLACE]>"
+      && help_contains [ "help"; "plugin"; "list" ]
+           "Usage: codex plugin list [OPTIONS]" );
+    ( "help features enable and disable wording",
+      help_contains [ "help"; "features"; "enable" ]
+        "Usage: codex features enable [OPTIONS] <FEATURE>"
+      && help_contains [ "help"; "features"; "disable" ]
+           "Usage: codex features disable [OPTIONS] \
+            <FEATURE>" );
+    ( "help features list and debug models wording",
+      help_contains [ "help"; "features"; "list" ]
+        "Usage: codex features list [OPTIONS]"
+      && help_contains [ "help"; "debug"; "models" ]
+           "Usage: codex debug models [OPTIONS]" );
+    ( "help debug prompt input and app server daemon \
+       wording",
+      help_contains [ "help"; "debug"; "prompt-input" ]
+        "Usage: codex debug prompt-input [OPTIONS] [PROMPT]"
+      && help_contains [ "help"; "app-server"; "daemon" ]
+           "Usage: codex app-server daemon [OPTIONS] \
+            <COMMAND>" );
+    ( "help remote control start and stop wording",
+      help_contains [ "help"; "remote-control"; "start" ]
+        "Usage: codex remote-control start [OPTIONS]"
+      && help_contains [ "help"; "remote-control"; "stop" ]
+           "Usage: codex remote-control stop [OPTIONS]" );
+    ( "help login status and queue wording",
+      help_contains [ "help"; "login"; "status" ]
+        "Usage: codex login status [OPTIONS]"
+      && help_contains [ "help"; "queue" ]
+           "Usage: codex queue [OPTIONS] --thread <THREAD> \
+            --message <TEXT>" );
+    ( "mcp add env and bearer token env var missing \
+       wording",
+      is_error_with [ "mcp"; "add"; "x"; "--env" ]
+        "error: a value is required for \
+         '--env <KEY=VALUE>' but none was supplied"
+      && is_error_with
+           [ "mcp"; "add"; "x"; "--bearer-token-env-var" ]
+           "error: a value is required for \
+            '--bearer-token-env-var <ENV_VAR>' but none \
+            was supplied" );
+    ( "plugin add and remove required wording",
+      is_error_with [ "plugin"; "add" ]
+        "<PLUGIN[@MARKETPLACE]>"
+      && is_error_with [ "plugin"; "remove" ]
+           "<PLUGIN[@MARKETPLACE]>" );
+    ( "features disable required and debug models extra \
+       wording",
+      is_error_with [ "features"; "disable" ] "<FEATURE>"
+      && is_error_with [ "debug"; "models"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "exec review commit and title missing wording",
+      is_error_with [ "exec"; "review"; "--commit" ]
+        "error: a value is required for '--commit <SHA>' \
+         but none was supplied"
+      && is_error_with [ "exec"; "review"; "--title" ]
+           "error: a value is required for \
+            '--title <TITLE>' but none was supplied" );
+    ( "exec review uncommitted commit conflict and \
+       review base duplicate wording",
+      is_error_with
+        [ "exec"; "review"; "--uncommitted"; "--commit"; "x" ]
+        "error: the argument '--uncommitted' cannot be \
+         used with '--commit <SHA>'"
+      && is_error_with
+           [ "review"; "--base"; "a"; "--base"; "b" ]
+           "error: the argument '--base <BRANCH>' cannot \
+            be used multiple times" );
+    ( "remote control stop extra and login status extra \
+       wording",
+      is_error_with [ "remote-control"; "stop"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with [ "login"; "status"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "exec and root short cd missing wording",
+      is_error_with [ "exec"; "-C" ]
+        "error: a value is required for '--cd <DIR>' but \
+         none was supplied"
+      && is_error_with [ "-C" ]
+           "error: a value is required for '--cd <DIR>' \
+            but none was supplied" );
+    ( "exec add dir missing and queue thread missing \
+       wording",
+      is_error_with [ "exec"; "--add-dir" ]
+        "error: a value is required for '--add-dir <DIR>' \
+         but none was supplied"
+      && is_error_with [ "queue"; "--thread" ]
+           "error: a value is required for \
+            '--thread <THREAD>' but none was supplied" );
+    ( "queue message missing and resume cd missing \
+       wording",
+      is_error_with [ "queue"; "--message" ]
+        "error: a value is required for \
+         '--message <TEXT>' but none was supplied"
+      && is_error_with [ "resume"; "--cd" ]
+           "error: a value is required for '--cd <DIR>' \
+            but none was supplied" );
+    ( "fork cd missing and exec resume image missing \
+       wording",
+      is_error_with [ "fork"; "--cd" ]
+        "error: a value is required for '--cd <DIR>' but \
+         none was supplied"
+      && is_error_with [ "exec"; "resume"; "--image" ]
+           "error: a value is required for \
+            '--image <FILE>' but none was supplied" );
+    ( "sandbox state json missing and queue bogus \
+       wording",
+      is_error_with [ "sandbox"; "--sandbox-state-json" ]
+        "error: a value is required for \
+         '--sandbox-state-json <JSON>' but none was \
+         supplied"
+      && is_error_with [ "queue"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "exec and root oss duplicate wording",
+      is_error_with [ "exec"; "--oss"; "--oss" ]
+        "error: the argument '--oss' cannot be used \
+         multiple times"
+      && is_error_with [ "--oss"; "--oss" ]
+           "error: the argument '--oss' cannot be used \
+            multiple times" );
+    ( "exec full auto unexpected and debug prompt input \
+       bogus wording",
+      is_error_with [ "exec"; "--full-auto" ]
+        "error: unexpected argument '--full-auto' found"
+      && is_error_with [ "debug"; "prompt-input"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "completion bogus invalid and doctor bogus \
+       wording",
+      is_error_with [ "completion"; "bogus" ]
+        "error: invalid value 'bogus' for '[SHELL]'"
+      && is_error_with [ "doctor"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+
   ]
