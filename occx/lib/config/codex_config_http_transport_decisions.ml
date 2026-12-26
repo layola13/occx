@@ -195,6 +195,21 @@ let encoded_json_debug body =
             (Codex_toml.rust_debug_bytes b))
       body.ej_prepared
 
+(* serde_json::Value object keys are a BTreeMap (no
+   preserve_order feature in the workspace), so encoding a
+   Json body sorts keys recursively; insertion order would
+   put different bytes on the wire and in traces. *)
+let rec json_value_sorted = function
+  | C.Json_object entries ->
+      C.Json_object
+        (List.sort (fun (a, _) (b, _) -> String.compare a b)
+           (List.map (fun (k, v) -> (k, json_value_sorted v)) entries))
+  | C.Json_array items -> C.Json_array (List.map json_value_sorted items)
+  | value -> value
+
+let json_value_canonical_string value =
+  C.json_to_string (json_value_sorted value)
+
 type request_body =
   | Body_json of C.json_value
   | Body_encoded_json of encoded_json_body
@@ -269,7 +284,7 @@ let prepare_wire_body ~compress req : (wire_body, string) result =
       else Ok { wb_headers = req.rq_headers; wb_body = Some raw }
   | Some (Body_json value) ->
       prepare_encoded req.rq_headers
-        (encoded_json_encode (C.json_to_string value))
+        (encoded_json_encode (json_value_canonical_string value))
   | Some (Body_encoded_json body) ->
       prepare_encoded req.rq_headers body
   | None -> Ok { wb_headers = req.rq_headers; wb_body = None }
@@ -312,7 +327,7 @@ let request_into_prepared ~compress ~trace_enabled req =
       && req.rq_compression <> Compression_none && trace_enabled
     then
       match req.rq_body with
-      | Some (Body_json value) -> Some (C.json_to_string value)
+      | Some (Body_json value) -> Some (json_value_canonical_string value)
       | Some (Body_encoded_json body) -> Some body.ej_bytes
       | _ -> None
     else None
@@ -339,7 +354,7 @@ let request_into_prepared ~compress ~trace_enabled req =
 (* request_body_for_trace (transport.rs trace_request). *)
 let request_body_for_trace req =
   match req.rq_body with
-  | Some (Body_json value) -> C.json_to_string value
+  | Some (Body_json value) -> json_value_canonical_string value
   | Some (Body_encoded_json body) -> encoded_json_trace_bytes body
   | Some (Body_raw raw) ->
       Printf.sprintf "<raw body: %d bytes>" (String.length raw)

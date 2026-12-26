@@ -12155,3 +12155,97 @@ and limits, TLS fallback, custom CA/native roots,
 network policy, client/builder/request, windows proxy
 auth) stays unopened as series; root consumers do not
 yet call the factory/cache/logging bodies from this line.
+
+## Unit-test transcription round 11: transport / limits / network policy / builder (2026-12-27)
+
+Scope note: the 640-case registry and the features (53),
+home/keyring/secrets (28), path-crates (57), utils (46),
+string/template (38), remaining-utils (58), plugin-archive
+(25), install-context/diagnostics/headers-helper (20),
+http-identity (22) and outbound-proxy (30) series stay as
+their own calibers.  This round opens the next http-client
+slice claimed by this partition: transport_tests (4 fns),
+transport_limit_tests (11), network_policy_tests (6),
+client_builder_tests (2) and the request.rs inline tests
+(5), transcribed in
+codex_config_transport_unit_surface_test.ml: 28/28
+registered, 28 checks executed, 0 failures.  The rest of
+http-client (pool census 24, policy 4, redirect 5, TLS
+fallback 8+7, custom-CA/native-roots/windows-TLS/ca-env
+19, client trace headers 1) is not in this series and is
+not claimed here.  Lion four-class: pure semantic
+(network-policy destination/account/revocation, body
+preparation and Debug redaction, charset decoding, limit
+accounting), mock IO (real loopback TCP fixtures through
+the new production transport execution body
+codex_config_http_transport_execution.ml -- HTTP/1.1
+framing, chunked streaming, connection reuse, direct and
+routed log capture, builder fallback), blocked sub-arms
+only (tokio executor identity -- permit.run cancellation
+and paused-clock deadline arithmetic pinned over the
+production permit/clock facts, a blocked pull is woken by
+revocation through the production slice loop;
+reqwest/hyper as wire oracle -- the exact request
+line/headers/body and response classification pinned;
+https proxy CONNECT tunnels and TLS stay with the
+injected byte-connection layer and are refused, never
+silently downgraded), implementation detail (header-map
+multiset comparison, log field layout beyond the
+upstream-asserted substrings/absences).  Negative probes
+resident, fail-open first: disabled logging suppresses
+URL and body secrets on direct and routed clients while
+the original keeps logging, connection errors never carry
+the request URL, oversized success and error bodies
+(declared and observed, chunked and content-length) fail
+without sensitive diagnostics, endpoint restrictions
+intersect and never widen through credential binding,
+revoked accounts cannot be revived by republication,
+unsupported SDK work is denied and cancelled under
+restriction, a Connection: close request is never pooled
+even when the server answers keep-alive, and an omitted
+body stays redacted after enrichment and compression.
+
+Failure cluster frozen before fixing: the first build
+failed on the missing production bodies (no transport
+execute/stream execution, no HTTP/1.1 framing or
+connection pool, no builder/factory construction, no
+network-policy changes receiver, no charset decoding),
+and reading the upstream assertions against the existing
+bodies showed the semantic deviations behind them.  One
+root per cluster, fixed in production, no assertion
+weakened: (1) endpoint restrictions compared raw URL text,
+so case/default-port/empty-path spellings of an allowed
+endpoint were denied (and a fragment spelling could not
+be distinguished); endpoint identity is now canonicalized
+to reqwest::Url equality (percent-encoding and
+dot-segment spellings remain a registered residual that
+can only narrow).  (2) Json request bodies serialized in
+insertion order; serde_json::Value is a BTreeMap, so keys
+now sort recursively on the wire, in traces and in
+prepared trace bytes.  (3) A blocked body pull that hit
+its revocation/deadline slice timeout terminated the
+framing stream, so a stalled error body was reported as
+the partial body instead of collapsing to body=None under
+the stream-open deadline; slice timeouts are now
+retryable with partial-line state retained.  (4) The
+unbounded streamed error-body arm skipped charset
+decoding (raw windows-1252 bytes reached the caller);
+both arms now decode through reqwest text() semantics
+(BOM sniff, WHATWG label mapping, unknown label falls
+back to UTF-8 lossy).
+
+ococ overlap registration (registration only, no
+linking): ococ has no bounded transport, network-policy
+permit lifecycle, charset-decoding error body or
+connection-pool reuse rule.  Nothing verified to reuse.
+No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir): see round report.  Remaining
+in this series: 0 unregistered; blocked sub-arms above.
+Long tail, honestly: the remaining http-client test
+surface (69 fns: pool/policy/redirect census, TLS
+fallback, custom CA/native roots/windows TLS/ca-env,
+client trace headers) stays unopened as series; root
+consumers do not yet call the transport execution bodies
+from this line.

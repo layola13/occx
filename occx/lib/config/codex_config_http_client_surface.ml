@@ -1192,10 +1192,47 @@ let network_policy_unmanaged =
 let sorted_unique strings =
   List.sort_uniq String.compare strings
 
+(* Endpoint identity is reqwest::Url equality, not raw text:
+   scheme/host case, an explicit default port and an empty
+   path normalize away, while userinfo, a non-default port,
+   the query and the fragment all distinguish endpoints.
+   Percent-encoding and dot-segment spellings are not
+   normalized here (registered residual); they can only make
+   an endpoint restriction narrower, never wider. *)
+let canonical_endpoint_url text =
+  match parse_url_facts text with
+  | None -> text
+  | Some url ->
+      let fragment =
+        match String.index_opt text '#' with
+        | Some i -> String.sub text i (String.length text - i)
+        | None -> ""
+      in
+      let userinfo =
+        if url.uf_username = "" && url.uf_password = None then ""
+        else
+          url.uf_username
+          ^ (match url.uf_password with
+             | Some password -> ":" ^ password
+             | None -> "")
+          ^ "@"
+      in
+      let port =
+        match url.uf_port with
+        | Some p when Some p <> url_known_default_port url.uf_scheme ->
+            ":" ^ string_of_int p
+        | _ -> ""
+      in
+      url.uf_scheme ^ "://" ^ userinfo
+      ^ Option.value url.uf_host ~default:""
+      ^ port ^ url.uf_path
+      ^ (match url.uf_query with Some q -> "?" ^ q | None -> "")
+      ^ fragment
+
 (* restrict_to_endpoints intersects with any existing endpoint
    restriction; it can only narrow. *)
 let policy_restrict_to_endpoints policy endpoints =
-  let endpoints = sorted_unique endpoints in
+  let endpoints = sorted_unique (List.map canonical_endpoint_url endpoints) in
   let merged =
     match policy.npl_endpoints with
     | None -> endpoints
@@ -1249,6 +1286,36 @@ let policy_revision policy =
   | Some state -> state.ps_revision
   | None -> 0
 
+(* changes(): a watch receiver over the notification
+   generation.  Subscribing marks the current generation
+   seen; publishing an unchanged policy, or failing a load
+   that had no policy, does not notify (the generation only
+   advances on an effective change, unavailable-with-policy
+   and invalidate).  Unmanaged policies have no receiver. *)
+type policy_changes = {
+  pc_state : policy_state;
+  mutable pc_seen : int;
+}
+
+let policy_changes policy =
+  match policy.npl_state with
+  | None -> None
+  | Some state -> Some { pc_state = state; pc_seen = state.ps_changes }
+
+let policy_changes_has_changed changes =
+  changes.pc_state.ps_changes <> changes.pc_seen
+
+(* changed().await: resolves once a notification is pending
+   and marks it seen; with none pending the caller would
+   wait, so the synchronous form reports that instead of
+   fabricating a change. *)
+let policy_changes_changed changes =
+  if policy_changes_has_changed changes then begin
+    changes.pc_seen <- changes.pc_state.ps_changes;
+    Ok ()
+  end
+  else Error "no pending policy change"
+
 (* invalidate (read side): revision+account advance, policy
    dropped, all permits revoked and drained. *)
 let policy_invalidate policy =
@@ -1292,7 +1359,8 @@ let policy_acquire_destination policy destination =
    policy (and before proxy resolution/DNS upstream). *)
 let policy_acquire policy url_text url =
   match policy.npl_endpoints with
-  | Some endpoints when not (List.mem url_text endpoints) ->
+  | Some endpoints
+    when not (List.mem (canonical_endpoint_url url_text) endpoints) ->
       Error Denied_destination
   | _ -> policy_acquire_destination policy (Permit_url url)
 
