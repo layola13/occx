@@ -1817,3 +1817,27 @@ stay Partial, census verdicts unchanged 3,405 consistent /
 14 blocked (0 conversions, 0 real differences).  Hot-reload
 behind reloadUserConfig and native windows/macOS arms stay
 behind these decisions.
+Deepening round 86 (blocked-arm re-audit + project/
+threadSection decode production wiring; dispatched as
+round 85, already landed): re-audited the 14 blocked
+entries per arm against upstream cfg provenance; all stay
+blocked (13 windows / 1 macOS), none fake-converted, rescan
+criteria unchanged in the verdict registry (basis
+deepening66+...+86).  Next wiring layer: the project and
+threadSection arms in
+`codex_appserver_project_section_decode_production_wiring_semantics.ml`
+-- project/list strict sortKey/sortDirection/cursor and
+u32 limit; create|import required name/roots/
+idempotencyKey with strict roots entries, metadata values
+and import thread ids; update strict name/roots/metadata
+(no preserve-with-success); move strict beforeProjectId
+(no append on malformed anchor); read|delete required
+projectId; threadSection list/create/update/delete strict
+cursor/limit/name/sectionId and appearance icon/color
+with double-option update appearance.  Wired fail-closed
+in codex_processors.ml with resident negative probes.
+Generic-note modules stay 0, all 300 inventory modules
+stay Partial, census verdicts unchanged 3,405 consistent /
+14 blocked (0 conversions, 0 real differences).  The
+sqlite project/section store and native windows/macOS
+arms stay behind these decisions.

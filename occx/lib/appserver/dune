@@ -154,6 +154,7 @@
   codex_appserver_search_auth_environment_production_wiring_semantics
   codex_appserver_unit_empty_params_memory_read_production_wiring_semantics
   codex_appserver_config_write_production_wiring_semantics
+  codex_appserver_project_section_decode_production_wiring_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

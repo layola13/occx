@@ -58,6 +58,8 @@ module Unit_params_wiring =
   Codex_appserver_unit_empty_params_memory_read_production_wiring_semantics
 module Config_write_wiring =
   Codex_appserver_config_write_production_wiring_semantics
+module Project_section_wiring =
+  Codex_appserver_project_section_decode_production_wiring_semantics
 
 
 type command_session = {
@@ -218,45 +220,10 @@ let read_file_opt path =
       close_in channel;
       Some text
 
-let project_roots_of_params params =
-  match J.find "roots" params with
-  | Some (J.Array items) ->
-      List.filter_map (fun item -> J.string_field "path" item) items
-  | _ -> []
-
-let project_metadata_of_params params =
-  match J.find "metadata" params with
-  | Some (J.Object fields) ->
-      List.filter_map
-        (function k, J.String v -> Some (k, v) | _ -> None)
-        fields
-      |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-  | _ -> []
-
 let resolve_project_root root =
   match Unix.realpath root with
   | resolved -> Some resolved
   | exception Unix.Unix_error _ -> None
-
-let project_thread_ids_of_params params =
-  match J.find "threads" params with
-  | Some (J.Array items) ->
-      List.filter_map (function J.String id -> Some id | _ -> None) items
-  | _ -> []
-
-(* create_project order (deepening70): idempotency key,
-   duplicate import thread ids, name, roots. *)
-let validate_project_create ~import params =
-  let name = Option.value (J.string_field "name" params) ~default:"" in
-  let key =
-    Option.value (J.string_field "idempotencyKey" params) ~default:""
-  in
-  let roots = project_roots_of_params params in
-  let thread_ids =
-    if import then project_thread_ids_of_params params else []
-  in
-  Project_wiring.validate_create ~resolve:resolve_project_root ~name
-    ~roots ~thread_ids ~idempotency_key:key
 
 let params_obj = function Some (J.Object _ as p) -> p | _ -> J.Object []
 let str_field params key = J.string_field key params
@@ -2081,25 +2048,6 @@ let section_json (section : Store.section) =
 let section_error id error =
   invalid_params id
     (Option.value (J.string_field "message" error) ~default:"")
-
-(* appearance param: absent / null / {icon,color} object *)
-let section_appearance_param params =
-  match J.find "appearance" params with
-  | Some (J.Object _ as appearance) ->
-      Some
-        ( J.string_field "icon" appearance,
-          J.string_field "color" appearance )
-  | _ -> None
-
-let section_appearance_update params =
-  match J.find "appearance" params with
-  | None -> Section_wiring.Preserve_appearance
-  | Some J.Null -> Section_wiring.Clear_appearance
-  | Some (J.Object _ as appearance) ->
-      Section_wiring.Set_appearance
-        ( J.string_field "icon" appearance,
-          J.string_field "color" appearance )
-  | Some _ -> Section_wiring.Preserve_appearance
 
 let sync_section_members ctx (section : Store.section) =
   Hashtbl.iter
@@ -6738,27 +6686,25 @@ let dispatch ctx id wire raw_params =
          (empty projects last), limit clamp 1..=100 default
          25, bound cursor formats with -32602 on a malformed
          or sort-mismatched anchor, nextCursor minted only
-         when a further row remains. *)
-      let sort_key =
-        match str_field params "sortKey" with
-        | None -> Ok None
-        | Some "position" -> Ok (Some Project_wiring.Position)
-        | Some "recencyAt" -> Ok (Some Project_wiring.Recency_at)
-        | Some other ->
-            Error (Printf.sprintf "unknown project sortKey: %s" other)
-      in
-      let sort_direction =
-        match str_field params "sortDirection" with
-        | None -> Ok None
-        | Some "asc" -> Ok (Some Project_wiring.Asc)
-        | Some "desc" -> Ok (Some Project_wiring.Desc)
-        | Some other ->
-            Error
-              (Printf.sprintf "unknown sortDirection: %s" other)
-      in
-      match (sort_key, sort_direction) with
-      | Error message, _ | _, Error message -> invalid id message
-      | Ok sort_key, Ok sort_direction -> (
+         when a further row remains.  Strict decode
+         (deepening86): wrong-typed sortKey/sortDirection/
+         cursor and non-u32 limit reject instead of paging
+         with defaults. *)
+      match Project_section_wiring.project_list_of_params params with
+      | Error message -> invalid id message
+      | Ok decoded -> (
+          let sort_key =
+            match decoded.Project_section_wiring.list_sort_key with
+            | None -> None
+            | Some "recencyAt" -> Some Project_wiring.Recency_at
+            | Some _ -> Some Project_wiring.Position
+          in
+          let sort_direction =
+            match decoded.Project_section_wiring.list_sort_direction with
+            | None -> None
+            | Some "desc" -> Some Project_wiring.Desc
+            | Some _ -> Some Project_wiring.Asc
+          in
           match
             Project_wiring.resolve_sort ~sort_key ~sort_direction
           with
@@ -6779,11 +6725,13 @@ let dispatch ctx id wire raw_params =
                   ctx.store.Store.projects []
               in
               let limit =
-                Project_wiring.clamp_limit (int_field params "limit")
+                Project_wiring.clamp_limit
+                  decoded.Project_section_wiring.list_limit
               in
               match
                 Project_wiring.list_page ~sort_key ~sort_direction
-                  ~cursor:(str_field params "cursor") ~limit rows
+                  ~cursor:decoded.Project_section_wiring.list_cursor
+                  ~limit rows
               with
               | Error message -> invalid_params id message
               | Ok (page, next_cursor) ->
@@ -6803,9 +6751,27 @@ let dispatch ctx id wire raw_params =
                        ])))
   | "project/create" | "project/import" -> (
       let import = wire = "project/import" in
-      match validate_project_create ~import params with
-      | Error message -> invalid_params id message
-      | Ok (name, roots, thread_ids, key) -> (
+      (* strict decode (deepening86): required name/roots/
+         idempotencyKey, roots entries, metadata values and
+         import thread ids reject instead of being dropped
+         before the create validation order runs *)
+      match
+        Project_section_wiring.project_create_of_params ~import params
+      with
+      | Error message -> invalid id message
+      | Ok decoded -> (
+          match
+            Project_wiring.validate_create
+              ~resolve:resolve_project_root
+              ~name:decoded.Project_section_wiring.create_name
+              ~roots:decoded.Project_section_wiring.create_roots
+              ~thread_ids:
+                decoded.Project_section_wiring.create_threads
+              ~idempotency_key:
+                decoded.Project_section_wiring.create_idempotency_key
+          with
+          | Error message -> invalid_params id message
+          | Ok (name, roots, thread_ids, key) -> (
           let existing =
             Hashtbl.fold
               (fun _ (p : Store.project) acc ->
@@ -6849,7 +6815,8 @@ let dispatch ctx id wire raw_params =
                         Store.fresh_id ctx.store "project";
                       project_name = name;
                       roots;
-                      metadata = project_metadata_of_params params;
+                      metadata =
+                        decoded.Project_section_wiring.create_metadata;
                       idempotency_key = key;
                       project_position = position;
                       created_at = now;
@@ -6888,33 +6855,56 @@ let dispatch ctx id wire raw_params =
                       thread_ids
                   @ ok id
                       (J.Object
-                         [ ("project", project_json ctx project) ]))))
+                         [ ("project", project_json ctx project) ])))))
   | "project/read" | "project/update" | "project/move"
   | "project/delete" -> (
       (* project_update validates name/roots before the store
-         lookup; the other arms look up first. *)
-      let update_validation =
-        if wire = "project/update" then
-          let name =
-            match J.find "name" params with
-            | Some (J.String name) -> Some name
-            | _ -> None
-          in
-          let roots =
-            match J.find "roots" params with
-            | Some (J.Array _) -> Some (project_roots_of_params params)
-            | _ -> None
-          in
-          Project_wiring.validate_update
-            ~resolve:resolve_project_root ~name ~roots
-        else Ok (None, None)
+         lookup; the other arms look up first.  Strict decode
+         (deepening86) runs before both: a wrong-typed
+         name/roots/metadata no longer preserves with success
+         and a wrong-typed beforeProjectId no longer appends. *)
+      let decoded =
+        match wire with
+        | "project/update" -> (
+            match
+              Project_section_wiring.project_update_of_params params
+            with
+            | Error _ as error -> error
+            | Ok update ->
+                Ok
+                  ( update.Project_section_wiring.update_project_id,
+                    update.Project_section_wiring.update_name,
+                    update.Project_section_wiring.update_roots,
+                    update.Project_section_wiring.update_metadata,
+                    None ))
+        | "project/move" -> (
+            match
+              Project_section_wiring.project_move_of_params params
+            with
+            | Error _ as error -> error
+            | Ok (project_id, before_project_id) ->
+                Ok (project_id, None, None, None, before_project_id))
+        | _ -> (
+            match
+              Project_section_wiring.project_id_of_params params
+            with
+            | Error _ as error -> error
+            | Ok project_id -> Ok (project_id, None, None, None, None))
       in
-      match update_validation with
-      | Error message -> invalid_params id message
-      | Ok (validated_name, validated_roots) -> (
-          match str_field params "projectId" with
-          | None -> invalid id "missing field `projectId`"
-          | Some pid -> (
+      match decoded with
+      | Error message -> invalid id message
+      | Ok (pid, update_name, update_roots, update_metadata,
+            before_project_id) -> (
+          let update_validation =
+            if wire = "project/update" then
+              Project_wiring.validate_update
+                ~resolve:resolve_project_root ~name:update_name
+                ~roots:update_roots
+            else Ok (None, None)
+          in
+          match update_validation with
+          | Error message -> invalid_params id message
+          | Ok (validated_name, validated_roots) -> (
               match Hashtbl.find_opt ctx.store.Store.projects pid with
               | None ->
                   invalid_params id
@@ -6972,17 +6962,14 @@ let dispatch ctx id wire raw_params =
                            project.Store.roots <- roots;
                            changed := true
                        | _ -> ());
-                      (match J.find "metadata" params with
-                       | Some (J.Object _) ->
-                           let metadata =
-                             project_metadata_of_params params
-                           in
+                      (match update_metadata with
+                       | Some metadata ->
                            if metadata <> project.Store.metadata then
                              begin
                                project.Store.metadata <- metadata;
                                changed := true
                              end
-                       | _ -> ());
+                       | None -> ());
                       if !changed then
                         project.Store.updated_at <-
                           Store.now_seconds ();
@@ -7021,8 +7008,7 @@ let dispatch ctx id wire raw_params =
                       (match
                          Project_wiring.move_decision ~ids
                            ~project_id:pid
-                           ~before_project_id:
-                             (str_field params "beforeProjectId")
+                           ~before_project_id
                        with
                       | Error message -> invalid_params id message
                       | Ok (outcome, next_ids) ->
@@ -7056,33 +7042,41 @@ let dispatch ctx id wire raw_params =
   | "threadSection/list" ->
       (* id-ordered page (pinned seeded first), limit clamp
          1..=100 default 25, cursor keeps id > cursor,
-         nextCursor minted only when a further row remains *)
-      let rows =
-        Hashtbl.fold
-          (fun _ (section : Store.section) acc ->
-            (section.Store.section_id, section) :: acc)
-          ctx.store.Store.sections []
-        |> List.sort (fun (a, _) (b, _) -> compare a b)
-      in
-      let limit =
-        Section_wiring.clamp_limit (int_field params "limit")
-      in
-      let page, next_cursor =
-        Section_wiring.page_after_cursor ~limit
-          ~cursor:(str_field params "cursor") rows
-      in
-      ok id
-        (J.Object
-           [
-             ( "data",
-               J.Array
-                 (List.map (fun (_, section) -> section_json section)
-                    page) );
-             ("nextCursor", J.opt_string next_cursor);
-           ])
+         nextCursor minted only when a further row remains.
+         Strict decode (deepening86): wrong-typed cursor and
+         non-u32 limit reject instead of paging from the
+         start with the default size. *)
+      (match Project_section_wiring.section_list_of_params params with
+       | Error message -> invalid id message
+       | Ok (cursor, limit) ->
+           let rows =
+             Hashtbl.fold
+               (fun _ (section : Store.section) acc ->
+                 (section.Store.section_id, section) :: acc)
+               ctx.store.Store.sections []
+             |> List.sort (fun (a, _) (b, _) -> compare a b)
+           in
+           let limit = Section_wiring.clamp_limit limit in
+           let page, next_cursor =
+             Section_wiring.page_after_cursor ~limit ~cursor rows
+           in
+           ok id
+             (J.Object
+                [
+                  ( "data",
+                    J.Array
+                      (List.map
+                         (fun (_, section) -> section_json section)
+                         page) );
+                  ("nextCursor", J.opt_string next_cursor);
+                ]))
   | "threadSection/create" -> (
-      let name = Option.value (str_field params "name") ~default:"" in
-      let appearance = section_appearance_param params in
+      (* strict decode (deepening86): required name and a
+         well-typed appearance reject instead of reading as
+         "" / absent *)
+      match Project_section_wiring.section_create_of_params params with
+      | Error message -> invalid id message
+      | Ok (name, appearance) -> (
       match
         Section_core.thread_section_create_validate ~name ~appearance
       with
@@ -7097,13 +7091,23 @@ let dispatch ctx id wire raw_params =
           in
           Hashtbl.replace ctx.store.Store.sections
             section.Store.section_id section;
-          ok id (J.Object [ ("section", section_json section) ]))
+          ok id (J.Object [ ("section", section_json section) ])))
   | "threadSection/update" -> (
-      let name = Option.value (str_field params "name") ~default:"" in
-      let section_id =
-        Option.value (str_field params "sectionId") ~default:""
+      (* strict decode (deepening86): required sectionId/name
+         and the double-option appearance reject instead of
+         reading as "" / preserve under a successful rename *)
+      match Project_section_wiring.section_update_of_params params with
+      | Error message -> invalid id message
+      | Ok (section_id, name, decoded_update) -> (
+      let update =
+        match decoded_update with
+        | Project_section_wiring.Preserve_appearance ->
+            Section_wiring.Preserve_appearance
+        | Project_section_wiring.Clear_appearance ->
+            Section_wiring.Clear_appearance
+        | Project_section_wiring.Set_appearance appearance ->
+            Section_wiring.Set_appearance appearance
       in
-      let update = section_appearance_update params in
       let appearance =
         match update with
         | Section_wiring.Preserve_appearance -> None
@@ -7129,11 +7133,12 @@ let dispatch ctx id wire raw_params =
                 Section_wiring.apply_appearance_update
                   section.Store.section_appearance update;
               sync_section_members ctx section;
-              ok id (J.Object [ ("section", section_json section) ])))
+              ok id (J.Object [ ("section", section_json section) ]))))
   | "threadSection/delete" -> (
-      let section_id =
-        Option.value (str_field params "sectionId") ~default:""
-      in
+      (* strict decode (deepening86): required sectionId *)
+      match Project_section_wiring.section_delete_of_params params with
+      | Error message -> invalid id message
+      | Ok section_id -> (
       match
         Section_core.thread_section_delete_validate ~section_id
       with
@@ -7155,7 +7160,7 @@ let dispatch ctx id wire raw_params =
                 end)
               ctx.store.Store.threads;
             empty id
-          end)
+          end))
   (* --- fs / command / process --- *)
   | "fs/readFile" | "fs/writeFile" | "fs/createDirectory"
   | "fs/createUniqueDirectory" | "fs/getMetadata" | "fs/readDirectory"

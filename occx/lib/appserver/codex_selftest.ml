@@ -35670,6 +35670,224 @@ for line in sys.stdin:
       && any85 "expected a string" bg_bad_thread
       && not (any85 "missing field" bg_bad_thread)));
 
+  (* deepening round 86 (dispatched as round 85, already
+     landed): 14 blocked arms re-audited unchanged (13
+     windows / 1 macOS); project/* and threadSection/*
+     production arms wired fail-closed at decode with
+     resident negative probes. *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_project_section_decode_production_wiring_semantics
+   in
+   let contains86 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any86 needle lines = List.exists (contains86 needle) lines in
+   let err86 = function Error message -> message | Ok _ -> "" in
+   check "deepening86 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 3);
+   check "negative probe project/section decode drops nothing"
+     (contains86 "expected a string"
+        (err86
+           (M.project_list_of_params
+              (J.Object [ ("sortKey", J.Number "42") ])))
+      && contains86 "unknown project sortKey: bogus86"
+           (err86
+              (M.project_list_of_params
+                 (J.Object [ ("sortKey", J.String "bogus86") ])))
+      && contains86 "unsigned 32-bit"
+           (err86
+              (M.project_list_of_params
+                 (J.Object [ ("limit", J.Number "-1") ])))
+      && contains86 "unsigned 32-bit"
+           (err86
+              (M.project_list_of_params
+                 (J.Object [ ("limit", J.Number "1.5") ])))
+      && contains86 "missing field `path`"
+           (err86
+              (M.project_create_of_params ~import:false
+                 (J.Object
+                    [
+                      ("name", J.String "P86");
+                      ("roots", J.Array [ J.Object [] ]);
+                      ("idempotencyKey", J.String "k86");
+                    ])))
+      && contains86 "expected a string"
+           (err86
+              (M.project_create_of_params ~import:true
+                 (J.Object
+                    [
+                      ("name", J.String "P86");
+                      ("roots", J.Array []);
+                      ( "metadata",
+                        J.Object [ ("k", J.Number "1") ] );
+                      ("threads", J.Array [ J.Number "7" ]);
+                      ("idempotencyKey", J.String "k86");
+                    ])))
+      && contains86 "expected a string"
+           (err86
+              (M.project_move_of_params
+                 (J.Object
+                    [
+                      ("projectId", J.String "p86");
+                      ("beforeProjectId", J.Number "42");
+                    ])))
+      && contains86 "expected an object"
+           (err86
+              (M.section_update_of_params
+                 (J.Object
+                    [
+                      ("sectionId", J.String "s86");
+                      ("name", J.String "S86");
+                      ("appearance", J.String "red");
+                    ])))
+      && contains86 "expected a string"
+           (err86
+              (M.section_create_of_params
+                 (J.Object
+                    [
+                      ("name", J.String "S86");
+                      ( "appearance",
+                        J.Object [ ("icon", J.Number "3") ] );
+                    ]))));
+   let home86 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest86-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home86 0o755 with Unix.Unix_error _ -> ());
+   let store86 = Store.create () in
+   let ctx86 =
+     Proc.create_context ~store:store86 ~codex_home:home86
+       ~cwd:"/tmp" ~cli_version:"0.0"
+       ~default_model_provider:"openai" ~notify:(fun _ _ -> [])
+       ~mcp_registry:(Mcp_client.create_registry []) ()
+   in
+   let dispatch86 wire params =
+     Proc.dispatch ctx86 (R.Integer_id 86L) wire (Some params)
+     |> List.map (fun m -> J.to_string (R.message_to_json m))
+   in
+   let extract86 field lines =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find field result with
+                     | Some obj -> J.string_field "id" obj
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None lines
+   in
+   let bad_create =
+     dispatch86 "project/create"
+       (J.Object
+          [
+            ("name", J.String "Bad86");
+            ( "roots",
+              J.Array
+                [
+                  J.Object [ ("path", J.Number "42") ];
+                  J.Object [ ("path", J.String "/tmp") ];
+                ] );
+            ("idempotencyKey", J.String "bad86");
+          ])
+   in
+   let list_empty = dispatch86 "project/list" (J.Object []) in
+   let good_create =
+     dispatch86 "project/create"
+       (J.Object
+          [
+            ("name", J.String "Good86");
+            ( "roots",
+              J.Array [ J.Object [ ("path", J.String "/tmp") ] ] );
+            ("idempotencyKey", J.String "good86");
+          ])
+   in
+   let pid86 =
+     Option.value (extract86 "project" good_create) ~default:""
+   in
+   check "negative probe project/create malformed root creates nothing"
+     (any86 "expected a string" bad_create
+      && any86 {|"data":[]|} list_empty
+      && pid86 <> ""
+      && any86 {|"name":"Good86"|} good_create);
+   let bad_update =
+     dispatch86 "project/update"
+       (J.Object
+          [
+            ("projectId", J.String pid86);
+            ("name", J.Number "42");
+          ])
+   in
+   let bad_move =
+     dispatch86 "project/move"
+       (J.Object
+          [
+            ("projectId", J.String pid86);
+            ("beforeProjectId", J.Number "42");
+          ])
+   in
+   let bad_list =
+     dispatch86 "project/list"
+       (J.Object [ ("limit", J.String "10") ])
+   in
+   let read86 =
+     dispatch86 "project/read"
+       (J.Object [ ("projectId", J.String pid86) ])
+   in
+   check "negative probe project update/move/list reject, state kept"
+     (any86 "expected a string" bad_update
+      && any86 "expected a string" bad_move
+      && any86 "unsigned 32-bit" bad_list
+      && any86 {|"name":"Good86"|} read86
+      && not (any86 "project/changed" bad_update));
+   let bad_section =
+     dispatch86 "threadSection/create"
+       (J.Object [ ("name", J.Number "42") ])
+   in
+   let good_section =
+     dispatch86 "threadSection/create"
+       (J.Object [ ("name", J.String "Sec86") ])
+   in
+   let sid86 =
+     Option.value (extract86 "section" good_section) ~default:""
+   in
+   let bad_rename =
+     dispatch86 "threadSection/update"
+       (J.Object
+          [
+            ("sectionId", J.String sid86);
+            ("name", J.String "Renamed86");
+            ("appearance", J.String "red");
+          ])
+   in
+   let bad_delete =
+     dispatch86 "threadSection/delete"
+       (J.Object [ ("sectionId", J.Number "42") ])
+   in
+   let section_list =
+     dispatch86 "threadSection/list" (J.Object [])
+   in
+   check "negative probe section create/update/delete reject, name kept"
+     (any86 "expected a string" bad_section
+      && sid86 <> ""
+      && any86 "expected an object" bad_rename
+      && any86 "expected a string" bad_delete
+      && any86 {|"name":"Sec86"|} section_list
+      && not (any86 "Renamed86" section_list)));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

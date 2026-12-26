@@ -8631,3 +8631,55 @@ one unrelated sigterm check flaked once and passed on rerun);
   full appserver selftest 1626 checks, 0 failures
   (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver85).
+
+## Deepening round 86 (project/section decode production wiring)
+
+- Dispatched as round 85; that config-write layer already
+  landed in b1e414fe, so this next layer is numbered 86 to
+  keep the ledger monotonic.
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 cases gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader).  All 14
+  stay blocked (13 windows / 1 macOS), none fake-converted;
+  per-arm rescan criteria remain in the verdict registry
+  (basis now deepening66+...+86): re-scan each arm on a
+  native windows/macOS host, convert only then.
+- Production wiring layer in
+  `codex_appserver_project_section_decode_production_wiring_semantics.ml`:
+  the project/* and threadSection/* arms answered fail-open
+  at decode.  Fixed in codex_processors.ml: project/list
+  wrong-typed sortKey/sortDirection/cursor and non-u32
+  limit reject instead of paging with defaults;
+  project/create|import required name/roots/idempotencyKey
+  with roots entries, metadata values and import thread
+  ids strict (malformed entries no longer dropped before
+  creation); project/update wrong-typed name/roots/metadata
+  reject instead of preserving with success; project/move
+  wrong-typed beforeProjectId rejects instead of appending;
+  project/read|delete projectId required String;
+  threadSection/list cursor/limit strict, create|update
+  required name/sectionId with strict appearance
+  icon/color and double-option update appearance (a
+  malformed appearance no longer preserves under a
+  successful rename), delete required sectionId.  The
+  sqlite project/section store stays behind these
+  decisions.  ococ overlap (no app-server project/section
+  surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 5 new deepening86 checks incl. production and
+  negative probes (blocked registry, project/section
+  decode drops nothing, malformed root creates nothing,
+  update/move/list reject with state kept, section
+  create/update/delete reject with name kept); full
+  appserver selftest 1631 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver86).
