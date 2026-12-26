@@ -134,14 +134,31 @@ let resolve_provider ~codex_home (config : Cfg.config_toml) =
           | Some u -> u
           | None -> Resp.api_openai_base_url
         in
+        (* bearer_auth_for_provider (model-provider/src/auth.rs):
+           env_key api_key first (a set-but-missing env var is
+           an EnvVar error, never a fallthrough), then
+           experimental_bearer_token as the bearer. *)
         let auth_headers =
           match p.env_key with
           | Some env_name -> (
               match env_nonempty env_name with
-              | Some key -> [ ("authorization", "Bearer " ^ key) ]
-              | None -> [])
-          | None -> []
+              | Some key -> Ok [ ("authorization", "Bearer " ^ key) ]
+              | None ->
+                  Error
+                    (Printf.sprintf
+                       "Missing environment variable: `%s`.%s" env_name
+                       (match p.env_key_instructions with
+                       | Some i -> "\n" ^ i
+                       | None -> "")))
+          | None -> (
+              match p.experimental_bearer_token with
+              | Some token ->
+                  Ok [ ("authorization", "Bearer " ^ token) ]
+              | None -> Ok [])
         in
+        (match auth_headers with
+        | Error _ as e -> e
+        | Ok auth_headers ->
         let env_headers =
           List.filter_map
             (fun (header, env_name) ->
@@ -161,7 +178,7 @@ let resolve_provider ~codex_home (config : Cfg.config_toml) =
               Option.value
                 (Option.map Int64.to_int p.stream_max_retries)
                 ~default:Resp.default_stream_max_retries;
-          }
+          })
   | None ->
       if provider_id <> "openai" then
         Error

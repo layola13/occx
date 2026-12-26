@@ -597,6 +597,7 @@ type model_provider_info = {
   base_url : string option;
   env_key : string option;
   env_key_instructions : string option;
+  experimental_bearer_token : string option;
   wire_api : string; (* upstream default "responses" *)
   query_params : (string * string) list;
   http_headers : (string * string) list;
@@ -1916,7 +1917,9 @@ let decode_model_provider id raw =
          ModelProviderAuthInfo). *)
       let* _ = opt_string_at path raw "model_catalog_url" in
       let* _ = opt_string_at path raw "usage_url" in
-      let* _ = opt_string_at path raw "experimental_bearer_token" in
+      let* experimental_bearer_token =
+        opt_string_at path raw "experimental_bearer_token"
+      in
       let* _ = opt_string_at path raw "project_id" in
       let* _ = opt_string_at path raw "location" in
       let* _ =
@@ -2052,6 +2055,7 @@ let decode_model_provider id raw =
           base_url;
           env_key;
           env_key_instructions;
+          experimental_bearer_token;
           wire_api = Option.value wire_api ~default:"responses";
           query_params;
           http_headers;

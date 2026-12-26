@@ -246,4 +246,50 @@ let () =
          with
          | Error _ -> true
          | Ok () -> false));
+  (* experimental_bearer_token wiring (cxu-relay catch):
+     config-only token must reach the live Authorization
+     header; env_key wins over it; a set-but-missing env_key
+     errors instead of falling through (auth.rs
+     bearer_auth_for_provider). *)
+  let module Toml = Codex_config.Codex_toml in
+  let module CfgT = Codex_config.Codex_config_toml_types in
+  let resolve toml =
+    match Toml.parse toml with
+    | Error _ -> Error "toml parse"
+    | Ok root -> (
+        match CfgT.decode root with
+        | Error _ -> Error "config decode"
+        | Ok config ->
+            Codex_turn.resolve_provider ~codex_home:"/tmp" config)
+  in
+  let auth_of toml =
+    match resolve toml with
+    | Ok target ->
+        List.assoc_opt "authorization" target.Codex_turn.headers
+    | Error _ -> None
+  in
+  let provider_toml extra =
+    "model_provider = \"relay\"\n[model_providers.relay]\nname = \
+     \"relay\"\nbase_url = \"http://127.0.0.1:9/v1\"\n" ^ extra
+  in
+  check "probe experimental_bearer_token reaches authorization"
+    (auth_of
+       (provider_toml "experimental_bearer_token = \"cfg-token\"\n")
+     = Some "Bearer cfg-token");
+  Unix.putenv "OCCX_PROBE_ENV_KEY" "env-token";
+  check "probe env_key wins over experimental_bearer_token"
+    (auth_of
+       (provider_toml
+          "env_key = \"OCCX_PROBE_ENV_KEY\"\n\
+           experimental_bearer_token = \"cfg-token\"\n")
+     = Some "Bearer env-token");
+  check "negative probe missing env_key errors, no fallthrough"
+    (match
+       resolve
+         (provider_toml
+            "env_key = \"OCCX_PROBE_MISSING_KEY\"\n\
+             experimental_bearer_token = \"cfg-token\"\n")
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   if !failures > 0 then exit 1
