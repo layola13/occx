@@ -12501,3 +12501,65 @@ under ~/workspace/.tmp-cache/ut16-cli; OCaml toolchain
 disappeared once mid-round and was restored from cache by a
 sibling track).  ococ overlap: none found.  New-write
 share: 100%.
+
+## Unit-test surface expansion round 17: utils/cli zero-test depth (2026-12-27)
+
+Cli denominator 447 re-verified closed (447/447, remaining 0,
+round 14) and adjacent utils/cli unit tests 28/28 closed
+(round 15), separate calibers, never mixed, no cross-track
+sum.  This round depth-probes the utils/cli production files
+carrying zero upstream unit tests, never in either
+denominator: terminal_text.rs, cloud_options.rs,
+conversation_flag.rs, server_startup.rs.  +25 cases resident
+in codex_cli_unit_utils_cli_depth_probes (selftest), negative
+neighbours and parameter differentials pinned: sanitize CSI
+private params/final-byte range @..~/DEL-not-final/
+unterminated-drops-rest/final-search-crosses-controls, C1
+CSI, OSC 8 BEL/ST/C1-ST/C1-introducer/visible-URL-kept/
+unterminated-and-at-exact-end, non-OSC8 escapes dropping
+only the control char (title OSC and DCS payloads stay
+visible, upstream 1:1), controls vs tab/newline, multibyte
+and continuation-byte preservation, both occx sanitize
+copies agreeing case by case; cloud validate allowlist
+exact keys vs one-character neighbours (tui bare, tui2.,
+TUI., model., features.tui_multi_backend.enabled), first
+rejected named, saved-settings resume scope, env trim,
+root/exec cloud inherit merging with exec env winning;
+conversation flag warn-only-when-legacy-used, None value
+warns but pushes nothing, append order, frozen key/usage
+table; server startup apply warnings in options() order
+with duplicate/spaced/no-= /near-miss raw entries,
+local-dev guidance and credential-store differential,
+warn_about_server_options path/catalog wording.  Lion
+classes: A pure semantics throughout; invalid UTF-8 input
+is outside the upstream &str domain (D), pinned only for
+copy agreement and ASCII never being swallowed.  Skip
+count: 0, zero silent skips.  Deviations found and fixed
+(fail-open first): (1) cloud validate scanned raw override
+strings, so a malformed override (missing = / empty key)
+was silently skipped by the cloud guard instead of
+erroring out of parse_overrides as upstream, and
+use_legacy_landlock was rejected under its raw name
+instead of the canonicalised features.use_legacy_landlock;
+the guard now consumes parse_overrides keys/errors in
+upstream validate order (local options, env, parse,
+saved-settings, allowlist).  (2) toml_render used OCaml %S,
+escaping every UTF-8 byte as a decimal escape TOML cannot
+parse, so a conversation-flag string value with non-ASCII
+rendered unparseable; now TOML basic-string escaping with
+non-ASCII readable, float 1.0/inf rendered TOML-style.
+(3) startup_path_decision passed any ~-prefixed path
+through; upstream Path::starts_with("~") is component-wise,
+so ~user/... absolutizes.  (4) the two sanitize copies
+diverged on invalid UTF-8 (utils decoder swallowed ASCII
+after a bogus lead byte, exec byte scanner kept raw C1
+bytes); both now run the same UTF-8-unit algorithm with
+continuation validation.  Two probe expectations were
+corrected against upstream semantics during the round (raw
+0x9B is the CSI introducer and eats the final byte;
+non-cloud malformed overrides error via the config-parse
+channel with a different prefix) -- assertions were
+sharpened, never loosened.  selftest 3,438 checks, 0
+failures (dune -j 2, isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/ut17-cli).  ococ overlap: none
+found.  New-write share: 100%.

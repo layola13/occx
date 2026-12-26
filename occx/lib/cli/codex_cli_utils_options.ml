@@ -88,16 +88,23 @@ let utf8_units s =
     if i >= n then List.rev acc
     else
       let b = Char.code s.[i] in
+      let cont j =
+        j < n && Char.code s.[j] >= 0x80 && Char.code s.[j] <= 0xBF
+      in
       let len, cp =
         if b < 0x80 then (1, b)
-        else if b >= 0xC2 && b <= 0xDF && i + 1 < n then
+        else if b >= 0xC2 && b <= 0xDF && cont (i + 1) then
           (2, ((b land 0x1F) lsl 6) lor (Char.code s.[i + 1] land 0x3F))
-        else if b >= 0xE0 && b <= 0xEF && i + 2 < n then
+        else if b >= 0xE0 && b <= 0xEF && cont (i + 1) && cont (i + 2)
+        then
           ( 3,
             ((b land 0x0F) lsl 12)
             lor ((Char.code s.[i + 1] land 0x3F) lsl 6)
             lor (Char.code s.[i + 2] land 0x3F) )
-        else if b >= 0xF0 && b <= 0xF4 && i + 3 < n then
+        else if
+          b >= 0xF0 && b <= 0xF4 && cont (i + 1) && cont (i + 2)
+          && cont (i + 3)
+        then
           ( 4,
             ((b land 0x07) lsl 18)
             lor ((Char.code s.[i + 1] land 0x3F) lsl 12)
@@ -227,10 +234,42 @@ type toml_value =
   | TTable of (string * toml_value) list
   | TDatetime of string
 
+(* TOML basic-string rendering (toml::Value Display): quote,
+   backslash and the named control escapes, other controls as
+   \uXXXX, non-ASCII kept readable -- OCaml %S would escape
+   every UTF-8 byte as a decimal escape TOML cannot parse. *)
+let toml_render_string s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\b' -> Buffer.add_string buf "\\b"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\012' -> Buffer.add_string buf "\\f"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | c when Char.code c < 0x20 || Char.code c = 0x7F ->
+          Buffer.add_string buf (Printf.sprintf "\\u%04X" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let toml_render_float f =
+  if f <> f then "nan"
+  else if f = infinity then "inf"
+  else if f = neg_infinity then "-inf"
+  else
+    let s = string_of_float f in
+    if s.[String.length s - 1] = '.' then s ^ "0" else s
+
 let rec toml_render = function
-  | TString s -> Printf.sprintf "%S" s
+  | TString s -> toml_render_string s
   | TInt i -> Int64.to_string i
-  | TFloat f -> string_of_float f
+  | TFloat f -> toml_render_float f
   | TBool b -> string_of_bool b
   | TArray items ->
       "[" ^ String.concat ", " (List.map toml_render items) ^ "]"
@@ -821,7 +860,10 @@ let credential_store_values ~local_dev_build =
   else [ "file"; "keyring"; "auto"; "ephemeral" ]
 
 let startup_path_decision value =
-  if starts_with value "~" then `Passthrough value
+  (* Path::starts_with("~") is component-wise upstream: only
+     "~" itself and "~/..." pass through; "~user/..." is a
+     plain relative path and absolutizes. *)
+  if value = "~" || starts_with value "~/" then `Passthrough value
   else `Absolutize value
 
 let server_startup_path_keys = [ "log_dir"; "model_catalog_json" ]

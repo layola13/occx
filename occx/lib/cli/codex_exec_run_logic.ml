@@ -865,46 +865,92 @@ let fork_source ~session_id ~resolve_thread_id ~read_latest_cwd ~shutdown =
    except tabs and newlines.  C1 controls arrive UTF-8 encoded
    (0xC2 0x9B / 0xC2 0x9D / 0xC2 0x9C). *)
 let sanitize_terminal_text text =
+  (* Same unit algorithm as the utils/cli copy
+     (Codex_cli_utils_options.sanitize_terminal_text): decode
+     UTF-8 units (invalid bytes are single units, never
+     swallowing following ASCII), then strip CSI / OSC 8 /
+     lone controls except tab and newline. *)
   let n = String.length text in
+  let units =
+    let rec go i acc =
+      if i >= n then List.rev acc
+      else
+        let b = Char.code text.[i] in
+        let cont j =
+          j < n
+          && Char.code text.[j] >= 0x80
+          && Char.code text.[j] <= 0xBF
+        in
+        let len, cp =
+          if b < 0x80 then (1, b)
+          else if b >= 0xC2 && b <= 0xDF && cont (i + 1) then
+            (2, ((b land 0x1F) lsl 6) lor (Char.code text.[i + 1] land 0x3F))
+          else if b >= 0xE0 && b <= 0xEF && cont (i + 1) && cont (i + 2)
+          then
+            ( 3,
+              ((b land 0x0F) lsl 12)
+              lor ((Char.code text.[i + 1] land 0x3F) lsl 6)
+              lor (Char.code text.[i + 2] land 0x3F) )
+          else if
+            b >= 0xF0 && b <= 0xF4 && cont (i + 1) && cont (i + 2)
+            && cont (i + 3)
+          then
+            ( 4,
+              ((b land 0x07) lsl 18)
+              lor ((Char.code text.[i + 1] land 0x3F) lsl 12)
+              lor ((Char.code text.[i + 2] land 0x3F) lsl 6)
+              lor (Char.code text.[i + 3] land 0x3F) )
+          else (1, b)
+        in
+        go (i + len) ((cp, String.sub text i len) :: acc)
+    in
+    Array.of_list (go 0 [])
+  in
+  let m = Array.length units in
   let buf = Buffer.create n in
-  let is_c1 i b =
-    i + 1 < n && Char.code text.[i] = 0xC2 && Char.code text.[i + 1] = b
-  in
-  let starts i s =
-    let m = String.length s in
-    i + m <= n && String.sub text i m = s
-  in
-  let rec skip_csi i =
-    (* i just past the introducer; final byte is 0x40..0x7E *)
-    if i >= n then n
-    else
-      let c = Char.code text.[i] in
-      if c >= 0x40 && c <= 0x7E then i + 1 else skip_csi (i + 1)
-  in
-  let rec skip_osc8 i =
-    if i >= n then n
-    else if text.[i] = '\x07' then i + 1
-    else if is_c1 i 0x9C then i + 2
-    else if starts i "\x1b\\" then i + 2
-    else skip_osc8 (i + 1)
-  in
-  let rec go i =
-    if i < n then
-      let c = text.[i] in
-      if starts i "\x1b[" then go (skip_csi (i + 2))
-      else if is_c1 i 0x9B then go (skip_csi (i + 2))
-      else if starts i "\x1b]8;" then go (skip_osc8 (i + 4))
-      else if is_c1 i 0x9D && starts (i + 2) "8;" then go (skip_osc8 (i + 4))
-      else if
-        (Char.code c < 0x20 && c <> '\n' && c <> '\t') || Char.code c = 0x7F
-      then go (i + 1)
-      else if is_c1 i 0x9C || (Char.code c = 0xC2 && i + 1 < n && Char.code text.[i + 1] >= 0x80 && Char.code text.[i + 1] <= 0x9F)
-      then go (i + 2)
-      else (
-        Buffer.add_char buf c;
-        go (i + 1))
-  in
-  go 0;
+  let i = ref 0 in
+  while !i < m do
+    let cp, raw = units.(!i) in
+    let is_control = cp < 0x20 || (cp >= 0x7F && cp <= 0x9F) in
+    if (not is_control) || cp = 0x0A || cp = 0x09 then (
+      Buffer.add_string buf raw;
+      incr i)
+    else if
+      (cp = 0x1B && !i + 1 < m && fst units.(!i + 1) = 0x5B) || cp = 0x9B
+    then (
+      i := !i + if cp = 0x1B then 2 else 1;
+      while
+        !i < m
+        &&
+        let c = fst units.(!i) in
+        not (c >= 0x40 && c <= 0x7E)
+      do
+        incr i
+      done;
+      if !i < m then incr i)
+    else if
+      (cp = 0x1B && !i + 3 < m
+       && fst units.(!i + 1) = 0x5D
+       && fst units.(!i + 2) = 0x38
+       && fst units.(!i + 3) = 0x3B)
+      || (cp = 0x9D && !i + 2 < m
+          && fst units.(!i + 1) = 0x38
+          && fst units.(!i + 2) = 0x3B)
+    then (
+      i := !i + if cp = 0x1B then 4 else 3;
+      let closed = ref false in
+      while !i < m && not !closed do
+        let c = fst units.(!i) in
+        if c = 0x07 || c = 0x9C then (
+          incr i;
+          closed := true)
+        else if c = 0x1B && !i + 1 < m && fst units.(!i + 1) = 0x5C then (
+          i := !i + 2;
+          closed := true)
+        else incr i
+      done)
+    else incr i
+  done;
   Buffer.contents buf
 
 type turn_item_text =

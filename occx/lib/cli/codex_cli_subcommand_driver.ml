@@ -34,6 +34,7 @@ module Clap = Codex_clap
 module Logic = Codex_cli_subcommand_logic
 module Dispatch = Codex_cli_dispatch
 module Exec_logic = Codex_exec_run_logic
+module Utils = Codex_cli_utils_options
 
 type outcome = {
   exit_code : int;
@@ -358,6 +359,25 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
   let remote =
     Clap.get_one m "remote" <> None
     || Clap.get_one m "exec_remote" <> None in
+  (* CloudOptions::validate parses the overrides itself
+     (parse_overrides): malformed entries error out of
+     validate and keys arrive canonicalised
+     (use_legacy_landlock -> features.use_legacy_landlock),
+     so the cloud arms below consume parsed keys, never a
+     raw string scan that would skip malformed entries. *)
+  let cloud_parsed_overrides =
+    Utils.parse_overrides (Clap.get_all m "raw_overrides")
+  in
+  let cloud_override_keys =
+    match cloud_parsed_overrides with
+    | Ok pairs -> List.map fst pairs
+    | Error _ -> []
+  in
+  let cloud_feature_keys =
+    List.map
+      (fun f -> "features." ^ f)
+      (Clap.get_all m "enable" @ Clap.get_all m "disable")
+  in
   let launch_guard =
     (* apply_prompt_options (launch_flags.rs) *)
     if
@@ -454,15 +474,20 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
          | None -> false)
     then Some "--env requires a saved environment ID"
     else if
+      cloud
+      && (match cloud_parsed_overrides with
+          | Error _ -> true
+          | Ok _ -> false)
+    then
+      Some
+        (match cloud_parsed_overrides with
+         | Error e -> e
+         | Ok _ -> assert false)
+    else if
       cloud && is_resume
       && (Clap.get_one m "cloud_env" <> None
          || Clap.get_one m "model" <> None
-         || List.exists
-              (fun o ->
-                match String.index_opt o '=' with
-                | Some i -> String.trim (String.sub o 0 i) = "model"
-                | None -> false)
-              (Clap.get_all m "raw_overrides"))
+         || List.mem "model" cloud_override_keys)
     then
       Some "Cloud manages the environment and model when you resume or fork"
     else if
@@ -479,15 +504,7 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
                   ]
                || String.length key >= 4
                   && String.sub key 0 4 = "tui."))
-           (List.filter_map
-              (fun o ->
-                match String.index_opt o '=' with
-                | Some i -> Some (String.trim (String.sub o 0 i))
-                | None -> None)
-              (Clap.get_all m "raw_overrides")
-           @ List.map
-               (fun f -> "features." ^ f)
-               (Clap.get_all m "enable" @ Clap.get_all m "disable"))
+           (cloud_override_keys @ cloud_feature_keys)
     then
       Some
         (let key =
@@ -503,15 +520,7 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
                     ]
                  || String.length key >= 4
                     && String.sub key 0 4 = "tui."))
-             (List.filter_map
-                (fun o ->
-                  match String.index_opt o '=' with
-                  | Some i -> Some (String.trim (String.sub o 0 i))
-                  | None -> None)
-                (Clap.get_all m "raw_overrides")
-             @ List.map
-                 (fun f -> "features." ^ f)
-                 (Clap.get_all m "enable" @ Clap.get_all m "disable"))
+             (cloud_override_keys @ cloud_feature_keys)
          in
          "--cloud cannot enforce the local config override " ^ key)
     else if
