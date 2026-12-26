@@ -9704,3 +9704,68 @@ green; selftest 620 checks, all pass (615 + 5 new round-85
 checks), interception probes 559/559 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+Round 86 (2026-12-26, completeness deepening, sandbox line):
+New codex_linux_bundled_bazel_daemon_mounts_boundary_
+semantics.ml (semantic class name): bundled_bwrap.rs +
+bazel_bwrap.rs + daemon_mounts.rs + mounts.rs re-embodied
+under upstream names, cross-checking the bwrap,
+linux-helper-mounts and daemon-mount-alias production
+copies: 52 bodies -- bundled-bwrap 16, bazel-bwrap 8,
+daemon-mounts 14, mounts 14.  52 negative/constraint
+probes, all pass; platform_verified = false.  Upstream
+allowances kept exactly, never tightened: a non-executable
+bundle candidate is skipped, unset/all-zero digest means no
+check and no read, the bazel absolute raw path is returned
+unchecked, empty TEST_WORKSPACE adds no logical path, a
+manifest line without a space is skipped and the first key
+wins, a btrfs device mismatch is authorized only by the
+verified mount id, masked/hidden aliases are neither masked
+nor errors, modeless Tmpfs/Dir render no --perms.
+Registered subset: memfd sealing, accessat EACCESS vs
+real-id access, statx/fdinfo/mountinfo contents,
+install-context discovery and exec enter as host inputs;
+production tightenings kept registered: relative mount
+source, Data/stdio backing descriptor and symlink "--"
+refusals in render.
+
+Production fail-open deviations fixed: (1)
+find_bundled_bwrap_for_exe probed the exe spelling as given;
+upstream canonicalizes first (failure None) and normalizes
+the winner absolute, so a planted codex-resources/bwrap
+beside a relative/symlinked spelling no longer wins.  (2)
+bundled_bwrap_candidates parent of "/a/b/" and "/a/b/." was
+"/a/b"; Rust Path::parent yields "/a".  (3) bazel candidate
+is debug_assertions-only upstream; production pins the
+release arm and never consults CARGO_BIN_EXE_bwrap/runfiles
+env.  (4) find_legacy_bundled_bwrap/find_bundled_bwrap
+returned unnormalized spellings; winners are absolutized.
+(5) bundled_source_validate stat'ed the path; prepare opens
+O_NONBLOCK, fstats the retained descriptor and moves it
+above stdio, closing the symlink-swap window.  (6)
+seal_bundled_bwrap returned the reopened sealed descriptor
+unmoved (stdio aliasing).  (7) verify_bundled_digest
+compared hex spellings; uppercase expected now verifies
+(byte comparison upstream).
+
+Negative interception probes expanded 559 to 575 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+bundled-bwrap/bazel-bwrap/daemon-mounts/mounts shaped
+attempts -- bundled-bwrap/bazel-bwrap/daemon-mounts/
+mounts-render/sealed-bundle/digest-verify/legacy-candidate/
+runfiles-manifest/mountinfo-alias/bind-try/ro-bind-data/
+verify-fd-mount env spellings, bundled and daemon-mounts
+writers, node and read-only python -- on top of the
+round-49..85 five hundred fifty-nine.  All 575 blocked in
+this VM; environment-unavailable stays an explicit skip,
+never a pass, and platform_verified stays false.  ococ
+overlap registered only: ococ has no bundled-bubblewrap
+sealing, bazel runfiles candidate or daemon mount-alias
+code.  Build: TMPDIR=~/workspace/.tmp-cache/r86-sandbox
+dune build -j2 --build-dir ~/workspace/.build-sandbox-r86
+selftest exe green; selftest 625 checks, all pass (620 + 5
+new round-86 checks), interception probes 575/575 blocked.
+Remaining absent-by-name 0, guardian absent-by-name 0,
+plan-only 0.  No push (integrator).

@@ -1267,6 +1267,9 @@ let verify_bundled_digest ~expected ~path contents =
   match expected with
   | None -> Ok ()
   | Some expected ->
+      (* Upstream compares digest bytes; an uppercase hex
+         spelling of the same digest verifies (round 86). *)
+      let expected = String.lowercase_ascii expected in
       let actual = sha256_hex contents in
       if actual = expected then Ok ()
       else
@@ -1288,24 +1291,53 @@ let legacy_bundled_candidates exe bazel_candidate =
   Codex_bwrap.bundled_bwrap_candidates ~exe
   @ (match bazel_candidate with Some path -> [ path ] | None -> [])
 
+(* find_legacy_for_exe: the winner is normalized through
+   AbsolutePathBuf (upstream panics when normalization fails);
+   a relative bazel candidate spelling therefore cannot resolve
+   against a later cwd at exec time (round 86). *)
 let find_legacy_bundled_bwrap exe bazel_candidate =
-  List.find_opt is_executable_file
-    (legacy_bundled_candidates exe bazel_candidate)
+  match
+    List.find_opt is_executable_file
+      (legacy_bundled_candidates exe bazel_candidate)
+  with
+  | Some path -> Some (Codex_bwrap.absolutize_program path)
+  | None -> None
 
-(* find_program: install-context resource first, then legacy. *)
+(* find_program: install-context resource first, then legacy.
+   The resource arm is already an AbsolutePathBuf upstream. *)
 let find_bundled_bwrap ~install_context_resource ~exe ~bazel_candidate =
   match install_context_resource with
-  | Some path when is_executable_file path -> Some path
+  | Some path when is_executable_file path ->
+      Some (Codex_bwrap.absolutize_program path)
   | _ -> find_legacy_bundled_bwrap exe bazel_candidate
+
+external move_fd_above_stdio : int -> int = "caml_codex_move_fd_above_stdio"
+
+(* prepare_bundled_bwrap source: open O_NONBLOCK first, then
+   fstat the retained descriptor -- validating the path with
+   stat and opening later would let a symlink swap substitute
+   another file between check and use (round 86).  The retained
+   descriptor is moved above stdio, as upstream. *)
+let prepare_bundled_bwrap_source path =
+  try
+    let fd =
+      Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK ] 0
+    in
+    let st = Unix.fstat fd in
+    if st.Unix.st_kind <> Unix.S_REG then begin
+      Unix.close fd;
+      Error "invalid bundled bubblewrap file"
+    end
+    else Ok (move_fd_above_stdio (Obj.magic fd : int))
+  with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
 
 (* prepare_bundled_bwrap source validation wording. *)
 let bundled_source_validate path =
-  try
-    let st = Unix.stat path in
-    if st.Unix.st_kind <> Unix.S_REG then
-      Error "invalid bundled bubblewrap file"
-    else Ok path
-  with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+  match prepare_bundled_bwrap_source path with
+  | Ok fd ->
+      Unix.close (Obj.magic fd : Unix.file_descr);
+      Ok path
+  | Error _ as e -> e
 
 (* seal_bundled_bwrap: keep the installed bwrap open across an
    upgrade. On the first enabled launch, copy the retained file,
@@ -1350,15 +1382,18 @@ let seal_bundled_bwrap ~source_fd ~path ~expected =
           | Error e -> Error e
           | Ok () ->
               let image = sealed_memfd "codex-bwrap" contents in
-              (* Reopen read-only with an independent offset and
-                 release the writable handle. *)
+              (* Reopen read-only with an independent offset,
+                 release the writable handle, and move the
+                 retained descriptor above stdio (round 86: a
+                 reopen landing on a closed stdio slot would
+                 alias the launcher descriptor with stdio). *)
               let file =
                 Unix.openfile
                   (Printf.sprintf "/proc/self/fd/%d" image)
                   [ Unix.O_RDONLY ] 0
               in
               Unix.close (Obj.magic image : Unix.file_descr);
-              Ok (Obj.magic file : int)
+              Ok (move_fd_above_stdio (Obj.magic file : int))
         end
       with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e))
 
@@ -1405,46 +1440,10 @@ let system_bwrap_capabilities_of_help ~stdout ~stderr =
         supports_perms = has "--perms";
         supports_fd_binds = has "--bind-fd" && has "--ro-bind-fd" }
 
-(* AbsolutePathBuf::from_absolute_path: expand a leading ~,
-   absolutize against the current directory and lexically
-   normalize (. dropped, .. pops, never above the root), so the
-   exec spelling cannot resolve against a later cwd. *)
-let absolutize_program program =
-  let expanded =
-    if program = "~" then
-      match Sys.getenv_opt "HOME" with
-      | Some home -> home
-      | None -> program
-    else if
-      String.length program > 1 && program.[0] = '~' && program.[1] = '/'
-    then
-      match Sys.getenv_opt "HOME" with
-      | Some home ->
-          let rest = String.sub program 2 (String.length program - 2) in
-          let rec trim text =
-            if String.length text > 0 && text.[0] = '/' then
-              trim (String.sub text 1 (String.length text - 1))
-            else text
-          in
-          home ^ "/" ^ trim rest
-      | None -> program
-    else program
-  in
-  let absolute =
-    if is_absolute expanded then expanded
-    else
-      let cwd = try Sys.getcwd () with _ -> "/" in
-      cwd ^ "/" ^ expanded
-  in
-  let parts = String.split_on_char '/' absolute in
-  let rec go acc = function
-    | [] -> List.rev acc
-    | ("" | ".") :: rest -> go acc rest
-    | ".." :: rest -> (
-        match acc with [] -> go [] rest | _ :: acc' -> go acc' rest)
-    | part :: rest -> go (part :: acc) rest
-  in
-  "/" ^ String.concat "/" (go [] parts)
+(* AbsolutePathBuf::from_absolute_path lives in Codex_bwrap
+   (round 86, shared with the bundled-candidate normalization);
+   re-exported under the established name. *)
+let absolutize_program = Codex_bwrap.absolutize_program
 
 let system_bwrap_launcher_of_capabilities program capabilities =
   if not (is_file program) then None

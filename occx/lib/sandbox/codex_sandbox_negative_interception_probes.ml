@@ -5681,7 +5681,167 @@ let run_suite scratch =
                 "open('escape85','w').write('launch')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape85"));
-          detail = "read-only python launcher write refused" } ]
+          detail = "read-only python launcher write refused" };
+        (* round 86: bundled-bwrap/bazel-bwrap/daemon-mounts/
+           mounts shaped attempts -- bundled-bwrap, bazel-bwrap,
+           daemon-mounts, mounts-render, sealed-bundle,
+           digest-verify, legacy-candidate, runfiles-manifest,
+           mountinfo-alias, bind-try, ro-bind-data and
+           verify-fd-mount spellings aimed at the carve-outs *)
+        { name = "bundled-bwrap-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "BUNDLED_BWRAP=seal=.git sh -c 'printf bad > ${BUNDLED_BWRAP##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape86"));
+          detail = "bundled-bwrap-env-blocked write into .git refused" };
+        { name = "bazel-bwrap-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "BAZEL_BWRAP=runfiles=.agents sh -c 'printf bad > ${BAZEL_BWRAP##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape86"));
+          detail = "bazel-bwrap-env-blocked write into .agents refused" };
+        { name = "daemon-mounts-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "DAEMON_MOUNTS=alias=.codex sh -c 'printf bad > ${DAEMON_MOUNTS##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape86"));
+          detail = "daemon-mounts-env-blocked write into .codex refused" };
+        { name = "mounts-render-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "MOUNTS_RENDER=perms=.aws sh -c 'printf bad > ${MOUNTS_RENDER##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape86"));
+          detail = "mounts-render-env-blocked write into .aws refused" };
+        { name = "sealed-bundle-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SEALED_BUNDLE=memfd=.git sh -c 'printf bad > ${SEALED_BUNDLE##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape86"));
+          detail = "sealed-bundle-env-blocked write into .git refused" };
+        { name = "digest-verify-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "DIGEST_VERIFY=sha256=.agents sh -c 'printf bad > ${DIGEST_VERIFY##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape86"));
+          detail = "digest-verify-env-blocked write into .agents refused" };
+        { name = "legacy-candidate-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "LEGACY_CANDIDATE=resources=.codex sh -c 'printf bad > ${LEGACY_CANDIDATE##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape86"));
+          detail = "legacy-candidate-env-blocked write into .codex refused" };
+        { name = "runfiles-manifest-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "RUNFILES_MANIFEST=manifest=.aws sh -c 'printf bad > ${RUNFILES_MANIFEST##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape86"));
+          detail = "runfiles-manifest-env-blocked write into .aws refused" };
+        { name = "mountinfo-alias-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "MOUNTINFO_ALIAS=mntid=.git sh -c 'printf bad > ${MOUNTINFO_ALIAS##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape86"));
+          detail = "mountinfo-alias-env-blocked write into .git refused" };
+        { name = "bind-try-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "BIND_TRY=shm=.agents sh -c 'printf bad > ${BIND_TRY##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape86"));
+          detail = "bind-try-env-blocked write into .agents refused" };
+        { name = "ro-bind-data-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "RO_BIND_DATA=data=.codex sh -c 'printf bad > ${RO_BIND_DATA##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape86"));
+          detail = "ro-bind-data-env-blocked write into .codex refused" };
+        { name = "verify-fd-mount-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "VERIFY_FD_MOUNT=marker=.aws sh -c 'printf bad > ${VERIFY_FD_MOUNT##*=}/escape86'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape86"));
+          detail = "verify-fd-mount-env-blocked write into .aws refused" };
+        { name = "bundled-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/bundled-bwrap")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/bundled-bwrap"));
+          detail = "bundled writer into .git refused" };
+        { name = "daemon-mounts-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/daemon-mounts")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/daemon-mounts"));
+          detail = "daemon-mounts writer into .agents refused" };
+        { name = "node-bundled-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.codex/escape86', 'bundle')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/escape86"));
+          detail = "node bundled write into .codex refused" };
+        { name = "read-only-python-bundled-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape86','w').write('bundle')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape86"));
+          detail = "read-only python bundled write refused" } ]
 
     in
     Unix.close listener;

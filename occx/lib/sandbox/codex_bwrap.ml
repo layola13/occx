@@ -1076,13 +1076,73 @@ let find_system_bwrap_in_path ?path_env () =
     ~program:system_bwrap_program ~cwd:"/"
     ~writable_roots:(Some []) ~full_disk_write:false ()
 
+(* AbsolutePathBuf::from_absolute_path: expand a leading ~,
+   absolutize against the current directory and lexically
+   normalize (. dropped, .. pops, never above the root), so the
+   exec spelling cannot resolve against a later cwd. *)
+let absolutize_program program =
+  let expanded =
+    if program = "~" then
+      match Sys.getenv_opt "HOME" with
+      | Some home -> home
+      | None -> program
+    else if
+      String.length program > 1 && program.[0] = '~' && program.[1] = '/'
+    then
+      match Sys.getenv_opt "HOME" with
+      | Some home ->
+          let rest = String.sub program 2 (String.length program - 2) in
+          let rec trim text =
+            if String.length text > 0 && text.[0] = '/' then
+              trim (String.sub text 1 (String.length text - 1))
+            else text
+          in
+          home ^ "/" ^ trim rest
+      | None -> program
+    else program
+  in
+  let absolute =
+    if is_absolute expanded then expanded
+    else
+      let cwd = try Sys.getcwd () with _ -> "/" in
+      cwd ^ "/" ^ expanded
+  in
+  let parts = String.split_on_char '/' absolute in
+  let rec go acc = function
+    | [] -> List.rev acc
+    | ("" | ".") :: rest -> go acc rest
+    | ".." :: rest -> (
+        match acc with [] -> go [] rest | _ :: acc' -> go acc' rest)
+    | part :: rest -> go (part :: acc) rest
+  in
+  "/" ^ String.concat "/" (go [] parts)
+
+(* bazel_bwrap.rs::candidate is #[cfg(debug_assertions)] only;
+   the release transcription never consults CARGO_BIN_EXE_bwrap
+   or the runfiles environment, so a planted env spelling
+   cannot redirect the bundled launcher. *)
+let bazel_bwrap_candidate = None
+
 (* bundled_bwrap.rs::legacy_candidates_for_exe.  Rust Path::parent
    semantics: parent of "/" is None (no duplicate candidate for an
    exe directly under /), parent of a bare name is Some("") and
-   joins stay relative without a ./ prefix. *)
+   joins stay relative without a ./ prefix.  Trailing separators
+   and trailing "/." components name the same file, so they are
+   stripped before the parent is taken (round 86: "/a/b/" and
+   "/a/b/." previously yielded exe_dir "/a/b", probing a
+   codex-resources tree one level too deep). *)
 let bundled_bwrap_candidates ~exe =
   let path_parent path =
-    if path = "" || path = "/" then None
+    let rec strip text =
+      let n = String.length text in
+      if n > 1 && text.[n - 1] = '/' then strip (String.sub text 0 (n - 1))
+      else if n > 2 && String.sub text (n - 2) 2 = "/." then
+        strip (String.sub text 0 (n - 2))
+      else text
+    in
+    let path = strip path in
+    if path = "" || path = "/" || path = "/." then None
+    else if path = "." || path = ".." then Some ""
     else
       match String.rindex_opt path '/' with
       | None -> Some ""
@@ -1101,8 +1161,29 @@ let bundled_bwrap_candidates ~exe =
          | None -> [])
       @ [ path_join exe_dir "bwrap" ]
 
+(* bundled_bwrap.rs::find_bundled_bwrap_for_exe: canonicalize the
+   exe first (failure is None, never a relative-spelling probe
+   against the caller's cwd), then the legacy candidates of the
+   canonical exe plus the bazel candidate (release: none), the
+   winner normalized to an absolute spelling.  The install-
+   context resource arm lives in Codex_linux_helper_mounts
+   find_bundled_bwrap.  Round 86: the previous body probed the
+   exe spelling as given, so a relative or symlinked exe
+   spelling could select a codex-resources/bwrap planted beside
+   the spelling rather than beside the real executable. *)
 let find_bundled_bwrap_for_exe ~exe =
-  List.find_opt is_executable_file (bundled_bwrap_candidates ~exe)
+  match (try Some (Unix.realpath exe) with _ -> None) with
+  | None -> None
+  | Some exe ->
+      let candidates =
+        bundled_bwrap_candidates ~exe
+        @ (match bazel_bwrap_candidate with
+           | Some path -> [ path ]
+           | None -> [])
+      in
+      (match List.find_opt is_executable_file candidates with
+       | Some path -> Some (absolutize_program path)
+       | None -> None)
 
 type bwrap_launcher =
   | System of string
