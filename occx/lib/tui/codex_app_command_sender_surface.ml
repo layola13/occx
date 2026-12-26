@@ -108,6 +108,25 @@ type app_command =
   | Command_review of { target : string }
   | Command_approve_guardian_denied_action of { event : string }
 
+(* Debug rendering for the realtime commands: payloads are
+   always the redacted marker, never the SDP offer (ICE
+   credentials) or the spoken text; the values themselves
+   stay available for signaling via the accessors above. *)
+let app_command_debug = function
+  | Command_realtime_start { thread_id; attempt_id; offer_sdp } ->
+      Printf.sprintf
+        "RealtimeConversationStart { thread_id: %s, attempt_id: %d, \
+         offer_sdp: %s }"
+        thread_id attempt_id (realtime_sdp_debug offer_sdp)
+  | Command_realtime_speech
+      { thread_id; attempt_id; input_generation; delivery_id; text } ->
+      Printf.sprintf
+        "RealtimeConversationSpeech { thread_id: %s, attempt_id: %d, \
+         input_generation: %d, delivery_id: %d, text: %s }"
+        thread_id attempt_id input_generation delivery_id
+        (realtime_speech_text_debug text)
+  | _ -> "<app command>"
+
 let realtime_thread_id = function
   | Command_realtime_start { thread_id; _ }
   | Command_realtime_stop { thread_id }

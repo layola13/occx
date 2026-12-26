@@ -461,6 +461,51 @@ let action_strokes keymap (action : C.runtime_action_binding) =
         else [])
       keymap.chords.C.bindings
 
+(* Consent actions (list accept, composer submit/queue,
+   chat permission-mode switch, approval approve actions) must
+   stay ASCII: a non-ASCII stroke can alias a denial or
+   cancellation key on another layout, including plain
+   UTF-8 input without physical-key metadata.  Resolved
+   strokes are validated, so chord completions and every
+   expanded leader prefix obey the same rule; composer
+   submit/queue also accept MCP elicitation text forms.
+   Non-ASCII is a Char byte >= 128 in this surface's
+   binding representation.  Returns the upstream error
+   wording for the first offending action. *)
+let validate_consent_bindings keymap =
+  let is_consent (id : K.action_id) =
+    match (id.K.context, id.K.action) with
+    | K.List, "accept" -> true
+    | K.Composer, ("submit" | "queue") -> true
+    | K.Chat, ("next_permission_mode" | "previous_permission_mode") ->
+        true
+    | K.Approval,
+      ("approve" | "approve_for_session" | "approve_for_prefix") ->
+        true
+    | _ -> false
+  in
+  let non_ascii_stroke (binding : key_binding) =
+    match binding.C.code with
+    | C.Char ch -> Char.code ch >= 128
+    | _ -> false
+  in
+  match
+    List.find_opt
+      (fun action ->
+        is_consent action.C.binding_id
+        && List.exists non_ascii_stroke
+             (action_strokes keymap action))
+      (runtime_action_bindings keymap)
+  with
+  | None -> Ok ()
+  | Some action ->
+      Error
+        (Printf.sprintf
+           "Invalid `%s`: non-ASCII bindings can alias denial or \
+            cancellation keys on another keyboard layout. Choose \
+            an ASCII key for consent actions."
+           (K.config_path action.C.binding_id))
+
 let transcript_backtrack_reserved_bindings =
   [ ("fixed.transcript_edit_previous", C.plain C.Esc);
     ("fixed.transcript_edit_previous",

@@ -40,6 +40,96 @@ let granted_permission_profile_from_request_plan
     ~network_enabled ~has_file_system =
   (network_enabled, has_file_system)
 
+(* granted_permission_profile_from_request, executable
+   shape: the core profile carries canonical entries plus
+   an optional glob depth; legacy read/write roots are
+   present only when the core profile is exactly the
+   legacy shape.  Conversion back to the wire profile:
+   legacy roots synthesize Read/Write entries (read paths
+   first) and drop the glob depth; otherwise read/write
+   lists are rebuilt only when every entry is a plain
+   path with Read/Write access and no glob depth is set
+   (a Deny or special-path entry keeps read/write absent,
+   never downgraded), entries are preserved verbatim and
+   the glob depth survives. *)
+type fs_access = Fs_read | Fs_write | Fs_deny
+
+type fs_entry = { fs_path : string; fs_access : fs_access }
+
+type core_fs_permissions = {
+  core_entries : fs_entry list;
+  core_glob_scan_max_depth : int option;
+  core_legacy_roots : (string list option * string list option) option;
+}
+
+type granted_fs_permissions = {
+  granted_read : string list option;
+  granted_write : string list option;
+  granted_glob_scan_max_depth : int option;
+  granted_entries : fs_entry list option;
+}
+
+let granted_fs_from_core core =
+  match core.core_legacy_roots with
+  | Some (read, write) ->
+      let entries =
+        (match read with
+         | Some paths ->
+             List.map
+               (fun path -> { fs_path = path; fs_access = Fs_read })
+               paths
+         | None -> [])
+        @ (match write with
+           | Some paths ->
+               List.map
+                 (fun path ->
+                   { fs_path = path; fs_access = Fs_write })
+                 paths
+           | None -> [])
+      in
+      { granted_read = read; granted_write = write;
+        granted_glob_scan_max_depth = None;
+        granted_entries = Some entries }
+  | None ->
+      let is_plain_path path =
+        String.length path > 0 && path.[0] = '/'
+      in
+      let legacy_compatible =
+        core.core_glob_scan_max_depth = None
+        && List.for_all
+             (fun entry ->
+               is_plain_path entry.fs_path
+               && entry.fs_access <> Fs_deny)
+             core.core_entries
+      in
+      let paths access =
+        List.filter_map
+          (fun entry ->
+            if entry.fs_access = access then Some entry.fs_path
+            else None)
+          core.core_entries
+      in
+      let read = paths Fs_read and write = paths Fs_write in
+      { granted_read =
+          (if legacy_compatible && read <> [] then Some read
+           else None);
+        granted_write =
+          (if legacy_compatible && write <> [] then Some write
+           else None);
+        granted_glob_scan_max_depth =
+          core.core_glob_scan_max_depth;
+        granted_entries = Some core.core_entries }
+
+type granted_permission_profile = {
+  granted_network_enabled : bool option option;
+  granted_file_system : granted_fs_permissions option;
+}
+
+let granted_permission_profile_from_request ~network_enabled
+    ~file_system =
+  { granted_network_enabled = network_enabled;
+    granted_file_system = Option.map granted_fs_from_core file_system }
+
 (* ---- auto_review_denials.rs ---- *)
 
 let max_recent_denials = 10

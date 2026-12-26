@@ -212,6 +212,45 @@ let local_destinations_plan ~rules_enabled ~domains =
          domains)
   else `Unrestricted
 
+type destination_policy =
+  | Destinations_unrestricted
+  | Destinations_restricted of string list
+
+(* destinations(response): a missing requirements /
+   application / network field on an older server yields
+   None (no grant is derived from absence); an explicit
+   null at any level, or disabled server rules, fall back
+   to the local policy; enabled server rules restrict to
+   their Allow domains, intersected with a restricted
+   local policy so the server cannot widen local rules. *)
+type network_rules_reply =
+  | Rules_field_missing
+  | Rules_field_null
+  | Rules_present of { rules_enabled : bool;
+                       rules_domains : (string * string) list }
+
+let network_destinations ~local reply =
+  match reply with
+  | Rules_field_missing -> None
+  | Rules_field_null -> Some local
+  | Rules_present { rules_enabled = false; _ } -> Some local
+  | Rules_present { rules_enabled = true; rules_domains } ->
+      let allowed =
+        List.filter_map
+          (fun (host, permission) ->
+            if permission = "Allow" then Some host else None)
+          rules_domains
+      in
+      let allowed =
+        match local with
+        | Destinations_restricted local_hosts ->
+            List.filter
+              (fun host -> List.mem host local_hosts)
+              allowed
+        | Destinations_unrestricted -> allowed
+      in
+      Some (Destinations_restricted allowed)
+
 (* No policy is a no-op; a changed local policy invalidates
    pending pre-login reads, keeps existing HTTP clients on
    the controller, swaps and refreshes. *)

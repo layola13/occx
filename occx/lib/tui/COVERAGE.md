@@ -9438,3 +9438,55 @@ is instant, spinner pinned in-process).  selftest +18
 checks this round (654 -> 672 before parallel lines).
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Unit-test surface second expansion (tui line, 2026-12-26)
+
+Denominator 7,407 tests in 717 files.  Registered
+131 -> 171 (+40 across 15 clusters), residual 7,236;
+no cross-track sums.  Pins in
+codex_unit_test_consent_version_surface_checks (808
+lines, semantic 1:1, form not copied), fail-open
+first: keymap consent 2 + unicode consent boundary 1,
+security_setup 1, safety_buffering 2, backend_banners
+2, workspace_messages 2, session_queue_commands 1,
+assistant_directives 6, terminal_hyperlinks 2,
+notifications 3, clipboard_html 2, app_command 2,
+app_server_approval_conversions 2, network_policy 1,
+update_versions 11.  Lion four-way classification:
+pure semantic 40 pinned; mock IO frozen (network
+shared-client revocation 1, MCP elicitation consent
+overlay 1, resume_permissions config build 1);
+blocked/platform windows/macos cfg arms not
+fake-mapped on Linux; implementation detail / golden
+frozen (clipboard_html snapshots 2 + table-fence
+preference 1, hyperlink 50k-token perf 2, decorated
+emoji buffer marking 1, cursor-sentinel remap 1).
+PTY frame-sequence criteria remain the first
+expansion journey pins (approval overlay
+bottom-anchored/frame-stable, Working spinner cycle,
+option-3 session decision); none counted here.
+True differences fixed (assertions not weakened):
+consent non-ASCII validation had no executable
+surface, added validate_consent_bindings over resolved
+strokes incl. chord/leader prefixes
+(codex_keymap_runtime_surface);
+safety_retry_fork_point accepted an in-progress
+previous turn; backend banner blank checks were
+ASCII-trim where upstream is Unicode trim (NBSP-only
+title/slug accepted); session queue unknown-variant
+prefix compared at 46 bytes and never matched the
+51-byte upstream prefix; security_notice_valid,
+workspace headline selection, granted permission
+profile conversion (Deny/special entries never
+downgraded to legacy read/write), network
+destinations (missing field grants nothing, server
+rules cannot widen local restrictions) and
+app-command debug redaction had types/plans but no
+executable semantics, now transcribed.  Consistent:
+assistant_directives grammar/budget, hyperlink
+oversized/delimiter, notifications table, clipboard
+HTML event policy, update_versions semver/notice.
+selftest 707 checks ok (dune build -j 2, separate
+build dir; +18 checks this round).  ococ overlap
+registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

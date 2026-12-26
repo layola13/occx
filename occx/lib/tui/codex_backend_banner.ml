@@ -67,12 +67,9 @@ let is_control_cp cp = cp < 0x20 || (cp >= 0x7f && cp <= 0x9f)
 let has_control s =
   List.exists is_control_cp (Codex_fuzzy_match.codepoints s)
 
-let trim s =
-  let is_ws = function ' ' | '\t' | '\n' | '\r' | '\x0c' -> true | _ -> false in
-  let i = ref 0 and j = ref (String.length s) in
-  while !i < !j && is_ws s.[!i] do incr i done;
-  while !j > !i && is_ws s.[!j - 1] do decr j done;
-  String.sub s !i (!j - !i)
+(* Rust str::trim is Unicode White_Space, not ASCII-only:
+   an NBSP/ideographic-space-only title or slug is blank. *)
+let trim = Codex_markdown_table_render.trim_whitespace
 
 (* valid_slug: non-blank after trim, <= 256 BYTES (len() is
    bytes), no control chars anywhere. *)

@@ -250,3 +250,121 @@ let expansion_registry_pin =
   && registered_total = 131
   && residual_tests = 7_276
   && List.length expansion_clusters = 13
+
+(* ---- consent/version expansion (tui line, second round) ----
+   Registered before this round: 131 of 7,407.  This round
+   pins 40 further upstream tests across 15 clusters in
+   codex_unit_test_consent_version_surface_checks
+   (fail-open first): keymap consent 2 + unicode consent
+   boundary 1, security_setup 1, safety_buffering 2,
+   backend_banners 2, workspace_messages 2,
+   session_queue_commands 1, assistant_directives 6,
+   terminal_hyperlinks 2, notifications 3,
+   clipboard_html 2, app_command 2,
+   app_server_approval_conversions 2, network_policy 1,
+   update_versions 11.  Registered total 171, residual
+   7,236; no cross-track sums.
+   Lion four-way classification: pure semantic 40 pinned
+   above; mock IO frozen (network_policy shared-client
+   revocation 1, MCP elicitation consent overlay 1,
+   resume_permissions config build 1); blocked/platform
+   (windows/macos cfg arms in selected files, not
+   fake-mapped on Linux); implementation detail / golden
+   frozen (clipboard_html snapshots 2 + table-fence
+   preference 1, terminal_hyperlinks 50k-token perf 2,
+   decorated-emoji buffer marking 1, cursor-sentinel
+   remap 1).  PTY frame-sequence criteria remain the
+   journey pins of the first expansion; none counted here.
+   True differences fixed this round: consent non-ASCII
+   validation had no executable surface
+   (codex_keymap_runtime_surface.validate_consent_bindings);
+   safety_retry_fork_point did not reject an in-progress
+   previous turn; backend banner blank checks were
+   ASCII-trim where upstream is Unicode trim;
+   security_notice_valid, workspace headline selection,
+   granted permission profile conversion, network
+   destinations and app-command debug redaction had types
+   or plans but no executable semantics. *)
+
+let consent_version_clusters =
+  [ { upstream_file = "src/keymap/consent_tests.rs";
+      upstream_tests = 2; verdict = True_diff_fixed;
+      occx_check = "unit consent version consent keymap";
+      note = "no consent validation surface existed" };
+    { upstream_file = "src/keymap/unicode_tests.rs";
+      upstream_tests = 1; verdict = True_diff_fixed;
+      occx_check = "unit consent version consent keymap";
+      note = "consent boundary case only; other 7 stay frozen" };
+    { upstream_file = "src/security_setup_tests.rs";
+      upstream_tests = 1; verdict = True_diff_fixed;
+      occx_check = "unit consent version security setup";
+      note = "Notice type existed without valid()" };
+    { upstream_file = "src/app/safety_buffering_tests.rs";
+      upstream_tests = 2; verdict = True_diff_fixed;
+      occx_check = "unit consent version safety buffering";
+      note = "in-progress previous turn was accepted" };
+    { upstream_file = "src/backend_banners_tests.rs";
+      upstream_tests = 2; verdict = True_diff_fixed;
+      occx_check = "unit consent version backend banners";
+      note = "ASCII trim accepted Unicode-blank title/slug" };
+    { upstream_file = "src/workspace_messages_tests.rs";
+      upstream_tests = 2; verdict = True_diff_fixed;
+      occx_check = "unit consent version workspace messages";
+      note = "headline selection had no executable surface" };
+    { upstream_file = "src/session_queue_commands_tests.rs";
+      upstream_tests = 1; verdict = True_diff_fixed;
+      occx_check = "unit consent version session queue";
+      note =
+        "unknown-variant prefix compared at 46 bytes, never \
+         matching the 51-byte upstream prefix" };
+    { upstream_file = "src/assistant_directives_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit consent version assistant directives";
+      note = "grammar, rejection and scan-budget semantics" };
+    { upstream_file = "src/terminal_hyperlinks_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit consent version terminal hyperlinks";
+      note = "oversized destination plain; delimiter trim" };
+    { upstream_file = "src/notifications/mod.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit consent version notifications";
+      note = "explicit method wins; OSC9 terminal table" };
+    { upstream_file = "src/clipboard_html_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit consent version clipboard html";
+      note = "event semantics; snapshots frozen as golden" };
+    { upstream_file = "src/app_command_tests.rs";
+      upstream_tests = 2; verdict = True_diff_fixed;
+      occx_check = "unit consent version app command redaction";
+      note = "no command debug rendering surface" };
+    { upstream_file = "src/app_server_approval_conversions.rs";
+      upstream_tests = 2; verdict = True_diff_fixed;
+      occx_check = "unit consent version approval conversions";
+      note = "conversion was a plan tuple, not executable" };
+    { upstream_file =
+        "src/app_server_session/network_policy_tests.rs";
+      upstream_tests = 1; verdict = True_diff_fixed;
+      occx_check = "unit consent version network policy";
+      note =
+        "missing-field case pinned; shared-client revocation \
+         frozen as mock IO" };
+    { upstream_file = "src/update_versions.rs";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit consent version update versions";
+      note = "semver, daemon compat and notice kinds" } ]
+
+let consent_version_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    consent_version_clusters
+
+let registered_total_after_consent_version =
+  registered_total + consent_version_mapped_tests
+
+let residual_after_consent_version =
+  upstream_denominator - registered_total_after_consent_version
+
+let consent_version_registry_pin =
+  consent_version_mapped_tests = 40
+  && List.length consent_version_clusters = 15
+  && registered_total_after_consent_version = 171
+  && residual_after_consent_version = 7_236

@@ -239,7 +239,19 @@ let safety_retry_fork_point turns turn_id =
       Error
         (Printf.sprintf
            "interrupted turn %s is still in progress" turn_id)
-  | Some (index, _) -> Ok index
+  | Some (index, _) -> (
+      (* The previous turn must not still be running either:
+         forking after it would race its in-flight work. *)
+      let previous =
+        if index = 0 then None
+        else Some (List.nth turns (index - 1))
+      in
+      match previous with
+      | Some (previous_id, "InProgress") ->
+          Error
+            (Printf.sprintf
+               "previous turn %s is still in progress" previous_id)
+      | _ -> Ok index)
 
 (* ---- app/sidebar_document/path_actions.rs ---- *)
 

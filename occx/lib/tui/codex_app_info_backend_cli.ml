@@ -1198,6 +1198,38 @@ type security_notice = {
   action_url : string;
 }
 
+(* Notice::valid: server-supplied copy and action are only
+   shown when bounded, control-free and pointing at
+   https://chatgpt.com with no userinfo and no explicit
+   (non-default) port.  Blank checks are Rust str::trim
+   (Unicode White_Space); lengths are bytes. *)
+let security_notice_valid notice =
+  let has_control s =
+    List.exists
+      (fun cp -> cp < 0x20 || (cp >= 0x7f && cp <= 0x9f))
+      (Codex_fuzzy_match.codepoints s)
+  in
+  let non_blank s =
+    Codex_markdown_table_render.trim_whitespace s <> ""
+  in
+  non_blank notice.notice_title
+  && String.length notice.notice_title <= 256
+  && String.length notice.notice_description <= 2048
+  && not (has_control notice.notice_title)
+  && not (has_control notice.notice_description)
+  && non_blank notice.action_label
+  && String.length notice.action_label <= 128
+  && not (has_control notice.action_label)
+  &&
+  match Codex_url_whatwg.parse notice.action_url with
+  | Ok url ->
+      url.Codex_url_whatwg.scheme = "https"
+      && Codex_url_whatwg.host_str url = Some "chatgpt.com"
+      && url.Codex_url_whatwg.username = ""
+      && url.Codex_url_whatwg.password = None
+      && url.Codex_url_whatwg.port = None
+  | Error _ -> false
+
 (* ---- service_tier_resolution.rs ---- *)
 let normalize_service_tier = function
   | "fast_mode" -> "fast"
@@ -1494,6 +1526,33 @@ let workspace_headline_refresh_seconds = 5 * 60
 type workspace_headline_result =
   | Headline_available of string option
   | Headline_feature_disabled
+
+type workspace_message = {
+  wm_type : string; (* "Headline" | "Announcement" | ... *)
+  wm_body : string;
+  wm_archived_at : int option;
+}
+
+(* workspace_headline_from_response: feature gate first,
+   then the first unarchived Headline whose Unicode-trimmed
+   body is non-empty; the trimmed body is shown. *)
+let workspace_headline_from_response ~feature_enabled messages =
+  if not feature_enabled then Headline_feature_disabled
+  else
+    Headline_available
+      (List.find_map
+         (fun message ->
+           if
+             message.wm_archived_at = None
+             && message.wm_type = "Headline"
+           then
+             let headline =
+               Codex_markdown_table_render.trim_whitespace
+                 message.wm_body
+             in
+             if headline = "" then None else Some headline
+           else None)
+         messages)
 
 (* ---- worktree_browser.rs ---- *)
 type worktree_owner =

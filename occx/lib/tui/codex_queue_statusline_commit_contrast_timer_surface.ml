@@ -123,8 +123,8 @@ let is_unsupported_queue_error ~method_ ~code ~message
   && (code = jsonrpc_method_not_found
       || (code = jsonrpc_invalid_request
           && (message = experimental_message
-              || String.length message >= 46
-                 && String.sub message 0 46
+              || String.length message >= 51
+                 && String.sub message 0 51
                     = "Invalid request: unknown variant \
                        `thread/queue/add`")))
 

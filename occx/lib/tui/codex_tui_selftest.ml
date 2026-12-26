@@ -5239,6 +5239,11 @@ let () =
   check "unit test verdicts expansion registry"
     Codex_unit_test_verdicts.expansion_registry_pin;
   List.iter
+    (fun (name, ok) -> check ("unit consent version " ^ name) ok)
+    Codex_unit_test_consent_version_surface_checks.all_pins;
+  check "unit test verdicts consent version registry"
+    Codex_unit_test_verdicts.consent_version_registry_pin;
+  List.iter
     (fun (name, ok) -> check ("unit-test transcription " ^ name) ok)
     Codex_clock_thread_link_hint_checks.all_checks;
   check "unit-test transcription blocked registry"
