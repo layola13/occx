@@ -12482,3 +12482,88 @@ in this series: 0 unregistered; blocked sub-arms above.
 Long tail, honestly: http-client test surface is now
 fully opened as series; root consumers do not yet call
 the trace-header or fresh-file CA bodies from this line.
+
+## Unit-test transcription round 15: cloud backend config slice (2026-12-27)
+
+Scope note: prior series stay as their own calibers.  This
+round opens the backend-client + cloud-client config slice
+whose bodies live in this partition
+(codex_config_cloud_backend; the rest of both crates stays
+with their owning tracks): backend-client client.rs
+workspace-messages / user-settings (4 fns), types.rs
+workspace-messages decode (1), client_request_tests.rs
+fedramp / factory-policy / bootstrap GETs / identity
+headers (9), cloud-client client_tests.rs prewarm /
+environment file / saved-environment catalog / origin
+guard / loopback policy / model-catalog currency (7),
+transcribed in
+codex_config_cloud_backend_unit_surface_test.ml: 21/21
+registered, 21 checks executed, 0 failures.  Lion
+four-class: pure semantic (path-style endpoints, decode
+defaults and unknown-type arm, fedramp validation scope,
+prewarm wire bytes and deferred-environment arm, origin
+guard, credential redaction), mock IO (user-settings GET
+with cache-control revalidation, bootstrap GET execution
+over injected route outcomes with destination/header/retry
+counts, catalog pagination and file preview over injected
+REST transport, policy acquire verdicts), blocked sub-arms
+only (real wiremock/proxy discovery and subprocess env
+isolation, real stalled-body socket timing, prewarm
+response settings decode on the activation wire, real
+TLS/gRPC transport; the verdicts they feed are pinned),
+implementation detail (header order beyond asserted pairs,
+error layout beyond typed variant and status).  Negative
+probes resident, fail-open first: a policy denial sends
+nothing on either route, a status response never
+proxy-retries, a disabled fallback never retries, an
+invalid account header is dropped, ill-typed user settings
+error instead of defaulting, a repeated catalog cursor is
+unavailable rather than a silent stop, a file-preview
+failure never surfaces the response body, unsafe origins
+and newline credentials are rejected, a revoked catalog
+policy stays stale after republish.
+
+Failure cluster frozen before fixing: the checks had no
+production bodies to run against for the execution half of
+the slice -- no cloud origin guard or client, no prewarm
+wire encoder (tags and request record only), no catalog /
+file-preview execution (filter and URL pieces only, and
+the file bound was not enforced on returned bytes), no
+bootstrap GET execution (decision table only), and the
+backend client preserved no supplied factory, so a typed
+policy denial could not fail a config GET before sending.
+One root per cluster, fixed in production, no assertion
+weakened: codex_config_cloud_backend_execution now carries
+bootstrap execution (policy gate first, response returned
+without retry, connect/timeout/request/stalled-body retry
+once with URL and headers preserved, disabled fallback
+never retries) wired into bundle/accounts variants, the
+prost prewarm encoder in upstream field order with
+deferred-environment only for explicit selections, the
+origin guard (HTTPS except loopback http, userinfo/query/
+fragment/path rejected, loopback http rejected under
+managed or endpoint-restricted policy), catalog execution
+(user then workspace scope, cursor pagination with
+repeated-cursor unavailable, page bound, first-id dedup,
+all failures collapse to unavailable) and file preview
+(id guard before any request, non-200/transport collapse
+without surfacing the body, oversize too-large); the
+backend client record now preserves the supplied factory
+(outbound proxy policy, fallback opt-in, network-policy
+acquire) and get_config_bundle / get_accounts_check fail
+with the typed policy denial before transport.
+
+ococ overlap registration (registration only, no
+linking): ococ has no backend-client/cloud-client config
+slice, bootstrap proxy fallback, prewarm wire encoding or
+saved-environment catalog.  Nothing verified to reuse.
+No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir): see round report.  Remaining
+in this series: 0 unregistered; blocked sub-arms above.
+Long tail, honestly: root consumers do not yet call the
+bootstrap/catalog/file execution bodies from this line;
+backend-client and cloud-client surfaces outside the
+config slice stay with their owning tracks and are not
+claimed here.

@@ -29,6 +29,7 @@
   codex_config_path_and_shell_env
   codex_config_plugin_archive_download
   codex_config_cloud_backend
+  codex_config_cloud_backend_execution
   codex_config_auth_claims_proxy_routing
   codex_config_http_transport_decisions
   codex_config_ecma_regexp_json_rendering
@@ -238,3 +239,8 @@
  (name codex_config_tls_ca_unit_surface_test)
  (modules codex_config_tls_ca_unit_surface_test)
  (libraries codex_config unix str threads))
+
+(test
+ (name codex_config_cloud_backend_unit_surface_test)
+ (modules codex_config_cloud_backend_unit_surface_test)
+ (libraries codex_config unix str))

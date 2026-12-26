@@ -515,6 +515,15 @@ type backend_client = {
   client_config_server_base_url : string option;
   client_posture : backend_client_posture;
   client_auth_present : bool;
+  (* Supplied HttpClientFactory facts, preserved verbatim:
+     outbound proxy policy spelling, system-proxy fallback
+     opt-in, and the network-policy acquire verdict for a URL
+     (None = no policy bound).  A denied acquire fails the
+     config GETs with RequestError::Policy before any request
+     is sent, on the default and the fallback route alike. *)
+  client_outbound_proxy_policy : string;
+  client_allows_system_proxy_fallback : bool;
+  client_network_policy_acquire : (string -> bool) option;
 }
 
 (* with_http: trim trailing slashes, then normalize common ChatGPT
@@ -542,10 +551,28 @@ let backend_client_with_http posture base_url =
     client_config_server_base_url = None;
     client_posture = posture;
     client_auth_present = false;
+    client_outbound_proxy_policy = "ReqwestDefault";
+    client_allows_system_proxy_fallback = false;
+    client_network_policy_acquire = None;
   }
 
 let backend_client_new base_url =
   backend_client_with_http Posture_default base_url
+
+(* Client::new(base_url, factory): the supplied factory's
+   outbound proxy policy, system-proxy fallback opt-in and
+   network policy are preserved on the client, not replaced
+   by defaults. *)
+let backend_client_new_with_factory base_url ~outbound_proxy_policy
+    ~allows_system_proxy_fallback ~network_policy_acquire =
+  let client = backend_client_new base_url in
+  {
+    client with
+    client_outbound_proxy_policy = outbound_proxy_policy;
+    client_allows_system_proxy_fallback =
+      allows_system_proxy_fallback;
+    client_network_policy_acquire = network_policy_acquire;
+  }
 
 let backend_client_new_without_redirects base_url =
   backend_client_with_http Posture_without_redirects base_url
@@ -717,6 +744,17 @@ let request_error_of_http_error = function
   | Http_too_many_redirects -> Request_other "too many redirects"
   | Http_timeout -> Request_other "request timed out"
 
+(* Network-policy acquire gate for the config GETs: a denied
+   destination is RequestError::Policy before any request is
+   sent (typed denial, never a transport error). *)
+let backend_policy_gate client url : (unit, request_error) result =
+  match client.client_network_policy_acquire with
+  | Some acquire when not (acquire url) ->
+      Error
+        (Request_policy_denied
+           (Inj.network_policy_denied_message Inj.Policy_unavailable))
+  | _ -> Ok ()
+
 (* DeleteRequestError: receipt failures contain no request data or
    response body. *)
 type delete_request_error =
@@ -812,7 +850,10 @@ let get_config_bundle client ~transport ~auth_headers
     : (config_bundle_response, request_error) result =
   let url = config_bundle_url client in
   let headers = backend_client_headers client ~auth_headers in
-  match transport "GET" url headers with
+  match backend_policy_gate client url with
+  | Error e -> Error e
+  | Ok () -> (
+      match transport "GET" url headers with
   | Error e -> Error e
   | Ok (body, content_type) -> (
       match C.json_parse body with
@@ -826,7 +867,7 @@ let get_config_bundle client ~transport ~auth_headers
           | Error serde_error ->
               Error
                 (Request_other
-                   (decode_json_error ~url ~content_type ~body ~serde_error))))
+                   (decode_json_error ~url ~content_type ~body ~serde_error)))))
 
 let get_user_settings_headers client ~auth_headers =
   backend_client_headers client ~auth_headers
@@ -1254,16 +1295,19 @@ let get_accounts_check client ~transport ~auth_headers
     : (accounts_check_response, request_error) result =
   let url = accounts_check_url client in
   let headers = backend_client_headers client ~auth_headers in
-  match transport "GET" url headers with
+  match backend_policy_gate client url with
   | Error e -> Error e
-  | Ok (body, _content_type) -> (
+  | Ok () -> (
+      match transport "GET" url headers with
+      | Error e -> Error e
+      | Ok (body, _content_type) -> (
       match C.json_parse body with
       | Error _ -> Error (Request_other invalid_accounts_response_message)
       | Ok value -> (
           match accounts_check_of_json value with
           | Ok response -> Ok response
           | Error _ ->
-              Error (Request_other invalid_accounts_response_message)))
+              Error (Request_other invalid_accounts_response_message))))
 
 (* ---------- cloud-client config slice ----------
    environments.rs + prewarm.rs + types.rs (Credentials/Error).
@@ -1665,3 +1709,4 @@ let cloud_request_timeout_secs = 150
 let cloud_max_message_bytes = 64 * 1024 * 1024
 let model_catalog_timeout_secs = 10
 let max_model_catalog_bytes = 1024 * 1024
+
