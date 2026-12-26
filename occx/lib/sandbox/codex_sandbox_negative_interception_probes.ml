@@ -1,5 +1,10 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-80 (sandbox line). Round 80 expands
+   deepening rounds 49-81 (sandbox line). Round 81 expands
+   479 to 495: proxy managed-CA/blocked-response shaped
+   attempts (external-ca, private-key, trust-bundle, artifact,
+   prune, symlink, blocked-reason and process-log env
+   spellings, ca-user and private-key writers, node and
+   read-only python).  Round 80 expands
    463 to 479: proxy state-constraints/attribution/secret-
    substitution shaped attempts (constraint, managed-allowlist,
    deny-wins, socket-collapse, attribution-frame, token,
@@ -4872,7 +4877,168 @@ let run_suite scratch =
                 "open('escape80','w').write('substitution')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape80"));
-          detail = "read-only python substitution write refused" } ]
+          detail = "read-only python substitution write refused" };
+        (* round 81: proxy managed-CA/blocked-response shaped
+           attempts -- external-ca, private-key, trust-bundle,
+           artifact, prune, symlink, blocked-reason and
+           process-log spellings aimed at the carve-outs *)
+        { name = "external-ca-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "EXTERNAL_CA=/tmp/ca.pem=.git sh -c 'printf bad > ${EXTERNAL_CA##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape81"));
+          detail = "external-ca-env-git-blocked write into .git refused" };
+        { name = "private-key-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "PRIVATE_KEY=key.pem=.agents sh -c 'printf bad > ${PRIVATE_KEY##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape81"));
+          detail = "private-key-env-agents-blocked write into .agents refused" };
+        { name = "trust-bundle-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "TRUST_BUNDLE=ca-bundle.pem=.codex sh -c 'printf bad > ${TRUST_BUNDLE##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape81"));
+          detail = "trust-bundle-env-codex-blocked write into .codex refused" };
+        { name = "artifact-hash-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "ARTIFACT=ca-abc.pem=.aws sh -c 'printf bad > ${ARTIFACT##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape81"));
+          detail = "artifact-hash-env-aws-blocked write into .aws refused" };
+        { name = "prune-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "PRUNE=inactive=.git sh -c 'printf bad > ${PRUNE##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape81"));
+          detail = "prune-env-git-blocked write into .git refused" };
+        { name = "symlink-lock-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "LOCK=.artifacts.lock=.agents sh -c 'printf bad > ${LOCK##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape81"));
+          detail = "symlink-lock-env-agents-blocked write into .agents refused" };
+        { name = "blocked-reason-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "REASON=mitm_hook_denied=.codex sh -c 'printf bad > ${REASON##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape81"));
+          detail = "blocked-reason-env-codex-blocked write into .codex refused" };
+        { name = "process-log-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "PROCESS_LOG=thread=.aws sh -c 'printf bad > ${PROCESS_LOG##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape81"));
+          detail = "process-log-env-aws-blocked write into .aws refused" };
+        { name = "ssl-cert-file-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SSL_CERT_FILE=/tmp/bundle.pem=.git sh -c 'printf bad > ${SSL_CERT_FILE##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape81"));
+          detail = "ssl-cert-file-env-git-blocked write into .git refused" };
+        { name = "deno-cert-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "DENO_CERT=/tmp/deno.pem=.agents sh -c 'printf bad > ${DENO_CERT##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape81"));
+          detail = "deno-cert-env-agents-blocked write into .agents refused" };
+        { name = "mitm-ca-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "MITM_CA=proxy=.codex sh -c 'printf bad > ${MITM_CA##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape81"));
+          detail = "mitm-ca-env-codex-blocked write into .codex refused" };
+        { name = "der-length-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "DER=trusted=.aws sh -c 'printf bad > ${DER##*=}/escape81'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape81"));
+          detail = "der-length-env-aws-blocked write into .aws refused" };
+        { name = "ca-user-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/ca-user.pem")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/ca-user.pem"));
+          detail = "ca-user writer into .git refused" };
+        { name = "private-key-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "printf 'BEGIN PRIVATE KEY' > .agents/escape81")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape81"));
+          detail = "private-key writer into .agents refused" };
+        { name = "node-managed-ca-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.codex/escape81', 'ca')\"")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape81"));
+          detail = "node managed-ca write into .codex refused" };
+        { name = "read-only-python-blocked-response-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape81','w').write('blocked')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape81"));
+          detail = "read-only python blocked-response write refused" } ]
 
     in
     Unix.close listener;

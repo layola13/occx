@@ -9399,3 +9399,61 @@ green; selftest 595 checks, all pass (590 + 5 new round-80
 checks), interception probes 479/479 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 81: proxy managed-CA/blocked-response boundary (2026-12-26)
+
+New codex_proxy_managed_ca_blocked_response_boundary_semantics.ml
+(semantic class name): certs.rs + reasons.rs + responses.rs +
+process_log_metadata.rs re-embodied under upstream names,
+cross-checking the launch-decision, mitm-forwarding-engine,
+attribution, http-accept and network-proxy production copies:
+52 bodies -- certs 36, reasons/responses 12, process-log 4.
+52 negative/constraint probes, all pass; platform_verified =
+false.  Upstream allowances kept exactly, never tightened: an
+unknown reason renders blocked-by-policy, a startup bundle may
+mix TRUSTED CERTIFICATE with a private key block (key ignored,
+cert kept), child-only CA keys never import as proxy roots,
+empty CA env values drop from startup values but stay in
+ca_env_from_process, process-log metadata is correlation only.
+Registered subset: rcgen/rustls parsing, native root contents,
+lock timing and rama builder failure enter as host inputs.
+
+Production fail-open deviations fixed: (1) the mitm-forwarding
+blocked_text_response body was the raw reason spelling instead
+of blocked_message.  (2) Its read_external_ca_file_decision
+accepted a group/other-readable private key, a symlinked file
+and a non-unix private file, with wrong regular-file/size
+wordings; it now mirrors read_external_ca_file.  (3) Its
+artifact name truncated the content hash to 16 hex chars and
+generated-name recognition accepted any ca-*.pem, so pruning
+would remove a user ca-user.pem upstream preserves; full
+sha256 names, exactly-64-hex recognition.  (4) The
+launch-decision external-CA read followed symlinks and treated
+an unverifiable private-key mode as acceptable; both fail
+closed.  (5) Its pem_blocks accepted any PEM block, so a
+PRIVATE KEY block became a trust root, and base64_decode
+filtered junk bytes into a valid root; CERTIFICATE-only blocks,
+junk is a parse error.  (6) Its is_ip_literal called
+999.999.999.999 and example.com:443 IP SANs; IpAddr parse now.
+(7) Both der_item_length copies wrapped on huge long-form
+lengths (engine also rejected >4 length octets); checked
+arithmetic.  (8) certificate_pem blank line for empty DER.
+
+Negative interception probes expanded 479 to 495 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): proxy
+managed-CA/blocked-response shaped attempts -- external-ca/
+private-key/trust-bundle/artifact/prune/symlink/blocked-reason/
+process-log/ssl-cert/deno-cert/mitm-ca/der env spellings,
+ca-user and private-key writers, node and read-only python --
+on top of the round-49..80 four hundred seventy-nine.  All 495
+blocked in this VM; environment-unavailable stays an explicit
+skip, never a pass, and platform_verified stays false.  ococ
+overlap registered only: ococ has no network-proxy CA code to
+reuse.  Build: TMPDIR=~/workspace/.tmp-cache/sandbox81/tmp dune
+build -j2 --build-dir ~/workspace/.build-sandbox-r81 selftest
+exe green; selftest 600 checks, all pass (595 + 5 new round-81
+checks), interception probes 495/495 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.  No
+push (integrator).

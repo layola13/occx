@@ -189,9 +189,23 @@ type mitm_response = {
 }
 let text_response status body = { resp_status = status; resp_body = body; resp_blocked = None;
     resp_log = None }
+(* responses.rs blocked_message table (reasons.rs constants). *)
+let blocked_message reason =
+  if reason = "not_allowed" then "Domain not in allowlist."
+  else if reason = "not_allowed_local" then
+    "Sandbox policy blocks local/private network addresses."
+  else if reason = "denied" then "Domain denied by the sandbox policy."
+  else if reason = reason_method_not_allowed then
+    "Method not allowed in limited mode."
+  else if reason = reason_mitm_hook_denied then
+    "HTTPS request denied by MITM hook policy."
+  else if reason = "mitm_required" then "MITM required for limited HTTPS."
+  else if reason = "proxy_disabled" then "network proxy is disabled"
+  else "Request blocked by network policy."
 let blocked_text_response reason =
-  (* responses.rs blocked shape: 403 + reason body *)
-  text_response 403 reason
+  (* responses.rs blocked shape: 403 + blocked_message body,
+     never the raw reason spelling. *)
+  text_response 403 (blocked_message reason)
 let deny_hook ctx method_ client = let record =
     { blocked_host = ctx.ctx_target_host;
       blocked_reason = reason_mitm_hook_denied;
@@ -489,17 +503,47 @@ let external_ca_errors = [ "failed to parse network.mitm_ca.certificate_file";
     "failed to parse host cert PEM";
     "failed to parse host key PEM";
     "failed to build rustls server config" ]
-let read_external_ca_file_decision ~field ~size_bytes ~is_file =
-  if not is_file then Error ("failed to inspect " ^ field)
+let read_external_ca_file_decision ?(private_ = false) ?(is_unix = true)
+    ?(is_symlink = false) ?mode ~field ~size_bytes ~is_file () =
+  if private_ && not is_unix then
+    Error
+      (field
+       ^ " is not supported on this platform because private-file \
+          permissions cannot be verified")
+  else if is_symlink then Error ("failed to open " ^ field)
+  else if not is_file then Error (field ^ " must be a regular file")
   else if size_bytes > max_external_ca_file_bytes then
-    Error (field ^ " exceeds the maximum size")
+    Error
+      (Printf.sprintf "%s exceeds %d bytes" field
+         max_external_ca_file_bytes)
+  else if
+    private_
+    && (match mode with Some mode -> mode land 0o077 <> 0 | None -> true)
+  then
+    Error (field ^ " must not be accessible by group or other users")
   else Ok ()
 (* Artifact names carry a content hash so stale bundles are
    recognizable: ca-<hash>.pem / ca-bundle-<hash>.pem shape. *)
-let managed_ca_artifact_name prefix contents = Printf.sprintf "%s-%s.pem" prefix
-    (String.sub (Hm.sha256_hex contents) 0 16)
+let managed_ca_artifact_name prefix contents =
+  Printf.sprintf "%s-%s.pem" prefix (Hm.sha256_hex contents)
 let is_generated_artifact_name ~prefix name =
-  starts_with ~prefix:(prefix ^ "-") name && ends_with ~suffix:".pem" name
+  (* certs.rs: <prefix>-<64 hex>.pem exactly; a user file like
+     ca-user.pem is never a generated artifact (pruning must
+     not remove it).  Content-hash equality is checked by the
+     path-level copy in Codex_proxy_launch_decision_semantics. *)
+  starts_with ~prefix:(prefix ^ "-") name
+  && ends_with ~suffix:".pem" name
+  &&
+  let hash =
+    String.sub name (String.length prefix + 1)
+      (String.length name - String.length prefix - 1 - 4)
+  in
+  String.length hash = 64
+  && String.for_all
+       (fun c ->
+         (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+         || (c >= 'A' && c <= 'F'))
+       hash
 let is_generated_trust_bundle_name name =
   is_generated_artifact_name ~prefix:managed_mitm_ca_trust_bundle_prefix
     name
@@ -522,13 +566,22 @@ let der_item_length der = let n = String.length der in
       if total <= n then Some total else None
     else
       let count = length_byte land 127 in
-      if count = 0 || count > 4 || 2 + count > n then None
+      if count = 0 || 2 + count > n then None
       else
-        let rec go i acc = if i = count then acc
+        (* checked usize arithmetic upstream: overflow is None,
+           never a wrapped small length. *)
+        let rec go i acc =
+          if i = count then Some acc
+          else if acc > (max_int - 255) / 256 then None
           else go (i + 1) ((acc * 256) + Char.code der.[2 + i])
         in
-        let total = 2 + count + go 0 0 in
-        if total <= n then Some total else None
+        (match go 0 0 with
+         | None -> None
+         | Some content ->
+             if content > max_int - 2 - count then None
+             else
+               let total = 2 + count + content in
+               if total <= n then Some total else None)
 let first_der_item der = match der_item_length der with
   | Some total -> Some (String.sub der 0 total)
   | None -> None
@@ -541,7 +594,8 @@ let certificate_pem der_base64 = let rec chunks acc i =
   in
   "-----BEGIN CERTIFICATE-----\n"
   ^ String.concat "\n" (chunks [] 0)
-  ^ "\n-----END CERTIFICATE-----\n"
+  ^ (if der_base64 = "" then "" else "\n")
+  ^ "-----END CERTIFICATE-----\n"
 (* ---- differential scan registry extension 375-389 ---- *)
 type differential_surface = {
   surface_id : int;

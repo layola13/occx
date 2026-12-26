@@ -590,6 +590,9 @@ let read_external_ca_file probe path field private_ =
          "%s is not supported on this platform because private-file \
           permissions cannot be verified"
          field)
+  else if (not probe.is_windows) && probe.is_symlink path then
+    (* unix O_NOFOLLOW: a symlinked external CA file fails open. *)
+    Error (Printf.sprintf "failed to open %s" field)
   else
     match probe.read_file path with
     | Error _ -> Error (Printf.sprintf "failed to open %s" field)
@@ -604,7 +607,7 @@ let read_external_ca_file probe path field private_ =
           private_
           && (match probe.file_mode path with
               | Some mode -> mode land 0o077 <> 0
-              | None -> false)
+              | None -> true (* unverifiable mode fails closed *))
         then
           Error
             (Printf.sprintf
@@ -634,16 +637,9 @@ let generate_ca probe =
 (* issue_host_certificate_pem: IP hosts get an IP SAN, others a
    DNS SAN; ServerAuth + DigitalSignature/KeyEncipherment. *)
 let is_ip_literal host =
-  let is_ipv4 =
-    String.split_on_char '.' host
-    |> List.length = 4
-    && List.for_all
-         (fun part ->
-           part <> ""
-           && String.for_all (fun c -> c >= '0' && c <= '9') part)
-         (String.split_on_char '.' host)
-  in
-  is_ipv4 || contains_sub host ":"
+  (* host.parse::<IpAddr>() upstream: 999.999.999.999 and
+     example.com:443 are DNS SANs, never IP SANs. *)
+  D.is_ip_literal host
 
 let issue_host_certificate_pem probe host =
   let _san =
@@ -1061,13 +1057,19 @@ let der_item_length der =
       else
         let content_length =
           let rec go acc i =
-            if i = 2 + length_octets then acc
+            if i = 2 + length_octets then Some acc
+            else if acc > (max_int - 255) / 256 then None
             else go ((acc * 256) + Char.code der.[i]) (i + 1)
           in
           go 0 2
         in
-        let total = 2 + length_octets + content_length in
-        if total <= String.length der then Some total else None
+        (match content_length with
+         | None -> None
+         | Some content ->
+             if content > max_int - 2 - length_octets then None
+             else
+               let total = 2 + length_octets + content in
+               if total <= String.length der then Some total else None)
 
 let first_der_item der =
   match der_item_length der with
@@ -1122,7 +1124,14 @@ let pem_blocks pem =
   let rec go acc current = function
     | [] -> List.rev acc
     | line :: rest ->
-        if starts_with "-----BEGIN " line then go acc (Some []) rest
+        (* CertificateDer::pem_slice_iter yields CERTIFICATE (and,
+           after normalization, TRUSTED CERTIFICATE) blocks only:
+           a PRIVATE KEY block is never a trust root. *)
+        if
+          starts_with "-----BEGIN CERTIFICATE-----" line
+          || starts_with "-----BEGIN TRUSTED CERTIFICATE-----" line
+        then go acc (Some []) rest
+        else if starts_with "-----BEGIN " line then go acc None rest
         else if starts_with "-----END " line then
           (match current with
            | Some body -> go (String.concat "" (List.rev body) :: acc) None rest
@@ -1144,9 +1153,19 @@ let base64_decode data =
     else -1
   in
   let clean =
-    String.to_seq data
-    |> Seq.filter (fun c -> value c >= 0 || c = '=')
-    |> String.of_seq
+    (* PEM base64 is strict upstream: junk bytes are a parse
+       error, never silently filtered into a valid root. *)
+    if
+      String.for_all
+        (fun c ->
+          value c >= 0 || c = '=' || c = '\n' || c = '\r' || c = ' '
+          || c = '\t')
+        data
+    then
+      String.to_seq data
+      |> Seq.filter (fun c -> value c >= 0 || c = '=')
+      |> String.of_seq
+    else "!"
   in
   let n = String.length clean in
   if n mod 4 <> 0 then None
