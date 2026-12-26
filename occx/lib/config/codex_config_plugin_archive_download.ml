@@ -268,24 +268,26 @@ let release_id_of_json = function
   | _ -> None
 
 (* SigningMetadata derive: the four fields are required strings,
-   unknown fields are ignored, a duplicate field is an error.
+   unknown fields are ignored (duplicates of unknown fields too),
+   a duplicate known field is an error.
    ArchiveVerification's manual Deserialize defers every failure
    to Malformed (checked at download, so unchanged cached versions
    stay reusable); null/absent is Absent (legacy unsigned). *)
 let signing_metadata_of_json = function
   | Cloud.Json_object fields ->
-      let seen = ref [] in
-      let duplicate = ref false in
-      List.iter
-        (fun (k, _) ->
-          if List.mem k !seen then duplicate := true else seen := k :: !seen)
-        fields;
+      let duplicates name =
+        List.length (List.filter (fun (k, _) -> k = name) fields) > 1
+      in
+      let duplicate =
+        List.exists duplicates
+          [ "sha256"; "signature"; "key_id"; "algorithm" ]
+      in
       let string_field name =
         match List.assoc_opt name fields with
         | Some (Cloud.Json_string v) -> Some v
         | _ -> None
       in
-      if !duplicate then None
+      if duplicate then None
       else (
         match
           ( string_field "sha256",
@@ -858,7 +860,24 @@ let base64_standard_decode s =
       done;
       !ok
     in
-    if not body_ok then None
+    (* STANDARD also rejects non-canonical trailing bits in the
+       final symbol (decode_allow_trailing_bits is off): with two
+       pad bytes the second symbol's low 4 bits must be zero, with
+       one pad byte the third symbol's low 2 bits must be zero. *)
+    let trailing_bits_ok =
+      let symbol_index c = String.index_opt State.base64_alphabet c in
+      match padding with
+      | 2 -> (
+          match symbol_index s.[n - 3] with
+          | Some index -> index land 0x0f = 0
+          | None -> false)
+      | 1 -> (
+          match symbol_index s.[n - 2] with
+          | Some index -> index land 0x03 = 0
+          | None -> false)
+      | _ -> true
+    in
+    if not (body_ok && trailing_bits_ok) then None
     else
       match State.base64_decode s with
       | Ok bytes -> Some bytes

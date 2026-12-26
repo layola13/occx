@@ -11849,3 +11849,64 @@ transcribe); utils/output-truncation stays
 protocol+provider owned; real rustls/aws-lc registration,
 lmstudio/ollama HTTP probes and the Windows console stay
 platform/provider capture behind the injected facts.
+
+## Unit-test transcription round 7: plugin archive verification (2026-12-26)
+
+Scope note: the 640-case registry and the features (53),
+home/keyring/secrets (28), path-crates (57), utils (46),
+string/template (38) and remaining-utils (58) series stay as
+their own calibers.  This round opens the next claimed series
+whose bodies live in this partition: plugin-archive-verification
+(21 fns: archive_signing_keys_tests 7, archive_verification_tests
+6, tests/app_server 5, tests/cli 2, tests/measurement 1) and
+core-plugin-common (plugin_id_tests 4), transcribed in
+codex_config_plugin_archive_unit_surface_test.ml: 25/25
+registered, 25 checks executed, 0 failures.  The signed archive
+and key are the upstream public test vector.  Lion four-class:
+pure semantic (signing presence/malformed deferral, detached
+guard order, diagnostic bounds, metadata retention, plugin-id
+segments), mock IO (signing-key fetch/cache over injected
+response facts with exact fetch counts, RSA verification,
+download->verify pipeline, checkout/cache preconditions),
+blocked sub-arms only (true concurrent single-flight timing;
+app-server/CLI/measurement harness observations -- real install,
+reconcile, share-checkout writes, OTLP export, trusted roots --
+whose decision semantics run through the production facts
+boundary), implementation detail (serde round-trips pinned by
+exact serialized fields).  Negative probes resident: tampered
+bytes digest-rejected before any key fetch, redirect to the
+exact verifying key still unavailable, eval-purpose key in the
+marketplace list never verifies, stale unsigned_blocked never
+overrides a delivered archive or a verifier failure, malformed
+signing never degrades to not-required, unknown keys force a
+refetch and a denied refresh invalidates the known key, eval
+keys bound to endpoint+account+token, dot-alias plugin names
+rejected.
+
+Failure cluster frozen before fixing: first run crashed in
+rejects_malformed_and_unsupported_signing_metadata -- a
+non-canonical base64 signature ("AB==", non-zero trailing bits)
+was accepted by base64_standard_decode and reached the key
+lookup instead of failing as MalformedMetadata; the same check's
+serde probe showed duplicate unknown signing fields were
+rejected as malformed where the serde derive ignores them.
+Both fixed in production
+(codex_config_plugin_archive_download.ml): STANDARD trailing-bit
+strictness (low 4 bits with "==" padding, low 2 bits with "="
+padding) and duplicate detection limited to the four known
+signing fields (duplicate known stays malformed).  One test-side
+expectation was corrected to the upstream exact value
+(http_5xx sub-error for a 503, plugin-materialization
+error_subtype.rs); no assertion was weakened.
+
+ococ overlap registration (registration only, no linking):
+ococ has no plugin archive signing/verification, signing-key
+cache or plugin-id segment validation.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): see round report.  Remaining in this
+series: 0 unregistered; blocked sub-arms above.  Long tail,
+honestly: plugin-materialization (122) and core-plugins (451)
+stay with their owning tracks; only the archive-verification
+decision surface claimed by this partition is pinned here.
