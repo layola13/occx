@@ -11782,3 +11782,70 @@ protocol+provider owned.  Root consumers do not yet call
 the string/template bodies from this line (config-internal
 scan/selftest callers only), same registered wiring tail
 as the path crates.
+
+## Unit-test transcription round 6: remaining utils crates (2026-12-26)
+
+Scope note: the 640-case registry and the features (53),
+home/keyring/secrets (28), path-crates (57), utils (46)
+and string/template (38) series stay as their own
+calibers.  This round closes the round-5 long-tail list:
+elapsed (4 fns), oss (4), process (1, windows-only),
+rustls-provider (2 integration), plugins (9),
+model-facing-id (10 integration) and cli (28), transcribed
+in codex_config_remaining_utils_unit_surface_test.ml:
+58/58 registered, 58 checks executed, 0 failures.
+Lion four-class: pure semantic (elapsed arms, oss default
+models, model-facing pools/snapshots/known outputs, cli
+legacy keys / guardian positions / TOML values / usage /
+env display / resume / sandbox mapping / worktree
+inheritance), mock IO (oss readiness over injected ops,
+plugin manifest discovery over a real temp filesystem,
+rustls install/preserve over the injected global),
+blocked 1 sub-arm (the process crate's real Windows
+detached-console probe needs a Windows host; the
+CREATE_NO_WINDOW decision and flag retention run here, the
+console observation is not claimed), implementation
+detail (serde_json round-trips pinned by exact fields).
+Negative probes resident: unknown oss provider never
+evaluates the base_url gate, symlinked/non-regular plugin
+manifests fail closed before lower precedence, unsupported
+snapshot version and empty salt rejected, analytics
+opt-out suppresses every counter, malformed -c entries do
+not hide unknown fields, extra guardian positional fields
+rejected, env values never displayed.
+
+Failure cluster frozen before fixing: first run 54/58
+with a crash -- exhausts_three_digit, v1_known_outputs and
+pool-boundary checks failed and wraps_after_the_last_u64
+crashed on a negative display.  One root in
+codex_config_feature_configs.ml: the model-facing pool
+walk advanced the pool start by +1000 instead of x1000
+(pools are 0..=999, 1000..=999999, ...), negative (u64
+high-bit) ordinals were special-cased into the first pool,
+and size/bits/slot/display used signed i64 semantics, so
+every ID past ordinal 999 was drawn from the wrong pool
+and the final pool rendered signed.  Fixed production to
+upstream u64 semantics: checked-multiply pool ends with
+the final pool ending at u64::MAX, unsigned comparisons,
+bits from leading zeros of size-1, unsigned pool-index
+division and unsigned decimal rendering.  No assertion
+was weakened; the upstream known outputs (incl. every
+pool boundary and the 825109 six-digit opener) now match
+exactly.
+
+ococ overlap registration (registration only, no
+linking): ococ has no elapsed formatter arms, oss
+readiness gate, CREATE_NO_WINDOW policy, rustls provider
+installation, plugin manifest discovery, model-facing-id
+generator or -c legacy gate.  Nothing verified to reuse.
+No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir): see round report.  Remaining
+in this series: 0 unregistered, 1 blocked sub-arm above.
+Long tail, honestly: approval-presets and
+redacted-string have 0 upstream tests (nothing to
+transcribe); utils/output-truncation stays
+protocol+provider owned; real rustls/aws-lc registration,
+lmstudio/ollama HTTP probes and the Windows console stay
+platform/provider capture behind the injected facts.

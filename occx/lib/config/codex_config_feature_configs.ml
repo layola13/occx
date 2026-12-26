@@ -1636,8 +1636,26 @@ let blake3_21_hash input = blake3_21_xof input 32
 let model_id21_version = 1
 let model_id21_group_size = 1000L
 
+(* u64 decimal rendering: values at/above 2^63 (the final
+   pool) must not render through the signed spelling. *)
+let unsigned_decimal21 value =
+  if value = 0L then "0"
+  else
+    let buf = Buffer.create 20 in
+    let rec go v =
+      if v <> 0L then begin
+        go (Int64.unsigned_div v 10L);
+        Buffer.add_char buf
+          (Char.chr
+             (Char.code '0'
+              + Int64.to_int (Int64.unsigned_rem v 10L)))
+      end
+    in
+    go value;
+    Buffer.contents buf
+
 let padded_digits21 value =
-  let digits = Int64.to_string value in
+  let digits = unsigned_decimal21 value in
   let width =
     ((String.length digits + 2) / 3) * 3
   in
@@ -1709,12 +1727,17 @@ let generator21_restore state =
 
 (* Feistel permutation over the pool, cycle-walking *)
 let permute21 seed pool_start pool_end ordinal =
+  (* u64 arithmetic throughout: the final pool ends at
+     u64::MAX and its size exceeds i64::MAX. *)
   let size = Int64.sub (Int64.succ pool_end) pool_start in
   let bits =
-    let rec go b =
-      if Int64.shift_left 1L b >= size then b else go (b + 1)
-    in
-    if size <= 1L then 0 else go 1
+    if size = 1L then 0
+    else
+      let rec leading_zeros v n =
+        if Int64.logand v Int64.min_int <> 0L then n
+        else leading_zeros (Int64.shift_left v 1) (n + 1)
+      in
+      64 - leading_zeros (Int64.pred size) 0
   in
   let half_bits = (bits + 1) / 2 in
   let half_mask =
@@ -1733,7 +1756,7 @@ let permute21 seed pool_start pool_end ordinal =
     done
   in
   put_le 0 seed 8;
-  put_le 8 (Int64.div pool_start model_id21_group_size) 8;
+  put_le 8 (Int64.unsigned_div pool_start model_id21_group_size) 8;
   let rec walk slot =
     let left = ref (Int64.shift_right_logical slot half_bits) in
     let right = ref (Int64.logand slot half_mask) in
@@ -1760,26 +1783,34 @@ let permute21 seed pool_start pool_end ordinal =
     let slot =
       Int64.logor (Int64.shift_left !left half_bits) !right
     in
-    if slot < size then Int64.add pool_start slot else walk slot
+    if Int64.unsigned_compare slot size < 0 then
+      Int64.add pool_start slot
+    else walk slot
   in
   walk (Int64.sub ordinal pool_start)
 
 (* fetch_next: pool walk, wrapping ordinal *)
 let generator21_fetch_next state =
   let ordinal = state.gs21_next_ordinal in
+  (* Pools are 0..=999, 1000..=999999, 1000000..=...: each
+     pool start is the previous start times the group size,
+     and the final pool ends at u64::MAX (checked multiply
+     overflow).  Ordinals are u64, so comparisons are
+     unsigned and u64::MAX belongs to the final pool. *)
   let rec pool start =
-    let end_ = Int64.sub (Int64.add start model_id21_group_size) 1L in
-    if ordinal <= end_ then (start, end_)
-    else
-      let next_start = Int64.succ end_ in
-      (* final pool ends at u64::MAX; int64 arithmetic
-         here covers every reachable ordinal below
-         2^63, wrapping is modelled on the ordinal *)
-      pool next_start
+    let end_ =
+      if start = 0L then 999L
+      else if
+        Int64.unsigned_compare start
+          (Int64.unsigned_div (-1L) model_id21_group_size)
+        > 0
+      then -1L
+      else Int64.pred (Int64.mul start model_id21_group_size)
+    in
+    if Int64.unsigned_compare ordinal end_ <= 0 then (start, end_)
+    else pool (Int64.succ end_)
   in
-  let pool_start, pool_end =
-    if ordinal < 0L then (0L, 999L) else pool 0L
-  in
+  let pool_start, pool_end = pool 0L in
   let value = permute21 state.gs21_seed pool_start pool_end ordinal in
   let id =
     { mf21_salt = state.gs21_salt; mf21_ordinal = ordinal;
