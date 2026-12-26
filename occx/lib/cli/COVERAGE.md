@@ -12199,3 +12199,83 @@ TOML are hard errors, denial precedes any connection.
 selftest 3,325 checks, 0 failures (dune -j 2, isolated
 build dir + TMPDIR under ~/workspace/.tmp-cache/ut11-cli).
 ococ overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 12: managed network + login storage + logs + updater + daemon (2026-12-27)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 416; remaining was 31.  Re-census of the
+round-11 cluster enumeration: it summed to 32 because
+main windows-update was counted in both the main cluster
+(5) and the platform cluster (9); unique remainder 31 =
+mcp 7, login 5, main 5, platform arg0/pid/dev-drive 8,
+logs_client 2, daemon 1, exec tracing 2,
+blocked_probe_fixture 1.  This round pins +20 executably
+in codex_cli_unit_managed_network_probes (resident in
+selftest, negative neighbours + parameter differentials
+pinned): mcp_cmd 7/7 remaining (application-network add
+denies initial OAuth discovery before connect yet saves
+the server, add discovers over a real HTTP server when
+policy disabled, login denies even an identity-allowed
+server, loader denies unlisted before connect while
+allowing listed, loader allows listed HTTPS to connect
+at TCP level with non-policy TLS failure, loader rejects
+malformed managed policy naming requirements.toml,
+unrelated add/remove edits leave admin-helper grants in
+the system config and never materialize them into the
+user file), login 5/5 remaining (logout rejects an
+in-progress first login with WouldBlock, logout respects
+local network policy with zero connections, clears
+existing auth before login, default filter records the
+sanitized storage fallback snapshot exact with no key or
+home path, storage error displays context and cause
+exact), main updater_http_client_factory 3/3 (respect
+system proxy differential, config errors propagate
+verbatim, application requirements enforced allow/deny/
+unlisted), logs_client 2/2 remaining (direct db skips
+invalid codex-home config while home resolution errors
+on it, non-UTF8 db path preserved byte-exact), exec
+tracing 2/2 (default stderr filter suppresses otel
+self-diagnostics while real errors and mcp warn pass,
+root span parented from W3C trace context with malformed
+header rejected), daemon package_update 1/1 (pnpm runs
+outside the project, pinned release and disabled
+automatic updates skip with diagnostics, excluded shells
+skip even broken daemon settings with exact reasons,
+invalid config fails after CLI update succeeded with
+daemon recovery wording).  Cumulative pinned: 436 of
+447; remaining 11 stay assertion-transcribed only.
+Lion classes: B mock-IO at classified config/auth seams
+with real filesystem fixtures, real localhost sockets
+(denial-before-connect proven by would-block accept), a
+real HTTP discovery server and a real package-manager
+child; A pure policy/filter/trace-context semantics.
+Blocked in cluster, not fake-pinned, needs stated:
+platform 8 (arg0 windows batch alias 2 + janitor windows
+removal/open-lock 2 need a Windows host, pid_tracker
+list/tracker 3 need macOS kqueue/proc_listchildpids,
+windows_dev_drive 1 needs real DeviceIoControl volume
+flags), main 2 (windows update command resolution needs
+Windows PATHEXT/batch-shim semantics, interactive TUI
+future size is D-class implementation detail),
+blocked_probe_fixture 1 (ignored subprocess fixture by
+upstream design; the bounded-probe timeout case it
+serves is already pinned).  Skip count: 11 registered
+blocked/D, zero silent skips.  Missing production
+surface added: codex_cli_managed_network (config load
+with exact application-network domain validation, http
+client factory + destination policy with real sockets,
+mcp add/remove/login, login storage with secrets-file
+fallback diagnostics, config-server logout reservation
++ policy gate, logs direct-db resolution, exec log
+filter + root span parenting, package update outside
+project).  Deviation found and fixed (fail-open):
+application_network_allows treated a bare
+[application.network] header (no enabled key) as
+disabled/allow-all; upstream defaults enabled=true when
+the section is present, so unlisted destinations were
+silently permitted -- now denied, domains-only sections
+likewise, and malformed domains are a load error in the
+cloud bootstrap too, never unrestricted.  selftest
+3,345 checks, 0 failures (dune -j 2, isolated build dir
++ TMPDIR under ~/workspace/.tmp-cache/ut12-cli).  ococ
+overlap: none found.  New-write share: 100%.

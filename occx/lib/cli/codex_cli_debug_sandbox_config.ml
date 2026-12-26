@@ -107,7 +107,10 @@ let legacy_policy = function
    non-empty line is a parse error (never empty-config
    fallback). *)
 
-type toml_value = TString of string | TBool of bool
+type toml_value =
+  | TString of string
+  | TBool of bool
+  | TString_list of string list
 
 type toml_doc = (string * (string * toml_value) list) list
 (* section name ("" = root) -> key/value pairs, in order *)
@@ -172,6 +175,29 @@ let parse_value s =
     | Ok (v, rest) when trim rest = "" -> Ok (TString v)
     | Ok _ -> Error ("trailing characters after value: " ^ s)
     | Error e -> Error e
+  else if
+    String.length s >= 2 && s.[0] = '[' && s.[String.length s - 1] = ']'
+  then
+    (* string arrays, e.g. http_headers_helper_env_vars *)
+    let inner = trim (String.sub s 1 (String.length s - 2)) in
+    if inner = "" then Ok (TString_list [])
+    else
+      let rec items acc rest =
+        let rest = trim rest in
+        if rest = "" then Ok (TString_list (List.rev acc))
+        else if rest.[0] = '"' || rest.[0] = '\'' then
+          match parse_quoted rest with
+          | Ok (v, tail) ->
+              let tail = trim tail in
+              if tail = "" then Ok (TString_list (List.rev (v :: acc)))
+              else if tail.[0] = ',' then
+                items (v :: acc)
+                  (String.sub tail 1 (String.length tail - 1))
+              else Error ("unsupported TOML value: " ^ s)
+          | Error e -> Error e
+        else Error ("unsupported TOML value: " ^ s)
+      in
+      items [] inner
   else Error ("unsupported TOML value: " ^ s)
 
 let parse_toml (text : string) : (toml_doc, string) result =
@@ -270,7 +296,7 @@ let profile_def_of_doc doc name =
             match access_of_string access_s with
             | Some access -> Some (entry path access)
             | None -> None)
-        | TBool _ -> None)
+        | TBool _ | TString_list _ -> None)
       (doc_section doc (base ^ ".filesystem"))
   in
   let network_enabled = doc_bool doc (base ^ ".network") "enabled" in
@@ -604,15 +630,77 @@ let load_debug_sandbox_config ~cli_overrides ~permissions_profile ~cwd
 (* ---- application network policy ---- *)
 
 (* [application.network] enabled + [application.network.domains]
-   "domain" = "allow"|"deny".  Enabled with no allow entry
-   denies every unlisted destination (upstream default). *)
+   "domain" = "allow"|"deny".  Upstream
+   ApplicationNetworkRequirementsToml: the section being
+   present at all (header or domains table) enables the
+   policy unless enabled = false explicitly
+   (raw.enabled.unwrap_or(true)); enabled with no allow
+   entry denies every unlisted destination.  Treating a
+   bare [application.network] header as disabled was a
+   fail-open deviation (round 12). *)
+let application_network_present doc =
+  List.exists
+    (fun (section, _) ->
+      section = "application.network"
+      || section = "application.network.domains")
+    doc
+
+(* Exact-ASCII domain validation, upstream
+   config/src/application_requirements.rs: labels of
+   alphanumerics/hyphens, no empty label, no wildcard,
+   URL or port; duplicates after normalization rejected. *)
+let validate_application_network_domains requirements_docs =
+  let normalize domain =
+    let domain = String.lowercase_ascii (trim domain) in
+    if domain <> "" && domain.[String.length domain - 1] = '.' then
+      String.sub domain 0 (String.length domain - 1)
+    else domain
+  in
+  let valid domain =
+    let alnum c =
+      (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+    in
+    String.length domain <= 253
+    && List.for_all
+         (fun label ->
+           let n = String.length label in
+           n >= 1 && n <= 63 && alnum label.[0] && alnum label.[n - 1]
+           && String.for_all (fun c -> alnum c || c = '-') label)
+         (String.split_on_char '.' domain)
+  in
+  let rec go seen = function
+    | [] -> Ok ()
+    | doc :: rest ->
+        let rec entries seen = function
+          | [] -> go seen rest
+          | (domain, _) :: tail ->
+              let normalized = normalize domain in
+              if not (valid normalized) then
+                Error
+                  "application.network.domains requires exact ASCII \
+                   domain names without URLs, ports, or wildcards"
+              else if List.mem normalized seen then
+                Error
+                  (Printf.sprintf
+                     "duplicate application.network domain after \
+                      normalization: %S"
+                     domain)
+              else entries (normalized :: seen) tail
+        in
+        entries seen (doc_section doc "application.network.domains")
+  in
+  go [] requirements_docs
+
 let application_network_allows requirements_docs url =
   let enabled =
     List.fold_left
       (fun acc doc ->
         match doc_bool doc "application.network" "enabled" with
         | Some b -> Some b
-        | None -> acc)
+        | None ->
+            if application_network_present doc then
+              match acc with Some _ -> acc | None -> Some true
+            else acc)
       None requirements_docs
   in
   match enabled with
@@ -990,6 +1078,9 @@ let bootstrap_cloud_config_bundle ~cli_overrides:_ ~options
                   | None -> "https://chatgpt.com/backend-api"
                 in
                 let url = base_url ^ "/wham/config/bundle" in
+                match validate_application_network_domains system_docs with
+                | Error message -> Ok (Bundle_error message)
+                | Ok () ->
                 if not (application_network_allows system_docs url) then
                   Ok
                     (Bundle_error
