@@ -462,6 +462,57 @@ let provider_load20 state loaded =
 let provider_load_from_home20 state ~home fact_of =
   provider_load20 state (load_from_codex_home20 ~home fact_of)
 
+(* Real filesystem gates behind fact_of (tokio::fs::metadata
+   then tokio::fs::read, both following symlinks).  The
+   warning carries the Rust io::Error Display shape
+   "<strerror> (os error <errno>)". *)
+let io_error_display20 error =
+  let errno =
+    match error with
+    | Unix.EPERM -> 1
+    | Unix.ENOENT -> 2
+    | Unix.EIO -> 5
+    | Unix.EACCES -> 13
+    | Unix.ENOTDIR -> 20
+    | Unix.EISDIR -> 21
+    | Unix.EINVAL -> 22
+    | Unix.ENAMETOOLONG -> 36
+    | Unix.ELOOP -> 40
+    | _ -> 0
+  in
+  if errno = 0 then Unix.error_message error
+  else
+    Printf.sprintf "%s (os error %d)" (Unix.error_message error) errno
+
+let candidate_fact_of_path20 path =
+  match Unix.stat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+      Cand_metadata_not_found
+  | exception Unix.Unix_error (error, _, _) ->
+      Cand_metadata_error (io_error_display20 error)
+  | stats ->
+      if stats.Unix.st_kind <> Unix.S_REG then Cand_metadata_not_file
+      else
+        match
+          let channel = open_in_bin path in
+          let data =
+            Fun.protect
+              ~finally:(fun () -> close_in_noerr channel)
+              (fun () -> In_channel.input_all channel)
+          in
+          data
+        with
+        | data -> Cand_read_ok data
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+            Cand_read_not_found
+        | exception Unix.Unix_error (error, _, _) ->
+            Cand_read_error (io_error_display20 error)
+        | exception Sys_error message -> Cand_read_error message
+
+let provider_load_from_home_fs20 state ~home =
+  provider_load_from_home20 state ~home (fun filename ->
+      candidate_fact_of_path20 (join_home20 home filename))
+
 (* ---------- keyring-store: error surface ---------- *)
 
 (* CredentialStoreError::Other(keyring::Error).  Display
@@ -637,7 +688,10 @@ let secret_service_search_attributes20 ~service ~account =
 
 let secret_service_read20 facts =
   match facts.sf20_connect with
-  | Error _ -> Error (Inj.Keyring_platform_failure None)
+  | Error source ->
+      Error
+        (Inj.Keyring_platform_failure
+           ("Platform secure storage failure: " ^ source, None))
   | Ok () -> (
       match facts.sf20_search with
       | Error error -> Error error
@@ -666,9 +720,12 @@ let secret_service_read20 facts =
    for downstream tests): keyed by account only,
    service ignored everywhere.  credential() creates
    on demand; load/delete/saved_value/contains do not.
-   A set_error arms the credential's next operations.
-   Delete removes the map entry after any Ok outcome
-   (true or the NoEntry false) but keeps it on error. *)
+   A set_error fails only the credential's next operation
+   (one-shot, consumed on use, saved_value included;
+   cross-checked against the provider line's verified
+   mock).  Delete removes the map entry after any Ok
+   outcome (true or the NoEntry false) but keeps it on
+   error. *)
 type mock_credential20 = {
   mc20_value : string option;
   mc20_error : Inj.keyring_error option;
@@ -691,35 +748,44 @@ let mock_update20 store account credential =
       if name = account then (name, credential) else (name, existing))
     store
 
-let mock_get_password20 credential =
+(* Consume an armed error: returns the store with the
+   error cleared plus the error itself. *)
+let mock_take_error20 store account credential =
   match credential.mc20_error with
-  | Some error -> Error error
-  | None -> (
-      match credential.mc20_value with
-      | Some value -> Ok value
-      | None -> Error Inj.Keyring_no_entry)
+  | None -> (store, None)
+  | Some error ->
+      ( mock_update20 store account { credential with mc20_error = None },
+        Some error )
 
 let mock_load20 store ~service:_ ~account =
   match List.assoc_opt account store with
   | None -> (store, Ok None)
-  | Some credential ->
-      (store, Inj.keyring_load_result (mock_get_password20 credential))
+  | Some credential -> (
+      let store, armed = mock_take_error20 store account credential in
+      match armed with
+      | Some error -> (store, Inj.keyring_load_result (Error error))
+      | None -> (
+          match credential.mc20_value with
+          | Some value -> (store, Ok (Some value))
+          | None -> (store, Ok None)))
 
 let mock_save20 store ~service:_ ~account ~value =
   let store, credential = mock_credential20 store account in
-  match credential.mc20_error with
+  let store, armed = mock_take_error20 store account credential in
+  match armed with
   | Some error -> (store, Error error)
   | None ->
       ( mock_update20 store account
-          { credential with mc20_value = Some value },
+          { mc20_value = Some value; mc20_error = None },
         Ok () )
 
 let mock_delete20 store ~service:_ ~account =
   match List.assoc_opt account store with
   | None -> (store, Ok false)
   | Some credential -> (
+      let store, armed = mock_take_error20 store account credential in
       let outcome =
-        match credential.mc20_error with
+        match armed with
         | Some error -> Error error
         | None ->
             if credential.mc20_value = None then
@@ -732,13 +798,17 @@ let mock_delete20 store ~service:_ ~account =
           ( List.filter (fun (name, _) -> name <> account) store,
             Ok removed ))
 
+(* saved_value also consumes an armed error upstream
+   (it goes through get_password); the pure shape returns
+   the updated store alongside the value. *)
 let mock_saved_value20 store account =
   match List.assoc_opt account store with
-  | None -> None
+  | None -> (store, None)
   | Some credential -> (
-      match mock_get_password20 credential with
-      | Ok value -> Some value
-      | Error _ -> None)
+      let store, armed = mock_take_error20 store account credential in
+      match armed with
+      | Some _ -> (store, None)
+      | None -> (store, credential.mc20_value))
 
 let mock_set_error20 store account error =
   let store, credential = mock_credential20 store account in

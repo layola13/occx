@@ -691,7 +691,10 @@ let precomputed_actual_r20 entry =
         saved = Ok () && loaded = Ok (Some "pw")
         && delete_error = Error (Inj.Keyring_other "boom")
         && HeadersHelperKeyring.mock_contains20 store "acct"
-        && HeadersHelperKeyring.mock_saved_value20 store "acct" = None
+        (* the armed error was consumed by the failed delete
+           (one-shot), so the saved value reads back *)
+        && snd (HeadersHelperKeyring.mock_saved_value20 store "acct")
+           = Some "pw"
       then "keyring-mock-shape"
       else "keyring-mock-mismatch"
   | "r20-keyring-error-surface" ->

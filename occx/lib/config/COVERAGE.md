@@ -11503,3 +11503,80 @@ the feature-config census; main/tools-runtime feature
 extraction still hand-rolls its own boolean/table read
 (outside this line's paths) and does not yet call
 features_toml21_of_value.
+
+## Unit-test transcription round 2: codex-home / keyring-store / secrets (2026-12-26)
+
+Scope note: the 640-case registry (config + cloud-config +
+model-provider-info) and the features-crate series (53)
+stay as their own calibers.  This round expands the
+pinned surface to the three config-adjacent crates whose
+production bodies already live in this partition:
+codex-home instructions (7 fns), keyring-store error
+surface (9) and secrets (12: lib 2, local 5, sanitizer 2,
+local_cache 3), transcribed in
+codex_config_home_keyring_secrets_unit_surface_test.ml:
+28/28 registered, 28 checks executed, 0 failures,
+0 blocked.  Lion four-class split: pure semantic 11
+(keyring display/classify incl. macOS/Linux cfg arms run
+through the platform-parameterized native-code model,
+sanitizer bearer arms), mock IO 17 (real temp-home
+filesystem through the production metadata/read gates;
+mock keyring + real age files), blocked 0,
+implementation detail 1 sub-arm (concurrent cold-read
+thread interleaving pinned by shared-snapshot identity,
+not scheduling).  Negative probes resident: credential
+payloads absent from error formatting, cache never
+serving plaintext after file removal / key rotation /
+keyring error, bearer false positives unchanged,
+failed atomic replace retaining the committed snapshot.
+
+Failure clusters frozen before fixing (fail-open first):
+(1) secrets local backend had no production body at all
+in this partition (only the sanitizer): manager,
+namespaces, cache authority, atomic save, version gate,
+keyring account and environment-id are now
+codex_config_secrets_local_store.ml, including a real
+age scrypt file format (scrypt recipient stanza, header
+MAC, STREAM payload; scrypt vector-checked against an
+independent implementation).  Registered deviations:
+encrypt work factor logN=14 vs upstream age target 18
+(pure-OCaml scrypt cost on the shared VM; decryption
+accepts up to the upstream excessive-work bound 22 and
+rejects above it before working), age interop shapes
+are spec-derived with no local age oracle to cross-check
+against, Windows rename-replace arm not carried.
+(2) Keyring error Display dropped the native source and
+misspelled BadEncoding / TooLong, and the Invalid
+variant was absent: keyring_error now carries the full
+Display for PlatformFailure / NoStorageAccess / Invalid
+(spellings cross-checked against the provider line's
+verified keyring surface), BadEncoding is "Data is not
+UTF-8 encoded", TooLong is "<attr> is longer than the
+platform limit of <n>".  (3) The mock keyring error was
+persistent; upstream (and the provider line's verified
+mock) consume it on the next operation, saved_value
+included: mock_take_error20 now consumes, and the one
+scan pin that asserted the old persistence was updated
+to the upstream semantics.  (4) codex-home provider had
+the state machine but no filesystem wiring:
+candidate_fact_of_path20 / provider_load_from_home_fs20
+now run the real metadata-then-read gates with Rust
+io::Error Display shape in warnings.
+
+ococ overlap registration (registration only, no
+linking): ococ has no codex-home / keyring-store /
+secrets surface.  Nothing verified to reuse.  Provider
+line's verified keyring Display and mock one-shot
+semantics were used as cross-checks, not linked.
+
+Build + tests green (TMPDIR on home, /tmp was full from
+parallel lines; dune runtest -j 2, separate build dir):
+config_test 382, upstream 147 (146 consistent / 1 drift
+/ 0 blocked), requirements 160/160, loader 92/92, misc
+135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56, features 53/53, home/keyring/secrets 28/28.
+Remaining in this series: 0 unregistered, 0 blocked.
+Long tail, honestly: real OS keyring / secret-service
+D-Bus and macOS keychain stay platform capture; the
+secrets manager is not yet wired into root consumers
+from this line; encrypt logN deviation above.

@@ -385,28 +385,36 @@ type oauth_session_manager = {
 (* keyring::Error variants the store surfaces; Ambiguous and
    BadEncoding payloads are never exposed to error-chain
    formatters upstream (source() is None for them) *)
+(* PlatformFailure / NoStorageAccess / Invalid carry the
+   keyring crate's full Display (the native source text is
+   part of it: "Platform secure storage failure: <source>");
+   the int option is the captured native code, used only
+   for failure_reason / io-kind classification.  Display
+   spellings cross-checked against the provider line's
+   verified keyring surface. *)
 type keyring_error =
   | Keyring_no_entry
   | Keyring_ambiguous of int (* matching credential count *)
   | Keyring_bad_encoding
   | Keyring_too_long of string * int (* attribute, limit *)
-  | Keyring_platform_failure of int option (* native code *)
-  | Keyring_no_storage_access of int option
+  | Keyring_platform_failure of string * int option
+  | Keyring_no_storage_access of string * int option
+  | Keyring_invalid of string (* full Display *)
   | Keyring_other of string
 
 let keyring_error_message = function
   | Keyring_no_entry -> "No matching entry found in secure storage"
   | Keyring_ambiguous count ->
       Printf.sprintf "Entry is matched by %d credentials" count
-  | Keyring_bad_encoding ->
-      "The stored credential could not be decoded as UTF-8"
+  | Keyring_bad_encoding -> "Data is not UTF-8 encoded"
   | Keyring_too_long (attribute, limit) ->
       Printf.sprintf
-        "The %s value is too long (limit %d bytes)" attribute limit
-  | Keyring_platform_failure _ -> "Platform secure storage failure"
-  | Keyring_no_storage_access _ ->
-      "No access to the platform secure storage"
-  | Keyring_other message -> message
+        "%s is longer than the platform limit of %d" attribute limit
+  | Keyring_platform_failure (message, _)
+  | Keyring_no_storage_access (message, _)
+  | Keyring_invalid message
+  | Keyring_other message ->
+      message
 
 (* failure_reason telemetry tags (keyring-store/src/lib.rs):
    typed errors only, never credential payloads; the macOS
@@ -416,14 +424,14 @@ let keyring_failure_reason = function
   | Keyring_bad_encoding -> Some "bad_encoding"
   | Keyring_ambiguous _ -> Some "ambiguous"
   | Keyring_too_long _ -> Some "too_long"
-  | Keyring_platform_failure (Some (-25299))
-  | Keyring_no_storage_access (Some (-25299)) ->
+  | Keyring_platform_failure (_, Some (-25299))
+  | Keyring_no_storage_access (_, Some (-25299)) ->
       Some "duplicate_entry"
-  | Keyring_platform_failure (Some (-25308))
-  | Keyring_no_storage_access (Some (-25308)) ->
+  | Keyring_platform_failure (_, Some (-25308))
+  | Keyring_no_storage_access (_, Some (-25308)) ->
       Some "interaction_not_allowed"
-  | Keyring_platform_failure (Some (-128))
-  | Keyring_no_storage_access (Some (-128)) ->
+  | Keyring_platform_failure (_, Some (-128))
+  | Keyring_no_storage_access (_, Some (-128)) ->
       Some "user_canceled"
   | _ -> None
 
