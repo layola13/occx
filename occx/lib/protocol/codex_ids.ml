@@ -12,19 +12,44 @@ module J = Codex_json
 let is_hex c =
   (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
-(* Uuid::parse_str accepts hyphenated (and a few other) forms; we accept
-   the hyphenated form codex writes, plus bare 32-hex. Normalized to
-   lowercase hyphenated, matching Uuid Display. *)
+(* Uuid::parse_str accepts exactly the simple (32 hex),
+   hyphenated (8-4-4-4-12), braced hyphenated and
+   urn:uuid: hyphenated forms; a misplaced or extra hyphen
+   is a parse error, never an alias spelling of the same
+   identity.  Normalized to lowercase hyphenated, matching
+   Uuid Display. *)
 let normalize_uuid s =
-  let hex = Buffer.create 32 in
-  String.iter (fun c -> if c <> '-' then Buffer.add_char hex c) s;
-  let h = String.lowercase_ascii (Buffer.contents hex) in
-  if String.length h <> 32 || not (String.for_all is_hex h) then
-    Error (Printf.sprintf "invalid UUID: %s" s)
-  else
-    Ok
-      (Printf.sprintf "%s-%s-%s-%s-%s" (String.sub h 0 8) (String.sub h 8 4)
-         (String.sub h 12 4) (String.sub h 16 4) (String.sub h 20 12))
+  let hyphenated_hex body =
+    if
+      String.length body = 36
+      && body.[8] = '-' && body.[13] = '-' && body.[18] = '-'
+      && body.[23] = '-'
+    then
+      Some
+        (String.sub body 0 8 ^ String.sub body 9 4 ^ String.sub body 14 4
+       ^ String.sub body 19 4 ^ String.sub body 24 12)
+    else None
+  in
+  let hex =
+    if String.length s = 32 then Some s
+    else if String.length s = 36 then hyphenated_hex s
+    else if
+      String.length s = 38 && s.[0] = '{' && s.[37] = '}'
+    then hyphenated_hex (String.sub s 1 36)
+    else if
+      String.length s = 45
+      && String.sub s 0 9 = "urn:uuid:"
+    then hyphenated_hex (String.sub s 9 36)
+    else None
+  in
+  match hex with
+  | Some h when String.for_all is_hex h ->
+      let h = String.lowercase_ascii h in
+      Ok
+        (Printf.sprintf "%s-%s-%s-%s-%s" (String.sub h 0 8)
+           (String.sub h 8 4) (String.sub h 12 4) (String.sub h 16 4)
+           (String.sub h 20 12))
+  | _ -> Error (Printf.sprintf "invalid UUID: %s" s)
 
 let random_bytes n =
   let ic = open_in_bin "/dev/urandom" in

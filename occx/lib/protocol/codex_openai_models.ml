@@ -1143,6 +1143,20 @@ let model_messages_of_json j : model_messages =
     extra = Proto.extra_fields j [ "async_compaction"; "persistent_turn_budget"; "persistent_cost_budget"; "apps"; "plugins"; "content_filter_guidance"; "persistent_instructions"; "tools"; "instructions_template"; "approvals"; "collaboration_modes"; "auto_review"; "permissions"; "multi_agent"; "token_budget"; "guardian_v2"; "confirmation_policies"; "intelligent_ui_instructions" ];
   }
 
+(* Direct ModelMessages deserialize (openai_models.rs +
+   plugins.rs + memento_v2.rs): the strict serde shape is
+   validated before the total decoder fills fields, so a
+   wrong-typed or duplicated known field anywhere in the
+   sparse tools/plugins tree is an error instead of silently
+   cleared wording; absent/null sections stay None and
+   intelligent_ui_instructions stays DefaultOnError. *)
+let model_messages_of_json_result j =
+  match
+    Codex_model_catalog_wire_validation.model_messages_validate_r j
+  with
+  | Error _ as err -> err
+  | Ok () -> Ok (model_messages_of_json j)
+
 (* ModelInfoUpgrade (openai_models.rs) *)
 type model_info_upgrade = {
   model : string;
@@ -1476,6 +1490,21 @@ let model_access_programs_of_json j =
        | None -> Daybreak_default);
     has_unknown_cyber_programs =
       List.length cyber_programs <> List.length advertised }
+
+(* Direct ModelAccessPrograms deserialize (access_programs.rs):
+   cyber is a required Vec<String> (unknown program strings are
+   filtered and only set has_unknown_cyber_programs, which is
+   serde(skip) and can never be forged on the wire),
+   daybreak_availability defaults when absent and degrades
+   unknown strings to Default via serde(other), but a missing,
+   duplicated or wrong-typed known field is a deserialize
+   error, never an empty/default program set. *)
+let model_access_programs_of_json_result j =
+  match
+    Codex_model_catalog_wire_validation.access_programs_validate_r j
+  with
+  | Error _ as err -> err
+  | Ok () -> Ok (model_access_programs_of_json j)
 
 type saved_daybreak_choice = Saved_unset | Saved_on | Saved_off
 

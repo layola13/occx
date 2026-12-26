@@ -218,8 +218,14 @@ let resolve_reasoning_effort model effort =
   match effort with
   | "ultra" ->
       let levels =
-        List.map
-          (fun preset -> str_field_or preset "effort" "")
+        (* A wrong-typed or empty preset effort is not an
+           advertised ReasoningEffort (non-empty upstream);
+           it must never be chosen as the resolved effort. *)
+        List.filter_map
+          (fun preset ->
+            match str_field preset "effort" with
+            | Some effort when effort <> "" -> Some effort
+            | _ -> None)
           (list_field model "supported_reasoning_levels")
       in
       let multi = str_field model "multi_agent_reasoning_effort" in

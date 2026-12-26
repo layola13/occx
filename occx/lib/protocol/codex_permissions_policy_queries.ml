@@ -1843,8 +1843,19 @@ let compatibility_writable_roots_for_permission_profile probe
 type profile_workspace_root = string
 
 let profile_workspace_root_as_uri root = root
-let profile_workspace_root_of_abs_path path = path
-let profile_workspace_root_of_uri uri = uri
+
+(* From<AbsolutePathBuf> stores PathUri::from_abs_path and
+   From<PathUri> stores the already-parsed URI, so the stored
+   spelling is the canonical URI string (host lowercased,
+   percent/dot spellings normalized) while path case is
+   preserved exactly for snapshot equality. *)
+let profile_workspace_root_of_abs_path path =
+  Codex_path_uri.path_uri_to_string (Codex_path_uri.from_abs_path path)
+
+let profile_workspace_root_of_uri uri =
+  match Codex_path_uri.path_uri_parse uri with
+  | Ok parsed -> Codex_path_uri.path_uri_to_string parsed
+  | Error _ -> uri
 
 (* Snapshot equality compares the stored URI spelling without
    folding Windows case. *)

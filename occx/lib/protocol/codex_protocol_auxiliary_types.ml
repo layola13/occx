@@ -1202,13 +1202,39 @@ let max_tool_result_source_field_bytes = 128 (* MAX_TOOL_RESULT_SOURCE_FIELD_BYT
 (* models/item_metadata.rs *)
 type content_item_kind = Kind_text | Kind_image | Kind_audio | Kind_file
 
-(* openai_models submodules entry points *)
-let find_model models slug =
-  List.find_opt (fun m -> J.opt_string m "slug" = Some slug) models
+(* openai_models/catalog_selection.rs entry points over the
+   preset wire shape: find_model matches the exact model name
+   (hidden models remain selectable) and on failure suggests
+   only picker-visible names in catalog order, capped at
+   max_suggestions; ensure_reasoning_effort_supported accepts
+   exactly the advertised efforts and lists them all in the
+   upstream error wording.  The typed forms live in
+   Codex_model_catalog_precision. *)
+let find_model models requested max_suggestions =
+  match
+    List.find_opt (fun m -> J.opt_string m "model" = Some requested) models
+  with
+  | Some preset -> Ok preset
+  | None ->
+      let rec take n = function
+        | [] -> []
+        | _ when n <= 0 -> []
+        | x :: rest -> x :: take (n - 1) rest
+      in
+      Error
+        (models
+         |> List.filter (fun m -> J.bool_or m "show_in_picker" false)
+         |> take max_suggestions
+         |> List.filter_map (fun m -> J.opt_string m "model"))
 
-let ensure_reasoning_effort_supported supported effort =
-  if List.mem effort supported then Ok ()
-  else Error ("reasoning effort not supported: " ^ effort)
+let ensure_reasoning_effort_supported model supported requested =
+  if List.mem requested supported then Ok ()
+  else
+    Error
+      (Printf.sprintf
+         "Reasoning effort `%s` is not supported for model `%s`. \
+          Supported reasoning efforts: %s"
+         requested model (String.concat ", " supported))
 
 (* agent_error.rs *)
 type agent_error_context = { raw : J.t }

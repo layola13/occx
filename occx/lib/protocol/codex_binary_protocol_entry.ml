@@ -2242,3 +2242,7 @@ let credential_config_depth_gate_entry =
 (* Executed/target unit-depth gate (unit-test round 8 wiring). *)
 let executed_target_depth_gate_entry =
   Codex_executed_target_unit_depth_probes.executed_target_depth_gate
+
+(* Remaining-tail unit-depth gate (unit-test round 9 wiring). *)
+let remaining_tail_depth_gate_entry =
+  Codex_remaining_tail_unit_depth_probes.remaining_tail_depth_gate

@@ -4243,6 +4243,27 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcription round9 remaining tail depth: " ^ name) ok)
+    Codex_protocol.Codex_remaining_tail_unit_depth_probes.checks;
+  check "unit transcription round9 transcribed case count"
+    (Codex_protocol.Codex_remaining_tail_unit_depth_probes
+     .transcribed_case_count
+     = 21);
+  check "unit transcription round9 blocked case count"
+    (Codex_protocol.Codex_remaining_tail_unit_depth_probes.blocked_case_count
+     = 0);
+  check "unit transcription round9 check count"
+    (Codex_protocol.Codex_remaining_tail_unit_depth_probes.check_count
+     = 21);
+  check "binary entry remaining tail depth gate rejects forged programs"
+    (match
+       Entry.remaining_tail_depth_gate_entry
+         (J.Object [ ("cyber", J.String "standard") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry

@@ -12283,3 +12283,71 @@ the exe under the same TMPDIR; full protocol selfcheck:
 1 binary-entry gate; first run 3,924 ok / 7 FAIL as
 above, runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 9 (protocol line, denominator 399
+unchanged): assertion-depth re-verification of the
+remaining depth tail, session_id.rs (2),
+reasoning_effort_tests.rs (2), catalog_selection_tests.rs
+(2), access_programs_tests.rs (2),
+configuration_update_tests.rs (2), the exec_output depth
+pair (smart-decoding improvement and pure Latin-1), and
+the nine single-case files (thread_id, auth plan aliases,
+capabilities, context_window_id, conversation start
+params, memento_v2, plugins, permission profile snapshot,
+realtime frame): 21 cases transcribed in
+codex_remaining_tail_unit_depth_probes.ml (21 checks, lion
+four-way: pure semantics 21, mock IO 0, blocked 0 in these
+clusters, implementation detail 0; the conversation-start
+Debug redaction is pinned through its observable rendered
+form).  The negative-probe expansion (strict serde /
+absent-wire) is folded into these checks: absent, null,
+duplicated and wrong-typed known fields across the
+access-program, configuration-update, capability-root,
+context-window, realtime-frame and sparse tools/plugins
+wires.  First run: 3,950 ok / 6 FAIL, frozen as six
+clusters.  One pin was mis-stated against upstream
+semantics and corrected (not weakened): explicit null
+memento sections are None and omitted on serialize,
+unlike an explicit empty object.  The rest were real
+production gaps fixed in production bodies only:
+normalize_uuid accepted any hyphen placement as an alias
+spelling of the same thread/session identity and rejected
+the braced and urn:uuid: forms Uuid::parse_str accepts --
+now exactly simple/hyphenated/braced/urn, which also
+restores braced UUIDv7 context-window parsing; the JSON
+residual resolve_reasoning_effort could resolve ultra to
+a forged empty effort from a wrong-typed preset;
+selected_capability_root_of_json took duplicated
+id/location and location-interior fields first-wins;
+the string-form profile workspace roots stored raw
+spellings instead of the canonical PathUri string, so
+host-case/percent/dot spellings compared unequal while
+path case must still differ.  Strict direct-deserialize
+result codecs were added where only total decoders
+existed (model_access_programs_of_json_result:
+has_unknown_cyber_programs can never be forged on the
+wire; model_messages_of_json_result over the round-6
+validator), and the auxiliary find_model /
+ensure_reasoning_effort_supported wire forms now carry
+the upstream catalog-selection semantics (exact model,
+hidden selectable, visible-only suggestions in catalog
+order, full advertised-effort error listing) instead of
+slug lookup with a divergent error.  Wiring registry 19
+points, every registered point has a caller, plus the
+remaining_tail_depth_gate sub-path re-exported from the
+binary protocol entry.  ococ overlap registered only;
+nothing reused.  Remaining depth tail: 0 named cases
+(21 - 21; the 399-case assertion-depth tail is cleared),
+plus the 1 macOS-blocked case from round 2 awaiting a
+native host; no denominator change, no cross-track sum.
+
+Selftest (unit-test round 9): TMPDIR=
+~/workspace/.tmp-cache/ut9-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut9-protocol/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+3,956 ok, 0 FAIL, "all self-checks passed" (+25 over the
+3,931 pre-round total: 21 depth probes + 3 count pins +
+1 binary-entry gate; first run 3,950 ok / 6 FAIL as
+above, runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

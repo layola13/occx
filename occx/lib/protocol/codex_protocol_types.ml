@@ -1709,9 +1709,27 @@ let capability_root_path_of_api_path path =
             (Printf.sprintf "path `%s` is not absolute" path))
 
 let selected_capability_root_of_json j =
-  match J.opt_string j "id", J.find "location" j with
-  | Some root_id, Some loc ->
-      (match J.opt_string loc "type" with
+  (* Strict serde form: duplicated known fields (id/location
+     and the tagged location interior) are deserialize
+     errors, never first-spelling-wins identity or path. *)
+  match
+    ( no_duplicate_fields_r "selected_capability_root" j
+        [ "id"; "location" ],
+      J.find "location" j )
+  with
+  | Error e, _ -> Error e
+  | Ok (), Some loc -> (
+      match
+        no_duplicate_fields_r "capability_root_location" loc
+          [ "type"; "environmentId"; "path" ]
+      with
+      | Error e -> Error e
+      | Ok () -> (
+          match J.opt_string j "id" with
+          | None ->
+              Error "selected_capability_root: missing field `id`/`location`"
+          | Some root_id -> (
+              match J.opt_string loc "type" with
        | Some "environment" ->
            (match J.opt_string loc "environmentId", J.opt_string loc "path" with
             | Some environment_id, Some path -> (
@@ -1725,8 +1743,10 @@ let selected_capability_root_of_json j =
             | _ -> Error "capability_root_location: missing environmentId/path")
        | Some other ->
            Error ("unknown variant `" ^ other ^ "`, expected `environment`")
-       | None -> Error "capability_root_location: missing field `type`")
-  | _ -> Error "selected_capability_root: missing field `id`/`location`"
+              | None ->
+                  Error "capability_root_location: missing field `type`")))
+  | Ok (), None ->
+      Error "selected_capability_root: missing field `id`/`location`"
 
 (* EnvironmentCapabilityRoots: split by environment keeping original
    indices, collect restores order (skill aliases e0,e1,... stable). *)
