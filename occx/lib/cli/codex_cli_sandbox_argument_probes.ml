@@ -2818,4 +2818,94 @@ let probes () =
       && is_error_with [ "debug"; "models"; "--bogus" ]
            "error: unexpected argument '--bogus' found" );
 
+    (* round 79 parameter differential probes, oracle
+       0.164.0-alpha.9 parse errors/help only *)
+    ( "agents bogus and help wording",
+      is_error_with [ "agents"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && help_contains [ "help"; "agents" ]
+           "Open the agent command center" );
+    ( "unarchive missing and extra wording",
+      is_error_with [ "unarchive" ] "<SESSION>"
+      && is_error_with [ "unarchive"; "abc"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "migrate rollouts bogus wording",
+      is_error_with [ "migrate-rollouts"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "exec server bogus wording",
+      is_error_with [ "exec-server"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "search duplicate root exec unexpected",
+      is_error_with [ "--search"; "--search"; "hi" ]
+        "error: the argument '--search' cannot be used \
+         multiple times"
+      && is_error_with [ "exec"; "--search"; "hi" ]
+           "error: unexpected argument '--search' found"
+      && flag [ "--search"; "hi" ] "web_search" );
+    ( "not so yolo alias duplicate wording",
+      is_error_with
+        [ "--not-so-yolo"; "--not-so-yolo"; "hi" ]
+        "error: the argument '--approve-for-me' cannot \
+         be used multiple times"
+      && flag [ "--not-so-yolo"; "hi" ] "auto_review" );
+    ( "image missing value root exec wording",
+      is_error_with [ "-i" ]
+        "error: a value is required for '--image \
+         <FILE>...' but none was supplied"
+      && is_error_with [ "exec"; "-i" ]
+           "error: a value is required for '--image \
+            <FILE>...' but none was supplied" );
+    ( "mcp get extra wording",
+      is_error_with [ "mcp"; "get"; "abc"; "extra" ]
+        "error: unexpected argument 'extra' found" );
+    ( "plugin list extra add missing wording",
+      is_error_with [ "plugin"; "list"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with [ "plugin"; "add" ]
+           "<PLUGIN[@MARKETPLACE]>" );
+    ( "app server listen missing wording",
+      is_error_with [ "app-server"; "--listen" ]
+        "error: a value is required for '--listen \
+         <URL>' but none was supplied" );
+    ( "fork all binds",
+      flag [ "fork"; "--all" ] "all" );
+    ( "completion bogus flag wording",
+      is_error_with [ "completion"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "exec color invalid value wording",
+      is_error_with [ "exec"; "--color"; "bogus"; "hi" ]
+        "error: invalid value 'bogus' for '--color \
+         <COLOR>'" );
+    ( "queue missing thread message wording",
+      is_error_with [ "queue" ] "--thread <THREAD>"
+      && is_error_with [ "queue" ] "--message <TEXT>" );
+    ( "delete extra archive force wording",
+      is_error_with [ "delete"; "abc"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with [ "archive"; "--force"; "abc" ]
+           "error: unexpected argument '--force' found" );
+    ( "debug bogus wording",
+      is_error_with [ "debug"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "sandbox permission profile missing wording",
+      is_error_with [ "sandbox"; "-P" ]
+        "error: a value is required for \
+         '--permission-profile <NAME>' but none was \
+         supplied" );
+    ( "remote control bogus wording",
+      is_error_with [ "remote-control"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "model empty equals duplicate wording",
+      is_error_with [ "--model="; "--model=x"; "hi" ]
+        "error: the argument '--model <MODEL>' cannot \
+         be used multiple times" );
+    ( "login status bogus wording",
+      is_error_with [ "login"; "status"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "features bogus wording",
+      is_error_with [ "features"; "--bogus" ]
+        "error: unexpected argument '--bogus' found" );
+    ( "login with api key flag binds parse",
+      flag [ "login"; "--with-api-key" ] "with_api_key" );
+
   ]

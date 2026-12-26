@@ -10974,3 +10974,118 @@ surface); helper punctuation data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Spellings, seats and counts
 only, no fixture values.
+
+## Completeness deepening round 79: live-test helper usage / reachability spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; rounds
+20/22/24/26-78 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment,
+trailing-comma, semicolon, colon, equals, pipe,
+ampersand, exclamation, angle-bracket, sigil,
+underscore, self/Self, mut, path-separator, dot,
+comma, paren-group, brace-group, keyword,
+arithmetic/residual-glyph, string-literal,
+format-placeholder, identifier-vocabulary and
+punctuation-vocabulary surfaces, but no round
+registered who actually calls each helper: round 43
+kept callee spellings unresolved to definitions, so
+helper reachability was never one spine.  Deepened
+in codex_cli_live_test_helper_usage_surface (1,441
+lines, typed resolved-form/caller-class and domain
+variants, wired into codex_cli_parse and the cli
+selftest goldens; selftest 2,733 checks, 0 failures,
+dune build -j 2, isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/cli79).  Extractor validated
+against round-78 totals let 588, if 196, await 191,
+? 580, semicolons 1,245, commas 1,631, :: 1,206,
+dots 2,533, parens 3,787, all reproduced exactly;
+fn census 565 = 424 cases + 141 helpers, row set
+and order equal round-78 rows.  A caller edge is
+entered only when it resolves syntactically to the
+helper definition (same-file free call; free call
+to a uniquely-named helper imported by name or by
+super glob from the parent module file; Type::method
+path call whose pair is an impl helper in the caller
+file or the unique such pair with the type imported;
+Self::/self. inside the same impl; super:: path to
+a uniquely-named helper).  Receiver method calls are
+not resolved -- name collisions with library methods
+(success 381, output 145, pid 40, command 36,
+lifecycle 30 occurrences across the 565 bodies) are
+registered as residual ambiguity, never
+fake-resolved; the shadowed local closure named run
+(26 free calls) is excluded by the import rule.
+The cfg-twin sandbox_available definitions (macos
+line 29, linux line 46) share their 6 caller
+occurrences on both rows (defs:2), so row sums count
+724 entered against 718 distinct call sites.  The
+registered spine: 589 distinct-caller entries
+reaching 125 of 141 helpers, 355 distinct callers
+(317 of 424 cases, 38 helpers) in 42 caller files;
+no helper calls itself.  Async 213 in 49 of 55,
+sync 376 in 76 of 86.  Domains integration 380/83,
+exec 160/31, doctor 19/4, support 30/7; 38 of 39
+helper files carry entries (only
+app_server_daemon_windows, sole helper a Drop impl,
+carries none); max 30 callers for plugin_cli
+codex_command (40 occurrences), then
+find_session_file_containing_marker 28 occurrences,
+daemon_startup 25.  Free_case 472 in 103 helpers
+(585 occurrences), Free_helper 43 in 25 (61),
+Type_path_case 33 in 6, Type_path_cross_case 16 in
+2 (TestDaemon::new, RemoteExecFixture::start),
+Free_cross_case 10 in 4 (13; send_json_line and
+wait_for_response through the super glob),
+Free_cross_helper 3 in 2 (4), Super_path_case 3
+(linux_sandbox_test_env), Self_method 5, Self_path
+2, one Type_path_helper and one
+Type_path_cross_helper.  91 helpers reached only by
+cases, 12 only by helpers, 22 by both; 16 carry no
+resolved caller (three Drop impls implicit-only and
+13 receiver-method-only fixture methods).  Entries
+per helper 16 zero, 28 one, 28 two, 16 three, 12
+four, tail to 30; reuse hapax 515, 7 at least five,
+widest git x14 from worktree_start_and_fork;
+first-seat depths 0/1/2/3/9 as 490/87/10/1/1.
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes (22 probes),
+oracle-probed against 0.164.0-alpha.9 (parse errors
+and help only, no inference): agents --bogus and
+help, unarchive missing/extra, migrate-rollouts and
+exec-server --bogus, --search duplicate root / exec
+unexpected / root binds, --not-so-yolo alias
+duplicate naming --approve-for-me, -i missing value
+root and exec, mcp get extra, plugin list extra and
+add missing, app-server --listen missing, fork --all
+binds, completion --bogus, exec --color invalid
+value, queue missing --thread/--message, delete
+extra and archive --force unexpected, debug --bogus,
+sandbox -P missing, remote-control --bogus, --model=
+empty-equals duplicate, login status --bogus,
+features --bogus, login --with-api-key binds at
+parse (oracle reads stdin, exit 1, not a parse
+error).  No true production deviation found; one
+version drift registered, not fixed: oracle agents
+help about reads "Browse all agent sessions on the
+shared local app-server daemon" while upstream
+52baeae and our spec read "Open the agent command
+center to browse and switch sessions." -- probe pins
+the upstream wording.  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper usage data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.  Caller
+names, files and counts only, no fixture values.
