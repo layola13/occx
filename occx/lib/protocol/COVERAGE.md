@@ -11321,3 +11321,96 @@ deviations above, runs CPU-starved by concurrent tracks
 and a runtime restart that dropped the OCaml toolchain
 layer after the post-fix build). Remaining primary body
 occurrences 0 (unchanged).
+
+Round 81 (app-server absent-wire negative probes; primary
+occurrence census complete, remaining 0): 26 adversarial
+probes in codex_app_server_absent_wire_negative_probes.ml
+over the round-27 absent-wire decoders (v1
+LoginApiKeyParams / UserSavedConfig / SandboxSettings /
+Tools / InterruptConversationResponse, v2
+AccountSessionsLogoutParams, FeedbackParams,
+AgentMessageDeltaExtension, the six Guardian*ReviewAction
+structs, McpServerRefreshParams, ThreadTurns/ItemsListPage,
+ConfigWriteErrorCode, ThreadRealtimeItemContent +
+BemItemPresentation, and the protocol/v2/thread_list.rs
+deferred-image surface), each triggered valid and
+adversarial through the main decode path of each codec,
+plus the absent_wire_gate sub-path re-exported from the
+binary protocol entry; wiring registry 27 points, every
+registered point has a caller. Rounds 75-80 closed the
+envelope, v2 payload, app-server wire, exec/policy/MCP
+wire, item/plugin wire and thread/turn wire, but these
+round-27 decoders were only exercised by positive surface
+semantics, so a forged wire was honoured. First run:
+3,508 ok / 16 FAIL (16 probes; 6 controls split across
+passing and failing probes, and several adversarial probes
+passed pre-fix only because a required-present Option
+rejected the wire for the wrong reason), all real
+deviations verified against upstream v1.rs, v2/feedback.rs,
+v2/item.rs, v2/realtime.rs and v2/thread_list.rs:
+Vec<String> fields silently dropped non-string elements or
+read a wrong-typed wire as empty (writableRoots, argv,
+files, extraLogFiles, sourceEventIds), includeLogs read
+"yes" as false, BTreeMap tags and imageMetadata kept
+duplicate keys verbatim, the bem presentation index
+defaulted to 0 when missing or forged, frame channels used
+camelCase voiceTranscript although
+ThreadRealtimeFrameChannels has no rename_all and the wire
+field is voice_transcript (valid upstream wires rejected,
+forged camelCase honoured), image-ref u32 fields accepted
+negative / fractional / string values, deferred detail /
+transparentBackground / savedPath / inputImages /
+imageMetadata / failure / savedPathUri were type-blind,
+the untagged ThreadListInput accepted any JSON without an
+imageRef as a UserInput and tried Deferred before Input,
+ThreadListEntry accepted any JSON at all, ThreadListTurn
+never validated the flattened Turn or metadata page, and
+duplicate known fields read first-wins although serde
+derive rejects them. Conversely every Option field was
+required-present although serde reads an absent Option as
+None, so valid saved-config / sandbox-settings / feedback
+wires with omitted options were rejected. All now strict
+serde-form semantics in
+codex_app_server_absent_wire_surface.ml: duplicate-known
+checks on every struct and variant, absent-Option-is-None,
+strict string-list / bool / u32 / i64 shape validators,
+AbsolutePathBuf spelling checks for writableRoots and the
+execve cwd, BTreeMap last-wins sorted dedupe for tags and
+imageMetadata, voice_transcript wire name in both
+directions, untagged ThreadListInput trying UserInput
+before Deferred, deferred payload nested validation
+(failure tag/limitId/resetsAt, input-image
+path/pathUri/sha256, environment path URIs, absolute saved
+image paths), and ThreadListItem/Entry/Turn shape
+validation. Controls pin upstream defaults and
+degradations: no deny_unknown_fields on these structs
+(unknown and duplicate-unknown fields ignored,
+variant-foreign fields dropped), Option fields absent or
+null are None, serde defaults fill (writableRoots,
+includeLogs, itemsRevision, detail, transparentBackground,
+inputImages, imageMetadata), and empty params structs
+accept unknown fields. Registered divergences, not probed
+as upstream-accept: ThreadItem payload variants beyond the
+round-79 codec and Turn inner fields beyond the v2 turn
+specs are carried verbatim, metadata page entries are
+carried verbatim beyond the page shape, and
+AbsolutePathBuf wires are validated as absolute spellings
+without resolving a deserialization base. Fail-open
+cluster closed: forged approval/sandbox provenance in a
+saved config, forged guardian review actions, duplicate
+login/logout wires and unvalidated deferred-image shapes
+on the main decode path. ococ overlap registered only;
+nothing reused.
+
+Selftest round 81: TMPDIR=~/workspace/.tmp-cache/protocol81
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol81/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,524 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,496 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,508 ok / 16 FAIL, exactly the
+deviations above; one pre-fix run without TMPDIR died on
+the 512M /tmp with No space left on device and was rerun
+with TMPDIR under ~/workspace/.tmp-cache/protocol81, runs
+CPU-starved by concurrent tracks). Remaining primary body
+occurrences 0 (unchanged).

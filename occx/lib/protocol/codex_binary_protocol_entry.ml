@@ -2186,3 +2186,7 @@ let item_plugin_gate_entry =
 (* App-server thread/turn wire constraint gate (round 80 wiring). *)
 let thread_turn_gate_entry =
   Codex_app_server_thread_turn_negative_probes.thread_turn_gate
+
+(* App-server absent-wire constraint gate (round 81 wiring). *)
+let absent_wire_gate_entry =
+  Codex_app_server_absent_wire_negative_probes.absent_wire_gate

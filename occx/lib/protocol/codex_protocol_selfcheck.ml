@@ -3979,6 +3979,21 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("absent wire negative probe: " ^ name) ok)
+    Codex_protocol.Codex_app_server_absent_wire_negative_probes.checks;
+  check "absent wire negative probe count"
+    (Codex_protocol.Codex_app_server_absent_wire_negative_probes
+     .check_count
+     = 26);
+  check "binary entry absent wire gate intercepts forged sandbox mode"
+    (match
+       Entry.absent_wire_gate_entry
+         (J.Object [ ("sandboxMode", J.String "danger-full-accesss") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry
