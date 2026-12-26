@@ -22034,6 +22034,256 @@ let () =
          | Ok _ -> false))
 
 
+module Body74 =
+  Codex_tools.Codex_body_let_remaining_zero_arg_method_call_semantics
+module Body74_core =
+  Codex_tools
+  .Codex_core_body_let_remaining_zero_arg_method_call_semantics
+module Body74_mcp =
+  Codex_tools
+  .Codex_mcp_body_let_remaining_zero_arg_method_call_semantics
+module Body74_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_let_remaining_zero_arg_method_call_semantics
+module Body74_tools =
+  Codex_tools
+  .Codex_tools_body_let_remaining_zero_arg_method_call_semantics
+
+let body74_all =
+  Body74_core.all_occurrences @ Body74_mcp.all_occurrences
+  @ Body74_rmcp.all_occurrences @ Body74_tools.all_occurrences
+
+let () =
+  check "body74 remaining zero arg method call let bodied total 545"
+    (Body74_core.bodied_occurrences + Body74_mcp.bodied_occurrences
+     + Body74_rmcp.bodied_occurrences
+     + Body74_tools.bodied_occurrences = 545
+     && List.length body74_all = 545
+     && List.length Body74_core.all_occurrences = 194
+     && List.length Body74_mcp.all_occurrences = 81
+     && List.length Body74_rmcp.all_occurrences = 61
+     && List.length Body74_tools.all_occurrences = 209
+     && Body74.count_pattern_kind_agree body74_all = 545
+     && Body74.count_remaining_zero_arg_method_call body74_all
+        = 545);
+  check "body74 pattern kind totals"
+    (Body74.count_pattern_kind "ident" body74_all = 375
+     && Body74.count_pattern_kind "mut-ident" body74_all = 133
+     && Body74.count_pattern_kind "tuple" body74_all = 36
+     && Body74.count_pattern_kind "struct" body74_all = 1
+     && Body74.count_pattern_kind "slice" body74_all = 0
+     && Body74.count_mutable body74_all = 133);
+  check "body74 context terminator totals"
+    (Body74.count_context "after-semicolon" body74_all = 361
+     && Body74.count_context "block-head" body74_all = 125
+     && Body74.count_context "after-close-brace" body74_all = 57
+     && Body74.count_context "after-attribute" body74_all = 2
+     && Body74.count_terminator "semicolon" body74_all = 545);
+  check "body74 receiver kind totals"
+    (Body74.count_receiver_kind "call" body74_all = 279
+     && Body74.count_receiver_kind "ident" body74_all = 123
+     && Body74.count_receiver_kind "field" body74_all = 109
+     && Body74.count_receiver_kind "literal" body74_all = 18
+     && Body74.count_receiver_kind "index" body74_all = 8
+     && Body74.count_receiver_kind "mixed" body74_all = 6
+     && Body74.count_receiver_kind "path" body74_all = 2);
+  check "body74 scan totals"
+    (Body74.count_test_source body74_all = 200
+     && Body74.count_single_line body74_all = 457
+     && Body74.count_binding_name "cursor" body74_all = 21
+     && Body74.count_binding_name "tool_name" body74_all = 13
+     && Body74.count_binding_name "bytes" body74_all = 11
+     && Body74.count_method_name "to_string" body74_all = 59
+     && Body74.count_method_name "collect" body74_all = 27
+     && Body74.count_method_name "add_subscriber" body74_all = 23
+     && Body74.count_method_name "walk" body74_all = 22
+     && Body74.count_method_name "abs" body74_all = 21
+     && Body74.count_closure_argument body74_all = 41
+     && List.fold_left
+          (fun acc o -> acc + Body74.question_count o)
+          0 body74_all
+        = 3
+     && List.fold_left
+          (fun acc o -> acc + Body74.await_count o)
+          0 body74_all
+        = 2);
+  check "body74 approval policy semantics"
+    (match
+       Body74.find ~source:"core/src/tools/approvals.rs" ~line:602
+         Body74_core.all_occurrences
+     with
+     | Some occ ->
+         Body74.pattern_kind occ = "ident"
+         && Body74.binding_name occ = "policy"
+         && Body74.method_name occ = "approval_policy"
+         && Body74.receiver_kind occ = "call"
+         && not (Body74.is_test_source occ)
+         && Body74.run
+              ~check:Body74.is_remaining_zero_arg_method_call occ
+     | None -> false);
+  check "body74 additional permissions take semantics"
+    (match
+       Body74.find
+         ~source:
+           "core/src/tools/handlers/unified_exec/preparation.rs"
+         ~line:287 Body74_core.all_occurrences
+     with
+     | Some occ ->
+         Body74.pattern_kind occ = "ident"
+         && Body74.binding_name occ
+            = "requested_additional_permissions"
+         && Body74.method_name occ = "take"
+         && Body74.receiver_kind occ = "field"
+     | None -> false);
+  check "body74 catalog exposure semantics"
+    (match
+       Body74.find
+         ~source:
+           "core/src/tools/handlers/mcp_resource/list_mcp_resources.rs"
+         ~line:70 Body74_core.all_occurrences
+     with
+     | Some occ ->
+         Body74.pattern_kind occ = "ident"
+         && Body74.binding_name occ = "exposure"
+         && Body74.method_name occ = "exposure"
+         && Body74.receiver_kind occ = "mixed"
+     | None -> false);
+  check "body74 span totals"
+    (List.fold_left (fun acc o -> acc + Body74.span_lines o) 0 body74_all
+     = 1096
+     && List.fold_left
+          (fun acc o -> max acc (Body74.span_lines o))
+          0 body74_all
+        = 74);
+  (* Negative probes: the remaining zero-argument
+     method-call shape must actually constrain -- the
+     round 69 plain-identifier pattern on a plain
+     identifier receiver, a type ascription, a discard
+     pattern, a plain or path callee, a macro callee,
+     an argument-carrying or turbofish method call, a
+     fallible [?] tail, an [.await] tail, a top-level
+     operator around the call, a let-else form and a
+     string merely mentioning a method call are not
+     this family; the call-chain, field-chain,
+     literal, index, path, [mut], tuple and struct
+     shapes are.  A forbidden shape slipping through
+     as a value is the fail-open this probe guards. *)
+  check "body74 negative probe shape rejected"
+    (let probe pattern_kind text =
+       { Body74.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body74.is_remaining_zero_arg_method_call
+          (probe "ident" "let policy = turn.approval_policy();"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident"
+                "let policy: Policy = ctx.turn().approval_policy();"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "discard" "let _ = ctx.turn().approval_policy();"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident" "let policy = approval_policy(ctx);"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident" "let policy = Policy::approval(ctx);"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident" "let policy = approval_policy!(ctx);"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident" "let policy = ctx.turn().approval(true);"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident"
+                "let tools = iter.collect::<Vec<_>>();"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident" "let policy = ctx.turn().approval_policy()?;"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident"
+                "let policy = ctx.turn().approval_policy().await;"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident"
+                "let allowed = ready && ctx.turn().is_allowed();"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident"
+                "let Some(policy) = ctx.turn().policy() else { return };"))
+     && not
+          (Body74.is_remaining_zero_arg_method_call
+             (probe "ident"
+                "let msg = \"ctx.turn().approval_policy()\";"))
+     && Body74.is_remaining_zero_arg_method_call
+          (probe "ident" "let policy = ctx.turn().approval_policy();")
+     && Body74.is_remaining_zero_arg_method_call
+          (probe "ident"
+             "let requested = args.additional_permissions.take();")
+     && Body74.is_remaining_zero_arg_method_call
+          (probe "ident" "let label = \"denied\".to_string();")
+     && Body74.is_remaining_zero_arg_method_call
+          (probe "mut-ident" "let mut events = response.into_inner();")
+     && Body74.is_remaining_zero_arg_method_call
+          (probe "tuple" "let (source, destination) = hunk.paths();")
+     && Body74.is_remaining_zero_arg_method_call
+          (probe "struct"
+             "let ToolCallOptions { timeout, .. } = options.into();")
+     && Body74.method_name
+          (probe "ident" "let policy = ctx.turn().approval_policy();")
+        = "approval_policy"
+     && Body74.receiver_kind
+          (probe "ident" "let label = \"denied\".to_string();")
+        = "literal");
+  (* Sandbox/approval constraint probe (standing,
+     tied to this family's approval-policy and
+     additional-permissions bindings): a forbidden
+     prefix rule must deny the destructive command
+     even when the heuristic callback allows
+     everything -- the evaluation binds [Forbidden],
+     never an allow the heuristic tried to grant;
+     likewise the production directory check yields
+     its value only on success, and a missing
+     directory is an error before any name is bound.
+     A forbidden command or path slipping through as
+     a value is the fail-open this probe guards. *)
+  check "body74 negative probe forbidden policy check denies"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body74 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body74-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
