@@ -187,3 +187,8 @@
  (name codex_config_utils_unit_surface_test)
  (modules codex_config_utils_unit_surface_test)
  (libraries codex_config unix str))
+
+(test
+ (name codex_config_string_template_unit_surface_test)
+ (modules codex_config_string_template_unit_surface_test)
+ (libraries codex_config unix str))

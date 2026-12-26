@@ -11714,3 +11714,71 @@ backends and PathUri native-spelling inference stay
 platform/protocol capture behind the facts/state models;
 utils/string, utils/template and utils/output-truncation
 unit surfaces are not yet transcribed as a series.
+
+## Unit-test transcription round 5: string/template crates (2026-12-26)
+
+Scope note: the 640-case registry and the features (53),
+home/keyring/secrets (28), path-crates (57) and utils (46)
+series stay as their own calibers.  This round closes the
+round-4 long-tail note: utils/string (24 upstream fns:
+lib.rs 7, truncate/tests.rs 15, json.rs 2) and
+utils/template (14) are now transcribed as a series in
+codex_config_string_template_unit_surface_test.ml: 38/38
+registered, 38 checks executed, 0 failures.  Individual
+inputs were already pinned inside codex_config_test; the
+per-fn registry was the missing piece, so this is series
+registration plus fresh negative probes, not 38 newly
+discovered semantics.  Lion four-class: consistent 38,
+version drift 0, true difference 0, blocked 0.  Split:
+pure semantic (uuid finding, metric-tag sanitizing,
+hash-location normalization, split/middle truncation
+budgets and UTF-8 boundaries, template parse/render and
+error precedence), mock IO (the two json.rs cases over
+the serialized-text boundary; serde Serialize is the
+injected boundary, ascii formatter and bounded writer
+asserted exactly incl. WriteZero wording and the 100k
+upstream scale).  Implementation detail: serde
+parse-back of the ascii output is serializer-side, pinned
+by exact escaped text plus an ascii-only check;
+floor/ceil char-boundary clamping outside the upstream
+index contract (Rust panics) is not pinned as upstream
+semantics.  Negative probes resident inside the checks:
+short/underscore-separated uuid groups never match,
+all-punctuation tags stay unspecified and the 256 cap
+re-exposes a trailing underscore, lowercase/dangling
+hash locations decline, exact-fit budgets do not
+truncate, an over-long marker still returns a fitting
+input untouched, bounded JSON fails one byte over,
+template missing beats extra and duplicate beats both,
+escapes adjacent to a literal name stay literal, a
+single-brace placeholder name renders.
+
+No failure cluster this round: first run 38/38 green, no
+production change needed, no assertion weakened.  Every
+fail-open-sensitive arm (uuid non-matches, unspecified
+fill, exact-fit non-truncation, bounded-JSON refusal,
+template error precedence) already matched upstream.
+
+ococ overlap registration (registration only, no
+linking): ococ has no token-budget middle truncation,
+metric-tag sanitizer, UUID finder, ASCII JSON formatter
+or strict template engine.  Nothing verified to reuse.
+No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir): config_test 382, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements
+160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47, sandbox surface 56, features
+53/53, home/keyring/secrets 28/28, path crates 57/57,
+utils 46/46, string/template 38/38.  Remaining in this
+series: 0 unregistered, 0 blocked.  Long tail, honestly:
+claimed utils crates without a unit series yet are
+approval-presets (0 upstream tests), redacted-string
+(0), elapsed (4), oss (4), process (1, windows-only),
+rustls-provider (2), plugins (9), model-facing-id (10)
+and cli (28); utils/output-truncation stays
+protocol+provider owned.  Root consumers do not yet call
+the string/template bodies from this line (config-internal
+scan/selftest callers only), same registered wiring tail
+as the path crates.
