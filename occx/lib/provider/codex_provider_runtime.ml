@@ -173,8 +173,8 @@ let auth_header_telemetry headers =
    (dependency order); account/fedramp headers are exact here.
    Bedrock arms are unreachable upstream and raise. *)
 let auth_headers_of_codex_auth = function
-  | Codex_auth_modes.Api_key_auth key ->
-      bearer_auth_headers (bearer_auth_provider_new key)
+  | Codex_auth_modes.Api_key_auth auth ->
+      bearer_auth_headers (bearer_auth_provider_new auth.api_key)
   | Codex_auth_modes.Chatgpt_auth tokens
   | Codex_auth_modes.Chatgpt_auth_tokens_auth tokens ->
       bearer_auth_headers
@@ -247,8 +247,8 @@ let uses_fedramp_api_key ~auth (info : Info.t) =
           (info.requires_openai_auth
           &&
           match auth with
-          | Some (Codex_auth_modes.Api_key_auth key) ->
-              Codex_auth_modes.is_fedramp_api_key key
+          | Some (Codex_auth_modes.Api_key_auth auth) ->
+              Codex_auth_modes.is_fedramp_api_key auth.api_key
           | _ -> false)
 
 (* ---------- provider.rs account state / recovery ---------- *)

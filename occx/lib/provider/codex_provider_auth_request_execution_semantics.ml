@@ -123,7 +123,7 @@ let auth_uses_codex_backend auth =
   A.uses_codex_backend (M.codex_auth_mode auth)
 
 let auth_is_fedramp = function
-  | M.Api_key_auth key -> M.is_fedramp_api_key key
+  | M.Api_key_auth auth -> M.is_fedramp_api_key auth.M.api_key
   | M.Headers_auth _ -> false
   | M.Agent_identity_auth record -> record.chatgpt_account_is_fedramp
   | M.Personal_access_token_auth pat -> pat.pat_chatgpt_account_is_fedramp

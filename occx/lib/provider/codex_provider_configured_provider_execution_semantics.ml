@@ -589,7 +589,7 @@ let create_configured_provider (info : Info.t) manager runtime
                     (E.resolved_new (E.bearer_auth_provider bearer)) with
                     E.credential =
                       Option.map
-                        (fun token -> M.Api_key_auth token)
+                        (fun token -> M.api_key_auth_of_key token)
                         bearer.E.bearer_token;
                   }
             | Ok None ->
@@ -914,7 +914,7 @@ let read_provider_usage (info : Info.t) owner ~send ~decode
                             with
                             E.credential =
                               Option.map
-                                (fun t -> M.Api_key_auth t)
+                                (fun t -> M.api_key_auth_of_key t)
                                 bearer.E.bearer_token;
                           }
                     | Ok None ->

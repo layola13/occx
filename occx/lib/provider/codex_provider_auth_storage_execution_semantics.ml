@@ -305,7 +305,7 @@ let parse_auth_dot_json j =
             | Some (J.Str s) -> (
                 match A.auth_mode_of_string s with
                 | Some mode -> Ok (Some mode)
-                | None -> Error ("unknown variant `" ^ s ^ "`"))
+                | None -> Error "unknown variant for field `auth_mode`")
             | Some _ -> Error "invalid type for field `auth_mode`"
           in
           let* tokens =

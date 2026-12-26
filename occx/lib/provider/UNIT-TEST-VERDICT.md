@@ -550,3 +550,94 @@ Selftest: dune build -j 2 green; full provider selftest
 744 ok checks, all self-checks passed, including the new
 unit surface round four registry check; no previously
 passing check flipped.
+
+## Round five expansion (2026-12-26, provider unit surface)
+
+Denominator unchanged 1,254. Registered 344 -> 384 (+40 new
+cases pinned in codex_provider_login_auth_unit_surface.ml,
+registry_count 40). Remaining unregistered: 870, same
+exclusion classes as round four. No cross-track sums.
+
+Cluster: login auth main path — account_user_id_tests.rs
+(6), bedrock_api_key_tests.rs (6), source_tests.rs (7),
+change_state_tests.rs (6 of 7), storage_tests.rs
+file/ephemeral/compare-commit subset (15; the keyring/
+secrets-backend storage cases and storage_policy_tests.rs
+remain for a later round). Lion four-class split: pure
+semantic 18, mock IO 22 (tempdir file storage and manager
+reload/logout/external-source sequences), blocked 1 case
+(captured_credentials_are_revoked_if_account_changes_
+before_client_construction: http-client network-policy
+client construction/send surface; the owner-generation
+invalidation it rides on pins in the generation table) plus
+the network-policy permit arms inside two change_state
+cases (owner-invalidation counts pin here, permit
+enforcement is http-client surface), implementation
+detail 0.
+
+First real run: 38/40 probes passed, baseline 744 ok checks
+unchanged; failure cluster frozen at 2 (legacy identity
+persistence, reload read failure), both harness-shape
+alignments to the upstream assertions (on-disk tokens
+compared against the on-disk snapshot, cached tokens
+compared against the loaded snapshot), assertions not
+weakened. True-difference roots found and fixed in
+production before the run:
+
+- R12 auth manager generation state missing: production had
+  same_owner/same_source predicates but no AuthManager
+  cached-auth state, so generation/owner/source/login
+  retirement, auth_change_state_for source binding,
+  preference-key currency, publish-reloaded fencing,
+  logout invalidation, external-source outage retention and
+  explicit-api-key reload isolation were unwired. Added
+  auth_manager_state in codex_auth_modes (set_cached_auth
+  generation bookkeeping, reload/logout/external arms,
+  from_external_chatgpt_tokens, get_chatgpt_account_user_id,
+  from_auth_dot_json dispatch, login_with_api_key store
+  mode, persist_agent_identity_record without credential
+  reload).
+- R13 api workload identity not carried: Api_key_auth held
+  only the key string, so same_owner/same_source could not
+  retire a changed service account and the platform-WIF
+  source-continuity branch never fired. Api_key_auth now
+  carries ApiTokenMetadata; workload changes retire owner
+  and source, a same-family WIF refresh preserves source.
+- R14 get_account_id fell back to the retained ID token:
+  token-backed auth now exposes only the selected
+  account_id, matching upstream (the retained ID token may
+  describe the previous workspace).
+- R15 compare-and-save refresh commit missing: a stale
+  refresh could overwrite another writer, and a ChatGPT
+  root refresh dropped other_sessions/unknown fields.
+  compare_and_save_auth(_file) generation-checks the stored
+  grant and preserves the document tail on ChatGPT roots.
+- R16 agent-identity record email shape: empty email loaded
+  as a present empty string and a missing email was written
+  omitted; upstream loads empty as None and writes missing
+  as "". Both normalized, task_id null likewise.
+- R17 stored-credential error echoed the offending value:
+  an unknown auth_mode variant was interpolated into the
+  deserialize error, leaking credential material into
+  reload/refresh errors. The variant value is no longer
+  echoed and stored agent-identity JWT material is
+  validated without echoing claims.
+
+Negative probes permanent in the same checks: malformed/
+unscoped account-user claims yield None without breaking
+ordinary auth, a returning login never revives a retired
+source, sessionless tokens claim no continuity, corrupt
+stored credentials neither leak values nor clear cached
+identity/generations, read-only and hard-linked credential
+files are never replaced, symlink cycles are rejected, and
+a stale compare-commit never overwrites another writer.
+Wiring: every probe drives production entries
+(auth_manager_* state, from_external_chatgpt_tokens,
+codex_auth_chatgpt_account_user_id, login_with_bedrock_*,
+save/load/delete auth storage, compare_and_save_auth),
+not local models. Synthetic credentials only.
+
+Selftest: dune build -j 2 green; full provider selftest
+745 ok checks, all self-checks passed, including the new
+unit surface round five registry check; no previously
+passing check flipped.

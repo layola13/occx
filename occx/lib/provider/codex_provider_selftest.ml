@@ -622,12 +622,12 @@ let () =
          = "token");
    check "same_source identical api key"
      (AM.same_source
-        (Some (AM.Api_key_auth "k"))
-        (Some (AM.Api_key_auth "k"))
+        (Some (AM.api_key_auth_of_key "k"))
+        (Some (AM.api_key_auth_of_key "k"))
       && not
            (AM.same_source
-              (Some (AM.Api_key_auth "k"))
-              (Some (AM.Api_key_auth "other")))));
+              (Some (AM.api_key_auth_of_key "k"))
+              (Some (AM.api_key_auth_of_key "other")))));
   (let module MR = P.Codex_models_refresh in
    let manager =
      MR.create_manager ~codex_home:"/tmp/occx-selftest-models"
@@ -14598,7 +14598,7 @@ let () =
      let module C = P.Codex_provider_configured_provider_execution_semantics in
      let module Info = P.Codex_provider_info in
      let module M = P.Codex_auth_modes in
-     let auth = ref (Some (M.Api_key_auth "sk-test")) in
+     let auth = ref (Some (M.api_key_auth_of_key "sk-test")) in
      let manager =
        E.make_auth_manager ~auth_cached:(fun () -> !auth) ()
      in
@@ -14784,7 +14784,7 @@ let () =
      in
      let manager =
        E.make_auth_manager
-         ~auth_cached:(fun () -> Some (M.Api_key_auth "sk-test"))
+         ~auth_cached:(fun () -> Some (M.api_key_auth_of_key "sk-test"))
          ()
      in
      let gcp_authed =
@@ -19069,6 +19069,13 @@ let () =
 
   check "unit surface round four registry"
     (let module X = P.Codex_provider_unit_surface_round_four in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     X.production_agrees () && X.registry_count = 40);
+
+  check "unit surface round five registry"
+    (let module X = P.Codex_provider_login_auth_unit_surface in
      List.iter
        (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
        X.probes;

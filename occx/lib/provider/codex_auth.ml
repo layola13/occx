@@ -1182,6 +1182,14 @@ let auth_dot_json_to_json a =
   in
   let fields =
     match a.agent_identity with
+    | Some (J.Obj record) ->
+        (* serialize_optional_string_as_empty: a record with no
+           email writes "email": "" (never omitted/null). *)
+        let record =
+          if List.mem_assoc "email" record then record
+          else record @ [ ("email", J.str "") ]
+        in
+        fields @ [ ("agent_identity", J.obj record) ]
     | Some v -> fields @ [ ("agent_identity", v) ]
     | None -> fields
   in
@@ -1271,7 +1279,7 @@ let auth_dot_json_of_json j =
             | Some (J.Str s) -> (
                 match auth_mode_of_string s with
                 | Some mode -> Ok (Some mode)
-                | None -> Error ("unknown variant `" ^ s ^ "`"))
+                | None -> Error "unknown variant for field `auth_mode`")
             | Some _ -> Error "invalid type for field `auth_mode`"
           in
           let* openai_api_key =
@@ -1298,7 +1306,24 @@ let auth_dot_json_of_json j =
             match List.assoc_opt "agent_identity" fields with
             | None | Some J.Null -> Ok None
             | Some v ->
-                if valid_agent_identity_storage v then Ok (Some v)
+                if valid_agent_identity_storage v then
+                  (* Record email: deserialize_optional_non_empty_string
+                     (empty/null/missing is None); task_id null is
+                     None and skipped on serialize.  Normalize the
+                     retained raw record to that shape. *)
+                  Ok
+                    (Some
+                       (match v with
+                       | J.Obj record ->
+                           J.obj
+                             (List.filter
+                                (fun (name, value) ->
+                                  not
+                                    ((name = "email"
+                                      && (value = J.Null || value = J.Str ""))
+                                    || (name = "task_id" && value = J.Null)))
+                                record)
+                       | other -> other))
                 else
                   Error
                     "data did not match any variant of untagged enum \
@@ -1424,7 +1449,7 @@ let check_auth_file_replaceable path =
             Unix.close fd;
             Ok ()
 
-let save_auth_file codex_home auth =
+let save_auth_json_file codex_home document =
   match resolve_auth_file_path (auth_json_path codex_home) with
   | Error e -> Error e
   | Ok path -> (
@@ -1442,7 +1467,7 @@ let save_auth_file codex_home auth =
                 [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ]
                 0o600
             in
-            let body = J.to_string_pretty (auth_dot_json_to_json auth) in
+            let body = J.to_string_pretty document in
             let rec write_all off =
               if off < String.length body then
                 write_all
@@ -1462,6 +1487,9 @@ let save_auth_file codex_home auth =
             Ok ()
       with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e))
 
+let save_auth_file codex_home auth =
+  save_auth_json_file codex_home (auth_dot_json_to_json auth)
+
 let load_auth_file codex_home =
   let path = auth_json_path codex_home in
   if not (Sys.file_exists path) then Ok None
@@ -1478,6 +1506,57 @@ let load_auth_file codex_home =
           | Ok a -> Ok (Some a)
           | Error e ->
               Error ("failed to deserialize CLI auth from file: " ^ e))
+    with Sys_error e -> Error e
+
+(* compare_and_save (storage.rs/storage_commit.rs, file store):
+   a refresh commit only lands when the stored root grant is
+   still [expected]; another writer's generation is never
+   overwritten.  When both grants resolve to ChatGPT, the
+   document edit preserves other_sessions and unknown fields
+   (replace_grant); otherwise the plain save shape is written. *)
+let compare_and_save_auth_file codex_home ~expected ~auth =
+  let path = auth_json_path codex_home in
+  if not (Sys.file_exists path) then
+    Error "Credentials changed before refresh commit."
+  else
+    try
+      let ic = open_in_bin path in
+      let body = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      match J.of_string body with
+      | Error e ->
+          Error ("failed to deserialize CLI auth from file: " ^ e)
+      | Ok document -> (
+          match auth_dot_json_of_json document with
+          | Error e ->
+              Error ("failed to deserialize CLI auth from file: " ^ e)
+          | Ok current ->
+              if current <> expected then
+                Error "Credentials changed before refresh commit."
+              else if
+                effective_auth_mode expected = Some Chatgpt
+                && effective_auth_mode auth = Some Chatgpt
+              then
+                let known =
+                  [ "auth_mode"; "OPENAI_API_KEY"; "tokens"; "last_refresh";
+                    "agent_identity"; "personal_access_token";
+                    "bedrock_api_key"; "bedrock_access_keys" ]
+                in
+                let preserved =
+                  match document with
+                  | J.Obj fields ->
+                      List.filter
+                        (fun (name, _) -> not (List.mem name known))
+                        fields
+                  | _ -> []
+                in
+                let updated =
+                  match auth_dot_json_to_json auth with
+                  | J.Obj fields -> J.obj (fields @ preserved)
+                  | other -> other
+                in
+                save_auth_json_file codex_home updated
+              else save_auth_file codex_home auth)
     with Sys_error e -> Error e
 
 (* login_with_api_key (manager.rs): stores only the API key. *)

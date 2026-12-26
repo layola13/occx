@@ -89,8 +89,21 @@ let default_auth_keyring_backend_kind = Direct
 
 (* ---------- manager.rs CodexAuth ---------- *)
 
+(* ApiTokenMetadata (manager.rs): platform workload-identity
+   subject carried by an API-key credential. *)
+type api_token_metadata = {
+  api_organization_id : string;
+  api_project_id : string;
+  api_user_id : string;
+}
+
+type api_key_auth = {
+  api_key : string;
+  workload_identity : api_token_metadata option;
+}
+
 type codex_auth =
-  | Api_key_auth of string
+  | Api_key_auth of api_key_auth
   | Chatgpt_auth of A.token_data
   | Chatgpt_auth_tokens_auth of A.token_data
   | Headers_auth of (string * string) list
@@ -128,6 +141,10 @@ let codex_auth_mode = function
   | Personal_access_token_auth _ -> A.Personal_access_token
   | Bedrock_api_key_auth _ -> A.Bedrock_api_key
   | Bedrock_access_keys_auth _ -> A.Bedrock_access_keys
+
+(* CodexAuth::from_api_key: no workload-identity metadata. *)
+let api_key_auth_of_key api_key =
+  Api_key_auth { api_key; workload_identity = None }
 
 type agent_identity_auth_policy = Jwt_only | Chatgpt_auth_policy
 
@@ -687,10 +704,10 @@ let bearer_refresher_refresh r =
 
 (* ExternalAuth resolve/refresh yield CodexAuth::from_api_key. *)
 let bearer_refresher_resolve_auth r =
-  Result.map (fun token -> Api_key_auth token) (bearer_refresher_resolve r)
+  Result.map (fun token -> api_key_auth_of_key token) (bearer_refresher_resolve r)
 
 let bearer_refresher_refresh_auth r =
-  Result.map (fun token -> Api_key_auth token) (bearer_refresher_refresh r)
+  Result.map (fun token -> api_key_auth_of_key token) (bearer_refresher_refresh r)
 
 (* ---------- revoke.rs ---------- *)
 
@@ -1186,7 +1203,7 @@ let parse_oauth_source token =
 let has_session_claim token = parse_oauth_source token <> None
 
 let codex_auth_get_token = function
-  | Api_key_auth key -> Ok key
+  | Api_key_auth auth -> Ok auth.api_key
   | Chatgpt_auth tokens | Chatgpt_auth_tokens_auth tokens ->
       Ok tokens.A.access_token
   | Agent_identity_auth _ ->
@@ -1208,10 +1225,10 @@ let codex_auth_account_id = function
           | _ -> None)
   | Agent_identity_auth record -> Some record.account_id
   | Personal_access_token_auth pat -> Some pat.pat_chatgpt_account_id
-  | Chatgpt_auth tokens | Chatgpt_auth_tokens_auth tokens -> (
-      match tokens.A.account_id with
-      | Some _ as id -> id
-      | None -> tokens.A.id_token.A.chatgpt_account_id)
+  (* get_account_id: token-backed auth exposes only the
+     selected account_id; the retained ID token may still
+     describe the previous workspace. *)
+  | Chatgpt_auth tokens | Chatgpt_auth_tokens_auth tokens -> tokens.A.account_id
   | Api_key_auth _ | Bedrock_api_key_auth _ | Bedrock_access_keys_auth _ ->
       None
 
@@ -1224,10 +1241,9 @@ let codex_auth_chatgpt_user_id = function
   | Api_key_auth _ | Bedrock_api_key_auth _ | Bedrock_access_keys_auth _ ->
       None
 
-(* The ApiKey variant here carries no workload-identity
-   metadata, so api_workload_identity is None on both sides;
-   the platform-WIF branch therefore only fires once that
-   metadata is modelled. *)
+let api_workload_identity = function
+  | Api_key_auth auth -> auth.workload_identity
+  | _ -> None
 let same_source previous current =
   match (previous, current) with
   | Some previous, Some current ->
@@ -1236,6 +1252,8 @@ let same_source previous current =
         || codex_auth_account_id previous <> codex_auth_account_id current
         || codex_auth_chatgpt_user_id previous
            <> codex_auth_chatgpt_user_id current
+      then false
+      else if api_workload_identity previous <> api_workload_identity current
       then false
       else
         (match (previous, current) with
@@ -1246,10 +1264,11 @@ let same_source previous current =
             | Ok previous_token, Ok current_token ->
                 if previous_token = current_token then true
                 else if
-                  not
-                    (match previous with
-                    | Chatgpt_auth _ | Chatgpt_auth_tokens_auth _ -> true
-                    | _ -> false)
+                  api_workload_identity previous = None
+                  && not
+                       (match previous with
+                       | Chatgpt_auth _ | Chatgpt_auth_tokens_auth _ -> true
+                       | _ -> false)
                 then false
                 else
                   (match
@@ -1542,13 +1561,12 @@ let login_owner_id_of_auth = function
       tokens.A.login_owner_id
   | _ -> None
 
-(* api_workload_identity is not carried by this CodexAuth
-   shape, so the WIF-subject arm is modelled in the round-38
-   execution module over a full descriptor. *)
 let same_owner previous current =
   match (previous, current) with
   | Some previous, Some current ->
       if codex_auth_mode previous <> codex_auth_mode current then false
+      else if api_workload_identity previous <> None then
+        api_workload_identity current = api_workload_identity previous
       else
         (match
            ( codex_auth_chatgpt_user_id previous,
@@ -1631,3 +1649,418 @@ let run_logout ~codex_home ~mode =
         A.lines = [ Printf.sprintf "Error logging out: %s" err ];
         exit_code = 1;
       }
+
+(* ---------- manager.rs CodexAuth constructors / accessors ---------- *)
+
+let codex_auth_api_key = function
+  | Api_key_auth auth -> Some auth.api_key
+  | _ -> None
+
+let codex_auth_is_chatgpt_auth auth =
+  A.has_chatgpt_account (codex_auth_mode auth)
+
+(* get_chatgpt_account_user_id: only token-backed auth, only
+   when the access token's workspace claim matches the selected
+   account; missing/malformed claims never fall back to a user
+   id and never break ordinary auth. *)
+let codex_auth_chatgpt_account_user_id = function
+  | Chatgpt_auth tokens | Chatgpt_auth_tokens_auth tokens -> (
+      match tokens.A.account_id with
+      | None -> None
+      | Some account_id -> (
+          match
+            A.parse_chatgpt_account_user_id tokens.A.access_token account_id
+          with
+          | Ok user_id -> user_id
+          | Error _ -> None))
+  | _ -> None
+
+let codex_auth_token_data = function
+  | Chatgpt_auth tokens | Chatgpt_auth_tokens_auth tokens -> Ok tokens
+  | _ -> Error "Token data is not available."
+
+(* from_external_chatgpt_tokens / from_external_access_token:
+   claims parse first (malformed account-user claims are not
+   part of IdClaims and do not fail construction), the selected
+   workspace and plan override the retained ID-token info. *)
+let from_external_chatgpt_tokens ~access_token ~chatgpt_account_id
+    ~chatgpt_plan_type =
+  match A.parse_chatgpt_jwt_claims access_token with
+  | Error e -> Error e
+  | Ok info ->
+      let info =
+        {
+          info with
+          A.chatgpt_account_id = Some chatgpt_account_id;
+          A.chatgpt_plan_type =
+            (match chatgpt_plan_type with
+            | Some raw -> Some (A.plan_type_of_raw raw)
+            | None -> (
+                match info.A.chatgpt_plan_type with
+                | Some _ as plan -> plan
+                | None -> Some (A.Unknown "unknown")));
+        }
+      in
+      Ok
+        (Chatgpt_auth_tokens_auth
+           {
+             A.id_token = info;
+             A.access_token;
+             A.refresh_token = "";
+             A.oauth_provenance = None;
+             A.login_owner_id = None;
+             A.account_id = Some chatgpt_account_id;
+           })
+
+(* CodexAuth Debug: credential material is always redacted. *)
+let codex_auth_debug = function
+  | Api_key_auth _ -> "ApiKey(ApiKeyAuth { api_key: \"[redacted]\", .. })"
+  | Bedrock_api_key_auth auth ->
+      "BedrockApiKey(" ^ bedrock_api_key_auth_debug auth ^ ")"
+  | Bedrock_access_keys_auth auth ->
+      "BedrockAccessKeys(" ^ bedrock_access_keys_auth_debug auth ^ ")"
+  | Chatgpt_auth _ -> "Chatgpt(ChatgptAuth { .. })"
+  | Chatgpt_auth_tokens_auth _ -> "ChatgptAuthTokens(ChatgptAuthTokens { .. })"
+  | Headers_auth _ -> "Headers(" ^ auth_headers_debug ^ ")"
+  | Agent_identity_auth _ -> "AgentIdentity(AgentIdentityAuth { .. })"
+  | Personal_access_token_auth pat ->
+      "PersonalAccessToken(" ^ pat_auth_debug pat ^ ")"
+
+(* login_with_api_key (manager.rs): stores only the API key,
+   clearing any Bedrock/chatgpt material in the same store. *)
+let login_with_api_key ~codex_home ~mode ~api_key =
+  save_auth ~codex_home ~mode
+    { A.empty_auth with auth_mode = Some A.Api_key; openai_api_key = Some api_key }
+
+(* from_auth_dot_json dispatch on resolved_mode.  Personal
+   access token hydration and agent-identity JWT registration
+   are network surfaces: they fail closed here rather than
+   fabricating a credential (callers with a cached PAT / a
+   registered record take those arms). *)
+let codex_auth_of_auth_dot_json (auth : A.auth_dot_json) =
+  let resolved =
+    match A.effective_auth_mode auth with Some mode -> mode | None -> A.Chatgpt
+  in
+  match resolved with
+  | A.Api_key -> (
+      match auth.A.openai_api_key with
+      | Some key -> Ok (api_key_auth_of_key key)
+      | None -> Error "API key auth is missing a key.")
+  | A.Bedrock_api_key -> (
+      match auth.A.bedrock_api_key with
+      | Some bedrock -> Ok (Bedrock_api_key_auth bedrock)
+      | None -> Error "Bedrock API key auth is missing a Bedrock API key.")
+  | A.Bedrock_access_keys -> (
+      match auth.A.bedrock_access_keys with
+      | Some keys -> Ok (Bedrock_access_keys_auth keys)
+      | None -> Error "Bedrock access keys auth is missing AWS access keys.")
+  | A.Headers ->
+      Error "externally provided auth cannot be loaded from auth storage."
+  | A.Agent_identity -> (
+      match auth.A.agent_identity with
+      | Some (J.Obj _ as record) -> (
+          match agent_identity_record_of_json record with
+          | Some record -> Ok (Agent_identity_auth record)
+          | None ->
+              Error
+                "agent identity auth is missing agent identity auth material.")
+      | Some _ ->
+          Error
+            "agent identity JWT auth requires registration before use."
+      | None ->
+          Error "agent identity auth is missing agent identity auth material.")
+  | A.Personal_access_token -> (
+      match auth.A.personal_access_token with
+      | Some _ ->
+          Error
+            "personal access token auth requires whoami hydration before use."
+      | None ->
+          Error
+            "personal access token auth is missing a personal access token.")
+  | A.Chatgpt -> (
+      match auth.A.tokens with
+      | Some tokens -> Ok (Chatgpt_auth tokens)
+      | None -> Error "Token data is not available.")
+  | A.Chatgpt_auth_tokens -> (
+      match auth.A.tokens with
+      | Some tokens -> Ok (Chatgpt_auth_tokens_auth tokens)
+      | None -> Error "Token data is not available.")
+
+(* ---------- manager.rs AuthManager cached-auth state ----------
+   Generation bookkeeping (change_state.rs/source.rs): every
+   credential change bumps generation; owner/source/login bump
+   only when same_owner/same_source/same_login fail.  An owner
+   change also invalidates the application network policy
+   upstream; the count is retained here for that wiring. *)
+
+type external_auth_source =
+  | Fixed_api_key of codex_auth
+  | External_resolver of (unit -> (codex_auth, string) result)
+
+type auth_manager_state = {
+  manager_home : string;
+  manager_mode : auth_credentials_store_mode;
+  mutable manager_cached : codex_auth option;
+  mutable manager_change_state : auth_change_state;
+  mutable manager_external : external_auth_source option;
+  mutable manager_owner_invalidations : int;
+}
+
+let auth_change_state_default =
+  { generation = 0L; owner_generation = 0L; source_generation = 0L;
+    login_generation = 0L }
+
+let auth_manager_create ?(codex_home = "non-existent") ?(mode = File) cached =
+  {
+    manager_home = codex_home;
+    manager_mode = mode;
+    manager_cached = cached;
+    manager_change_state = auth_change_state_default;
+    manager_external = None;
+    manager_owner_invalidations = 0;
+  }
+
+let auth_manager_from_api_key ~codex_home api_key =
+  let auth = api_key_auth_of_key api_key in
+  let manager = auth_manager_create ~codex_home ~mode:Ephemeral (Some auth) in
+  manager.manager_external <- Some (Fixed_api_key auth);
+  manager
+
+let auth_manager_cached manager = manager.manager_cached
+
+let auth_manager_change_state manager = manager.manager_change_state
+
+let auth_manager_mode manager =
+  Option.map codex_auth_mode manager.manager_cached
+
+let auths_equal_for_refresh previous current =
+  match (previous, current) with
+  | None, None -> true
+  | Some previous, Some current ->
+      codex_auth_mode previous = codex_auth_mode current
+      && previous = current
+  | _ -> false
+
+let auth_manager_set_cached_auth manager new_auth =
+  let previous = manager.manager_cached in
+  let changed = previous <> new_auth in
+  let changed_for_refresh =
+    not (auths_equal_for_refresh previous new_auth)
+  in
+  if changed_for_refresh then begin
+    let owner_changed = not (same_owner previous new_auth) in
+    let source_changed = not (same_source previous new_auth) in
+    let login_changed = not (same_login previous new_auth) in
+    let state = manager.manager_change_state in
+    manager.manager_change_state <-
+      {
+        generation = Int64.succ state.generation;
+        owner_generation =
+          (if owner_changed then Int64.succ state.owner_generation
+           else state.owner_generation);
+        source_generation =
+          (if source_changed then Int64.succ state.source_generation
+           else state.source_generation);
+        login_generation =
+          (if login_changed then Int64.succ state.login_generation
+           else state.login_generation);
+      };
+    if owner_changed then
+      manager.manager_owner_invalidations <-
+        manager.manager_owner_invalidations + 1
+  end;
+  manager.manager_cached <- new_auth;
+  changed
+
+let auth_manager_change_state_for manager expected =
+  if same_source manager.manager_cached (Some expected) then
+    Some manager.manager_change_state
+  else None
+
+let auth_manager_owner_generation_for manager expected =
+  Option.map
+    (fun state -> state.owner_generation)
+    (auth_manager_change_state_for manager expected)
+
+(* AuthOwner::chatgpt_preference_key: bound to user+workspace,
+   survives a same-owner refresh, never minted for an empty
+   identity or a stale owner. *)
+let auth_manager_chatgpt_preference_key manager ~owner_generation =
+  match manager.manager_cached with
+  | Some auth when codex_auth_is_chatgpt_auth auth -> (
+      match
+        (codex_auth_chatgpt_user_id auth, codex_auth_account_id auth)
+      with
+      | Some user, Some workspace
+        when (not (unicode_trim_is_empty user))
+             && (not (unicode_trim_is_empty workspace))
+             && auth_manager_owner_generation_for manager auth
+                = Some owner_generation
+             && manager.manager_change_state.owner_generation
+                = owner_generation ->
+          Some
+            (chatgpt_preference_key_digest
+               ~api_auth_mode:(A.auth_mode_to_string (codex_auth_mode auth))
+               ~user ~workspace)
+      | _ -> None)
+  | _ -> None
+
+let auth_manager_invalidate_pending_reads manager =
+  let state = manager.manager_change_state in
+  manager.manager_change_state <-
+    { state with generation = Int64.succ state.generation }
+
+let auth_manager_publish_reloaded manager ~generation new_auth =
+  if manager.manager_change_state.generation <> generation then None
+  else
+    let changed_for_refresh =
+      not (auths_equal_for_refresh manager.manager_cached new_auth)
+    in
+    let changed = auth_manager_set_cached_auth manager new_auth in
+    Some (changed, changed_for_refresh)
+
+let resolve_external_source = function
+  | Fixed_api_key auth -> Ok auth
+  | External_resolver resolve -> resolve ()
+
+(* load_auth for the manager: an external source wins and an
+   outage keeps the cached credential (a temporary provider
+   outage is not a logout); otherwise the stored document is
+   dispatched by resolved mode.  Stored agent-identity JWT
+   material is validated without echoing credential values. *)
+let auth_manager_load manager =
+  match manager.manager_external with
+  | Some source -> (
+      match resolve_external_source source with
+      | Ok auth -> Ok (Some auth)
+      | Error _ -> Ok manager.manager_cached)
+  | None -> (
+      match
+        load_auth ~codex_home:manager.manager_home ~mode:manager.manager_mode
+      with
+      | Error e -> Error e
+      | Ok None -> Ok None
+      | Ok (Some stored) -> (
+          match stored.A.agent_identity with
+          | Some (J.Str jwt)
+            when (match A.decode_jwt_payload jwt with
+                  | Ok claims -> agent_identity_record_of_json claims = None
+                  | Error _ -> true) ->
+              Error
+                "failed to deserialize CLI auth from file: invalid \
+                 credential JSON (Data at line 1 column 1)"
+          | _ -> (
+              match codex_auth_of_auth_dot_json stored with
+              | Ok auth -> Ok (Some auth)
+              | Error e -> Error e)))
+
+let auth_manager_reload_result manager =
+  if manager.manager_external <> None then
+    match auth_manager_load manager with
+    | Ok new_auth -> Ok (auth_manager_set_cached_auth manager new_auth)
+    | Error e -> Error e
+  else
+    let generation = manager.manager_change_state.generation in
+    match auth_manager_load manager with
+    | Error e -> Error e
+    | Ok new_auth -> (
+        match auth_manager_publish_reloaded manager ~generation new_auth with
+        | Some (changed, _) -> Ok changed
+        | None -> Ok false)
+
+let auth_manager_reload manager =
+  match auth_manager_reload_result manager with
+  | Ok changed -> changed
+  | Error _ -> false
+
+let auth_manager_auth manager =
+  ignore (auth_manager_reload manager);
+  manager.manager_cached
+
+let auth_manager_set_external manager resolver =
+  match resolver () with
+  | Error e -> Error e
+  | Ok auth ->
+      manager.manager_external <- Some (External_resolver resolver);
+      ignore (auth_manager_set_cached_auth manager (Some auth));
+      Ok ()
+
+let auth_manager_clear_external manager =
+  match manager.manager_external with
+  | Some _ ->
+      manager.manager_external <- None;
+      ignore (auth_manager_set_cached_auth manager None)
+  | None -> ()
+
+(* refresh_token failure classification at this boundary: a
+   stored-credential read failure is transient and retains the
+   cached credential and every generation. *)
+type auth_refresh_error = Refresh_transient of string
+
+let auth_manager_refresh_token manager =
+  match auth_manager_reload_result manager with
+  | Ok _ -> Ok ()
+  | Error e -> Error (Refresh_transient e)
+
+let auth_manager_logout manager =
+  match
+    delete_auth_for_logout ~codex_home:manager.manager_home
+      ~mode:manager.manager_mode
+  with
+  | Error e -> Error e
+  | Ok removed ->
+      auth_manager_invalidate_pending_reads manager;
+      auth_manager_clear_external manager;
+      ignore (auth_manager_reload manager);
+      Ok removed
+
+(* persist_agent_identity_record: identity metadata is written
+   into the stored document without reloading different
+   on-disk credentials into the selected auth value; a stored
+   grant from another login is never overwritten. *)
+let persist_managed_agent_identity_record ~codex_home ~mode
+    ~(previous : A.token_data) record =
+  match load_auth ~codex_home ~mode with
+  | Error e -> Error e
+  | Ok None -> Error "auth data is not available"
+  | Ok (Some stored) -> (
+      let same_login_for_persistence =
+        match stored.A.tokens with
+        | Some current ->
+            same_account_login previous current
+            || (previous.A.login_owner_id <> None
+                && current.A.login_owner_id = None
+                && current.A.account_id = previous.A.account_id
+                && current.A.id_token.A.chatgpt_user_id
+                   = previous.A.id_token.A.chatgpt_user_id
+                && current.A.refresh_token <> ""
+                && current.A.refresh_token = previous.A.refresh_token)
+        | None -> false
+      in
+      if not same_login_for_persistence then
+        Error "Account changed during agent identity registration."
+      else
+        let updated =
+          {
+            stored with
+            A.agent_identity = Some (agent_identity_record_to_json record);
+          }
+        in
+        match mode with
+        | File ->
+            A.compare_and_save_auth_file codex_home ~expected:stored
+              ~auth:updated
+        | Ephemeral | Keyring | Auto ->
+            save_auth ~codex_home ~mode updated)
+
+(* compare_and_save (storage_commit.rs): refresh commits are
+   generation-checked in every store mode. *)
+let compare_and_save_auth ~codex_home ~mode ~expected ~auth =
+  match mode with
+  | File -> A.compare_and_save_auth_file codex_home ~expected ~auth
+  | Ephemeral | Keyring | Auto -> (
+      match load_auth ~codex_home ~mode with
+      | Ok (Some current) when current = expected ->
+          save_auth ~codex_home ~mode auth
+      | Ok _ -> Error "Credentials changed before refresh commit."
+      | Error e -> Error e)

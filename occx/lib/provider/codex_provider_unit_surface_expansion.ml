@@ -53,7 +53,7 @@ let auth_probes =
           = Ok [])
         [
           Am.Headers_auth ambient_headers;
-          Am.Api_key_auth "fake-ambient-key";
+          Am.api_key_auth_of_key "fake-ambient-key";
         ] );
     ( "custom_provider_does_not_inherit_ambient_bedrock_auth",
       Rt.resolve_provider_auth_headers ~auth:(Some bedrock_ambient) (oss ())
@@ -78,7 +78,7 @@ let auth_probes =
           in
           match
             Rt.resolve_provider_auth_headers
-              ~auth:(Some (Am.Api_key_auth ambient_key))
+              ~auth:(Some (Am.api_key_auth_of_key ambient_key))
               provider
           with
           | Ok headers ->
@@ -87,7 +87,7 @@ let auth_probes =
               && header headers "x-openai-fedramp"
                  = (if fedramp then Some "true" else None)
               && Rt.uses_fedramp_api_key
-                   ~auth:(Some (Am.Api_key_auth ambient_key))
+                   ~auth:(Some (Am.api_key_auth_of_key ambient_key))
                    provider
                  = Ok fedramp
           | Error _ -> false)
@@ -102,7 +102,7 @@ let auth_probes =
     ( "custom_provider_uses_command_resolved_auth",
       let provider = { (oss ()) with auth = Some command_auth } in
       Rt.resolve_provider_auth_headers
-        ~auth:(Some (Am.Api_key_auth "fake-command-token"))
+        ~auth:(Some (Am.api_key_auth_of_key "fake-command-token"))
         provider
       = Ok [ ("authorization", "Bearer fake-command-token") ] );
     ( "openai_provider_preserves_ambient_auth_headers",
