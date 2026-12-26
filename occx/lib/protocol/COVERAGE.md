@@ -11788,3 +11788,63 @@ count pin + binary-entry gate; first pre-fix run 3,647
 ok / 17 FAIL, exactly the deviations above, runs
 CPU-starved by concurrent tracks). Remaining primary
 body occurrences 0 (unchanged).
+
+Unit-test surface expansion (protocol crate census +
+absent-wire small surfaces; primary occurrence census
+complete, remaining 0): name-by-name re-extraction from
+upstream 52baeae codex-rs/protocol gives 399 upstream
+unit-test cases (398 test + 1 tokio test, no
+test_case/rstest/proptest expansions in this crate, so
+no macro-expansion exclusion); the registry holds
+399/399, all Already_pinned, 0 Registered_semantics,
+0 missing, 0 duplicates, 0 excluded (the fix-round-16
+subset was 109).  Expansion therefore registers
+assertion depth outside the denominator: 26 adversarial
+probes in
+codex_network_policy_absent_wire_negative_probes.ml over
+protocol-crate files with zero upstream unit tests
+(network_policy.rs NetworkPolicyDecisionPayload,
+memory_version.rs, guardian_transcript.rs,
+mcp_approval_meta.rs, budget_units.rs, hooks.rs
+constant), each triggered valid and adversarial through
+the strict decode / is_ask_from_decider main path, plus
+the network_policy_absent_wire_gate sub-path
+re-exported from the binary protocol entry; wiring
+registry 8 points, every registered point has a caller.
+The payload was an untyped decision-string/raw pair and
+is_ask_from_decider string-compared the raw wire, so a
+forged duplicate-field ask+decider provenance was
+honoured, unknown decision/source/protocol variants,
+absent required Options, wrong-typed host/reason and
+out-of-u16 ports degraded silently, the small closed
+enums had no wire codec, privileged mcp-approval meta
+keys were missing, and MAX_MCP_HOOK_CONTEXT_TOKENS was
+2000 against upstream 10000.  All now strict serde-form
+semantics: typed decision/source/protocol enums (https
+aliases kept), required-but-nullable host/reason/port
+with u16 port, duplicate-known rejection, closed
+memory-version/transcript-format/cancellation-reason
+codecs with upstream defaults, verbatim meta keys,
+10000 ceiling.  Controls pin upstream defaults and
+degradations: no deny_unknown_fields (unknown and
+duplicate-unknown fields ignored), protocol absent or
+null is None, budget invalid/overflow charges leave
+the sum intact and small charges after a large one are
+not dropped.  Fail-open cluster closed: forged
+ask-from-decider network provenance on the main path.
+ococ overlap registered only (JSON value model already
+in OCOC-OVERLAP.md); nothing reused.  Long-tail
+truncation registered: per-case assertion depth inside
+the 399 remains the depth tail; no denominator change,
+no cross-track sum.
+
+Selftest (unit-test-surface expansion): TMPDIR=
+~/workspace/.tmp-cache/protocol-unit dune build -j 2
+--build-dir ~/workspace/.tmp-cache/protocol-unit/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe; full
+protocol selfcheck: 3,730 ok, 0 FAIL, "all self-checks
+passed" (+28 for this cluster: 26 probes + count pin +
+binary-entry gate; the run tree also carried the
+concurrent unit-transcription +38 over the round-86
+3,664 total, runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

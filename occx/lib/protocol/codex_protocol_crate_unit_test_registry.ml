@@ -31,7 +31,29 @@
    redirect. Registry re-verified 2026-12-24 against
    upstream 52baeae: 1564 registered unit-test cases
    across the six registry modules, 0 missing,
-   0 duplicates. *)
+   0 duplicates.
+   Unit-test-surface expansion re-census 2026-12-26
+   (protocol line): the fix-round-16 subset was 109
+   cases; this registry now holds the full protocol
+   crate denominator.  Name-by-name re-extraction from
+   upstream 52baeae codex-rs/protocol (398 #[test] +
+   1 #[tokio::test], no test_case/rstest/proptest
+   expansions in this crate, so no macro-expansion
+   exclusion) gives 399 upstream cases, 399 registered
+   here, 399 Already_pinned, 0 Registered_semantics,
+   0 missing, 0 duplicates, 0 excluded.  Expansion
+   therefore moves to assertion depth and to
+   absent-wire surfaces outside the denominator:
+   protocol-crate files with zero upstream unit tests
+   (network_policy, memory_version,
+   guardian_transcript, mcp_approval_meta,
+   budget_units, hooks constant) are probed in
+   Codex_network_policy_absent_wire_negative_probes
+   (26 checks, registered separately, not added to
+   the 399 denominator and not summed across tracks).
+   Long-tail truncation: none for this crate; the
+   remaining depth tail is per-case assertion depth
+   inside the 399, registered in COVERAGE.md. *)
 
 open Codex_upstream_unit_test_registry
 

@@ -2212,3 +2212,9 @@ let compaction_resume_gate_entry =
 (* Managed MCP policy constraint gate (round 86 wiring). *)
 let mcp_policy_gate_entry =
   Codex_mcp_policy_negative_probes.mcp_policy_gate
+
+(* Network-policy absent-wire constraint gate
+   (unit-test-surface expansion wiring). *)
+let network_policy_absent_wire_gate_entry =
+  Codex_network_policy_absent_wire_negative_probes
+  .network_policy_absent_wire_gate

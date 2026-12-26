@@ -110,9 +110,33 @@ let sandbox_type_metric_tag = Items.sandbox_type_metric_tag
 type security_risk_score = { score : float option; raw : J.t }
 type memory_version = Memory_v1 | Memory_v2
 
+let memory_version_default = Memory_v1
 let memory_version_dir = function Memory_v1 -> "memories" | Memory_v2 -> "memories_v2"
 
+(* memory_version.rs: serde rename_all lowercase, closed enum *)
+let memory_version_to_string = function Memory_v1 -> "v1" | Memory_v2 -> "v2"
+
+let memory_version_of_string = function
+  | "v1" -> Ok Memory_v1
+  | "v2" -> Ok Memory_v2
+  | s -> Error (Printf.sprintf "unknown variant `%s`, expected `v1` or `v2`" s)
+
+(* guardian_transcript.rs TranscriptFormat: serde snake_case,
+   Line is the default; plain/structured are the legacy occx
+   constructor names for Line/Json *)
 type transcript_format = Transcript_plain | Transcript_structured
+
+let transcript_format_default = Transcript_plain
+
+let transcript_format_to_string = function
+  | Transcript_plain -> "line"
+  | Transcript_structured -> "json"
+
+let transcript_format_of_string = function
+  | "line" -> Ok Transcript_plain
+  | "json" -> Ok Transcript_structured
+  | s ->
+      Error (Printf.sprintf "unknown variant `%s`, expected `line` or `json`" s)
 
 (* num_format.rs format_with_separators (en-US grouping) *)
 let format_with_separators n =
@@ -567,11 +591,52 @@ let confirmation_policies_meta_key = "openai/confirmation_policies"
 let approval_kind_key = "codex_approval_kind"
 let approval_kind_mcp_tool_call = "mcp_tool_call"
 let conversation_grant_key = "codex_conversation_grant"
+let approval_kind_browser_auth = "browser_auth"
+let approval_kind_tool_suggestion = "tool_suggestion"
+let requires_user_input_key = "codex_requires_user_input"
+let request_type_key = "codex_request_type"
+let request_type_approval_request = "approval_request"
+let strict_auto_review_key = "codex_strict_auto_review"
+let sensitive_action_key = "codex_sensitive_action"
+let approvals_reviewer_key = "approvals_reviewer"
 let persist_key = "persist"
 let persist_session = "session"
 let persist_always = "always"
+let cancellation_reason_key = "codex_approval_cancellation_reason"
 let source_key = "source"
 let source_connector = "connector"
+let connector_id_key = "connector_id"
+let connector_name_key = "connector_name"
+let connector_description_key = "connector_description"
+let tool_name_key = "tool_name"
+let tool_annotations_key = "tool_annotations"
+let tool_title_key = "tool_title"
+let tool_description_key = "tool_description"
+let tool_params_key = "tool_params"
+let tool_params_display_key = "tool_params_display"
+
+(* mcp_approval_meta.rs McpApprovalCancellationReason:
+   serde snake_case, closed enum *)
+type mcp_approval_cancellation_reason =
+  | Cancellation_user
+  | Cancellation_interrupted
+  | Cancellation_non_interactive
+
+let mcp_approval_cancellation_reason_to_string = function
+  | Cancellation_user -> "user"
+  | Cancellation_interrupted -> "interrupted"
+  | Cancellation_non_interactive -> "non_interactive"
+
+let mcp_approval_cancellation_reason_of_string = function
+  | "user" -> Ok Cancellation_user
+  | "interrupted" -> Ok Cancellation_interrupted
+  | "non_interactive" -> Ok Cancellation_non_interactive
+  | s ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected `user`, `interrupted` or \
+            `non_interactive`"
+           s)
 
 (* mcp.rs Resource + Resource::from_mcp_value: camelCase wire
    (mimeType, alias mime_type), _meta rename, and the lossy
@@ -634,7 +699,11 @@ let plain_output_text (content : J.t list) =
 
 (* hooks.rs *)
 let hook_timing_target = "codex_hook_timing"
-let max_mcp_hook_context_tokens = 2000
+
+(* hooks.rs MAX_MCP_HOOK_CONTEXT_TOKENS (was 2000 here, a
+   divergence from upstream 10_000 and from
+   Codex_protocol_types / config) *)
+let max_mcp_hook_context_tokens = 10_000
 
 (* memory_citation.rs: canonical in Codex_event_payloads (round 3;
    camelCase wire, note field) *)
@@ -650,8 +719,175 @@ type memory_citation = P.memory_citation = {
   mc_rollout_ids : string list;
 }
 
-(* network_policy.rs *)
-type network_policy_decision_payload = { decision : string; raw : J.t }
+(* network_policy.rs NetworkPolicyDecisionPayload (serde
+   rename_all camelCase; decision/source closed enums from
+   network-policy-types, protocol the approvals enum with
+   https aliases).  Strict serde form: decision and source
+   are required, protocol is #[serde(default)] Option
+   (absent or null is None), host/reason/port are required
+   Options (present-but-nullable, port a u16), duplicate
+   known fields are rejected, unknown fields are ignored
+   (no deny_unknown_fields).  Previously this was an
+   untyped {decision:string; raw} pair and
+   is_ask_from_decider string-compared the raw wire, so a
+   forged duplicate/wrong-typed ask+decider provenance was
+   honoured. *)
+type network_policy_decision = Npd_deny | Npd_ask
+
+let network_policy_decision_to_string = function
+  | Npd_deny -> "deny"
+  | Npd_ask -> "ask"
+
+let network_policy_decision_of_string = function
+  | "deny" -> Ok Npd_deny
+  | "ask" -> Ok Npd_ask
+  | s ->
+      Error (Printf.sprintf "unknown variant `%s`, expected `deny` or `ask`" s)
+
+type network_decision_source =
+  | Nds_baseline_policy
+  | Nds_mode_guard
+  | Nds_proxy_state
+  | Nds_decider
+
+let network_decision_source_to_string = function
+  | Nds_baseline_policy -> "baseline_policy"
+  | Nds_mode_guard -> "mode_guard"
+  | Nds_proxy_state -> "proxy_state"
+  | Nds_decider -> "decider"
+
+let network_decision_source_of_string = function
+  | "baseline_policy" -> Ok Nds_baseline_policy
+  | "mode_guard" -> Ok Nds_mode_guard
+  | "proxy_state" -> Ok Nds_proxy_state
+  | "decider" -> Ok Nds_decider
+  | s ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected `baseline_policy`, `mode_guard`, \
+            `proxy_state` or `decider`"
+           s)
+
+type network_policy_decision_payload = {
+  npd_decision : network_policy_decision;
+  npd_source : network_decision_source;
+  npd_protocol : Codex_approvals.network_approval_protocol option;
+  npd_host : string option;
+  npd_reason : string option;
+  npd_port : int option;
+}
+
+let network_policy_decision_payload_is_ask_from_decider p =
+  p.npd_decision = Npd_ask && p.npd_source = Nds_decider
+
+let network_policy_decision_payload_of_json_result j =
+  let ctx = "network_policy_decision_payload" in
+  match j with
+  | J.Object fields -> (
+      let known =
+        [ "decision"; "source"; "protocol"; "host"; "reason"; "port" ]
+      in
+      match
+        List.find_opt
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          known
+      with
+      | Some name -> Error (Printf.sprintf "%s: duplicate field `%s`" ctx name)
+      | None -> (
+          let req_string name =
+            match J.find name j with
+            | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx name)
+            | Some (J.String s) -> Ok s
+            | Some _ ->
+                Error
+                  (Printf.sprintf "%s.%s: expected a string" ctx name)
+          in
+          let req_opt_string name =
+            match J.find name j with
+            | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx name)
+            | Some J.Null -> Ok None
+            | Some (J.String s) -> Ok (Some s)
+            | Some _ ->
+                Error
+                  (Printf.sprintf "%s.%s: expected a string or null" ctx name)
+          in
+          match (req_string "decision", req_string "source") with
+          | Error e, _ | _, Error e -> Error e
+          | Ok decision_s, Ok source_s -> (
+              match
+                ( network_policy_decision_of_string decision_s,
+                  network_decision_source_of_string source_s )
+              with
+              | Error e, _ | _, Error e -> Error (ctx ^ ": " ^ e)
+              | Ok npd_decision, Ok npd_source -> (
+                  let protocol =
+                    match J.find "protocol" j with
+                    | None | Some J.Null -> Ok None
+                    | Some (J.String s) ->
+                        Result.map Option.some
+                          (Codex_approvals.network_approval_protocol_of_string
+                             s)
+                    | Some _ ->
+                        Error (ctx ^ ".protocol: expected a string or null")
+                  in
+                  let port =
+                    match J.find "port" j with
+                    | None -> Error (ctx ^ ": missing field `port`")
+                    | Some J.Null -> Ok None
+                    | Some (J.Number n) -> (
+                        match Int64.of_string_opt n with
+                        | Some v when v >= 0L && v <= 65535L ->
+                            Ok (Some (Int64.to_int v))
+                        | _ ->
+                            Error
+                              (Printf.sprintf
+                                 "%s.port: invalid value %s, expected u16" ctx
+                                 n))
+                    | Some _ -> Error (ctx ^ ".port: expected u16 or null")
+                  in
+                  match
+                    ( protocol,
+                      req_opt_string "host",
+                      req_opt_string "reason",
+                      port )
+                  with
+                  | Error e, _, _, _
+                  | _, Error e, _, _
+                  | _, _, Error e, _
+                  | _, _, _, Error e ->
+                      Error e
+                  | Ok npd_protocol, Ok npd_host, Ok npd_reason, Ok npd_port ->
+                      Ok
+                        {
+                          npd_decision;
+                          npd_source;
+                          npd_protocol;
+                          npd_host;
+                          npd_reason;
+                          npd_port;
+                        }))))
+  | _ -> Error (ctx ^ ": expected object")
+
+let network_policy_decision_payload_to_json p =
+  J.Object
+    [
+      ("decision", J.String (network_policy_decision_to_string p.npd_decision));
+      ("source", J.String (network_decision_source_to_string p.npd_source));
+      ( "protocol",
+        match p.npd_protocol with
+        | None -> J.Null
+        | Some proto ->
+            J.String
+              (Codex_approvals.network_approval_protocol_to_string proto) );
+      ("host", match p.npd_host with None -> J.Null | Some s -> J.String s);
+      ( "reason",
+        match p.npd_reason with None -> J.Null | Some s -> J.String s );
+      ( "port",
+        match p.npd_port with
+        | None -> J.Null
+        | Some n -> J.Number (string_of_int n) );
+    ]
 
 (* parse_command.rs: typed form in Codex_approvals.parsed_command *)
 type parsed_command = Codex_approvals.parsed_command

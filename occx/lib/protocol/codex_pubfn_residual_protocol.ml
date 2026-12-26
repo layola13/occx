@@ -187,10 +187,14 @@ let has_same_tool_result_metadata a b =
   result_metadata a = result_metadata b
 
 (* network_policy.rs NetworkPolicyDecisionPayload::
-   is_ask_from_decider *)
+   is_ask_from_decider.  Strict decode first: a forged
+   duplicate-field, wrong-typed or out-of-range wire is
+   not an ask-from-decider provenance (previously a raw
+   string compare honoured it). *)
 let is_ask_from_decider payload =
-  str_field_or payload "decision" "" = "ask"
-  && str_field_or payload "source" "" = "decider"
+  match Aux.network_policy_decision_payload_of_json_result payload with
+  | Ok p -> Aux.network_policy_decision_payload_is_ask_from_decider p
+  | Error _ -> false
 
 (* openai_models/guardian.rs GuardianScope::for_mcp_server =
    for_mcp_connector(server, None) *)

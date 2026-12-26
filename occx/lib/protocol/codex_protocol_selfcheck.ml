@@ -4120,6 +4120,26 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("network policy absent wire negative probe: " ^ name) ok)
+    Codex_protocol.Codex_network_policy_absent_wire_negative_probes.checks;
+  check "network policy absent wire negative probe count"
+    (Codex_protocol.Codex_network_policy_absent_wire_negative_probes
+     .check_count
+     = 26);
+  check "binary entry network policy gate intercepts duplicate decision"
+    (not
+       (Entry.network_policy_absent_wire_gate_entry
+          (J.Object
+             [
+               ("decision", J.String "deny");
+               ("decision", J.String "ask");
+               ("source", J.String "decider");
+               ("host", J.Null);
+               ("reason", J.Null);
+               ("port", J.Null);
+             ])));
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry
