@@ -12899,3 +12899,70 @@ the exe under the same TMPDIR; full protocol selfcheck:
 1 binary-entry gate; first run 4,210 ok / 23 FAIL as
 above; runs CPU/IO-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 19 (protocol line, denominator 399
+unchanged): client-request read/list Object_specs params wire
+strictness cluster, the residual registered in round 18 --
+the seventeen read/list client_request_definitions! variants
+(skills/list, hooks/list, app/read|list|installed,
+thread/realtime/start|appendSpeech, model/list,
+modelProvider/capabilities/read, experimentalFeature/list,
+remoteControl/pairing/start|status, remoteControl/client/
+list|revoke, collaborationMode/list, config/read,
+account/read): 0 upstream cases transcribed (these envelope
+arms have none of their own), 27 checks in
+codex_client_request_read_list_wire_strict_unit_depth_probes.ml
+(lion four-way: pure semantics 27, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+skills/hooks list must never decode numeric cwds, app/read a
+string appIds, app/model/feature list a negative, fractional
+or overflowing u32 limit, realtime/start a near-miss
+outputModality / handoff mode / version, malformed channel
+prefixes, initial items or tagged transport, or a numeric
+double-option prompt; remoteControl/client/list must never
+decode with no environmentId against a fabricated empty id
+or a near-miss order; config/read a numeric cwd and
+account/read a string refreshToken must never decode.
+First run: 4,242 ok / 22 FAIL, all in the new surface (20
+probes + count pin + binary-entry gate), frozen as
+skills/hooks, apps, realtime, model/feature, remote-control
+and config clusters.  All were real production gaps fixed in
+production bodies only: normalize_specs checked presence/
+defaults/duplicates but not present-field types, so the
+envelope now delegates these arms to strict decoders (cwds
+stay Vec<PathBuf> relative-decodable, pagination limits are
+u32, outputModality/version/initial-item role are snake_case
+closed enums, handoff mode and client order camelCase,
+initial items and transport normalize through their typed
+shapes); remoteControl/client/list environmentId is
+required as upstream (no serde default, only a derived
+Default for internal construction), correcting the older
+scope pin that constructed it from {} to the upstream
+default rendering {"environmentId":""}.  The bool-only and
+empty-params Object_specs arms (pairing/start, account/read,
+capabilities/collaborationMode list) were already typed by
+normalize_specs and are pinned as-is.  Wiring registry 3
+points, every registered point has a caller, plus the
+client_request_read_list_wire_strict_depth_gate sub-path
+re-exported from the binary protocol entry.  ococ overlap
+registered only; nothing reused.  Remaining: depth tail 0
+named cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.  Registered residual: the Nullable_object
+account arms, the tagged account/login/start variants and
+the untagged getConversationSummary arms still lack
+present-field inner typing beyond presence/defaults/
+duplicates; the envelope still defines only 56 of
+upstream's 200 client variants (the rest reject as unknown
+variants -- fail-closed).
+
+Selftest (unit-test round 19): TMPDIR=
+~/workspace/.tmp-cache/protocol-ut19 dune build -j 2
+--build-dir ~/workspace/.tmp-cache/protocol-ut19-build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then the
+exe under the same TMPDIR; full protocol selfcheck: 4,264
+ok, 0 FAIL, "all self-checks passed" (+31 over the 4,233
+pre-round total: 27 depth probes + 3 count pins + 1
+binary-entry gate; first run 4,242 ok / 22 FAIL as above;
+runs CPU-starved by concurrent tracks).  Remaining primary
+body occurrences 0 (unchanged).

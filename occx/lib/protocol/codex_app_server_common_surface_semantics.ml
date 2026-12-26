@@ -265,7 +265,7 @@ let checks =
           scope_eq "RemoteControlPairingStatus"
             {|{"pairingCode":"pairing-code"}|}
             (Some (C.Global_shared_read "remote-control-pairing"));
-          scope_eq "RemoteControlClientsList" {|{}|}
+          scope_eq "RemoteControlClientsList" {|{"environmentId":""}|}
             (Some (C.Global_shared_read "remote-control-clients"));
           scope_eq "RemoteControlClientsRevoke"
             {|{"environmentId":"environment-id","clientId":"client-id"}|}

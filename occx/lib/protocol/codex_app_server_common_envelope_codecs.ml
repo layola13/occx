@@ -632,6 +632,204 @@ let command_exec_params_of_json json =
 let req_string_params names json =
   strict_specs_params (List.map req names) (req_string_fields names) json
 
+(* ---- round 19 strict read/list params decoders ----
+   Same contract as round 18 for the read/list arms:
+   present fields are type-checked, closed enums stay
+   closed, duplicate known fields error, unknown fields are
+   ignored, Option fields read missing-or-null as None. *)
+
+let opt_string_fields names json =
+  W.validate_all (List.map (W.check_opt_string_field json) names)
+
+let opt_bool_fields names json =
+  W.validate_all (List.map (W.check_opt_bool_field json) names)
+
+let pagination_fields json =
+  W.validate_all
+    [ W.check_opt_string_field json "cursor";
+      W.check_opt_u32_field json "limit" ]
+
+let skills_list_params_of_json json =
+  strict_specs_params
+    [ { fs_name = "cwds"; fs_kind = Vec_skip_empty };
+      bool_skip "forceReload" ]
+    (fun n -> W.check_opt_string_array_field n "cwds") json
+
+let hooks_list_params_of_json json =
+  strict_specs_params
+    [ { fs_name = "cwds"; fs_kind = Vec_skip_empty }; opt "threadId" ]
+    (fun normalized ->
+      W.validate_all
+        [ W.check_opt_string_array_field normalized "cwds";
+          W.check_opt_string_field normalized "threadId" ])
+    json
+
+let apps_read_params_of_json json =
+  strict_specs_params
+    [ req "appIds"; opt "threadId"; bool_skip "includeTools" ]
+    (fun normalized ->
+      W.validate_all
+        [ W.check_req_string_array_field normalized "appIds";
+          W.check_opt_string_field normalized "threadId" ])
+    json
+
+let apps_list_params_of_json json =
+  strict_specs_params
+    [ opt "cursor"; opt "limit"; opt "threadId";
+      bool_skip "forceRefetch" ]
+    (fun n ->
+      W.validate_all
+        [ pagination_fields n; W.check_opt_string_field n "threadId" ])
+    json
+
+let apps_installed_params_of_json json =
+  strict_specs_params [ opt "threadId"; bool_skip "forceRefresh" ]
+    (fun n -> W.check_opt_string_field n "threadId") json
+
+let model_list_params_of_json json =
+  strict_specs_params
+    [ opt "limit"; opt "cursor"; opt "includeHidden";
+      opt "modelProvider" ]
+    (fun normalized ->
+      W.validate_all
+        [ pagination_fields normalized;
+          W.check_opt_bool_field normalized "includeHidden";
+          W.check_opt_string_field normalized "modelProvider" ])
+    json
+
+let experimental_feature_list_params_of_json json =
+  strict_specs_params
+    [ opt "cursor"; opt "limit"; opt "threadId"; opt "names";
+      opt "compact" ]
+    (fun normalized ->
+      W.validate_all
+        [ pagination_fields normalized;
+          W.check_opt_string_field normalized "threadId";
+          W.check_opt_string_array_field normalized "names";
+          W.check_opt_bool_field normalized "compact" ])
+    json
+
+let remote_control_pairing_status_params_of_json json =
+  strict_specs_params [ opt "pairingCode"; opt "manualPairingCode" ]
+    (opt_string_fields [ "pairingCode"; "manualPairingCode" ])
+    json
+
+let remote_control_clients_list_params_of_json json =
+  strict_specs_params
+    [ req "environmentId"; opt "cursor"; opt "limit"; opt "order" ]
+    (fun normalized ->
+      W.validate_all
+        [ W.check_req_string_field normalized "environmentId";
+          pagination_fields normalized;
+          W.check_opt_enum_field normalized "order" [ "asc"; "desc" ] ])
+    json
+
+let config_read_params_of_json json =
+  strict_specs_params
+    [ bool_skip "includeLayers"; opt "excludeOrigins"; opt "cwd" ]
+    (fun normalized ->
+      W.validate_all
+        [ W.check_opt_bool_field normalized "excludeOrigins";
+          W.check_opt_string_field normalized "cwd" ])
+    json
+
+let replace_normalized_field json name value =
+  J.Object
+    (List.map
+       (fun (key, old) -> if key = name then (key, value) else (key, old))
+       (fields_of json))
+
+let realtime_channel_prefixes_check json =
+  match J.find "codexResponseHandoffChannelPrefixes" json with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Object fields)
+    when List.for_all
+           (fun (_, value) ->
+             match value with
+             | J.Array items ->
+                 List.for_all
+                   (fun item -> J.as_string item <> None)
+                   items
+             | _ -> false)
+           fields ->
+      Ok ()
+  | Some _ ->
+      Error
+        "invalid type for codexResponseHandoffChannelPrefixes, \
+         expected a map of string to sequence of strings"
+
+let realtime_initial_items_normalize json =
+  match J.find "initialItems" json with
+  | None | Some J.Null -> Ok json
+  | Some (J.Array items) ->
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | item :: rest ->
+            let* normalized =
+              normalize_specs [ req "role"; req "text" ] item
+            in
+            let* () =
+              W.validate_all
+                [ W.check_req_enum_field normalized "role"
+                    [ "user"; "developer"; "assistant" ];
+                  W.check_req_string_field normalized "text" ]
+            in
+            go (normalized :: acc) rest
+      in
+      let* normalized = go [] items in
+      Ok (replace_normalized_field json "initialItems" (J.Array normalized))
+  | Some _ ->
+      Error "invalid type for initialItems, expected a sequence"
+
+let realtime_transport_normalize json =
+  match J.find "transport" json with
+  | None | Some J.Null -> Ok json
+  | Some transport ->
+      let* normalized =
+        normalize_tagged "type"
+          [ ("websocket", []);
+            ("webrtc", [ req "sdp" ]);
+            ( "existingCall",
+              [ req "callId"; bool_skip "useVoiceBackendObserver" ] ) ]
+          transport
+      in
+      let* () =
+        match J.find "type" normalized with
+        | Some (J.String "webrtc") ->
+            W.check_req_string_field normalized "sdp"
+        | Some (J.String "existingCall") ->
+            W.check_req_string_field normalized "callId"
+        | _ -> Ok ()
+      in
+      Ok (replace_normalized_field json "transport" normalized)
+
+let thread_realtime_start_params_of_json json =
+  let* normalized = normalize_specs realtime_start_specs json in
+  let* () =
+    W.validate_all
+      [ W.check_req_string_field normalized "threadId";
+        opt_bool_fields
+          [ "clientManagedHandoffs"; "delegationAckFiller";
+            "flushTranscriptTailOnSessionEnd";
+            "codexResponsesAsItems"; "includeStartupContext" ]
+          normalized;
+        opt_string_fields
+          [ "codexResponseItemPrefix"; "model";
+            "realtimeStartInstructions"; "realtimeEndInstructions";
+            "prompt"; "realtimeSessionId"; "voiceSessionId" ]
+          normalized;
+        W.check_opt_enum_field normalized "codexResponseHandoffMode"
+          [ "thinking"; "commentary"; "bemTags" ];
+        W.check_req_enum_field normalized "outputModality"
+          [ "text"; "audio" ];
+        W.check_opt_enum_field normalized "version"
+          [ "v1"; "v2"; "v3" ];
+        realtime_channel_prefixes_check normalized ]
+  in
+  let* normalized = realtime_initial_items_normalize normalized in
+  realtime_transport_normalize normalized
+
+
 let client_definitions =
   [ define "Initialize" "initialize"
       (Custom_params initialize_params_of_json) Scope_none Exp_none;
@@ -691,17 +889,13 @@ let client_definitions =
       (Custom_params W.thread_items_list_params_of_json) Scope_none
       Exp_none;
     define "SkillsList" "skills/list"
-      (Object_specs
-         [ { fs_name = "cwds"; fs_kind = Vec_skip_empty };
-           bool_skip "forceReload" ])
+      (Custom_params skills_list_params_of_json)
       (Scope_global_shared_read "config") Exp_none;
     define "SkillsExtraRootsSet" "skills/extraRoots/set"
       (Custom_params Plugin.skills_extra_roots_set_params_of_json)
       (Scope_global "config") Exp_none;
     define "HooksList" "hooks/list"
-      (Object_specs
-         [ { fs_name = "cwds"; fs_kind = Vec_skip_empty };
-           opt "threadId" ])
+      (Custom_params hooks_list_params_of_json)
       (Scope_global_shared_read "config") Exp_none;
     define "MarketplaceRemove" "marketplace/remove"
       (Custom_params (req_string_params [ "marketplaceName" ]))
@@ -714,15 +908,13 @@ let client_definitions =
     define "PluginRead" "plugin/read"
       (Custom_params Plugin.plugin_read_params_of_json) Scope_none Exp_none;
     define "AppsRead" "app/read"
-      (Object_specs
-         [ req "appIds"; opt "threadId"; bool_skip "includeTools" ])
+      (Custom_params apps_read_params_of_json)
       Scope_none Exp_none;
     define "AppsList" "app/list"
-      (Object_specs
-         [ opt "cursor"; opt "limit"; opt "threadId"; bool_skip "forceRefetch" ])
+      (Custom_params apps_list_params_of_json)
       Scope_none Exp_none;
     define "AppsInstalled" "app/installed"
-      (Object_specs [ opt "threadId"; bool_skip "forceRefresh" ]) Scope_none
+      (Custom_params apps_installed_params_of_json) Scope_none
       Exp_none;
     define "FsReadFile" "fs/readFile"
       (Custom_params W.fs_read_file_params_of_json) Scope_none Exp_none;
@@ -737,44 +929,35 @@ let client_definitions =
       (Custom_params Plugin.plugin_uninstall_params_of_json)
       (Scope_global "config") Exp_none;
     define "ThreadRealtimeStart" "thread/realtime/start"
-      (Object_specs realtime_start_specs) (Scope_thread "threadId")
+      (Custom_params thread_realtime_start_params_of_json)
+      (Scope_thread "threadId")
       (Exp_reason "thread/realtime/start");
     define "ThreadRealtimeAppendSpeech" "thread/realtime/appendSpeech"
-      (Object_specs [ req "threadId"; req "text" ])
+      (Custom_params (req_string_params [ "threadId"; "text" ]))
       (Scope_thread "threadId")
       (Exp_reason "thread/realtime/appendSpeech");
     define "ModelList" "model/list"
-      (Object_specs
-         [ opt "limit"; opt "cursor"; opt "includeHidden"; opt "modelProvider" ])
+      (Custom_params model_list_params_of_json)
       Scope_none Exp_none;
     define "ModelProviderCapabilitiesRead"
       "modelProvider/capabilities/read" (Object_specs []) Scope_none Exp_none;
     define "ExperimentalFeatureList" "experimentalFeature/list"
-      (Object_specs
-         [ opt "cursor";
-           opt "limit";
-           opt "threadId";
-           opt "names";
-           opt "compact" ])
+      (Custom_params experimental_feature_list_params_of_json)
       (Scope_global "config") Exp_none;
     define "RemoteControlPairingStart" "remoteControl/pairing/start"
       (Object_specs [ bool_skip "manualCode" ])
       (Scope_global "remote-control-pairing")
       (Exp_reason "remoteControl/pairing/start");
     define "RemoteControlPairingStatus" "remoteControl/pairing/status"
-      (Object_specs [ opt "pairingCode"; opt "manualPairingCode" ])
+      (Custom_params remote_control_pairing_status_params_of_json)
       (Scope_global_shared_read "remote-control-pairing")
       (Exp_reason "remoteControl/pairing/status");
     define "RemoteControlClientsList" "remoteControl/client/list"
-      (Object_specs
-         [ def "environmentId" (J.String "");
-           opt "cursor";
-           opt "limit";
-           opt "order" ])
+      (Custom_params remote_control_clients_list_params_of_json)
       (Scope_global_shared_read "remote-control-clients")
       (Exp_reason "remoteControl/client/list");
     define "RemoteControlClientsRevoke" "remoteControl/client/revoke"
-      (Object_specs [ req "environmentId"; req "clientId" ])
+      (Custom_params (req_string_params [ "environmentId"; "clientId" ]))
       (Scope_global "remote-control-clients")
       (Exp_reason "remoteControl/client/revoke");
     define "CollaborationModeList" "collaborationMode/list"
@@ -815,8 +998,7 @@ let client_definitions =
       (Exp_inspect_fields
          [ ("permissionProfile", "command/exec.permissionProfile") ]);
     define "ConfigRead" "config/read"
-      (Object_specs
-         [ bool_skip "includeLayers"; opt "excludeOrigins"; opt "cwd" ])
+      (Custom_params config_read_params_of_json)
       (Scope_global_shared_read "config") Exp_none;
     define "ConfigRequirementsRead" "configRequirements/read" Unit_optional
       (Scope_global_shared_read "config") Exp_none;
