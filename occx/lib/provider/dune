@@ -287,7 +287,8 @@
   codex_provider_backend_client_unit_surface
   codex_provider_backend_request_unit_surface
   codex_provider_responses_proxy_unit_surface
-  codex_provider_models_endpoint_unit_surface))
+  codex_provider_models_endpoint_unit_surface
+  codex_provider_workload_identity_unit_surface))
 
 (executable
  (name codex_provider_selftest)

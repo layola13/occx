@@ -1232,3 +1232,87 @@ Selftest: dune build -j 2 green; full provider selftest
 752 ok checks, all self-checks passed, including the new
 unit surface round twelve registry check; no previously
 passing check flipped.
+
+## Round thirteen expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 610 -> 633 (+23 new
+cases pinned in codex_provider_workload_identity_unit_surface.ml,
+registry_count 23, plus 2 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 621, same
+exclusion classes as round twelve. No cross-track sums.
+
+Cluster: workload-identity crate whole surface —
+workload_identity_tests.rs (12), spiffe_tests.rs (5),
+exchange/grant_tests.rs (4) and the inline cases in
+exchange.rs and exchange/grant.rs (2). Lion four-class split:
+pure semantic 5 (TLS classification, permission wording,
+configuration validation, named-field token objects, grant
+window), mock IO 18 (injected send driving the production
+exchange and grant entries, a local unix-socket SPIFFE
+Workload API speaking HTTP/2 gRPC framing with recorded
+metadata and protobuf fields, assertion files, network-policy
+controllers, real threads for the single-flight cases),
+blocked 0, implementation detail 2 arms (token/grant Debug
+and grant Serialize renderings pin through the production
+debug/serialization entries; the stalled-connection bound
+runs on a shortened injected timeout, the paused-clock role
+upstream, with the production 10s bound pinned).
+
+First real run: all 23 probes and both extra negative probes
+passed, baseline 752 ok checks unchanged, no assertion
+weakened. True-difference roots found and fixed in
+production before the run (fail-open first: identity
+ambiguity and credential exchange duplication):
+
+- R41 single-flight missing: exchange resolve/refresh had no
+  lock and no observed-attempt sharing, so concurrent
+  callers each exchanged (duplicate credential issuance,
+  assertion rotation races) and a waiter re-exchanged after
+  another caller's failure instead of sharing its outcome.
+  The exchange now holds a mutex across the exchange and
+  shares the completed attempt's token or recorded error,
+  for both resolve and refresh; invalidate locks too.
+- R42 TLS classification lost at the send seam: the send
+  error was an opaque string flattened to
+  ExchangeUnavailable, so a TLS/CA failure never produced
+  the certificate guidance. The seam now carries the route
+  failure class and classify_exchange_request_error maps
+  TlsError to ExchangeTlsFailure, wired through post_form.
+- R43 pending SPIFFE fetch not cancellable: a broker or WIF
+  permit revocation during assertion acquisition only took
+  effect after the fetch timed out (10s) and then surfaced
+  as SpiffeUnavailable instead of Policy Revoked. The fetch
+  now polls revocation and its deadline while reading, and
+  both permits are threaded into acquisition, so revocation
+  abandons the pending fetch before any token request.
+- R44 empty JwtSvid message dropped: jwt_response_decode
+  filtered out SVID messages without the svid field, so a
+  second empty identity vanished and an ambiguous response
+  could be accepted as a sole identity. Empty messages now
+  decode to the empty string and count toward ambiguity
+  (extra negative probe).
+
+Negative probes permanent in the same checks: unknown or
+null products and incomplete/blank API identity reject,
+oversized assertions reject before any send, managed policy
+denies before the assertion file is read or anything is
+sent, revocation discards an active token response and
+cancels a pending SPIFFE fetch before the WIF hop, empty /
+wrong-audience / wrong-subject SVIDs refuse, multiple SVIDs
+are ambiguous, agent error detail never echoes and only
+Unavailable is transient, invalid first grants (23 mutation
+rows) never contact the broker or the advertised untrusted
+endpoint, redirects and 503s are never retried or followed
+on either grant hop, wrong or overlong broker claims
+reject, and no assertion or token appears in any error or
+debug rendering. Wiring: every probe drives production
+entries (classify_exchange_request_error, workload_config_
+create, workload_exchange_create, exchange_resolve,
+exchange_refresh, fetch_spiffe_assertion, workload_grant,
+decode_object, valid_window), not local models. Synthetic
+values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+753 ok checks, all self-checks passed, including the new
+unit surface round thirteen registry check; no previously
+passing check flipped.

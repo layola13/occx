@@ -13027,7 +13027,9 @@ let () =
        | response :: rest ->
            responses := rest;
            Ok response
-       | [] -> Error "no response queued"
+       | [] ->
+           Error
+             { AW.request_failure_class = None }
      in
      let now = ref 1000.0 in
      let exchange =
@@ -19129,6 +19131,13 @@ let () =
        (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
        (X.probes @ X.extra_probes);
      X.production_agrees () && X.registry_count = 13);
+
+  check "unit surface round thirteen registry"
+    (let module X = P.Codex_provider_workload_identity_unit_surface in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       (X.probes @ X.extra_probes);
+     X.production_agrees () && X.registry_count = 23);
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

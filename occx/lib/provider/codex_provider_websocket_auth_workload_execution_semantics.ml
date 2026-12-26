@@ -572,9 +572,9 @@ let read_assertion path =
     in
     Error (W.Assertion_file { path; kind })
 
-let acquire_assertion = function
+let acquire_assertion ?cancelled = function
   | Assertion_file path -> read_assertion path
-  | Assertion_spiffe api -> W.fetch_spiffe_assertion api
+  | Assertion_spiffe api -> W.fetch_spiffe_assertion ?cancelled api
 
 (* ---------- workload-identity/src/spiffe.rs ---------- *)
 
@@ -789,8 +789,23 @@ let workload_token_debug token =
      %Ld, version: %d, .. }"
     token.W.expires_in token.W.version
 
+(* classify_exchange_request_error: a TLS-class route failure
+   is ExchangeTlsFailure (certificate guidance, transient);
+   every other request failure is ExchangeUnavailable.  The
+   send seam therefore carries the route failure class instead
+   of an opaque message, so the classification cannot be lost
+   between the transport and the exchange. *)
+type exchange_request_error = {
+  request_failure_class : Codex_http_client.route_failure_class option;
+}
+
+let classify_exchange_request_error error =
+  match error.request_failure_class with
+  | Some Codex_http_client.Tls_error -> W.Exchange_tls_failure
+  | _ -> W.Exchange_unavailable
+
 type exchange_send =
-  T.http_request -> (T.http_response, string) result
+  T.http_request -> (T.http_response, exchange_request_error) result
 
 (* post_form: 30s timeout handed to the seam, non-success is
    ExchangeRejected(status), an oversized body is an invalid
@@ -804,7 +819,7 @@ let post_form ~send ~url ~body =
           [ ("content-type", "application/x-www-form-urlencoded") ];
         T.body = Some body }
   with
-  | Error _ -> Error W.Exchange_unavailable
+  | Error error -> Error (classify_exchange_request_error error)
   | Ok response ->
       if response.T.status < 200 || response.T.status >= 300 then
         Error (W.Exchange_rejected response.T.status)
@@ -840,6 +855,7 @@ type workload_exchange = {
   exchange_send : exchange_send;
   exchange_state : W.cache_state;
   exchange_now : unit -> float;
+  exchange_mutex : Mutex.t;
 }
 
 (* WorkloadIdentityExchange::new: the token URL is validated
@@ -856,18 +872,26 @@ let workload_exchange_create ~config ~token_url ~policy ~send
           exchange_policy = policy;
           exchange_send = send;
           exchange_state = W.cache_create ();
-          exchange_now = now }
+          exchange_now = now;
+          exchange_mutex = Mutex.create () }
 
-let exchange_request_wif exchange ~broker_issuer =
+let exchange_request_wif ?broker_permit exchange ~broker_issuer =
   match H.parse_url exchange.exchange_token_url with
   | None -> Error W.Invalid_token_url
   | Some url -> (
       match H.network_policy_acquire exchange.exchange_policy url with
       | Error denied -> Error (W.Policy_denied (H.network_policy_denied_display denied))
       | Ok permit -> (
+          let cancelled () =
+            H.permit_revoked permit
+            ||
+            match broker_permit with
+            | Some broker_permit -> H.permit_revoked broker_permit
+            | None -> false
+          in
           let work () =
             match
-              acquire_assertion
+              acquire_assertion ~cancelled
                 exchange.exchange_config.workload_assertion_source
             with
             | Error _ as e -> e
@@ -888,80 +912,113 @@ let exchange_uncached exchange =
   | Error _ as e -> e
   | Ok json -> token_of_response json
 
-(* resolve/refresh/invalidate over the cache state: a fresh
-   cached token wins, a transient failure retains a still-valid
-   cached token with the refresh pushed out by 30s, and
-   refresh only shares another caller's result for the same
-   observed version. *)
+(* resolve/refresh/invalidate over the cache state.  The mutex
+   is held across the exchange, as upstream, so concurrent
+   resolve/refresh callers are single-flight: a caller that
+   waited on another attempt shares that attempt's outcome
+   (cached token or the recorded error) instead of exchanging
+   again.  A fresh cached token wins, a transient failure
+   retains a still-valid cached token with the refresh pushed
+   out by 30s, and refresh only shares another caller's result
+   for the same observed version. *)
+let with_exchange_lock exchange work =
+  Mutex.lock exchange.exchange_mutex;
+  match work () with
+  | result ->
+      Mutex.unlock exchange.exchange_mutex;
+      result
+  | exception exn ->
+      Mutex.unlock exchange.exchange_mutex;
+      raise exn
+
 let exchange_resolve exchange =
   let state = exchange.exchange_state in
-  let now = exchange.exchange_now () in
-  let cached_hit =
-    match state.W.cached with
-    | Some cached when cached.W.refresh_at > now ->
-        W.cached_token_at cached now
-    | _ -> None
-  in
-  match cached_hit with
-  | Some token -> Ok token
-  | None ->
-      let valid_from = exchange.exchange_now () in
-      let result =
-        match exchange_uncached exchange with
-        | Ok token ->
-            W.cache_store state token valid_from (exchange.exchange_now ())
-        | Error error when W.workload_error_is_transient error -> (
-            let now = exchange.exchange_now () in
-            match state.W.cached with
-            | Some cached when cached.W.expires_at > now ->
-                cached.W.refresh_at <-
-                  min
-                    (now +. transient_failure_retry_delay_seconds)
-                    cached.W.expires_at;
-                (match W.cached_token_at cached now with
-                 | Some token -> Ok token
-                 | None -> Error W.Invalid_exchange_response)
-            | _ -> Error error)
-        | Error _ as e -> e
+  let observed_attempts = state.W.completed_attempts in
+  with_exchange_lock exchange (fun () ->
+      let now = exchange.exchange_now () in
+      let cached_hit =
+        match state.W.cached with
+        | Some cached when cached.W.refresh_at > now ->
+            W.cached_token_at cached now
+        | _ -> None
       in
-      W.complete_attempt state
-        (match result with Ok _ -> None | Error error -> Some error);
-      result
+      match cached_hit with
+      | Some token -> Ok token
+      | None ->
+          if state.W.completed_attempts <> observed_attempts then
+            match state.W.last_attempt_error with
+            | Some error -> Error error
+            | None -> (
+                match
+                  Option.bind state.W.cached (fun c ->
+                      W.cached_token_at c now)
+                with
+                | Some token -> Ok token
+                | None -> Error W.Invalid_exchange_response)
+          else
+            let valid_from = exchange.exchange_now () in
+            let result =
+              match exchange_uncached exchange with
+              | Ok token ->
+                  W.cache_store state token valid_from
+                    (exchange.exchange_now ())
+              | Error error when W.workload_error_is_transient error -> (
+                  let now = exchange.exchange_now () in
+                  match state.W.cached with
+                  | Some cached when cached.W.expires_at > now ->
+                      cached.W.refresh_at <-
+                        min
+                          (now +. transient_failure_retry_delay_seconds)
+                          cached.W.expires_at;
+                      (match W.cached_token_at cached now with
+                       | Some token -> Ok token
+                       | None -> Error W.Invalid_exchange_response)
+                  | _ -> Error error)
+              | Error _ as e -> e
+            in
+            W.complete_attempt state
+              (match result with Ok _ -> None | Error error -> Some error);
+            result)
 
 let exchange_refresh exchange ~observed_token_version =
   let state = exchange.exchange_state in
-  let now = exchange.exchange_now () in
-  if state.W.token_generation <> observed_token_version then
-    match Option.bind state.W.cached (fun c -> W.cached_token_at c now) with
-    | Some token -> Ok token
-    | None ->
-        state.W.cached <- None;
-        let valid_from = exchange.exchange_now () in
-        let result =
-          match exchange_uncached exchange with
-          | Ok token ->
-              W.cache_store state token valid_from (exchange.exchange_now ())
-          | Error _ as e -> e
-        in
-        W.complete_attempt state
-          (match result with Ok _ -> None | Error error -> Some error);
-        result
-  else begin
-    state.W.cached <- None;
-    let valid_from = exchange.exchange_now () in
-    let result =
-      match exchange_uncached exchange with
-      | Ok token ->
-          W.cache_store state token valid_from (exchange.exchange_now ())
-      | Error _ as e -> e
-    in
-    W.complete_attempt state
-      (match result with Ok _ -> None | Error error -> Some error);
-    result
-  end
+  let observed_attempts = state.W.completed_attempts in
+  with_exchange_lock exchange (fun () ->
+      let now = exchange.exchange_now () in
+      let shared =
+        if state.W.token_generation <> observed_token_version then
+          Option.bind state.W.cached (fun c -> W.cached_token_at c now)
+        else None
+      in
+      match shared with
+      | Some token -> Ok token
+      | None ->
+          if
+            state.W.completed_attempts <> observed_attempts
+            && state.W.last_attempt_error <> None
+          then
+            match state.W.last_attempt_error with
+            | Some error -> Error error
+            | None -> Error W.Invalid_exchange_response
+          else begin
+            state.W.cached <- None;
+            let valid_from = exchange.exchange_now () in
+            let result =
+              match exchange_uncached exchange with
+              | Ok token ->
+                  W.cache_store state token valid_from
+                    (exchange.exchange_now ())
+              | Error _ as e -> e
+            in
+            W.complete_attempt state
+              (match result with Ok _ -> None | Error error -> Some error);
+            result
+          end)
 
 let exchange_invalidate_if_current exchange ~observed_token_version =
-  W.invalidate_if_current exchange.exchange_state ~observed_token_version
+  with_exchange_lock exchange (fun () ->
+      W.invalidate_if_current exchange.exchange_state
+        ~observed_token_version)
 
 (* ---------- workload-identity/src/exchange/grant.rs ---------- *)
 
@@ -1072,7 +1129,8 @@ let workload_grant exchange ~broker_policy route =
                    | Ok permit -> (
                        let work () =
                          match
-                           exchange_request_wif exchange
+                           exchange_request_wif ~broker_permit:permit
+                             exchange
                              ~broker_issuer:(Some route.broker_issuer)
                          with
                          | Error _ as e -> e

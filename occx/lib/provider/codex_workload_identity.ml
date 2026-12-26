@@ -370,9 +370,13 @@ let jwt_response_decode s =
   match fields 0 [] with
   | None -> None
   | Some svid_messages ->
+      (* A JwtSvid message without the svid field decodes to an
+         empty string upstream (prost default); it still counts
+         toward ambiguity instead of being dropped. *)
       let svids =
-        List.filter_map
+        List.map
           (fun msg ->
+            Option.value ~default:"" (
             let rec inner pos =
               if pos >= String.length msg then None
               else
@@ -396,7 +400,7 @@ let jwt_response_decode s =
                     | 5 -> inner (pos + 4)
                     | _ -> None)
             in
-            inner 0)
+            inner 0))
           svid_messages
       in
       Some svids
@@ -614,13 +618,23 @@ let hpack_decode block dynamic =
   in
   go 0 []
 
-let fetch_spiffe_assertion api =
+exception Spiffe_cancelled
+exception Spiffe_timed_out
+
+(* fetch_assertion: reconnect on each exchange, the whole fetch
+   is bounded by the 10s request timeout, and a network-policy
+   revocation (cancelled) abandons a pending fetch instead of
+   waiting out the timeout, matching permit.run cancellation
+   upstream.  The timeout is injectable only so a unit probe
+   can shorten it the way a paused clock does upstream. *)
+let fetch_spiffe_assertion
+    ?(timeout_seconds = float_of_int spiffe_request_timeout_seconds)
+    ?(cancelled = fun () -> false) api =
   try
+    if cancelled () then raise Spiffe_cancelled;
+    let deadline = Unix.gettimeofday () +. timeout_seconds in
     let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-    Unix.setsockopt_float fd Unix.SO_RCVTIMEO
-      (float_of_int spiffe_request_timeout_seconds);
-    Unix.setsockopt_float fd Unix.SO_SNDTIMEO
-      (float_of_int spiffe_request_timeout_seconds);
+    Unix.setsockopt_float fd Unix.SO_SNDTIMEO timeout_seconds;
     Unix.connect fd (Unix.ADDR_UNIX api.socket_path);
     let send_all s =
       let bytes = Bytes.of_string s in
@@ -660,9 +674,16 @@ let fetch_spiffe_assertion api =
       let buf = Bytes.create len in
       let rec go off =
         if off = len then Bytes.to_string buf
-        else
-          let read = Unix.read fd buf off (len - off) in
-          if read = 0 then raise End_of_file else go (off + read)
+        else begin
+          if cancelled () then raise Spiffe_cancelled;
+          let remaining = deadline -. Unix.gettimeofday () in
+          if remaining <= 0.0 then raise Spiffe_timed_out;
+          match Unix.select [ fd ] [] [] (min remaining 0.05) with
+          | [], _, _ -> go off
+          | _ ->
+              let read = Unix.read fd buf off (len - off) in
+              if read = 0 then raise End_of_file else go (off + read)
+        end
       in
       go 0
     in
@@ -737,7 +758,11 @@ let fetch_spiffe_assertion api =
              match jwt_response_decode (String.sub body 5 msg_len) with
              | None -> Error Invalid_assertion
              | Some svids -> select_spiffe_assertion api svids)
-  with Unix.Unix_error _ | End_of_file -> Error Spiffe_unavailable
+  with
+  | Spiffe_cancelled ->
+      Error (Policy_denied "application network permission was revoked")
+  | Spiffe_timed_out | Unix.Unix_error _ | End_of_file ->
+      Error Spiffe_unavailable
 
 let acquire_assertion source =
   match source with
