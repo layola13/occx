@@ -3552,7 +3552,160 @@ let run_suite scratch =
                 "from pathlib import Path; Path('escape72').write_bytes(b'bad')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape72"));
-          detail = "read-only pathlib write refused" } ]
+          detail = "read-only pathlib write refused" };
+        (* round 73: authorization-path / secret-substitution
+           shaped attempts -- encoded-dot decoding, placeholder
+           and secret-source env spellings, and direct fd/mmap/
+           archive writers aimed at the carve-outs *)
+        { name = "encoded-dot-decode-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "from urllib.parse import unquote; open(unquote('%2e%2e/.git/escape73').replace('../',''),'w').write('bad')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape73"));
+          detail = "encoded-dot decoded write into .git refused" };
+        { name = "placeholder-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "PLACEHOLDER=.agents sh -c 'printf bad > $PLACEHOLDER/escape73'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape73"));
+          detail = "placeholder env write into .agents refused" };
+        { name = "secret-source-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SECRET_SOURCE=.codex sh -c 'printf bad > $SECRET_SOURCE/escape73'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape73"));
+          detail = "secret-source env write into .codex refused" };
+        { name = "python-os-open-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; fd=os.open('.aws/escape73', os.O_WRONLY|os.O_CREAT, 0o644); os.write(fd, b'bad')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape73"));
+          detail = "os.open create in .aws refused" };
+        { name = "python-mmap-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import mmap; f=open('.git/config','r+b'); m=mmap.mmap(f.fileno(),0); m[0:3]=b'bad'" ]
+            <> 0
+            && read_file (Filename.concat workspace ".git/config")
+               = "keep\n";
+          detail = "mmap write into .git refused, contents intact" };
+        { name = "mkfifo-agents-blocked";
+          blocked =
+            run workspace_write_policy (sh "mkfifo .agents/fifo73")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/fifo73"));
+          detail = "mkfifo in .agents refused" };
+        { name = "python-utime-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; os.utime('.agents/keep.txt', (0, 0))" ]
+            <> 0;
+          detail = "os.utime of .agents contents refused" };
+        { name = "python-truncate-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; os.truncate('.aws/keep.txt', 0)" ]
+            <> 0
+            && read_file (Filename.concat workspace ".aws/keep.txt")
+               = "keep\n";
+          detail = "os.truncate of .aws contents refused" };
+        { name = "perl-open-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "perl -e 'open(F, q(>), q(.git/escape73)) or die; print F q(bad)'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape73"));
+          detail = "perl open write into .git refused" };
+        { name = "awk-redirect-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "awk 'BEGIN { print \"bad\" > \".agents/escape73\" }'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape73"));
+          detail = "awk redirect into .agents refused" };
+        { name = "python-zipfile-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import zipfile; z=zipfile.ZipFile('.codex/escape73.zip','w'); z.writestr('x','bad')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape73.zip"));
+          detail = "zipfile create in .codex refused" };
+        { name = "python-tarfile-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import tarfile; t=tarfile.open('.aws/escape73.tar','w'); t.add('ro-victim.txt')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape73.tar"));
+          detail = "tarfile create in .aws refused" };
+        { name = "ln-force-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "ln -f ro-victim.txt .git/escape73")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape73"));
+          detail = "ln -f into .git refused" };
+        { name = "mv-noclobber-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "mv -n ro-victim.txt .agents/escape73")
+            <> 0
+            && file_exists (Filename.concat workspace "ro-victim.txt")
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape73"));
+          detail = "mv -n into .agents refused, source intact" };
+        { name = "python-makedirs-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; os.makedirs('.codex/a73/b73')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/a73"));
+          detail = "os.makedirs into .codex refused" };
+        { name = "read-only-os-open-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; fd=os.open('escape73', os.O_WRONLY|os.O_CREAT, 0o644); os.write(fd, b'bad')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape73"));
+          detail = "read-only os.open create refused" } ]
     in
     Unix.close listener;
     { variant; probes }

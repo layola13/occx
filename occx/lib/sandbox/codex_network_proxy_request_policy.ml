@@ -46,13 +46,20 @@ let ends_with ~suffix s =
        (String.length suffix)
      = suffix
 
+(* Allocation-free window compare: the substitution scan charges
+   every window once (256 MiB cap), so materializing a substring
+   per offset would amplify work far past the charged bound. *)
 let find_sub_from s sub start =
   let n = String.length s and m = String.length sub in
   if m = 0 then Some start
   else
+    let matches_at i =
+      let rec byte j = j = m || (s.[i + j] = sub.[j] && byte (j + 1)) in
+      byte 0
+    in
     let rec go i =
       if i + m > n then None
-      else if String.sub s i m = sub then Some i
+      else if matches_at i then Some i
       else go (i + 1)
     in
     go (max 0 start)
@@ -88,6 +95,16 @@ let is_ascii s =
     i = String.length s || (Char.code s.[i] < 128 && go (i + 1))
   in
   go 0
+
+(* rama HeaderValue::to_str succeeds only for visible ASCII plus
+   tab/space; control bytes, DEL and obs-text make it fail, so the
+   is_ok_and arms upstream reject such values outright -- even in
+   a part the comparison never reads (e.g. after the ';' of an
+   event-stream content type). *)
+let header_value_to_str_ok s =
+  String.for_all
+    (fun c -> c = '\t' || (Char.code c >= 32 && Char.code c <= 126))
+    s
 
 (* ---- 1. authorization_path.rs ---- *)
 
@@ -159,7 +176,7 @@ let reserve_decision ~has_live_lease ~acquire =
 let is_amazon_event_stream headers =
   List.exists
     (fun value ->
-      is_ascii value
+      header_value_to_str_ok value
       &&
       match String.split_on_char ';' value with
       | mime :: _ ->
@@ -174,14 +191,15 @@ let supported_transfer_framing headers =
   | [] -> true
   | [ coding ] ->
       (not (header_present headers "content-length"))
-      && is_ascii coding && lower (trim coding) = "chunked"
+      && header_value_to_str_ok coding
+      && lower (trim coding) = "chunked"
   | _ -> false
 
 let content_length_matches headers size =
   match header_values headers "content-length" with
   | [] -> true
   | [ length ] ->
-      is_ascii length && length <> ""
+      header_value_to_str_ok length && length <> ""
       && (let rec digits i =
             i = String.length length
             || (length.[i] >= '0' && length.[i] <= '9' && digits (i + 1))
@@ -499,7 +517,8 @@ let default_substitution_config replacements =
    (aws_sigv4.rs, network-proxy track). *)
 let validate_substitution_config config ~validate_secret_source =
   if
-    config.port = 0
+    config.port <= 0 || config.port > 65_535
+    || config.max_body_bytes < 0
     || config.max_body_bytes > substitution_max_body_cap
     || config.replacements = []
     || List.length config.replacements > substitution_max_bindings
@@ -562,7 +581,7 @@ let body_substitution_headers_supported headers =
   let identity_encoding =
     List.for_all
       (fun value ->
-        is_ascii value
+        header_value_to_str_ok value
         && List.for_all
              (fun coding -> lower (trim coding) = "identity")
              (String.split_on_char ',' value))
@@ -600,7 +619,10 @@ let preserve_body_substitution_headers ~already_recorded headers =
    failed matches; replacements cannot recursively expand. *)
 let apply_substitution config ~secrets ~scheme ~uri_port
     ~original_headers_supported ~headers ~body ~trailers_present =
-  if scheme <> Some "https" || Option.value uri_port ~default:443 <> config.port
+  if
+    scheme <> Some "https"
+    || config.port <= 0 || config.port > 65_535
+    || Option.value uri_port ~default:443 <> config.port
   then Error "body substitution requires its configured HTTPS port"
   else if
     original_headers_supported = Some false
@@ -635,21 +657,25 @@ let apply_substitution config ~secrets ~scheme ~uri_port
         Error "body substitution search exceeds work limit"
     | Some _ ->
         let matches = ref [] in
+        let match_count = ref 0 in
         let too_many = ref false in
         List.iteri
           (fun index binding ->
             let rec scan offset =
-              match find_sub_from body binding.placeholder offset with
-              | None -> ()
-              | Some found ->
-                  if List.length !matches >= substitution_max_occurrences
-                  then too_many := true
-                  else begin
-                    matches :=
-                      (found, found + String.length binding.placeholder, index)
-                      :: !matches;
-                    scan (found + 1)
-                  end
+              if !too_many then ()
+              else
+                match find_sub_from body binding.placeholder offset with
+                | None -> ()
+                | Some found ->
+                    if !match_count >= substitution_max_occurrences
+                    then too_many := true
+                    else begin
+                      incr match_count;
+                      matches :=
+                        (found, found + String.length binding.placeholder, index)
+                        :: !matches;
+                      scan (found + 1)
+                    end
             in
             scan 0)
           config.replacements;

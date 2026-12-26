@@ -651,6 +651,13 @@ let trim_ascii s =
   done;
   if !j < !i then "" else String.sub s !i (!j - !i + 1)
 
+(* rama HeaderValue::to_str: visible ASCII plus tab/space only;
+   control/DEL/obs-text values fail is_ok_and upstream. *)
+let header_value_to_str_ok s =
+  String.for_all
+    (fun c -> c = '\t' || (Char.code c >= 32 && Char.code c <= 126))
+    s
+
 (* is_amazon_event_stream: any content-type whose mime part
    (before ';', trimmed) case-insensitively equals the event
    stream mime.  Non-UTF8 values (to_str Err) never match; here
@@ -658,6 +665,8 @@ let trim_ascii s =
 let is_amazon_event_stream headers =
   List.exists
     (fun value ->
+      header_value_to_str_ok value
+      &&
       let mime =
         match String.index_opt value ';' with
         | Some i -> String.sub value 0 i
@@ -676,6 +685,7 @@ let supported_transfer_framing headers =
   | [] -> true
   | [ coding ] ->
       (not (headers_contains headers "content-length"))
+      && header_value_to_str_ok coding
       && String.lowercase_ascii (trim_ascii coding) = "chunked"
   | _ -> false
 
@@ -685,7 +695,7 @@ let content_length_matches headers size =
   match headers_get_all headers "content-length" with
   | [] -> true
   | [ value ] ->
-      value <> ""
+      header_value_to_str_ok value && value <> ""
       && (let rec digits i =
             i = String.length value
             || (value.[i] >= '0' && value.[i] <= '9' && digits (i + 1))
@@ -717,8 +727,9 @@ let reserve_in ~has_live_lease ~acquire =
 
 (* collect_body: frames arrive in order; a frame error is
    "cannot read request body"; any frame after trailers is
-   "unexpected request frame after trailers" (checked before the
-   frame is even classified); data past max_bytes is "request
+   "unexpected request frame after trailers" (the frame result
+   error is mapped first, so an error frame after trailers still
+   reads "cannot read request body"); data past max_bytes is "request
    body exceeds configured limit"; capacity grows geometrically
    capped at max_bytes: min(max, max(cap*2, len)).  A trailers
    frame ends data collection; a non-trailers non-data frame
@@ -732,26 +743,23 @@ type body_frame =
 let collect_body frames max_bytes =
   let rec go bytes capacity trailers = function
     | [] -> Ok (bytes, trailers, capacity)
-    | frame :: rest -> (
-        if trailers <> None then
-          Error "unexpected request frame after trailers"
+    | Frame_error :: _ -> Error "cannot read request body"
+    | _ :: _ when trailers <> None ->
+        Error "unexpected request frame after trailers"
+    | Data_frame data :: rest ->
+        if String.length data > max_bytes - String.length bytes then
+          Error "request body exceeds configured limit"
         else
-          match frame with
-          | Frame_error -> Error "cannot read request body"
-          | Data_frame data ->
-              if String.length data > max_bytes - String.length bytes then
-                Error "request body exceeds configured limit"
-              else
-                let bytes = bytes ^ data in
-                let len = String.length bytes in
-                let capacity =
-                  if len > capacity then
-                    min max_bytes (max (capacity * 2) len)
-                  else capacity
-                in
-                go bytes capacity trailers rest
-          | Trailers_frame t -> go bytes capacity (Some t) rest
-          | Other_frame -> go bytes capacity trailers rest)
+          let bytes = bytes ^ data in
+          let len = String.length bytes in
+          let capacity =
+            if len > capacity then
+              min max_bytes (max (capacity * 2) len)
+            else capacity
+          in
+          go bytes capacity trailers rest
+    | Trailers_frame t :: rest -> go bytes capacity (Some t) rest
+    | Other_frame :: rest -> go bytes capacity trailers rest
   in
   go "" 0 None frames
 

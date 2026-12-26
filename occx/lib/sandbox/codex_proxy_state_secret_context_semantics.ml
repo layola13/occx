@@ -81,17 +81,23 @@ let ends_with ~suffix s =
   String.length s >= String.length suffix
   && String.sub s (String.length s - String.length suffix)
        (String.length suffix) = suffix
+(* Allocation-free window compare (see the request-policy copy):
+   substring-per-offset would amplify the charged search bound. *)
+let window_matches s sub i =
+  let m = String.length sub in
+  let rec byte j = j = m || (s.[i + j] = sub.[j] && byte (j + 1)) in
+  byte 0
 let contains_sub s sub =
   let n = String.length s and m = String.length sub in
   if m = 0 then true
   else
-    let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in
+    let rec go i = i + m <= n && (window_matches s sub i || go (i + 1)) in
     go 0
 let find_sub_from s sub offset =
   let n = String.length s and m = String.length sub in
   let rec go i =
     if i + m > n then None
-    else if String.sub s i m = sub then Some i
+    else if window_matches s sub i then Some i
     else go (i + 1)
   in
   if m = 0 then Some (min offset n) else go (max 0 offset)
@@ -627,9 +633,10 @@ let body_substitution_headers_supported headers =
         match value with
         | None -> false
         | Some value ->
-            List.for_all
-              (fun coding -> lower (trim coding) = "identity")
-              (String.split_on_char ',' value))
+            Req.header_value_to_str_ok value
+            && List.for_all
+                 (fun coding -> lower (trim coding) = "identity")
+                 (String.split_on_char ',' value))
       (header_values headers "content-encoding")
   in
   identity_encoding
@@ -739,7 +746,8 @@ let body_secret_substitution_debug substitution =
 
 let body_secret_substitution_config_validate config =
   if
-    config.substitution_port = 0
+    config.substitution_port <= 0 || config.substitution_port > 65_535
+    || config.substitution_max_body_bytes < 0
     || config.substitution_max_body_bytes > 16 * 1024 * 1024
     || config.substitution_replacements = []
     || List.length config.substitution_replacements > 32
@@ -831,6 +839,7 @@ let body_secret_substitution_apply ops substitution req =
   let config = substitution.compiled_config in
   if
     req.sub_scheme <> Some "https"
+    || config.substitution_port <= 0 || config.substitution_port > 65_535
     || (match req.sub_port with Some p -> p | None -> 443)
        <> config.substitution_port
   then Error "body substitution requires its configured HTTPS port"
@@ -896,6 +905,7 @@ let body_secret_substitution_apply ops substitution req =
                    (* Search the original bytes only; replacements
                       cannot recursively expand other bindings. *)
                    let matches = ref [] in
+                   let match_count = ref 0 in
                    let too_many = ref false in
                    List.iteri
                      (fun index binding ->
@@ -903,21 +913,24 @@ let body_secret_substitution_apply ops substitution req =
                          binding.replacement_placeholder
                        in
                        let rec scan offset =
-                         match find_sub_from body placeholder offset with
-                         | None -> ()
-                         | Some start ->
-                             if
-                               List.length !matches
-                               >= max_substitution_occurrences
-                             then too_many := true
-                             else begin
-                               matches :=
-                                 ( start,
-                                   start + String.length placeholder,
-                                   index )
-                                 :: !matches;
-                               scan (start + 1)
-                             end
+                         if !too_many then ()
+                         else
+                           match find_sub_from body placeholder offset with
+                           | None -> ()
+                           | Some start ->
+                               if
+                                 !match_count
+                                 >= max_substitution_occurrences
+                               then too_many := true
+                               else begin
+                                 incr match_count;
+                                 matches :=
+                                   ( start,
+                                     start + String.length placeholder,
+                                     index )
+                                   :: !matches;
+                                 scan (start + 1)
+                               end
                        in
                        scan 0)
                      config.substitution_replacements;

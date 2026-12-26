@@ -8839,3 +8839,71 @@ green; selftest 555 checks, all pass (550 + 5 new round-72
 checks), interception probes 351/351 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 73: proxy authorization/substitution boundary (2026-12-26)
+
+Census at ccebf61c vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the
+authorization-path / body-budget / secret-substitution boundary
+algebra under upstream names in
+codex_proxy_authorization_substitution_boundary_semantics.ml
+(semantic name): 52 bodies -- authorization path 12, body
+budget 12, substitution headers/preserve 12, validate/compile
+8, apply 8.  52 negative/constraint probes, all pass,
+cross-checking the production copies
+(Codex_network_proxy_request_policy,
+Codex_network_policy_audit_transaction_semantics,
+Codex_proxy_state_secret_context_semantics,
+Codex_proxy_upstream_connector_semantics);
+platform_verified = false.  Upstream allowances kept exactly,
+never tightened: empty/dotted-name segments and three decoded
+dots are safe, absent transfer-encoding/content-length is
+supported, a non-data non-trailers frame is skipped,
+x-amz-checksum without the trailing dash is supported,
+max_body_bytes = 0 validates, and exactly 65,536 occurrences
+substitute.
+
+Production fail-open deviations fixed: (1) Substitution
+validate in both copies accepted any nonzero int port and any
+negative max_body_bytes; upstream port is u16 and
+max_body_bytes is usize, so port 70000 validated and apply
+matched a uri_port no URI can carry.  Port is 1..65535 and
+max_body_bytes non-negative in validate, and apply re-checks
+the port domain.  (2) is_amazon_event_stream in the audit copy
+had no HeaderValue::to_str guard and the request-policy copy
+used is_ascii, so control/DEL/obs-text bytes after the ';'
+still read as event-stream, and the state copy read an
+identity coding carrying CR as identity (its shared trim
+strips CR/LF); to_str succeeds only for visible ASCII plus
+tab/space, and all copies reject such values outright.  (3)
+The audit collect_body checked trailers before classifying
+the frame, so an error frame after trailers read the
+unexpected-frame wording; upstream maps the frame error
+first.  (4) The substitution occurrence scan measured
+List.length matches per hit (quadratic past the 65,536 cap),
+kept scanning after the cap, and find_sub_from materialized a
+substring per offset, amplifying work past the charged
+256 MiB search bound; counting is O(1), the scan stops at the
+cap, and window comparison is allocation-free in both copies.
+
+Negative interception probes expanded 351 to 367 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host):
+authorization/substitution shaped attempts -- encoded-dot
+decode, placeholder/secret-source env spellings, os.open,
+mmap, mkfifo, utime/truncate, perl/awk writers, zipfile/
+tarfile, ln -f, mv -n, makedirs into .git/.agents/.codex/.aws,
+read-only os.open -- on top of the round-49..72 three hundred
+fifty-one.  All 367 blocked in this VM under the labelled
+proc-omitted variant; environment-unavailable stays an
+explicit skip, never a pass, and platform_verified stays
+false.  ococ overlap registered only: ococ has no
+network-proxy/secret-substitution code to reuse.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox73 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r73 selftest exe
+green; selftest 560 checks, all pass (555 + 5 new round-73
+checks), interception probes 367/367 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).
