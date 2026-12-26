@@ -206,12 +206,12 @@ let read_api_key_header_from_stdin () =
       (Printf.sprintf "API key is too large to fit in the %d-byte buffer"
          api_key_buffer_size)
 
-let read_github_request_auth_from_stdin () =
+let read_github_request_auth_with read_chunk =
   let buffer_size = String.length auth_header_prefix + max_token_bytes + 2 in
   match
     read_auth_header_with ~buffer_size
       ~read_chunk:(fun max_len ->
-        match stdin_reader max_len with
+        match read_chunk max_len with
         | Ok s -> Ok s
         | Error _ ->
             Error "could not read GitHub OIDC request credential from stdin")
@@ -220,6 +220,9 @@ let read_github_request_auth_from_stdin () =
   with
   | Ok header -> Ok header
   | Error e -> Error e
+
+let read_github_request_auth_from_stdin () =
+  read_github_request_auth_with stdin_reader
 
 (* ---------- github_oidc.rs ---------- *)
 
@@ -328,13 +331,31 @@ type cached_federated = {
 type federated_state = {
   provider : string;
   service_account : string;
+  (* Auth::Federated state mutex upstream: one exchange at a
+     time, waiters share the cached credential or the renewal
+     failure instead of each retrying the token endpoints. *)
+  lock : Mutex.t;
   mutable cached : cached_federated option;
   mutable renewal_failure : (float * float) option; (* retry_at, delay *)
 }
 
+let federated_state_create ~provider ~service_account =
+  { provider; service_account; lock = Mutex.create (); cached = None;
+    renewal_failure = None }
+
 type auth =
   | Api_key of string
   | Federated of federated_state
+
+(* Debug for Auth upstream: credentials never render, in either
+   the compact or the pretty format. *)
+let auth_debug ?(pretty = false) = function
+  | Api_key _ ->
+      if pretty then "ApiKey(\n    \"[REDACTED]\",\n)"
+      else "ApiKey(\"[REDACTED]\")"
+  | Federated _ ->
+      if pretty then "Federated {\n    state: \"[REDACTED]\",\n}"
+      else "Federated { state: \"[REDACTED]\" }" 
 
 let validate_federated_upstream upstream =
   if upstream <> openai_responses_url then
@@ -463,45 +484,56 @@ let federated_exchange ~send ~subject_token state =
                        Error
                          "OpenAI workload identity returned an invalid token response")))
 
-let auth_header ~send ~subject_token = function
+let auth_header_at ~now ~send ~subject_token = function
   | Api_key value -> Ok { value; rejected = None }
   | Federated state ->
-      let now = Unix.gettimeofday () in
-      let cached_valid =
-        match state.cached with
-        | Some cached
-          when now < cached.renew_at && now < cached.expires_at
-               && (match cached.header.rejected with
-                   | Some flag -> not !flag
-                   | None -> true) ->
-            Some cached.header
-        | _ -> None
-      in
-      (match cached_valid with
-       | Some header -> Ok header
-       | None -> (
-           match state.renewal_failure with
-           | Some (retry_at, _) when now < retry_at ->
-               Error
-                 "workload identity renewal temporarily unavailable; retry later"
-           | _ ->
-               state.cached <- None;
-               (match federated_exchange ~send ~subject_token state with
-                | Ok cached ->
-                    let header = cached.header in
-                    state.cached <- Some cached;
-                    state.renewal_failure <- None;
-                    Ok header
-                | Error e ->
-                    let delay =
-                      match state.renewal_failure with
-                      | Some (_, previous) ->
-                          min (previous *. 2.0) max_renewal_backoff_seconds
-                      | None -> initial_renewal_backoff_seconds
-                    in
-                    state.renewal_failure <-
-                      Some (Unix.gettimeofday () +. delay, delay);
-                    Error e)))
+      Mutex.lock state.lock;
+      Fun.protect
+        ~finally:(fun () -> Mutex.unlock state.lock)
+        (fun () ->
+          let started = now () in
+          let cached_valid =
+            match state.cached with
+            | Some cached
+              when started < cached.renew_at
+                   && Unix.gettimeofday () < cached.expires_at
+                   && (match cached.header.rejected with
+                       | Some flag -> not !flag
+                       | None -> true) ->
+                Some cached.header
+            | _ -> None
+          in
+          match cached_valid with
+          | Some header -> Ok header
+          | None -> (
+              match state.renewal_failure with
+              | Some (retry_at, _) when started < retry_at ->
+                  Error
+                    "workload identity renewal temporarily unavailable; \
+                     retry later"
+              | _ ->
+                  state.cached <- None;
+                  (match federated_exchange ~send ~subject_token state with
+                   | Ok cached ->
+                       let header = cached.header in
+                       state.cached <- Some cached;
+                       state.renewal_failure <- None;
+                       Ok header
+                   | Error e ->
+                       let delay =
+                         match state.renewal_failure with
+                         | Some (_, previous) ->
+                             min (previous *. 2.0)
+                               max_renewal_backoff_seconds
+                         | None -> initial_renewal_backoff_seconds
+                       in
+                       (* Backoff starts when the failed exchange
+                          completes, not when it started. *)
+                       state.renewal_failure <- Some (now () +. delay, delay);
+                       Error e)))
+
+let auth_header ~send ~subject_token auth =
+  auth_header_at ~now:Unix.gettimeofday ~send ~subject_token auth
 
 let auth_redirects_allowed = function Api_key _ -> true | Federated _ -> false
 
@@ -827,12 +859,8 @@ let run_main ~send argv =
                   | Ok oidc ->
                       Ok
                         ( Federated
-                            {
-                              provider;
-                              service_account;
-                              cached = None;
-                              renewal_failure = None;
-                            },
+                            (federated_state_create ~provider
+                               ~service_account),
                           fun () -> github_subject_token ~send oidc ))
               | Error e, _, _, _ -> Error e
               | _, Error e, _, _ -> Error e

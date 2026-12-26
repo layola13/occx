@@ -1056,3 +1056,71 @@ Selftest: dune build -j 2 green; full provider selftest
 750 ok checks, all self-checks passed, including the new
 unit surface round ten registry check; no previously
 passing check flipped.
+
+## Round eleven expansion (2026-12-26, provider unit surface)
+
+Denominator unchanged 1,254. Registered 573 -> 597 (+24 new
+cases pinned in codex_provider_responses_proxy_unit_surface.ml,
+registry_count 24). Remaining unregistered: 657, same
+exclusion classes as round ten, including the 1 blocked case
+below. No cross-track sums.
+
+Cluster: responses-api-proxy remainder — auth_tests.rs (14 of
+15), github_oidc_tests.rs (8) and dump.rs tests (2);
+read_api_key (8) was registered in round two. This closes the
+responses-api-proxy crate except the blocked case. Lion
+four-class split: pure semantic 6 (debug redaction, CLI
+relations, unsafe OIDC settings, stdin credential bounds and
+read-error wording, dump shaping), mock IO 18 (injected
+transport queue driving the production federated exchange,
+forward, subject-token and dump entries, the tiny_http role
+upstream; real threads for concurrent exchange, concurrent
+renewal failure and the in-flight-401 case), blocked 1
+(shared_oidc_transport_honors_custom_ca_in_cli_blocking_
+context: subprocess CA-environment transport surface, not
+decidable at this seam; fail-closed token errors pin here),
+implementation detail 1 arm (header sensitive-bit has no occx
+header representation).
+
+First real run: all 24 probes passed, baseline 750 ok checks
+unchanged, no assertion weakened. True-difference roots found
+and fixed in production before the run (fail-open first:
+credential scope):
+
+- R36 federated exchange was not serialized: auth_header had
+  no lock, so concurrent callers could each run an exchange
+  and each retry a failing renewal instead of sharing the
+  cached credential or the backoff. federated_state now
+  carries the Auth mutex (federated_state_create); the whole
+  cache-check/exchange/backoff sequence runs under it, while
+  invalidation stays a per-issuance flag so a 401 forwards
+  before an in-flight renewal finishes.
+- R37 debug/clock/stdin seams missing: Auth had no redacted
+  debug rendering, renewal backoff could not be pinned
+  against an injected clock (upstream header(clock)), and the
+  GitHub stdin credential reader was stdin-only. Added
+  auth_debug (both formats redact), auth_header_at with the
+  backoff measured from exchange completion on the injected
+  clock, and read_github_request_auth_with; production
+  entries delegate unchanged.
+
+Negative probes permanent in the same checks: credentials
+never render in debug, errors or dumps, a federated
+credential never follows a redirect (302 on exchange or
+subject fetch) or replays after 401, 403 keeps the token,
+expired/oversized/unsupported exchanges are never cached or
+echoed, invalid subjects reject before any exchange, a late
+rejection never invalidates a newer credential, concurrent
+renewal failure produces one 503 and shared backoff
+(1/2/4/8/16/30 cap, reset after success), and unsafe OIDC
+URLs reject without echoing input. Wiring: every probe drives
+production entries (auth_header{,_at}, forward_request,
+github_subject_token, github_oidc_request_url_with_audience,
+read_github_request_auth_with, parse_args, run_main,
+dump_request/dump_response via forward), not local models.
+Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+751 ok checks, all self-checks passed, including the new
+unit surface round eleven registry check; no previously
+passing check flipped.

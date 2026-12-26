@@ -65,8 +65,7 @@ let exchange_body ?(access = "\"tok.en-1_~+/=\"") ?(ttype = "\"bearer\"")
     access ttype issued expires_in expires_at extra
 
 let state () : RP.federated_state =
-  { RP.provider = "prov"; service_account = "sa"; cached = None;
-    renewal_failure = None }
+  RP.federated_state_create ~provider:"prov" ~service_account:"sa" 
 
 let exchange ?status ?(subject = Ok "subject.jwt") body =
   match
