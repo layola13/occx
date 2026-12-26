@@ -11229,3 +11229,95 @@ codex_protocol_selfcheck.exe; full protocol selfcheck:
 gate; first pre-fix run 3,451 ok / 17 FAIL, exactly the
 deviations above, runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Round 80 (app-server thread/turn wire negative probes;
+primary occurrence already 0, unchanged): 26 new
+adversarial probes in the new sibling file
+codex_app_server_thread_turn_negative_probes.ml over the
+v2 thread/turn wire codecs (protocol/v2 thread.rs
+ThreadStart/ForkResponse + ThreadSettingsUpdateParams /
+turn.rs TurnEnvironmentParams + CyberAccessProgram /
+model.rs ModelAccessPrograms + DaybreakAvailability and
+core openai_models/access_programs.rs / realtime.rs
+ThreadRealtimeAppendText/StartParams + ThreadRealtimeItem
+/ item.rs ToolRequestUserInputParams / feedback.rs
+FeedbackSaveParams/Response, plus ThreadSortKey and the
+thread/turn start wrappers), each triggered valid and
+adversarial through the main decode path of each codec,
+plus the thread_turn_gate sub-path re-exported from the
+binary protocol entry; wiring registry 17 points, every
+registered point has a caller. Rounds 75-79 closed the
+envelope, v2 payload, app-server wire, exec/policy/MCP
+wire and item/plugin wire, but these round-17 decoders
+were only exercised by positive surface semantics, so a
+forged wire was honoured. First run: 3,476 ok / 20 FAIL
+(19 probes + the binary-entry gate; 3 controls and 4
+already-strict adversarial probes passed), all real
+deviations verified against upstream protocol/v2 and core
+access_programs.rs: normalize_specs is type-blind, so
+required/optional String, bool, Vec<String> and i64/u64
+fields kept wrong types verbatim across lifecycle
+responses (model:7, disabledPluginIds:[7]), settings
+update, turn environments, realtime append/start
+(clientManagedHandoffs:"yes"), realtime items
+(observedAtMs:"now"), tool-request params
+(isBlocking:"yes", autoResolutionMs:-1) and feedback
+(tags:{a:7}); approvalPolicy (incl. the core-only
+on-failure alias and granular field shapes),
+approvalsReviewer, sandbox (incl. legacy restricted
+access), activePermissionProfile, collaborationMode,
+summary/personality/handoff-mode/version/transport,
+frame/presentation/outcome/mode/reason enums were never
+validated; a non-string core daybreak_availability read
+as Default although serde other absorbs only unknown
+strings, core cyber dropped non-string elements and read
+duplicate cyber first-spelling-won; BTreeMap tags and
+channel prefixes kept duplicate keys verbatim; and legacy
+spellings were not normalized (isBlocking null stayed
+null instead of true, guardian_subagent and
+multiAgentMode "none" kept alias spellings, collaboration
+mode aliases and absent Settings options were carried
+verbatim, and a custom multiAgentMode object was rejected
+by the string-default spec although upstream accepts it).
+All now strict serde-form semantics in
+codex_app_server_v2_thread_turn_codecs.ml: scalar/vec/
+i64/u64/u32 shape validators, approval/sandbox (reusing
+the round-78 sandbox decoder)/profile/collaboration/
+transport/presentation/frame validators with duplicate
+checks on hand-written inner structs, core access
+duplicate and element-type rejection, BTreeMap last-wins
+sorted dedupe for tags and channel prefixes, and alias
+normalization (guardian_subagent, multiAgentMode none,
+collaboration mode aliases, isBlocking null). Controls
+pin upstream defaults and degradations: no
+deny_unknown_fields on these structs (unknown and
+duplicate-unknown fields ignored, variant-foreign fields
+dropped), Option fields absent or null are None, double
+options distinguish omitted/null/value, serde defaults
+fill, unknown daybreak strings read as Default and
+unknown core cyber programs are dropped, malformed
+instruction source paths are omitted by the projection,
+and reasoningEffort is a custom string. Registered
+divergences, not probed as upstream-accept: thread/turn
+start inner fields beyond environments/multiAgentMode/
+cyberAccessProgram are carried verbatim by the delegated
+v2 specs, Thread/Turn rows inside lifecycle responses
+and turns pages are carried verbatim beyond their spec
+shapes, and sandbox/approval values are validated but
+kept in their wire spelling rather than re-rendered.
+Fail-open cluster closed: forged approval/sandbox/profile
+provenance, duplicate core cyber wires and unvalidated
+thread/turn scalar shapes on the main decode path. ococ
+overlap registered only; nothing reused.
+
+Selftest round 80: TMPDIR=~/workspace/.tmp-cache/protocol80
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol80/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,496 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,468 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,476 ok / 20 FAIL, exactly the
+deviations above, runs CPU-starved by concurrent tracks
+and a runtime restart that dropped the OCaml toolchain
+layer after the post-fix build). Remaining primary body
+occurrences 0 (unchanged).

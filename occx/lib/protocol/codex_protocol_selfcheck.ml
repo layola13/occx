@@ -3930,6 +3930,55 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("thread turn negative probe: " ^ name) ok)
+    Codex_protocol.Codex_app_server_thread_turn_negative_probes.checks;
+  check "thread turn negative probe count"
+    (Codex_protocol.Codex_app_server_thread_turn_negative_probes
+     .check_count
+     = 26);
+  check "binary entry thread turn gate intercepts forged sandbox"
+    (match
+       Entry.thread_turn_gate_entry
+         (J.Object
+            [
+              ( "thread",
+                J.Object
+                  [
+                    ("id", J.String "thread-id");
+                    ("sessionId", J.String "thread-id");
+                    ("preview", J.String "");
+                    ("ephemeral", J.Bool false);
+                    ("modelProvider", J.String "openai");
+                    ("createdAt", J.Number "1");
+                    ("updatedAt", J.Number "1");
+                    ( "status",
+                      J.Object [ ("type", J.String "idle") ] );
+                    ("cwd", J.String "/tmp");
+                    ("cliVersion", J.String "0.0.0");
+                    ("source", J.String "exec");
+                    ("turns", J.Array []);
+                  ] );
+              ("model", J.String "gpt-5");
+              ("modelProvider", J.String "openai");
+              ("serviceTier", J.Null);
+              ("cwd", J.String "/tmp");
+              ("approvalPolicy", J.String "on-request");
+              ("approvalsReviewer", J.String "user");
+              ( "sandbox",
+                J.Object
+                  [
+                    ("type", J.String "readOnly");
+                    ( "access",
+                      J.Object
+                        [ ("type", J.String "restricted") ] );
+                  ] );
+              ("reasoningEffort", J.Null);
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry

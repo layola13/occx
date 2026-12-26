@@ -2182,3 +2182,7 @@ let exec_policy_mcp_gate_entry =
 (* App-server item/plugin wire constraint gate (round 79 wiring). *)
 let item_plugin_gate_entry =
   Codex_app_server_item_plugin_negative_probes.item_plugin_gate
+
+(* App-server thread/turn wire constraint gate (round 80 wiring). *)
+let thread_turn_gate_entry =
+  Codex_app_server_thread_turn_negative_probes.thread_turn_gate
