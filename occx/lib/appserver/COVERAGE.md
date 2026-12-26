@@ -8351,3 +8351,53 @@ one unrelated sigterm check flaked once and passed on rerun);
   rootEvidence, prepareApprovedPlan order); full appserver
   selftest 1585 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver79).
+
+## Deepening round 81 (appserver round80 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+...+81): re-scan
+  each arm on a native windows/macOS host, convert only
+  then.
+- Production wiring layer in
+  `codex_appserver_thread_lifecycle_list_settings_production_wiring_semantics.ml`:
+  the thread lifecycle/list/read/settings arms answered
+  fail-open at decode.  Fixed in codex_processors.ml:
+  thread/fork defaulted bools and optional overrides strict
+  (prediction/attach/ephemeral guards no longer bypassable
+  by mistyping, unknown sandbox/reviewer/approval variants
+  and non-string runtimeWorkspaceRoots reject);
+  archive/unarchive/delete/unsubscribe/elicitation required
+  threadId, delete savedSideChatIds strict with no deletion
+  on rejection; metadata/update projectId/daybreak/gitInfo
+  strict; section/move sectionId required-but-nullable;
+  settings/update strict fields and enum/tagged shapes;
+  thread/list strict filters with double-option
+  sectionId/projectId null selecting unsectioned/unassigned
+  only; thread/read includeTurns strict; readState/update
+  requires operation and expectedRevision; turns/items list
+  and memoryMode/set strict.  Live fork inheritance, list
+  store scans and read-state persistence stay behind these
+  decisions.  ococ overlap (no app-server thread surface)
+  registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 12 new deepening81 checks incl. production and
+  negative probes (blocked registry, lifecycle decode,
+  fork guards, archive/delete no side effect, metadata/
+  section-move, settings/update, list filters + null
+  selectors, read/readState, turns/items list, memoryMode);
+  full appserver selftest 1597 checks, 0 failures
+  (dune -j 2, TMPDIR under ~/workspace/.tmp-cache/appserver81).

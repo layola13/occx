@@ -34548,6 +34548,245 @@ for line in sys.stdin:
       && any80 "thread not found" plan_unknown_thread_first
       && not (any80 "must be absolute" plan_unknown_thread_first)));
 
+
+  (* deepening round 81 (dispatch round 80): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); thread
+     lifecycle/list/read/settings/metadata/section/memory/
+     read-state/turns/items production arms wired fail-closed
+     with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_thread_lifecycle_list_settings_production_wiring_semantics
+   in
+   let contains81 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any81 needle lines = List.exists (contains81 needle) lines in
+   check "deepening81 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 7);
+   check "negative probe lifecycle decode drops nothing"
+     ((match
+         M.fork_of_params
+           (J.Object
+              [ ("threadId", J.String "t"); ("ephemeral", J.String "yes") ])
+       with
+       | Error _ -> true
+       | Ok () -> false)
+      && (match
+            M.list_of_params (J.Object [ ("limit", J.Number "-1") ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && M.list_of_params (J.Object [ ("sectionId", J.Null) ])
+         = Ok (Some None, None)
+      && (match
+            M.section_move_of_params
+              (J.Object [ ("threadId", J.String "t") ])
+          with
+          | Error _ -> true
+          | Ok () -> false)
+      && (match
+            M.read_state_update_of_params
+              (J.Object
+                 [
+                   ("threadId", J.String "t");
+                   ( "operation",
+                     J.Object [ ("type", J.String "read") ] );
+                 ])
+          with
+          | Error _ -> true
+          | Ok () -> false));
+   let home81 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest81-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home81 0o755 with Unix.Unix_error _ -> ());
+   let session81 =
+     S.create_session { S.default_config with codex_home = home81 }
+   in
+   ignore
+     (feed session81
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest81","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session81 {|{"method":"initialized"}|});
+   let rpc81 id method_ params =
+     feed session81
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let started81 = rpc81 2 "thread/start" {|{"cwd":"/tmp"}|} in
+   let tid81 =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started81
+     |> Option.value ~default:""
+   in
+   let fork_bad_bool =
+     rpc81 3 "thread/fork"
+       (Printf.sprintf {|{"threadId":"%s","ephemeral":"yes"}|} tid81)
+   in
+   let fork_bad_sandbox =
+     rpc81 4 "thread/fork"
+       (Printf.sprintf {|{"threadId":"%s","sandbox":"bogus81"}|} tid81)
+   in
+   let fork_bad_roots =
+     rpc81 5 "thread/fork"
+       (Printf.sprintf
+          {|{"threadId":"%s","runtimeWorkspaceRoots":["/tmp",42]}|} tid81)
+   in
+   let fork_bad_approval =
+     rpc81 6 "thread/fork"
+       (Printf.sprintf {|{"threadId":"%s","approvalPolicy":"bogus81"}|}
+          tid81)
+   in
+   check "negative probe thread/fork strict decode before guards"
+     (any81 "expected a boolean" fork_bad_bool
+      && any81 "unknown variant `bogus81`" fork_bad_sandbox
+      && any81 "expected a string" fork_bad_roots
+      && any81 "unknown variant `bogus81`" fork_bad_approval);
+   let archive_bad_id = rpc81 7 "thread/archive" {|{"threadId":42}|} in
+   let delete_bad_ids =
+     rpc81 8 "thread/delete"
+       (Printf.sprintf {|{"threadId":"%s","savedSideChatIds":[42]}|}
+          tid81)
+   in
+   let read_after_delete =
+     rpc81 9 "thread/read" (Printf.sprintf {|{"threadId":"%s"}|} tid81)
+   in
+   check "negative probe archive/delete strict decode, no side effect"
+     (any81 "expected a string" archive_bad_id
+      && any81 "expected a string" delete_bad_ids
+      && any81 tid81 read_after_delete);
+   let metadata_bad_git =
+     rpc81 10 "thread/metadata/update"
+       (Printf.sprintf {|{"threadId":"%s","gitInfo":{"sha":42}}|} tid81)
+   in
+   let metadata_bad_daybreak =
+     rpc81 11 "thread/metadata/update"
+       (Printf.sprintf {|{"threadId":"%s","daybreakEnabled":"yes"}|}
+          tid81)
+   in
+   let section_missing =
+     rpc81 12 "thread/section/move"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid81)
+   in
+   check "negative probe metadata/section-move strict decode"
+     (any81 "expected a string" metadata_bad_git
+      && any81 "expected a boolean" metadata_bad_daybreak
+      && any81 "missing field `sectionId`" section_missing);
+   let settings_bad_model =
+     rpc81 13 "thread/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","model":42}|} tid81)
+   in
+   let settings_bad_summary =
+     rpc81 14 "thread/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","summary":"bogus81"}|} tid81)
+   in
+   let settings_bad_sandbox =
+     rpc81 15 "thread/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","sandboxPolicy":{"type":"bogus81"}}|} tid81)
+   in
+   let settings_bad_plugins =
+     rpc81 16 "thread/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","disabledPluginIds":[42]}|}
+          tid81)
+   in
+   check "negative probe thread/settings/update strict decode"
+     (any81 "expected a string" settings_bad_model
+      && any81 "unknown variant `bogus81`" settings_bad_summary
+      && any81 "unknown variant `bogus81`" settings_bad_sandbox
+      && any81 "expected a string" settings_bad_plugins);
+   let list_bad_limit = rpc81 17 "thread/list" {|{"limit":-1}|} in
+   let list_bad_sort = rpc81 18 "thread/list" {|{"sortKey":"bogus81"}|} in
+   let list_bad_kinds =
+     rpc81 19 "thread/list" {|{"sourceKinds":["bogus81"]}|}
+   in
+   let list_bad_archived =
+     rpc81 20 "thread/list" {|{"archived":"yes"}|}
+   in
+   let list_unsectioned = rpc81 21 "thread/list" {|{"sectionId":null}|} in
+   let list_wrong_project =
+     rpc81 22 "thread/list" {|{"projectId":"nope81"}|}
+   in
+   check "negative probe thread/list strict decode + null selectors"
+     (any81 "expected u32" list_bad_limit
+      && any81 "unknown variant `bogus81`" list_bad_sort
+      && any81 "unknown variant `bogus81`" list_bad_kinds
+      && any81 "expected a boolean" list_bad_archived
+      && any81 tid81 list_unsectioned
+      && not (any81 tid81 list_wrong_project));
+   let read_bad_bool =
+     rpc81 23 "thread/read"
+       (Printf.sprintf {|{"threadId":"%s","includeTurns":"yes"}|} tid81)
+   in
+   let read_state_no_revision =
+     rpc81 24 "thread/readState/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","operation":{"type":"unread"}}|} tid81)
+   in
+   let read_state_bad_op =
+     rpc81 25 "thread/readState/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","operation":{"type":"bogus81"},"expectedRevision":"r"}|}
+          tid81)
+   in
+   check "negative probe thread/read + readState strict decode"
+     (any81 "expected a boolean" read_bad_bool
+      && any81 "missing field `expectedRevision`" read_state_no_revision
+      && any81 "unknown variant `bogus81`" read_state_bad_op);
+   let turns_bad_view =
+     rpc81 26 "thread/turns/list"
+       (Printf.sprintf {|{"threadId":"%s","itemsView":"bogus81"}|} tid81)
+   in
+   let items_bad_cursor =
+     rpc81 27 "thread/items/list"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"t","cursor":{"type":"item"}}|}
+          tid81)
+   in
+   let items_bad_defer =
+     rpc81 28 "thread/items/list"
+       (Printf.sprintf
+          {|{"threadId":"%s","deferOutput":{"commandExecution":"yes"}}|}
+          tid81)
+   in
+   let memory_bad_mode =
+     rpc81 29 "thread/memoryMode/set"
+       (Printf.sprintf {|{"threadId":"%s","mode":"bogus81"}|} tid81)
+   in
+   let memory_no_mode =
+     rpc81 30 "thread/memoryMode/set"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid81)
+   in
+   check "negative probe turns/list strict decode"
+     (any81 "unknown variant `bogus81`" turns_bad_view);
+   check "negative probe items/list cursor strict decode"
+     (any81 "untagged enum ThreadItemsListCursor" items_bad_cursor);
+   check "negative probe items/list deferOutput strict decode"
+     (any81 "expected a boolean" items_bad_defer);
+   check "negative probe memoryMode strict decode"
+     (any81 "unknown variant `bogus81`" memory_bad_mode
+      && any81 "missing field `mode`" memory_no_mode));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

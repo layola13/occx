@@ -48,6 +48,8 @@ module Command_process_wiring =
   Codex_appserver_command_process_production_wiring_semantics
 module Queue_goal_wiring =
   Codex_appserver_thread_queue_goal_mcp_production_wiring_semantics
+module Lifecycle_wiring =
+  Codex_appserver_thread_lifecycle_list_settings_production_wiring_semantics
 
 
 type command_session = {
@@ -3053,6 +3055,36 @@ let stub id wire =
 
 let dispatch ctx id wire raw_params =
   let params = params_obj raw_params in
+  (* strict decode first (deepening81) for the thread
+     lifecycle/list/read/settings arms whose bodies read
+     fields loosely; decode rejects before guards, loads,
+     filters and side effects *)
+  let lifecycle_decode =
+    match wire with
+    | "thread/fork" -> Lifecycle_wiring.fork_of_params params
+    | "thread/archive" | "thread/unarchive" | "thread/unsubscribe"
+    | "thread/increment_elicitation" | "thread/decrement_elicitation"
+    | "thread/memory/read" ->
+        Lifecycle_wiring.thread_id_only_of_params params
+    | "thread/delete" -> Lifecycle_wiring.delete_of_params params
+    | "thread/metadata/update" ->
+        Lifecycle_wiring.metadata_update_of_params params
+    | "thread/section/move" ->
+        Lifecycle_wiring.section_move_of_params params
+    | "thread/settings/update" ->
+        Lifecycle_wiring.settings_update_of_params params
+    | "thread/read" -> Lifecycle_wiring.read_of_params params
+    | "thread/readState/update" ->
+        Lifecycle_wiring.read_state_update_of_params params
+    | "thread/turns/list" -> Lifecycle_wiring.turns_list_of_params params
+    | "thread/items/list" -> Lifecycle_wiring.items_list_of_params params
+    | "thread/memoryMode/set" ->
+        Lifecycle_wiring.memory_mode_set_of_params params
+    | _ -> Ok ()
+  in
+  match lifecycle_decode with
+  | Error message -> invalid id message
+  | Ok () -> (
   match wire with
   (* --- thread lifecycle (thread_processor/thread_lifecycle) --- *)
   | "thread/fork" ->
@@ -5117,7 +5149,14 @@ let dispatch ctx id wire raw_params =
                     thread.Store.cwd <- cwd;
                     empty id
                   end))
-  | "thread/list" ->
+  | "thread/list" -> (
+      (* strict decode first (deepening81): wrong-typed filters
+         reject instead of widening the listing; the
+         double-option sectionId/projectId null selects
+         unsectioned/unassigned only *)
+      match Lifecycle_wiring.list_of_params params with
+      | Error message -> invalid id message
+      | Ok (section_selector, project_selector) ->
       (* thread_list_response_inner: stored threads only (a
          fresh thread has no rollout until its first turn;
          ephemeral threads are never stored), then the
@@ -5207,7 +5246,8 @@ let dispatch ctx id wire raw_params =
                && (archived
                   || str_field params "parentThreadId" <> None
                   || str_field params "ancestorThreadId" <> None
-                  || str_field params "sectionId" <> None
+                  || section_selector <> None
+                  || project_selector <> None
                   || thread.Store.preview <> ""))
         |> List.filter (fun thread ->
                match string_list "modelProviders" with
@@ -5290,10 +5330,17 @@ let dispatch ctx id wire raw_params =
                    in
                    is_descendant thread 0)
         |> List.filter (fun (thread : Store.thread) ->
-               match str_field params "sectionId" with
+               match section_selector with
                | None -> true
-               | Some section ->
+               | Some None -> thread.Store.section_id = None
+               | Some (Some section) ->
                    thread.Store.section_id = Some section)
+        |> List.filter (fun (thread : Store.thread) ->
+               match project_selector with
+               | None -> true
+               | Some None -> thread.Store.project_id = None
+               | Some (Some project) ->
+                   thread.Store.project_id = Some project)
       in
       let sort_key =
         Option.value (str_field params "sortKey") ~default:"created_at"
@@ -5449,7 +5496,7 @@ let dispatch ctx id wire raw_params =
                     threads) );
              ("nextCursor", J.opt_string next);
              ("backwardsCursor", backwards_cursor);
-           ])
+           ]))
   | "thread/loaded/list" -> (
       (* thread_loaded_list (deepening73): sorted loaded ids,
          exclusive cursor pagination, nextCursor is the last
@@ -8925,7 +8972,7 @@ let dispatch ctx id wire raw_params =
             notifications
           @ [ respond_error id error ]
       | None -> stub id wire)
-  | _ -> stub id wire
+  | _ -> stub id wire)
 
 (* Implemented = has a real arm above (not the stub fallback).
    Kept in sync by selftest: every client wire is either here,

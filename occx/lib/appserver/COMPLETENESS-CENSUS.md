@@ -1699,3 +1699,41 @@ unchanged 3,405 consistent / 14 blocked (0 conversions, 0
 real differences).  Live account/plugin/mcp-oauth backends,
 guardian execution and native windows/macOS arms stay
 behind these decisions.
+Deepening round 81 (blocked-arm re-audit + thread lifecycle /
+list / read / settings / metadata / section-move / memory /
+read-state / turns-list / items-list production wiring;
+appserver round80 dispatch): re-audited the 14 blocked
+entries per arm against upstream cfg provenance; all stay
+blocked (13 windows / 1 macOS), none fake-converted, rescan
+criteria unchanged in the verdict registry (basis
+deepening66+...+81).  Next wiring layer: the thread
+lifecycle/list/read/settings arms in
+`codex_appserver_thread_lifecycle_list_settings_production_wiring_semantics.ml`
+-- fork defaulted bools (ephemeral/prediction/attach/
+excludeTurns/deferGoalContinuation) and optional overrides
+strict so guards cannot be bypassed by mistyping, unknown
+sandbox/reviewer/approval variants and non-string
+runtimeWorkspaceRoots rejecting; archive/unarchive/delete/
+unsubscribe/elicitation required threadId with delete
+savedSideChatIds strict; metadata/update projectId/
+daybreak/gitInfo double-option fields strict; section/move
+sectionId required-but-nullable; settings/update strict
+model/cwd/permissions/effort/serviceTier, summary/
+personality/reviewer enums, disabledPluginIds,
+environments, sandboxPolicy/approvalPolicy/
+collaborationMode/multiAgentMode shapes; list strict
+filters (defaulted bools, u32 limit, id/provider/originator
+arrays, sort/source enums, archived, cwd) with the
+double-option sectionId/projectId null now selecting
+unsectioned/unassigned only instead of every thread; read
+includeTurns defaulted-bool; readState/update required
+operation + expectedRevision; turns/items list strict
+deferImages/cursor/limit/sortDirection/itemsView/
+deferOutput; memoryMode/set required enabled|disabled mode.
+Wired fail-closed in codex_processors.ml with resident
+negative probes.  Generic-note modules stay 0, all 300
+inventory modules stay Partial, census verdicts unchanged
+3,405 consistent / 14 blocked (0 conversions, 0 real
+differences).  Live fork inheritance, list store scans,
+read-state persistence and native windows/macOS arms stay
+behind these decisions.
