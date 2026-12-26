@@ -2263,3 +2263,17 @@ indirect-prefix, code-mode catalog or execpolicy amend
 surface to reuse); registered only.  Selftest
 2135 -> 2203/2203 (one transient pty/watch failure under
 multi-track load, green on rerun; no regression).
+
+Addendum (same round, dynamic_tool error surface):
+parse_dynamic_tool_result added in codex_mcp_tools so the
+upstream Result error channel is representable (singleton
+null input schema rejects, matching
+parse_tool_input_schema_rejects_singleton_null_type);
+the prior parse_dynamic_tool wrapper keeps its signature
+for existing callers and still falls back inside
+parse_external_tool_input_schema, registered here rather
+than fake-converted.  Catalog override warning log side
+effect (tracing::warn on invalid catalog parameters) is
+not represented; the fallback state semantics are pinned.
+Selftest 2204/2204 (one transient watch failure under
+multi-track load, green on rerun).

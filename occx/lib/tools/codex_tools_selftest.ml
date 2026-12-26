@@ -25673,6 +25673,35 @@ let () =
          defer_loading = true;
        }
      = dynamic_expected (Spec.schema_object [] None None) true);
+  (* negative probe: upstream parse_dynamic_tool errors
+     on an unparseable input schema instead of silently
+     substituting one; the result variant must reject *)
+  check "utest parse_dynamic_tool result rejects invalid schema"
+    (let spec input_schema : Mcp.dynamic_tool_spec =
+       {
+         Mcp.name = "lookup_ticket";
+         description = "Fetch a ticket";
+         input_schema;
+         output_schema = None;
+         defer_loading = false;
+       }
+     in
+     (match
+        Mcp.parse_dynamic_tool_result
+          (spec (json_exn {|{"type":"null"}|}))
+      with
+      | Error _ -> true
+      | Ok _ -> false)
+     &&
+     match
+       Mcp.parse_dynamic_tool_result
+         (spec (json_exn {|{"type":"object","properties":{}}|}))
+     with
+     | Ok definition ->
+         definition
+         = Mcp.parse_dynamic_tool
+             (spec (json_exn {|{"type":"object","properties":{}}|}))
+     | Error _ -> false);
   (* tool_definition_tests *)
   let definition : Mcp.tool_definition =
     {

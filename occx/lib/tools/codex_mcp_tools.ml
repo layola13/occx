@@ -453,6 +453,34 @@ type dynamic_tool_spec = {
   defer_loading : bool;
 }
 
+(* Upstream parse_dynamic_tool returns
+   Result<ToolDefinition, serde_json::Error>: an input
+   schema that fails to parse is an error, never a
+   silently substituted schema.  The result variant is
+   the faithful surface; the wrapper below keeps the
+   prior signature for existing callers. *)
+let parse_dynamic_tool_result (tool : dynamic_tool_spec) :
+    (tool_definition, string) result =
+  let ({ name; description; input_schema = raw_input_schema; _ } : dynamic_tool_spec) = tool in
+  match
+    Codex_json_schema.parse_external_tool_input_schema_result
+      raw_input_schema
+  with
+  | Error e -> Error e
+  | Ok (input_schema, _hints) ->
+      Ok
+        {
+          name;
+          description;
+          input_schema;
+          output_schema =
+            (match tool.output_schema with
+             | Some schema ->
+                 Some (mcp_call_tool_result_output_schema schema)
+             | None -> None);
+          defer_loading = tool.defer_loading;
+        }
+
 let parse_dynamic_tool (tool : dynamic_tool_spec) : tool_definition =
   let ({ name; description; input_schema = raw_input_schema; _ } : dynamic_tool_spec) = tool in
   {
