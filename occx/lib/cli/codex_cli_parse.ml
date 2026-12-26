@@ -209,6 +209,8 @@ module Live_test_helper_keyword_surface =
   Codex_cli_live_test_helper_keyword_surface
 module Live_test_helper_glyph_surface =
   Codex_cli_live_test_helper_glyph_surface
+module Live_test_helper_string_literal_surface =
+  Codex_cli_live_test_helper_string_literal_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

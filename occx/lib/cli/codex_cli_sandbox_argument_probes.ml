@@ -2177,4 +2177,125 @@ let probes () =
            "error: a value is required for '--model <MODEL>' \
             but none was supplied" );
 
+    (* round 75: lexical-form differential -- abbreviation
+       and case suggestions, short/long equals and attached
+       forms, bool equals-value rejection, help/version
+       precedence, exec alias and prompt-shaped subcommand
+       words, duplicate singleton wording, hyphen-led
+       values, empty equals values and missing-value
+       wording before --help; oracle-probed against
+       0.164.0-alpha.9 with --help tail (parse acceptance
+       or parse error before any execution), no
+       inference. *)
+    ( "model abbreviation suggests, uppercase tip wording",
+      is_error_with [ "--mod"; "mod1" ]
+        "error: unexpected argument '--mod' found"
+      && is_error_with [ "--mod"; "mod1" ]
+           "tip: a similar argument exists: '--model'"
+      && is_error_with [ "--MODEL"; "mod1" ]
+           "tip: to pass '--MODEL' as a value, use \
+            '-- --MODEL'" );
+    ( "model short equals attached and empty equals bind",
+      one [ "-m=mod1"; "hi" ] "model" = Some "mod1"
+      && one [ "-mmod2"; "hi" ] "model" = Some "mod2"
+      && one [ "--model="; "hi" ] "model" = Some ""
+      && one [ "--model=mod3"; "hi" ] "model"
+         <> one [ "--model=mod1"; "hi" ] "model" );
+    ( "bool equals value rejected exec root login mcp",
+      is_error_with [ "exec"; "--json=true" ]
+        "error: unexpected value 'true' for '--json' \
+         found; no more were expected"
+      && is_error_with [ "--search=true" ]
+           "error: unexpected value 'true' for '--search' \
+            found; no more were expected"
+      && is_error_with [ "login"; "--with-api-key=true" ]
+           "error: unexpected value 'true' for \
+            '--with-api-key' found; no more were expected"
+      && is_error_with [ "mcp"; "list"; "--json=true" ]
+           "error: unexpected value 'true' for '--json' \
+            found; no more were expected" );
+    ( "help precedence over later bogus, error before help",
+      help_contains [ "--help"; "--bogus" ] "Usage: codex"
+      && is_error_with [ "--bogus"; "--help" ]
+           "error: unexpected argument '--bogus' found"
+      && help_contains [ "-h"; "exec" ] "Usage: codex"
+      && help_contains [ "exec"; "-h"; "bogus" ]
+           "Usage: codex exec" );
+    ( "version precedence and exec version arm",
+      (match parse [ "-V"; "--bogus" ] with
+       | Version -> true
+       | _ -> false)
+      && is_error_with [ "--bogus"; "-V" ]
+           "error: unexpected argument '--bogus' found"
+      && (match parse [ "exec"; "--version" ] with
+          | Version -> true
+          | _ -> false) );
+    ( "exec alias e and prompt shaped subcommand words",
+      help_contains [ "e"; "--help" ] "Usage: codex exec"
+      && help_contains [ "e"; "resume"; "--help" ]
+           "Usage: codex exec resume"
+      && pos [ "Exec" ] "prompt" = Some "Exec"
+      && pos [ "exce" ] "prompt" = Some "exce"
+      && pos [ "exec"; "e" ] "prompt" = Some "e" );
+    ( "duplicate singleton model json cd oss output wording",
+      is_error_with [ "-m"; "mod1"; "-m"; "mod2" ]
+        "error: the argument '--model <MODEL>' cannot be \
+         used multiple times"
+      && is_error_with [ "exec"; "--json"; "--json" ]
+           "error: the argument '--json' cannot be used \
+            multiple times"
+      && is_error_with [ "-C"; "/tmp"; "-C"; "/var" ]
+           "error: the argument '--cd <DIR>' cannot be \
+            used multiple times"
+      && is_error_with [ "--oss"; "--oss" ]
+           "error: the argument '--oss' cannot be used \
+            multiple times"
+      && is_error_with
+           [ "exec"; "-o"; "a.txt"; "-o"; "b.txt" ]
+           "error: the argument '--output-last-message \
+            <FILE>' cannot be used multiple times" );
+    ( "hyphen led model value needs equals form",
+      is_error_with [ "--model"; "-foo" ]
+        "error: unexpected argument '-f' found"
+      && is_error_with [ "-m"; "-foo" ]
+           "error: unexpected argument '-f' found"
+      && one [ "--model=-foo"; "hi" ] "model"
+         = Some "-foo"
+      && is_error_with [ "--model"; "--"; "hi" ]
+           "error: a value is required for '--model \
+            <MODEL>' but none was supplied" );
+    ( "config equals forms and enable image equals bind",
+      all [ "-c=a=b"; "hi" ] "raw_overrides" = [ "a=b" ]
+      && all [ "--config=a=c"; "hi" ] "raw_overrides"
+         <> all [ "--config=a=b"; "hi" ] "raw_overrides"
+      && all [ "--enable=foo"; "--enable"; "bar"; "hi" ]
+           "enable"
+         = [ "foo"; "bar" ]
+      && all [ "--image=a.png,b.png" ] "images"
+         = [ "a.png"; "b.png" ] );
+    ( "completion case extra and features json wording",
+      is_error_with [ "completion"; "BASH" ]
+        "error: invalid value 'BASH' for '[SHELL]'"
+      && is_error_with [ "completion"; "bash"; "extra" ]
+           "error: unexpected argument 'extra' found"
+      && is_error_with [ "features"; "list"; "--json" ]
+           "error: unexpected argument '--json' found" );
+    ( "empty remote equals binds, empty color missing",
+      one [ "--remote="; "hi" ] "remote" = Some ""
+      && one [ "--remote=ws://a"; "hi" ] "remote"
+         <> one [ "--remote="; "hi" ] "remote"
+      && is_error_with [ "exec"; "--color"; "" ]
+           "error: a value is required for '--color \
+            <COLOR>' but none was supplied" );
+    ( "missing value before help wording config enable schema",
+      is_error_with [ "-c"; "--help" ]
+        "error: a value is required for '--config \
+         <key=value>' but none was supplied"
+      && is_error_with [ "--enable"; "--help" ]
+           "error: a value is required for '--enable \
+            <FEATURE>' but none was supplied"
+      && is_error_with [ "exec"; "--output-schema"; "--help" ]
+           "error: a value is required for \
+            '--output-schema <FILE>' but none was supplied" );
+
   ]

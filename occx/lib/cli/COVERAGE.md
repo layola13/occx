@@ -10508,3 +10508,124 @@ live-test surface); helper glyph data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 75: live-test helper-body string-literal spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-74 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand,
+exclamation, angle-bracket, sigil, underscore,
+self/Self, mut, path-separator, dot, comma,
+paren-group, brace-group, keyword and
+arithmetic/residual-glyph surfaces, but no round
+registered every string literal the 141 helper fns
+themselves spell in-body as one spine: round 38
+counted them outside its scalar taxonomy and round 54
+entered only the 113 escape-bearing ones by their
+escapes, while the plain/raw/byte form, seat and
+spelled length of each of the 2,011 literals were
+never entered per helper.  This round transcribes that
+surface 1:1 per helper, in body order, over all 67
+live-test .rs files (string/comment/raw-string aware,
+nested fn interior excluded from its parent and counted
+in its own row, closure bodies included, attribute
+spans and signatures excluded; fn census reconciles
+exactly 565 = 424 cases + 141 helpers, row set and
+order equal the round-20 Helper_fn set and the round-74
+rows with async agreement; extractor validated against
+known totals let 588, if 196, else 88, await 191, mut
+123, self 57, Self 10, ? 580, == 126 and the round-54
+literal census plain 1,927 + byte 63 + raw 20 +
+raw-byte 1 = 2,011, all reproduced exactly): 2,011
+entries in 128 helpers, the other 13 spelling no string
+literal in-body.  Async-led: 49 of 55 async helpers
+carry 1,457 entries against 79 of 86 sync carrying
+554.  Domains integration 1,679/87, exec 189/27,
+doctor 96/5, support 47/9; 39 files define helpers, 37
+carry entries; max 438 in daemon_startup, then 416 in
+worktree_start_and_fork -- the two scenario helpers
+hold 854 of the 2,011.  Deepened in
+codex_cli_live_test_helper_string_literal_surface
+(1,840 lines, typed kind/domain variants, wired into
+codex_cli_parse and the cli selftest goldens;
+selftest 2,599 checks, 0 failures, dune build -j 2,
+isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/cli75).  The kind is the
+literal form, the subject the next
+significant token class, the detail prev:<previous
+significant token class>, the first int the brace depth
+inside the helper body, the second int the spelled
+inner length (escape pairs as spelled, contents never
+copied).  The registered spine: Plain_string 1,927 in
+121 (prev open-paren 820, comma 566; subject
+close-paren 747, comma 530), Byte_string 63 in 7, 46
+of them in daemon_startup (prev comma 43, subject
+close-paren 47; 2 empty, widest 32), Raw_string 20 in
+15 (prev comma 13, subject comma 16; the widest helper
+literal is the 581-char raw format template in
+worktree_start_and_fork, round 33's longest, then a
+464 plain template in cloud_config new),
+Raw_byte_string exactly 1 in packaged_daemon_launch
+(prev comma, subject comma, length 26); no C string or
+raw C string in any helper body.  12 distinct subjects,
+every one punctuation (close-paren 795, comma 550,
+colon 193 json! key seats, close-bracket 155, dot 149,
+close-brace 60, open-brace 52, pipe 26, and-and 12,
+semi 10, fat-arrow 5, or-or 4; never a word, number or
+try), 15 distinct details (prev:open-paren 831,
+prev:comma 623, prev:open-bracket 196,
+prev:open-brace 111, prev:colon 97, prev:eq-eq 86
+comparison needles, prev:pipe 26, prev:eq 15,
+prev:semi 13, prev:fat-arrow 5, prev:not-eq 2,
+prev:bang 2, prev:amp 2, prev:at 1, prev:close-brace
+1).  Spelled lengths: 6 empty (4 plain, 2 byte), 861
+of 1-9 chars, 1,059 of 10-49, 63 of 50-99, 22 of 100
+or more; 97 distinct lengths.  Depth
+0/1/2/3/4/5/6/7/8 as 862/388/397/160/61/93/14/22/14.
+Kinds per helper: 13 none, 115 one form, 10 two forms,
+3 three forms, none all four.  Parameter differential
+probes added to codex_cli_sandbox_argument_probes (12
+probes), oracle-probed against 0.164.0-alpha.9
+(--help-tail parse checks, parse error before any
+execution, no inference): --mod abbreviation suggestion
+and --MODEL pass-as-value tip wording; -m=/-m attached
+and --model= empty bind and change; bool equals-value
+rejection wording for exec --json, root --search, login
+--with-api-key and mcp list --json; help precedence
+(--help before --bogus prints help, --bogus before
+--help errors, -h exec is root help, exec -h bogus is
+exec help); version precedence (-V before --bogus,
+error before -V, exec --version arm); exec alias e and
+e resume help with Exec/exce/exec-e prompt binding;
+duplicate singleton wording for --model, exec --json,
+--cd, --oss and --output-last-message; hyphen-led model
+value rejected bare (-f wording) and bound via
+--model=-foo, --model -- missing-value wording;
+-c=a=b/--config=a=b, --enable= append and
+--image=a.png,b.png comma split bind; completion BASH
+invalid-value, bash extra and features list --json
+wording; --remote= empty binds and changes, exec
+--color empty-string missing-value wording; missing
+value before --help wording for -c, --enable and exec
+--output-schema.  No true production deviation found
+this round.  Remaining untranscribed cli surface: none
+known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper string-literal data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Forms, seats and lengths only,
+no string or fixture contents.
