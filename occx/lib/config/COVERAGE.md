@@ -11368,3 +11368,75 @@ model_providers duplicate arms stay with their own pins;
 HashMap order is insertion order here as it is not
 observable upstream; schemars shapes stay with the
 schema track.
+
+## Completeness deepening round 87 (2026-12-26)
+
+Registry caliber, recounted this round: the upstream
+denominator is 637 test fns across the four config crates
+(config, cloud-config, config-schema, model-provider-info
+at 52baeae).  All 637 are registered by exact upstream fn
+name across the six unit-surface files, plus 3 extra
+semantic cases, for 640 check names (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59,
+model-provider 47); remaining unregistered 0, blocked 0.
+The 147 figure is only the upstream-file subset, not the
+config total.  Expansion this round is at assertion-arm
+level below fn granularity, in config_test (379 -> 382
+checks, three new check names).  No new file.  The
+structured feature structs live in the features crate,
+outside the 637 denominator; they are pinned here as
+config wiring surface (root [features] and
+[profiles.<name>.features] both reach decode_features),
+not counted into the registry.
+
+Cluster: FeaturesToml duplicate-field arms
+(features/src/lib.rs direct fields beside the flatten
+BTreeMap toggles, feature_configs.rs deny_unknown_fields
+structs under untagged FeatureToml, ToolRegistryConfigToml).
+Exact pins in three new checks: every one of the 16
+structured keys plus tool_registry duplicated at the
+features level reports duplicate-field at [features]
+before an ill-typed second sighting decodes and for a
+second valid sighting, with ill-typed-first and
+guardian-custom-first precedence; a network_proxy
+dangerously_allow_non_loopback_proxy escalation in a
+second sighting is duplicate-field, not silently dropped;
+flatten toggles keep BTreeMap semantics (every sighting
+decodes, ill-typed either sighting errors, valid duplicate
+decodes) and direct duplicates beat buffered flatten
+errors in either document order; duplicated fields inside
+structured structs at every depth (code_mode.enabled,
+network_proxy dangerously_allow_*, guardianv2 transcript
+and elastic-section entries, guardianv3
+shadow_variant_split, multi_agent_v2 message_board_remote,
+network_proxy credential entries) fail the struct arm
+into the untagged FeatureToml wording, while map entries
+(domains) keep every-sighting-decodes last-wins;
+tool_registry inner duplicates report duplicate-field at
+[features; tool_registry] before the second value, with
+ill-typed-first precedence; profile-scoped features pin
+the same arms through the remapped
+[profiles; p; features; ...] paths (wiring reachability).
+
+Production fixes from the deepened pins: decode_features
+checked every sighting of a duplicated direct field and
+extraction kept the first (fail-open: a second code_mode /
+network_proxy sighting was silently dropped); the
+structured struct validator accepted duplicated known
+fields at every depth for the same first-wins drop; and
+tool_registry inner duplicates were checked twice instead
+of duplicate-field.  Flatten toggles and map entries were
+already every-sighting-decodes and stay so.
+
+ococ overlap registration (registration only, no
+linking): ococ has no FeaturesToml config struct surface.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2,
+separate build dir): config_test 382, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered, 0
+blocked.  Long tail, honestly: schemars shapes stay with
+the schema track; HashMap order is insertion order here
+as it is not observable upstream.

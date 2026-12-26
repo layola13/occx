@@ -2757,14 +2757,26 @@ let decode_features root =
            | None -> false)
     | _ -> false
   and struct_ok fields entries =
-    List.for_all
-      (fun (k, v) ->
-        match
-          List.find_opt (fun (name, _, _) -> name = k) fields
-        with
-        | Some (_, kind, _) -> kind_ok kind v
-        | None -> false)
-      entries
+    (* deny_unknown_fields struct visitor (round 87): a
+       duplicated known field fails the struct decode just as
+       an unknown key does, so the untagged FeatureToml arm
+       does not match; previously every sighting was checked
+       and extraction kept the first, so a second
+       enabled / dangerously_allow_* sighting was silently
+       dropped.  Map entries below keep last-wins with every
+       sighting decoded. *)
+    let rec go seen = function
+      | [] -> true
+      | (k, v) :: rest -> (
+          match
+            List.find_opt (fun (name, _, _) -> name = k) fields
+          with
+          | Some (_, kind, _) ->
+              (not (List.mem k seen)) && kind_ok kind v
+              && go (k :: seen) rest
+          | None -> false)
+    in
+    go [] entries
     && List.for_all
          (fun (name, _, required) ->
            (not required) || List.mem_assoc name entries)
@@ -2897,7 +2909,11 @@ let decode_features root =
                         "turn_metadata_includes_tool_info";
                       ]
                     in
-                    let rec check = function
+                    (* duplicate known field is duplicate-field
+                       before its second value decodes (round
+                       87; previously checked twice, first
+                       sighting kept) *)
+                    let rec check seen = function
                       | [] -> Ok ()
                       | (name, value) :: tail ->
                           if not (List.mem name fields) then
@@ -2908,15 +2924,20 @@ let decode_features root =
                                   `error_on_tool_collisions` or \
                                   `turn_metadata_includes_tool_info`"
                                  name)
+                          else if List.mem name seen then
+                            err
+                              [ "features"; "tool_registry" ]
+                              (Printf.sprintf
+                                 "duplicate field `%s`" name)
                           else
                             match value with
-                            | T.Boolean _ -> check tail
+                            | T.Boolean _ -> check (name :: seen) tail
                             | _ ->
                                 invalid_type
                                   [ "features"; "tool_registry"; name ]
                                   value "a boolean"
                     in
-                    check entries
+                    check [] entries
                 | _ ->
                     invalid_type
                       [ "features"; "tool_registry" ]
@@ -2957,11 +2978,29 @@ let decode_features root =
          fields (tool_registry + structured keys) deserialize
          in document order first, the flattened bool toggles
          are buffered and checked after, in document order
-         among themselves (round 28) *)
+         among themselves (round 28).  A duplicated direct
+         field is duplicate-field at the features path before
+         its second value decodes (round 87; previously both
+         sightings were checked and extraction kept the
+         first); an ill-typed or custom-rejected first
+         sighting errors first.  Flattened toggles are a
+         BTreeMap: every sighting decodes, last wins. *)
       let is_direct k =
         k = "tool_registry" || List.mem_assoc k structured
       in
-      let* _ = go (List.filter (fun (k, _) -> is_direct k) fs) in
+      let rec go_direct seen = function
+        | [] -> Ok ()
+        | (k, v) :: rest ->
+            if List.mem k seen then
+              err [ "features" ]
+                (Printf.sprintf "duplicate field `%s`" k)
+            else
+              let* _ = go [ (k, v) ] in
+              go_direct (k :: seen) rest
+      in
+      let* () =
+        go_direct [] (List.filter (fun (k, _) -> is_direct k) fs)
+      in
       let* _ = go (List.filter (fun (k, _) -> not (is_direct k)) fs) in
       Ok fs
   | Some v -> invalid_type [ "features" ] v "struct FeaturesToml"

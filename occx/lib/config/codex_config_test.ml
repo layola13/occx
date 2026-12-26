@@ -28293,5 +28293,447 @@ all "inv" (fun src -> err src = gateway_err)
               "invalid type: integer `1`, expected a string" ));
 
 
+  (* round 87: FeaturesToml duplicate-field arms.  Direct
+     fields (tool_registry + the 16 structured keys) are
+     struct fields beside a #[serde(flatten)] BTreeMap of bool
+     toggles; structured values are untagged FeatureToml<T>
+     over deny_unknown_fields structs.  A duplicated direct
+     field is duplicate-field at [features] before its second
+     value decodes, a duplicated tool_registry field is
+     duplicate-field at [features; tool_registry], and a
+     duplicated field inside a structured struct (any depth)
+     fails the struct arm into the untagged wording.
+     Previously every sighting was checked and extraction
+     kept the first, so a second code_mode / network_proxy
+     dangerously_allow_* sighting was silently dropped.
+     Flatten toggles and map entries keep last-wins with
+     every sighting decoded. *)
+  check "round87 features direct duplicate fields"
+    (let tbl entries = T.Table entries in
+     let err_of entries =
+       match Ty.decode (tbl entries) with
+       | Ok _ -> None
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+     in
+     let feat entries = [ ("features", tbl entries) ] in
+     let direct =
+       [
+         "code_mode";
+         "code_mode_host";
+         "non_prefixed_mcp_tool_names";
+         "guardianv2";
+         "guardianv3";
+         "multi_agent_v2";
+         "token_budget";
+         "async_compaction";
+         "context_management";
+         "rollout_budget";
+         "current_time_reminder";
+         "send_message_to_user_async";
+         "sleep_tool";
+         "runtime_agent_instances";
+         "apps_mcp_path_override";
+         "network_proxy";
+       ]
+     in
+     (* every structured key: valid then ill-typed second is
+        duplicate-field, not the second value's error *)
+     List.for_all
+       (fun k ->
+         err_of
+           (feat [ (k, T.Boolean true); (k, T.Float 1.5) ])
+         = Some ([ "features" ], "duplicate field `" ^ k ^ "`")
+         && err_of
+              (feat [ (k, T.Boolean true); (k, T.Boolean false) ])
+            = Some ([ "features" ], "duplicate field `" ^ k ^ "`")
+         (* ill-typed first beats the duplicate *)
+         && err_of
+              (feat [ (k, T.Float 1.5); (k, T.Boolean true) ])
+            = Some
+                ( [ "features"; k ],
+                  "data did not match any variant of untagged enum \
+                   FeatureToml" ))
+       direct
+     && err_of
+          (feat
+             [
+               ("tool_registry", tbl []);
+               ("tool_registry", T.Float 1.5);
+             ])
+        = Some ([ "features" ], "duplicate field `tool_registry`")
+     && err_of
+          (feat
+             [
+               ("tool_registry", T.Float 1.5);
+               ("tool_registry", tbl []);
+             ])
+        = Some
+            ( [ "features"; "tool_registry" ],
+              "invalid type: floating point `1.5`, expected struct \
+               ToolRegistryConfigToml" )
+     (* security escalation in a second sighting is not
+        silently dropped *)
+     && err_of
+          (feat
+             [
+               ( "network_proxy",
+                 tbl [ ("enabled", T.Boolean false) ] );
+               ( "network_proxy",
+                 tbl
+                   [
+                     ( "dangerously_allow_non_loopback_proxy",
+                       T.Boolean true );
+                   ] );
+             ])
+        = Some ([ "features" ], "duplicate field `network_proxy`")
+     (* guardian custom rejection on the first sighting beats
+        the duplicate *)
+     && err_of
+          (feat
+             [
+               ( "guardianv2",
+                 tbl [ ("review_threshold", T.Float 2.0) ] );
+               ("guardianv2", T.Boolean true);
+             ])
+        = Some
+            ( [ "features"; "guardianv2" ],
+              "Guardian v2 review_threshold must be between 0.0 \
+               and 1.0" )
+     (* flatten toggles: BTreeMap, every sighting decodes *)
+     && err_of
+          (feat
+             [ ("zzz_toggle", T.Boolean true); ("zzz_toggle", T.Boolean false) ])
+        = None
+     && err_of
+          (feat [ ("zzz_toggle", T.Boolean true); ("zzz_toggle", T.Integer 1L) ])
+        = Some
+            ( [ "features"; "zzz_toggle" ],
+              "invalid type: integer `1`, expected a boolean" )
+     && err_of
+          (feat [ ("zzz_toggle", T.Integer 1L); ("zzz_toggle", T.Boolean true) ])
+        = Some
+            ( [ "features"; "zzz_toggle" ],
+              "invalid type: integer `1`, expected a boolean" )
+     (* direct duplicate beats buffered flatten errors,
+        whichever order the document interleaves them *)
+     && err_of
+          (feat
+             [
+               ("zzz_toggle", T.Integer 1L);
+               ("code_mode", T.Boolean true);
+               ("code_mode", T.Boolean false);
+             ])
+        = Some ([ "features" ], "duplicate field `code_mode`")
+     && err_of
+          (feat
+             [
+               ("code_mode", T.Boolean true);
+               ("zzz_toggle", T.Integer 1L);
+             ])
+        = Some
+            ( [ "features"; "zzz_toggle" ],
+              "invalid type: integer `1`, expected a boolean" ));
+  check "round87 features structured inner duplicate fields"
+    (let tbl entries = T.Table entries in
+     let s v = T.String v in
+     let err_of entries =
+       match Ty.decode (tbl entries) with
+       | Ok _ -> None
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+     in
+     let feat entries = [ ("features", tbl entries) ] in
+     let untagged k =
+       Some
+         ( [ "features"; k ],
+           "data did not match any variant of untagged enum \
+            FeatureToml" )
+     in
+     (* duplicated known field inside the struct arm, any
+        sighting combination, is the untagged wording *)
+     err_of
+       (feat
+          [
+            ( "code_mode",
+              tbl
+                [
+                  ("enabled", T.Boolean true);
+                  ("enabled", T.Boolean false);
+                ] );
+          ])
+     = untagged "code_mode"
+     && err_of
+          (feat
+             [
+               ( "code_mode",
+                 tbl
+                   [
+                     ("enabled", T.Boolean true);
+                     ("enabled", s "y");
+                   ] );
+             ])
+        = untagged "code_mode"
+     && err_of
+          (feat
+             [
+               ( "network_proxy",
+                 tbl
+                   [
+                     ( "dangerously_allow_non_loopback_proxy",
+                       T.Boolean false );
+                     ( "dangerously_allow_non_loopback_proxy",
+                       T.Boolean true );
+                   ] );
+             ])
+        = untagged "network_proxy"
+     (* nested structs and map-entry structs alike *)
+     && err_of
+          (feat
+             [
+               ( "guardianv2",
+                 tbl
+                   [
+                     ( "transcript",
+                       tbl
+                         [
+                           ("include_images", T.Boolean true);
+                           ("include_images", T.Boolean false);
+                         ] );
+                   ] );
+             ])
+        = untagged "guardianv2"
+     && err_of
+          (feat
+             [
+               ( "guardianv2",
+                 tbl
+                   [
+                     ( "async_elastic_sections",
+                       tbl
+                         [
+                           ( "a",
+                             tbl
+                               [
+                                 ( "min_total_section_tokens",
+                                   T.Integer 1L );
+                                 ( "min_total_section_tokens",
+                                   T.Integer 2L );
+                                 ( "max_section_entry_tokens",
+                                   T.Integer 1L );
+                               ] );
+                         ] );
+                   ] );
+             ])
+        = untagged "guardianv2"
+     && err_of
+          (feat
+             [
+               ( "guardianv3",
+                 tbl
+                   [
+                     ( "shadow_variant_split",
+                       tbl
+                         [
+                           ("dedicated_turn", T.Integer 50L);
+                           ("dedicated_turn", T.Integer 50L);
+                           ("persistent", T.Integer 50L);
+                         ] );
+                   ] );
+             ])
+        = untagged "guardianv3"
+     && err_of
+          (feat
+             [
+               ( "multi_agent_v2",
+                 tbl
+                   [
+                     ( "message_board_remote",
+                       tbl [ ("url", s "a"); ("url", s "b") ] );
+                   ] );
+             ])
+        = untagged "multi_agent_v2"
+     && err_of
+          (feat
+             [
+               ( "network_proxy",
+                 tbl
+                   [
+                     ( "credentials",
+                       tbl
+                         [
+                           ( "c",
+                             tbl
+                               [
+                                 ("header", s "a");
+                                 ("header", s "b");
+                               ] );
+                         ] );
+                   ] );
+             ])
+        = untagged "network_proxy"
+     (* map entries are not struct fields: every sighting
+        decodes, last wins *)
+     && err_of
+          (feat
+             [
+               ( "network_proxy",
+                 tbl
+                   [
+                     ( "domains",
+                       tbl
+                         [
+                           ("a.com", s "bogus");
+                           ("a.com", s "allow");
+                         ] );
+                   ] );
+             ])
+        = untagged "network_proxy"
+     && err_of
+          (feat
+             [
+               ( "network_proxy",
+                 tbl
+                   [
+                     ( "domains",
+                       tbl
+                         [
+                           ("a.com", s "deny");
+                           ("a.com", s "allow");
+                         ] );
+                   ] );
+             ])
+        = None
+     (* valid structured document still decodes *)
+     && err_of
+          (feat
+             [
+               ( "code_mode",
+                 tbl [ ("enabled", T.Boolean true) ] );
+               ("zzz_toggle", T.Boolean false);
+             ])
+        = None);
+  check "round87 features tool registry and profile wiring"
+    (let tbl entries = T.Table entries in
+     let err_of entries =
+       match Ty.decode (tbl entries) with
+       | Ok _ -> None
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+     in
+     let feat entries = [ ("features", tbl entries) ] in
+     err_of
+       (feat
+          [
+            ( "tool_registry",
+              tbl
+                [
+                  ("error_on_tool_collisions", T.Boolean true);
+                  ("error_on_tool_collisions", T.Boolean false);
+                ] );
+          ])
+     = Some
+         ( [ "features"; "tool_registry" ],
+           "duplicate field `error_on_tool_collisions`" )
+     (* duplicate beats an ill-typed second value; an
+        ill-typed first value beats the duplicate *)
+     && err_of
+          (feat
+             [
+               ( "tool_registry",
+                 tbl
+                   [
+                     ("error_on_tool_collisions", T.Boolean true);
+                     ("error_on_tool_collisions", T.String "y");
+                   ] );
+             ])
+        = Some
+            ( [ "features"; "tool_registry" ],
+              "duplicate field `error_on_tool_collisions`" )
+     && err_of
+          (feat
+             [
+               ( "tool_registry",
+                 tbl
+                   [
+                     ("error_on_tool_collisions", T.String "y");
+                     ("error_on_tool_collisions", T.Boolean true);
+                   ] );
+             ])
+        = Some
+            ( [ "features"; "tool_registry";
+                "error_on_tool_collisions" ],
+              "invalid type: string \"y\", expected a boolean" )
+     (* wiring: profile-scoped features reuse the same
+        decoder, so the duplicate arms fire there too *)
+     && err_of
+          [
+            ( "profiles",
+              tbl
+                [
+                  ( "p",
+                    tbl
+                      [
+                        ( "features",
+                          tbl
+                            [
+                              ("code_mode", T.Boolean true);
+                              ("code_mode", T.Boolean false);
+                            ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "profiles"; "p"; "features" ],
+              "duplicate field `code_mode`" )
+     && err_of
+          [
+            ( "profiles",
+              tbl
+                [
+                  ( "p",
+                    tbl
+                      [
+                        ( "features",
+                          tbl
+                            [
+                              ( "code_mode",
+                                tbl
+                                  [
+                                    ("enabled", T.Boolean true);
+                                    ("enabled", T.Boolean false);
+                                  ] );
+                            ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "profiles"; "p"; "features"; "code_mode" ],
+              "data did not match any variant of untagged enum \
+               FeatureToml" )
+     && err_of
+          [
+            ( "profiles",
+              tbl
+                [
+                  ( "p",
+                    tbl
+                      [
+                        ( "features",
+                          tbl
+                            [
+                              ( "tool_registry",
+                                tbl
+                                  [
+                                    ( "error_on_tool_collisions",
+                                      T.Boolean true );
+                                    ( "error_on_tool_collisions",
+                                      T.Boolean false );
+                                  ] );
+                            ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "profiles"; "p"; "features"; "tool_registry" ],
+              "duplicate field `error_on_tool_collisions`" ));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
