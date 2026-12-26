@@ -11580,3 +11580,74 @@ Long tail, honestly: real OS keyring / secret-service
 D-Bus and macOS keychain stay platform capture; the
 secrets manager is not yet wired into root consumers
 from this line; encrypt logN deviation above.
+
+## Unit-test transcription round 3: path crates (2026-12-26)
+
+Scope note: the 640-case registry, features series (53)
+and home/keyring/secrets series (28) stay as their own
+calibers.  This round expands to the three config-adjacent
+path crates whose bodies live in this partition:
+utils/absolute-path (35 fns incl. the #[ignore]
+removed-cwd child), utils/path-utils (18) and
+utils/home-dir (4), transcribed in
+codex_config_path_crates_unit_surface_test.ml: 57/57
+registered, 57 checks executed, 0 failures, 0 blocked.
+Lion four-class split: pure semantic (absolutize unix +
+windows root/drive-relative arms, checked/device-path/
+guard/home-expansion, WSL + native-workdir flags,
+replace/deduplicate, verbatim matching), mock IO (real
+temp-dir canonicalize, symlink chain/cycle, regular-file
+modes, executable discovery, find_codex_home, removed
+cwd), platform arms through the convention/facts model
+(windows verbatim strip, home backslash, dunce verbatim
+avoidance, macOS system aliases, windows private files),
+blocked 0.  Implementation detail: the ignored child fn
+runs its removed-cwd scenario inline.  Negative probes
+resident: "~/code" without a guard fails (guard checked
+before home expansion), nested guard drop clears instead
+of restoring the outer base, join_literal keeps "~"
+literal, NUL path is InvalidInput not missing,
+non-executable / workspace-symlinked helpers rejected,
+metadata-denied Replace never truncates.
+
+Production gaps found and fixed: (1) no AbsolutePathBuf
+guard/deserialize/canonicalize-preserving body existed
+(only lexical helpers): codex_config_absolute_path.ml now
+carries guard base/home state (overwrite on new, clear
+on drop, home save/restore), deserialize decision,
+from_absolute_path / relative_to_current_dir cwd
+consultation order, join vs join_literal, and
+canonicalize_preserving_symlinks /
+canonicalize_existing_preserving_symlinks (nested symlink
+preserves logical, top-level alias does not, missing
+falls back only in the non-existing variant).
+(2) symlink_metadata_if_exists let an embedded NUL reach
+the injected facts; std rejects it InvalidInput first,
+now gated in production.  (3) regular-file and windows
+private-file surfaces were decision shapes only:
+open_regular_file_live executes the real open/validate/
+truncate order (ReadNoFollow lstat-gated, OCaml 4.14 Unix
+has no O_NOFOLLOW constructor -- race window registered,
+not hidden), and create/open_private_file_with_ops run
+gate -> private-path -> CREATE_NEW/OPEN_EXISTING order
+so a dangling link fails creation on the link and its
+target is never created.
+
+ococ overlap registration (registration only, no
+linking): ococ has no AbsolutePathBuf guard, path-utils
+or find_codex_home surface.  Nothing verified to reuse.
+No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2,
+separate build dir): config_test 382, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56, features 53/53,
+home/keyring/secrets 28/28, path crates 57/57.
+Remaining in this series: 0 unregistered, 0 blocked.
+Long tail, honestly: dunce canonicalize Windows
+verbatim stripping, dirs::home_dir platform arms and
+Win32 private-file syscalls stay platform capture behind
+the facts model; ReadNoFollow race window above; root
+consumers do not yet call the new guard/live-open bodies
+from this line.

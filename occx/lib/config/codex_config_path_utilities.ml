@@ -206,7 +206,14 @@ let symlink_metadata_if_exists_decision = function
   | Error error -> Error error
 
 let symlink_metadata_if_exists facts path =
-  symlink_metadata_if_exists_decision (facts path)
+  (* std converts the path to a C string first: an embedded
+     NUL is InvalidInput before any filesystem access, and
+     is never collapsed to None. *)
+  if String.contains path '\000' then
+    Error
+      (io_error kind_invalid_input
+         "file name contained an unexpected NUL byte")
+  else symlink_metadata_if_exists_decision (facts path)
 
 (* ---------- WSL normalization (lib.rs + env.rs) ---------- *)
 
@@ -590,6 +597,81 @@ let open_regular_file_with_ops ops path mode =
               | Ok () -> Ok handle)
           | Regular_read | Regular_read_no_follow -> Ok handle))
 
+(* Live open_regular_file on this host.  OCaml 4.14's Unix
+   has no O_NOFOLLOW constructor, so ReadNoFollow gates on
+   an lstat of the final component before opening (a race
+   window upstream's flag does not have; registered in the
+   long tail), then validate_regular_file runs over the
+   opened handle's fstat and Replace truncates only after
+   validation, exactly as upstream. *)
+let open_regular_file_live path mode =
+  let options = regular_file_open_options mode in
+  let no_follow_gate =
+    if
+      options.open_unix_custom_flags land unix_o_nofollow <> 0
+    then
+      match Unix.lstat path with
+      | st when st.Unix.st_kind = Unix.S_LNK ->
+          Error
+            (io_error kind_invalid_input
+               "Too many levels of symbolic links")
+      | _ -> Ok ()
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+          Error (io_error kind_not_found "No such file or directory")
+      | exception Unix.Unix_error (err, _, _) ->
+          Error (io_error kind_other (Unix.error_message err))
+    else Ok ()
+  in
+  match no_follow_gate with
+  | Error error -> Error error
+  | Ok () -> (
+      let flags =
+        (if options.open_read then [ Unix.O_RDONLY ]
+         else [ Unix.O_WRONLY; Unix.O_CREAT ])
+        @ [ Unix.O_NONBLOCK ]
+      in
+      match Unix.openfile path flags 0o666 with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+          Error (io_error kind_not_found "No such file or directory")
+      | exception Unix.Unix_error (err, _, _) ->
+          Error (io_error kind_other (Unix.error_message err))
+      | fd -> (
+          let metadata =
+            match Unix.fstat fd with
+            | st ->
+                Ok
+                  { metadata_kind =
+                      (match st.Unix.st_kind with
+                       | Unix.S_REG -> File_kind_regular
+                       | Unix.S_DIR -> File_kind_directory
+                       | Unix.S_LNK -> File_kind_symlink
+                       | _ -> File_kind_other);
+                    metadata_len = st.Unix.st_size;
+                    metadata_mode = st.Unix.st_perm }
+            | exception Unix.Unix_error (err, _, _) ->
+                Error (io_error kind_other (Unix.error_message err))
+          in
+          let facts =
+            { handle_is_disk_file = true;
+              handle_metadata = metadata;
+              is_windows = false }
+          in
+          match validate_regular_file_decision facts path with
+          | Error error ->
+              Unix.close fd;
+              Error error
+          | Ok () -> (
+              match mode with
+              | Regular_replace -> (
+                  match Unix.ftruncate fd 0 with
+                  | () -> Ok fd
+                  | exception Unix.Unix_error (err, _, _) ->
+                      Unix.close fd;
+                      Error
+                        (io_error kind_other
+                           (Unix.error_message err)))
+              | Regular_read | Regular_read_no_follow -> Ok fd)))
+
 (* ---------- system_commands.rs ---------- *)
 
 (* Only OS and conventional package-manager locations are
@@ -943,6 +1025,44 @@ let tokens_have_same_user_decision left_sid right_sid =
   | Ok left, Ok right -> Ok (left = right)
   | Error error, _ -> Error error
   | _, Error error -> Error error
+
+(* create/open private file execution order over injected
+   Win32 ops: the directory-syntax gate runs before any
+   filesystem op, the private path resolves through the
+   canonical parent, then CREATE_NEW (create) or
+   OPEN_EXISTING (open) with the reparse-point flag -- a
+   dangling symlink therefore fails creation on the link
+   itself and its target is never created.  Handle
+   validation is the caller's validate_private_handle_
+   decision over the opened handle facts. *)
+type private_file_ops = {
+  private_absolute : string -> (string, io_error) result;
+  private_canonicalize_parent : string -> (string, io_error) result;
+  private_create_new :
+    private_file_open_decision -> string -> (string, io_error) result;
+  private_open_existing :
+    private_file_open_decision -> string -> (string, io_error) result;
+}
+
+let create_private_file_with_ops ops path =
+  let facts =
+    { absolute = ops.private_absolute;
+      canonicalize = ops.private_canonicalize_parent }
+  in
+  match private_file_path_decision facts path with
+  | Error error -> Error error
+  | Ok resolved ->
+      ops.private_create_new create_private_file_decision resolved
+
+let open_private_file_with_ops ops path =
+  let facts =
+    { absolute = ops.private_absolute;
+      canonicalize = ops.private_canonicalize_parent }
+  in
+  match private_file_path_decision facts path with
+  | Error error -> Error error
+  | Ok resolved ->
+      ops.private_open_existing open_private_file_decision resolved
 
 let path_utilities_remaining_long_tail =
   [ "real std::fs canonicalize/metadata/read_link, tempfile \

@@ -123,7 +123,8 @@
   codex_config_tui_auxiliary_toml
   codex_config_tui_toml
   codex_config_model_provider_toml
-  codex_config_secrets_local_store)
+  codex_config_secrets_local_store
+  codex_config_absolute_path)
  (libraries unix str))
 
 (test
@@ -175,4 +176,9 @@
 (test
  (name codex_config_home_keyring_secrets_unit_surface_test)
  (modules codex_config_home_keyring_secrets_unit_surface_test)
+ (libraries codex_config unix str))
+
+(test
+ (name codex_config_path_crates_unit_surface_test)
+ (modules codex_config_path_crates_unit_surface_test)
  (libraries codex_config unix str))
