@@ -159,99 +159,129 @@ let opt_usize lookup key =
   | Ok None -> Ok None
   | Error e -> Error e
 
-let opt_failure_policy lookup =
-  match lookup "onFailure" with
-  | None | Some Json_null -> Ok None
-  | Some (Json_string s) -> (
-      match failure_policy_of_string s with
-      | Some p -> Ok (Some p)
-      | None -> Error (Printf.sprintf "unknown variant `%s`" s))
-  | Some value -> invalid_key value "onFailure" "enum HookFailurePolicy"
+(* Round 77: HookFailurePolicy is a derive enum, so an unknown
+   spelling lists the expected variants; a duplicated onFailure
+   sighting is a duplicate-field error after the first sighting
+   decodes, instead of silently keeping the first. *)
+let opt_failure_policy entries =
+  let sightings =
+    List.filter_map
+      (fun (k, v) -> if k = "onFailure" then Some v else None)
+      entries
+  in
+  let first =
+    match sightings with
+    | [] | Json_null :: _ -> Ok None
+    | Json_string s :: _ -> (
+        match failure_policy_of_string s with
+        | Some p -> Ok (Some p)
+        | None ->
+            Error
+              (Printf.sprintf
+                 "unknown variant `%s`, expected `continue` or `block`" s))
+    | value :: _ -> invalid_key value "onFailure" "enum HookFailurePolicy"
+  in
+  match (first, sightings) with
+  | Ok _, _ :: _ :: _ -> Error "duplicate field `onFailure`"
+  | result, _ -> result
 
-let decode_handler lookup =
-  match lookup "type" with
-  | Some (Json_string "command") ->
-      let* command = req_string lookup "command" in
-      let* command_windows =
-        (* commandWindows + its command_windows alias together are
-           a serde duplicate-field error, even when one is null *)
-        if
-          lookup "commandWindows" <> None
-          && lookup "command_windows" <> None
-        then Error "duplicate field `commandWindows`"
-        else
-          match opt_string lookup "commandWindows" with
-          | Ok (Some _ as hit) -> Ok hit
-          | Ok None -> opt_string lookup "command_windows"
-          | Error e -> Error e
-      in
-      let* timeout_sec = opt_u64 lookup "timeout" in
-      let* async_ = bool_or_false lookup "async" in
-      let* status_message = opt_string lookup "statusMessage" in
-      let* on_failure = opt_failure_policy lookup in
-      let* include_workspace_roots =
-        bool_or_false lookup "includeWorkspaceRoots"
-      in
-      let* additional_context_limit =
-        opt_usize lookup "additionalContextLimit"
-      in
-      Ok
-        (Command
-           {
-             command;
-             command_windows;
-             timeout_sec;
-             async_;
-             status_message;
-             on_failure;
-             include_workspace_roots;
-             additional_context_limit;
-           })
-  | Some (Json_string "mcp_tool") ->
-      let* server = req_string lookup "server" in
-      let* tool = req_string lookup "tool" in
-      let* input =
-        match lookup "input" with
-        | None -> Ok []
-        | Some (Json_object entries) ->
+let decode_handler entries =
+  let lookup = lookup_of_json entries in
+  let tags =
+    List.filter_map (fun (k, v) -> if k = "type" then Some v else None) entries
+  in
+  match tags with
+  | _ :: _ :: _ -> Error "duplicate field `type`"
+  | _ -> (
+      match lookup "type" with
+      | Some (Json_string "command") ->
+          let* command = req_string lookup "command" in
+          let* command_windows =
+            (* commandWindows + its command_windows alias together are
+               a serde duplicate-field error, even when one is null *)
             if
-              List.for_all
-                (fun (_, v) -> json_representable_in_toml v)
-                entries
-            then Ok entries
-            else Error "MCP hook input must be representable as TOML"
-        | Some value -> invalid_key value "input" "a map"
-      in
-      let* timeout_sec = opt_u64 lookup "timeout" in
-      let* status_message = opt_string lookup "statusMessage" in
-      let* on_failure = opt_failure_policy lookup in
-      let* include_workspace_roots =
-        bool_or_false lookup "includeWorkspaceRoots"
-      in
-      let* additional_context_limit =
-        opt_usize lookup "additionalContextLimit"
-      in
-      Ok
-        (Mcp_tool
-           {
-             server;
-             tool;
-             input;
-             timeout_sec;
-             status_message;
-             on_failure;
-             include_workspace_roots;
-             additional_context_limit;
-           })
-  | Some (Json_string "prompt") -> Ok Prompt
-  | Some (Json_string "agent") -> Ok Agent
-  | Some (Json_string other) ->
-      Error (Printf.sprintf "unknown variant `%s`" other)
-  | None -> Error "missing field `type`"
-  | Some value -> invalid_key value "type" "a string"
+              lookup "commandWindows" <> None
+              && lookup "command_windows" <> None
+            then Error "duplicate field `commandWindows`"
+            else
+              match opt_string lookup "commandWindows" with
+              | Ok (Some _ as hit) -> Ok hit
+              | Ok None -> opt_string lookup "command_windows"
+              | Error e -> Error e
+          in
+          let* timeout_sec = opt_u64 lookup "timeout" in
+          let* async_ = bool_or_false lookup "async" in
+          let* status_message = opt_string lookup "statusMessage" in
+          let* on_failure = opt_failure_policy entries in
+          let* include_workspace_roots =
+            bool_or_false lookup "includeWorkspaceRoots"
+          in
+          let* additional_context_limit =
+            opt_usize lookup "additionalContextLimit"
+          in
+          Ok
+            (Command
+               {
+                 command;
+                 command_windows;
+                 timeout_sec;
+                 async_;
+                 status_message;
+                 on_failure;
+                 include_workspace_roots;
+                 additional_context_limit;
+               })
+      | Some (Json_string "mcp_tool") ->
+          let* server = req_string lookup "server" in
+          let* tool = req_string lookup "tool" in
+          let* input =
+            match lookup "input" with
+            | None -> Ok []
+            | Some (Json_object input_entries) ->
+                if
+                  List.for_all
+                    (fun (_, v) -> json_representable_in_toml v)
+                    input_entries
+                then Ok input_entries
+                else Error "MCP hook input must be representable as TOML"
+            | Some value -> invalid_key value "input" "a map"
+          in
+          let* timeout_sec = opt_u64 lookup "timeout" in
+          let* status_message = opt_string lookup "statusMessage" in
+          let* on_failure = opt_failure_policy entries in
+          let* include_workspace_roots =
+            bool_or_false lookup "includeWorkspaceRoots"
+          in
+          let* additional_context_limit =
+            opt_usize lookup "additionalContextLimit"
+          in
+          Ok
+            (Mcp_tool
+               {
+                 server;
+                 tool;
+                 input;
+                 timeout_sec;
+                 status_message;
+                 on_failure;
+                 include_workspace_roots;
+                 additional_context_limit;
+               })
+      | Some (Json_string "prompt") -> Ok Prompt
+      | Some (Json_string "agent") -> Ok Agent
+      | Some (Json_string other) ->
+          Error
+            (Printf.sprintf
+               "unknown variant `%s`, expected one of `command`, \
+                `mcp_tool`, `prompt`, `agent`"
+               other)
+      | None -> Error "missing field `type`"
+      | Some value -> invalid_key value "type" "a string")
 
-let decode_handler_toml raw = decode_handler (lookup_of_toml raw)
-let decode_handler_json entries = decode_handler (lookup_of_json entries)
+let decode_handler_toml raw =
+  decode_handler (List.map (fun (k, v) -> (k, json_of_toml v)) (entries_of raw))
+
+let decode_handler_json entries = decode_handler entries
 
 let decode_group lookup =
   let* matcher = opt_string lookup "matcher" in

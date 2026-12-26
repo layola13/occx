@@ -128,9 +128,11 @@ let decode_u16_list = function
 
 (* Derive enum: unknown variant lists the canonical spellings
    (aliases accepted by [of_string] are not listed); a
-   non-string is the enum-name wording. *)
+   non-string is the enum-name wording.  Round 77: a TOML
+   datetime deserializes as its string spelling, so it is an
+   unknown variant, not an invalid type. *)
 let decode_enum enum_name variants of_string = function
-  | T.String s -> (
+  | T.String s | T.Datetime (s, _) -> (
       match of_string s with
       | Some v -> Ok v
       | None ->

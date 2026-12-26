@@ -1299,7 +1299,8 @@ let decode_network_domain_permission = function
   | T.String ("allow" as permission)
   | T.String ("deny" as permission) ->
       Ok permission
-  | T.String variant ->
+  (* round 77: a datetime deserializes as its string spelling *)
+  | T.String variant | T.Datetime (variant, _) ->
       Error
         (Printf.sprintf
            "unknown variant `%s`, expected `allow` or `deny`" variant)

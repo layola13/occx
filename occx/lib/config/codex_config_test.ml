@@ -21373,5 +21373,472 @@ all "inv" (fun src -> err src = gateway_err)
             "unknown variant `2026-01-02`, expected `client_secret_basic` \
              or `client_secret_post`");
 
+  check "round77 hook network enums decode wording"
+    (let module M =
+       Codex_config.Codex_config_hook_network_thread_store_toml
+     in
+     let unknown variants v =
+       "unknown variant `" ^ v ^ "`, expected "
+       ^ (match variants with
+          | [ one ] -> "`" ^ one ^ "`"
+          | [ first; second ] -> "`" ^ first ^ "` or `" ^ second ^ "`"
+          | many ->
+              "one of "
+              ^ String.concat ", " (List.map (fun x -> "`" ^ x ^ "`") many))
+     in
+     let enum_arms name variants decode to_string of_string encode debug
+         debugs =
+       List.for_all2
+         (fun v d ->
+           (match decode (T.String v) with
+            | Ok decoded ->
+                to_string decoded = v && debug decoded = d
+                && encode decoded = T.String v
+                && decode (encode decoded) = Ok decoded
+            | Error _ -> false)
+           && (match of_string v with
+               | Some decoded -> to_string decoded = v
+               | None -> false))
+         variants debugs
+       && decode (T.String "bogus") = Error (unknown variants "bogus")
+       && decode (T.String "") = Error (unknown variants "")
+       && decode (T.Datetime ("2026-01-02", T.Local_date))
+          = Error (unknown variants "2026-01-02")
+       && decode (T.Integer 2L)
+          = Error ("invalid type: integer `2`, expected enum " ^ name)
+       && decode (T.Boolean true)
+          = Error ("invalid type: boolean `true`, expected enum " ^ name)
+       && decode (T.Float 1.5)
+          = Error
+              ("invalid type: floating point `1.5`, expected enum " ^ name)
+       && decode (T.Array [])
+          = Error ("invalid type: sequence, expected enum " ^ name)
+       && decode (T.Table [])
+          = Error ("invalid type: map, expected enum " ^ name)
+     in
+     enum_arms "HookFailurePolicy" [ "continue"; "block" ]
+       M.decode_hook_failure_policy M.hook_failure_policy_to_string
+       M.hook_failure_policy_of_string M.encode_hook_failure_policy
+       M.hook_failure_policy_debug [ "Continue"; "Block" ]
+     && enum_arms "NetworkDomainPermissionToml" [ "allow"; "deny" ]
+          M.decode_network_domain_permission
+          M.network_domain_permission_to_string
+          M.network_domain_permission_of_string
+          M.encode_network_domain_permission
+          M.network_domain_permission_debug [ "Allow"; "Deny" ]
+     && enum_arms "NetworkUnixSocketPermissionToml" [ "allow"; "deny" ]
+          M.decode_network_unix_socket_permission
+          M.network_unix_socket_permission_to_string
+          M.network_unix_socket_permission_of_string
+          M.encode_network_unix_socket_permission
+          M.network_unix_socket_permission_debug [ "Allow"; "Deny" ]
+     && enum_arms "NetworkMode" [ "limited"; "full" ] M.decode_network_mode
+          M.network_mode_to_string M.network_mode_of_string
+          M.encode_network_mode M.network_mode_debug [ "Limited"; "Full" ]
+     (* case / Rust-name / other-surface spellings are not aliases *)
+     && M.decode_hook_failure_policy (T.String "Block")
+        = Error "unknown variant `Block`, expected `continue` or `block`"
+     && M.decode_hook_failure_policy (T.String "deny")
+        = Error "unknown variant `deny`, expected `continue` or `block`"
+     && M.decode_network_domain_permission (T.String "Allow")
+        = Error "unknown variant `Allow`, expected `allow` or `deny`"
+     && M.decode_network_unix_socket_permission (T.String "none")
+        = Error "unknown variant `none`, expected `allow` or `deny`"
+     && M.decode_network_mode (T.String "Limited")
+        = Error "unknown variant `Limited`, expected `limited` or `full`"
+     && M.decode_network_mode (T.String "read-only")
+        = Error "unknown variant `read-only`, expected `limited` or `full`");
+
+  check "round77 hook network thread-store defaults display ord"
+    (let module M =
+       Codex_config.Codex_config_hook_network_thread_store_toml
+     in
+     M.default_hook_failure_policy = M.Continue
+     && M.encode_hook_failure_policy M.default_hook_failure_policy
+        = T.String "continue"
+     && M.default_network_mode = M.Full
+     && M.encode_network_mode M.default_network_mode = T.String "full"
+     (* Display exists only for the two permission enums *)
+     && List.map M.network_domain_permission_display
+          [ M.Domain_allow; M.Domain_deny ]
+        = [ "allow"; "deny" ]
+     && List.map M.network_unix_socket_permission_display
+          [ M.Socket_allow; M.Socket_deny ]
+        = [ "allow"; "deny" ]
+     (* derived Ord is declaration order *)
+     && M.network_domain_permission_compare M.Domain_allow M.Domain_deny < 0
+     && M.network_domain_permission_compare M.Domain_deny M.Domain_allow > 0
+     && M.network_domain_permission_compare M.Domain_allow M.Domain_allow
+        = 0
+     && M.network_unix_socket_permission_compare M.Socket_allow
+          M.Socket_deny
+        < 0
+     && M.network_unix_socket_permission_compare M.Socket_deny
+          M.Socket_allow
+        > 0
+     (* allows_method: Full everything, Limited GET/HEAD/OPTIONS *)
+     && List.for_all
+          (M.network_mode_allows_method M.Full)
+          [ "GET"; "HEAD"; "OPTIONS"; "POST"; "PUT"; "DELETE"; "get"; "" ]
+     && List.for_all
+          (M.network_mode_allows_method M.Limited)
+          [ "GET"; "HEAD"; "OPTIONS" ]
+     && List.for_all
+          (fun m -> not (M.network_mode_allows_method M.Limited m))
+          [ "POST"; "PUT"; "PATCH"; "DELETE"; "get"; "Get"; "" ]
+     (* ThreadStoreToml typed decode / encode / Debug *)
+     && M.decode_thread_store (T.Table [ ("type", T.String "local") ])
+        = Ok M.Local
+     && M.decode_thread_store
+          (T.Table
+             [
+               ("type", T.String "local");
+               ("bogus", T.Integer 1L);
+               ("id", T.Integer 1L);
+             ])
+        = Ok M.Local
+     && M.decode_thread_store
+          (T.Table
+             [ ("type", T.String "in_memory"); ("id", T.String "x") ])
+        = Ok (M.In_memory { id = "x" })
+     && M.decode_thread_store
+          (T.Table
+             [
+               ("id", T.Datetime ("2026-01-02", T.Local_date));
+               ("type", T.String "in_memory");
+               ("bogus", T.Boolean true);
+             ])
+        = Ok (M.In_memory { id = "2026-01-02" })
+     && M.encode_thread_store M.Local
+        = T.Table [ ("type", T.String "local") ]
+     && M.encode_thread_store (M.In_memory { id = "x" })
+        = T.Table
+            [ ("type", T.String "in_memory"); ("id", T.String "x") ]
+     && M.decode_thread_store (M.encode_thread_store M.Local) = Ok M.Local
+     && M.decode_thread_store
+          (M.encode_thread_store (M.In_memory { id = "y" }))
+        = Ok (M.In_memory { id = "y" })
+     && M.thread_store_debug M.Local = "Local"
+     && M.thread_store_debug (M.In_memory { id = "x" })
+        = "InMemory { id: \"x\" }"
+     && M.thread_store_tag M.Local = "local"
+     && M.thread_store_tag (M.In_memory { id = "x" }) = "in_memory"
+     (* tag errors beat buffered content errors *)
+     && M.decode_thread_store (T.Table []) = Error "missing field `type`"
+     && M.decode_thread_store (T.Table [ ("id", T.Integer 1L) ])
+        = Error "missing field `type`"
+     && M.decode_thread_store
+          (T.Table
+             [ ("type", T.String "bogus"); ("id", T.Integer 1L) ])
+        = Error "unknown variant `bogus`, expected `local` or `in_memory`"
+     && M.decode_thread_store
+          (T.Table
+             [ ("type", T.String "in-memory"); ("id", T.String "x") ])
+        = Error
+            "unknown variant `in-memory`, expected `local` or `in_memory`"
+     && M.decode_thread_store
+          (T.Table
+             [ ("type", T.Datetime ("2026-01-02", T.Local_date)) ])
+        = Error
+            "unknown variant `2026-01-02`, expected `local` or `in_memory`"
+     && M.decode_thread_store (T.Table [ ("type", T.Integer 2L) ])
+        = Error "invalid type: integer `2`, expected a string"
+     && M.decode_thread_store (T.Table [ ("type", T.Boolean true) ])
+        = Error "invalid type: boolean `true`, expected a string"
+     && M.decode_thread_store (T.Table [ ("type", T.Array []) ])
+        = Error "invalid type: sequence, expected a string"
+     (* duplicated tag / id are not first-wins *)
+     && M.decode_thread_store
+          (T.Table
+             [
+               ("type", T.String "local");
+               ("type", T.String "in_memory");
+               ("id", T.String "x");
+             ])
+        = Error "duplicate field `type`"
+     && M.decode_thread_store
+          (T.Table
+             [ ("type", T.String "bogus"); ("type", T.String "local") ])
+        = Error "duplicate field `type`"
+     && M.decode_thread_store
+          (T.Table
+             [
+               ("type", T.String "in_memory");
+               ("id", T.String "x");
+               ("id", T.String "y");
+             ])
+        = Error "duplicate field `id`"
+     && M.decode_thread_store
+          (T.Table
+             [
+               ("type", T.String "in_memory");
+               ("id", T.Integer 1L);
+               ("id", T.String "y");
+             ])
+        = Error "invalid type: integer `1`, expected a string"
+     && M.decode_thread_store (T.Table [ ("type", T.String "in_memory") ])
+        = Error "missing field `id`"
+     && M.decode_thread_store
+          (T.Table
+             [ ("type", T.String "in_memory"); ("id", T.Boolean true) ])
+        = Error "invalid type: boolean `true`, expected a string"
+     && M.decode_thread_store (T.String "local")
+        = Error
+            "invalid type: string \"local\", expected internally tagged \
+             enum ThreadStoreToml"
+     && M.decode_thread_store (T.Integer 2L)
+        = Error
+            "invalid type: integer `2`, expected internally tagged enum \
+             ThreadStoreToml"
+     && M.decode_thread_store (T.Array [])
+        = Error
+            "invalid type: sequence, expected internally tagged enum \
+             ThreadStoreToml");
+
+  check "round77 hook network thread-store config wiring"
+    (let err_path src =
+       match T.parse src with
+       | Error _ -> Some ([ "parse" ], "parse error")
+       | Ok root -> (
+           match Ty.decode root with
+           | Ok _ -> None
+           | Error e -> Some (e.Ty.path, e.Ty.message))
+     in
+     let err_root root =
+       match Ty.decode root with
+       | Ok _ -> None
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+     in
+     (* hooks onFailure: derive wording at the flatten path *)
+     err_path
+       "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype='command'\n\
+        command='c'\nonFailure=2\n"
+     = Some
+         ( [ "hooks" ],
+           "invalid type: integer `2`, expected enum HookFailurePolicy" )
+     && err_path
+          "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\n\
+           type='mcp_tool'\nserver='s'\ntool='t'\nonFailure=true\n"
+        = Some
+            ( [ "hooks" ],
+              "invalid type: boolean `true`, expected enum \
+               HookFailurePolicy" )
+     && err_path
+          "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype='command'\n\
+           command='c'\nonFailure=2026-01-02\n"
+        = Some
+            ( [ "hooks" ],
+              "unknown variant `2026-01-02`, expected `continue` or \
+               `block`" )
+     && err_path
+          "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype='command'\n\
+           command='c'\nonFailure='block'\n\
+           [[hooks.PreToolUse.hooks]]\ntype='mcp_tool'\nserver='s'\n\
+           tool='t'\nonFailure='continue'\n"
+        = None
+     && err_path
+          "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\n\
+           type=2026-01-02\n"
+        = Some
+            ( [ "hooks" ],
+              "unknown variant `2026-01-02`, expected one of `command`, \
+               `mcp_tool`, `prompt`, `agent`" )
+     && err_root
+          (T.Table
+             [
+               ( "hooks",
+                 T.Table
+                   [
+                     ( "PreToolUse",
+                       T.Array
+                         [
+                           T.Table
+                             [
+                               ( "hooks",
+                                 T.Array
+                                   [
+                                     T.Table
+                                       [
+                                         ("type", T.String "command");
+                                         ("type", T.String "prompt");
+                                         ("command", T.String "c");
+                                       ];
+                                   ] );
+                             ];
+                         ] );
+                   ] );
+             ])
+        = Some ([ "hooks" ], "duplicate field `type`")
+     && err_root
+          (T.Table
+             [
+               ( "hooks",
+                 T.Table
+                   [
+                     ( "PreToolUse",
+                       T.Array
+                         [
+                           T.Table
+                             [
+                               ( "hooks",
+                                 T.Array
+                                   [
+                                     T.Table
+                                       [
+                                         ("type", T.String "command");
+                                         ("command", T.String "c");
+                                         ("onFailure", T.String "block");
+                                         ("onFailure", T.String "continue");
+                                       ];
+                                   ] );
+                             ];
+                         ] );
+                   ] );
+             ])
+        = Some ([ "hooks" ], "duplicate field `onFailure`")
+     (* permissions network mode / domains / unix_sockets *)
+     && err_path "[permissions.build.network]\nmode=2\n"
+        = Some
+            ( [ "permissions" ],
+              "invalid type: integer `2`, expected enum NetworkMode" )
+     && err_path "[permissions.build.network]\nmode=2026-01-02\n"
+        = Some
+            ( [ "permissions" ],
+              "unknown variant `2026-01-02`, expected `limited` or `full`" )
+     && err_path "[permissions.build.network.domains]\n'a.com'=2\n"
+        = Some
+            ( [ "permissions" ],
+              "invalid type: integer `2`, expected enum \
+               NetworkDomainPermissionToml" )
+     && err_path "[permissions.build.network.domains]\n'a.com'=2026-01-02\n"
+        = Some
+            ( [ "permissions" ],
+              "unknown variant `2026-01-02`, expected `allow` or `deny`" )
+     && err_path "[permissions.build.network.unix_sockets]\n'/s'=true\n"
+        = Some
+            ( [ "permissions" ],
+              "invalid type: boolean `true`, expected enum \
+               NetworkUnixSocketPermissionToml" )
+     && err_path
+          "[permissions.build.network.unix_sockets]\n'/s'=2026-01-02\n"
+        = Some
+            ( [ "permissions" ],
+              "unknown variant `2026-01-02`, expected `allow` or `deny`" )
+     && err_path
+          "[permissions.build.network]\nmode='limited'\n\
+           [permissions.build.network.domains]\n'a.com'='allow'\n\
+           'b.com'='deny'\n\
+           [permissions.build.network.unix_sockets]\n'/s'='allow'\n"
+        = None
+     (* experimental_thread_store wiring *)
+     && err_path "[experimental_thread_store]\ntype=2\n"
+        = Some
+            ( [ "experimental_thread_store"; "type" ],
+              "invalid type: integer `2`, expected a string" )
+     && err_path "[experimental_thread_store]\ntype=2026-01-02\n"
+        = Some
+            ( [ "experimental_thread_store"; "type" ],
+              "unknown variant `2026-01-02`, expected `local` or \
+               `in_memory`" )
+     && err_path
+          "[experimental_thread_store]\ntype='in_memory'\nid=2026-01-02\n"
+        = None
+     && err_path "[experimental_thread_store]\ntype='local'\n" = None
+     && err_root
+          (T.Table
+             [
+               ( "experimental_thread_store",
+                 T.Table
+                   [
+                     ("type", T.String "in_memory");
+                     ("id", T.String "x");
+                     ("id", T.String "y");
+                   ] );
+             ])
+        = Some ([ "experimental_thread_store" ], "duplicate field `id`")
+     && err_root
+          (T.Table
+             [
+               ( "experimental_thread_store",
+                 T.Table
+                   [
+                     ("type", T.String "local");
+                     ("type", T.String "local");
+                   ] );
+             ])
+        = Some ([ "experimental_thread_store" ], "duplicate field `type`")
+     (* typed decoders carry the same wording, incl. datetime and
+        duplicate arms *)
+     && Hooks.decode_handler_json
+          [
+            ("type", Hooks.Json_string "command");
+            ("command", Hooks.Json_string "c");
+            ("onFailure", Hooks.Json_string "deny");
+          ]
+        = Error "unknown variant `deny`, expected `continue` or `block`"
+     && Hooks.decode_handler_json
+          [
+            ("type", Hooks.Json_string "mcp_tool");
+            ("server", Hooks.Json_string "s");
+            ("tool", Hooks.Json_string "t");
+            ("onFailure", Hooks.Json_string "bogus");
+          ]
+        = Error "unknown variant `bogus`, expected `continue` or `block`"
+     && Hooks.decode_handler_json
+          [
+            ("type", Hooks.Json_string "command");
+            ("command", Hooks.Json_string "c");
+            ("onFailure", Hooks.Json_string "block");
+            ("onFailure", Hooks.Json_string "continue");
+          ]
+        = Error "duplicate field `onFailure`"
+     && Hooks.decode_handler_json
+          [
+            ("type", Hooks.Json_string "command");
+            ("command", Hooks.Json_string "c");
+            ("onFailure", Hooks.Json_string "bogus");
+            ("onFailure", Hooks.Json_string "block");
+          ]
+        = Error "unknown variant `bogus`, expected `continue` or `block`"
+     && Hooks.decode_handler_json
+          [
+            ("type", Hooks.Json_string "command");
+            ("type", Hooks.Json_string "prompt");
+            ("command", Hooks.Json_string "c");
+          ]
+        = Error "duplicate field `type`"
+     && Hooks.decode_handler_json [ ("type", Hooks.Json_string "bogus") ]
+        = Error
+            "unknown variant `bogus`, expected one of `command`, \
+             `mcp_tool`, `prompt`, `agent`"
+     && Ppt.decode_network
+          (T.Table [ ("mode", T.Datetime ("2026-01-02", T.Local_date)) ])
+        = Error
+            "unknown variant `2026-01-02`, expected `limited` or `full`"
+     && Ppt.decode_network
+          (T.Table
+             [
+               ( "domains",
+                 T.Table
+                   [ ("a.com", T.Datetime ("2026-01-02", T.Local_date)) ] );
+             ])
+        = Error "unknown variant `2026-01-02`, expected `allow` or `deny`"
+     && Ppt.decode_network
+          (T.Table
+             [
+               ( "unix_sockets",
+                 T.Table
+                   [ ("/s", T.Datetime ("2026-01-02", T.Local_date)) ] );
+             ])
+        = Error "unknown variant `2026-01-02`, expected `allow` or `deny`"
+     && (match
+           T.parse "[domains]\n'example.com' = 2026-01-02\n"
+         with
+         | Ok v ->
+             Ext.decode_application_network v
+             = Error
+                 "unknown variant `2026-01-02`, expected `allow` or `deny`"
+         | Error _ -> false));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

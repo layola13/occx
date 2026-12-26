@@ -10512,3 +10512,87 @@ the remaining FEnum fields (hooks onFailure, permissions
 network mode / domains / unix_sockets, thread_store tag) keep
 their unit-variant wording pending their own pins; schemars
 shapes stay with the schema track.
+
+## Completeness deepening round 77 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched
+except three misc pin wordings; counts from the test run
+below): the six unit-surface files register 640 check names,
+all unique (upstream 147, requirements 160, loader 92, misc
+135, cloud 59, model-provider 47); remaining unregistered 0,
+blocked 0.  Three new config_test check names (351 total).
+One new semantic file
+(codex_config_hook_network_thread_store_toml.ml, 229 lines).
+
+Cluster: protocol/src/hooks.rs HookFailurePolicy,
+config/src/permissions_toml.rs NetworkDomainPermissionToml /
+NetworkUnixSocketPermissionToml, network-proxy/src/config.rs
+NetworkMode, config/src/config_toml.rs ThreadStoreToml typed
+serde surface -- the last FEnum / FEnumMap field-check sites
+(hooks onFailure, permissions network mode / domains /
+unix_sockets, thread-store tag; no FEnum / FEnumMap /
+FEnumAtParent site remains in the tables).  Exact pins in
+three new checks (~165 assertion arms: every variant of the
+four unit enums decodes, round-trips through to_string /
+of_string / encode and prints derived Debug; bogus, empty,
+Rust-name/case/other-surface (deny / none / read-only) and
+datetime spellings are unknown variants listing canonical
+spellings in declaration order; integer/boolean/float/
+sequence/map shapes carry the derive "expected enum <Name>"
+wording for all four; derived Defaults Continue / Full and
+their encodings; Display and derived Ord (Allow < Deny) for
+both permission enums; allows_method Full-everything vs
+Limited GET/HEAD/OPTIONS incl. case arms; ThreadStoreToml
+local/in_memory decode, tag-first encode, Debug, extra-key
+ignoring, datetime id, missing/unknown/datetime/non-string
+tag, duplicated tag/id, unknown-tag-beats-content and
+non-table shapes; hooks onFailure command+mcp_tool wiring
+incl. datetime and duplicated type/onFailure, permissions
+network mode/domains/unix_sockets wiring incl. datetime,
+experimental_thread_store wiring incl. datetime tag/id and
+duplicated tag/id, and the typed hook / permission-profile /
+application-network decoders incl. duplicate arms).
+
+Production fixes from the deepened pins: all four unit enums
+are derives, but the wiring sites used the custom string-only
+"unit variant" wording, so a non-string value reported the
+wrong error and a datetime spelling was not an unknown
+variant; all now report "expected enum <Name>" (FDeriveEnum /
+FDeriveEnumMap in the tables).  The typed decoders also
+fail-opened or mis-worded: the hook handler decoder omitted
+the expected-variant list for onFailure and for the handler
+tag and silently kept the first duplicated onFailure / type
+(duplicate first-wins; the table check likewise kept the
+first duplicated handler type and rejected a datetime tag as
+an invalid type), the permission-profile derive-enum decoder
+and the application domain decoder rejected a datetime as an
+invalid type, and the thread-store check kept the first
+duplicated type / id, rejected a datetime id, and reported
+a non-string tag as unit-variant.  The typed
+decode/encode/Debug/Default/Display/Ord/allows_method bodies
+had no exact bodies (ThreadStoreToml had no typed body at
+all); all added in the new file with upstream semantics,
+reusing the Codex_config_hook_handler_config and
+Codex_config_permission_profile_toml types.  The three misc
+hook_failure_policy pins now carry the derive expected list
+(upstream asserts only is_err).
+
+ococ overlap registration (registration only, no linking):
+ococ has no hook-failure-policy, network permission-profile
+or thread-store config-enum TOML surface.  Nothing verified
+to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 351, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: NetworkDomainPermissionToml /
+NetworkUnixSocketPermissionToml / ThreadStoreToml derive no
+Default upstream and none is invented here; HookFailurePolicy
+/ NetworkMode / ThreadStoreToml implement no Display upstream
+and none is invented here; the requirements-validator enum
+sites (all enums, this cluster included) keep their
+"expected a string for <path>" convention pending that
+validator's own pass; schemars shapes (incl. the
+NetworkModeSchema mirror) stay with the schema track.

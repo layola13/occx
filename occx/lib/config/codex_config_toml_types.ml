@@ -3353,18 +3353,40 @@ and check_value path check value =
   | FThreadStore, T.Table entries -> (
       (* internally tagged ThreadStoreToml: Local {} ignores extra
          keys, InMemory { id: String } requires id; content errors
-         report the parent path (round 26) *)
-      match List.assoc_opt "type" entries with
-      | None -> err path "missing field `type`"
-      | Some (T.String "local") -> Ok ()
-      | Some (T.String "in_memory") -> (
-          match List.assoc_opt "id" entries with
-          | Some (T.String _) -> Ok ()
-          | Some v -> invalid_type path v "a string"
-          | None -> err path "missing field `id`")
-      | Some v ->
-          check_value (path @ [ "type" ])
-            (FEnum [ "local"; "in_memory" ]) v)
+         report the parent path (round 26), tag errors the type
+         path.  Round 77: the tag sightings are counted and
+         validated before the buffered content (a missing,
+         duplicated or unknown tag beats a content error, and a
+         datetime tag is an unknown variant, not unit-variant);
+         a datetime id deserializes as its string spelling and
+         a duplicated id is a duplicate-field error after the
+         first id decodes, instead of first-wins. *)
+      let tags =
+        List.filter_map
+          (fun (k, v) -> if k = "type" then Some v else None)
+          entries
+      in
+      match tags with
+      | [] -> err path "missing field `type`"
+      | _ :: _ :: _ -> err path "duplicate field `type`"
+      | [ T.String "local" ] -> Ok ()
+      | [ T.String "in_memory" ] ->
+          let rec go seen_id = function
+            | [] ->
+                if seen_id then Ok () else err path "missing field `id`"
+            | ("id", value) :: rest -> (
+                if seen_id then err path "duplicate field `id`"
+                else
+                  match value with
+                  | T.String _ | T.Datetime _ -> go true rest
+                  | v -> invalid_type path v "a string")
+            | _ :: rest -> go seen_id rest
+          in
+          go false entries
+      | [ (T.String variant | T.Datetime (variant, _)) ] ->
+          unknown_variant (path @ [ "type" ]) variant
+            [ "local"; "in_memory" ]
+      | [ v ] -> invalid_type (path @ [ "type" ]) v "a string")
   | FThreadStore, v ->
       invalid_type path v "internally tagged enum ThreadStoreToml"
   | FKeymap, T.Table contexts ->
@@ -3821,9 +3843,17 @@ and check_value_flat path check value =
   | _ -> check_value path check value
 
 and check_hook_handler path entries =
-  match List.assoc_opt "type" entries with
-  | None -> err path "missing field `type`"
-  | Some (T.String kind) -> (
+  (* internally tagged HookHandlerConfig (round 77): a
+     duplicated tag is a duplicate-field error before the
+     variant is validated, and a datetime tag is an unknown
+     variant spelling, instead of first-wins / invalid type *)
+  let tags =
+    List.filter_map (fun (k, v) -> if k = "type" then Some v else None) entries
+  in
+  match tags with
+  | [] -> err path "missing field `type`"
+  | _ :: _ :: _ -> err path "duplicate field `type`"
+  | [ (T.String kind | T.Datetime (kind, _)) ] -> (
       let required, fields =
         match kind with
         | "command" ->
@@ -3835,7 +3865,8 @@ and check_hook_handler path entries =
                 ("timeout", FInt "u64");
                 ("async", FBool);
                 ("statusMessage", FString);
-                ("onFailure", FEnum [ "continue"; "block" ]);
+                ("onFailure",
+                 FDeriveEnum ("HookFailurePolicy", [ "continue"; "block" ]));
                 ("includeWorkspaceRoots", FBool);
                 ("additionalContextLimit", FInt "usize");
               ] )
@@ -3850,7 +3881,8 @@ and check_hook_handler path entries =
                 ("input", FMapAny);
                 ("timeout", FInt "u64");
                 ("statusMessage", FString);
-                ("onFailure", FEnum [ "continue"; "block" ]);
+                ("onFailure",
+                 FDeriveEnum ("HookFailurePolicy", [ "continue"; "block" ]));
                 ("includeWorkspaceRoots", FBool);
                 ("additionalContextLimit", FInt "usize");
               ] )
@@ -3874,7 +3906,7 @@ and check_hook_handler path entries =
             with
             | Some r -> err path (Printf.sprintf "missing field `%s`" r)
             | None -> Ok ()))
-  | Some v -> invalid_type path v "a string"
+  | [ v ] -> invalid_type path v "a string"
 
 and check_hook_event_groups path value =
   match value with
@@ -4191,9 +4223,13 @@ and check_permission_profile path entries =
               ("allow_upstream_proxy", FBool);
               ("dangerously_allow_non_loopback_proxy", FBool);
               ("dangerously_allow_all_unix_sockets", FBool);
-              ("mode", FEnum [ "limited"; "full" ]);
-              ("domains", FEnumMap [ "allow"; "deny" ]);
-              ("unix_sockets", FEnumMap [ "allow"; "deny" ]);
+              ("mode", FDeriveEnum ("NetworkMode", [ "limited"; "full" ]));
+              ("domains",
+                FDeriveEnumMap
+                  ("NetworkDomainPermissionToml", [ "allow"; "deny" ]));
+              ("unix_sockets",
+                FDeriveEnumMap
+                  ("NetworkUnixSocketPermissionToml", [ "allow"; "deny" ]));
               ("allow_local_binding", FBool);
               ("mitm", FMitm);
             ] ) );

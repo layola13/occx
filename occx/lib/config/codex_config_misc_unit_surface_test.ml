@@ -1804,12 +1804,12 @@ let () =
          = Error expected)
        [
          ( "type = 'command'\ncommand = 'echo hello'\nonFailure = 'deny'\n",
-           "unknown variant `deny`" );
+           "unknown variant `deny`, expected `continue` or `block`" );
          ( "type = 'mcp_tool'\nserver = 'scanner'\ntool = 'check'\n\
             onFailure = 'deny'\n",
-           "unknown variant `deny`" );
+           "unknown variant `deny`, expected `continue` or `block`" );
          ( "type = 'command'\ncommand = 'echo hello'\nonFailure = 'Block'\n",
-           "unknown variant `Block`" );
+           "unknown variant `Block`, expected `continue` or `block`" );
          ( "type = 'command'\ncommand = 'echo hello'\nonFailure = true\n",
            "invalid type: boolean `true`, expected enum HookFailurePolicy \
            for key `onFailure`" );
