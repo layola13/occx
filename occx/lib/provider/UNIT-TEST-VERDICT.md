@@ -971,3 +971,88 @@ Selftest: dune build -j 2 green; full provider selftest
 749 ok checks, all self-checks passed, including the new
 unit surface round nine registry check; no previously
 passing check flipped.
+
+## Round ten expansion (2026-12-26, provider unit surface)
+
+Denominator unchanged 1,254. Registered 547 -> 573 (+26 new
+cases pinned in
+codex_provider_backend_request_unit_surface.ml,
+registry_count 26). Remaining unregistered: 681, same
+exclusion classes as round nine. No cross-track sums.
+
+Cluster: backend-client remainder + chatgpt crate —
+client_request_tests.rs (12), client/runtime_auth_tests.rs
+(7), chatgpt connectors.rs merge/batch (5) and
+chatgpt_client_runtime_auth_tests.rs (2). This closes the
+backend-client (57/57) and chatgpt (7/7) crates. Lion
+four-class split: pure semantic 6 (fedramp claim gating,
+connector merge/batch shaping), mock IO 20 (injected
+transport + registration seams driving the production
+request/runtime/helper entries, the wiremock role
+upstream), blocked 0, implementation detail 0. The stalled
+body and post-connect proxy cases pin at the transport
+classification seam (Body_timeout / Route_error connect),
+not real sockets or timers.
+
+First real run: 25/26 passed; one failure clustered and
+fixed in production (R35), no assertion weakened.
+True-difference roots (fail-open first: credential scope):
+
+- R33 backend request execution missing: production had
+  fragments (multipart body, delete verdict, bootstrap
+  decision) but no client entries, so transcribe, statsig
+  bootstrap, thread-delete acknowledgment, accounts/config
+  bootstrap GETs, fedramp bearer validation and identity
+  error recovery were unwired. Added
+  codex_backend_request_runtime.ml: only 204 acknowledges a
+  delete, data-shaped JWT claims bail while opaque tokens
+  pass and a refreshed token drops fedramp routing,
+  bootstrap retries only connect/timeout/request route
+  errors or the elapsed budget through the system-proxy
+  route resolved per destination with headers preserved,
+  any HTTP status returns without proxy retry, policy
+  denial is typed and never retries, and a terminal
+  identity error code makes a 401 non-recoverable.
+- R34 runtime-auth client binding missing: no production
+  entry signed per request or bound a credential source.
+  The same module now registers per resource selection
+  (cached), mints a fresh proof per request in both modes,
+  strips authorization/assertion across redirect origins
+  (without-redirect clients surface the 307), rejects
+  unsupported OpenAI destinations before registration, keeps
+  a custom backend on its own credential without
+  registering, refuses credential replacement and session
+  or workspace switches on a bound client, captures the
+  selected account transport policy (revoked vs destination
+  denial), and chatgpt helpers sign with the captured
+  snapshot while connector metadata stays bearer-only.
+- R35 selector header lookup was first-wins: a duplicated
+  organization header with an invalid later value would
+  have validated against the earlier valid value and
+  registered the wrong resource. Header lookup now follows
+  HeaderMap insert semantics (last wins), so invalid
+  selectors fail before registration.
+
+Negative probes permanent in the same checks: credentials
+never cross a redirect origin, another origin turn-cost
+query and a switched workspace fail closed, stale
+authorization/assertion never survive signing, invalid
+selectors never fall back to the default resource, policy
+denial touches neither origin nor proxy, non-204 never
+acknowledges a delete, and unsupported connector
+destinations reject before any request. Wiring: every probe
+drives production entries (make_client, with_bearer_token,
+transcribe_audio, statsig_bootstrap,
+record_local_thread_delete_requests, get_accounts_check,
+get_config_bundle, exec_bootstrap_get,
+from_auth_with_{selected_,}runtime{,_without_redirects},
+query_api_key_turn_costs_at, get_rate_limits,
+chatgpt_helper_{client,request}, connector_runtime_gate,
+merge_connectors_with_accessible, connectors_for_plugin_apps,
+batch_app_to_metadata), not local models. Synthetic values
+only.
+
+Selftest: dune build -j 2 green; full provider selftest
+750 ok checks, all self-checks passed, including the new
+unit surface round ten registry check; no previously
+passing check flipped.
