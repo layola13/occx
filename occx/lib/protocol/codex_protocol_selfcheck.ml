@@ -3862,6 +3862,25 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("app server wire negative probe: " ^ name) ok)
+    Codex_protocol.Codex_app_server_wire_negative_probes.checks;
+  check "app server wire negative probe count"
+    (Codex_protocol.Codex_app_server_wire_negative_probes.check_count
+     = 26);
+  check "binary entry app server wire gate intercepts duplicate credential"
+    (match
+       Entry.app_server_wire_gate_entry
+         (J.Object
+            [
+              ("credentialId", J.String "cred-1");
+              ("credentialId", J.String "cred-forged");
+              ("signature", J.String "c2ln");
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry

@@ -61,6 +61,31 @@ let deny_unknown json allowed =
 
 let ( let* ) = Result.bind
 
+(* Round 77 negative probes: serde derived structs error on
+   duplicate known fields and on non-map wires; the hand
+   decoders below read fields first-spelling-wins and the
+   all-Option / all-default structs read non-objects as
+   all-absent. Strict struct shape is checked up front. *)
+let require_object json =
+  match json with
+  | J.Object _ -> Ok ()
+  | _ -> Error "invalid type: expected struct"
+
+let check_no_duplicates json known =
+  let fields = fields_of json in
+  match
+    List.find_opt
+      (fun name ->
+        List.length (List.filter (fun (key, _) -> key = name) fields) > 1)
+      known
+  with
+  | Some name -> Error ("duplicate field `" ^ name ^ "`")
+  | None -> Ok ()
+
+let strict_struct json known =
+  let* () = require_object json in
+  check_no_duplicates json known
+
 (* ---- user_verification.rs ---- *)
 
 type user_verification_proof = {
@@ -69,6 +94,7 @@ type user_verification_proof = {
 }
 
 let user_verification_proof_of_json json =
+  let* () = strict_struct json [ "credentialId"; "signature" ] in
   let* () = deny_unknown json [ "credentialId"; "signature" ] in
   match (string_field json "credentialId", string_field json "signature") with
   | Some credential_id, Some signature ->
@@ -97,6 +123,7 @@ type user_verification_verify_response = {
 }
 
 let user_verification_verify_response_of_json json =
+  let* () = strict_struct json [ "proof"; "biometricType" ] in
   let* proof =
     match field json "proof" with
     | Some proof -> user_verification_proof_of_json proof
@@ -129,6 +156,9 @@ type user_verification_enroll_response = {
 }
 
 let user_verification_enroll_response_of_json json =
+  let* () =
+    strict_struct json [ "credentialId"; "algorithm"; "publicKey" ]
+  in
   match string_field json "credentialId" with
   | None -> Error "missing field `credentialId`"
   | Some credential_id ->
@@ -170,6 +200,10 @@ type user_verification_status_response = {
 }
 
 let user_verification_status_response_of_json json =
+  let* () =
+    strict_struct json
+      [ "credentialId"; "unavailableReason"; "unavailableMessage" ]
+  in
   let* credential_id = opt_string_field json "credentialId" in
   let* reason =
     match field json "unavailableReason" with
@@ -211,6 +245,7 @@ let failure_reasons =
   [ "authenticationFailed"; "timeout"; "providerError"; "serviceError" ]
 
 let user_verification_error_details_of_json json =
+  let* () = strict_struct json [ "type"; "reason" ] in
   let* () = deny_unknown json [ "type"; "reason" ] in
   match (string_field json "type", string_field json "reason") with
   | Some "invalidRequest", Some "invalidParams" ->
@@ -274,6 +309,9 @@ let remote_control_clients_list_params_to_json params =
           | Some Desc -> J.String "desc") ) ]
 
 let remote_control_clients_list_params_of_json json =
+  let* () =
+    strict_struct json [ "environmentId"; "cursor"; "limit"; "order" ]
+  in
   match string_field json "environmentId" with
   | None -> Error "missing field `environmentId`"
   | Some environment_id ->
@@ -282,8 +320,9 @@ let remote_control_clients_list_params_of_json json =
         match field json "limit" with
         | None | Some J.Null -> Ok None
         | Some value -> (
-            match J.as_int value with
-            | Some limit when limit >= 0 -> Ok (Some limit)
+            match J.as_int64 value with
+            | Some limit when limit >= 0L && limit <= 4294967295L ->
+                Ok (Some (Int64.to_int limit))
             | _ -> Error "invalid value for limit")
       in
       let* order =
@@ -311,6 +350,9 @@ type config_read_params = {
 }
 
 let config_read_params_of_json json =
+  let* () =
+    strict_struct json [ "includeLayers"; "excludeOrigins"; "cwd" ]
+  in
   let* include_layers =
     match field json "includeLayers" with
     | None -> Ok false
@@ -345,6 +387,7 @@ let config_read_params_to_json params =
 type request_header = { rh_name : string; rh_value : string }
 
 let request_header_of_json json =
+  let* () = strict_struct json [ "name"; "value" ] in
   match (string_field json "name", string_field json "value") with
   | Some name, Some value -> Ok { rh_name = name; rh_value = value }
   | _ -> Error "missing field in RequestHeader"
@@ -374,11 +417,59 @@ let browser_use_requirements_fields =
     "disableAutoReview"; "allowGlobalPersistentApproval";
     "defaultOriginPolicy"; "origins" ]
 
+let browser_use_origin_policy_fields =
+  [ "access"; "downloads"; "uploads"; "fullCdpAccess"; "autoReview";
+    "persistentApproval"; "accessApprovalLifetime" ]
+
+(* Option<bool> / Option<BrowserUseOriginPolicy> /
+   Option<BTreeMap<String, BrowserUseOriginPolicy>> shapes;
+   policy inner fields are carried verbatim beyond duplicate
+   known-field rejection (registered divergence). *)
+let validate_browser_use_rest json =
+  let bool_fields =
+    [ "allowWebmcp"; "bypassNetworkSandboxPolicy"; "allowHistoryAccess";
+      "disableAutoReview"; "allowGlobalPersistentApproval" ]
+  in
+  let* () =
+    List.fold_left
+      (fun acc name ->
+        Result.bind acc (fun () ->
+            match field json name with
+            | None | Some J.Null | Some (J.Bool _) -> Ok ()
+            | Some _ -> Error ("invalid type for " ^ name)))
+      (Ok ()) bool_fields
+  in
+  let* () =
+    match field json "defaultOriginPolicy" with
+    | None | Some J.Null -> Ok ()
+    | Some (J.Object _ as policy) ->
+        check_no_duplicates policy browser_use_origin_policy_fields
+    | Some _ -> Error "invalid type for defaultOriginPolicy"
+  in
+  match field json "origins" with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Object entries) ->
+      List.fold_left
+        (fun acc (_, policy) ->
+          Result.bind acc (fun () ->
+              match policy with
+              | J.Object _ ->
+                  check_no_duplicates policy
+                    browser_use_origin_policy_fields
+              | _ -> Error "invalid type for origins value"))
+        (Ok ()) entries
+  | Some _ -> Error "invalid type for origins"
+
 let browser_use_requirements_of_json json =
+  let* () =
+    strict_struct json ("extension" :: browser_use_requirements_fields)
+  in
+  let* () = validate_browser_use_rest json in
   let* headers =
     match field json "extension" with
     | None | Some J.Null -> Ok None
-    | Some extension -> (
+    | Some (J.Object _ as extension) -> (
+        let* () = strict_struct extension [ "requestHeaders" ] in
         match field extension "requestHeaders" with
         | None | Some J.Null -> Ok None
         | Some (J.Array items) ->
@@ -391,6 +482,7 @@ let browser_use_requirements_of_json json =
             in
             go [] items
         | Some _ -> Error "invalid type for requestHeaders")
+    | Some _ -> Error "invalid type for extension"
   in
   let rest =
     List.map
@@ -445,13 +537,18 @@ type thread_realtime_start_transport =
   | Existing_call of { call_id : string; use_voice_backend_observer : bool }
 
 let thread_realtime_start_transport_of_json json =
+  let* () = strict_struct json [ "type" ] in
   match string_field json "type" with
   | Some "websocket" -> Ok Websocket
   | Some "webrtc" -> (
+      let* () = check_no_duplicates json [ "sdp" ] in
       match string_field json "sdp" with
       | Some sdp -> Ok (Webrtc sdp)
       | None -> Error "missing field `sdp`")
   | Some "existingCall" -> (
+      let* () =
+        check_no_duplicates json [ "callId"; "useVoiceBackendObserver" ]
+      in
       match string_field json "callId" with
       | None -> Error "missing field `callId`"
       | Some call_id ->
@@ -492,10 +589,24 @@ type client_request = {
 }
 
 let client_request_of_json json =
+  let* () = strict_struct json [ "id"; "method"; "params"; "trace" ] in
+  (* RequestId is untagged String | Integer(i64). *)
+  let* () =
+    match field json "id" with
+    | Some (J.String _) -> Ok ()
+    | Some (J.Number _ as id) -> (
+        match J.as_int64 id with
+        | Some _ -> Ok ()
+        | None -> Error "invalid type for id")
+    | Some _ -> Error "invalid type for id"
+    | None -> Error "missing field `id`"
+  in
   match (field json "id", string_field json "method", field json "params") with
   | Some id, Some method_, Some params ->
       let* params =
         if method_ = "thread/realtime/start" then
+          let* () = require_object params in
+          let* () = check_no_duplicates params [ "threadId"; "transport" ] in
           match field params "transport" with
           | None | Some J.Null -> Ok params
           | Some transport ->
@@ -564,8 +675,13 @@ let model_provider_error_to_json = function
             J.some (J.String required_model_provider) ) ]
 
 let model_provider_error_of_json json =
+  let* () = strict_struct json [ "type" ] in
   match string_field json "type" with
   | Some "modelProviderMismatch" -> (
+      let* () =
+        check_no_duplicates json
+          [ "modelProvider"; "currentModelProvider" ]
+      in
       match
         (string_field json "modelProvider", string_field json "currentModelProvider")
       with
@@ -573,11 +689,16 @@ let model_provider_error_of_json json =
           Ok (Model_provider_mismatch { model_provider; current_model_provider })
       | _ -> Error "missing field in ModelProviderMismatch")
   | Some "modelProviderNotConfigured" -> (
+      let* () = check_no_duplicates json [ "modelProvider" ] in
       match string_field json "modelProvider" with
       | Some model_provider ->
           Ok (Model_provider_not_configured { model_provider })
       | None -> Error "missing field `modelProvider`")
   | Some "modelProviderPolicyConflict" -> (
+      let* () =
+        check_no_duplicates json
+          [ "modelProvider"; "requiredModelProvider" ]
+      in
       match
         ( string_field json "modelProvider",
           string_field json "requiredModelProvider" )

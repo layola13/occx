@@ -10990,3 +10990,76 @@ codex_protocol_selfcheck.exe; full protocol selfcheck:
 gate; first pre-fix probe run 8 ok / 18 FAIL, exactly the
 deviations above, runs slowed by sqlite subprocess IO waits).
 Remaining primary body occurrences 0 (unchanged).
+
+Round 77 (app-server wire negative probes; primary
+occurrence already 0, unchanged): 26 new adversarial probes in
+the new sibling file
+codex_app_server_wire_negative_probes.ml over the app-server
+wire codecs (protocol/v2 user_verification.rs /
+remote_control.rs / config.rs / realtime.rs /
+model_provider_error.rs: UserVerificationProof /
+VerifyResponse / EnrollResponse / StatusResponse /
+ErrorDetails, RemoteControlClientsListParams,
+ConfigReadParams, RequestHeader + BrowserUseRequirements,
+ThreadRealtimeStartTransport + thread/realtime/start
+ClientRequest envelope, ModelProviderError), each triggered
+valid and adversarial through the main decode path of each
+codec, plus the app_server_wire_gate sub-path re-exported
+from the binary protocol entry; wiring registry 14 points,
+every registered point has a caller. Rounds 75-76 closed the
+JSON-RPC envelope and the v2 payload wire, but these
+hand-written round-11 decoders were only exercised by
+positive surface semantics, so a forged wire was honoured.
+First run: 3,396 ok / 16 FAIL (15 probes + the binary-entry
+gate; 8 controls and 4 already-strict adversarial probes
+passed), all real deviations verified against upstream
+protocol/v2: duplicate known fields first-spelling-won
+everywhere (proof credentialId/signature, verify proof,
+error type/reason, enroll/status credentialId, remote
+environmentId/limit, config includeLayers/cwd, nested
+header/requestHeaders/extension, transport type/callId,
+model-provider type/field, client-request method/id --
+provenance forgery), the all-Option/all-default structs
+(ConfigReadParams, StatusResponse, BrowserUseRequirements)
+accepted non-object wires as all-absent (total decoder
+fail-open), BrowserUseRequirements kept wrong-typed
+Option<bool> / origin-policy / origins spellings verbatim
+and read a non-object extension as absent, the
+remote-control limit accepted values past u32, and the
+realtime ClientRequest accepted null/bool/float/object
+request ids (RequestId is untagged String | Integer) plus
+non-object params and duplicate transport/threadId
+spellings. All now strict serde-form semantics in
+codex_app_server_wire_codecs.ml: strict_struct
+(require_object + duplicate known-field check) in every
+decoder, variant-field duplicate checks on the internally
+tagged transport / model-provider error, browser rest shape
+validation, u32 limit bound, request-id shape, and realtime
+params object/duplicate checks. Controls pin upstream
+defaults and degradations: no deny_unknown_fields on the
+response/params structs (unknown and duplicate-unknown
+fields ignored), Option fields absent or null are None,
+bool-default false omitted (includeLayers,
+useVoiceBackendObserver), the internally tagged transport
+ignores variant-foreign fields, limit spans the full u32
+range, extension absent/null is None, and a null realtime
+transport is the Option degradation. Registered
+divergences, not probed as upstream-accept:
+BrowserUseOriginPolicy inner fields and realtime params
+fields beyond transport/threadId are carried verbatim
+(shape/duplicate-checked only), and ClientRequest params
+for non-realtime methods stay an opaque Value as upstream
+JSONRPCRequest carries them. Fail-open cluster closed:
+forged duplicate proof/error/transport/method wires and
+non-object all-default wires on the main decode path. ococ
+overlap registered only; nothing reused.
+
+Selftest round 77: TMPDIR=~/workspace/.tmp-cache/protocol77
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol77/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,412 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,384 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,396 ok / 16 FAIL, exactly the
+deviations above, runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

@@ -2170,3 +2170,7 @@ let app_server_envelope_gate_entry =
 (* App-server v2 wire constraint gate (round 76 wiring). *)
 let app_server_v2_wire_gate_entry =
   Codex_app_server_v2_wire_negative_probes.app_server_v2_wire_gate
+
+(* App-server wire constraint gate (round 77 wiring). *)
+let app_server_wire_gate_entry =
+  Codex_app_server_wire_negative_probes.app_server_wire_gate
