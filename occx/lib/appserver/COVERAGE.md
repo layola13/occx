@@ -9053,3 +9053,64 @@ one unrelated sigterm check flaked once and passed on rerun);
   (13 windows / 1 macOS native arms, 0 conversions).
 - Selftest: 1678 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/utest-appserver5).
+
+## Unit-test transcription round 6 (settings value arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 cases gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader).  All 14
+  stay blocked (13 windows / 1 macOS), none fake-converted;
+  re-scan each arm on a native windows/macOS host, convert
+  only then.
+- Transcribed semantic-1:1 from upstream
+  request_processors.rs (resolve_request_cwd,
+  resolve_turn_environment_requests),
+  request_processors/turn_processor.rs
+  (thread_settings_update_inner, turn_settings_update,
+  build_environment_override,
+  build_thread_settings_overrides), app-server-protocol
+  v2/permissions.rs (SandboxPolicy::try_to_core),
+  v2/thread.rs / v2/turn.rs / v2/environment.rs and
+  utils/absolute-path (relative_to_current_dir) into
+  `codex_appserver_unit_settings_value_semantics.ml`.
+  Lion four-class: pure semantic = cwd absolutize +
+  writableRoots host-absolute gate + environment
+  resolution normalization; mock IO = in-process session
+  probes; blocked = live core preview constraint checks,
+  ensure_direct_input_allowed sub-agent arms,
+  managed-requirements legacy-profile writableRoots arm
+  and the 14 native census arms; implementation detail =
+  serde error positions + PathUri spelling normalization.
+- Frozen first: 9 new checks, 4 passed pre-fix (blocked
+  registry + 3 pure arms), 5 production failures clustered
+  fail-open: (1) thread/settings/update and turn/start
+  stored relative/home-relative sandboxPolicy
+  writableRoots verbatim as a grant; (2) settings cwd
+  stored verbatim relative and a cwd-only update kept the
+  old environments snapshot/selection; (3) explicit
+  environments snapshot kept duplicate roots and omitted
+  default roots; (4) turn/settings/update never parsed
+  threadId (raw not-found) and never resolved
+  environments, so relative cwd/root and duplicate ids
+  reported targetUnavailable/applied.  Fixed fail-closed
+  with upstream guard order: load (parse, normalized
+  not-found), environments resolve, permissions/
+  sandboxPolicy conflict, try_to_core gate before any
+  mutation/notification/turn execution; cwd absolutized
+  against the process current directory (home expansion,
+  lexical normalize), cwd-only selects default local
+  environments at the resolved cwd, explicit environments
+  snapshot/selection resolved (roots default to cwd,
+  dedupe), sandbox policy stored normalized.  Remaining:
+  preview constraint checks and direct-input sub-agent
+  arms stay behind the core supply; ococ overlap
+  registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1687 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut6-appserver).

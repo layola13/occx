@@ -68,6 +68,8 @@ module Fs_decode_wiring =
   Codex_appserver_fs_decode_production_wiring_semantics
 module Unit_mcp_wiring =
   Codex_appserver_unit_mcp_tool_call_decode_semantics
+module Settings_value_wiring =
+  Codex_appserver_unit_settings_value_semantics
 
 
 type command_session = {
@@ -4814,6 +4816,20 @@ let dispatch ctx id wire raw_params =
                     invalid id
                       "`permissions` cannot be combined with `sandboxPolicy`"
                   else if
+                    (* SandboxPolicy::try_to_core (round 6):
+                       relative writableRoots reject before any
+                       mutation instead of landing as a grant
+                       under the previous settings *)
+                    Settings_value_wiring.sandbox_policy_gate_error
+                      params
+                    <> None
+                  then
+                    invalid id
+                      (Option.value
+                         (Settings_value_wiring
+                          .sandbox_policy_gate_error params)
+                         ~default:"")
+                  else if
                     match str_field params "permissions" with
                     | Some profile -> (
                         match
@@ -4868,14 +4884,45 @@ let dispatch ctx id wire raw_params =
                       | Some reviewer ->
                           thread.Store.approvals_reviewer <- reviewer
                       | None -> ());
-                      (match present "sandboxPolicy" with
-                      | Some policy ->
+                      (match
+                         Settings_value_wiring.sandbox_policy_core
+                           params
+                       with
+                      | Ok (Some policy) ->
                           thread.Store.sandbox_policy <- policy;
                           thread.Store.active_permission_profile <-
                             J.Null
-                      | None -> ());
-                      (match str_field params "cwd" with
+                      | _ -> ());
+                      let resolved_cwd =
+                        Settings_value_wiring.resolve_cwd_of_params
+                          ~current_dir:(Sys.getcwd ())
+                          ~home:(Sys.getenv_opt "HOME") params
+                      in
+                      (match resolved_cwd with
                       | Some cwd -> thread.Store.cwd <- cwd
+                      | None -> ());
+                      (* explicit environments resolve (roots
+                         default/dedupe); a cwd-only update
+                         selects the default environments for
+                         the resolved directory (round 6) *)
+                      let resolved_environments =
+                        match
+                          Settings_value_wiring.resolved_environments
+                            params
+                        with
+                        | Some _ as resolved -> resolved
+                        | None -> (
+                            match resolved_cwd with
+                            | Some cwd ->
+                                Some
+                                  (Settings_value_wiring
+                                   .default_environments cwd)
+                            | None -> None)
+                      in
+                      (match resolved_environments with
+                      | Some selection ->
+                          thread.Store.environment_selection <-
+                            Some selection
                       | None -> ());
                       (match str_field params "permissions" with
                       | Some profile -> (
@@ -4907,7 +4954,24 @@ let dispatch ctx id wire raw_params =
                       let merged =
                         List.fold_left
                           (fun fields name ->
-                            match present name with
+                            let value =
+                              match name with
+                              | "cwd" ->
+                                  Option.map
+                                    (fun cwd -> J.String cwd)
+                                    resolved_cwd
+                              | "environments" ->
+                                  resolved_environments
+                              | "sandboxPolicy" -> (
+                                  match
+                                    Settings_value_wiring
+                                    .sandbox_policy_core params
+                                  with
+                                  | Ok policy -> policy
+                                  | Error _ -> None)
+                              | _ -> present name
+                            in
+                            match value with
                             | None -> fields
                             | Some value ->
                                 (name, value)
@@ -5017,11 +5081,29 @@ let dispatch ctx id wire raw_params =
           match str_field params "threadId" with
           | None -> invalid id "missing field `threadId`"
           | Some thread_id -> (
+              (* load_thread (round 6): id parses first, then
+                 normalized not-found, then environments
+                 resolve -- relative cwd/root, oversize cwd
+                 and duplicate/unknown ids reject instead of
+                 targetUnavailable or applying *)
+              match thread_id_parse_error thread_id with
+              | Some message -> invalid id message
+              | None -> (
               match Store.find ctx.store thread_id with
               | None ->
                   invalid id
-                    (Printf.sprintf "thread not found: %s" thread_id)
+                    (Printf.sprintf "thread not found: %s"
+                       (normalized_thread_id thread_id))
               | Some thread -> (
+                  match
+                    Resume_decode_wiring.environments_gate_error
+                      ~known:(fun environment_id ->
+                        environment_id = "local"
+                        || Hashtbl.mem ctx.environments environment_id)
+                      params
+                  with
+                  | Some message -> invalid id message
+                  | None -> (
                   match str_field params "turnId" with
                   | None -> invalid id "missing field `turnId`"
                   | Some turn_id ->
@@ -5116,7 +5198,7 @@ let dispatch ctx id wire raw_params =
                                   ok id
                                     (J.Object
                                        [ ("status", J.String status) ])
-                              | Error message -> invalid id message))))))
+                              | Error message -> invalid id message))))))))
   | "thread/memoryMode/set" -> (
       (* thread_memory_mode_set_response_inner: id parses first,
          then update_thread_metadata reports a missing rollout *)

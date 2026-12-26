@@ -37122,6 +37122,241 @@ for line in sys.stdin:
           && not (any_tr {|"result"|} lines))
         bad_resumes_tr));
 
+  (* unit-test round 6 (appserver): thread/turn settings value
+     arms -- cwd absolutize, sandboxPolicy writableRoots
+     host-absolute gate, environment resolution normalization;
+     malformed settings reject fail-closed instead of executing
+     under the previous approval/sandbox/cwd settings *)
+  (let module M =
+     Codex_appserver.Codex_appserver_unit_settings_value_semantics
+   in
+   let contains_sv needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_sv needle lines = List.exists (contains_sv needle) lines in
+   check "unit settings blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 7);
+   check
+     "unit settings resolve_cwd relative/dotdot/home/empty absolutize, \
+      absolute normalizes"
+     (M.resolve_cwd ~current_dir:"/work/base" ~home:(Some "/home/u")
+        "sub/dir"
+      = "/work/base/sub/dir"
+      && M.resolve_cwd ~current_dir:"/work/base" ~home:None "../up"
+         = "/work/up"
+      && M.resolve_cwd ~current_dir:"/work/base" ~home:None ""
+         = "/work/base"
+      && M.resolve_cwd ~current_dir:"/work/base"
+           ~home:(Some "/home/u") "~/proj"
+         = "/home/u/proj"
+      && M.resolve_cwd ~current_dir:"/work/base" ~home:None
+           "/tmp//a/./b/../c"
+         = "/tmp/a/c");
+   check
+     "unit settings sandbox writableRoots relative/home/windows reject \
+      verbatim, absolute normalize"
+     (match
+        J.parse
+          {|{"sandboxPolicy":{"type":"workspaceWrite","writableRoots":["/tmp//a","relative"]}}|}
+      with
+      | Ok params ->
+          M.sandbox_policy_gate_error params
+          = Some
+              "invalid sandboxPolicy: writable root is not absolute: \
+               relative"
+      | Error _ -> false)
+   ;
+   check "unit settings environments roots default to cwd and dedupe"
+     (match
+        J.parse
+          {|{"environments":[{"environmentId":"local","cwd":"/tmp"},{"environmentId":"remote","cwd":"/srv","runtimeWorkspaceRoots":["/srv/a","/srv/a","/srv/b"]}]}|}
+      with
+      | Ok params ->
+          M.resolved_environments params
+          = Some
+              (J.Array
+                 [
+                   J.Object
+                     [
+                       ("environmentId", J.String "local");
+                       ("cwd", J.String "/tmp");
+                       ( "runtimeWorkspaceRoots",
+                         J.Array [ J.String "/tmp" ] );
+                     ];
+                   J.Object
+                     [
+                       ("environmentId", J.String "remote");
+                       ("cwd", J.String "/srv");
+                       ( "runtimeWorkspaceRoots",
+                         J.Array
+                           [ J.String "/srv/a"; J.String "/srv/b" ] );
+                     ];
+                 ])
+      | Error _ -> false);
+   let home_sv =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-sv-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_sv 0o755 with Unix.Unix_error _ -> ());
+   let session_sv =
+     S.create_session { S.default_config with codex_home = home_sv }
+   in
+   ignore
+     (feed session_sv
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-sv","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session_sv {|{"method":"initialized"}|});
+   let rpc_sv id method_ params =
+     feed session_sv
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let thread_id_sv lines =
+     let text = String.concat "\n" lines in
+     let marker = {|"thread":{"id":"|} in
+     let rec find i =
+       if i + String.length marker > String.length text then ""
+       else if String.sub text i (String.length marker) = marker then
+         let start = i + String.length marker in
+         let rec stop j =
+           if j >= String.length text || text.[j] = '"' then j
+           else stop (j + 1)
+         in
+         String.sub text start (stop start - start)
+       else find (i + 1)
+     in
+     find 0
+   in
+   let tid_sv =
+     thread_id_sv
+       (rpc_sv 10 "thread/start"
+          {|{"cwd":"/tmp","approvalPolicy":"untrusted","sandbox":"read-only"}|})
+   in
+   (* relative writableRoots: reject, no notification, and the
+      previous read-only policy survives a later valid update *)
+   let bad_roots_sv =
+     rpc_sv 11 "thread/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","sandboxPolicy":{"type":"workspaceWrite","writableRoots":["relative"]}}|}
+          tid_sv)
+   in
+   let after_bad_sv =
+     rpc_sv 12 "thread/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","model":"m-sv"}|} tid_sv)
+   in
+   check
+     "negative probe settings relative writableRoots reject, previous \
+      sandbox kept"
+     (any_sv
+        "invalid sandboxPolicy: writable root is not absolute: relative"
+        bad_roots_sv
+      && not (any_sv {|"method":"thread/settings/updated"|} bad_roots_sv)
+      && any_sv {|"sandboxPolicy":{"type":"readOnly"|} after_bad_sv);
+   (* cwd-only update absolutizes and selects default environments *)
+   let cwd_sv =
+     rpc_sv 13 "thread/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","cwd":"sv-sub/../sv-dir"}|}
+          tid_sv)
+   in
+   let expected_cwd_sv =
+     M.resolve_cwd ~current_dir:(Sys.getcwd ()) ~home:None "sv-dir"
+   in
+   check
+     "unit settings cwd-only update absolutizes cwd and environments \
+      snapshot follows"
+     (any_sv
+        (Printf.sprintf {|"cwd":"%s"|} expected_cwd_sv)
+        cwd_sv
+      && any_sv
+           (Printf.sprintf
+              {|"environments":[{"environmentId":"local","cwd":"%s","runtimeWorkspaceRoots":["%s"]}]|}
+              expected_cwd_sv expected_cwd_sv)
+           cwd_sv);
+   (* explicit environments snapshot: roots default + dedupe *)
+   let env_sv =
+     rpc_sv 14 "thread/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","environments":[{"environmentId":"local","cwd":"/tmp/sv","runtimeWorkspaceRoots":["/tmp/a","/tmp/a"]}]}|}
+          tid_sv)
+   in
+   check "unit settings explicit environments snapshot resolved"
+     (any_sv
+        {|"environments":[{"environmentId":"local","cwd":"/tmp/sv","runtimeWorkspaceRoots":["/tmp/a"]}]|}
+        env_sv);
+   (* turn/settings/update: malformed threadId parses first,
+      relative environment cwd/root and duplicate ids reject
+      instead of targetUnavailable/applied *)
+   let turn_bad_id_sv =
+     rpc_sv 15 "turn/settings/update"
+       {|{"threadId":"not-a-uuid","turnId":"u","model":"m"}|}
+   in
+   let turn_unknown_sv =
+     rpc_sv 16 "turn/settings/update"
+       {|{"threadId":"00000000-0000-4000-8000-000000000000","turnId":"u","model":"m"}|}
+   in
+   let turn_rel_env_sv =
+     rpc_sv 17 "turn/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"u","environments":[{"environmentId":"local","cwd":"relative"}]}|}
+          tid_sv)
+   in
+   let turn_rel_root_sv =
+     rpc_sv 18 "turn/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"u","environments":[{"environmentId":"local","cwd":"/tmp","runtimeWorkspaceRoots":["relative"]}]}|}
+          tid_sv)
+   in
+   let turn_dup_env_sv =
+     rpc_sv 19 "turn/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"u","environments":[{"environmentId":"local","cwd":"/tmp"},{"environmentId":"local","cwd":"/tmp"}]}|}
+          tid_sv)
+   in
+   check
+     "negative probe turn/settings id parse + relative/duplicate \
+      environments reject"
+     (any_sv "invalid thread id" turn_bad_id_sv
+      && any_sv
+           "thread not found: 00000000-0000-4000-8000-000000000000"
+           turn_unknown_sv
+      && any_sv
+           "invalid cwd for environment `local`: path `relative` does \
+            not use absolute POSIX or Windows path syntax"
+           turn_rel_env_sv
+      && any_sv
+           "invalid runtime workspace root for environment `local`"
+           turn_rel_root_sv
+      && any_sv "duplicate turn environment id `local`" turn_dup_env_sv
+      && not
+           (any_sv {|"status":"targetUnavailable"|}
+              (turn_rel_env_sv @ turn_rel_root_sv @ turn_dup_env_sv)));
+   (* turn/start relative writableRoots: reject before execution,
+      sticky sandbox unchanged *)
+   let turn_bad_roots_sv =
+     rpc_sv 20 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"sandboxPolicy":{"type":"workspaceWrite","writableRoots":["~/extra"]}}|}
+          tid_sv)
+   in
+   let after_turn_bad_sv =
+     rpc_sv 21 "thread/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","model":"m-sv2"}|} tid_sv)
+   in
+   check
+     "negative probe turn/start home-relative writableRoots reject, \
+      no turn, sandbox kept"
+     (any_sv
+        "invalid sandboxPolicy: writable root is not absolute: ~/extra"
+        turn_bad_roots_sv
+      && not (any_sv {|"method":"turn/started"|} turn_bad_roots_sv)
+      && any_sv {|"sandboxPolicy":{"type":"readOnly"|} after_turn_bad_sv));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

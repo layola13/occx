@@ -32,6 +32,8 @@ module Processors = Codex_processors
 module Transport = Codex_transport
 module Dispatch_semantics = Codex_appserver_dispatch_semantics
 module Params = Codex_params
+module Settings_value_wiring =
+  Codex_appserver_unit_settings_value_semantics
 
 type config = {
   codex_home : string;
@@ -2445,6 +2447,26 @@ let handle_turn_start_decoded session id params =
                  "`permissions` cannot be combined with \
                   `sandboxPolicy`");
           ]
+      | Some _thread
+        when (match params with
+              | Some json ->
+                  Settings_value_wiring.sandbox_policy_gate_error json
+                  <> None
+              | None -> false) ->
+          (* SandboxPolicy::try_to_core (round 6): relative
+             writableRoots reject before sticky overrides land
+             or the turn executes under the old policy *)
+          [
+            respond_error id
+              (R.invalid_request
+                 (Option.value
+                    (match params with
+                    | Some json ->
+                        Settings_value_wiring.sandbox_policy_gate_error
+                          json
+                    | None -> None)
+                    ~default:""));
+          ]
       | Some thread ->
           (* turn/start thread-settings overrides are sticky
              upstream (Op::ThreadSettings before the turn):
@@ -2461,7 +2483,11 @@ let handle_turn_start_decoded session id params =
                     Some
                       (Store.normalize_environment_selection selection)
               | _ -> ());
-              (match J.string_field "cwd" raw with
+              (match
+                 Settings_value_wiring.resolve_cwd_of_params
+                   ~current_dir:(Sys.getcwd ())
+                   ~home:(Sys.getenv_opt "HOME") raw
+               with
               | Some cwd -> thread.Store.cwd <- cwd
               | None -> ());
               (match J.find "approvalPolicy" raw with
@@ -2474,8 +2500,8 @@ let handle_turn_start_decoded session id params =
               | Some reviewer ->
                   thread.Store.approvals_reviewer <- reviewer
               | None -> ());
-              (match J.find "sandboxPolicy" raw with
-              | Some (J.Object _ as policy) ->
+              (match Settings_value_wiring.sandbox_policy_core raw with
+              | Ok (Some policy) ->
                   thread.Store.sandbox_policy <- policy;
                   thread.Store.active_permission_profile <- J.Null
               | _ -> (
