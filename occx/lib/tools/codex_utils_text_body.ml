@@ -859,7 +859,11 @@ let normalize_boundaries items boundaries =
    always kept uncharged; audio kept iff its charge
    fits; omission notices appended after end
    boundaries. Returns items with charges. *)
-let truncate_measured_items items policy boundaries =
+(* Payload-carrying form: callers whose items hold more
+   than the budget shape (MCP image/audio references) keep
+   their original item; [text_payload] builds the payload
+   for generated snippet/notice text items. *)
+let truncate_measured_items_gen ~text_payload items policy boundaries =
   let remaining =
     ref
       (match policy with
@@ -870,7 +874,7 @@ let truncate_measured_items items policy boundaries =
   let out = ref [] in
   let boundary_queue = ref boundaries in
   List.iteri
-    (fun index (item, audio_tokens) ->
+    (fun index (item, audio_tokens, payload) ->
       let item_out = List.length !out in
       let item_policy =
         match policy with
@@ -899,7 +903,9 @@ let truncate_measured_items items policy boundaries =
               in
               text_edit := edit;
               if snippet = "" then incr omitted_text
-              else out := !out @ [ (Input_text snippet, 0) ];
+              else
+                out :=
+                  !out @ [ (Input_text snippet, 0, text_payload snippet) ];
               remaining := 0;
               false
         | Input_image | Encrypted_content -> true
@@ -931,7 +937,7 @@ let truncate_measured_items items policy boundaries =
         | _ -> ()
       in
       drain_boundaries ();
-      if keep then out := !out @ [ (item, audio_tokens) ])
+      if keep then out := !out @ [ (item, audio_tokens, payload) ])
     items;
   List.iter
     (fun boundary ->
@@ -941,22 +947,30 @@ let truncate_measured_items items policy boundaries =
   let notices =
     (if !omitted_text > 0 then
        [
-         ( Input_text
-             (Printf.sprintf "[omitted %d text items ...]" !omitted_text),
-           0 );
+         (let notice =
+            Printf.sprintf "[omitted %d text items ...]" !omitted_text
+          in
+          (Input_text notice, 0, text_payload notice));
        ]
      else [])
     @
     if !omitted_audio > 0 then
       [
-        ( Input_text
-            (Printf.sprintf "[omitted %d audio items ...]"
-               !omitted_audio),
-          0 );
+        (let notice =
+           Printf.sprintf "[omitted %d audio items ...]" !omitted_audio
+         in
+         (Input_text notice, 0, text_payload notice));
       ]
     else []
   in
   !out @ notices
+
+let truncate_measured_items items policy boundaries =
+  truncate_measured_items_gen
+    ~text_payload:(fun text -> Input_text text)
+    (List.map (fun (item, charge) -> (item, charge, item)) items)
+    policy boundaries
+  |> List.map (fun (item, charge, _) -> (item, charge))
 
 let truncate_output_items items policy boundaries =
   let measured =

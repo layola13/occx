@@ -3669,3 +3669,99 @@ snapshot capture/replay (lib/web_shell_snapshot.ml,
 lib/snapshot.ml) registered only; no replacement,
 proxy/brokered-credential env semantics have no ococ
 counterpart.
+
+## Unit-test surface seventeenth round (tools, 2026-12-27)
+
+Denominator expands into core/src/tools/context_tests.rs
+(all 16 named cases, 17 expansions): truly run in the
+new codex_tool_output_context_upstream_unit_test_
+selftest (28/28: upstream assertions verbatim plus
+resident probes).  The tools unit-test registry rises
+742 -> 758 named cases, pinned 758/758 in this
+denominator.  Still unregistered: spec_plan (84),
+multi_agents and other handler files, codex-mcp
+remainder and other crates.  Occurrence caliber
+unchanged (frozen, equivalent-deduction residual about
+14,714; long tail registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| custom/function payload roundtrip, custom content items, log preview | 4 | pure semantic | 一致 after fix 2 |
+| MCP code-mode private _meta omission (incl. byte/token expansions) | 3 expansions | pure semantic, fail-open priority (private metadata leak) | 一致 |
+| MCP wall time, large/mixed truncation, duplicate-JSON exclusion, link origin, content items preserved | 6 | pure semantic, fail-open priority (unbounded history output) | 一致 after fix 1 |
+| tool_search payload roundtrip | 1 | pure semantic | 一致 after fix 2 |
+| exec truncated format, metadata budget reserve (byte/token), omission metadata | 3 | pure semantic, fail-open priority (budget double-truncation) | 一致 |
+
+Blocked this round: none.  Wiring gaps registered, not
+fake-connected (root/host): the prepared MCP call's
+output_token_limit override of truncation_policy
+(handlers/mcp.rs) has no supply seam yet -- the
+assembly host supplies the model_info policy (default
+Bytes 10_000) only; the audio decoded-duration probe
+cache behind estimate_tool_audio_tokens is a host seam,
+so the truncation charge uses the encoded-size
+fallback; Codex_tool_output_context has no assembly
+caller yet (registry dispatch still carries the
+text/content-items shape), so its shapes are pinned
+production bodies awaiting the AnyToolResult wiring.
+
+Fixes (tools partition only):
+1. FAIL-OPEN: McpToolOutput had no truncation_policy
+   and response_payload neither sanitized original
+   image detail nor truncated, so oversized MCP output
+   reached history/model unbounded and original detail
+   reached models that cannot request it.  Field added
+   (required, no default), response_payload now runs
+   sanitize_original_image_detail then
+   truncate_function_output_payload at
+   with_serialization_allowance(policy) (mixed items
+   via the new payload-carrying
+   truncate_measured_items_gen in
+   codex_utils_text_body.ml, so image/audio references
+   survive truncation), fallback_token_limit_override
+   transcribed, host/assembly wiring supplied, and the
+   assembly passes can_request_original_image_detail
+   through instead of hardcoding false.
+2. Function/ApplyPatch/Aborted/ToolSearch/Exec output
+   shapes and function_tool_response had no production
+   body; transcribed context.rs semantic 1:1 into
+   codex_tool_output_context.ml over Codex_exec
+   rendering (lone-text body collapse, custom vs
+   function vs tool_search items, aborted shapes,
+   apply_patch empty code-mode result, exec code-mode
+   field skipping and post-tool-use gates).
+3. content_items_to_text kept blank segments and
+   returned Some "" for empty; upstream drops blanks
+   and is None when no segment remains.  resource_link
+   retention required a string uri; upstream gates only
+   on a string origin_call_id and copies uri verbatim.
+
+Resident negative probes added: original detail
+sanitized unless supported; oversized audio omitted
+with notice; blank content derives no text and
+success defaults true; resource_link origin gate and
+non-string uri verbatim; aborted tool_search/by_user
+shapes; apply_patch code-mode empty; exec code-mode
+absent-field skipping and post gates; fallback token
+override allowance.  Prior probes unchanged.
+
+Selftest: codex_tool_output_context_upstream_unit_
+test_selftest 28/28, codex_runtime_snapshot_upstream_
+unit_test_selftest 77/77, codex_approvals_upstream_
+unit_test_selftest 33/33, codex_tool_registry_
+upstream_unit_test_selftest 86/86, codex_tool_router_
+upstream_unit_test_selftest 71/71, codex_mcp_
+pagination_upstream_unit_test_selftest 27/27,
+codex_stdin_approval_upstream_unit_test_selftest
+57/57, codex_network_approval_upstream_unit_test_
+selftest 33/33, codex_exec_sandbox_upstream_unit_
+test_selftest 25/25, codex_shell_snapshot_upstream_
+unit_test_selftest 38/38, codex_shell_command_parse_
+upstream_unit_test_selftest 93/93, codex_shell_
+command_upstream_unit_test_selftest 102/102,
+codex_tools_upstream_unit_test_selftest 113/113,
+codex_apply_patch_upstream_unit_test_selftest 72/72,
+codex_tools_selftest 2204/2204, all dune -j 2 (own
+build dir under .tmp-cache/ut17-tools-build).  ococ
+overlap: none (opencode tool-result shapes differ);
+registered only.

@@ -29,6 +29,8 @@ module Json = Codex_json
 module Spec = Codex_tool_spec
 module Registry = Codex_registry
 module Mcp = Codex_mcp_tools
+module Trunc = Codex_truncation
+module Text_body = Codex_utils_text_body
 
 let legacy_mcp_tool_name_prefix = "mcp__"
 let mcp_tool_name_delimiter = "__"
@@ -236,13 +238,17 @@ let content_item_to_json = function
       Json.Object
         [ ("type", Json.String "input_audio"); ("audio_url", Json.String audio_url) ]
 
+(* function_call_output_content_items_to_text: blank text
+   segments are dropped; no segment at all is None. *)
 let content_items_to_text items =
   let texts =
     List.filter_map
-      (function Input_text text -> Some text | _ -> None)
+      (function
+        | Input_text text when String.trim text <> "" -> Some text
+        | _ -> None)
       items
   in
-  if texts = [] && items <> [] then None else Some (String.concat "\n" texts)
+  if texts = [] then None else Some (String.concat "\n" texts)
 
 (* is_json_fallback: bare text block whose JSON equals the
    structured content (semantic JSON equality) *)
@@ -326,6 +332,7 @@ type mcp_tool_output = {
   result_metadata_capture_allowed : bool;
   wall_time_seconds : float;
   original_image_detail_supported : bool;
+  truncation_policy : Trunc.policy;
 }
 
 let wall_time_header wall_time_seconds =
@@ -342,38 +349,112 @@ let log_output output =
   let header = wall_time_header output.wall_time_seconds in
   if text = "" then header else header ^ "\n" ^ text
 
-let response_payload output =
-  let payload = as_function_call_output_payload output.result output.output_mode in
-  let header = wall_time_header output.wall_time_seconds in
+(* sanitize_original_image_detail (tools/image_detail.rs):
+   original detail falls back to the default unless the
+   model can request it. *)
+let sanitize_original_image_detail ~supported items =
+  if supported then items
+  else
+    List.map
+      (function
+        | Input_image ({ detail = "original"; _ } as image) ->
+            Input_image { image with detail = default_image_detail }
+        | item -> item)
+      items
+
+(* truncate_function_output_payload over the MCP payload
+   shape: text truncates in place, items take the mixed
+   budget path (images/encrypted uncharged, audio charged
+   by estimated tokens -- encoded-size fallback here, the
+   decoded-duration probe cache is a host seam). *)
+let truncate_payload payload policy =
   match payload.body with
   | Text_body text ->
-      let text = ref text in
-      List.iter
-        (fun block ->
-          match
-            ( Json.member "type" block,
-              Json.member "uri" block,
-              Json.member "origin_call_id" block )
-          with
-          | Some (Json.String "resource_link"), Some (Json.String uri),
-            Some (Json.String origin_call_id) ->
-              text :=
-                !text ^ "\n"
-                ^ Json.to_string
-                    (Json.Object
-                       [
-                         ("type", Json.String "resource_link");
-                         ("uri", Json.String uri);
-                         ("origin_call_id", Json.String origin_call_id);
-                       ])
-          | _ -> ())
-        output.result.content;
-      let body =
-        if !text = "" then header else header ^ "\n" ^ !text
-      in
-      { payload with body = Text_body body }
+      { payload with body = Text_body (Trunc.truncate_text text policy) }
   | Items_body items ->
-      { payload with body = Items_body (Input_text header :: items) }
+      let measured =
+        List.map
+          (fun item ->
+            let shape, charge =
+              match item with
+              | Input_text text -> (Text_body.Input_text text, 0)
+              | Input_image _ -> (Text_body.Input_image, 0)
+              | Input_audio url ->
+                  let tokens = Trunc.approx_token_count url in
+                  (Text_body.Input_audio tokens, tokens)
+              | Encrypted_content _ -> (Text_body.Encrypted_content, 0)
+            in
+            (shape, charge, item))
+          items
+      in
+      let truncated =
+        Text_body.truncate_measured_items_gen
+          ~text_payload:(fun text -> Input_text text)
+          measured policy []
+      in
+      {
+        payload with
+        body = Items_body (List.map (fun (_, _, item) -> item) truncated);
+      }
+
+let response_payload output =
+  let payload = as_function_call_output_payload output.result output.output_mode in
+  let payload =
+    match payload.body with
+    | Items_body items ->
+        {
+          payload with
+          body =
+            Items_body
+              (sanitize_original_image_detail
+                 ~supported:output.original_image_detail_supported items);
+        }
+    | Text_body _ -> payload
+  in
+  let header = wall_time_header output.wall_time_seconds in
+  let payload =
+    match payload.body with
+    | Text_body text ->
+        let text = ref text in
+        List.iter
+          (fun block ->
+            match
+              ( Json.member "type" block,
+                Json.member "origin_call_id" block )
+            with
+            | Some (Json.String "resource_link"), Some (Json.String origin_call_id) ->
+                let uri =
+                  match Json.member "uri" block with
+                  | Some uri -> uri
+                  | None -> Json.Null
+                in
+                text :=
+                  !text ^ "\n"
+                  ^ Json.to_string
+                      (Json.Object
+                         [
+                           ("type", Json.String "resource_link");
+                           ("uri", uri);
+                           ("origin_call_id", Json.String origin_call_id);
+                         ])
+            | _ -> ())
+          output.result.content;
+        let body =
+          if !text = "" then header else header ^ "\n" ^ !text
+        in
+        { payload with body = Text_body body }
+    | Items_body items ->
+        { payload with body = Items_body (Input_text header :: items) }
+  in
+  (* History receives this budget in tokens.  Code Mode
+     keeps the raw result. *)
+  truncate_payload payload
+    (Trunc.with_serialization_allowance output.truncation_policy)
+
+(* fallback_token_limit_override *)
+let fallback_token_limit_override output =
+  Trunc.token_budget
+    (Trunc.with_serialization_allowance output.truncation_policy)
 
 let output_success_for_logging output = result_success output.result
 let output_budget_applied = true
@@ -695,6 +776,7 @@ type host = {
   observe_server_result : call_tool_result -> unit;
   output_mode : output_mode;
   original_image_detail_supported : bool;
+  truncation_policy : Trunc.policy;
   now_seconds : unit -> float;
 }
 
@@ -827,6 +909,7 @@ let handle_call host definition ~call_id ~encrypted payload =
                   wall_time_seconds = host.now_seconds () -. started;
                   original_image_detail_supported =
                     host.original_image_detail_supported;
+                  truncation_policy = host.truncation_policy;
                 }
           | Error (Registry.Respond_to_model message) ->
               (* AbortedToolOutput: model-visible, not an error *)
@@ -839,6 +922,7 @@ let handle_call host definition ~call_id ~encrypted payload =
                   wall_time_seconds = host.now_seconds () -. started;
                   original_image_detail_supported =
                     host.original_image_detail_supported;
+                  truncation_policy = host.truncation_policy;
                 }
           | Error error -> Error error))
   | _ ->

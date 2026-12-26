@@ -21,6 +21,35 @@ inner occurrences inside bodied verbatim spans
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
 
+Unit-test surface round 17 (2026-12-27, tools line):
+core/src/tools/context_tests.rs all 16 named cases
+(17 expansions) truly run in
+codex_tool_output_context_upstream_unit_test_selftest
+28/28 (upstream assertions + resident probes); tools
+unit-test registry 742 -> 758 named, pinned 758/758 in
+this denominator.  New production module
+codex_tool_output_context.ml (Function/ApplyPatch/
+Aborted/ToolSearch/Exec output shapes +
+function_tool_response, previously no production body).
+Fail-open fixes: McpToolOutput.response_payload now
+sanitizes original image detail and truncates to
+with_serialization_allowance(truncation_policy) --
+before, oversized MCP output reached history unbounded
+and original detail reached unsupported models;
+truncation_policy is a required field wired from the
+assembly host (model_info policy seam, default
+Bytes 10_000; prepared-call output_token_limit override
+registered as not yet supplied), and the assembly now
+passes can_request_original_image_detail through
+instead of hardcoding false.  content_items_to_text
+drops blank segments and is None when empty, as
+upstream; resource_link retention no longer requires
+a string uri.  Audio truncation charge uses the
+encoded-size fallback (decoded-duration probe cache is
+a host seam).  Occurrence long tail frozen
+(equivalent-deduction residual about 14,714).
+Detail in DIFFERENTIAL_SCAN_VERDICTS.md round 17.
+
 Unit-test surface round 16 (2026-12-27, tools line):
 core/src/tools/runtimes/mod_tests.rs 27 of 35 named
 cases (28 expansions) plus inline prepare_powershell_

@@ -253,6 +253,11 @@ type host = {
   (* model_info.supports_image_detail_original
      (tools/image_detail.rs can_request_original_image_detail) *)
   can_request_original_image_detail : bool;
+  (* model_info.truncation_policy (handlers/mcp.rs captures
+     it per call; a prepared call's output_token_limit
+     overrides upstream -- that prepared-call seam is not
+     yet supplied here, registered) *)
+  mcp_truncation_policy : Codex_truncation.policy;
   (* ext/goal tools (Feature::Goals, stable, default on):
      the root supplies the persistent thread id and the
      goal store (state DB upstream); an empty thread id is
@@ -372,6 +377,7 @@ let default_host ~cwd =
     request_permissions_enabled = false;
     in_plan_mode = false;
     can_request_original_image_detail = false;
+    mcp_truncation_policy = Codex_truncation.Bytes 10_000;
     goals_enabled = true;
     goal_thread_id = "";
     goal_store = Goals.create_store ();
@@ -1382,7 +1388,9 @@ let mcp_dispatch_host host connected annotations approval_mode
         result);
     observe_server_result = (fun _ -> ());
     output_mode = Dispatch.Prefer_structured;
-    original_image_detail_supported = false;
+    original_image_detail_supported =
+      host.can_request_original_image_detail;
+    truncation_policy = host.mcp_truncation_policy;
     now_seconds = Unix.gettimeofday;
   }
 

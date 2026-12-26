@@ -271,7 +271,8 @@ let () =
          tool_input = json_of {|{"path":{"file_id":"file_123"}}|};
          result_metadata_capture_allowed = false;
          wall_time_seconds = 0.042;
-         original_image_detail_supported = true }
+         original_image_detail_supported = true;
+         truncation_policy = Codex_tools.Codex_truncation.Bytes 1024 }
      in
      Mcp_dispatch.post_tool_use_payload definition
        (Registry.Function_payload
