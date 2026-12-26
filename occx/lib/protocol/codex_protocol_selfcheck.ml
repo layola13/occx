@@ -3905,6 +3905,31 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("item plugin negative probe: " ^ name) ok)
+    Codex_protocol.Codex_app_server_item_plugin_negative_probes.checks;
+  check "item plugin negative probe count"
+    (Codex_protocol.Codex_app_server_item_plugin_negative_probes
+     .check_count
+     = 26);
+  check "binary entry item plugin gate intercepts forged installed"
+    (match
+       Entry.item_plugin_gate_entry
+         (J.Object
+            [
+              ("id", J.String "p-1");
+              ("name", J.String "Gmail");
+              ( "source",
+                J.Object [ ("type", J.String "remote") ] );
+              ("installed", J.String "yes");
+              ("enabled", J.Bool true);
+              ("installPolicy", J.String "AVAILABLE");
+              ("authPolicy", J.String "ON_USE");
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry

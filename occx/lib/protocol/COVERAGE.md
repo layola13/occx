@@ -11139,3 +11139,93 @@ codex_protocol_selfcheck.exe; full protocol selfcheck:
 gate; first pre-fix run 3,423 ok / 17 FAIL, exactly the
 deviations above, runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Round 79 (app-server item/plugin wire negative probes;
+primary occurrence already 0, unchanged): 26 new
+adversarial probes in the new sibling file
+codex_app_server_item_plugin_negative_probes.ml over
+the v2 item/plugin wire codecs (protocol/v2 plugin.rs
+skills/marketplace/plugin params, entries, interface,
+source, share surface and summary / item.rs
+ThreadItemPayload agent/user/mcp/sub-agent shapes,
+McpToolCallAppContext, dynamic-tool result, call params
+and content items / hook.rs HookHandlerMetadata /
+shared.rs CodexErrorInfo, plus the core
+AgentMessageModeration display contract in protocol
+items/display.rs), each triggered valid and adversarial
+through the main decode path of each codec, plus the
+item_plugin_gate sub-path re-exported from the binary
+protocol entry; wiring registry 22 points, every
+registered point has a caller. Rounds 75-78 closed the
+envelope, v2 payload, app-server wire and
+exec/policy/MCP wire, but these round-17 decoders were
+only exercised by positive surface semantics, so a
+forged wire was honoured. First run: 3,451 ok / 17 FAIL
+(16 probes + the binary-entry gate; 6 controls and 4
+already-strict adversarial probes passed), all real
+deviations verified against upstream protocol/v2 and
+items/display.rs: normalize_specs is type-blind, so
+required/optional String, bool, Vec<String> and i64
+fields kept wrong types verbatim across plugin summary
+(installed:"yes", keywords:[7], installedAt), interface,
+source, share target/principal/context, marketplace and
+skills params, plugin read/install/uninstall/skill-read
+and share params/responses, agent/user/mcp/sub-agent
+items, hook handler and dynamic-tool params/content;
+phase/delivery/mcp-status/mcpAppUi enums were never
+validated; AsyncUserInputQuestion ignored fields
+although upstream is deny_unknown_fields; memory
+citation line numbers accepted values past u32; the
+hand-written moderation/display/annotation/block,
+wellbeing and dynamic-result decoders read duplicate
+known fields first-spelling-won (provenance forgery -- a
+second moderated/mode/success spelling was silently
+dropped); wellbeing scores kept duplicate BTreeMap keys
+verbatim; and a null JsonValue arguments was rejected
+although upstream accepts it (the one fail-closed
+deviation; the other 15 are fail-open). All now strict
+serde-form semantics in
+codex_app_server_v2_item_plugin_codecs.ml:
+check_no_duplicates in the hand-written decoders,
+scalar/vec/i64/u32 shape validators on the item/plugin
+fields, phase/delivery/status/display-mode enum
+validation, deny_unknown on async questions, BTreeMap
+last-wins sorted dedupe for wellbeing scores, and a
+required-JsonValue spec (present null valid, absence
+missing) for mcp/dynamic arguments. Controls pin
+upstream defaults and degradations: no
+deny_unknown_fields outside AsyncUserInputQuestion
+(unknown and duplicate-unknown fields ignored,
+variant-foreign fields dropped), Option fields absent
+or null are None, availability defaults to AVAILABLE
+with the ENABLED alias, disabledReason unknown strings
+read as unknown (serde other), CodexErrorInfo unknown
+or malformed structured wires read as other (untagged
+catchall), an unreadable display leaves the answer
+moderated and an invalid wellbeing list is dropped
+without discarding the block, structuredContent counts
+by presence even when null, arguments is any JsonValue,
+and reasoningEffort is a custom string. Registered
+divergences, not probed as upstream-accept:
+ThreadItemPayload variants beyond agent/user/mcp/
+sub-agent are carried verbatim, inner record types
+beyond the validated scalar/vec shapes
+(McpToolCallResult) are carried verbatim, and duplicate
+fields inside the Value-carried display/wellbeing
+payloads degrade (moderated/dropped) rather than
+collapsing last-wins as serde_json Value parsing would.
+Fail-open cluster closed: forged installed/enabled
+plugin provenance, duplicate moderation/display/result
+wires and unvalidated item/plugin scalar shapes on the
+main decode path. ococ overlap registered only; nothing
+reused.
+
+Selftest round 79: TMPDIR=~/workspace/.tmp-cache/protocol79
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol79/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,468 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,440 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,451 ok / 17 FAIL, exactly the
+deviations above, runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

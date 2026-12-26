@@ -94,6 +94,95 @@ let validate_enum_list_field json name variants =
       go items
   | Some _ -> Error ("invalid type for " ^ name ^ ", expected a sequence")
 
+(* Round 79 negative-probe hardening: normalize_specs is
+   type-blind, so scalar/vec field shapes are validated
+   here, and the hand-written decoders reject duplicate
+   known fields as serde derived structs and internally
+   tagged variants do. *)
+let check_no_duplicates json names =
+  match json with
+  | J.Object fields ->
+      let rec go = function
+        | [] -> Ok ()
+        | name :: rest ->
+            if
+              List.length (List.filter (fun (k, _) -> k = name) fields)
+              > 1
+            then Error ("duplicate field `" ^ name ^ "`")
+            else go rest
+      in
+      go names
+  | _ -> Error "invalid type, expected struct"
+
+let validate_all checks =
+  List.fold_left
+    (fun acc check -> match acc with Ok () -> check | error -> error)
+    (Ok ()) checks
+
+let validate_req_string_field json name =
+  match J.find name json with
+  | Some (J.String _) -> Ok ()
+  | Some _ ->
+      Error ("invalid type for " ^ name ^ ", expected a string")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let validate_opt_bool_field json name =
+  match J.find name json with
+  | None | Some J.Null | Some (J.Bool _) -> Ok ()
+  | Some _ ->
+      Error ("invalid type for " ^ name ^ ", expected a boolean")
+
+let validate_req_bool_field json name =
+  match J.find name json with
+  | Some (J.Bool _) -> Ok ()
+  | Some _ ->
+      Error ("invalid type for " ^ name ^ ", expected a boolean")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let is_i64_text text =
+  match Int64.of_string_opt text with
+  | Some _ -> true
+  | None -> false
+
+let validate_opt_i64_field json name =
+  match J.find name json with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Number text) when is_i64_text text -> Ok ()
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected i64")
+
+let validate_string_list_field json name =
+  match J.find name json with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Array items) when List.for_all is_string items -> Ok ()
+  | Some _ ->
+      Error
+        ("invalid type for " ^ name ^ ", expected a sequence of strings")
+
+let validate_req_string_list_field json name =
+  match J.find name json with
+  | Some (J.Array items) when List.for_all is_string items -> Ok ()
+  | Some _ ->
+      Error
+        ("invalid type for " ^ name ^ ", expected a sequence of strings")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let validate_u32_field json name =
+  match J.find name json with
+  | Some (J.Number text) -> (
+      match int_of_string_opt text with
+      | Some value when 0 <= value && value <= 4294967295 -> Ok ()
+      | _ -> Error ("invalid value for " ^ name ^ ", expected u32"))
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected u32")
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+(* A required JsonValue field: present with any value,
+   null included; only absence is missing. *)
+let json_value_req name =
+  W.custom name (function
+    | None -> Error ("missing field `" ^ name ^ "`")
+    | Some value -> Ok (Some value))
+
+
 let map_array_field json name f =
   match J.find name json with
   | None | Some J.Null -> Ok json
@@ -119,6 +208,7 @@ let map_object_field json name f =
 
 (* AnswerAnnotation: tag "kind", wellbeingHelpline{subject}. *)
 let answer_annotation_of_json json =
+  let* () = check_no_duplicates json [ "kind"; "subject" ] in
   match (J.opt_string json "kind", J.opt_string json "subject") with
   | Some "wellbeingHelpline", Some ("answer" | "prompt" as subject) ->
       Ok
@@ -130,6 +220,9 @@ let answer_annotation_of_json json =
 (* BlockReason: tag "kind", protection{protectionType} |
    cyber{trustedAccess? skip-none}. *)
 let block_reason_of_json json =
+  let* () =
+    check_no_duplicates json [ "kind"; "protectionType"; "trustedAccess" ]
+  in
   match J.opt_string json "kind" with
   | Some "protection" -> (
       match J.opt_string json "protectionType" with
@@ -154,6 +247,11 @@ let block_reason_of_json json =
    (AgentMessageDisplayVersion try_from u8); unknown fields
    are dropped as serde ignores them. *)
 let agent_message_display_of_json json =
+  let* () =
+    check_no_duplicates json
+      [ "version"; "mode"; "annotation"; "trustedContacts"; "replacement";
+        "reason" ]
+  in
   match J.find "version" json with
   | Some (J.Number "1") -> (
       match J.opt_string json "mode" with
@@ -179,7 +277,9 @@ let agent_message_display_of_json json =
           match J.find "replacement" json with
           | Some replacement
             when J.opt_string replacement "kind"
-                 = Some "wellbeingPromptHelpline" ->
+                 = Some "wellbeingPromptHelpline"
+                 && Result.is_ok
+                      (check_no_duplicates replacement [ "kind" ]) ->
               Ok
                 (J.Object
                    [ ("version", J.Number "1");
@@ -204,6 +304,9 @@ let agent_message_display_of_json json =
 
 (* PromptWellbeingResult {inputItemId, scores, labels}. *)
 let prompt_wellbeing_result_of_json json =
+  let* () =
+    check_no_duplicates json [ "inputItemId"; "scores"; "labels" ]
+  in
   match
     ( J.opt_string json "inputItemId",
       J.find "scores" json,
@@ -212,6 +315,15 @@ let prompt_wellbeing_result_of_json json =
   | Some input_item_id, Some (J.Object scores), Some labels
     when List.for_all (fun (_, v) -> is_number v) scores
          && string_list_ok labels ->
+      (* scores is a BTreeMap: duplicate keys last-wins,
+         serialized sorted by key. *)
+      let scores =
+        List.fold_left
+          (fun acc (key, value) ->
+            (key, value) :: List.remove_assoc key acc)
+          [] scores
+        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+      in
       Ok
         (J.Object
            [ ("inputItemId", J.String input_item_id);
@@ -235,6 +347,10 @@ let prompt_wellbeing_results_of_json = function
    discarding the block. Core serialization skips None
    promptWellbeingResults/display. *)
 let core_agent_message_moderation_of_json json =
+  let* () =
+    check_no_duplicates json
+      [ "moderated"; "display"; "promptWellbeingResults" ]
+  in
   match J.find "moderated" json with
   | Some (J.Bool moderated) ->
       let display_value = J.find "display" json in
@@ -301,7 +417,16 @@ let message_file_environment_specs =
   [ W.req "environmentId"; W.opt "cwd"; W.req "workspaceRoots" ]
 
 let message_file_environment_of_json json =
-  W.normalize_specs message_file_environment_specs json
+  let* normalized =
+    W.normalize_specs message_file_environment_specs json
+  in
+  let* () =
+    validate_all
+      [ validate_req_string_field normalized "environmentId";
+        validate_string_field normalized "cwd";
+        validate_req_string_list_field normalized "workspaceRoots" ]
+  in
+  Ok normalized
 
 (* ---- McpToolCallAppContext ---- *)
 
@@ -310,7 +435,18 @@ let mcp_tool_call_app_context_specs =
     W.opt "appName"; W.opt "actionName" ]
 
 let mcp_tool_call_app_context_of_json json =
-  W.normalize_specs mcp_tool_call_app_context_specs json
+  let* normalized =
+    W.normalize_specs mcp_tool_call_app_context_specs json
+  in
+  let* () =
+    validate_all
+      [ validate_req_string_field normalized "connectorId";
+        validate_string_field normalized "linkId";
+        validate_string_field normalized "resourceUri";
+        validate_string_field normalized "appName";
+        validate_string_field normalized "actionName" ]
+  in
+  Ok normalized
 
 let mcp_tool_call_app_context_to_json =
   mcp_tool_call_app_context_of_json
@@ -338,6 +474,56 @@ let memory_citation_specs =
 let async_question_specs =
   [ W.req "title"; W.opt "options" ]
 
+let async_question_of_json json =
+  (* AsyncUserInputQuestion is deny_unknown_fields. *)
+  let* () = W.deny_unknown json [ "title"; "options" ] in
+  let* normalized = W.normalize_specs async_question_specs json in
+  let* () =
+    validate_all
+      [ validate_req_string_field normalized "title";
+        validate_string_list_field normalized "options" ]
+  in
+  Ok normalized
+
+let memory_citation_of_json json =
+  let* normalized = W.normalize_specs memory_citation_specs json in
+  let* () =
+    validate_req_string_list_field normalized "threadIds"
+  in
+  match J.find "entries" normalized with
+  | Some (J.Array entries) ->
+      let* () =
+        validate_all
+          (List.concat_map
+             (fun entry ->
+               [ validate_req_string_field entry "path";
+                 validate_u32_field entry "lineStart";
+                 validate_u32_field entry "lineEnd";
+                 validate_req_string_field entry "note" ])
+             entries)
+      in
+      Ok normalized
+  | _ -> Error "invalid type for entries, expected a sequence"
+
+let mcp_tool_call_error_of_json json =
+  let* normalized = W.normalize_specs [ W.req "message" ] json in
+  let* () = validate_req_string_field normalized "message" in
+  Ok normalized
+
+let mcp_app_ui_of_json json =
+  let* normalized =
+    W.normalize_specs
+      [ W.req "resourceUri"; W.req "preferredModelDisplayMode" ]
+      json
+  in
+  let* () =
+    validate_all
+      [ validate_req_string_field normalized "resourceUri";
+        W.validate_enum_field normalized "preferredModelDisplayMode"
+          [ "inline"; "fullscreen" ] ]
+  in
+  Ok normalized
+
 let thread_item_payload_of_json json =
   match J.opt_string json "type" with
   | Some "agentMessage" ->
@@ -347,17 +533,24 @@ let thread_item_payload_of_json json =
           W.opt "questions"; W.opt "fileEnvironment" ]
       in
       let* normalized = W.normalize_specs specs json in
+      let* () =
+        validate_all
+          [ validate_req_string_field normalized "id";
+            validate_req_string_field normalized "text";
+            W.validate_enum_field normalized "phase"
+              [ "commentary"; "partial_answer"; "final_answer" ];
+            W.validate_enum_field normalized "delivery" [ "async" ] ]
+      in
       let* normalized =
         map_object_field normalized "moderation"
           agent_message_moderation_of_json
       in
       let* normalized =
-        map_object_field normalized "memoryCitation" (fun citation ->
-            W.normalize_specs memory_citation_specs citation)
+        map_object_field normalized "memoryCitation"
+          memory_citation_of_json
       in
       let* normalized =
-        map_array_field normalized "questions" (fun question ->
-            W.normalize_specs async_question_specs question)
+        map_array_field normalized "questions" async_question_of_json
       in
       map_object_field normalized "fileEnvironment"
         message_file_environment_of_json
@@ -366,18 +559,43 @@ let thread_item_payload_of_json json =
         [ W.req "type"; W.req "id"; W.opt "clientId"; W.req "content" ]
       in
       let* normalized = W.normalize_specs specs json in
+      let* () =
+        validate_all
+          [ validate_req_string_field normalized "id";
+            validate_string_field normalized "clientId" ]
+      in
       map_array_field normalized "content" user_input_of_json
   | Some "mcpToolCall" ->
       let specs =
-        [ W.req "type"; W.req "id"; W.req "server"; W.opt "environmentId";
-          W.req "tool"; W.req "status"; W.req "arguments";
-          W.opt "appContext"; W.opt_skip "mcpAppResourceUri";
-          W.opt "mcpAppUi"; W.opt "pluginId"; W.opt "readOnlyHint";
-          W.opt "result"; W.opt "error"; W.opt "durationMs" ]
+        [ W.req "type"; W.req "id"; W.req "server";
+          W.opt "environmentId"; W.req "tool"; W.req "status";
+          json_value_req "arguments"; W.opt "appContext";
+          W.opt_skip "mcpAppResourceUri"; W.opt "mcpAppUi";
+          W.opt "pluginId"; W.opt "readOnlyHint"; W.opt "result";
+          W.opt "error"; W.opt "durationMs" ]
       in
       let* normalized = W.normalize_specs specs json in
-      map_object_field normalized "appContext"
-        mcp_tool_call_app_context_of_json
+      let* () =
+        validate_all
+          [ validate_req_string_field normalized "id";
+            validate_req_string_field normalized "server";
+            validate_string_field normalized "environmentId";
+            validate_req_string_field normalized "tool";
+            W.validate_enum_field normalized "status"
+              [ "inProgress"; "completed"; "failed" ];
+            validate_string_field normalized "mcpAppResourceUri";
+            validate_string_field normalized "pluginId";
+            validate_opt_bool_field normalized "readOnlyHint";
+            validate_opt_i64_field normalized "durationMs" ]
+      in
+      let* normalized =
+        map_object_field normalized "appContext"
+          mcp_tool_call_app_context_of_json
+      in
+      let* normalized =
+        map_object_field normalized "mcpAppUi" mcp_app_ui_of_json
+      in
+      map_object_field normalized "error" mcp_tool_call_error_of_json
   | Some "subAgentActivity" ->
       let specs =
         [ W.req "type"; W.opt "model"; W.opt "reasoningEffort";
@@ -386,8 +604,14 @@ let thread_item_payload_of_json json =
       in
       let* normalized = W.normalize_specs specs json in
       let* () =
-        W.validate_enum_field normalized "kind"
-          [ "started"; "interacted"; "interrupted"; "completed" ]
+        validate_all
+          [ validate_string_field normalized "model";
+            validate_string_field normalized "reasoningEffort";
+            validate_req_string_field normalized "id";
+            W.validate_enum_field normalized "kind"
+              [ "started"; "interacted"; "interrupted"; "completed" ];
+            validate_req_string_field normalized "agentThreadId";
+            validate_req_string_field normalized "agentPath" ]
       in
       Ok normalized
   | Some _ -> Ok json
@@ -400,12 +624,25 @@ let thread_item_payload_to_json = thread_item_payload_of_json
 let hook_handler_metadata_of_json json =
   match J.opt_string json "handlerType" with
   | Some "command" ->
-      W.normalize_specs
-        [ W.req "handlerType"; W.req "command"; W.bool_def "async" ]
-        json
+      let* normalized =
+        W.normalize_specs
+          [ W.req "handlerType"; W.req "command"; W.bool_def "async" ]
+          json
+      in
+      let* () = validate_req_string_field normalized "command" in
+      Ok normalized
   | Some "mcpTool" ->
-      W.normalize_specs
-        [ W.req "handlerType"; W.req "server"; W.req "tool" ] json
+      let* normalized =
+        W.normalize_specs
+          [ W.req "handlerType"; W.req "server"; W.req "tool" ]
+          json
+      in
+      let* () =
+        validate_all
+          [ validate_req_string_field normalized "server";
+            validate_req_string_field normalized "tool" ]
+      in
+      Ok normalized
   | Some ("prompt" | "agent") ->
       W.normalize_specs [ W.req "handlerType" ] json
   | Some other -> Error ("unknown variant `" ^ other ^ "`")
@@ -419,7 +656,11 @@ let skills_list_params_specs =
   [ W.vec_skip_empty "cwds"; W.bool_skip "forceReload" ]
 
 let skills_list_params_of_json json =
-  W.normalize_specs skills_list_params_specs json
+  let* normalized =
+    W.normalize_specs skills_list_params_specs json
+  in
+  let* () = validate_string_list_field normalized "cwds" in
+  Ok normalized
 
 let skills_list_params_to_json = skills_list_params_of_json
 
@@ -437,14 +678,27 @@ let marketplace_add_params_specs =
   [ W.req "source"; W.opt "refName"; W.opt "sparsePaths" ]
 
 let marketplace_add_params_of_json json =
-  W.normalize_specs marketplace_add_params_specs json
+  let* normalized =
+    W.normalize_specs marketplace_add_params_specs json
+  in
+  let* () =
+    validate_all
+      [ validate_req_string_field normalized "source";
+        validate_string_field normalized "refName";
+        validate_string_list_field normalized "sparsePaths" ]
+  in
+  Ok normalized
 
 let marketplace_add_params_to_json = marketplace_add_params_of_json
 
 let marketplace_upgrade_params_specs = [ W.opt "marketplaceName" ]
 
 let marketplace_upgrade_params_of_json json =
-  W.normalize_specs marketplace_upgrade_params_specs json
+  let* normalized =
+    W.normalize_specs marketplace_upgrade_params_specs json
+  in
+  let* () = validate_string_field normalized "marketplaceName" in
+  Ok normalized
 
 let marketplace_upgrade_params_to_json =
   marketplace_upgrade_params_of_json
@@ -456,7 +710,11 @@ let marketplace_remove_response_of_json json =
   let* normalized =
     W.normalize_specs marketplace_remove_response_specs json
   in
-  let* () = W.validate_absolute_path_field normalized "installedRoot" in
+  let* () =
+    validate_all
+      [ validate_req_string_field normalized "marketplaceName";
+        W.validate_absolute_path_field normalized "installedRoot" ]
+  in
   Ok normalized
 
 let marketplace_remove_response_to_json =
@@ -473,7 +731,23 @@ let marketplace_upgrade_response_of_json json =
   let* normalized =
     W.normalize_specs marketplace_upgrade_response_specs json
   in
-  let* () = validate_absolute_path_list_field normalized "upgradedRoots" in
+  let* () =
+    validate_all
+      [ validate_req_string_list_field normalized
+          "selectedMarketplaces";
+        validate_absolute_path_list_field normalized "upgradedRoots" ]
+  in
+  let* () =
+    match J.find "errors" normalized with
+    | Some (J.Array errors) ->
+        validate_all
+          (List.concat_map
+             (fun error ->
+               [ validate_req_string_field error "marketplaceName";
+                 validate_req_string_field error "message" ])
+             errors)
+    | _ -> Error "invalid type for errors, expected a sequence"
+  in
   Ok normalized
 
 let marketplace_upgrade_response_to_json =
@@ -490,15 +764,34 @@ let plugin_source_of_json json =
       let* () = W.validate_absolute_path_field normalized "path" in
       Ok normalized
   | Some "git" ->
-      W.normalize_specs
-        [ W.req "type"; W.req "url"; W.opt "path"; W.opt "refName";
-          W.opt "sha" ]
-        json
+      let* normalized =
+        W.normalize_specs
+          [ W.req "type"; W.req "url"; W.opt "path"; W.opt "refName";
+            W.opt "sha" ]
+          json
+      in
+      let* () =
+        validate_all
+          [ validate_req_string_field normalized "url";
+            validate_string_field normalized "path";
+            validate_string_field normalized "refName";
+            validate_string_field normalized "sha" ]
+      in
+      Ok normalized
   | Some "npm" ->
-      W.normalize_specs
-        [ W.req "type"; W.req "package"; W.opt "version";
-          W.opt "registry" ]
-        json
+      let* normalized =
+        W.normalize_specs
+          [ W.req "type"; W.req "package"; W.opt "version";
+            W.opt "registry" ]
+          json
+      in
+      let* () =
+        validate_all
+          [ validate_req_string_field normalized "package";
+            validate_string_field normalized "version";
+            validate_string_field normalized "registry" ]
+      in
+      Ok normalized
   | Some "remote" -> W.normalize_specs [ W.req "type" ] json
   | Some other -> Error ("unknown variant `" ^ other ^ "`")
   | None -> Error "missing field `type`"
@@ -520,10 +813,21 @@ let plugin_interface_specs =
 
 let plugin_interface_of_json json =
   let* normalized = W.normalize_specs plugin_interface_specs json in
-  let* () = W.validate_absolute_path_field normalized "composerIcon" in
-  let* () = W.validate_absolute_path_field normalized "logo" in
-  let* () = W.validate_absolute_path_field normalized "logoDark" in
-  let* () = validate_absolute_path_list_field normalized "screenshots" in
+  let* () =
+    validate_all
+      (List.map (validate_string_field normalized)
+         [ "displayName"; "shortDescription"; "longDescription";
+           "developerName"; "category"; "websiteUrl";
+           "privacyPolicyUrl"; "termsOfServiceUrl"; "brandColor";
+           "composerIconUrl"; "logoUrl"; "logoUrlDark" ]
+      @ [ validate_req_string_list_field normalized "capabilities";
+          validate_string_list_field normalized "defaultPrompt";
+          W.validate_absolute_path_field normalized "composerIcon";
+          W.validate_absolute_path_field normalized "logo";
+          W.validate_absolute_path_field normalized "logoDark";
+          validate_absolute_path_list_field normalized "screenshots";
+          validate_req_string_list_field normalized "screenshotUrls" ])
+  in
   Ok normalized
 
 let plugin_interface_to_json = plugin_interface_of_json
@@ -544,7 +848,9 @@ let plugin_share_target_of_json json =
       plugin_share_principal_type_variants
   in
   let* () =
-    W.validate_enum_field normalized "role" [ "reader"; "editor" ]
+    validate_all
+      [ validate_req_string_field normalized "principalId";
+        W.validate_enum_field normalized "role" [ "reader"; "editor" ] ]
   in
   Ok normalized
 
@@ -559,8 +865,11 @@ let plugin_share_principal_of_json json =
       plugin_share_principal_type_variants
   in
   let* () =
-    W.validate_enum_field normalized "role"
-      [ "reader"; "editor"; "owner" ]
+    validate_all
+      [ validate_req_string_field normalized "principalId";
+        validate_req_string_field normalized "name";
+        W.validate_enum_field normalized "role"
+          [ "reader"; "editor"; "owner" ] ]
   in
   Ok normalized
 
@@ -573,8 +882,14 @@ let plugin_share_context_specs =
 let plugin_share_context_of_json json =
   let* normalized = W.normalize_specs plugin_share_context_specs json in
   let* () =
-    W.validate_enum_field normalized "discoverability"
-      plugin_share_discoverability_variants
+    validate_all
+      ([ validate_req_string_field normalized "remotePluginId";
+         W.validate_enum_field normalized "discoverability"
+           plugin_share_discoverability_variants;
+         validate_opt_bool_field normalized "canPublishToWorkspace" ]
+      @ List.map (validate_string_field normalized)
+          [ "remoteVersion"; "shareUrl"; "creatorAccountUserId";
+            "creatorName" ])
   in
   map_array_field normalized "sharePrincipals"
     plugin_share_principal_of_json
@@ -621,6 +936,20 @@ let plugin_summary_specs =
 let plugin_summary_of_json json =
   let* normalized = W.normalize_specs plugin_summary_specs json in
   let* () =
+    validate_all
+      ([ validate_req_string_field normalized "id";
+         validate_req_string_field normalized "name";
+         validate_req_bool_field normalized "installed";
+         validate_req_bool_field normalized "enabled";
+         validate_opt_i64_field normalized "installedAt";
+         validate_opt_bool_field normalized
+           "mustShowInstallationInterstitial";
+         validate_string_list_field normalized "eligiblePlanTypes";
+         validate_req_string_list_field normalized "keywords" ]
+      @ List.map (validate_string_field normalized)
+          [ "remotePluginId"; "version"; "localVersion" ])
+  in
+  let* () =
     W.validate_enum_field normalized "installPolicy"
       plugin_install_policy_variants
   in
@@ -658,10 +987,18 @@ let plugin_marketplace_entry_of_json json =
   let* normalized =
     W.normalize_specs plugin_marketplace_entry_specs json
   in
-  let* () = W.validate_absolute_path_field normalized "path" in
+  let* () =
+    validate_all
+      [ validate_req_string_field normalized "name";
+        W.validate_absolute_path_field normalized "path" ]
+  in
   let* normalized =
     map_object_field normalized "interface" (fun interface ->
-        W.normalize_specs marketplace_interface_specs interface)
+        let* interface =
+          W.normalize_specs marketplace_interface_specs interface
+        in
+        let* () = validate_string_field interface "displayName" in
+        Ok interface)
   in
   map_array_field normalized "plugins" plugin_summary_of_json
 
@@ -692,7 +1029,12 @@ let plugin_installed_params_of_json json =
   let* normalized =
     W.normalize_specs plugin_installed_params_specs json
   in
-  let* () = validate_absolute_path_list_field normalized "cwds" in
+  let* () =
+    validate_all
+      [ validate_absolute_path_list_field normalized "cwds";
+        validate_string_list_field normalized
+          "installSuggestionPluginNames" ]
+  in
   Ok normalized
 
 let plugin_installed_params_to_json = plugin_installed_params_of_json
@@ -703,7 +1045,12 @@ let plugin_read_params_specs =
 
 let plugin_read_params_of_json json =
   let* normalized = W.normalize_specs plugin_read_params_specs json in
-  let* () = W.validate_absolute_path_field normalized "marketplacePath" in
+  let* () =
+    validate_all
+      [ W.validate_absolute_path_field normalized "marketplacePath";
+        validate_string_field normalized "remoteMarketplaceName";
+        validate_req_string_field normalized "pluginName" ]
+  in
   Ok normalized
 
 let plugin_read_params_to_json = plugin_read_params_of_json
@@ -716,7 +1063,13 @@ let plugin_install_params_of_json json =
   let* normalized =
     W.normalize_specs plugin_install_params_specs json
   in
-  let* () = W.validate_absolute_path_field normalized "marketplacePath" in
+  let* () =
+    validate_all
+      [ W.validate_absolute_path_field normalized "marketplacePath";
+        validate_string_field normalized "remoteMarketplaceName";
+        validate_string_field normalized "installAttemptId";
+        validate_req_string_field normalized "pluginName" ]
+  in
   Ok normalized
 
 let plugin_install_params_to_json = plugin_install_params_of_json
@@ -724,7 +1077,11 @@ let plugin_install_params_to_json = plugin_install_params_of_json
 let plugin_uninstall_params_specs = [ W.req "pluginId" ]
 
 let plugin_uninstall_params_of_json json =
-  W.normalize_specs plugin_uninstall_params_specs json
+  let* normalized =
+    W.normalize_specs plugin_uninstall_params_specs json
+  in
+  let* () = validate_req_string_field normalized "pluginId" in
+  Ok normalized
 
 let plugin_uninstall_params_to_json = plugin_uninstall_params_of_json
 
@@ -733,7 +1090,15 @@ let plugin_skill_read_params_specs =
     W.req "skillName" ]
 
 let plugin_skill_read_params_of_json json =
-  W.normalize_specs plugin_skill_read_params_specs json
+  let* normalized =
+    W.normalize_specs plugin_skill_read_params_specs json
+  in
+  let* () =
+    validate_all
+      (List.map (validate_req_string_field normalized)
+         [ "remoteMarketplaceName"; "remotePluginId"; "skillName" ])
+  in
+  Ok normalized
 
 let plugin_skill_read_params_to_json = plugin_skill_read_params_of_json
 
@@ -745,10 +1110,12 @@ let plugin_share_save_params_of_json json =
   let* normalized =
     W.normalize_specs plugin_share_save_params_specs json
   in
-  let* () = W.validate_absolute_path_field normalized "pluginPath" in
   let* () =
-    W.validate_enum_field normalized "discoverability"
-      plugin_share_discoverability_variants
+    validate_all
+      [ W.validate_absolute_path_field normalized "pluginPath";
+        validate_string_field normalized "remotePluginId";
+        W.validate_enum_field normalized "discoverability"
+          plugin_share_discoverability_variants ]
   in
   map_array_field normalized "shareTargets" plugin_share_target_of_json
 
@@ -759,7 +1126,16 @@ let plugin_share_save_response_specs =
     W.opt "canPublishToWorkspace" ]
 
 let plugin_share_save_response_of_json json =
-  W.normalize_specs plugin_share_save_response_specs json
+  let* normalized =
+    W.normalize_specs plugin_share_save_response_specs json
+  in
+  let* () =
+    validate_all
+      [ validate_req_string_field normalized "remotePluginId";
+        validate_req_string_field normalized "shareUrl";
+        validate_opt_bool_field normalized "canPublishToWorkspace" ]
+  in
+  Ok normalized
 
 let plugin_share_save_response_to_json =
   plugin_share_save_response_of_json
@@ -773,8 +1149,10 @@ let plugin_share_update_targets_params_of_json json =
     W.normalize_specs plugin_share_update_targets_params_specs json
   in
   let* () =
-    W.validate_enum_field normalized "discoverability"
-      plugin_share_discoverability_variants
+    validate_all
+      [ validate_req_string_field normalized "remotePluginId";
+        W.validate_enum_field normalized "discoverability"
+          plugin_share_discoverability_variants ]
   in
   map_array_field normalized "shareTargets" plugin_share_target_of_json
 
@@ -805,7 +1183,11 @@ let plugin_share_list_params_to_json = plugin_share_list_params_of_json
 let plugin_share_checkout_params_specs = [ W.req "remotePluginId" ]
 
 let plugin_share_checkout_params_of_json json =
-  W.normalize_specs plugin_share_checkout_params_specs json
+  let* normalized =
+    W.normalize_specs plugin_share_checkout_params_specs json
+  in
+  let* () = validate_req_string_field normalized "remotePluginId" in
+  Ok normalized
 
 let plugin_share_checkout_params_to_json =
   plugin_share_checkout_params_of_json
@@ -819,8 +1201,15 @@ let plugin_share_checkout_response_of_json json =
   let* normalized =
     W.normalize_specs plugin_share_checkout_response_specs json
   in
-  let* () = W.validate_absolute_path_field normalized "pluginPath" in
-  let* () = W.validate_absolute_path_field normalized "marketplacePath" in
+  let* () =
+    validate_all
+      ([ W.validate_absolute_path_field normalized "pluginPath";
+         W.validate_absolute_path_field normalized "marketplacePath";
+         validate_string_field normalized "remoteVersion" ]
+      @ List.map (validate_req_string_field normalized)
+          [ "remotePluginId"; "pluginId"; "pluginName";
+            "marketplaceName" ])
+  in
   Ok normalized
 
 let plugin_share_checkout_response_to_json =
@@ -829,7 +1218,11 @@ let plugin_share_checkout_response_to_json =
 let plugin_share_delete_params_specs = [ W.req "remotePluginId" ]
 
 let plugin_share_delete_params_of_json json =
-  W.normalize_specs plugin_share_delete_params_specs json
+  let* normalized =
+    W.normalize_specs plugin_share_delete_params_specs json
+  in
+  let* () = validate_req_string_field normalized "remotePluginId" in
+  Ok normalized
 
 let plugin_share_delete_params_to_json =
   plugin_share_delete_params_of_json
@@ -978,13 +1371,17 @@ let codex_error_info_of_core = function
 (* ---- dynamic tool native result / params / response ---- *)
 
 let dynamic_tool_call_output_content_item_of_json json =
+  let content_item field =
+    let* normalized =
+      W.normalize_specs [ W.req "type"; W.req field ] json
+    in
+    let* () = validate_req_string_field normalized field in
+    Ok normalized
+  in
   match J.opt_string json "type" with
-  | Some "inputText" ->
-      W.normalize_specs [ W.req "type"; W.req "text" ] json
-  | Some "inputImage" ->
-      W.normalize_specs [ W.req "type"; W.req "imageUrl" ] json
-  | Some "inputAudio" ->
-      W.normalize_specs [ W.req "type"; W.req "audioUrl" ] json
+  | Some "inputText" -> content_item "text"
+  | Some "inputImage" -> content_item "imageUrl"
+  | Some "inputAudio" -> content_item "audioUrl"
   | Some other -> Error ("unknown variant `" ^ other ^ "`")
   | None -> Error "missing field `type`"
 
@@ -1018,6 +1415,10 @@ let dynamic_tool_call_result_schema_required_field_sets =
    exactly one must be present, and an error message
    requires success: false. *)
 let dynamic_tool_call_result_of_json json =
+  let* () =
+    check_no_duplicates json
+      [ "success"; "contentItems"; "structuredContent"; "errorMessage" ]
+  in
   match J.find "success" json with
   | Some (J.Bool success) ->
       let present name =
@@ -1071,15 +1472,19 @@ let dynamic_tool_result_format_variants = [ "structuredContent" ]
 let dynamic_tool_call_params_specs =
   [ W.opt_skip "supportedResultFormat"; W.req "threadId";
     W.req "turnId"; W.req "callId"; W.opt "namespace"; W.req "tool";
-    W.req "arguments" ]
+    json_value_req "arguments" ]
 
 let dynamic_tool_call_params_of_json json =
   let* normalized =
     W.normalize_specs dynamic_tool_call_params_specs json
   in
   let* () =
-    W.validate_enum_field normalized "supportedResultFormat"
-      dynamic_tool_result_format_variants
+    validate_all
+      ([ W.validate_enum_field normalized "supportedResultFormat"
+           dynamic_tool_result_format_variants;
+         validate_string_field normalized "namespace" ]
+      @ List.map (validate_req_string_field normalized)
+          [ "threadId"; "turnId"; "callId"; "tool" ])
   in
   Ok normalized
 

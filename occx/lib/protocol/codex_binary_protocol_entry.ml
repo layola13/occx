@@ -2178,3 +2178,7 @@ let app_server_wire_gate_entry =
 (* App-server exec/policy/MCP wire constraint gate (round 78 wiring). *)
 let exec_policy_mcp_gate_entry =
   Codex_app_server_exec_policy_mcp_negative_probes.exec_policy_mcp_gate
+
+(* App-server item/plugin wire constraint gate (round 79 wiring). *)
+let item_plugin_gate_entry =
+  Codex_app_server_item_plugin_negative_probes.item_plugin_gate
