@@ -3824,6 +3824,26 @@ let () =
   check "retained context negative probe count"
     (Codex_protocol.Codex_retained_context_negative_probes.check_count
      = 26);
+  List.iter
+    (fun (name, ok) ->
+      check ("app server envelope negative probe: " ^ name) ok)
+    Codex_protocol.Codex_app_server_envelope_negative_probes.checks;
+  check "app server envelope negative probe count"
+    (Codex_protocol.Codex_app_server_envelope_negative_probes.check_count
+     = 26);
+  check "binary entry app server envelope gate intercepts duplicate method"
+    (match
+       Entry.app_server_envelope_gate_entry
+         (J.Object
+            [
+              ("method", J.String "thread/archive");
+              ("method", J.String "initialize");
+              ("id", J.Number "1");
+              ("params", J.Object [ ("threadId", J.String "thread-1") ]);
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry

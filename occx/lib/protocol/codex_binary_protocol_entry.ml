@@ -2162,3 +2162,7 @@ let message_item_gate_entry =
 (* Retained-context evidence constraint gate (round 74 wiring). *)
 let retained_context_gate_entry =
   Codex_retained_context_negative_probes.retained_context_gate
+
+(* App-server envelope constraint gate (round 75 wiring). *)
+let app_server_envelope_gate_entry =
+  Codex_app_server_envelope_negative_probes.app_server_envelope_gate

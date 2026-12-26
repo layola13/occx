@@ -10857,3 +10857,66 @@ deviations above plus the binary-entry gate; one run died on
 a full /tmp tmpfs and was rerun with TMPDIR under the cache,
 runs CPU-starved by concurrent tracks). Remaining primary
 body occurrences 0 (unchanged).
+
+Round 75 (app-server envelope negative probes; primary
+occurrence already 0, unchanged): 26 new adversarial probes in
+the new sibling file
+codex_app_server_envelope_negative_probes.ml over the
+app-server JSON-RPC envelope wire (protocol/common.rs
+ClientRequest / ServerRequest / ServerResponse /
+ServerNotification internally / adjacently tagged envelopes,
+rpc.rs RequestId String|Integer(i64)), each triggered valid
+and adversarial through the main path (client_request_of_json),
+the tagged payload layer (account_of_json, login params), the
+server request / response / notification constructors and
+decoders, plus the app_server_envelope_gate sub-path
+re-exported from the binary protocol entry; wiring registry
+11 points, every registered point has a caller. The round-13
+common-envelope codecs were only exercised by positive surface
+semantics, so a forged envelope was honoured. First run:
+3,338 ok / 18 FAIL (17 probes + binary-entry gate; 9 controls
+passed), all real deviations verified against upstream
+common.rs / rpc.rs: duplicate method / id / params and
+duplicate known params / nested / tagged fields
+first-spelling-won (serde internally tagged enums error on
+duplicate fields), required fields forged to null kept
+(threadId null still scoped as a thread request), bool and
+vec fields accepted wrong types, and RequestId accepted
+non-JSON number spellings (0x10, +1, 01, 1_0). All now strict
+serde-form semantics in
+codex_app_server_common_envelope_codecs.ml: duplicate checks
+in normalize_specs / normalize_tagged / envelope decoders,
+required-null rejection with a Required_value kind for
+JsonValue fields (guardian event, moderation metadata,
+elicitation requestedSchema may be null), bool / vec shape
+checks, strict i64 request-id spelling, and the previously
+absent server_request_of_json / server_response_of_json /
+server_notification_of_json wire decoders (valid fixtures
+unchanged). Controls pin upstream defaults and degradations:
+no deny_unknown_fields on envelope or params structs (unknown
+and duplicate-unknown fields ignored), Option fields absent
+or null are None, required-nullable sectionId must be present
+but may be null, unit / nullable params accept absent or
+null, string / negative / zero request ids are valid, and
+wire roundtrip holds. Registered divergences, not probed as
+upstream-accept: scope-only Pass_object params bodies kept as
+typed wire without field validation (round 13), required-field
+inner types beyond null / bool / vec shape not modelled by
+the field specs, and i64 request ids above the OCaml int
+range error (int storage). Fail-open cluster closed: forged
+duplicate-method / null-threadId app-server envelopes on the
+main decode path. ococ overlap registered only; nothing
+reused.
+
+Selftest round 75: TMPDIR=~/workspace/.tmp-cache/protocol75
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol75/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,356 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,328 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,338 ok / 18 FAIL, exactly the
+deviations above plus the binary-entry gate; one run died on
+a full /tmp tmpfs because TMPDIR was not passed to the exe and
+was rerun with TMPDIR under the cache, runs CPU-starved by
+concurrent tracks). Remaining primary body occurrences 0
+(unchanged).

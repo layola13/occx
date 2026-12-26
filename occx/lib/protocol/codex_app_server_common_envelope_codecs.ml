@@ -49,6 +49,7 @@ let ( let* ) = Result.bind
 
 type field_kind =
   | Required
+  | Required_value (* required serde_json::Value: null is legitimate *)
   | Required_nullable (* deserialize_with Option::deserialize *)
   | Optional_null (* Option<T>: missing -> None -> null *)
   | Optional_skip (* skip_serializing_if Option::is_none *)
@@ -64,6 +65,7 @@ type field_kind =
 and field_spec = { fs_name : string; fs_kind : field_kind }
 
 let req name = { fs_name = name; fs_kind = Required }
+let req_value name = { fs_name = name; fs_kind = Required_value }
 let req_null name = { fs_name = name; fs_kind = Required_nullable }
 let opt name = { fs_name = name; fs_kind = Optional_null }
 let opt_skip name = { fs_name = name; fs_kind = Optional_skip }
@@ -84,13 +86,25 @@ let rec normalize_specs specs json =
       let rec go acc = function
         | [] -> Ok (J.Object (List.rev acc))
         | spec :: rest -> (
+            let occurrences =
+              List.length
+                (List.filter (fun (k, _) -> k = spec.fs_name) fields)
+            in
+            if occurrences > 1 then
+              Error ("duplicate field `" ^ spec.fs_name ^ "`")
+            else
             let present = List.assoc_opt spec.fs_name fields in
             let emit value = go ((spec.fs_name, value) :: acc) rest in
             let omit () = go acc rest in
             match (spec.fs_kind, present) with
             | Required, None ->
                 Error ("missing field `" ^ spec.fs_name ^ "`")
+            | Required, Some J.Null ->
+                Error ("invalid type: null for " ^ spec.fs_name)
             | Required, Some value -> emit value
+            | Required_value, None ->
+                Error ("missing field `" ^ spec.fs_name ^ "`")
+            | Required_value, Some value -> emit value
             | Required_nullable, None ->
                 Error ("missing field `" ^ spec.fs_name ^ "`")
             | Required_nullable, Some value -> emit value
@@ -99,15 +113,21 @@ let rec normalize_specs specs json =
             | Optional_skip, (None | Some J.Null) -> omit ()
             | Optional_skip, Some value -> emit value
             | Bool_default_skip_false, (None | Some (J.Bool false)) -> omit ()
-            | Bool_default_skip_false, Some value -> emit value
+            | Bool_default_skip_false, Some (J.Bool true as value) -> emit value
+            | Bool_default_skip_false, Some _ ->
+                Error ("invalid type: expected bool for " ^ spec.fs_name)
             | Bool_default, None -> emit (J.Bool false)
-            | Bool_default, Some value -> emit value
+            | Bool_default, Some (J.Bool _ as value) -> emit value
+            | Bool_default, Some _ ->
+                Error ("invalid type: expected bool for " ^ spec.fs_name)
             | Default_value value, None -> emit value
             | Default_value _, Some value -> emit value
             | Double_option_skip, None -> omit ()
             | Double_option_skip, Some value -> emit value
             | Vec_skip_empty, (None | Some (J.Array [])) -> omit ()
-            | Vec_skip_empty, Some value -> emit value
+            | Vec_skip_empty, Some (J.Array _ as value) -> emit value
+            | Vec_skip_empty, Some _ ->
+                Error ("invalid type: expected array for " ^ spec.fs_name)
             | Nested_required _, None ->
                 Error ("missing field `" ^ spec.fs_name ^ "`")
             | Nested_required inner, Some value ->
@@ -136,7 +156,15 @@ let rec normalize_specs specs json =
   | _ -> Error "invalid type, expected struct"
 
 (* Internally tagged enum payload: {tag, ...fields}. *)
+let count_field name = function
+  | J.Object fields ->
+      List.length (List.filter (fun (k, _) -> k = name) fields)
+  | _ -> 0
+
 let normalize_tagged tag_field variants json =
+  if count_field tag_field json > 1 then
+    Error ("duplicate field `" ^ tag_field ^ "`")
+  else
   match J.find tag_field json with
   | Some (J.String tag) -> (
       match List.assoc_opt tag variants with
@@ -357,9 +385,9 @@ let elicitation_base_specs =
 
 let elicitation_variants =
   [ ( "form",
-      [ opt "_meta"; req "message"; req "requestedSchema" ] );
+      [ opt "_meta"; req "message"; req_value "requestedSchema" ] );
     ( "openai/form",
-      [ opt "_meta"; req "message"; req "requestedSchema" ] );
+      [ opt "_meta"; req "message"; req_value "requestedSchema" ] );
     ( "openai/userVerification",
       [ opt "_meta"; req "title"; req "description"; req "challenge" ] ) ]
 
@@ -405,7 +433,20 @@ let request_id_to_json = function
 
 let request_id_of_json = function
   | J.Number text -> (
-      match int_of_string_opt text with
+      (* serde i64 accepts only the JSON number spelling
+         minus-then-digits JSON spelling; int_of_string also accepts
+         0x.., +1, 01 and 1_0, which no wire decode produces. *)
+      let digits =
+        if String.length text > 0 && text.[0] = '-' then
+          String.sub text 1 (String.length text - 1)
+        else text
+      in
+      let spelling_ok =
+        String.length digits > 0
+        && (digits = "0" || digits.[0] <> '0')
+        && String.for_all (fun c -> c >= '0' && c <= '9') digits
+      in
+      match if spelling_ok then int_of_string_opt text else None with
       | Some value -> Ok (Integer_id value)
       | None -> Error "invalid request id")
   | J.String text -> Ok (String_id text)
@@ -502,7 +543,7 @@ let client_definitions =
       (Scope_global "memory") (Exp_reason "memory/reset");
     define "ThreadApproveGuardianDeniedAction"
       "thread/approveGuardianDeniedAction"
-      (Object_specs [ req "threadId"; req "event" ])
+      (Object_specs [ req "threadId"; req_value "event" ])
       (Scope_thread "threadId") Exp_none;
     define "ThreadBackgroundTerminalsClean"
       "thread/backgroundTerminals/clean"
@@ -698,7 +739,7 @@ let notification_definitions =
       (Object_specs [ req "threadId"; req "threadSettings" ]) Scope_none
       (Exp_reason "thread/settings/updated");
     define "TurnModerationMetadata" "turn/moderationMetadata"
-      (Object_specs [ req "threadId"; req "turnId"; req "metadata" ])
+      (Object_specs [ req "threadId"; req "turnId"; req_value "metadata" ])
       Scope_none (Exp_reason "turn/moderationMetadata");
     define "ModelSafetyBufferingUpdated" "model/safetyBuffering/updated"
       (Object_specs
@@ -897,7 +938,13 @@ let client_request_experimental_reason request =
   | None -> None
   | Some def -> experimental_reason_of def request.cr_params
 
+let envelope_duplicate json names =
+  List.find_opt (fun name -> count_field name json > 1) names
+
 let client_request_of_json json =
+  match envelope_duplicate json [ "method"; "id"; "params" ] with
+  | Some name -> Error ("duplicate field `" ^ name ^ "`")
+  | None -> (
   match (J.find "method" json, J.find "id" json) with
   | Some (J.String method_), Some id_json -> (
       match find_definition_by_method client_definitions method_ with
@@ -908,7 +955,7 @@ let client_request_of_json json =
       | Some def ->
           let* id = request_id_of_json id_json in
           make_client_request def.def_variant id (J.find "params" json))
-  | _ -> Error "missing field `method` or `id`"
+  | _ -> Error "missing field `method` or `id`")
 
 (* TryFrom<JSONRPCRequest>: trace dropped, params inserted only
    when present, then the serde enum decode runs. *)
@@ -1113,3 +1160,47 @@ let server_notification_experimental_reason notification =
    no params field. *)
 let client_notification_initialized_to_json =
   J.obj [ ("method", J.some (J.String "initialized")) ]
+
+(* ---- wire decoders for server envelopes (round 75) ----
+   Upstream ServerRequest / ServerResponse are internally
+   tagged {method,id,params} / {method,id,response} and
+   ServerNotification is adjacently tagged {method,params};
+   duplicate known envelope fields error, unknown fields are
+   ignored, unknown methods are unknown variants. *)
+
+let server_request_of_json json =
+  match envelope_duplicate json [ "method"; "id"; "params" ] with
+  | Some name -> Error ("duplicate field `" ^ name ^ "`")
+  | None -> (
+      match (J.find "method" json, J.find "id" json) with
+      | Some (J.String method_), Some id_json -> (
+          match find_definition_by_method server_definitions method_ with
+          | None -> Error ("unknown variant `" ^ method_ ^ "`")
+          | Some def ->
+              let* id = request_id_of_json id_json in
+              make_server_request def.def_variant id (J.find "params" json))
+      | _ -> Error "missing field `method` or `id`")
+
+let server_response_of_json json =
+  match envelope_duplicate json [ "method"; "id"; "response" ] with
+  | Some name -> Error ("duplicate field `" ^ name ^ "`")
+  | None -> (
+      match (J.find "method" json, J.find "id" json, J.find "response" json) with
+      | Some (J.String method_), Some id_json, Some response -> (
+          match find_definition_by_method server_definitions method_ with
+          | None -> Error ("unknown variant `" ^ method_ ^ "`")
+          | Some def ->
+              let* id = request_id_of_json id_json in
+              make_server_response def.def_variant id response)
+      | _ -> Error "missing field `method`, `id` or `response`")
+
+let server_notification_of_json json =
+  match envelope_duplicate json [ "method"; "params" ] with
+  | Some name -> Error ("duplicate field `" ^ name ^ "`")
+  | None -> (
+      match (J.find "method" json, J.find "params" json) with
+      | Some (J.String method_), Some params -> (
+          match find_definition_by_method notification_definitions method_ with
+          | None -> Error ("unknown variant `" ^ method_ ^ "`")
+          | Some def -> make_server_notification def.def_variant params)
+      | _ -> Error "missing field `method` or `params`")
