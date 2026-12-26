@@ -1316,3 +1316,83 @@ Selftest: dune build -j 2 green; full provider selftest
 753 ok checks, all self-checks passed, including the new
 unit surface round thirteen registry check; no previously
 passing check flipped.
+
+## Round fourteen expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 633 -> 652 (+19 new
+cases pinned in codex_provider_agent_secrets_unit_surface.ml,
+registry_count 19, plus 3 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 602, same
+exclusion classes as round thirteen. No cross-track sums.
+
+Cluster: the remaining agent-identity cases (13 of 16;
+registration URL and retryable-status arms were pinned in the
+first scan) and the remaining secrets cases (6 of 12;
+redaction, environment id, manager round-trip, schema
+version and keyring-unavailable arms were pinned earlier),
+closing both crates. Lion four-class split: pure semantic 10
+(task request shape, assertion envelope, JWT claims,
+environment mapping, JWKS URLs), mock IO 9 (injected send
+for task registration, temp homes with a mock keyring for
+the secrets cache/file arms, real threads for concurrent
+cold reads), blocked 0, implementation detail 3 arms (cache
+snapshot physical identity is the upstream Arc::ptr_eq
+assertion; the RS256 signatures are precomputed over fixed
+synthetic payloads so no private key material lives in the
+tree; namespace loops run on representative shared/gateway
+arms and two setups seed age ciphertext at a reduced scrypt
+work factor, which the age format carries in-band, because
+the pure-OCaml scrypt at the production factor costs
+seconds per file while every assertion still drives the
+production decrypt/cache/commit entries).
+
+True-difference roots found and fixed in production
+(fail-open first: identity verification and stale-plaintext
+serving):
+
+- R45 missing email rejected: claims_of_json required the
+  email field, but serde treats a missing Option field as
+  None. Missing email now decodes to None; the r80 pin that
+  encoded the wrong behavior was corrected.
+- R46 plan alias not normalized: claims kept the raw hc
+  spelling instead of the AuthPlanType canonical enterprise
+  (education likewise to edu); exact known spellings and
+  unknown values pass through.
+- R47 atomic-commit failure stage: a failed rename in
+  write_file_atomically reported file_write instead of the
+  upstream file_replace stage and wording; create/write
+  (file_write) and sync (file_sync) stages were also split
+  out verbatim, in production and the proxy-secrets
+  semantics model.
+- R48 wrong-passphrase reason: scrypt unwrap failure
+  surfaced as key_decryption_failed, but the age crate's
+  scrypt identity reports DecryptionFailed; the decrypt
+  entry now maps it, and the r67 decrypt-level pins were
+  corrected (the internal unwrap pin is unchanged).
+- Perf: the salsa20/8 core ran on boxed Int32 arithmetic
+  (about 14s per production-factor scrypt); native-int
+  masked arithmetic plus int64 block xors cut it to about
+  5.5s, cross-verified by old/new ciphertexts decrypting
+  under both implementations.
+
+Negative probes permanent in the same checks: untrusted
+kid, missing issuer/audience, custom environment URLs
+(lookalike host, non-443 port, userinfo, custom path,
+plain http), removed file and removed/rotated/erroring
+keyring keys never serve cached plaintext, invalid
+ciphertext rejects, a failed atomic commit retains the
+committed snapshot, and (extra) tampered RS256 signature,
+validly signed wrong-issuer and expired tokens reject.
+Wiring: every probe drives production entries
+(register_agent_task, authorization_header_for_agent_task,
+decode_agent_identity_jwt, environment_of_chatgpt_base_url,
+agent_task_registration_url, agent_identity_jwks_url, and
+the secrets backend set/get/list/delete/read_snapshot/
+snapshot_get/save_file over a mock keyring), not local
+models. Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+754 ok checks, all self-checks passed, including the new
+unit surface round fourteen registry check; the only
+previously passing checks that flipped were the r67/r80
+pins encoding R45/R48, corrected to upstream semantics.

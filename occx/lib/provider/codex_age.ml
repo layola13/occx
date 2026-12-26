@@ -151,35 +151,27 @@ let pbkdf2_sha256 ~password ~salt ~iterations len =
 (* ---------- scrypt (RFC 7914, r=8 p=1 as age uses) ---------- *)
 
 let salsa20_8_core (b : Bytes.t) =
-  let x = Array.make 16 0l in
-  let load i =
-    let o = i * 4 in
-    Int32.logor (Int32.of_int (Char.code (Bytes.get b o)))
-      (Int32.logor
-         (Int32.shift_left (Int32.of_int (Char.code (Bytes.get b (o + 1)))) 8)
-         (Int32.logor
-            (Int32.shift_left (Int32.of_int (Char.code (Bytes.get b (o + 2)))) 16)
-            (Int32.shift_left (Int32.of_int (Char.code (Bytes.get b (o + 3)))) 24)))
-  in
-  for i = 0 to 15 do x.(i) <- load i done;
+  (* Native-int arithmetic masked to 32 bits: values stay
+     below 2^33, so no Int32 boxing in the hot loop. *)
+  let x = Array.make 16 0 in
+  for i = 0 to 15 do
+    x.(i) <- Int32.to_int (Bytes.get_int32_le b (i * 4)) land 0xffffffff
+  done;
   let orig = Array.copy x in
-  let rotl v n = Int32.logor (Int32.shift_left v n) (Int32.shift_right_logical v (32 - n)) in
+  let rotl v n = ((v lsl n) lor (v lsr (32 - n))) land 0xffffffff in
   let qr a b c d =
-    x.(b) <- Int32.logxor x.(b) (rotl (Int32.add x.(a) x.(d)) 7);
-    x.(c) <- Int32.logxor x.(c) (rotl (Int32.add x.(b) x.(a)) 9);
-    x.(d) <- Int32.logxor x.(d) (rotl (Int32.add x.(c) x.(b)) 13);
-    x.(a) <- Int32.logxor x.(a) (rotl (Int32.add x.(d) x.(c)) 18)
+    Array.unsafe_set x b (Array.unsafe_get x b lxor rotl ((Array.unsafe_get x a + Array.unsafe_get x d) land 0xffffffff) 7);
+    Array.unsafe_set x c (Array.unsafe_get x c lxor rotl ((Array.unsafe_get x b + Array.unsafe_get x a) land 0xffffffff) 9);
+    Array.unsafe_set x d (Array.unsafe_get x d lxor rotl ((Array.unsafe_get x c + Array.unsafe_get x b) land 0xffffffff) 13);
+    Array.unsafe_set x a (Array.unsafe_get x a lxor rotl ((Array.unsafe_get x d + Array.unsafe_get x c) land 0xffffffff) 18)
   in
   for _ = 1 to 4 do
     qr 0 4 8 12; qr 5 9 13 1; qr 10 14 2 6; qr 15 3 7 11;
     qr 0 1 2 3; qr 5 6 7 4; qr 10 11 8 9; qr 15 12 13 14
   done;
   for i = 0 to 15 do
-    let v = Int32.add x.(i) orig.(i) in
-    for k = 0 to 3 do
-      Bytes.set b ((i * 4) + k)
-        (Char.chr (Int32.to_int (Int32.shift_right_logical v (8 * k)) land 0xff))
-    done
+    Bytes.set_int32_le b (i * 4)
+      (Int32.of_int ((x.(i) + orig.(i)) land 0xffffffff))
   done
 
 let block_mix (b : Bytes.t) r =
@@ -187,9 +179,10 @@ let block_mix (b : Bytes.t) r =
   let x = Bytes.sub b (block_size - 64) 64 in
   let y = Bytes.create block_size in
   for i = 0 to (2 * r) - 1 do
-    for k = 0 to 63 do
-      Bytes.set x k
-        (Char.chr (Char.code (Bytes.get x k) lxor Char.code (Bytes.get b ((i * 64) + k))))
+    for k = 0 to 7 do
+      Bytes.set_int64_le x (k * 8)
+        (Int64.logxor (Bytes.get_int64_le x (k * 8))
+           (Bytes.get_int64_le b ((i * 64) + (k * 8))))
     done;
     salsa20_8_core x;
     Bytes.blit x 0 y (i * 64) 64
@@ -230,9 +223,10 @@ let scrypt ~password ~salt ~log_n ~r ~p len =
     done;
     for _ = 0 to n - 1 do
       let j = Int64.to_int (Int64.logand (integerify !x r) (Int64.of_int (n - 1))) in
-      for k = 0 to block_size - 1 do
-        Bytes.set !x k
-          (Char.chr (Char.code (Bytes.get !x k) lxor Char.code (Bytes.get v.(j) k)))
+      for k = 0 to (block_size / 8) - 1 do
+        Bytes.set_int64_le !x (k * 8)
+          (Int64.logxor (Bytes.get_int64_le !x (k * 8))
+             (Bytes.get_int64_le v.(j) (k * 8)))
       done;
       x := block_mix !x r
     done;
@@ -709,6 +703,14 @@ let decrypt_with_passphrase ~passphrase ciphertext =
                                       unwrap_file_key ~passphrase ~salt
                                         ~log_n wrapped
                                     with
+                                    (* The age crate's scrypt identity
+                                       reports a wrong passphrase as
+                                       DecryptionFailed, not
+                                       KeyDecryptionFailed (upstream
+                                       cached_reads_... pins the
+                                       decryption_failed reason). *)
+                                    | Error Key_decryption_failed ->
+                                        Error Decryption_failed
                                     | Error e -> Error e
                                     | Ok file_key ->
                                         if

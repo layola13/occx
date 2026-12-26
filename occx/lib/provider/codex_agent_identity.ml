@@ -446,12 +446,24 @@ let usize_of_json j name =
   | _ -> None
 
 let claims_of_json j =
-  (* email: Option<String> without #[serde(default)] must be
-     present, though it may be null. *)
+  (* email: Option<String>; serde treats a missing Option
+     field as None (upstream
+     decode_agent_identity_jwt_accepts_missing_email), and a
+     present null is also None. *)
   let email_ok =
     match J.get "email" j with
-    | Some J.Null | Some (J.Str _) -> true
-    | None | Some _ -> false
+    | None | Some J.Null | Some (J.Str _) -> true
+    | Some _ -> false
+  in
+  (* plan_type: AuthPlanType serde untagged Known/Unknown;
+     the hc / education aliases normalize to the canonical
+     enterprise / edu spellings (upstream
+     decode_agent_identity_jwt_maps_raw_plan_aliases), exact
+     known spellings and unknown values pass through. *)
+  let normalize_plan_type = function
+    | "hc" -> "enterprise"
+    | "education" -> "edu"
+    | raw -> raw
   in
   let duplicate_known =
     match j with
@@ -480,7 +492,8 @@ let claims_of_json j =
       Some
         {
           iss; aud; iat; exp; agent_runtime_id; agent_private_key; account_id;
-          chatgpt_user_id; email = J.get_string "email" j; plan_type;
+          chatgpt_user_id; email = J.get_string "email" j;
+          plan_type = normalize_plan_type plan_type;
           chatgpt_account_is_fedramp = fedramp;
         }
   | _ -> None

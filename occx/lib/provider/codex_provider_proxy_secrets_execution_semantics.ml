@@ -1152,33 +1152,70 @@ let write_file_atomically path contents =
     Filename.concat dir
       (Printf.sprintf ".%s.tmp-%d-%d" filename (Unix.getpid ()) nonce)
   in
-  try
-    let fd =
-      Unix.openfile tmp_path [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY ] 0o600
-    in
-    let bytes = Bytes.of_string contents in
-    let rec write_all offset =
-      if offset < Bytes.length bytes then
-        let written = Unix.write fd bytes offset (Bytes.length bytes - offset) in
-        write_all (offset + written)
-    in
-    (try
-       write_all 0;
-       Unix.fsync fd;
-       Unix.close fd
-     with exn ->
-       (try Unix.close fd with Unix.Unix_error _ -> ());
-       raise exn);
-    (try Unix.rename tmp_path path
-     with Unix.Unix_error _ as exn ->
-       (try Sys.remove tmp_path with Sys_error _ -> ());
-       raise exn);
-    Ok ()
-  with Unix.Unix_error (error, _, _) ->
+  (* Stage wording verbatim from write_file_atomically:
+     create/write file_write, sync file_sync, rename
+     file_replace. *)
+  let stage_error stage message error =
     Error
-      (local_error_at "file_write"
-         (Printf.sprintf "failed to write temp secrets file at %s: %s"
-            tmp_path (Unix.error_message error)))
+      (local_error_at stage
+         (Printf.sprintf "%s: %s" message (Unix.error_message error)))
+  in
+  match
+    (try
+       Ok
+         (Unix.openfile tmp_path
+            [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY ] 0o600)
+     with Unix.Unix_error (error, _, _) ->
+       stage_error "file_write"
+         (Printf.sprintf "failed to create temp secrets file at %s" tmp_path)
+         error)
+  with
+  | Error error -> Error error
+  | Ok fd ->
+      let bytes = Bytes.of_string contents in
+      let rec write_all offset =
+        if offset < Bytes.length bytes then
+          let written = Unix.write fd bytes offset (Bytes.length bytes - offset) in
+          write_all (offset + written)
+      in
+      let written =
+        try
+          write_all 0;
+          Ok ()
+        with Unix.Unix_error (error, _, _) ->
+          stage_error "file_write"
+            (Printf.sprintf "failed to write temp secrets file at %s" tmp_path)
+            error
+      in
+      let synced =
+        match written with
+        | Error error -> Error error
+        | Ok () -> (
+            try
+              Unix.fsync fd;
+              Ok ()
+            with Unix.Unix_error (error, _, _) ->
+              stage_error "file_sync"
+                (Printf.sprintf "failed to sync temp secrets file at %s"
+                   tmp_path)
+                error)
+      in
+      (try Unix.close fd with Unix.Unix_error _ -> ());
+      (match synced with
+       | Error error ->
+           (try Sys.remove tmp_path with Sys_error _ -> ());
+           Error error
+       | Ok () -> (
+           try
+             Unix.rename tmp_path path;
+             Ok ()
+           with Unix.Unix_error (error, _, _) ->
+             (try Sys.remove tmp_path with Sys_error _ -> ());
+             stage_error "file_replace"
+               (Printf.sprintf
+                  "failed to atomically replace secrets file at %s with %s"
+                  path tmp_path)
+               error))
 
 let save_file backend file passphrase =
   let dir = secrets_dir backend in

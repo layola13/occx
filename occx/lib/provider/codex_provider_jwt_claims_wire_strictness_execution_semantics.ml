@@ -452,7 +452,10 @@ let agent_probes =
       match agent_claims (agent_payload ~email:(Some "null") ()) with
       | Some (_, _, _, _, _, _, _, None, _, _) -> true
       | _ -> false );
-    ("agent email missing fails", agent_claims (agent_payload ~email:None ()) = None);
+    ( "agent email missing accepted",
+      match agent_claims (agent_payload ~email:None ()) with
+      | Some (_, _, _, _, _, _, _, None, _, _) -> true
+      | _ -> false );
     ( "agent email numeric fails",
       agent_claims (agent_payload ~email:(Some "7") ()) = None );
     ( "agent duplicate iss fails",

@@ -471,7 +471,7 @@ let production_agrees () =
   && raises_invalid (fun () ->
          A.encrypt_with_passphrase ~log_n:23 ~passphrase "x")
   && A.decrypt_with_passphrase ~passphrase:"wrong" valid
-     = Error A.Key_decryption_failed
+     = Error A.Decryption_failed
   (* header grammar negative probes *)
   && decrypt valid = Ok "hello age"
   && is_error A.Unknown_format
@@ -485,7 +485,7 @@ let production_agrees () =
       in
       (* salt is covered by the wrap, so a different salt
          with a matching MAC still fails to unwrap *)
-      is_error A.Key_decryption_failed
+      is_error A.Decryption_failed
         (let header_end = String.index valid '\n' in
          ignore header_end;
          tamper_salt |> fun _ ->
@@ -504,7 +504,7 @@ let production_agrees () =
       in
       let bytes = Bytes.of_string valid in
       Bytes.set bytes pos (if valid.[pos] = 'A' then 'B' else 'A');
-      is_error A.Key_decryption_failed (Bytes.to_string bytes))
+      is_error A.Decryption_failed (Bytes.to_string bytes))
   && (let pos = String.length valid - String.length "hello age" - 16 - 16 in
       ignore pos;
       let footer_pos =
@@ -517,7 +517,7 @@ let production_agrees () =
       let p = footer_pos + 4 in
       Bytes.set bytes p (if valid.[p] = 'A' then 'B' else 'A');
       is_error A.Invalid_mac (Bytes.to_string bytes))
-  && is_error A.Key_decryption_failed (craft ~log_n_s:"5" "hello age")
+  && is_error A.Decryption_failed (craft ~log_n_s:"5" "hello age")
   && is_error A.No_matching_keys
        (let bytes = Bytes.of_string valid in
         let pos = String.length "age-encryption.org/v1\n-> " in
